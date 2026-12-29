@@ -261,16 +261,14 @@ let missing_items =
    declare. Read an item on its own if it mentions a member left out
    or one of [narrowed]. */
 let left_in =
-    (~want, ~keeps: Sig.holes, ~narrowed: list(Var.t), have: list(Sig.t))
-    : list(Sig.t) => {
-  let declared = m =>
-    Sig.covers_member(keeps, m) || List.exists(want, ~f=Sig.same_kind(m));
+    (~want, ~keeps: Sig.holes, ~narrowed, have: list(Sig.t)): list(Sig.t) => {
+  let declared = m => Sig.covers_member(keeps, m) || Sig.contains(want, m);
   let stays = ({ root, _ }: Grammar.member_ref) =>
     switch (root) {
     | TypeRoot(t) => keeps.types || Sig.has_type(want, t)
     | ValueRoot(x) =>
       (keeps.values || Option.is_some(Sig.find_value(want, x)))
-      && !List.mem(narrowed, x, ~equal=String.equal)
+      && !Map.mem(narrowed, x)
     };
   let mentions_only_what_stays = item => {
     let only = ref(true);
@@ -452,17 +450,17 @@ let narrowed =
           | TypeManifest(_) => None
           }
         );
+      let narrowed =
+        List.fold_right(
+          narrowed, ~init=String.Map.empty, ~f=((name, ty), seen) =>
+          Map.set(seen, ~key=name, ~data=ty)
+        );
       /* A written module's own holes aren't among its named members.
          A cast dropping other members must still carry those holes. */
       let source = Sig.holes(~init=holes, ty_items);
       let keeps = Sig.holes(ana_items);
       let listed =
-        left_in(
-          ~want=expected,
-          ~keeps,
-          ~narrowed=List.map(narrowed, ~f=fst),
-          ty_items,
-        )
+        left_in(~want=expected, ~keeps, ~narrowed, ty_items)
         @ Sig.common_holes(keeps, source);
       /* A hole left in the source signature still stands for missing
          members of its kind. For one that is lost, assume them now. */
@@ -476,9 +474,7 @@ let narrowed =
                 && Sig.covers(source, item)
               );
       let items =
-        Sig.map_values(assumed, ~f=(x, _) =>
-          List.Assoc.find(narrowed, x, ~equal=String.equal)
-        );
+        Sig.map_values(assumed, ~f=(x, _) => Map.find(narrowed, x));
       let kept = Typ.temp(Sig(signature(items)));
       /* Publish the original signature only after the entire check at
          the implementation's definitions, including manifest siblings. */
@@ -557,12 +553,14 @@ let sealed =
       have: list(Sig.t),
     )
     : list(Sig.t) => {
+  let checked = String.Set.of_list(checked);
+  let mismatched_types = String.Set.of_list(mismatched_types);
   List.map2_exn(
     have,
     Typ.resolved_items(Closed(ClosedSig.of_items(have))),
     ~f=(item, read) =>
     switch (Sig.member_of_item(read)) {
-    | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
+    | Some(Val(x, ty)) when Set.mem(checked, x) =>
       switch (Sig.find_value(expected, x)) {
       | Some(expected) =>
         /* An outer module may still need the parts that agree to decide
@@ -571,8 +569,7 @@ let sealed =
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }
-    | Some(TypeManifest(name, _))
-        when List.exists(~f=String.equal(name), mismatched_types) =>
+    | Some(TypeManifest(name, _)) when Set.mem(mismatched_types, name) =>
       switch (Sig.lookup(expected, TypeRoot(name))) {
       | Manifest(expected) => Sig.map_typ(_ => expected, item)
       | Abstract(_, _, params) =>

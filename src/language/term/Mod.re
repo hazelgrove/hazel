@@ -430,36 +430,34 @@ let paired_bindings =
 
 /* Member [name] of a module, which may be stuck on an item: its value, if an
    evaluated item binds it and no item from the stuck one on binds it again. */
-let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
-  let (evaluated, pending) = split_pending(items);
-  let rebound =
+let member = {
+  let cache = ObjectTable.create();
+  let index = items => {
+    let (evaluated, pending) = split_pending(items);
+    let values =
+      List.fold_right(evaluated, ~init=String.Map.empty, ~f=(item: t, values) =>
+        switch (item.term) {
+        | ModVal(x, d) => Map.set(values, ~key=x, ~data=d)
+        | _ => values
+        }
+      );
     switch (pending) {
-    | None => false
+    | None => values
     | Some((item, rest)) =>
-      List.exists(
-        ~f=(item: t) => List.exists(~f=String.equal(name), labels(item)),
-        [item, ...rest],
+      List.fold([item, ...rest], ~init=values, ~f=(values, item) =>
+        List.fold(labels(item), ~init=values, ~f=Map.remove)
       )
     };
-  rebound
-    ? None
-    : List.find_map(
-        ~f=
-          (item: t) =>
-            switch (item.term) {
-            | ModVal(x, d) when String.equal(x, name) => Some(d)
-            | ModVal(_, _)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_)
-            | ModLet(_, _)
-            | ModRenamed(_, _, _)
-            | ModType(_, _)
-            | ModExp(_)
-            | ModuleMod(_, _) => None
-            },
-        evaluated,
-      );
+  };
+  items => {
+    let values =
+      switch (items) {
+      | [] => String.Map.empty
+      | [_, ..._] =>
+        ObjectTable.find_or_add(cache, items, () => index(items))
+      };
+    name => Map.find(values, name);
+  };
 };
 
 /* The same of a module that went through `?`, where a hole item can be an item
