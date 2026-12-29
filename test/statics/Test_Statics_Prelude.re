@@ -252,20 +252,17 @@ let has_names: Typ.t => bool =
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* A module type can leave its scope in the type of a let. Only a
-     module binds a type name at a value pattern's site. An ordinary
-     value that happens to have the same name is no exception. */
+  /* A let's result can carry a module type out of scope. Only excuse
+     occurrences bound to a module where they were written, never a
+     namesake elsewhere. Only modules bind types at value pattern sites. */
   let module_in = (ctx, x) =>
     Option.exists(Ctx.lookup_tvar_id(ctx, x), ~f=id =>
       Option.is_some(Statics.Map.lookup_pat(id, map))
     );
-  let of_module = x =>
-    Option.is_none(TyVar.site(x))
-    && Id.Map.exists(map, ~f=info => module_in(Info.ctx_of(info), x));
   /* In the proposition of a proof type, a name with an error that nothing binds
      it is left as written. That matches no binder, but resolving it again below
      a binder of its name, as is done here, would. */
-  let without_unbound = ty => {
+  let without_exceptions = (~include_proof_errors, ty) => {
     let f_typ = (continue, ty: Typ.t) =>
       switch (ty.term) {
       | Var(x) =>
@@ -280,7 +277,8 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
             ctx,
             _,
           })
-            when Option.is_none(Ctx.lookup_tvar(ctx, x)) =>
+            when
+              include_proof_errors && Option.is_none(Ctx.lookup_tvar(ctx, x)) =>
           Typ.temp(Unknown(Internal))
         | Some(_)
         | None => ty
@@ -288,7 +286,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       /* Other forms can contain names in their parts. */
       | _ => continue(ty)
       };
-    Typ.map_term(~f_typ, ty);
+    Typ.map_term(~f_typ=TypWalk.once(f_typ), ty);
   };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();
@@ -298,13 +296,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
          ty,
          () => {
-           let free = Typ.free_vars(ty);
-           List.exists(free, ~f=x =>
-             Option.is_none(Ctx.lookup_tvar(ctx, x)) && !of_module(x)
-           )
+           let missing = ty =>
+             List.exists(Typ.free_vars(ty), ~f=x =>
+               Option.is_none(Ctx.lookup_tvar(ctx, x))
+             );
+           missing(ty)
+           && missing(without_exceptions(~include_proof_errors=false, ty))
            || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
            && {
-             let checked = without_unbound(ty);
+             let checked = without_exceptions(~include_proof_errors=true, ty);
              !Typ.fast_equal(Typ.resolve_vars(ctx, checked), checked);
            };
          },
