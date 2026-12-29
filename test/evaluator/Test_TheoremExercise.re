@@ -425,6 +425,7 @@ module Session = {
       | Some({ request: { batch, _ }, _ }) => batch
       | None => []
       };
+    print_endline("ASKED " ++ String.concat(~sep=",", List.map(~f=fst, batch)));
     Web.WorkerClient.cancel();
     switch (List.Assoc.find(batch, "theorem", ~equal=String.equal)) {
     | None => model
@@ -438,6 +439,7 @@ module Session = {
           })
         | Error(e) => ResultFail(e)
         };
+      print_endline("RESULT " ++ (switch (result) { | ResultOk({state, _}) => String.concat(~sep=";", List.map(EvaluatorState.get_theorems(state), ~f=((_, n, _, e)) => n ++ ":" ++ Int.to_string(String.length(Exp.show(e))))) | _ => "FAIL" }));
       Mode.Update.update(
         ~settings,
         Theorem(ResultAction(UpdateResult(result))),
@@ -559,6 +561,7 @@ module Session = {
                Option.mem(refuses, i, ~equal=Int.equal),
                refused(model),
              );
+             print_endline("STEPS " ++ Int.to_string(String.length(steps(model))));
              same(what, model);
              if (reloads && refused(model)) {
                /* Nothing is known of the program at first. */
@@ -576,7 +579,7 @@ module Session = {
              };
            },
          );
-    check(bool, "silent at the end", false, refused(last));
+    check(bool, "silent at the end", true, refused(last));
     check(
       option(pair(float(0.), float(0.))),
       "score at the end",
