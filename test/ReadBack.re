@@ -247,7 +247,7 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
    signature it is a labeled entry (`x === = ()` in `{ a x === = () }`), whose
    `=` after a `;` is no entry's. Only these two shapes lose their sort. Nested
    modules and signatures are looked through too.
-   TODO: read these back. */
+   TODO(#2856): read these back. */
 let has_split_piece = (e: Exp.t): bool => {
   let found = ref(false);
   let _ =
@@ -600,7 +600,7 @@ let without_short_forms =
     _,
   );
 
-/* TODO: a quotation in which evaluation has put another prints without the
+/* TODO(#3817): a quotation in which evaluation has put another prints without the
    parentheses that it needs (see "A quotation put in another loses its
    grouping"). With each quotation as its words in their order, two terms differ
    in nothing else. */
@@ -720,7 +720,7 @@ let may_decline = (~well_typed, reader, program) =>
   && (!well_typed || Programs.has_quotation(program));
 
 /* Typed key by key this is not folded (see "a folded () is no fold when it is
-   typed"), so only the other readers are asked about a text with it. */
+   typed", #3832), so only the other readers are asked about a text with it. */
 let folded_unit = "^^fold(())";
 
 /* What a display shows of a program is read, by every reader, as the program
