@@ -1358,42 +1358,110 @@ let has_bare_rule = (~sort: Sort.t, seg: Segment.t): bool =>
        }
      );
 
-/* Whether [seg] has an adjacent shape mismatch (or a non-empty child with
-   a boundary or internal shape mismatch) that would leave Skel non-convex
-   unless regrouted. Only checks interior pairs at top level so a cut slice
-   starting with concave grout or ending in a separator stays untouched. */
-let rec needs_regrout = (~bounded=false, seg: Segment.t): bool => {
-  let rec go = (seen: bool, prev: option(Nib.Shape.t), ps: Segment.t) =>
-    switch (ps) {
-    | [] =>
-      switch (bounded && seen, prev) {
-      | (true, Some(Concave(_))) => true
-      | (true, None | Some(Convex))
-      | (false, _) => false
-      }
-    | [Secondary(_), ...rest] => go(seen, prev, rest)
-    | [p, ...rest] =>
-      let (l, r) =
-        Piece.shapes(p) |> Option.value(~default=Nib.Shape.(Convex, Convex));
-      let mismatch =
-        switch (prev, l) {
-        | (Some(Convex), Convex)
-        | (Some(Concave(_)), Concave(_)) => true
-        | (None | Some(Convex), Concave(_))
-        | (None | Some(Concave(_)), Convex) => false
-        };
-      let child_mismatch =
-        switch (p) {
-        | Tile(t) =>
-          List.exists(t.children, ~f=ch => needs_regrout(~bounded=true, ch))
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => false
-        };
-      mismatch || child_mismatch || go(true, Some(r), rest);
-    };
-  go(false, bounded ? Some(Nib.Shape.concave()) : None, seg);
-};
+/* Single-pass check for whether [seg] needs any completion work: an
+   incomplete tile, an open member slot, a bare rule, or an adjacent shape
+   mismatch (including boundary/interior mismatches in non-empty children).
+   Only checks interior pairs at top level so a cut slice starting with
+   concave grout or ending in a separator stays untouched. */
+let rec needs_completion =
+        (
+          ~bounded=false,
+          ~sort: Sort.t,
+          ~follows: option(follows)=None,
+          seg: Segment.t,
+        )
+        : bool =>
+  (
+    switch (sort) {
+    | Mod
+    | Sig => has_open_slot(~follows, seg)
+    | Exp
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | MPat
+    | Label
+    | Any
+    | Drv(_) => false
+    }
+  )
+  || {
+    let check_rules =
+      switch (sort) {
+      | Exp
+      | Any => true
+      | Pat
+      | Typ
+      | TPat
+      | Rul
+      | Mod
+      | Sig
+      | MPat
+      | Label
+      | Drv(_) => false
+      };
+    let rec check_children = (sorts: list(Sort.t), kids: list(Segment.t)) =>
+      switch (sorts, kids) {
+      | ([s, ...ss], [k, ...ks]) =>
+        needs_completion(~bounded=true, ~sort=s, k) || check_children(ss, ks)
+      | ([], []) => false
+      | ([], [_, ..._])
+      | ([_, ..._], []) => true
+      };
+    /* [prev]: -1 = none, 0 = concave, 1 = convex. Avoids allocating
+       option/Nib.Shape values and Bool.equal calls on Cold MakeTerm. */
+    let rec go = (seen: bool, prev: int, ps: Segment.t) =>
+      switch (ps) {
+      | [] => bounded && seen && prev == 0
+      | [Secondary(_), ...rest] => go(seen, prev, rest)
+      | [Tile(t), ...rest] =>
+        switch (t.form) {
+        | Tok(tok) =>
+          /* ConcaveHoleMarker is Concave-Concave; every other Tok is
+             Convex-Convex (Form.get_atomic_form). */
+          let shape = String.equal(tok, Token.concave_hole_marker) ? 0 : 1;
+          prev == shape || go(true, shape, rest);
+        | TokInfix(_) => prev == 0 || go(true, 0, rest)
+        | Compound(_) =>
+          if (!Tile.is_complete(t) || check_rules && Tile.is_case_rule(t)) {
+            true;
+          } else {
+            let m = Tile.mold(t);
+            let (ln, rn) = m.nibs;
+            let l_shape =
+              switch (ln.shape) {
+              | Convex => 1
+              | Concave(_) => 0
+              };
+            let r_shape =
+              switch (rn.shape) {
+              | Convex => 1
+              | Concave(_) => 0
+              };
+            prev == l_shape
+            || (
+              switch (t.children) {
+              | [] => false
+              | [_, ..._] => check_children(m.in_, t.children)
+              }
+            )
+            || go(true, r_shape, rest);
+          }
+        }
+      | [Grout(g), ...rest] =>
+        let shape =
+          switch (g.shape) {
+          | Convex => 1
+          | Concave => 0
+          };
+        prev == shape || go(true, shape, rest);
+      | [Projector(_), ...rest] =>
+        /* Projectors are always Convex-Convex (ProjectorCore.shapes). */
+        prev == 1 || go(true, 1, rest)
+      };
+    go(false, bounded ? 0 : (-1), seg);
+  };
 
 /* what completion has something to do for although every tile is complete, at
    any level of [seg] (its own, at [sort]): a member level's open slot that
@@ -1694,27 +1762,19 @@ let place_trailing_shards =
   /* back over whitespace and junction grout so the shard lands
      against the content it closes (concave grout at the boundary is
      junction debris the final regrout re-derives; convex grout is a
-     real operand and stays absorbed). With [~linebreaks=false], stop
-     at linebreaks so a multiline form keeps its closer on a new line
-     while still backing over same-line spaces and comments. */
-  let rec back_over = (~linebreaks, seg, j, floor) =>
+     real operand and stays absorbed) */
+  let rec back_over_boundary = (seg, j, floor) =>
     if (j > floor) {
       switch (List.nth(seg, j - 1)) {
-      | Some(Piece.Secondary(w))
-          when linebreaks || !Secondary.is_linebreak(w) =>
-        back_over(~linebreaks, seg, j - 1, floor)
+      | Some(Piece.Secondary(_))
       | Some(Piece.Grout({ shape: Concave, _ })) =>
-        back_over(~linebreaks, seg, j - 1, floor)
-      | Some(
-          Piece.Secondary(_) | Grout({ shape: Convex, _ }) | Tile(_) |
-          Projector(_),
-        )
+        back_over_boundary(seg, j - 1, floor)
+      | Some(Piece.Grout({ shape: Convex, _ }) | Tile(_) | Projector(_))
       | None => j
       };
     } else {
       j;
     };
-  let back_over_boundary = back_over(~linebreaks=true);
   /* A NAKED rule tile at placement level marks broken case
      structure (healthy rules live inside their case tile's child).
      Rules wall off placement for any shard whose slot isn't
@@ -2012,18 +2072,10 @@ let place_trailing_shards =
                   /* plain append glues over trailing secondaries and
                      debris: a single-line form's closer must not land
                      after a trailing linebreak (alone on the next or
-                     blank line) when its content ends here; a multiline
-                     form still backs over same-line spaces and comments */
-                  let stop =
-                    multiline
-                      ? back_over(
-                          ~linebreaks=false,
-                          seg,
-                          List.length(seg),
-                          cursor,
-                        )
-                      : glue;
-                  let backed = stop < List.length(seg) ? Some(stop) : None;
+                     blank line) when its content ends here */
+                  let backed =
+                    !multiline && glue < List.length(seg)
+                      ? Some(glue) : None;
                   switch (
                     switch (hole_min_stop) {
                     | Some(_) as s => s
@@ -2412,7 +2464,7 @@ let rec complete_segment =
                  blocked := true;
                };
                if (!run_here) {
-                 (raw_subseg, [], [], [], [], []);
+                 (sanitize(raw_subseg), [], [], [], [], []);
                } else {
                  let (raw_subseg, incomplete) =
                    spilled && Option.is_none(only_tile)
@@ -3606,14 +3658,15 @@ let units_of =
     let damaged = (seg: Segment.t) =>
       has_bare_rule(~sort, seg)
       || !List.is_empty(Segment.incomplete_tiles(seg));
-    /* A blank line can end a part between its two breaks. The first
-       belongs to the open form, even if both are in the following unit.
-       A unit with only a hole also goes with what came before. */
+    /* A blank line can end a part between its two breaks, and trailing
+       spaces or comments after `in`/`;` can start the next slice while
+       still belonging to the open form's partition. A unit with only a
+       hole also goes with what came before. */
     let reached = (hi, j) => {
       let start = ends[j] - List.length(us[j]);
       !has_content(us[j])
       || List.existsi(us[j], ~f=(k, p) =>
-           start + k < hi && (is_content(p) || Piece.is_linebreak(p))
+           start + k < hi && (is_content(p) || Piece.is_secondary(p))
          );
     };
     /* can [seg], here after an open form, go on with what is before it once
@@ -3767,13 +3820,14 @@ let units_of =
 
 let rec complete_item_uncached =
         (~line=None, ~sort, ~follows=None, item: Segment.t): completion_result =>
-  switch (Segment.incomplete_tiles_deep(item)) {
-  | [] when !has_open_end(~sort, ~follows, item) && !needs_regrout(item) => {
+  if (!needs_completion(~sort, ~follows, item)) {
+    {
       completed_seg: item,
       shard_records: [],
       insertions: [],
-    }
-  | incomplete =>
+    };
+  } else {
+    let incomplete = Segment.incomplete_tiles_deep(item);
     switch (complete_members(~line, ~sort, ~follows, incomplete, item)) {
     | Some(r) => r
     | None =>
@@ -3801,7 +3855,7 @@ let rec complete_item_uncached =
             result.completed_seg,
           ),
       };
-    }
+    };
   }
 
 /* [line]: the level of [item]'s first line, when it starts mid-line */
@@ -3851,8 +3905,7 @@ and complete_members =
         )
         == List.length(incomplete)
         /* nor is anything else open, as a slot of its signature */
-        && !has_open_end(~sort, ~follows, put([]))
-        && !needs_regrout(put([])) =>
+        && !needs_completion(~sort, ~follows, put([])) =>
     incr(items_by_member);
     let results = complete_slices(~line, ~sort=Sort.Mod, members);
     Some({
