@@ -478,7 +478,7 @@ let tokens_of_run = (run: string): list(Token.t) =>
 let exposed_tokens = parts =>
   List.concat_map(parts, ~f=part =>
     Token.is_string_or_comment(part)
-      ? [part] : tokens_of_run(Token.without_tabs(part))
+      ? [part] : tokens_of_run(Token.in_code(part))
   );
 
 /* These are tokens that have proven annoying as TyDi suggestions.

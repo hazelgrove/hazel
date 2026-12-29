@@ -992,7 +992,8 @@ let insert = (~keyboard, ~auto_indent=true, ~apart=false, char, z: t, ~root) => 
     | ("\t", Inner(_), Some(t)) when Token.is_string_or_comment(t) => char
     /* The end of an unfinished comment is still in its text. */
     | ("\t", Outer, _) when Option.is_some(Zipper.in_comment(z)) => char
-    | _ => Token.without_tabs(char)
+    | ("\t", _, _) => Token.in_code(char)
+    | _ => char
     };
   go(~auto_indent, ~apart, ~keyboard, char, z, ~root);
 };

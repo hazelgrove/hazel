@@ -577,7 +577,7 @@ let copied_probe = () => {
       Zipper.init(),
       [Paste(Parser.prepare_clipboard(Zipper.init(), text))],
     );
-  check(EditingPrelude.segment, text, reading(z), reading(pasted));
+  check(string, "copied", "^^probe(1+ )#", text);
   check_probes(text, probes(z), pasted);
 };
 

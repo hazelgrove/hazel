@@ -61,8 +61,6 @@ let comment = (t: t): option(Secondary.secondary_content) =>
     };
   };
 let is_comment = t => Option.is_some(comment(t));
-/* A tab in the code is a space. In a text it stays. */
-let without_tabs = String.tr(~target='\t', ~replacement=' ');
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 
@@ -142,6 +140,10 @@ let is_string_or_comment = t =>
     | _ => false
     }
   );
+/* This text of the program's as code: a tab is a space there, and stays what it
+   is in a string or a comment. */
+let in_code = t =>
+  is_string_or_comment(t) ? t : String.tr(t, ~target='\t', ~replacement=' ');
 let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
   is_quote_delim(t) || is_comment_delim(t);

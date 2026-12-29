@@ -127,7 +127,7 @@ let gap_pieces = (gap: string): list(Piece.t) =>
     ? []
     : Language.QuotedText.split(gap)
       |> List.map(~f=text =>
-           switch (Token.is_comment(text) ? text : Token.without_tabs(text)) {
+           switch (Token.in_code(text)) {
            | " " => Piece.Secondary(Secondary.mk_space(Id.mk()))
            | "\n" => Piece.Secondary(Secondary.mk_newline(Id.mk()))
            | text =>

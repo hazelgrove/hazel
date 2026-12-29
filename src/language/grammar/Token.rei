@@ -25,7 +25,6 @@ let comment_delim: string;
 let comment: t => option(Secondary.secondary_content);
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
-let without_tabs: string => string;
 let is_secondary: string => bool;
 let is_string: string => bool;
 let empty_string: string;
@@ -44,6 +43,7 @@ let label_quote: string => string;
 let is_quoted: t => bool;
 let closing_quote: (string, t) => bool;
 let is_string_or_comment: string => bool;
+let in_code: string => string;
 let is_quote_delim: string => bool;
 let is_string_or_comment_delim: string => bool;
 /* Number of leading ASCII spaces in one line of a token's text. */
