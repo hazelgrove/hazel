@@ -14,22 +14,24 @@ let statics = (~root=Sort.Exp, source) =>
     Zipper.unzip(source),
   );
 
+let problems = (~syntax, ~statics) =>
+  ProblemCollection.make(
+    ~display_warnings=false,
+    [
+      {
+        label: None,
+        sources: [
+          {
+            statics,
+            syntax,
+          },
+        ],
+      },
+    ],
+  );
+
 let request = (~syntax, ~paths, ~statics, ~evaluation, old) => {
-  let problems =
-    ProblemCollection.make(
-      ~display_warnings=false,
-      [
-        {
-          label: None,
-          sources: [
-            {
-              statics,
-              syntax,
-            },
-          ],
-        },
-      ],
-    );
+  let problems = problems(~syntax, ~statics);
   Tree.request(
     ~source=syntax.segment,
     ~paths,
@@ -41,7 +43,7 @@ let request = (~syntax, ~paths, ~statics, ~evaluation, old) => {
 };
 
 let structural = () => {
-  let check_source = text => {
+  let check_source = (~want=[1, 0], text) => {
     let source = seg(text);
     let syntax = CachedSyntax.init(Zipper.unzip(source));
     let rows = Outline.build(Outline.create(), source);
@@ -54,11 +56,12 @@ let structural = () => {
       check(
         list(int),
         text,
-        [1, 0],
+        want,
         List.map(rows, ~f=Tree.errors(marks, ~folded=true)),
       )
     );
   };
+  check_source(~want=[2, 0], "let x = 1 2");
   check_source("type T *");
   check_source("let x = 2 3 in x");
 };
@@ -494,6 +497,101 @@ let stream_law =
     streamed,
   );
 
+/* Reading every error in the Problems panel gives exactly the total on
+   visible rows, for every choice of folded levels. */
+let counted = (source, bits) => {
+  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let checked = statics(source);
+  let rows = Outline.build(Outline.create(), source);
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let problems = problems(~syntax, ~statics=checked);
+  let marks =
+    Tree.request(
+      ~source,
+      ~paths,
+      ~problems,
+      ~statics=checked,
+      ~evaluation=Eval.Model.init,
+      Tree.empty,
+    );
+  let total =
+    List.sum((module Int), problems.counts, ~f=((cat, count)) =>
+      switch (cat) {
+      | Syntax
+      | Static => count
+      | Hole
+      | Warning
+      | Projector => 0
+      }
+    );
+  let rec visit = (bits, rows) =>
+    List.sum(
+      (module Int),
+      rows,
+      ~f=e => {
+        let folded = bits mod 2 == 1;
+        Tree.errors(marks, ~folded, e)
+        + (folded ? 0 : visit(bits / 2, e.children));
+      },
+    );
+  List.iter(
+    [0, 1, bits],
+    ~f=bits => {
+      let visible = visit(bits, rows);
+      if (visible != total) {
+        QCheck.Test.fail_reportf(
+          "Problems has %d, visible rows %d at %d: %s in %s",
+          total,
+          visible,
+          bits,
+          show(rows),
+          text(source),
+        );
+      };
+    },
+  );
+};
+
+let partial_test = () => {
+  let z =
+    Test_Editing.perform(
+      Test_Editing.parse_with_caret("test¦ true end"),
+      [Destruct(Local(Left, ByChar))],
+    );
+  let source = MakeTerm.semantic_source(z);
+  counted(source, 0);
+  let rows = Outline.build(Outline.create(), source);
+  let index = EntryPath.update(EntryPath.empty, rows);
+  check(
+    string,
+    "caret after tes",
+    "true",
+    show(EntryPath.at_caret(index, z)),
+  );
+};
+
+let error_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~parts=10,
+    ~count=100,
+    "each syntax or static error counted once, even folded",
+    QCheck.(pair(EditorPrograms.edits(~root=Exp), int_bound(255))),
+    (((source, left, actions), bits)) => {
+      let checked = z => {
+        counted(MakeTerm.semantic_source(z), bits);
+        z;
+      };
+      let start = checked(EditorPrograms.start(source, left));
+      ignore(
+        List.fold(actions, ~init=start, ~f=(z, a) =>
+          checked(Test_RoundtripFuzz.apply(z, a))
+        ),
+      );
+      true;
+    },
+  );
+
 /* A key rebuilds the item it changes and just its ancestors. Compare
    the kept entries to an independent fresh outline as well as counting. */
 let rebuilt = (want, z) => {
@@ -552,8 +650,10 @@ let long_edit = () => {
 
 let tests = (
   "EntryPath",
-  stream_law
+  error_law
+  @ stream_law
   @ [
+    test_case("an unfinished test keyword", `Quick, partial_test),
     test_case("one key on line 4000", `Slow, long_edit),
     test_case("one key in a submodule", `Quick, nested_edit),
     test_case("old signs and a timeout after an edit", `Quick, late),

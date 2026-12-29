@@ -193,6 +193,54 @@ let parse = (~root, source) => {
   (terms, program, masks);
 };
 
+/* The rows come from completion but the caret and Problems use the
+   written pieces. Attach a partial delimiter (tes in tes true end) to
+   its tile, and a replaced gap (1 2 in let x = 1 2) to the piece before
+   it. An invented piece has no location of its own. */
+let written_ids = (source, program, masks) => {
+  open IdTagged.IdTag;
+  let prefixes =
+    Id.Map.fold(
+      masks,
+      ~init=Id.Map.empty,
+      ~f=(~key, ~data as mask: incomplete_mask, map) =>
+      List.fold(mask.prefixes, ~init=map, ~f=(map, sp) =>
+        List.fold(
+          [sp.token_id, ...Option.to_list(sp.debris)],
+          ~init=map,
+          ~f=(map, id) =>
+          Id.Map.set(map, ~key=id, ~data=key)
+        )
+      )
+    );
+  let kept = Id.Set.of_list(Segment.ids(program));
+  let (_, pieces) =
+    List.fold(
+      Segment.ids(source),
+      ~init=(None, Id.Map.empty),
+      ~f=((before, pieces), id) => {
+        let owner =
+          switch (Id.Map.find(prefixes, id)) {
+          | Some(_) as key => key
+          | None => Id.Set.mem(kept, id) ? Some(id) : before
+          };
+        let pieces =
+          switch (owner) {
+          | Some(key) =>
+            Id.Map.update(pieces, key, ~f=old =>
+              [id, ...Option.value(old, ~default=[])]
+            )
+          | None => pieces
+          };
+        (owner, pieces);
+      },
+    );
+  ids =>
+    List.concat_map(ids, ~f=id =>
+      Option.value_map(Id.Map.find(pieces, id), ~f=List.rev, ~default=[])
+    );
+};
+
 type block = {
   rows: t,
   outside: list(Id.t),
@@ -230,12 +278,9 @@ let build = (~root=Sort.Exp, cache, source) =>
       when Sort.equal(root, sort) && Segment.ptr_eq(prev, source) => rows
   | _ =>
     let (parse, program, masks) = parse(~root, source);
-    /* Only written pieces have a location in the editor. Completion
-       can add fresh grout each time these same pieces are read. */
-    let ids = lazy(Id.Set.of_list(Segment.ids(source)));
-    let owned = ps =>
+    let owned =
       phys_equal(source, program)
-        ? ps : List.filter(ps, ~f=id => Id.Set.mem(Lazy.force(ids), id));
+        ? Fn.id : written_ids(source, program, masks);
     let row = (id, (kind, label, cls, body), inside) => {
       cache.count = cache.count + 1;
       let body = Option.filter(body, ~f=id => !Id.Map.mem(masks, id));
