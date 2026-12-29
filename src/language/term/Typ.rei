@@ -384,6 +384,9 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
+/* Give a proposition the same free names and module paths
+   it has in a proof type, before it leaves its checking context. */
+let resolve_vars_in_exp: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */

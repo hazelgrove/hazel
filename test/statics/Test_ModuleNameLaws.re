@@ -899,6 +899,33 @@ let proof_alias = d => {
   let independent =
     pre ++ fmt("module %s=%s in ", copy, module_(d.shadow ? other : x));
   let target = path(d, copy);
+  /* The proof value must close over the same owner as the type
+     witnessing it, even when the type was forgotten through ?. */
+  let cast = name => {
+    let (a, b) = d.other_first ? (owner, name) : (name, owner);
+    let bind =
+      d.shadow
+        ? fmt("let t=proof_object %s end in ", proposition(a))
+        : fmt("theorem t=%s in ", proposition(a));
+    bind ++ fmt("(((t:?):proof_of %s end):?)", proposition(b));
+  };
+  let verify = (source, same) => {
+    let c = clean(source);
+    let check = (v: Exp.t) =>
+      switch (v.term) {
+      | ProofObject(_) when same => ()
+      | Asc(_) when !same => ()
+      | _ =>
+        fail(source, "proof cast gave " ++ Eval.printed_with_ascriptions(v))
+      };
+    check(Eval.evaluate(c.elab));
+    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+    | StepLimitExceeded => fail(source, "proof cast did not settle")
+    | LimitedCompleted((v, _)) => check(v)
+    };
+  };
+  verify(pre ++ by(d, owner, cast), true);
+  verify(independent ++ cast(target), false);
   marked(independent ++ compare(target), "expected two distinct owners", text =>
     word(text, "P")
   );
