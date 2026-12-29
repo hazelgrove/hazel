@@ -25,7 +25,8 @@ function audit() {
   const seen = new WeakMap();
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
-  window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
+  window.layout = {owner: 0, calls: [], outside: 0, displays: 0, bar: 0,
+    widthSites: new Map(), duplicate: 0};
   // The old and new program can have the same value. Use the first reply
   // to distinguish a new evaluation from the idle cell before typing.
   layout.acknowledged = 0;
@@ -49,20 +50,45 @@ function audit() {
       });
     }
   };
+  function read(el, property, caller) {
+    const inPass = measuring !== 0 && measuring === layout.owner;
+    if (layout.viewport && property === "bounds" &&
+        (el.id === "main" || el.classList.contains("cull-scope"))) {
+      layout.viewport.push([frame, inPass, el.id || "code"]);
+    }
+    if (el.id === "sample-focus-bar") {
+      // Dev's view reads clientWidth to choose the calls to render.
+      // Count distinct callers so an extra width read in setup fails too.
+      if (property === "clientWidth" && !inPass) {
+        const trace = {};
+        Error.captureStackTrace(trace, caller);
+        const site = trace.stack.split("\n")[1];
+        if (site) {
+          layout.widthSites.set(site, (layout.widthSites.get(site) || 0) + 1);
+          return;
+        }
+      }
+      ++layout.bar;
+    } else if (el.classList.contains("offside-wrapper")) {
+      ++layout.displays;
+    } else return;
+    if (!inPass) ++layout.outside;
+    if (seen.get(el) === frame) ++layout.duplicate;
+    seen.set(el, frame);
+  }
   const bounds = Element.prototype.getBoundingClientRect;
   Element.prototype.getBoundingClientRect = function() {
-    const inPass = measuring !== 0 && measuring === layout.owner;
-    if (layout.viewport && (this.id === "main" || this.classList.contains("cull-scope"))) {
-      layout.viewport.push([frame, inPass, this.id || "code"]);
-    }
-    if (this.classList.contains("offside-wrapper")) {
-      ++layout.displays;
-      if (!inPass) ++layout.outside;
-      if (seen.get(this) === frame) ++layout.duplicate;
-      seen.set(this, frame);
-    }
+    read(this, "bounds");
     return bounds.call(this);
   };
+  for (const key of ["clientHeight", "clientWidth"]) {
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, key);
+    function size() {
+      read(this, key, size);
+      return d.get.call(this);
+    }
+    Object.defineProperty(Element.prototype, key, {...d, get: size});
+  }
 }
 
 // A line number or a sample can have the same text as a source token.
@@ -820,9 +846,10 @@ async function run(url, check) {
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
-      const {calls, owner, displays, outside, duplicate} = layout;
+      const {calls, owner, displays, bar, widthSites, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
-      return {passes: passes.length, frames: new Set(passes).size, displays, outside, duplicate};
+      return {passes: passes.length, frames: new Set(passes).size,
+        displays, bar, widthSites: [...widthSites], outside, duplicate};
     });
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
@@ -830,8 +857,10 @@ async function run(url, check) {
     if (check) {
       assert(stats.passes && stats.displays, "exercise the page observer and display reads");
       assert.equal(stats.frames, stats.passes, "one page pass per frame");
-      assert.equal(stats.outside, 0, "display bounds only after layout");
-      assert.equal(stats.duplicate, 0, "one display read per frame");
+      assert(stats.bar > 0, "exercise the bar measurement");
+      assert.equal(stats.widthSites.length, 1, "only the view reads the bar width during render");
+      assert.equal(stats.outside, 0, "measure displays and bar only after layout");
+      assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
     }
     return {counts: h.counts, scroll: h.scrolls};
   } finally {
