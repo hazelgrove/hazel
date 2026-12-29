@@ -6362,15 +6362,30 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
 /* Resolve and display paths with the same test for a possible root.
    An open signature may not be reduced until its items are closed. */
 let root_head_with = (~close, ctx, ty) => {
-  /* A written signature can contain a value of a type such as X.A
-     with X declared on an earlier line. At a choice of roots, read
-     any such signature before taking an entry from it. */
-  let open_values =
-    List.filter_map(free_vars(ty), ~f=name =>
-      Option.filter(Ctx.lookup_var_named(ctx, name), ~f=entry =>
-        has_open_sig(entry.typ)
-      )
-    );
+  /* The root can itself depend on earlier values whose signatures
+     are still open. In Q.T with T = P.A, close P before reading Q.
+     Follow binding sites, once each, in dependency order. */
+  let open_values = {
+    let seen = ref(Ctx.TyVarMap.empty);
+    let rec dependencies = (values, ty) =>
+      List.fold(free_vars(ty), ~init=values, ~f=(values, name) =>
+        if (Ctx.TyVarMap.mem(seen^, name)) {
+          values;
+        } else {
+          seen := Ctx.TyVarMap.set(seen^, ~key=name, ~data=());
+          switch (Ctx.newest_tvar_or_var(ctx, name)) {
+          | Some(`Var(entry)) =>
+            let values = dependencies(values, entry.typ);
+            has_open_sig(entry.typ) ? [entry, ...values] : values;
+          | Some(`TVar({ kind: Singleton(def), _ })) =>
+            dependencies(values, def)
+          | Some(`TVar(_))
+          | None => values
+          };
+        }
+      );
+    List.rev(dependencies([], ty));
+  };
   switch (close) {
   | _ when List.is_empty(open_values) && !has_open_sig(ty) =>
     head_type(ctx, ty)
