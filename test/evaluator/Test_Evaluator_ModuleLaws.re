@@ -1390,8 +1390,11 @@ let same_definition =
   );
 
 /* A type is printed as it would be written where it is shown: read there, it is the
-   same type, and what would be read as another has a tag. */
-let prints_as_it_reads = (checked, ((ds, values), ds', in_module)) => {
+   same type, and what would be read as another has a tag. Try the
+   same declarations both around the use and as members of its module.
+   Naming the type at the use and naming it in a signature can require
+   different paths, even under the same shadowing. */
+let check_shown_type = (checked, ((ds, values), ds'), in_module) => {
   let around = program_text(ds) ++ "let v : " ++ ds.asked ++ " = $ in ";
   let here = e =>
     in_module
@@ -1432,6 +1435,10 @@ let prints_as_it_reads = (checked, ((ds, values), ds', in_module)) => {
       };
     },
   );
+};
+
+let prints_as_it_reads = (checked, draw) => {
+  List.iter([false, true], ~f=check_shown_type(checked, draw));
   true;
 };
 
@@ -1793,14 +1800,8 @@ let shown_cases = (~short) => {
     );
   };
   QCheck.make(
-    Gen.triple(group(0), Gen.map(fst, group(5)), Gen.bool),
-    ~print=(((ds, _), ds', in_module)) =>
-    program_text(ds)
-    ++ "let v : "
-    ++ ds.asked
-    ++ " in "
-    ++ program_text(ds')
-    ++ (in_module ? "in a module" : "")
+    Gen.pair(group(0), Gen.map(fst, group(5))), ~print=(((ds, _), ds')) =>
+    program_text(ds) ++ "let v : " ++ ds.asked ++ " in " ++ program_text(ds')
   );
 };
 

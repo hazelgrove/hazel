@@ -184,7 +184,7 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Names(xs), Names(ys)) =>
     List.equal(
       (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
-        List.equal(same, [a.name, ...a.args], [b.name, ...b.args]),
+        same(a.name, b.name) && List.equal(same, a.args, b.args),
       xs,
       ys,
     )
@@ -211,13 +211,24 @@ let same_quoted = (~input, a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =
   | (ModulePath(_), FreeName(_)) => false
   };
 
-/* A name and a path can both denote the very same module. After
-   substitution the same parameter site can instead hold two different
-   arguments. The checked path alone decides only between names. */
+/* Substitution can close A before its alias B, leaving a checked
+   path on the value and the same path on the remaining name. Once
+   both sides are values, compare them too. One parameter site can
+   have received two different arguments. */
 let rec quoted_name = (e: Exp.t) =>
   switch (e.term) {
   | Var(_)
   | Constructor(_, None) => true
+  /* In a quotation the constructor is still the name that was read.
+     Elaboration can put its declaration and implicit arguments on it.
+     A value substituted for a variable has the variable's site instead. */
+  | Constructor(c, Some(_))
+  | TypAp({ term: Constructor(c, _), _ }, _) =>
+    switch (e.annotation.quoted) {
+    | Some(FreeName(n)) =>
+      Option.exists(TyVar.as_written(n), ~f=String.equal(c))
+    | _ => false
+    }
   | Parens(root)
   | Projector(_, root)
   | Dot(root, _) => quoted_name(root)
@@ -386,9 +397,14 @@ let equality_with =
     | _
         when
           Option.is_some(same_type)
-          && Option.is_some(e1.annotation.quoted)
-          && quoted_name(e1)
-          && quoted_name(e2) =>
+          && (
+            switch (e1.annotation.quoted) {
+            | Some(ModulePath(_)) => quoted_name(e1) || quoted_name(e2)
+            | Some(FreeName(_) | HoleInput(_)) =>
+              quoted_name(e1) && quoted_name(e2)
+            | None => false
+            }
+          ) =>
       true
 
     // Expression Wildcards:
@@ -1087,7 +1103,12 @@ let equality_with =
        quotation leaves its own binders written. Use their correspondence
        at the root only. Members are labels and type arguments are types. */
     let receiver = (p, q) =>
-      if (TypWalk.is_name(p) && TypWalk.is_name(q)) {
+      /* In syntactic comparisons both correspondences are identities.
+         Do not rebuild the value correspondence for every path on
+         every name of a type when checking for evaluation reuse. */
+      if ((exp_alpha || type_alpha)
+          && TypWalk.is_name(p)
+          && TypWalk.is_name(q)) {
         let names =
           List.map(alphas_exp, ~f=((x, y)) =>
             (TyVar.of_written(x), TyVar.of_written(y))

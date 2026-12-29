@@ -128,14 +128,9 @@ let marks_in_panel = (exp: Exp.t) => {
 
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (
-    EvaluatorStep.get_status(
-      ~settings=CoreSettings.on,
-      exp,
-      Environment.empty,
-    )
-  ) {
+let offered_steps =
+    (~env=Environment.empty, exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
   };
@@ -145,7 +140,7 @@ let module_bind_steps = (x: string, exp: Exp.t) =>
   |> List.filter(~f=step =>
        Transition.equal_step_kind(
          EvaluatorStep.get_step_kind(step),
-         ModuleBind(x),
+         ModuleBind([x]),
        )
      );
 
@@ -957,11 +952,9 @@ m.two@<Int>(4)|},
             List.find(
               ~f=
                 (step: EvaluatorStep.step) =>
-                  String.equal(
-                    Transition.stepper_justification(
-                      EvaluatorStep.get_step_kind(step),
-                    ),
-                    Transition.stepper_justification(LetBind("x")),
+                  Poly.equal(
+                    EvaluatorStep.get_step_kind(step),
+                    LetBind(["x"]),
                   ),
               offered_steps(exp),
             )
@@ -983,22 +976,22 @@ m.two@<Int>(4)|},
           (
             "type T = + C(Int) in let f = C in f(1)",
             false,
-            [Transition.LetBind("f")],
+            [Transition.LetBind(["f"])],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
             true,
-            [LetBind("x"), TypFunAp],
+            [LetBind(["x"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
             false,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>",
             true,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
         ],
         ~f=((src, all, expected)) => {
@@ -1380,37 +1373,41 @@ m.two@<Int>(4)|},
              );
         List.iter(
           [
-            (Transition.LetBind("$x"), "let $x = 1 + 1 in 2", true),
-            (ModuleBind("$x"), "{ let $x = 1 + 1; let y = 2 }", true),
+            (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
+            (ModuleBind(["$x"]), "{ let $x = 1 + 1; let y = 2 }", true),
             (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
             (
-              ModuleBind("x"),
+              ModuleBind(["x"]),
               "{ let x = !false; type T = proof_of x end }",
               false,
             ),
             (
-              ModuleBind("$x"),
+              ModuleBind(["$x"]),
               "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
               false,
             ),
             (
-              ModuleBind("$x"),
+              ModuleBind(["$x"]),
               "{ let $x = 1 + 1; let $x = of_alfa_exp 2 end; let y = of_alfa_exp $x end }",
               true,
             ),
-            (LetBind("$x"), "let $x = 1 + 1 in of_alfa_exp $x end", false),
-            (CaseApply, "case 1 + 1 | $x => 2 end", true),
-            (CaseApply, "case 1 + 1 | $x => of_alfa_exp $x end end", false),
+            (LetBind(["$x"]), "let $x = 1 + 1 in of_alfa_exp $x end", false),
+            (CaseApply(["$x"]), "case 1 + 1 | $x => 2 end", true),
             (
-              CaseApply,
+              CaseApply(["$x"]),
+              "case 1 + 1 | $x => of_alfa_exp $x end end",
+              false,
+            ),
+            (
+              CaseApply(["$x"]),
               "case [1 + 1] | [] => 2 | [$x] => of_alfa_exp $x end end",
               false,
             ),
-            (FunAp, "(fun $x -> 2)(1 + 1)", true),
-            (FunAp, "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
+            (FunAp(["$x"]), "(fun $x -> 2)(1 + 1)", true),
+            (FunAp(["$x"]), "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
             /* What is quoted here is the inner `$x`. */
             (
-              LetBind("$x"),
+              LetBind(["$x"]),
               "let $x = 1 + 1 in let $x = of_alfa_exp 2 end in of_alfa_exp $x end",
               true,
             ),

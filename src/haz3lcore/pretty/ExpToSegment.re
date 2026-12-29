@@ -3127,7 +3127,16 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         always_render: true,
       })
       |> Sexplib.Sexp.to_string;
-    [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];
+    /* Draw the function’s marks on the fold while its syntax is hidden. */
+    [
+      ProjectorInit.init_or_noop_from_str(
+        ~id=Exp.rep_id(exp),
+        Fold,
+        syntax,
+        Exp(exp),
+        str,
+      ),
+    ];
   | `Text =>
     let name =
       if (String.length(f_name) >= 2) {

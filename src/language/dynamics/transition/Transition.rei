@@ -3,15 +3,15 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
@@ -25,7 +25,7 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
@@ -33,7 +33,7 @@ type step_kind =
   | RemoveUse
   | RemoveParens
   | RemoveExplicitNonlabel
-  | ModuleBind(string)
+  | ModuleBind(list(string))
   | ModuleDiscardExp;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
@@ -121,4 +121,9 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-let stepper_justification: step_kind => string;
+/* A step names its substitutions in the label or, if abbreviated, in the popup. */
+type justification = {
+  label: string,
+  popup: list(string),
+};
+let stepper_justification: step_kind => justification;

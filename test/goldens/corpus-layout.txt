@@ -4964,8 +4964,11 @@ let current_mood = ^^livelit(^emotion(0)) in
 
 # C. MODULE SIGNATURES #
 
-# Signatures use curly-brace syntax in type position: #
-# { let name : Type; type T = Type; module Name : Signature } #
+# Write a signature in curly braces in type position. #
+# { let name : Type; type T = Type; module Name : Type } #
+# Name can have any type, including another signature. #
+# A final `;` leaves a hole that can declare more members. #
+# To keep only x, write { let x : Int } with no final `;`. #
 
 # 12. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in
@@ -5140,8 +5143,10 @@ let e = Bob.email in
 === modules.hz
 # MODULES #
 
-# Modules use curly-brace syntax with semicolon-separated items. #
-# The `module` keyword supports capitalized module names. #
+# Separate items inside braces with semicolons. A final `;` #
+# leaves a hole for another item, as in { let x = 1; }. #
+# Use `module` for capitalized names. In ordinary patterns, #
+# including function parameters, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
 
 # A. MODULE CONSTRUCTION AND ACCESS #
@@ -6064,9 +6069,9 @@ people.age;
 people.name;
 # --- Type-level operators for projection and extension --- #
 
-# Type-level projection mirrors expression-level projection #
-let name_only : Person.favorite_color = "Red" in
-let age_only : Person.age = 30 in
+# Use two dots to select a type from Person, and one to select a value from alice #
+let name_only : Person..favorite_color = "Red" in
+let age_only : Person..age = 30 in
 
 # Type-level extension mirrors expression-level extension #
 type Base = (a = Int, b = Int, Int) in

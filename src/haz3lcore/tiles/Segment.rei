@@ -107,6 +107,10 @@ let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
+
+/* Whether a complete form is cut if it comes to stand at the place, because
+   one that ends earlier opens there: `let x == y = 1 in x` in a module */
+let is_cut_at: (Form.Expansion.place, Tile.t) => bool;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
@@ -138,8 +142,20 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
+  /* Share a renaming across segments, open ancestors and edits. */
+  let fresh:
+    (
+      ~make: unit => Util.Id.t=?,
+      ~renaming: ref(Util.Id.Map.t(Util.Id.t)),
+      Util.Id.t
+    ) =>
+    Util.Id.t;
   let replace:
-    (~make: unit => Util.Id.t=?, Piece.segment) =>
+    (
+      ~make: unit => Util.Id.t=?,
+      ~renaming: ref(Util.Id.Map.t(Util.Id.t))=?,
+      Piece.segment
+    ) =>
     (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
