@@ -215,6 +215,7 @@ let forms = () =>
       "let y = 1 in proof_object y == 3 end",
       "let y = 1 in type P = proof_of y == 3 end in fun (p:P) -> p",
       "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
+      "let x = 1 in type T = + A + B(proof_of x == 3 end) in case A | A => 1 | B(_) => 2 end",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",

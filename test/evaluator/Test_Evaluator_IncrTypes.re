@@ -174,6 +174,7 @@ let test_quoted_inputs = () =>
     [
       "let x = 1 in type T = proof_of x == 2 end in fun (a:T) -> a",
       "let x = 1 in type T = { ? } in fun (a:T) -> a",
+      "let x = 1 in type T = + A + B(proof_of x == 3 end) in A",
       "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
       "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
       "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",

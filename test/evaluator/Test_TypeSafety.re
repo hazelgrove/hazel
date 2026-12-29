@@ -1726,6 +1726,19 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    /* The proof in the stored type must close as its argument did. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "let x=true in type T = + B(proof_of x end) in case (B(proof_object x end) : T) | B(_) => 1 end",
+    ),
+    holds_of("let x=true in ([proof_object x end] : ?)"),
+    holds_of(
+      "let x=true in type T(t) = + B(t) in (B@<proof_of x end>(proof_object x end) : ?)",
+    ),
+    holds_of(
+      "let x=true in type T = + B({type P=proof_of x end}) in let m={type P=proof_of x end} in let x=false in (B(m) : ?)",
+    ),
     /* One substitution can close A before the name of its alias. */
     holds_of(
       ~speed=`Quick,

@@ -924,6 +924,7 @@ module Transition = (EV: EV_MODE) => {
         at: None,
       });
     | TypAp(inner, tau) =>
+      let tau = close_type(env, tau);
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
       let typ_fun_ap = tpat =>
@@ -1253,10 +1254,12 @@ module Transition = (EV: EV_MODE) => {
     | Deferral(_) =>
       let. _ = otherwise(env, d);
       Indet;
+    | Constructor(_) =>
+      let. _ = otherwise(env, Exp.map_constructor_typ(close_type(env), d));
+      Constructor;
     | Atom(_)
     | LivelitName(_)
     | LabelLit(_)
-    | Constructor(_)
     | BuiltinFun(_) =>
       let. _ = otherwise(env, d);
       Constructor;
@@ -1563,6 +1566,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
     | Cons(d1, d2, ty) =>
+      let ty = close_type(env, ty);
       let. _ = otherwise(env, (d1, d2) => Cons(d1, d2, ty) |> rewrap)
       and. d1' =
         req_final(req(env), d1 => Cons1(d1, d2, ty) |> wrap_ctx, d1)
@@ -1587,6 +1591,7 @@ module Transition = (EV: EV_MODE) => {
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
       };
     | ListConcat(d1, d2, ty) =>
+      let ty = close_type(env, ty);
       let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2, ty) |> rewrap)
       and. d1' =
         req_final(req(env), d1 => ListConcat1(d1, d2, ty) |> wrap_ctx, d1)
@@ -1607,6 +1612,7 @@ module Transition = (EV: EV_MODE) => {
         at: None,
       });
     | ListLit((ds, ty)) =>
+      let ty = close_type(env, ty);
       let. _ = otherwise(env, ds => ListLit((ds, ty)) |> rewrap)
       and. _ =
         req_all_final(

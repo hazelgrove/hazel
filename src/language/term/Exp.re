@@ -983,6 +983,39 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | ModuleExp(_) => None
   };
 
+/* The type stored on a constructor, which `Exp.map_term` does not visit:
+   [f_typ] does not see it, so callers that rewrite types must handle it. */
+let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
+  switch (exp.term) {
+  | Constructor(c, Some(Some(ty))) =>
+    let changed = f(ty);
+    phys_equal(changed, ty)
+      ? exp
+      : {
+        ...exp,
+        term: Constructor(c, Some(Some(changed))),
+      };
+  /* Any other expression stores no constructor type for [f] to rewrite: its
+     embedded types, if any, are reached by [f_typ], and its subterms by the
+     traversal that calls this helper on each of them. */
+  | _ => exp
+  };
+
+/* The same for the type stored on a constructor in a pattern. */
+let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
+  switch (Pat.term_of(pat)) {
+  | Constructor(c, Some(Some(ty))) =>
+    let changed = f(ty);
+    phys_equal(changed, ty)
+      ? pat
+      : {
+        ...pat,
+        term: Constructor(c, Some(Some(changed))),
+      };
+  /* As in [map_constructor_typ]. */
+  | _ => pat
+  };
+
 /* The names free in `e`, sorted and without duplicates, in one walk.
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
@@ -1015,6 +1048,8 @@ let free_vars_with =
       if (include_builtins) {
         find(bound, x);
       }
+    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
+      go_typ(bound, ty)
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1063,6 +1098,7 @@ let free_vars_with =
           ignore(
             TermBase.Mod.map_term(
               ~f_exp=f_exp(bound),
+              ~f_pat=f_pat(bound),
               ~f_typ=f_typ(bound),
               item,
             ),
@@ -1124,8 +1160,23 @@ let free_vars_with =
   }
   and go = (bound, e) =>
     ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
+  and f_pat = (bound, cont, p: Pat.t) => {
+    switch (p.term) {
+    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
+      go_typ(bound, ty)
+    | _ => ()
+    };
+    cont(p);
+  }
   and go_pat = (bound, p) =>
-    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
+    ignore(
+      Pat.map_term(
+        ~f_exp=f_exp(bound),
+        ~f_pat=f_pat(bound),
+        ~f_typ=f_typ(bound),
+        p,
+      ),
+    )
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(
@@ -1216,7 +1267,23 @@ let protect_quoted = (~binding, e: t) => {
       TypWalk.once_in_term((continue, ty) =>
         Typ.has_proof(ty) ? continue(ty) : ty
       );
-    ignore(map_term(~f_pat, ~f_typ=f_typ(), e));
+    /* Neither walk can skip the type stored on a constructor. A
+       quotation there can mention the binder we are renaming. */
+    let walk = (~f_exp=(continue, e) => continue(e), ~f_pat, ~f_mod=?, e) => {
+      let f_typ = f_typ();
+      let stored = ty => Typ.map_term(~f_exp, ~f_pat, ~f_typ, ty);
+      map_term(
+        ~f_exp=
+          (continue, e) => f_exp(continue, map_constructor_typ(stored, e)),
+        ~f_pat=
+          (continue, p) =>
+            f_pat(continue, map_constructor_pat_typ(stored, p)),
+        ~f_mod?,
+        ~f_typ,
+        e,
+      );
+    };
+    ignore(walk(~f_pat, e));
     let rec fresh = x => Set.mem(avoid^, x) ? fresh(Var.next_name(x)) : x;
     let changed = ref([]);
     let names =
@@ -1289,7 +1356,7 @@ let protect_quoted = (~binding, e: t) => {
       | _ => changed
       };
     };
-    (changed^, map_term(~f_exp, ~f_pat, ~f_mod, ~f_typ=f_typ(), e));
+    (changed^, walk(~f_exp, ~f_pat, ~f_mod, e));
   };
 };
 

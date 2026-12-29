@@ -8869,6 +8869,8 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       };
       ty;
     };
+    let f_pat = (continue, p) =>
+      continue(Exp.map_constructor_pat_typ(f_typ(Fn.id), p));
     let rec record = (continue, e: Exp.t) => {
       let outer = inputs^;
       inputs := String.Set.empty;
@@ -8879,7 +8881,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
         List.iter(
           List.rev(items),
           ~f=item => {
-            ignore(Mod.map_term(~f_exp=record, ~f_typ, item));
+            ignore(Mod.map_term(~f_exp=record, ~f_pat, ~f_typ, item));
             switch (dependencies(), Map.lookup(Mod.rep_id(item), m_ref^)) {
             | ([_, ..._] as more, Some(InfoMod(info))) =>
               let co_ctx = CoCtx.union([info.co_ctx, more]);
@@ -8896,7 +8898,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
             };
           },
         )
-      | _ => ignore(continue(e))
+      | _ => ignore(continue(Exp.map_constructor_typ(f_typ(Fn.id), e)))
       };
       switch (dependencies()) {
       | [] => ()
@@ -8905,7 +8907,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       inputs := Set.union(outer, inputs^);
       e;
     };
-    ignore(Exp.map_term(~f_exp=record, ~f_typ, elab));
+    ignore(Exp.map_term(~f_exp=record, ~f_pat, ~f_typ, elab));
   };
   (m_ref^, elab);
 };
