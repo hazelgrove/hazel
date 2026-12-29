@@ -522,6 +522,30 @@ let examples = [
       "let f : a -> { let z : a; type a = Int } = fun (x : a) -> { let z = x; type a = Int } in f",
     )
   ),
+  test_case("A hidden outer quantifier protects an inner one", `Quick, () =>
+    List.iter(
+      ["let g", "module G"],
+      ~f=binder => {
+        let src =
+          "let f : a -> Int = fun x -> "
+          ++ binder
+          ++ " : poly a -> a -> a = fun y -> y in "
+          ++ String.suffix(binder, 1)
+          ++ "@<Int>(1) in f@<Bool>(true)";
+        let e = elaborated(src);
+        let display = shown_with();
+        let text = shown_text(display, e);
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="typfun a"),
+        );
+        ignore(hides_only_what_is_switched_off(display, e));
+        ignore(reads_back(display, e));
+      },
+    )
+  ),
   test_case(
     "A member keeps its implicit polymorphism behind a type", `Quick, () =>
     List.iter(
