@@ -25,22 +25,47 @@ let prepare = exp => {
   StandaloneProgram.eval_info(map);
 };
 
-/* At each source site the evaluator sees the same valid program id on both runs. */
+/* At each recorded site the evaluator sees the same valid program id.
+   A livelit application must itself have an entry at its written id. */
 let stable_ids = exp => {
   open Language;
   let first = prepare(exp);
   let second = prepare(exp);
-  let f_exp = (continue, e) => {
+  let f_exp = (continue, e: Exp.t) => {
     let id = info =>
       EvalInfo.find_opt(Exp.rep_id(e), info)
-      |> Option.map(~f=(entry: EvalInfo.entry) =>
-           Exp.rep_id(entry.program_term)
-         );
+      |> Option.map(~f=(entry: EvalInfo.entry) => {
+           let term = entry.program_term;
+           let id = Exp.rep_id(term);
+           /* A use directive or type alias disappears. Its body's inserted cast can
+              disappear too under a written annotation. Check the remaining
+              body in that case, and still compare the original ids. */
+           let recorded = term =>
+             Option.is_some(EvalInfo.find_opt(Exp.rep_id(term), info));
+           let valid =
+             recorded(term)
+             || (
+               switch (e.term) {
+               | Use(_)
+               | TyAlias(_) =>
+                 recorded(StaticsBase.without_inserted_ascription(term))
+               /* Only these directives elaborate to the body alone. */
+               | _ => false
+               }
+             );
+           if (Id.equal(id, Id.invalid) || !valid) {
+             QCheck.Test.fail_reportf(
+               "Missing program entry for %s",
+               QCheck_Util.show_core_exp(e),
+             );
+           };
+           id;
+         });
     let first_id = id(first);
-    if (!Option.equal(Id.equal, first_id, id(second))
-        || Option.exists(first_id, ~f=id =>
-             Option.is_none(EvalInfo.find_opt(id, first))
-           )) {
+    let livelit = Poly.equal(Exp.cls_of_term(e.term), LivelitAp);
+    if (livelit
+        && !Option.equal(Id.equal, first_id, Some(Exp.rep_id(e)))
+        || !Option.equal(Id.equal, first_id, id(second))) {
       QCheck.Test.fail_reportf(
         "Unstable or missing id for %s",
         QCheck_Util.show_core_exp(e),
@@ -70,7 +95,7 @@ let tight_co_ctx = exp => {
       if (!String.equal(x, "$hole")
           && !Token.is_ctr(x)
           && !List.mem(read, x, ~equal=String.equal)
-          && !List.for_all(uses, ~f=in_type)) {
+          && (List.is_empty(uses) || !List.for_all(uses, ~f=in_type))) {
         QCheck.Test.fail_reportf(
           "%s is not read in %s",
           x,
@@ -84,21 +109,42 @@ let tight_co_ctx = exp => {
   true;
 };
 
-let source_laws =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
-    "Preparing a program twice gives each source site the same program id",
-    source_programs,
+let source_laws = {
+  let law = (count, name, check) => {
+    let with_livelit =
+      QuickAndSlow.aim(~minimum=10, "with a livelit application");
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count,
+      ~aims=[with_livelit],
+      name,
+      source_programs,
+      exp => {
+        if (Programs.has(
+              term =>
+                Poly.equal(
+                  Language.Exp.cls_of_term(term),
+                  Language.Exp.LivelitAp,
+                ),
+              exp,
+            )) {
+          QuickAndSlow.reach(with_livelit);
+        };
+        check(exp);
+      },
+    );
+  };
+  law(
+    150,
+    "Preparing twice keeps program ids and records livelits at their source ids",
     stable_ids,
   )
-  @ QuickAndSlow.law(
-      ~quick=4,
-      ~count=300,
+  @ law(
+      300,
       "A co-context has only names that the expression reads",
-      source_programs,
       tight_co_ctx,
     );
+};
 
 let random_law = (~quick, ~count, name, programs) => {
   let changed =
@@ -167,6 +213,10 @@ let forms = () =>
     [
       "1 2 3",
       "hint \"a\" ++ \"b\" test true end",
+      /* A cast around a bad hint disappears with it. A cast around
+         a module binding keeps its own id. */
+      "hint `x` (_=_) test true end",
+      "(module M = () in _) : (x=())",
       "let y = 1 in proof_object y == 3 end",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
@@ -251,6 +301,17 @@ let corpus = () => {
 let tests = (
   "Evaluator.ProgramEntries",
   [
+    Alcotest.test_case(
+      "A written type replaces a cast under an erased directive", `Quick, () =>
+      List.iter(
+        [
+          "(use Int in ?) : (_=Int, b=Bool)",
+          "(type U = Int in ?) : (a=Int, b=Bool)",
+        ],
+        ~f=src =>
+        ignore(stable_ids(AtOnce.exp(src)))
+      )
+    ),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
     Test_Evaluator_Prelude.known_fault(

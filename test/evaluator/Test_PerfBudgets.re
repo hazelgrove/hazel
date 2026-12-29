@@ -176,18 +176,24 @@ let livelit_edit_test = () => {
         ++ body,
       );
     let (_, prev, _) = work(exp);
+    check(
+      bool,
+      Printf.sprintf("cold run qualifies for reuse (%d steps)", prev.steps),
+      true,
+      prev.steps >= WorkerServer.incremental_min_prev_steps,
+    );
     let edited = replace_int_lit(~from=777, ~to_=778, exp);
     let (result, _, steps) = work(~prev, edited);
-    check(dhexp_typ, name, parse_exp("(144, 778)"), result);
+    check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
     within_budget(name, ~budget=168, steps);
   };
   rerun(
     "edit after a slider",
-    "let l = ^slider(12) in let r = fib(l) in let knob = 777 in (r, knob)",
+    "let l = ^slider(18) in let r = fib(l) in let knob = 777 in (r, knob)",
   );
   rerun(
     "edit a variable named slider",
-    "let slider = 777 in let l = ^slider(12) in let r = fib(l) in (r, slider)",
+    "let slider = 777 in let l = ^slider(18) in let r = fib(l) in (r, slider)",
   );
 };
 

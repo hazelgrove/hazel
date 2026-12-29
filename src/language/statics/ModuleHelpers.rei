@@ -55,7 +55,8 @@ let module_actual_type:
 let module_elab: (~module_exp_id: Id.t, Exp.t) => (Exp.t, list(Exp.t));
 /* Strips the module pattern's signature, keeping the definition checked by
    Let: its expected type may include an implicit quantifier. */
-let moduleexp_elab: Exp.t => Exp.t;
+/* The binding and its inserted casts, outermost first. */
+let moduleexp_elab: Exp.t => (Exp.t, list(Exp.t));
 /* Whether an expression of a tuple type is a module: one written out, or its
    name. */
 let names_module: Exp.t => bool;

@@ -707,13 +707,19 @@ let rec module_elab =
    that Statics' `add` ascribed because its body's type is not the expected
    one: in `module B = … in true` against an outer `B.T`, the body was
    checked where `B` is the inner module. */
-let rec moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
+let rec moduleexp_elab = (expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
-  | Let(p_elab, def_elab, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
-    |> expanded_rewrap
-  | Asc(elab, typ) => Asc(moduleexp_elab(elab), typ) |> expanded_rewrap
+  | Let(p_elab, def_elab, body_elab) => (
+      Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
+      |> expanded_rewrap,
+      [],
+    )
+  | Asc(elab, typ) =>
+    let (binding, casts) = moduleexp_elab(elab);
+    let cast =
+      Asc(StaticsBase.with_casts(binding, casts), typ) |> expanded_rewrap;
+    (binding, [cast, ...casts]);
   /* No module binding elaborates to these. */
   | Invalid(_)
   | EmptyHole
@@ -757,7 +763,7 @@ let rec moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   | Parens(_)
   | Projector(_)
   | Module(_)
-  | ModuleExp(_) => expanded_elab
+  | ModuleExp(_) => (expanded_elab, [])
   };
 };
 
