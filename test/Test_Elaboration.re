@@ -1843,6 +1843,17 @@ module RuntimeSafeElaboration = {
         ~f_exp=
           (continue, e) =>
             switch (e.term) {
+            /* Statics stores a theorem's statement as written. Like
+               its proof object, it only needs its outer names closed.
+               The pattern and the continuation are elaborated as usual. */
+            | Theorem(p, goal, body) =>
+              continue({
+                ...e,
+                term: Theorem(p, Exp.temp(ProofObject(goal)), body),
+              })
+            | ProofObject(goal) =>
+              ignore(note(~bound, Typ.temp(ProofOf(goal))));
+              e;
             | TypFun(tp, body, _) =>
               let bound = TPat.tyvars_of(tp) @ bound;
               let _ = visit(~bound, body);
@@ -1975,6 +1986,10 @@ module RuntimeSafeElaboration = {
     );
 
   let alias_tests = [
+    erroneous_names_no_alias(
+      "a free name in a theorem statement",
+      "theorem _ = use x in () in ()",
+    ),
     erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",
