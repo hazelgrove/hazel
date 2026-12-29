@@ -413,6 +413,42 @@ let aliases = d => {
   );
 };
 
+/* A transparent chain U=T and V=U still has T as a common name.
+   V can also denote a particular application or one of its fields.
+   Use the name of the direct observation as the reference and compare
+   it with the result of joining the two observations in either order. */
+let chain = d => {
+  let (definition, t) = leaf(d);
+  let (target, v) =
+    switch (d.head) {
+    | Apply => ("T", "V(" ++ ground(d) ++ ")")
+    | _ => (t, "V")
+    };
+  let origin = path(d, "A");
+  let body = fmt("{%s; type U=%s;type V=U}", definition, target);
+  let pre = fmt("module A=%s in ", wrap(d, ~declared=false, body));
+  let as_ = (owner, name) => fmt("(%s:%s.%s)", witness(d), owner, name);
+  let first = as_(origin, t);
+  let expected = observe(d, client(pre, first, "it"));
+  let join = swap => {
+    let make = b => {
+      let last = as_(b, v);
+      let (x, y) = swap ? (last, first) : (first, last);
+      fmt("if %s then %s else %s", Bool.to_string(d.other_first), x, y);
+    };
+    let rhs = by(d, origin, make);
+    let source = client(pre, rhs, "it");
+    expect(
+      source,
+      "the common name of an alias chain",
+      expected,
+      observe(d, source),
+    );
+  };
+  join(false);
+  join(true);
+};
+
 /* E. Compare one field at a time. All the leaves have the same type,
    so a positional zip instead of a join by label passes type equality. */
 let order = d => {
@@ -1386,6 +1422,14 @@ let entries = [
     ],
     "a quoted value has the same owner through a second name",
     proof_alias,
+  ),
+  law(
+    ~quick=2,
+    ~count=96,
+    ~parts=3,
+    ~more=aliases_used,
+    "the shared name survives a chain of signature definitions",
+    chain,
   ),
 ];
 
