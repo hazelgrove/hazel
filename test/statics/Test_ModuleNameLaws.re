@@ -1892,6 +1892,34 @@ module Abstract = {
     expect(c.source, "read through a second name", "0", value(c));
   };
 
+  /* A second name survives within Q even when both original owners
+     have been shadowed. The two fields may share their signature,
+     never their abstract type. */
+  let survivor = e => {
+    let d = e.d;
+    let i = "module I=" ++ wrap(d, ~declared=false, "A");
+    let j = "module J=" ++ wrap(d, ~declared=false, "B");
+    let bundle = d.other_first ? i ++ "; " ++ j : j ++ "; " ++ i;
+    let pre =
+      scope(e, e.repr, false)
+      ++ fmt(
+           "module B:Id=%s in let saved=B.x in module Q={%s} in module A={} in module B={} in let it=saved in ",
+           implementation(e, e.repr, true),
+           bundle,
+         );
+    let right = path(d, "Q.J");
+    let wrong = path(d, "Q.I");
+    let use = root => pre ++ fmt("%s.read(it)", root);
+    let c = closed(use(right));
+    let (ctx, ty) = at_it(c);
+    reads(c.source, ctx, ty, inspect(ctx, ty));
+    if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, right ++ ".T"))) {
+      fail(c.source, "the surviving name has another owner");
+    };
+    expect(c.source, "result through a nested alias", "0", value(c));
+    ignore(reject(use(wrong)));
+  };
+
   let fresh = e => {
     let pre = scope(e, e.repr, false);
     let other = e.d.other_first ? "A" : implementation(e, e.repr, false);
@@ -2329,6 +2357,15 @@ module Abstract = {
       ],
       "manifest siblings use the realized type inside and its owner outside",
       dependent,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("nested paths", e => !List.is_empty(e.d.inside)),
+        ("reversed entries", e => !e.d.other_first),
+      ],
+      "a shadowed owner still has a readable path through its submodule alias",
+      survivor,
     ),
   ];
   let variable_law =
