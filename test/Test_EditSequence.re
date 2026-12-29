@@ -71,6 +71,48 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+let empty_log_model: LogSidebar.Model.t = {
+  messages: [],
+  is_playing: false,
+  current_step: 0,
+  total_steps: 0,
+  show_details: false,
+};
+
+let with_fake_dom = f => {
+  module Js = Js_of_ocaml.Js;
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      (
+        "getElementById",
+        Js.Unsafe.inject(
+          Js.wrap_callback(id =>
+            if (String.equal(Js.to_string(id), "ninja-keys")) {
+              Js.Unsafe.obj([||]);
+            } else {
+              Js.Unsafe.inject(Js.null);
+            }
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let view_page = (m: History.Model.t): unit =>
+  with_fake_dom(() =>
+    ignore(
+      Page.View.view(
+        ~log_model=empty_log_model,
+        ~get_log_and=_ => (),
+        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+        m.current,
+      ),
+    )
+  );
+
 let step = (clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
@@ -769,6 +811,46 @@ let split_comment =
     },
   );
 
+/* Splitting the comment exposes three spaces, the distance from
+   the first opening parenthesis to the next. */
+let recut_ids =
+  Alcotest.test_case(
+    "wrapping the end of a comment preserves the following pairs",
+    `Quick,
+    () => {
+      let pairs = m =>
+        zipper(m)
+        |> Zipper.zip
+        |> Segment.tiles
+        |> List.filter_map(~f=t =>
+             List.equal(String.equal, Tile.effective_label(t), ["(", ")"])
+               ? Some(Util.Id.show(t.id)) : None
+           );
+      let play = selection =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, _, after) =>
+              switch (key) {
+              | Edit(Insert(_)) =>
+                let ids = pairs(before);
+                Alcotest.(check(int))("pairs", 2, List.length(ids));
+                Alcotest.(check(list(string)))(
+                  "same pairs",
+                  ids,
+                  pairs(after),
+                );
+              | _ => ()
+              },
+          [Edit(Paste("#   b#\n(1)(2)"))]
+          @ selection
+          @ [Edit(Insert("\""))],
+        );
+      play([click(at(4)), shift(Line(Right))]);
+      play([Edit(Select(PointToPoint((at(6), at(4)))))]);
+    },
+  );
+
 /* After accepting a case around a bare rule, break the new end.
    Pretty puts the remaining case on a line of its own. The rule
    needs another wrapper while the first case still owns its ID. */
@@ -889,6 +971,69 @@ let recut_caret =
     },
   );
 
+/* The paste both expands a livelit and opens a comment after it.
+   The inner offset belongs to the comment. */
+let livelit_comment =
+  Alcotest.test_case(
+    "expanding a pasted livelit leaves the caret in the following comment",
+    `Quick,
+    () => {
+      let play = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, after) =>
+              switch (key) {
+              | Redo
+              | Edit(Insert("x")) =>
+                let z = zipper(after);
+                let (left, _) = z.relatives.siblings;
+                Alcotest.(check(bool))(
+                  "livelit",
+                  true,
+                  switch (List.last(left)) {
+                  | Some(Projector({ kind: Livelit, _ })) => true
+                  | _ => false
+                  },
+                );
+                Alcotest.(check(option(string)))(
+                  "inside comment",
+                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Zipper.caret_token(z),
+                );
+              | _ => ()
+              },
+          keys @ [Undo, Redo, Edit(Insert("x"))],
+        );
+      List.iter(["^slider", "^emotion"], ~f=name =>
+        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
+      );
+      let stop = Util.Point.mk(~row=1, ~col=10);
+      play([
+        Edit(Paste("#ab#\n#^slider #\n#c#")),
+        Edit(Select(PointToPoint((at(2), stop)))),
+        Edit(Copy),
+        PasteClipboard,
+      ]);
+    },
+  );
+
+let select_across_pastes =
+  Alcotest.test_case(
+    "select across two type declarations pasted one after the other",
+    `Quick,
+    () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      [
+        Edit(Paste("type A(x, y) = (x, y) in ")),
+        Edit(Paste("type B(x, y) = (y, x) in 0")),
+        Edit(Select(All)),
+      ],
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -896,8 +1041,11 @@ let tests = (
     across_forms,
     multiline,
     split_comment,
+    recut_ids,
     wrap_again,
     recut_caret,
+    livelit_comment,
+    select_across_pastes,
     ...law("No sequence of edits raises"),
   ],
 );

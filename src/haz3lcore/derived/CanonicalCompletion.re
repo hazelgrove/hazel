@@ -3066,9 +3066,8 @@ let virtual_segment = (source, landed) =>
 /* The semantic reading, the decoration queries and All share one plan
    per source. Only the view needs the positions of the chips. */
 let plan =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=64,
+  BoundedMemo.general(
+    ~bound=64,
     seg => {
       let result = complete_segment_deep(~sort=Sort.Exp, seg);
       let visible = {

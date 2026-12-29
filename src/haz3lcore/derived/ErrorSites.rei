@@ -1,6 +1,7 @@
 /* A hidden type abstraction's mark goes on its visible body. Syntax folded
    away altogether uses the nearest measured ancestor. Enclosing tuple
-   parentheses are drawn alongside the tuple's own mark. */
+   parentheses are drawn alongside the tuple's own mark, and the mark on a
+   projection's label is drawn on its projection. */
 
 let located:
   (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>

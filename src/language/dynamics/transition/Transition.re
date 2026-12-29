@@ -101,15 +101,17 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
+  /* In substitution mode these steps carry the names they substitute,
+     in pattern order. See stepper_justification. */
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
@@ -123,7 +125,7 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
@@ -157,10 +159,10 @@ let provenance_of_kind: step_kind => provenance =
   | VarLookup
   | Seq
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(_)
+  | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
   | UnOp(_)
@@ -171,8 +173,8 @@ let provenance_of_kind: step_kind => provenance =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
-  | FixUnwrap
+  | CaseApply(_)
+  | FixUnwrap(_)
   | RemoveTypeAlias
   | RemoveUse => Proper
   | WrapClosure
@@ -205,20 +207,20 @@ let provenance_of_kind: step_kind => provenance =
    answer is not used. */
 let stays_in_place: step_kind => bool =
   fun
-  | FunAp
+  | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
-  | TypFunAp
+  | TypFunAp(_)
   | AscriptionAp
   | Dot
   | VarLookup => false
   | InvalidStep
   | Seq
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(_)
   | FixClosure
   | UpdateTest
   | BuiltinWrap
@@ -230,7 +232,7 @@ let stays_in_place: step_kind => bool =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(_)
   | CompleteClosure
   | CompleteFilter
   | Ascription
@@ -644,6 +646,14 @@ module Transition = (EV: EV_MODE) => {
       | _ => l
       };
 
+    /* Only the stepper displays names. Avoid walking patterns again on
+       every call in the live evaluator. */
+    let step_vars =
+      switch (mode) {
+      | `Environment => (_ => [])
+      | `Substitution => Pat.bound_vars
+      };
+
     // Transition rules
     switch (term) {
     | Var(x) =>
@@ -688,20 +698,11 @@ module Transition = (EV: EV_MODE) => {
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
       let { matches, samples } = matches(targets, dp, d1');
-      let matches_str = {
-        switch (matches) {
-        | IndetMatch
-        | DoesNotMatch => ""
-        | Matches(env) =>
-          env |> List.rev_map(~f=fst) |> String.concat(~sep=", ")
-        };
-      };
-
       switch (matches) {
       | IndetMatch
       | DoesNotMatch => Indet
-      | Matches(env') =>
-        let env' = Environment.add_bindings(env, env');
+      | Matches(bindings) =>
+        let env' = Environment.add_bindings(env, bindings);
         Step({
           expr: subst_env(env', d2),
           side_effects: [
@@ -711,7 +712,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: LetBind(matches_str),
+          kind: LetBind(step_vars(dp)),
           is_value: false,
         });
       };
@@ -730,7 +731,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: TheoremBind,
+        kind: TheoremBind(step_vars(dp)),
         is_value: false,
       });
     | Theorem(_) =>
@@ -811,7 +812,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: FixUnwrap,
+        kind: FixUnwrap(step_vars(dp)),
         is_value: false,
       });
     | Test(d'') =>
@@ -865,6 +866,19 @@ module Transition = (EV: EV_MODE) => {
     | TypAp(inner, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
+      let typ_fun_ap = tpat =>
+        switch (mode) {
+        | `Environment => TypFunAp([])
+        | `Substitution =>
+          /* A cast can name a hole like another parameter. Use the binders
+             as printed for a type function, or its scheme for a constructor. */
+          let shown =
+            Any.written_apart(Exp(d'))
+            |> Any.is_exp
+            |> Option.bind(~f=Exp.tpat_binder)
+            |> Option.value(~default=tpat);
+          TypFunAp(List.map(TPat.tyvars_of(shown), ~f=TyVar.written));
+        };
       let instantiate = (tpat, body) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(args, binders, body);
@@ -881,7 +895,7 @@ module Transition = (EV: EV_MODE) => {
             Ascriptions.transition_multiple(generated(Asc(d'', ty)))
             |> fast_copy(rep_id(d)),
           side_effects: [],
-          kind: TypFunAp,
+          kind: typ_fun_ap(tpat),
           is_value: true,
         });
       /* Under a cast that failed, and one more. */
@@ -913,7 +927,7 @@ module Transition = (EV: EV_MODE) => {
             )
             |> rewrap,
           side_effects: [],
-          kind: TypFunAp,
+          kind: typ_fun_ap(tpat),
           is_value: true,
         });
       /* Only a polymorphic constructor is specialized in place; anything else
@@ -937,7 +951,7 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [
               RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
             ],
-            kind: TypFunAp,
+            kind: typ_fun_ap(utpat),
             is_value: false,
           })
         };
@@ -1098,7 +1112,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp,
+              kind: FunAp(step_vars(dp)),
               is_value: false,
             });
           };
@@ -1122,7 +1136,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp,
+              kind: FunAp(step_vars(dp)),
               is_value: false,
             })
           };
@@ -1540,7 +1554,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: CaseApply,
+          kind: CaseApply(step_vars(dp)),
           is_value: false,
         })
       | None =>
@@ -1680,11 +1694,11 @@ module Transition = (EV: EV_MODE) => {
 let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   fun
   | LetBind(_)
-  | TheoremBind
+  | TheoremBind(_)
   | Seq
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(_)
+  | FunAp(_)
   | DeferredAp
   | BuiltinAp(_)
   | BinOp(_)
@@ -1693,7 +1707,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | ListCons
   | ListConcat
   | TupleExtension => false
-  | CaseApply => !settings.show_case_steps
+  | CaseApply(_) => !settings.show_case_steps
   | Projection // TODO(Matt): We don't want to show projection to the user
   | Conditional(_)
   | RemoveTypeAlias
@@ -1702,7 +1716,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | VarLookup => false
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
-  | FixUnwrap => !settings.show_fixpoints
+  | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
@@ -1713,24 +1727,51 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveParens
   | RemoveExplicitNonlabel => true;
 
-let stepper_justification: step_kind => string =
+type justification = {
+  label: string,
+  popup: list(string),
+};
+
+let plain = label => {
+  label,
+  popup: [],
+};
+
+/* Measure the names together, including the separators. A few long names
+   can fill the line, while many short ones can still fit. */
+let naming = (label, link, vars) =>
+  if (List.is_empty(vars)) {
+    plain(label);
+  } else {
+    let names = String.concat(~sep=", ", vars);
+    if (Unicode.Width.columns_of_string(names) <= 20) {
+      plain(label ++ link ++ names);
+    } else {
+      {
+        label: label ++ link ++ "...",
+        popup: vars,
+      };
+    };
+  };
+
+let stepper_justification: step_kind => justification =
   fun
-  | LetBind(s) => "substitution for " ++ s
-  | TheoremBind => "theorem substitution"
-  | RecordTheorem => "record theorem"
-  | Seq => "sequence"
-  | FixUnwrap => "unroll fixpoint"
-  | UpdateTest => "update test"
-  | TypFunAp => "apply type function"
-  | FunAp => "apply function"
-  | DeferredAp => "deferred application"
-  | BuiltinWrap => "wrap builtin"
-  | BuiltinAp(s) => "evaluate " ++ s
+  | LetBind(xs) => naming("substitution", " for ", xs)
+  | TheoremBind(xs) => naming("theorem substitution", " for ", xs)
+  | RecordTheorem => plain("record theorem")
+  | Seq => plain("sequence")
+  | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
+  | UpdateTest => plain("update test")
+  | TypFunAp(xs) => naming("apply type function", ", substituting ", xs)
+  | FunAp(xs) => naming("apply function", ", substituting ", xs)
+  | DeferredAp => plain("deferred application")
+  | BuiltinWrap => plain("wrap builtin")
+  | BuiltinAp(s) => plain("evaluate " ++ s)
   | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus))
   | BinOp(SInt(Plus | Minus | Times | Power | Divide))
   | BinOp(Nat(Plus | Minus | Times | Power | Divide))
   | BinOp(Float(Plus | Minus | Times | Power | Divide))
-  | BinOp(Int(Plus | Minus | Times | Power | Divide)) => "arithmetic"
+  | BinOp(Int(Plus | Minus | Times | Power | Divide)) => plain("arithmetic")
   | BinOp(Nat(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual))
   | BinOp(Int(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual))
   | BinOp(
@@ -1738,29 +1779,30 @@ let stepper_justification: step_kind => string =
     )
   | BinOp(
       Float(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual),
-    ) => "comparison"
+    ) =>
+    plain("comparison")
   | BinOp(Float(Equals | NotEquals))
-  | BinOp(Poly(Equals | NotEquals)) => "check equality"
-  | BinOp(String(Concat)) => "string manipulation"
+  | BinOp(Poly(Equals | NotEquals)) => plain("check equality")
+  | BinOp(String(Concat)) => plain("string manipulation")
   | UnOp(Bool(Not))
-  | BinOp(Bool(_)) => "boolean logic"
-  | Conditional(_) => "conditional"
-  | ListCons => "list manipulation"
-  | ListConcat => "list manipulation"
-  | CaseApply => "case selection"
-  | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
-  | InvalidStep => "error"
-  | VarLookup => "variable lookup"
+  | BinOp(Bool(_)) => plain("boolean logic")
+  | Conditional(_) => plain("conditional")
+  | ListCons => plain("list manipulation")
+  | ListConcat => plain("list manipulation")
+  | CaseApply(xs) => naming("case selection", ", substituting ", xs)
+  | Projection => plain("projection") // TODO(Matt): We don't want to show projection to the user
+  | InvalidStep => plain("error")
+  | VarLookup => plain("variable lookup")
   | AscriptionAp
-  | Ascription => "ascription transition"
-  | FixClosure => "fixpoint closure"
-  | CompleteFilter => "complete filter"
-  | CompleteClosure => "complete closure"
-  | WrapClosure => "wrap closure"
-  | RemoveTypeAlias => "define type"
-  | RemoveUse => "set use type"
-  | RemoveParens => "remove parentheses"
-  | RemoveExplicitNonlabel => "drop explicit non-label"
-  | Dot => "Labeled tuple access"
-  | TupleExtension => "Tuple extension"
-  | MarkIncomparable => "mark equality as incomparable";
+  | Ascription => plain("ascription transition")
+  | FixClosure => plain("fixpoint closure")
+  | CompleteFilter => plain("complete filter")
+  | CompleteClosure => plain("complete closure")
+  | WrapClosure => plain("wrap closure")
+  | RemoveTypeAlias => plain("define type")
+  | RemoveUse => plain("set use type")
+  | RemoveParens => plain("remove parentheses")
+  | RemoveExplicitNonlabel => plain("drop explicit non-label")
+  | Dot => plain("Labeled tuple access")
+  | TupleExtension => plain("Tuple extension")
+  | MarkIncomparable => plain("mark equality as incomparable");

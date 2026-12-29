@@ -276,12 +276,9 @@ and in_pat =
   };
 }
 
-/* Only an expression in the type has anything to substitute for. */
+/* Only an expression in the type has anything to substitute for. Patterns
+   embedded in a type (a signature's SigLet or a malformed MultiHole) do not
+   scope over an outer body, so continue into them to substitute their
+   embedded expressions without renaming their names. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(
-    ~f_exp=_ => go(avoid, env),
-    ~f_pat=
-      (_, _) =>
-        failwith("patterns should be handled separately in substitution"),
-    typ,
-  );
+  Typ.map_term(~f_exp=_ => go(avoid, env), typ);
