@@ -1232,16 +1232,14 @@ module Said = {
     | Open_and_itself;
 
   type pat =
-    | Wild
-    | Hole
-    | Int(int)
-    | Bool(bool)
+    /* `_` or `?`, which say nothing */
+    | Silent(string)
+    /* of the type first named: `1`, `true` or `(_ : Bool)` */
+    | Leaf(string, string)
     | Nil
     | Cons(pat, pat)
     | Tuple(list((option(string), pat)))
-    | Ctr(string, string, option(pat))
-    /* `(_ : Bool)` */
-    | Some_bool;
+    | Ctr(string, string, option(pat));
 
   /* `A` is of the last of the two sums that have one, and must be ascribed to
      be of the other. */
@@ -1276,32 +1274,25 @@ module Said = {
     Option.value_map(label, ~default="", ~f=l => l ++ eq) ++ print(x);
   let rec print = (p: pat): string =>
     switch (p) {
-    | Wild => "_"
-    | Hole => "?"
-    | Int(n) => Int.to_string(n)
-    | Bool(b) => Bool.to_string(b)
+    | Silent(text)
+    | Leaf(_, text) => text
     | Nil => "[]"
     | Cons(hd, tl) => "(" ++ print(hd) ++ " :: " ++ print(tl) ++ ")"
     | Tuple(ps) => "(" ++ commas(List.map(ps, ~f=entry("=", print))) ++ ")"
     | Ctr("S", "A", _) => "(A : S)"
     | Ctr(_, c, None) => c
     | Ctr(_, c, Some(p)) => c ++ "(" ++ print(p) ++ ")"
-    | Some_bool => "(_ : Bool)"
     };
 
   type form =
-    | Of_int
-    | Of_bool
+    | Of_leaf(string)
     | Of_list
     | Of_tuple(list(option(string)))
     | Of_sum(string);
   let form = (p: pat): option(form) =>
     switch (p) {
-    | Wild
-    | Hole => None
-    | Int(_) => Some(Of_int)
-    | Bool(_)
-    | Some_bool => Some(Of_bool)
+    | Silent(_) => None
+    | Leaf(typ, _) => Some(Of_leaf(typ))
     | Nil
     | Cons(_) => Some(Of_list)
     | Tuple(ps) =>
@@ -1314,39 +1305,30 @@ module Said = {
   let rec elements = (p: pat): list(pat) =>
     switch (p) {
     | Cons(hd, tl) => [hd, ...elements(tl)]
-    | Wild
-    | Hole
-    | Int(_)
-    | Bool(_)
+    | Silent(_)
+    | Leaf(_)
     | Nil
     | Tuple(_)
-    | Ctr(_)
-    | Some_bool => []
+    | Ctr(_) => []
     };
   let fields = (p: pat) =>
     switch (p) {
     | Tuple(ps) => Some(ps)
-    | Wild
-    | Hole
-    | Int(_)
-    | Bool(_)
+    | Silent(_)
+    | Leaf(_)
     | Nil
     | Cons(_)
-    | Ctr(_)
-    | Some_bool => None
+    | Ctr(_) => None
     };
   let argument_of = (c, p: pat) =>
     switch (p) {
     | Ctr(_, d, arg) when String.equal(c, d) => arg
     | Ctr(_)
-    | Wild
-    | Hole
-    | Int(_)
-    | Bool(_)
+    | Silent(_)
+    | Leaf(_)
     | Nil
     | Cons(_)
-    | Tuple(_)
-    | Some_bool => None
+    | Tuple(_) => None
     };
 
   /* What the patterns at one place say of it */
@@ -1360,8 +1342,7 @@ module Said = {
     | [_, _, ..._] =>
       contradiction();
       "?";
-    | [Of_int] => "Int"
-    | [Of_bool] => "Bool"
+    | [Of_leaf(typ)] => typ
     | [Of_list] => "[" ++ said(List.concat_map(ps, ~f=elements)) ++ "]"
     | [Of_tuple(_)] =>
       let rows = List.filter_map(ps, ~f=fields);
@@ -1449,21 +1430,22 @@ module Said = {
     switch (int_bound(19, rs)) {
     | 0
     | 1
-    | 2 => Wild
-    | 3 => Hole
+    | 2 => Silent("_")
+    | 3 => Silent("?")
     | _ when !is_known && stray > 0 && int_bound(stray, rs) == 0 =>
       gen_at(~stray=0, gen_shape(1, rs), rs)
     | _ =>
       switch (shape) {
-      | At_int => Int(int_bound(1, rs))
-      | At_bool => int_bound(9, rs) == 0 ? Some_bool : Bool(bool(rs))
+      | At_int => Leaf("Int", oneof_list(["0", "1"], rs))
+      | At_bool =>
+        Leaf("Bool", oneof_list(["true", "false", "(_ : Bool)"], rs))
       | At_list(elem) =>
         switch (int_bound(4, rs)) {
         | 0
         | 1 => Nil
         | 2 => Cons(at(elem, rs), Nil)
-        | 3 => Cons(at(elem, rs), Wild)
-        | _ => Cons(at(elem, rs), Cons(at(elem, rs), Wild))
+        | 3 => Cons(at(elem, rs), Silent("_"))
+        | _ => Cons(at(elem, rs), Cons(at(elem, rs), Silent("_")))
         }
       | At_tuple(entries) =>
         let ps = List.map(entries, ~f=((l, shape)) => (l, at(shape, rs)));
@@ -1489,7 +1471,7 @@ module Said = {
             let rest =
               switch (int_bound(3, rs)) {
               | 0
-              | 1 => Wild
+              | 1 => Silent("_")
               | 2 => Ctr("G", "Y", None)
               | _ => gen_at(~stray, ~is_known=true, shape, rs)
               };

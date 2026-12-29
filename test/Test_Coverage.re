@@ -838,10 +838,6 @@ let ctr_at_type_without_ctrs_tests =
         "Function type, tuple",
         "case ((fun x -> x), true) | (((1, 2) : ?), true) => () end",
       ),
-      (
-        "Unknown type, tuple",
-        "case ((1 : ?), true) | ((1, 2), true) => () end",
-      ),
     ]
     |> List.map(~f=((name, src)) =>
          inexhaustive_witnesses(
@@ -849,6 +845,13 @@ let ctr_at_type_without_ctrs_tests =
            src,
            [tuple([wild(), bool(false)])],
          )
+       )
+    |> List.cons(
+         inexhaustive_witnesses(
+           "An unknown type is that of a tuple beside it",
+           "case ((1 : ?), true) | ((1, 2), true) => () end",
+           [tuple([tuple([int(1), int(2)]), bool(false)])],
+         ),
        )
   );
 
@@ -1845,6 +1848,7 @@ let unknown_scrutinee_tuples_of_many_lengths =
     | (x, y, z) => 2
     | {{{(x, y, z)}}} => 3
     | {{{(a, b)}}} => 4
+    | _ => 5
     end|},
     [Marks([Redundant]), Marks([Redundant])],
   );
@@ -2166,7 +2170,7 @@ let label_type_in_entry =
 let labeled_pattern_irredundant =
   no_errors_editor_parse(
     "A label against an unknown value: another label is not redundant",
-    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 end",
+    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 | _ => 3 end",
   );
 
 let labeled_entry_irredundant =
