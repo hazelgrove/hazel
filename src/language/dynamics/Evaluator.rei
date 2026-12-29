@@ -13,6 +13,7 @@ type limited_result =
 
 let evaluate:
   (
+    ~record_trace: bool=?,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),
@@ -72,6 +73,8 @@ let run_yielding_slice:
   (~step_budget: int, yielding_evaluation) => yielding_result;
 
 let yielding_step_count: yielding_evaluation => int;
+
+let has_completed_streaming_entries: yielding_evaluation => bool;
 
 let drain_streaming_outbox:
   yielding_evaluation => IncrEval.outbox(EvaluatorState.t);

@@ -120,6 +120,9 @@ let rec evaluate =
              (IncrEval.reuse_check). */
           ~same: Equality.equality,
           ~track_reuse: bool,
+          ~record_trace: bool,
+          ~take_sample_slot: Id.t => bool,
+          ~allow_call_enter: Id.t => bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
              merged into those of the one around it at every level. */
@@ -151,7 +154,17 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(
+      ~same,
+      ~prev,
+      ~track_reuse,
+      ~record_trace,
+      ~take_sample_slot,
+      ~allow_call_enter,
+      ~cache,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -250,7 +263,17 @@ let rec evaluate =
       );
 
     let (call_stack, new_state) =
-      EvaluatorState.update(eval_info, state^, call_stack, env, exp, effects);
+      EvaluatorState.update(
+        ~record_trace,
+        ~allow_call_enter,
+        ~take_sample_slot,
+        eval_info,
+        state^,
+        call_stack,
+        env,
+        exp,
+        effects,
+      );
 
     state := new_state;
     update_outbox_current(state^);
@@ -375,13 +398,16 @@ let rec evaluate =
      * that scope over subtree re-evaluation; deferred.) */
     switch (Id.Map.find(eval_info.targets, expr_id)) {
     | Some(probe)
-        when !continues_delegation(expr_id, call_stack, delegations) =>
+        when
+          !continues_delegation(expr_id, call_stack, delegations)
+          && take_sample_slot(expr_id) =>
       /* The probe sample for THIS expression uses the call_stack it was
        * entered with, before any RecordStackFrame inside it; the updated
        * call_stack is what recursive evaluation passes to inner
        * expressions, so they see the app_id. */
       state :=
         EvaluatorState.record_event(
+          ~record_trace,
           state^,
           ObsTrace.SpanOpen({
             syntax_id: expr_id,
@@ -406,6 +432,7 @@ let rec evaluate =
        * and lands the sample in state.probes. */
       state :=
         EvaluatorState.record_event(
+          ~record_trace,
           state^,
           ObsTrace.SpanClose({
             syntax_id: expr_id,
@@ -588,6 +615,7 @@ let finish = (~env, e: DHExp.t): Exp.t =>
  * trampoline, and its final state, to be asked for once that has run. */
 let prepare_evaluation =
     (
+      ~record_trace=false,
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
@@ -610,6 +638,35 @@ let prepare_evaluation =
       track_reuse
         ? IncrEval.clean_reuse_map_of_env(env) : IncrEval.empty_reuse_map
     };
+  /* Cap samples and open spans per probe id so diverging recursive functions
+   * with probes stay bounded in memory until timeout. Once a probe reaches
+   * Sample.max_samples_per_probe, the next attempt marks it saturated
+   * (max + 1) so neither SpanOpen nor CallEnter allocates further data. */
+  let sample_counts: Hashtbl.t(Id.t, int) =
+    Hashtbl.create(~size=16, (module Id.Key));
+  let take_sample_slot = (id: Id.t): bool =>
+    switch (Hashtbl.find(sample_counts, id)) {
+    | None =>
+      Hashtbl.set(sample_counts, ~key=id, ~data=1);
+      true;
+    | Some(n) when n < Sample.max_samples_per_probe =>
+      Hashtbl.set(sample_counts, ~key=id, ~data=n + 1);
+      true;
+    | Some(n) =>
+      if (n == Sample.max_samples_per_probe) {
+        Hashtbl.set(
+          sample_counts,
+          ~key=id,
+          ~data=Sample.max_samples_per_probe + 1,
+        );
+      };
+      false;
+    };
+  let allow_call_enter = (id: Id.t): bool =>
+    switch (Hashtbl.find(sample_counts, id)) {
+    | Some(n) => n <= Sample.max_samples_per_probe
+    | None => false
+    };
   let state = ref(EvaluatorState.empty);
   let cache = ref(IncrEval.empty);
   let result =
@@ -617,6 +674,9 @@ let prepare_evaluation =
       ~same=Equality.syntactic_with_annotations_remembering(),
       ~prev,
       ~track_reuse,
+      ~record_trace,
+      ~take_sample_slot,
+      ~allow_call_enter,
       ~eval_info,
       ~call_stack=CallStack.empty,
       ~in_place=true,
@@ -693,6 +753,9 @@ let start_yielding_evaluation =
     continuation: Trampoline.Yielding.start(result),
   };
 };
+
+let has_completed_streaming_entries = (evaluation: yielding_evaluation): bool =>
+  !IncrEval.is_empty(evaluation.outbox^.completed);
 
 let drain_streaming_outbox =
     (evaluation: yielding_evaluation): IncrEval.outbox(EvaluatorState.t) => {
@@ -784,6 +847,7 @@ let evaluate_counting_work =
 
 let evaluate =
     (
+      ~record_trace=false,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -792,6 +856,7 @@ let evaluate =
     : (Exp.t, EvaluatorState.t) => {
   let (final_state, result) =
     prepare_evaluation(
+      ~record_trace,
       ~prev,
       ~eval_info,
       ~env,

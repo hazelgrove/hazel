@@ -243,6 +243,7 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  slices: int,
 };
 
 type runtime =
@@ -371,10 +372,21 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, request_id, key, evaluation) => {
-  let update = Language.Evaluator.drain_streaming_outbox(evaluation);
-  post_stream_update(model, request_id, key, update);
-};
+/* Stream current-only (in-progress) probe updates on power-of-two slices
+ * (1, 2, 4, 8, ...): gives instant first-slice feedback without re-marshaling
+ * the entire cumulative probe map on every 5,000-step slice during divergence
+ * (O(log S) instead of O(S^2) serialization). Completed top-level entries
+ * always stream immediately. */
+let should_stream_current = (slices: int): bool =>
+  slices > 0 && slices land (slices - 1) == 0;
+
+let flush_stream_update =
+    (~allow_current_only=true, model, request_id, key, evaluation) =>
+  if (allow_current_only
+      || Language.Evaluator.has_completed_streaming_entries(evaluation)) {
+    let update = Language.Evaluator.drain_streaming_outbox(evaluation);
+    post_stream_update(model, request_id, key, update);
+  };
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. */
@@ -416,6 +428,7 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
             remaining,
             completed,
             evaluation,
+            slices: 0,
           }),
       };
       model;
@@ -467,7 +480,14 @@ and run_scheduled_slice = model => {
       );
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running.request_id, running.key, evaluation);
+      let slices = running.slices + 1;
+      flush_stream_update(
+        ~allow_current_only=should_stream_current(slices),
+        model,
+        running.request_id,
+        running.key,
+        evaluation,
+      );
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(
@@ -482,6 +502,7 @@ and run_scheduled_slice = model => {
             Running({
               ...running,
               evaluation,
+              slices,
             }),
         };
         model;

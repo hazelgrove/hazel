@@ -85,6 +85,7 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  slices: int,
 };
 type runtime =
   | Idle
