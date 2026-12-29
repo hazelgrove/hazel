@@ -765,13 +765,31 @@ let captured_modules = exp => {
   let bindings = ref([]);
   let taken =
     lazy({
-      let names = ref(Exp.free_vars(exp));
+      let names = ref([]);
       let add = x => names := [x, ...names^];
       ignore(
         TermBase.Exp.map_term(
+          ~f_exp=
+            (go, e) => {
+              switch (e.term) {
+              | Var(x)
+              | Constructor(x, _)
+              | BuiltinFun(x) => add(x)
+              | DrvQuote(d, _) =>
+                List.iter(DrvTermBase.Any.quoted_names(d), ~f=add)
+              | _ => ()
+              };
+              go(e);
+            },
+          ~f_mod=
+            (go, item) => {
+              List.iter(Mod.labels(item), ~f=add);
+              go(item);
+            },
           ~f_pat=
             (go, p) => {
               switch (p.term) {
+              | Constructor(x, _)
               | Var(x) => add(x)
               | _ => ()
               };
@@ -788,6 +806,9 @@ let captured_modules = exp => {
       );
       names;
     });
+  /* The fresh binder surrounds the whole printed answer. Keep
+     every name it could hide or be hidden by on reading, including
+     constructors, builtins, and already evaluated module members. */
   let capture = (continue, value: TermBase.Exp.t) =>
     switch (value.annotation.quoted, value.term) {
     | (Some(ModulePath(path)), Module(_)) =>

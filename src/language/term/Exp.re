@@ -1178,13 +1178,26 @@ let protect_quoted = (~binding, e: t) => {
   let visit = (bound: Binding.s, e: t, x) =>
     if (Option.is_some(e.annotation.quoted)) {
       switch (source(e, x)) {
-      | Some(site) when List.exists(bound, ~f=b => Id.equal(b.id, site)) =>
-        switch (List.find(bound, ~f=b => String.equal(x, b.name))) {
+      | Some(site) =>
+        let same = (b: Binding.t) => String.equal(x, b.name);
+        switch (List.find(bound, ~f=same)) {
         | Some({ id, _ }) when !Id.equal(site, id) =>
-          captured := [(site, x), ...captured^]
+          if (List.exists(bound, ~f=b => Id.equal(b.id, site))) {
+            captured := [(site, x), ...captured^];
+          } else {
+            /* A quotation may already have lost its binding, as
+               when it names a sibling in a signature (ProofEscapes).
+               That binder cannot be renamed here. Keep substitution
+               from supplying any unrelated value of the same name. */
+            List.iter(bound, ~f=b =>
+              if (same(b) && !Id.equal(b.id, Id.invalid)) {
+                captured := [(b.id, x), ...captured^];
+              }
+            );
+          }
         | _ => ()
-        }
-      | _ => ()
+        };
+      | None => ()
       };
     };
   let free = free_vars_with(~include_builtins=true, ~visit, e);

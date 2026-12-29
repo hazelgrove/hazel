@@ -2369,6 +2369,20 @@ let tests = (
           [],
         ),
         ("type R = {type F(a) = [R..F([a])]} in ([] : R..F(Int))", []),
+        /* At growing arguments the owner is a family, but the folded
+           entries themselves are proper types. */
+        (
+          "type R(a) = (x=[R([a])..y], y=[R([a])..x], v=a) in ([] : R(Int)..x)",
+          [],
+        ),
+        (
+          "type R = (x=[(rec U -> (data=R..y, tail=[U]))..data], y=[R..x]) in ([] : R..x)",
+          [],
+        ),
+        (
+          "type R(a) = {type F = [R([a])..F]; type G(b) = [R([a])..G(b)]} in (([] : R(Int)..F), ([] : R(Int)..G(Bool)))",
+          [],
+        ),
       ],
     ),
     check_type_errors(

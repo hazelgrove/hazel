@@ -2021,6 +2021,17 @@ and uexp_to_info_map_core =
     (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
   };
 
+  /* A proof carries the same free names as its proposition in a
+     proof type. Resolve them before checking its parts so the evaluator
+     sees the same paths at their individual ids and in the whole. */
+  let proposition = (e, m) =>
+    go(
+      ~ctx,
+      ~ana=Atom(Bool) |> Typ.temp,
+      Typ.resolve_vars_in_exp(ctx, e),
+      m,
+    );
+
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
     switch (term) {
@@ -3999,7 +4010,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, m) = proposition(e1, m);
       let p' =
         binder_info(
           ~ana=
@@ -4042,7 +4053,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, m) = proposition(e1, m);
       let p' = binder_info(~ana=syn, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
@@ -4077,7 +4088,7 @@ and uexp_to_info_map_core =
         m,
       );
     | ProofObject(e) =>
-      let (info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+      let (info, e_elab, m) = proposition(e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=
