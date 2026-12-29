@@ -568,8 +568,7 @@ let no_open_fold = () => {
 };
 
 let copied_probe = () => {
-  let z =
-    perform(Zipper.init(), [Paste("1+#"), Select(All), probe]);
+  let z = perform(Zipper.init(), [Paste("1+#"), Select(All), probe]);
   check_saved(z);
   check(int, "probed", 1, List.length(z.refractors.manuals));
   let text = Test_Editing.copy_selection(perform(z, [Select(All)]));

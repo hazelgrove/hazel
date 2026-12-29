@@ -1374,10 +1374,10 @@ let common_cut = (input, first, pieces) => {
    written out first, as they are in the text: then a comment that begins or
    ends within a probed term leaves the rest of its invocation outside. */
 let recut_comments = (~root, ~d, work, code, z: t) => {
-  let whole = {
+  let whole: Relatives.t = {
     siblings: ([], []),
     ancestors: [],
-  }: Relatives.t;
+  };
   let rec search = (z: t, apart, caret, frame) => {
     let rec find = (start, rest: Segment.t) =>
       switch (rest) {
@@ -1414,7 +1414,8 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
           let words = Form.exposed_tokens(parts);
           let caret = recut_caret(caret, start, start + n, rest, words);
           let fresh = Zipper.exposed_pieces(words, z, ~root);
-          let seg = Segment.reassemble(List.take(apart, start) @ fresh @ old);
+          let seg =
+            Segment.reassemble(List.take(apart, start) @ fresh @ old);
           let (left, right) = Segment.split_tokens(caret.index, seg);
           let relatives =
             frame
@@ -1781,8 +1782,7 @@ let expand_released = ((_, (old, now), _), z: t) => {
           let expanded = Zipper.zip(pair);
           let ids = Segment.IDs.all([name, arg]);
           switch (expanded) {
-          | [Projector(pr)]
-              when !List.mem(ids, pr.id, ~equal=Id.equal) =>
+          | [Projector(pr)] when !List.mem(ids, pr.id, ~equal=Id.equal) =>
             List.iter(ids, ~f=id =>
               Stdlib.Hashtbl.replace(went_into, id, pr.id)
             )
