@@ -2585,7 +2585,7 @@ let tests = (
             plain_msg,
             ~substring="No pattern matches the value",
           )
-          && String.is_substring(plain_msg, ~substring="B"),
+          && String.is_substring(plain_msg, ~substring="2"),
         );
         let ctr_msg =
           render_unmatched(types ++ "case C(L(2)) | C(K) => 0 end");
