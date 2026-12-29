@@ -3210,19 +3210,7 @@ let tests = (
               "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")", "a"],
             ),
-            /* Every label missing around a literal with one of its own */
-            (
-              "let r : (a=(c=Int)) = (c=1) in r",
-              words("( c = Int ) ( a = ( c = Int ) ) a"),
-            ),
-            (
-              "let r : (a=(b=(c=Int))) = (c=1) in r",
-              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
-            ),
-            (
-              "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
-              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
-            ),
+            /* A pattern can still demand nested fields. */
             (
               "(fun (c=1) -> 1) : (a=(c=Int)) -> Int",
               words("( c = Int ) ( a = ( c = Int ) ) a"),
@@ -3269,7 +3257,31 @@ let tests = (
             );
           },
         );
-        /* The error is the value's, and not also that of the copy in the tuple. */
+        /* The inspector cannot offer an implicit field around a value
+           that has labels already. The label is marked instead. */
+        List.iter(
+          [
+            "let r : (a=(c=Int)) = (c=1) in r",
+            "let r : (a=(b=(c=Int))) = (c=1) in r",
+            "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
+          ],
+          ~f=code => {
+            let found = infos(code);
+            check(bool, code, false, List.exists(found, ~f=lifted));
+            check(
+              bool,
+              code,
+              true,
+              List.exists(found, ~f=info =>
+                List.exists(Info.marks_of(info), ~f=fun
+                  | InvalidLabel("c", _) => true
+                  /* Only the label itself explains this mismatch. */
+                  | _ => false)
+              ),
+            );
+          },
+        );
+        /* The error belongs to the value alone. */
         List.iter(
           [
             "let r : (a=Int) = true in r.a",
