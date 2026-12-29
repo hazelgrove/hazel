@@ -37,7 +37,15 @@ let path_of = (ctx, m, e) => {
       let* prefix = go(left);
       let+ name = Label.name(label);
       Typ.project(~last=ModuleStep, prefix, [name]);
-    | Atom(a) => Some(Typ.temp(Path(Literal(a))))
+    | Atom(written) =>
+      /* The parameter or a [use] may have decided its numeric kind. */
+      let a =
+        switch (StaticsBase.Map.lookup_exp(Exp.rep_id(e), m)) {
+        | Some({ elab_term: { term: Atom(value), _ }, _ })
+            when !IdTagged.is_temp(e) => value
+        | _ => written
+        };
+      Some(Typ.temp(Path(Literal(a))));
     | Ap(_, f, x) =>
       let* fn = go(f);
       let+ arg = go(x);

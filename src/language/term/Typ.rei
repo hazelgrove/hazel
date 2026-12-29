@@ -433,6 +433,10 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
    of a value path. The latter can be needed to check its spelling. */
 let hides_members: (Ctx.t, t) => bool;
 let value_view: (Ctx.t, t, t) => t;
+/* The type of a stable value, including the maker in an application.
+   This need not itself be a module. */
+let path_value_type: (Ctx.t, t) => option(t);
+
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 

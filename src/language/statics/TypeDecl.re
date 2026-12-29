@@ -230,6 +230,36 @@ let close_recursive =
   };
 };
 
+/* An integer in a path is read at the parameter type, just as in
+   an expression. Wait for closing so the maker can be an earlier
+   member of this signature. Name resolution only binds its site. */
+let needs_closing =
+  TypWalk.somewhere(t =>
+    switch (t.term) {
+    | Sig(Open(_))
+    | Path(Literal(Int(_))) => true
+    | _ => false
+    }
+  );
+let rec argument = (ctx: Ctx.t, f, x) => {
+  let (term, wrap) = Typ.unwrap(x);
+  switch (term) {
+  | Parens(a) => wrap(Parens(argument(ctx, f, a)))
+  | Projector(d, a) => wrap(Projector(d, argument(ctx, f, a)))
+  | Path(Literal(Int(_) as a)) when Option.is_some(ctx.use_mode) =>
+    let ana =
+      Typ.path_value_type(ctx, f)
+      |> Option.bind(~f=MatchedTyp.arrow(ctx))
+      |> Option.bind(~f=((input, _)) => MatchedTyp.atom(ctx, input));
+    switch (Operators.replace_literal(a, ana, ctx.use_mode)) {
+    | Ok(value) => wrap(Path(Literal(value)))
+    /* The expression judgement reports an unrepresentable integer. */
+    | Error(_) => x
+    };
+  | _ => x
+  };
+};
+
 /* While a recursive definition is being closed its name is abstract,
    like a parameter. Unlike a parameter it can have entries. Carry these
    names through a signature, including into each member's definition,
@@ -319,14 +349,14 @@ let rec resolve_in =
        };
      })
 and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  if (!Typ.has_open_sig(ty)) {
+  if (!needs_closing(ty)) {
     ty;
   } else {
     let under = (tp, body) =>
       close_in(~scope, ~own, ~known?, Typ.bind_apart(ctx, tp), body);
     Typ.map_term(
       ~f_typ=
-        (continue, ty) => {
+        TypWalk.once((continue, ty) => {
           let (term, rewrap) = Typ.unwrap(ty);
           switch (term) {
           | Sig(Open(items)) =>
@@ -338,6 +368,13 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
+          | Path(Call(_)) =>
+            let call = continue(ty);
+            switch (Typ.term_of(call)) {
+            | Path(Call(f, x)) =>
+              rewrap(Path(Call(f, argument(ctx, f, x))))
+            | _ => call
+            };
           | Rec(tp, body) =>
             let names = TPat.tyvars_of(tp);
             let (_, _, closed) =
@@ -357,8 +394,8 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
           | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
           /* Terms as the user wrote them */
-          | Unknown(_) => ty
-          | Sig(Closed(_))
+          | Unknown(_)
+          | Sig(Closed(_)) => ty
           | Atom(_)
           | DrvQuoteTy(_)
           | Var(_)
@@ -377,7 +414,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
-        },
+        }),
       ty,
     );
   }
