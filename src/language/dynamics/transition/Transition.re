@@ -723,6 +723,7 @@ module Transition = (EV: EV_MODE) => {
       });
     | Theorem(_) =>
       let. _ = otherwise(env, d);
+      let.wrap_closure _ = (env, d);
       Indet;
     | ProofObject(e) =>
       let. _ = otherwise(env, d);
@@ -731,7 +732,7 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => Value
       | `Environment =>
         Step({
-          expr: d,
+          expr: ProofObject(e') |> rewrap,
           side_effects: [
             RecordTheorem(DHExp.rep_id(d), "<anon theorem>", env, e'),
           ],
@@ -742,6 +743,7 @@ module Transition = (EV: EV_MODE) => {
     // Note[Matt]: we could make this spin, but for now it's indet
     | Forall(_) =>
       let. _ = otherwise(env, d);
+      let.wrap_closure _ = (env, d);
       Indet;
     | TypFun(_)
     | Fun(_, _, _, _) =>

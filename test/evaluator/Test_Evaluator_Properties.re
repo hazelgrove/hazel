@@ -327,6 +327,35 @@ let stepper_laws = {
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
   let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  /* Bind each non-builtin free variable to a value so every surface AST form
+     runs with a non-empty environment and must keep or substitute it as the
+     stepper does. DynamicErrorHole only arises at runtime around evaluated
+     values, so unwrap synthetic ones from the AST generator. */
+  let with_bound_vars = (exp: Exp.t): Exp.t => {
+    let exp =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | DynamicErrorHole(inner, _) => continue(inner)
+            /* Every other form is kept. */
+            | _ => continue(e)
+            },
+        exp,
+      );
+    let builtins = Builtins.ctx_init(None);
+    Exp.free_vars(exp)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.filter(~f=v => Option.is_none(Ctx.lookup_var(builtins, v)))
+    |> List.fold(~init=exp, ~f=(body, v) =>
+         IdTagged.FreshGrammar.(Exp.let_(Pat.var(v), Exp.int(1), body))
+       );
+  };
+  let all_forms_bound =
+    QCheck.(
+      map(with_bound_vars, QCheck_Util.arb_exp_full(~fuel=2, ()))
+      |> set_print(QCheck_Util.show_core_exp)
+    );
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -337,6 +366,38 @@ let stepper_laws = {
     programs,
   )
   @ stepper_law(~quick=30, ~count=10000, "any expressions", expressions)
+  @ stepper_law(~quick=25, ~count=2000, "all AST forms", all_forms_bound)
+  @ List.map(
+      [
+        (
+          "theorem with non-variable binder",
+          "let y = 1 in theorem _ = y in 2",
+        ),
+        (
+          "theorem body also sees outer binding",
+          "let y = 1 in theorem _ = y in y",
+        ),
+        ("forall sees outer binding", "let y = 1 in forall x -> x == y"),
+        (
+          "proof_object sees outer binding",
+          "let y = 1 in proof_object y end",
+        ),
+      ],
+      ~f=((name, src)) =>
+      test_case(
+        "Evaluator and stepper agree: " ++ name,
+        `Quick,
+        () => {
+          let exp = parse_exp(src);
+          switch (evaluated_and_stepped(~max_steps=100, exp)) {
+          | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+            check_same_result(stepped, evaluated)
+          | _ =>
+            fail("expected both evaluator and stepper to finish: " ++ src)
+          };
+        },
+      )
+    )
   @ any_step_law(
       ~quick=1,
       ~count=600,
