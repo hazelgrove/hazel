@@ -564,11 +564,10 @@ let kept = [
 let tests = (
   "A finished program reads back from its print",
   law
-  @ QuickAndSlow.law(
+  @ Programs.hidden_law(
       ~quick=3,
       ~count=120,
       "A client of a hidden type is in place and reads back from its print",
-      Programs.hidden,
       src => {
         let e = Programs.parse(src);
         if (!ReadBack.is_in_place(e)) {

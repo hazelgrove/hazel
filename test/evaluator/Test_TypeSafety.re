@@ -2461,11 +2461,10 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
          law(~original=true),
          law(~original=false),
          near_a_literal,
-         QuickAndSlow.law(
+         Programs.hidden_law(
            ~quick=2,
            ~count=80,
            "Progress and preservation for complete clients of hidden types",
-           Programs.hidden,
            src => {
              let exp = Programs.parse(src);
              let (info, elab) = StandaloneProgram.statics_and_elab(exp);

@@ -77,8 +77,13 @@ let running: options;
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
 
-/* A complete program using a hidden type through two names. */
-let hidden: QCheck.arbitrary(string);
+/* Return an Int after matching a recursive signature projection. */
+let projected: (~family: bool, ~nested: bool, string) => string;
+
+/* A law over complete clients using a hidden type through two names. */
+let hidden_law:
+  (~quick: int, ~count: int, string, string => bool) =>
+  list(Alcotest.test_case(unit));
 
 /* Read, printed over several lines, and shrunk */
 let arb: options => QCheck.arbitrary(Exp.t);

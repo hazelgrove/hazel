@@ -1938,10 +1938,37 @@ let parse = (src: string): Exp.t =>
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
+/* Match a value after the local signature that names its recursive
+   type has left scope. The empty list and Leaf use no hidden value. */
+let projected = (~family, ~nested, result) => {
+  let (member, label, value, pattern) =
+    family
+      ? ("type T(a) = + Leaf + Node(T(a), a)", "T(Int)", "Leaf", "Leaf")
+      : ("type T = [T]", "T", "[]", "[]");
+  let signature = nested ? "module P : { " ++ member ++ " }" : member;
+  let prefix = nested ? "S..P.." : "S..";
+  Printf.sprintf(
+    "case (type S = { %s } in (%s : %s%s)) | %s => (%s) | _ => 0 end",
+    signature,
+    value,
+    prefix,
+    label,
+    pattern,
+    result,
+  );
+};
+
 /* A complete client of a module with one hidden type. The selection
    and the annotation may take different paths to the same owner. The
    generator needs no casts through unknown to inhabit the type. */
-let hidden = {
+let hidden_law = (~quick, ~count, name, holds) => {
+  let plain = QuickAndSlow.aim(~minimum=1, "recursive S..T");
+  let inner = QuickAndSlow.aim(~minimum=1, "recursive S..P..T");
+  let applied = QuickAndSlow.aim(~minimum=1, "recursive S..T(Int)");
+  let both = QuickAndSlow.aim(~minimum=1, "recursive S..P..T(Int)");
+  let wrapped = QuickAndSlow.aim(~minimum=1, "Box of a hidden signature");
+  let named =
+    QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =
@@ -1954,6 +1981,15 @@ let hidden = {
         ],
         st,
       );
+    let (read, features) =
+      if (percent(80, st)) {
+        let nested = percent(50, st);
+        let family = percent(50, st);
+        let aim = family ? nested ? both : applied : nested ? inner : plain;
+        (projected(~family, ~nested, read), [aim]);
+      } else {
+        (read, []);
+      };
     let (head, use) = percent(40, st) ? ("T(a)", "T(Int)") : ("T", "T");
     let sig_ =
       fmt(
@@ -1973,19 +2009,33 @@ let hidden = {
         use,
         read,
       );
+    let alias = percent(50, st);
     let (pre, view) =
-      percent(50, st) ? ("type S = " ++ sig_ ++ " in ", "S") : ("", sig_);
-    let (decl, m) =
-      percent(50, st)
-        ? (fmt("module A : %s = %s in ", view, body), "A")
-        : (
+      alias ? ("type S = " ++ sig_ ++ " in ", "S") : ("", sig_);
+    let (decl, m, features) =
+      if (percent(40, st)) {
+        (
+          fmt(
+            "type Box(s) = {module B:s} in module A : Box(%s) = {module B=%s} in ",
+            view,
+            body,
+          ),
+          "A.B",
+          alias ? [wrapped, named, ...features] : [wrapped, ...features],
+        );
+      } else if (percent(50, st)) {
+        (fmt("module A : %s = %s in ", view, body), "A", features);
+      } else {
+        (
           fmt(
             "module A : { module B : %s } = { module B = %s } in ",
             view,
             body,
           ),
           "A.B",
+          features,
         );
+      };
     /* Check the same clients at applications. The expression and its
        annotation can choose the maker, its alias or the result's name.
        Neither a repeated call nor a second name is a fresh seal. */
@@ -2032,9 +2082,20 @@ let hidden = {
         ],
         st,
       );
-    pre ++ decl ++ names ++ client;
+    (pre ++ decl ++ names ++ client, features);
   };
-  QCheck.make(~print=Fn.id, gen);
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[plain, inner, applied, both, wrapped, named],
+    name,
+    QCheck.make(~print=fst, gen),
+    ((src, features)) => {
+      let ok = holds(src);
+      List.iter(features, ~f=QuickAndSlow.reach);
+      ok;
+    },
+  );
 };
 
 let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {

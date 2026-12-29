@@ -1134,13 +1134,26 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
     ),
     qcheck_elab_term_ids_in_user_term_disabled,
   ]
+  /* Complete clients must check. In particular a stack overflow here
+     is a failure even while the unrestricted syntax law has #1622. */
+  @ Programs.hidden_law(
+      ~quick=2,
+      ~count=100,
+      "Statics does not crash or lose a type on a complete hidden client",
+      src => {
+        let info = statics(Programs.parse(src));
+        switch (Haz3lcore.ErrorPrint.all(info)) {
+        | [] => true
+        | errors => QCheck.Test.fail_report(String.concat(~sep="\n", errors))
+        };
+      },
+    )
   @ subexp_synthesis_laws
   @ path_types_resolved
-  @ QuickAndSlow.law(
+  @ Programs.hidden_law(
       ~quick=3,
       ~count=120,
       "Sub-expression synthesis agrees under abstract declarations",
-      Programs.hidden,
       src => {
         check_subexp_synthesis_agrees(Programs.parse(src));
         true;

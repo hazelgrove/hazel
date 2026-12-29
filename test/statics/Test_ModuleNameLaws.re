@@ -2241,7 +2241,22 @@ module Abstract = {
     let (body, i) = client(e);
     let selected =
       by(e.d, "A", b => fmt("%s.read(p@<%s.T>(A.x,%s.y,A.step))", b, b, b));
-    let pre = scope(e, repr, swap);
+    let pre =
+      e.d.shadow
+        ? fmt(
+            "type Id=%s in type Box(s)={module I:s} in module B:Box(Id)={module I=%s} in module A=B.I in ",
+            hidden,
+            implementation(e, repr, swap),
+          )
+        : scope(e, repr, swap);
+    let selected =
+      e.d.int_
+        ? Programs.projected(
+            ~family=e.d.other_first,
+            ~nested=!List.is_empty(e.d.inside),
+            selected,
+          )
+        : selected;
     let c = closed(pre ++ fmt("let p=%s in %s", body, selected));
     public_observation(c, number(i));
     read_mismatch("A.T", pre ++ "(A.x:String)");
@@ -3503,7 +3518,12 @@ module Abstract = {
       shadowed_member,
     ),
     law(
-      ~aims=[representation, ...transitions],
+      ~aims=[
+        representation,
+        ("Box of a hidden signature", e => e.d.shadow),
+        ("recursive projection", e => e.d.int_),
+        ...transitions,
+      ],
       "without unknowns or polymorphic comparison a hidden representation cannot be distinguished",
       equivalent,
     ),

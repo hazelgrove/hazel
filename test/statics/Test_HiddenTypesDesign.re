@@ -1062,6 +1062,13 @@ let draw = {
   and+ boxed = bool;
   (names, seed, count, boxed);
 };
+let client = {
+  open QCheck.Gen;
+  let+ base = draw
+  and+ wrap = bool
+  and+ projection = option(pair(bool, bool));
+  (base, wrap, projection);
+};
 
 let program =
     (
@@ -1069,7 +1076,7 @@ let program =
       ~alias=true,
       ~other=false,
       ~misuse=false,
-      (names: second_names, seed, count, boxed),
+      ((names: second_names, seed, count, boxed), wrap, projection),
     ) => {
   let base = other ? "Bool" : "Int";
   let typ = boxed ? "[" ++ base ++ "]" : base;
@@ -1091,33 +1098,49 @@ let program =
         : other ? "if t then 1 else 0" : "t"
     )
     ++ " }";
-  with_names(
-    names,
-    signature,
-    body,
-    (name, b) => {
-      let path = alias ? b : name;
-      let rec apply = (i, x) =>
-        i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
-      let value = path ++ ".x";
-      misuse
-        ? value ++ " + 1"
-        /* The last place in used_at takes a fresh module parameter. Its
-           private type is different. Use the original module directly here. */
-        : {
-          let typed =
-            names.place == 4
-              ? value
-              : List.nth_exn(
-                  used_at(~signature, ~ty="T", ~x="x"),
-                  names.place,
-                  ~at=name,
-                  ~value=path,
-                );
-          name ++ ".read(" ++ apply(count, typed) ++ ")";
-        };
-    },
-  );
+  let (pre, view, body, suffix) =
+    wrap
+      ? (
+        "type H=" ++ signature ++ " in type Box(s)={module I:s} in ",
+        "Box(H)",
+        "{module I=" ++ body ++ "}",
+        ".I",
+      )
+      : ("", signature, body, "");
+  pre
+  ++ with_names(
+       names,
+       view,
+       body,
+       (a, b) => {
+         let name = a ++ suffix;
+         let path = (alias ? b : a) ++ suffix;
+         let rec apply = (i, x) =>
+           i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
+         let value = path ++ ".x";
+         misuse
+           ? value ++ " + 1"
+           /* The last place in used_at takes a fresh module parameter. Its
+              private type is different. Use the original module directly here. */
+           : {
+             let typed =
+               names.place == 4
+                 ? value
+                 : List.nth_exn(
+                     used_at(~signature, ~ty="T", ~x="x"),
+                     names.place,
+                     ~at=name,
+                     ~value=path,
+                   );
+             let result = name ++ ".read(" ++ apply(count, typed) ++ ")";
+             switch (projection) {
+             | None => result
+             | Some((nested, family)) =>
+               Programs.projected(~nested, ~family, result)
+             };
+           };
+       },
+     );
 };
 
 let laws = {
@@ -1126,7 +1149,7 @@ let laws = {
       ~quick=2,
       ~count=100,
       name,
-      QCheck.make(draw, ~print=d => program(d)),
+      QCheck.make(client, ~print=d => program(d)),
       holds,
     );
   let accepted = source =>
