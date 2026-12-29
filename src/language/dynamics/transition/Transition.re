@@ -1706,25 +1706,22 @@ type justification = {
   label: string,
   names: list(string),
   names_fit: bool,
-  heading: string,
 };
 
 let plain = label => {
   label,
-  heading: "",
   names: [],
   names_fit: true,
 };
 
 /* Measure the names together, including the separators. A few long names
    can fill the line, while many short ones can still fit. */
-let naming = (~heading="substituted", label, link, names) =>
+let naming = (label, link, names) =>
   if (List.is_empty(names)) {
     plain(label);
   } else {
     {
       label: label ++ link,
-      heading,
       names,
       names_fit:
         Unicode.Width.columns_of_string(String.concat(~sep=", ", names))
@@ -1735,7 +1732,7 @@ let naming = (~heading="substituted", label, link, names) =>
 let stepper_justification: step_kind => justification =
   fun
   | LetBind(xs) => naming("substitution", " for ", xs)
-  | TheoremBind(xs) => naming(~heading="theorem", "theorem", " ", xs)
+  | TheoremBind(xs) => naming("theorem", " ", xs)
   | Seq => plain("sequence")
   | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
   | UpdateTest => plain("update test")

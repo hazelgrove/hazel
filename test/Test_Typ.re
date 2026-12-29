@@ -1196,7 +1196,7 @@ let bind_tvar_tests = {
           check(
             typ,
             "under T/2",
-            hole(t2),
+            hole(t1),
             Typ.resolve_vars(ctx2, written),
           );
         },
