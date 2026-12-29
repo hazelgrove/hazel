@@ -639,8 +639,16 @@ module Update = {
     )
     |> Updated.return(
          ~scroll=Never,
+         /* The sample menu lives entirely in the view. Opening it
+            changes neither the program nor the owner of a measurement. */
+         ~is_edit=
+           switch (action) {
+           | SampleStickyInPlace => false
+           | _ => true
+           },
          ~historic=
            switch (action) {
+           | SampleStickyInPlace
            | Evaluation(ShowSettings) => false
            | _ => true
            },

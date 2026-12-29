@@ -982,6 +982,38 @@ let unreachable = () => {
   Drawn.inspect(ce);
 };
 
+/* Showing the sample's environment with / must not ask the unchanged
+   stepper for a second height, nor cost an extra Undo. */
+let sticky = () => {
+  let (ce, span) = Drawn.call(("1", 1, 0));
+  let (_, tall) = Drawn.measured_steps(ce, span, 7);
+  let before = ProbeProj.Settings.sticky^;
+  Exn.protect(
+    ~finally=() => ProbeProj.Settings.set_sticky(before),
+    ~f=
+      () => {
+        let change =
+          Web.Settings.Update.update(
+            ~mode=Scratch,
+            ~tutorial_reference_available=false,
+            ~action=SampleStickyInPlace,
+            ~settings=Drawn.settings,
+          );
+        require(
+          "the menu changed",
+          !Bool.equal(ProbeProj.Settings.sticky^, before),
+        );
+        let next = Drawn.calc(~edited=change.is_edit, tall);
+        let after = Drawn.update(Drawn.report(tall, 6), next);
+        require(
+          "the open drawer still owns its report",
+          Drawn.height(after, span) == 6,
+        );
+        require("no Undo for the menu", !change.historic);
+      },
+  );
+};
+
 /* A measurement made before close cannot size a subsequent opening. */
 let reopened_call = () => {
   let (ce, span) = Drawn.call(("1", 1, 0));
@@ -1039,6 +1071,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "showing the sample environment preserves the open stepper",
+      `Quick,
+      sticky,
+    ),
     Alcotest.test_case(
       "a proof above 1 stays put while evaluating 12",
       `Quick,
