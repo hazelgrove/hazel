@@ -254,13 +254,13 @@ f@<{ type T; ? }>(1).v + 1|},
         counter
         ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I)",
         Errors([
-          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }",
+          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }. To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
         ]),
       ),
       row(
         "written",
         counter
-        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf((I : Counter))",
+        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I : Counter)",
         int("1"),
       ),
       row(
