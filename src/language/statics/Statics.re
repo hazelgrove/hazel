@@ -5001,20 +5001,18 @@ and upat_to_info_map =
    it. A case is missing if one is where each `?` in the type is what the patterns
    say of it (CoverageTyp), at which they are analyzed again for their labels. An
    arm is redundant only if it is so at the type itself: at `?` a value can be of
-   another type than the patterns say, and then a later arm runs. */
+   another type than the patterns say, and then a later arm runs.
+
+   Where the patterns contradict each other, the example is the first that there is
+   at what one of them says. The others match nothing there, and are read as at the
+   `?` that is left. */
 and check_coverage =
     (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
-  let known =
-    CoverageTyp.of_patterns(
-      ctx,
-      ty,
-      List.map(pats, ~f=(p: Info.pat) => p.elab_term),
-    );
-  let at_ty = Coverage.check(List.map(pats, ~f=Info.pat_constraint), ty);
-  if (Typ.fast_equal(known, ty)) {
-    at_ty;
-  } else {
-    let constraint_at_known = (p: Info.pat) => {
+  let elabs = List.map(pats, ~f=(p: Info.pat) => p.elab_term);
+  let constraint_at = (known, p: Info.pat) =>
+    if (Typ.fast_equal(known, ty)) {
+      p.constraint_;
+    } else {
       let (p, _, _) =
         upat_to_info_map(
           ~only_type=true,
@@ -5029,12 +5027,33 @@ and check_coverage =
         );
       Info.pat_constraint(p);
     };
-    let at_known =
-      Coverage.check(List.map(pats, ~f=constraint_at_known), known);
-    {
-      ...at_known,
-      redundant_rows: at_ty.redundant_rows,
+  let check_at = known =>
+    Coverage.check(List.map(pats, ~f=constraint_at(known)), known);
+  let known = CoverageTyp.of_patterns(ctx, ty, elabs);
+  let at_ty = check_at(ty);
+  let at_known = Typ.fast_equal(known, ty) ? at_ty : check_at(known);
+  let example_at = ((arm_ty, fits)) => {
+    let constraints =
+      List.map2_exn(pats, fits, ~f=(p, fits) =>
+        constraint_at(fits ? arm_ty : known, p)
+      );
+    switch (
+      Coverage.check(~concrete=true, constraints, arm_ty).exhaustiveness
+    ) {
+    | Exhaustive => None
+    | Inexhaustive(_) as missing => Some(missing)
     };
+  };
+  {
+    exhaustiveness:
+      switch (at_known.exhaustiveness) {
+      | Exhaustive => Exhaustive
+      | Inexhaustive(_) as missing =>
+        CoverageTyp.at_each_arm(ctx, known, elabs)
+        |> Sequence.find_map(~f=example_at)
+        |> Option.value(~default=missing)
+      },
+    redundant_rows: at_ty.redundant_rows,
   };
 }
 /* Info for a type written where ctx is in scope. Its names are first
