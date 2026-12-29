@@ -498,13 +498,21 @@ let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
     )
     |> product
     |> List.map(~f=vs => Sum(vs))
+  | Chain(t) =>
+    let rec payload = (p: C.t) =>
+      switch (p) {
+      | Ap("C0", arg) => arg
+      | Ap("C1", Some(p)) => payload(p)
+      | _ => None
+      };
+    candidates(~outer, t, List.filter_map(arms, ~f=payload))
+    |> List.map(~f=t => Chain(t));
   | Bool
   | Int
   | SInt
   | Nat
   | Float
-  | String
-  | Chain(_) => [ty]
+  | String => [ty]
   };
 };
 
@@ -517,12 +525,13 @@ let unknown_types: list(ty) = [
   pair_type(Bool, Unknown),
   pair_type(Unknown, Unknown),
   List(Unknown),
+  Chain(Unknown),
   Sum([("Box", Some(Unknown)), ("Empty", None)]),
 ];
 
 /* Two groups may cover different types, or have just one in common.
    Put them on opposite sides of a Boolean, or at different positions
-   of a list. Both groups must work at a single type for the same ?. */
+   of a list or chain. Both groups must work at a single type for the same ?. */
 let shared_unknown = rs => {
   let group = () =>
     QCheck.Gen.oneof_list(
@@ -550,8 +559,15 @@ let shared_unknown = rs => {
     [C.nil]
     @ List.map(left, ~f=p => C.cons(p, C.nil))
     @ List.map(right, ~f=p => C.cons(Truth, C.cons(p, Truth)));
+  let last = p => C.Ap("C0", Some(p));
+  let next = p => C.Ap("C1", Some(p));
+  let chains =
+    List.map(left, ~f=last)
+    @ List.map(right, ~f=p => next(last(p)))
+    @ [next(next(Truth))];
   QCheck.Gen.oneof_list(
     [
+      (Chain(Unknown), chains),
       (pair_type(Bool, Unknown), tuples),
       (Unknown, tuples),
       (List(Unknown), lists),

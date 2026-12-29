@@ -944,6 +944,7 @@ module Cover = {
     | Always
     | Never
     | Require(Ctr.t, t, t)
+    | Unfold(Typ.t, t)
     | Choose(t, list((Ctr.t, t)));
 
   let always =
@@ -951,6 +952,7 @@ module Cover = {
     | Always => true
     | Never
     | Require(_)
+    | Unfold(_)
     | Choose(_) => false;
 
   /* Require [sub] under the constructor, and [rest] in the same matrix. */
@@ -960,6 +962,14 @@ module Cover = {
     | (_, Never) => Never
     | (Always, _) => rest
     | _ => Require(ctr, sub, rest)
+    };
+
+  /* Unfolding a recursive type does not introduce new ?s. */
+  let at_type = (ty, condition) =>
+    switch (condition) {
+    | Require(_) when Option.is_some(Typ.recursive_binder(ty)) =>
+      Unfold(ty, condition)
+    | _ => condition
     };
 
   let same = (a, b) => Ctr.compare(a, b) == 0;
@@ -1010,13 +1020,40 @@ module Cover = {
      single pair argument. Its tail is the original list again, so all
      heads share one element type, also when the list itself was a ?. */
   type path = list((Ctr.t, int));
-  let specialize = (ctr, columns: list(path)) => {
+  type column = {
+    path,
+    ancestors: list((Typ.t, path)),
+  };
+
+  let unfold = (ty, columns) => {
     let col = List.hd_exn(columns);
-    let arg = i =>
-      switch (col) {
-      | [(parent, _), ...list] when i == 1 && same(parent, Ctr.cons_ctr) => list
-      | _ => [(ctr, i), ...col]
+    let col =
+      switch (List.Assoc.find(col.ancestors, ty, ~equal=Typ.fast_equal)) {
+      | Some(path) => {
+          ...col,
+          path,
+        }
+      | None => {
+          ...col,
+          ancestors: [(ty, col.path), ...col.ancestors],
+        }
       };
+    [col, ...List.tl_exn(columns)];
+  };
+
+  let specialize = (ctr, columns) => {
+    let col = List.hd_exn(columns);
+    let arg = i => {
+      let path =
+        switch (col.path) {
+        | [(parent, _), ...list] when i == 1 && same(parent, Ctr.cons_ctr) => list
+        | _ => [(ctr, i), ...col.path]
+        };
+      {
+        ...col,
+        path,
+      };
+    };
     List.init(Ctr.num_args_of(ctr), ~f=arg) @ List.tl_exn(columns);
   };
 
@@ -1026,12 +1063,13 @@ module Cover = {
     switch (condition) {
     | Always => next(choices)
     | Never => false
+    | Unfold(ty, sub) => possible(sub, unfold(ty, columns), choices, next)
     | Require(ctr, sub, rest) =>
       possible(sub, specialize(ctr, columns), choices, choices =>
         possible(rest, columns, choices, next)
       )
     | Choose(default, options) =>
-      let col = List.hd_exn(columns);
+      let col = List.hd_exn(columns).path;
       possible(default, columns, choices, next)
       || List.exists(options, ~f=((ctr, sub)) =>
            switch (List.Assoc.find(choices, col, ~equal=Poly.equal)) {
@@ -1042,7 +1080,17 @@ module Cover = {
          );
     };
 
-  let holds = condition => possible(condition, [[]], [], _ => true);
+  let holds = condition =>
+    possible(
+      condition,
+      [
+        {
+          path: [],
+          ancestors: [],
+        },
+      ],
+      [],
+      _ => true);
 };
 
 type result = {
@@ -1132,12 +1180,12 @@ module CheckMatrix: CheckMatrix = {
     let check_matrix = check_matrix(~may_miss);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
-    | [first_col_ty, ...rem_col_tys] =>
+    | [folded_ty, ...rem_col_tys] =>
       /* A recursive type has the constructors of the type it unrolls to, which
          need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
          nothing, so nothing is known of its values. */
       let first_col_ty =
-        Typ.unfold_recursive(Ctx.empty, first_col_ty)
+        Typ.unfold_recursive(Ctx.empty, folded_ty)
         |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
@@ -1255,7 +1303,9 @@ module CheckMatrix: CheckMatrix = {
             switch (all_ctrs) {
             | Unknown => Cover.unknown(alternatives)
             | Infinite
-            | Finite(_) => first_col_exhaustive ? all : Cover.Never
+            | Finite(_) =>
+              first_col_exhaustive
+                ? Cover.at_type(folded_ty, all) : Cover.Never
             },
           unseen_pattern,
           redundant_rows,
