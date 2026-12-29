@@ -569,6 +569,7 @@ let found = [
       "theorem (x, y) = true in 0",
       "theorem (t) = true in 0",
       "theorem t : Bool = true in 0",
+      "theorem t@<a> = true in 0",
     ],
   ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
@@ -825,7 +826,6 @@ let agree = [
     [
       "theorem t = true in t",
       "theorem ? = false in ()",
-      "theorem t@<a> = true in 1",
       "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
     ],
   ),
