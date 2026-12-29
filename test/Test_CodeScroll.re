@@ -40,6 +40,15 @@ let reveal = (el_left, el_right) =>
   );
 
 let reveal_tests = [
+  test_case(
+    "another reveal of a target wider than the band stays put",
+    `Quick,
+    () => {
+      let shift = reveal(300., 1400.);
+      check(px, "show the start", 200., shift);
+      check(px, "stable", 0., reveal(300. -. shift, 1400. -. shift));
+    },
+  ),
   test_case("no scroll inside the margins", `Quick, () =>
     check(px, "inside", 0., reveal(200., 300.))
   ),

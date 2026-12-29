@@ -463,12 +463,14 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
   };
 
 /* Both axes keep a 10% margin. Reveal the start if it is before the
-   near margin, otherwise the end if it is beyond the far margin. */
+   near margin, otherwise the end if it is beyond the far margin.
+   When both margins cannot fit, keep the start aligned so repeated
+   requests do not alternate between the two edges. */
 let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
   let margin = (hi -. lo) *. 0.10;
   let before = first -. (lo +. margin);
   let after = last -. (hi -. margin);
-  if (Float.(before < 0.)) {
+  if (Float.(before < 0. || last -. first > hi -. lo -. 2. *. margin)) {
     before;
   } else if (Float.(after > 0.)) {
     after;
