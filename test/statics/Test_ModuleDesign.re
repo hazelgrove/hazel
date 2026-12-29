@@ -845,6 +845,127 @@ let second_names_left_out = {
    the rest of the module. The signature still determines its type outside. */
 let values_that_differ = [
   line(
+    "a submodule value disagrees only at its definition",
+    {|module M : { module I : { let a : Int }; let y : String } = { module I = { let a = "bad" }; let y = I.a ++ "!" } in M|},
+    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "a submodule type used in a later declaration",
+    {|module M : { module I : { type T = Int }; let y : I.T } = { module I = { type T = Bool }; let y = true } in M|},
+    Errors([
+      "Bool: Type member T is defined as Bool but its signature declares Int",
+    ]),
+  ),
+  line(
+    "a disputed type of a submodule value",
+    {|module M : { module I : { type T = Int; let x : T }; let y : String } = { module I = { type T = String; let x : T = "a" }; let y = I.x ++ "!" } in M.y|},
+    Errors([
+      "String: Type member T is defined as String but its signature declares Int",
+    ]),
+  ),
+  line(
+    "a later value fits neither reading of the submodule type",
+    {|module M : { module I : { type T = Int }; let y : I.T } = { module I = { type T = Bool }; let y = "s" } in M|},
+    Errors([
+      "\"s\": Expecting type Int but got inconsistent type String",
+      "Bool: Type member T is defined as Bool but its signature declares Int",
+    ]),
+  ),
+  line(
+    "an independent member of the same submodule",
+    {|module M : { module I : { type T = Int; let a:T; let b:Bool }; let y : String } = { module I = { type T=String; let a="s"; let b=true }; let y = I.a ++ I.b } in M|},
+    Errors([
+      "I.b: Expecting type String but got inconsistent type Bool",
+      "String: Type member T is defined as String but its signature declares Int",
+    ]),
+  ),
+  line(
+    "outside the module its declaration holds",
+    {|module M : { module I : { let a : Int }; let y : String } = { module I = { let a = "bad" }; let y = I.a ++ "!" } in (M.I.a:String)|},
+    Errors([
+      "\"bad\": Expecting type Int but got inconsistent type String",
+      "M.I.a: Expecting type String but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a dispute two modules down",
+    {|module M : { module J : {module I : { let a : Int }}; let y : String } = { module J={module I = { let a = "bad" }}; let y = J.I.a ++ "!" } in M|},
+    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "a declaration two modules down",
+    {|module M : { module J : {module I : { type T=Int }}; let y : J.I.T } = { module J={module I = { type T=Bool }}; let y = true } in M|},
+    Errors([
+      "Bool: Type member T is defined as Bool but its signature declares Int",
+    ]),
+  ),
+  line(
+    "a second name for a disputed submodule",
+    {|module M : { module I : { let a : Int }; let y : String } = { module I = ({ let a = "bad" }); module J=I; let y = J.a ++ "!" } in M|},
+    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "a module in a pair of bindings",
+    {|module M : { let i : { let a : Int }; let y : String } = { let (i,_) = ({ let a = "bad" },0); let y = i.a ++ "!" } in M|},
+    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "an undisputed member of a submodule",
+    {|module M : {module I:{let a:Int}; let y:String}={module I = {let a = 3}; let y = I.a ++ "!"} in M|},
+    Errors(["I.a: Expecting type String but got inconsistent type Int"]),
+  ),
+  line(
+    "outside the module a later member has its declared type",
+    {|module M : {module I:{type T=Int}; let y:I.T}={module I = {type T=Bool}; let y=true} in (M.y:Bool)|},
+    Errors([
+      "Bool: Type member T is defined as Bool but its signature declares Int",
+      "M.y: Expecting type Bool but got inconsistent type M.I.T",
+    ]),
+  ),
+  line(
+    "a disputed definition uses a member left out",
+    {|module M:{module I:{type T=Int};let y:I.T}={module I={type U=Bool;type T=U};let y=true} in M|},
+    Errors([
+      "U: Type member T is defined as U but its signature declares Int",
+    ]),
+  ),
+  line(
+    "neither reading fits, even with a local alias",
+    {|module M:{module I:{type T=Int};let y:I.T}={module I={type U=Bool;type T=U};let y="s"} in M|},
+    Errors([
+      "\"s\": Expecting type Int but got inconsistent type String",
+      "U: Type member T is defined as U but its signature declares Int",
+    ]),
+  ),
+  line(
+    "a declaration reaches a name in a constructor pattern",
+    "type T = + A(Bool) in ({ let A(x) = A(true) } : { let x : Int }).x",
+    Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "the name in the payload is disputed only once",
+    "type T = + A(Bool) in module M : { let x : Int; let y : Int } = { let A(x) = A(true); let y = x + 1 } in M.y",
+    Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "a pattern taking the payload from another module",
+    "type T = + A(Bool) in module V = {let v = A(true)} in module M : { let x : Int; let y : Int } = { let A(x) = V.v; let y = x + 1 } in M.y",
+    Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "the rest of the pattern is still checked",
+    "type T = + A(Bool) in module M : { let x : Int; let z : Int } = { let (A(x), z) = (A(true), 2); let w : Bool = z } in M.z",
+    Errors([
+      "x: Expecting type Int but got inconsistent type Bool",
+      "z: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a later binder exports the member",
+    "type T = + A(Bool) in let m : { let x : Int } = { let A(x) = A(true); let x = 3 } in m.x",
+    Runs("3"),
+  ),
+  line(
     "a value mismatch is not repeated at a later item",
     "module M : { let x : Int } = { let x = true; let y : Bool = x } in M",
     Errors(["true: Expecting type Int but got inconsistent type Bool"]),
@@ -885,7 +1006,71 @@ let type_members_that_differ = {
     ++ " } =\n{ type T = Bool; "
     ++ def
     ++ " } in\nM";
+  let pair = (~members="let a:A; let b:B", def) =>
+    "let m : { type A=Int; type B=Bool; "
+    ++ members
+    ++ " } = "
+    ++ "{ type A=Bool; type B=Int; "
+    ++ def
+    ++ " } in m";
+  let wrong_a = differs(~name="A", "Int");
+  let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
+    (
+      "two names, each fitting a different reading",
+      pair("let (a,b) = (true,true)"),
+      Errors([wrong_a, wrong_b]),
+    ),
+    (
+      "reordered labels and a nested pair",
+      pair("let (p=(a,_), q=b) = (q=1, p=(2,0))"),
+      Errors([wrong_a, wrong_b]),
+    ),
+    (
+      "an error beside a name that fits",
+      pair("let (a,b) = (true,\"x\")"),
+      Errors([
+        "\"x\": Expecting type Bool but got inconsistent type String",
+        wrong_a,
+        wrong_b,
+      ]),
+    ),
+    (
+      "the other name fits",
+      pair("let (a,b) = (\"x\",1)"),
+      Errors([
+        "\"x\": Expecting type Int but got inconsistent type String",
+        wrong_a,
+        wrong_b,
+      ]),
+    ),
+    (
+      "a single member must fit as a whole",
+      pair(~members="let a:(A,B)", "let a = (true,true)"),
+      Errors([
+        wrong_a,
+        wrong_b,
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
+    ),
+    (
+      "two names using the same disputed type",
+      m(~signature="let a:T;let b:T", "let (a,b) = (true,1)"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "a name in a constructor pattern",
+      "type U = + A(Bool) in " ++ m("let A(y) = A(true)"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "an independent error in a constructor pattern",
+      "type U = + A(String) in " ++ m("let A(y) = A(\"s\")"),
+      Errors([
+        differs("Int"),
+        "y: Expecting type Int but got inconsistent type String",
+      ]),
+    ),
     (
       "an annotation in a later item naming the disputed type",
       "module M : { type T = Int } = { type T = Bool; let y : T = 1 } in M",

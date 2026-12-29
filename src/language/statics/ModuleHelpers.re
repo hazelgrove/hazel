@@ -121,8 +121,8 @@ type pat_expectation = {
 };
 
 /* Expectations on one component, met in order. One that does not meet the
-   expectation so far is dropped with its names, so the signature it comes
-   from is reported on the module as a whole. */
+   expectation so far is dropped with its names. Its members are
+   checked separately at the binders. */
 let meet_expectations =
     (~ctx: Ctx.t, es: list(option(pat_expectation)))
     : option(pat_expectation) =>

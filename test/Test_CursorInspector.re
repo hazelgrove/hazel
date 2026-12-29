@@ -538,6 +538,46 @@ let module_member_views =
           );
         },
       );
+      let subject = (~badge, ~expected, all) => {
+        let member =
+          find(
+            all,
+            ~f=
+              fun
+              | InfoMod(_) => true
+              | _ => false,
+          );
+        List.iter(
+          [false, true],
+          ~f=sidebar => {
+            let shown = ref("");
+            ignore(inspect(~sidebar, ~text_out=shown, member));
+            check(bool, shown^, true, in_order(expected, shown^));
+            check(
+              bool,
+              shown^,
+              false,
+              String.is_substring(shown^, ~substring=badge),
+            );
+          },
+        );
+      };
+      subject(
+        ~badge="Let definition",
+        ~expected=["Int", "Bool"],
+        infos("{ let (a,b) = (1,true) }"),
+      );
+      let value =
+        Test_Evaluator_Prelude.(
+          evaluate(
+            elaborate(parse_exp("module M = { let answer = 1 } in M")),
+          )
+        );
+      subject(
+        ~badge="Module binding",
+        ~expected=["answer", "Int"],
+        term_infos(value),
+      );
       /* Parameterized type members show their name, not "Type declaration". */
       let param_all = infos("{ type Box(a) = (a, a) }");
       let param_mod =
@@ -942,6 +982,14 @@ let tests = (
             },
           );
         };
+        shows(
+          "let g : Int = [{let x=1}] in g",
+          ~is_at=
+            fun
+            | InfoExp({ user_term: { term: ListLit(_), _ }, _ }) => true
+            | _ => false,
+          ["inconsistent with expected type", "x", "Int"],
+        );
         let at_module: Info.t => bool =
           fun
           | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
@@ -951,12 +999,20 @@ let tests = (
           ~is_at=at_module,
           ["signature: y"],
         );
-        /* What a member of another type adds is joined to it by "; "
-           (#2493/F37). */
+        let both = "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true";
+        shows(both, ~is_at=at_module, ["signature: y"]);
         shows(
-          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true",
-          ~is_at=at_module,
-          ["signature: y ;", "inconsistent with expected type"],
+          both,
+          ~is_at=
+            fun
+            | InfoPat({
+                user_term: { term: Var("x"), _ },
+                marks: [_, ..._],
+                _,
+              }) =>
+              true
+            | _ => false,
+          ["inconsistent with expected type", "Int", "Bool"],
         );
         shows(
           "let w = { let x = 1; let z = 2 } in let f = fun (m : { let x : Int }) -> m.x in f(w)",

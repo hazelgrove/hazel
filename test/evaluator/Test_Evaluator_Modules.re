@@ -861,6 +861,15 @@ let test_casts_through_unknown =
           "\"hi!\"",
           {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
         ),
+        /* The signature also casts a value taken from a constructor. */
+        (
+          "\"hi\":Int + 1",
+          {|type T = + A(?) in module M:{let x:Int; let y:Int}={let A(x) = A(("hi":?)); let y=x+1} in M.y|},
+        ),
+        (
+          "\"hi\":Int + 1",
+          {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],
