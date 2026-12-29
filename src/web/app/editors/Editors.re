@@ -90,6 +90,123 @@ module Model = {
     | Config(_) => []
     };
   };
+
+  /* Drop derived caches (statics, syntax, dynamics, eval results) while keeping
+     zippers and UI state intact, so older undo/redo entries do not pin full
+     derived program graphs per keystroke. */
+  let compact = (model: t): t => {
+    let compact_editor = (ed: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
+      ...ed,
+      syntax: Haz3lcore.CachedSyntax.empty_old,
+    };
+    let compact_drv =
+        (dm: DerivationExerciseMode.Model.t): DerivationExerciseMode.Model.t => {
+      ...dm,
+      editors: DerivationExercise.map(dm.editors, compact_editor),
+      cells:
+        DerivationExercise.map_stitched(
+          (_, c) => CellEditor.Model.compact(c),
+          dm.cells,
+        ),
+    };
+    let compact_scratch = (sm: ScratchMode.Model.t): ScratchMode.Model.t => {
+      ...sm,
+      scratchpads:
+        List.map(sm.scratchpads, ~f=(sp: ScratchMode.Scratchpad.t) =>
+          if (sp.dormant) {
+            sp;
+          } else {
+            switch (sp.kind) {
+            | Code({ editor, agent }) => {
+                ...sp,
+                kind:
+                  Code({
+                    editor: CellEditor.Model.compact(editor),
+                    agent,
+                  }),
+              }
+            | Drv(dm) => {
+                ...sp,
+                kind: Drv(compact_drv(dm)),
+              }
+            };
+          }
+        ),
+    };
+    switch (model) {
+    | Scratch(sm) => Scratch(compact_scratch(sm))
+    | Documentation(sm) => Documentation(compact_scratch(sm))
+    | Config(cm) =>
+      Config({
+        ...cm,
+        configs:
+          List.map(cm.configs, ~f=((ct, c)) =>
+            (ct, CellEditor.Model.compact(c))
+          ),
+      })
+    | Tutorial(tm) =>
+      Tutorial({
+        ...tm,
+        exercises:
+          List.map(tm.exercises, ~f=(e: TutorialsMode.Exercise.t) =>
+            if (!Lazy.is_val(e.model)) {
+              e;
+            } else {
+              let m = Lazy.force(e.model);
+              let compacted: TutorialMode.Model.t = {
+                ...m,
+                editors:
+                  Tutorial.map(m.editors, compact_editor, compact_editor),
+                cells:
+                  Tutorial.map_stitched(
+                    (_, c) => CellEditor.Model.compact(c),
+                    m.cells,
+                  ),
+              };
+              {
+                ...e,
+                model: Lazy.from_val(compacted),
+              };
+            }
+          ),
+      })
+    | Exercises(em) =>
+      Exercises({
+        ...em,
+        exercises:
+          List.map(
+            em.exercises,
+            ~f=
+              fun
+              | ExercisesMode.Model.Code(e) =>
+                ExercisesMode.Model.Code({
+                  ...e,
+                  editors:
+                    CodeExercise.map(
+                      e.editors,
+                      compact_editor,
+                      compact_editor,
+                    ),
+                  cells:
+                    CodeExercise.map_stitched(
+                      (_, c) => CellEditor.Model.compact(c),
+                      e.cells,
+                    ),
+                })
+              | Derivation(dm) => Derivation(compact_drv(dm))
+              | Theorem(tm) =>
+                Theorem({
+                  ...tm,
+                  cells: {
+                    prelude: CellEditor.Model.compact(tm.cells.prelude),
+                    lemmas: CellEditor.Model.compact(tm.cells.lemmas),
+                    theorem: CellEditor.Model.compact(tm.cells.theorem),
+                  },
+                }),
+          ),
+      })
+    };
+  };
 };
 
 /* Legacy-friendly wrapper for the Store.Mode key. Old persisted values

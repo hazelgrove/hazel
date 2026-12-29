@@ -200,6 +200,7 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || phys_equal(editor.syntax, CachedSyntax.empty_old)
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;

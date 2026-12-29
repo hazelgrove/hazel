@@ -6779,11 +6779,20 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
    no walk. A key with a zero literal stores the bits it was computed under
    with its result, and each call walks the key and reuses the result only
    if its bits are equal, else recomputes and replaces it. The cache holds
-   at most one result per key class, so the total stays within the 1,000
-   entries bound below. */
+   at most one result per key class, partitioned by size so long editing
+   sessions do not retain hundreds of whole-program info maps and
+   elaborations while keeping small snippets warm. */
 type float_key =
   | NoSignedZero(Map.t, Exp.t)
   | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
+
+let map_of_float_key =
+  fun
+  | NoSignedZero(m, _) => m
+  | SignedZero(cell) => {
+      let (_, m, _) = cell^;
+      m;
+    };
 
 let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
   List.equal(Int64.equal, a.bits, b.bits)
@@ -6800,13 +6809,15 @@ let missed = ref(false);
    its budget on [ana] and [ctx] before reaching [e], putting every program
    under the same context in one bucket. */
 let by_key =
-  BoundedMemo.general(
+  BoundedMemo.by_size(
     ~hash=
       ((ana, ctx, e, probe_ids)) =>
         Stdlib.Hashtbl.(
           hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
         ),
-    ~bound=1000,
+    ~small=128,
+    ~large=8,
+    ~is_large=(_, res) => Id.Map.length(map_of_float_key(res)) > 500,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));

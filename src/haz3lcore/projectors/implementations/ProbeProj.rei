@@ -53,7 +53,6 @@ module Settings: {
   let init: settings;
   let skip_unaligned_nav: bool;
   let update: (settings, set_action) => settings;
-  let offset: Core.Hashtbl.t(Language.Id.Key.t, int);
   let s: ref(settings);
   let version: ref(int);
   let sticky: ref(bool);
@@ -85,13 +84,15 @@ let sample_menu: (Language.Id.t, Language.Sample.t) => Util.OpenMenu.owner;
 module WindowState: {
   let get_offset: Language.Id.t => int;
   let set_offset: (Language.Id.t, int) => unit;
+  let size: unit => int;
   let reform:
     (~window: Language.Sample.Window.mode, Language.Id.t, int, int) =>
     (int, int);
 };
 module SampleLength: {
-  let lengths: Core.Hashtbl.t(int, int);
   let reset: unit => unit;
+  let size: unit => int;
+  let find_opt: int => option(int);
   let is_explicit: Language.Sample.t => bool;
   let get: (Language.Sample.Window.mode, Language.Sample.t) => int;
   let set: (int, int) => unit;
@@ -155,6 +156,7 @@ type offside_data = {
 /* What is kept for a value goes by its identity, and an evaluation makes all
    values anew. */
 module SteadyValues: {
+  let size: unit => int;
   /* The samples of a probe, with the values this gave them before where those
      are equal and written the same. Their ids are then the old ones. */
   let of_samples:

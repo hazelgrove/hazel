@@ -5,6 +5,9 @@ module Model: {
     result: EvalResult.Model.t,
   };
   let mk: Haz3lcore.Editor.t => t;
+  /* Drop derived caches (statics, syntax, dynamics, eval result) while keeping
+     the zipper and UI state intact. */
+  let compact: t => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,

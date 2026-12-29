@@ -99,6 +99,25 @@ let start = () => {
       };
     length("undo", past^, after.undo_stack);
     length("redo", future^, after.redo_stack);
+    let compacted = (which, stack: list(Updated.t(History.Model.entry))) =>
+      List.iteri(stack, ~f=(i, entry) =>
+        if (i >= 8) {
+          let ed = Page.Update.get_editor(entry.model.state);
+          if (!phys_equal(ed.editor.syntax, CachedSyntax.empty_old)
+              || !phys_equal(ed.statics, CachedStatics.empty)) {
+            wrong(
+              "history",
+              Printf.sprintf("%s entry %d not compacted", which, i),
+              "",
+            );
+          };
+        }
+      );
+    compacted("undo", after.undo_stack);
+    compacted("redo", after.redo_stack);
+    if (Page.Update.get_editor(after.current).editor.syntax.old) {
+      wrong("history", "active syntax left unbuilt", "");
+    };
   };
 };
 
