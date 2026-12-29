@@ -992,6 +992,22 @@ let put_down_over_partial_string =
     },
   );
 
+let select_across_pastes =
+  Alcotest.test_case(
+    "select across two type declarations pasted one after the other",
+    `Quick,
+    () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      [
+        Edit(Paste("type A(x, y) = (x, y) in ")),
+        Edit(Paste("type B(x, y) = (y, x) in 0")),
+        Edit(Select(All)),
+      ],
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1001,6 +1017,7 @@ let tests = (
     split_comment,
     wrap_again,
     put_down_over_partial_string,
+    select_across_pastes,
     ...law(
          ~quick=2,
          ~parts=20,

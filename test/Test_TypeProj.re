@@ -1136,7 +1136,7 @@ let tests = (
       },
     ),
     test_case(
-      "ViewCache hits across live editors and clears both tables",
+      "ViewCache keeps one projector under two statics maps, and clears both tables",
       `Quick,
       () => {
         let globals =
@@ -1197,13 +1197,13 @@ let tests = (
             AtOnce.exp("2"),
           );
         let (id_a, info_a) = Id.Map.to_alist(map_a) |> List.hd_exn;
-        let (id_b, info_b) = Id.Map.to_alist(map_b) |> List.hd_exn;
+        let (_, info_b) = Id.Map.to_alist(map_b) |> List.hd_exn;
         let data_a = mk_data(~statics_map=map_a, id_a, info_a);
-        let data_b = mk_data(~statics_map=map_b, id_b, info_b);
+        let data_b = mk_data(~statics_map=map_b, id_a, info_b);
         Web.ProjectorView.ViewCache.clear();
         Web.ProjectorView.ViewCache.log_frame();
         render(data_a, id_a);
-        render(data_b, id_b);
+        render(data_b, id_a);
         check(
           int,
           "two initial misses",
@@ -1211,9 +1211,10 @@ let tests = (
           Web.ProjectorView.ViewCache.misses^,
         );
         check(int, "zero initial hits", 0, Web.ProjectorView.ViewCache.hits^);
-        /* Interleaving two editors with distinct statics_maps hits both. */
+        /* Two cells of an exercise can draw one projector, each with statics
+           of its own. Neither view may displace the other. */
         render(data_a, id_a);
-        render(data_b, id_b);
+        render(data_b, id_a);
         check(
           int,
           "two hits across editors",

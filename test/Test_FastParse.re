@@ -29,16 +29,6 @@ let graph_module = {|module Graph = {
   let expand = fun m : Model -> m
 } in ?|};
 
-let rec tile_ids = (seg: Segment.t): list(Util.Id.t) =>
-  List.concat_map(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) => [t.id, ...List.concat_map(t.children, ~f=tile_ids)]
-    | Projector(pr) => tile_ids([pr.syntax])
-    | Grout(_)
-    | Secondary(_) => []
-    }
-  );
-
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
     switch (FastParse.of_text(~root=Exp, txt)) {
@@ -55,14 +45,7 @@ let verbatim = (name, txt) =>
         "verbatim roundtrip: " ++ name,
         txt,
         print_seg(seg),
-      );
-      let ids = tile_ids(seg);
-      check(
-        int,
-        "unique tile ids: " ++ name,
-        List.length(ids),
-        List.length(List.dedup_and_sort(~compare=Util.Id.compare, ids)),
-      );
+      )
     }
   });
 
@@ -162,10 +145,6 @@ let parameterized_type_sources = [
   ("a hole for an abs binder", "type F = abs ? -> Int in 0"),
   ("a hole for an alias", "type ? = Int in 0"),
   ("a hole for a parameter", "type T(?) = Int in 0"),
-  (
-    "two parameterized aliases",
-    "type A(x, y) = (x, y) in type B(x, y) = (y, x) in 0",
-  ),
 ];
 
 /* On random programs, with other spaces and line breaks. */

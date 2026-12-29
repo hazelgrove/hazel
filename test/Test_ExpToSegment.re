@@ -2548,14 +2548,14 @@ let pad_ids_tests = (
         );
       },
     ),
-    /* Parameterized type aliases parsed by Menhir or built with one id have an
-       empty comma-id tail; deriving from ~base=app_id (not Id.invalid) keeps
-       comma tiles distinct across separate type declarations. */
+    /* A parsed declaration carries one id, so its commas take theirs from it.
+       Print the two apart, as two pastes do: in one print
+       uniquify_repeated_tiles would give a repeated id anew. */
     Alcotest.test_case(
-      "param comma tile ids differ across single-id type aliases",
+      "comma ids differ between type declarations printed apart",
       `Quick,
       () => {
-        let param_alias = (name, body) =>
+        let ids = name =>
           Exp.fresh(
             TyAlias(
               TPat.fresh(
@@ -2568,16 +2568,12 @@ let pad_ids_tests = (
                 ),
               ),
               Typ.fresh(Atom(Int)),
-              body,
+              Exp.fresh(Atom(Int(Util.Bigint.of_int(0)))),
             ),
-          );
-        let ids =
-          param_alias(
-            "A",
-            param_alias("B", Exp.fresh(Atom(Int(Util.Bigint.of_int(0))))),
           )
           |> exp_to_segment
           |> tile_ids;
+        let ids = ids("A") @ ids("B");
         Alcotest.(check(int))(
           "no duplicate tile ids",
           List.length(ids),
