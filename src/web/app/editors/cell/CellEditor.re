@@ -110,6 +110,14 @@ module Update = {
         );
       {
         ...updated,
+        /* Only the cell that received the step knows which opening
+           should follow it when the page has its new rows. */
+        scroll:
+          switch (action, model.editor.editor.syntax.drawers.steps) {
+          | (ProbeStepperAction(a), Some(d)) when ProbeSteps.steps(a) =>
+            NewStep(d.owner)
+          | _ => updated.scroll
+          },
         recalculate: updated.recalculate || needs_recalc,
         model: {
           ...model,

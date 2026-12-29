@@ -687,7 +687,7 @@ let sample_step = (~remount=false, ()) => {
       ~editor_key,
       ~editor,
       ~cells,
-      ~reveal=false,
+      ~reveal=None,
       ~restore=None,
       ~animate=false,
       ~follow_rows=((), ()) =>

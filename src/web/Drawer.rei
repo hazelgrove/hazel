@@ -32,3 +32,5 @@ let watch:
   ) =>
   unit;
 let unwatch: Js.t(Dom_html.element) => unit;
+/* After layout, reveal only the newest step of this opening. */
+let follow_last_step: (Haz3lcore.CachedSyntax.owner, unit) => unit;

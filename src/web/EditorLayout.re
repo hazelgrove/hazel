@@ -52,7 +52,7 @@ let after_display =
     editor_key,
     switch (restore) {
     | Some(top) => Some(() => JsUtil.set_main_scroll_top(top))
-    | None => reveal ? Some(JsUtil.scroll_cursor_into_view_if_needed) : None
+    | None => reveal
     },
   );
   /* Step-into can request focus. Moving a focused node during a

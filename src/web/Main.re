@@ -4,8 +4,8 @@ open Web;
 module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
-let scroll_to_caret = ref(true);
-let reveal_step = ref(false);
+let caret = Some(JsUtil.scroll_cursor_into_view_if_needed);
+let reveal = ref(caret);
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -121,9 +121,9 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
-  | Updated.NewStep => reveal_step := true
-  | Updated.Always => scroll_to_caret := true
-  | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
+  | Updated.NewStep(owner) => reveal := Some(Drawer.follow_last_step(owner))
+  | Updated.Always => reveal := caret
+  | IfCaretVisible when JsUtil.caret_in_view() => reveal := caret
   | IfCaretVisible
   | Never => ()
   };
@@ -143,7 +143,7 @@ let apply =
         List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
         |> Option.value(~default=0.),
       );
-    scroll_to_caret := false;
+    reveal := None;
   | _ => ()
   };
   model';
@@ -297,7 +297,7 @@ let start = default_model => {
           ~editor_key=shift_key,
           ~cells,
           ~editor=shift_editor,
-          ~reveal=scroll_to_caret^,
+          ~reveal=reveal^,
           ~restore=pending_scroll_restore^,
           ~animate=globals.settings.core.statics,
           ~follow_rows=() => {
@@ -308,25 +308,7 @@ let start = default_model => {
               );
           },
         );
-        if (reveal_step^) {
-          reveal_step := false;
-          AfterLayout.scroll(
-            () => {
-              let steps =
-                Dom_html.document##querySelectorAll(
-                  Js.string(".steps-drawer .step-display"),
-                );
-              Js.Opt.to_option(steps##item(steps##.length - 1))
-              |> Option.iter(~f=el =>
-                   Js.Unsafe.coerce(el)##scrollIntoView(
-                     [%js { val block = Js.string("nearest") }],
-                   )
-                 );
-            },
-            (),
-          );
-        };
-        scroll_to_caret := false;
+        reveal := None;
         pending_scroll_restore := None;
       },
       (),

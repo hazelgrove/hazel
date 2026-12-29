@@ -11,15 +11,15 @@ type scroll =
   | Never
   | Always
   | IfCaretVisible
-  | NewStep;
+  | NewStep(Haz3lcore.CachedSyntax.owner);
 
 /* The stronger of two requests, for merging several actions' results */
 let merge_scroll = (a: scroll, b: scroll): scroll =>
   switch (a, b) {
   | (Always, _)
   | (_, Always) => Always
-  | (NewStep, _)
-  | (_, NewStep) => NewStep
+  | (_, NewStep(_) as step)
+  | (NewStep(_) as step, _) => step
   | (IfCaretVisible, _)
   | (_, IfCaretVisible) => IfCaretVisible
   | (Never, Never) => Never

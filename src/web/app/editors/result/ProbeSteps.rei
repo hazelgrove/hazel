@@ -32,6 +32,7 @@ let calculate:
     option(t)
   ) =>
   option(t);
+let steps: StepperView.Update.t => bool;
 let update: (~settings: Settings.t, StepperView.Update.t, t) => Updated.t(t);
 let rows: (~settings: Language.CoreSettings.t, t) => int;
 /* Code on one line, capped in length. */

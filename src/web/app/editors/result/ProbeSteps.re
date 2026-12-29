@@ -195,9 +195,7 @@ let update = (~settings, a: StepperView.Update.t, ps: t): Updated.t(t) => {
     is_edit: false,
     historic: false,
     recalculate: true,
-    /* the main editor's caret isn't what moved; a step taken or undone
-       shows the newest step */
-    scroll: steps(a) ? NewStep : Never,
+    scroll: Never,
   };
 };
 

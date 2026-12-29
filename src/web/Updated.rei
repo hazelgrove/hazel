@@ -3,7 +3,7 @@ type scroll =
   | Never
   | Always
   | IfCaretVisible
-  | NewStep;
+  | NewStep(Haz3lcore.CachedSyntax.owner);
 let merge_scroll: (scroll, scroll) => scroll;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {

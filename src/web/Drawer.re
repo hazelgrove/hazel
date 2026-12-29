@@ -38,7 +38,9 @@ let watch = (~height, ~owner, ~report, el) => {
      cancels it along with any other pending resize. */
   switch ((input(el))^) {
   | Some(old)
-      when !Float.equal(old.height, height) || !Poly.equal(old.owner, owner) =>
+      when
+        !Float.equal(old.height, height)
+        || !Haz3lcore.CachedSyntax.equal_owner(old.owner, owner) =>
     AfterLayout.unwatch(watcher, el)
   | _ => ()
   };
@@ -56,6 +58,23 @@ let unwatch = el => {
   input(el) := None;
   AfterLayout.unwatch(watcher, el);
 };
+let follow_last_step = (owner, ()) =>
+  Dom_html.document##querySelectorAll(Js.string(".steps-drawer"))
+  |> Dom.list_of_nodeList
+  |> List.find(~f=el =>
+       Option.exists((input(el))^, ~f=i =>
+         Haz3lcore.CachedSyntax.equal_owner(owner, i.owner)
+       )
+     )
+  |> Option.iter(~f=drawer => {
+       let steps = drawer##querySelectorAll(Js.string(".step-display"));
+       Js.Opt.to_option(steps##item(steps##.length - 1))
+       |> Option.iter(~f=el =>
+            Js.Unsafe.coerce(el)##scrollIntoView(
+              [%js { val block = Js.string("nearest") }],
+            )
+          );
+     });
 module Watch =
   Attr.Hooks.Make_js_of_ocaml({
     module Input = Input;
