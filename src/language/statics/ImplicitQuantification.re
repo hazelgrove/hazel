@@ -752,9 +752,11 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* A test is never a `poly`, but under a `typfun` it would not be run. */
   | Test(_)
   | HintedTest(_) => Inside([Exp(e)])
-  /* no terms of their own, but parts of a tuple or an application */
+  /* no terms of their own, but parts of a tuple or an application; a deferral
+     outside an application elaborates to a hole and is wrapped like one */
   | LabelLit(_)
-  | Deferral(_) => Inside([])
+  | Deferral(InAp | InApNth(_)) => Inside([])
+  | Deferral(OutsideAp) => Around
   };
 
 /* An implicit `typfun` around [e]. [depth] counts the implicit `typfun`s

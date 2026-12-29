@@ -173,13 +173,25 @@ type syn_disagreement = {
   fresh_ty: Typ.t,
 };
 
-let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
-  Printf.sprintf(
-    "%s: parent %s, fresh %s",
-    QCheck_Util.show_core_exp(sub),
-    QCheck_Util.show_core_typ(parent_ty),
-    QCheck_Util.show_core_typ(fresh_ty),
-  );
+let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) => {
+  let parent_s = QCheck_Util.show_core_typ(parent_ty);
+  let fresh_s = QCheck_Util.show_core_typ(fresh_ty);
+  if (String.equal(parent_s, fresh_s)) {
+    Printf.sprintf(
+      "%s: parent %s, fresh %s",
+      Exp.show(sub),
+      Typ.show(parent_ty),
+      Typ.show(fresh_ty),
+    );
+  } else {
+    Printf.sprintf(
+      "%s: parent %s, fresh %s",
+      QCheck_Util.show_core_exp(sub),
+      parent_s,
+      fresh_s,
+    );
+  };
+};
 
 /* Multiholes can elaborate to their children or a sequence, changing their
    own type. Still traverse their children below. Labels need their parent. */
@@ -235,9 +247,17 @@ let differing_subs =
             | None => ()
             | Some((recorded_ty, ana, ctx, elab_term)) =>
               let parent_ty =
-                recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
+                recorded_ty
+                |> Typ.normalize(ctx)
+                |> QCheck_Util.erase_proof_props
+                |> Typ.all_ids_temp;
               let recheck_ana = keep_expectation ? Some(ana) : None;
-              switch (safe_statics(~ctx, ~ana=?recheck_ana, elab_term)) {
+              /* An elaboration is checked with no ambient `use` mode, as
+                 `Use` has already been erased and operator kinds decided. */
+              let recheck_ctx = Ctx.set_use_mode(ctx, None);
+              switch (
+                safe_statics(~ctx=recheck_ctx, ~ana=?recheck_ana, elab_term)
+              ) {
               | `Skip => ()
               | `Ok(m_elab, _) =>
                 switch (
@@ -246,7 +266,10 @@ let differing_subs =
                 | None => ()
                 | Some({ elab_syn_ty, typ_ctx: elab_ctx, _ }) =>
                   let fresh_ty =
-                    elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
+                    elab_syn_ty
+                    |> Typ.normalize(elab_ctx)
+                    |> QCheck_Util.erase_proof_props
+                    |> Typ.all_ids_temp;
                   if (!RecursiveTypeEquality.equal(parent_ty, fresh_ty)) {
                     let disagreement = {
                       sub,
@@ -1010,14 +1033,23 @@ f|},
       )
     ),
     Alcotest.test_case(
-      "A stray deferral under a labeled expectation rechecks at the same type",
+      "A stray deferral under a labeled or poly expectation rechecks at the same type",
       `Quick,
       () =>
-      check_no_violations(
-        ~violations=differing_subs_in_domain,
-        ~show=show_syn_disagreement,
-        ~msg="rechecking under the recorded expectation preserves elab_syn_ty",
-        parse_exp("fix (x=_) -> _"),
+      List.iter(
+        [
+          "fix (x=_) -> _",
+          "let _:x = _ in undefined",
+          "case () | _ => use Float in - `x` end",
+        ],
+        ~f=src =>
+        check_no_violations(
+          ~violations=differing_subs_in_domain,
+          ~show=show_syn_disagreement,
+          ~msg=
+            "rechecking under the recorded expectation preserves elab_syn_ty",
+          parse_exp(src),
+        )
       )
     ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),

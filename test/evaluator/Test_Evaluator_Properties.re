@@ -1397,6 +1397,25 @@ let tests = (
   "Evaluator.Properties",
   [
     test_case(
+      "A dynamic error hole keeps bindings that its contents mention",
+      `Quick,
+      () => {
+        let exp =
+          IdTagged.FreshGrammar.(
+            Exp.let_(
+              Pat.var("x"),
+              Exp.int(1),
+              Exp.dynamic_error_hole(Exp.var("x"), DivideByZero),
+            )
+          );
+        switch (evaluated_and_stepped(~max_steps=20, exp)) {
+        | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+          check_same_result(stepped, evaluated)
+        | _ => fail("did not finish")
+        };
+      },
+    ),
+    test_case(
       "Blocked propositions keep their free variables bound", `Quick, () =>
       List.iter(["theorem _ = y in ()", "forall x -> y"], ~f=body =>
         switch (
