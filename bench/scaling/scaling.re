@@ -765,16 +765,29 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
-/* Measure just the closing tuple's exports. The rest of statics still
+/* Isolate export collection and lowering. The rest of statics still
    does quadratic work, which can hide a walk over every suffix here. */
-let export_work = n => {
+let export_work = (~signed, n) => {
   open IdTagged.FreshGrammar;
   let items =
     List.init(n, i =>
       Mod.mod_let(Pat.var("x" ++ string_of_int(i)), Exp.int(i))
     );
+  /* With a signature, lowering must also give each visible binding
+     its line without revisiting the pattern for every remaining field. */
+  let collect =
+    if (signed) {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let ana =
+        Typ.prod_entries(
+          List.init(n, i => Typ.labeled("x" ++ string_of_int(i), Typ.int())),
+        );
+      () => ModuleHelpers.lower(~ctx, ~ana, items).value_exports;
+    } else {
+      () => ModuleHelpers.value_exports(items);
+    };
   skip_uncounted();
-  let (exports, work) = count(() => ModuleHelpers.value_exports(items));
+  let (exports, work) = count(collect);
   if (List.length(exports) != n) {
     Printf.eprintf(
       "value_exports (n=%d): expected %d exports, got %d\n",
@@ -801,17 +814,25 @@ let () =
       );
       exit(1);
     };
-    /* For four times the input, allow up to 4^1.5 times the work. */
-    let small_exports = export_work(32);
-    let large_exports = export_work(128);
-    if (large_exports > 8. *. small_exports) {
-      Printf.eprintf(
-        "value_exports: grew from %.0f blocks (32 items) to %.0f (128)\n",
-        small_exports,
-        large_exports,
-      );
-      exit(1);
-    };
+    /* For four times the input allow 4^1.5 for the set of exports.
+       With a signature most work is linear, so even a quadratic scan
+       of remaining labels can hide under that limit. */
+    List.iter(
+      ((label, signed, limit)) => {
+        let small = export_work(~signed, 32);
+        let large = export_work(~signed, 128);
+        if (large > limit *. small) {
+          Printf.eprintf(
+            "%s: grew from %.0f blocks (32 items) to %.0f (128)\n",
+            label,
+            small,
+            large,
+          );
+          exit(1);
+        };
+      },
+      [("value_exports", false, 8.), ("lower with signature", true, 5.)],
+    );
     check_read(
       "unfinished definitions",
       open_definitions,

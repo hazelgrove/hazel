@@ -74,20 +74,9 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
   | Var(_) => CoCtx.empty
   };
 
-let item_bound_names = (item: Mod.t): list(Var.t) =>
-  switch (item.term) {
-  | ModLet(pat, _) => Pat.bound_vars(FunctionSugar.binder(pat))
-  | ModuleMod(mp, _) => Option.to_list(MPat.name(mp))
-  | ModType(_, _)
-  | ModExp(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => []
-  };
-
-/* A later item shadows a name. Within one pattern, a repeated name is
-   exported once (its first occurrence); the pattern carries the error. */
-let value_exports = (items: list(Mod.t)): list(value_export) => {
+/* Both the signature and the closing tuple need the same bindings.
+   Keep them with the items in the order in which both passes use them. */
+let from_last = (items: list(Mod.t)) => {
   let export = (name, pat): value_export => {
     name,
     pat,
@@ -116,19 +105,29 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
     | EmptyHole
     | MultiHole(_) => []
     };
+  List.rev_map(items, ~f=item => (item, bindings(item)));
+};
+
+/* A later item shadows a name. Within one pattern, a repeated name is
+   exported once (its first occurrence); the pattern carries the error. */
+let visible = (items): list(value_export) => {
   /* Visit items from the right, but names within an item from the left.
      The first visit wins in both cases. */
-  let add_item = (item, (seen, exports)) => {
+  let add_item = ((seen, exports), (_, bindings)) => {
     let (seen, rev) =
       List.fold(
-        bindings(item), ~init=(seen, []), ~f=((seen, rev) as acc, binding) =>
+        bindings,
+        ~init=(seen, []),
+        ~f=((seen, rev) as acc, binding: value_export) =>
         Set.mem(seen, binding.name)
           ? acc : (Set.add(seen, binding.name), [binding, ...rev])
       );
     (seen, List.rev_append(rev, exports));
   };
-  List.fold_right(items, ~init=(String.Set.empty, []), ~f=add_item) |> snd;
+  List.fold(items, ~init=(String.Set.empty, []), ~f=add_item) |> snd;
 };
+
+let value_exports = items => visible(from_last(items));
 
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
@@ -139,9 +138,16 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   Exp.fresh(Tuple(fields));
 };
 
-let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
+let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): String.Map.t(Typ.t) =>
   switch (Typ.strip_wrappers(MatchedTyp.head(ctx, ana)).term) {
-  | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
+  | Prod(fields) =>
+    /* Preserve the first field for a repeated label. */
+    List.fold_right(fields, ~init=String.Map.empty, ~f=(field, labels) =>
+      switch (Typ.match_tup_label(field)) {
+      | None => labels
+      | Some((key, data)) => Map.set(labels, ~key, ~data)
+      }
+    )
   /* The head of a signature is a labeled tuple; no other type has lines. */
   | Unknown(_)
   | Atom(_)
@@ -162,7 +168,7 @@ let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => []
+  | Sig(_) => String.Map.empty
   };
 
 /* The labeled tuple of a module's type exports, the last of each name
@@ -202,12 +208,12 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
    [mp]'s signature, else its line in the enclosing module's signature, or
    unknown without either. */
 let module_ana =
-    (ctx: Ctx.t, ~ana_labels: list((Var.t, Typ.t)), mp: MPat.t): Typ.t =>
+    (ctx: Ctx.t, ~ana_labels: String.Map.t(Typ.t), mp: MPat.t): Typ.t =>
   switch (MPat.to_pat(mp).term) {
   | Asc(_, signature) =>
     ImplicitQuantification.resolve_written(ctx, signature)
   | Var(name) =>
-    List.Assoc.find(ana_labels, name, ~equal=String.equal)
+    Map.find(ana_labels, name)
     |> Option.value(~default=Typ.temp(Unknown(Internal)))
   | Invalid(_)
   | EmptyHole
@@ -334,7 +340,7 @@ and definition_type_exports =
    ascription has an implicit id: it is nowhere in the program, and is no
    annotation of the item, which quantifies its own names
    (ImplicitQuantification.bound_here). */
-let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
+let modlet_pat = (ana_labels: String.Map.t(Typ.t), pat: Pat.t): Pat.t => {
   let ascribe = (p, expected_type): Pat.t =>
     IdTagged.mk_internal(
       [Id.derive_implicit(~salt="signature-line", Pat.rep_id(p))],
@@ -342,7 +348,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
     );
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
-    switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
+    switch (Map.find(ana_labels, name)) {
     | Some(expected_type) => ascribe(pat, expected_type)
     | None => pat
     }
@@ -357,8 +363,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
       | Asc(fn, ty) =>
         annotate_name(fn) |> Option.map(~f=fn => Asc(fn, ty) |> rewrap)
       | Var(name) =>
-        List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=ascribe(p))
+        Map.find(ana_labels, name) |> Option.map(~f=ascribe(p))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -392,7 +397,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
 };
 
 let wrap_item =
-    (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t =>
+    (~ana_labels: String.Map.t(Typ.t), item: Mod.t, body: Exp.t): Exp.t =>
   switch (item.term) {
   | ModLet(pat, def) =>
     IdTagged.fast_copy(
@@ -469,20 +474,25 @@ let match_signature =
 
 let lower = (~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
   let ana_labels = extract_ana_labels(ctx, ana);
+  let items = from_last(items);
   let (value_exports, too_many, none_missing) =
-    match_signature(ctx, ana, value_exports(items));
+    match_signature(ctx, ana, visible(items));
   /* The signature is of the last item of each name, the one that is exported. */
   let (expanded, _) =
-    List.fold_right(
+    List.fold(
       items,
       ~init=(labeled_tuple_exp(value_exports), ana_labels),
-      ~f=(item, (body, ana_labels)) =>
-      (
-        wrap_item(~ana_labels, item, body),
-        List.filter(ana_labels, ~f=((name, _)) =>
-          !List.mem(item_bound_names(item), name, ~equal=String.equal)
-        ),
-      )
+      ~f=((body, ana_labels), (item, bindings)) => {
+        let body = wrap_item(~ana_labels, item, body);
+        let remaining =
+          Map.is_empty(ana_labels)
+            ? ana_labels
+            : List.fold(
+                bindings, ~init=ana_labels, ~f=(labels, b: value_export) =>
+                Map.remove(labels, b.name)
+              );
+        (body, remaining);
+      },
     );
   {
     expanded,
@@ -500,8 +510,7 @@ let of_other_types =
     : list((value_export, list(Mark.t))) => {
   let expected = extract_ana_labels(ctx, ana);
   let actual = extract_ana_labels(ctx, actual);
-  let type_of = (labels, { name, _ }) =>
-    List.Assoc.find(labels, name, ~equal=String.equal);
+  let type_of = (labels, { name, _ }) => Map.find(labels, name);
   List.filter_map(exports, ~f=export =>
     switch (type_of(expected, export), type_of(actual, export)) {
     | (Some(ana), Some(syn)) =>
