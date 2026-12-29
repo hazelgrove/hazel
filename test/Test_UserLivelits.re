@@ -525,6 +525,98 @@ let tests = (
       },
     ),
   ]
+  @ [
+    test_case(
+      "navigation and highlights use the nearest livelit definition",
+      `Quick,
+      () => {
+        open Language;
+        open Haz3lcore;
+        let z =
+          PersistentZipper.parse_text(
+            ~source="livelit test",
+            ~root=Exp,
+            shadowing,
+          )
+          |> Option.value_exn;
+        let syntax = CachedSyntax.init(z);
+        let term = MakeTerm.go(syntax.segment).term;
+        let (outer, inner, name) =
+          switch (term.term) {
+          | Let(p, _, { term: Let(q, _, { term: Ap(_, fn, _), _ }), _ }) => (
+              Pat.rep_id(p),
+              Pat.rep_id(q),
+              Exp.rep_id(fn),
+            )
+          | _ => fail("expected two definitions and a use")
+          };
+        let map = Test_Statics_Prelude.statics(term);
+        let info = Statics.Map.lookup(name, map) |> Option.value_exn;
+        let entry =
+          Ctx.lookup_livelit(Info.ctx_of(info), "dbl") |> Option.value_exn;
+        check(
+          bool,
+          "inspector row",
+          true,
+          Id.equal(inner, Ctx.get_id(LivelitEntry(entry))),
+        );
+        check(
+          bool,
+          "go to definition",
+          true,
+          Option.equal(Id.equal, Some(inner), Info.get_binding_site(info)),
+        );
+        let at_use = Move.jump_to_tile(z, name) |> Option.value_exn;
+        let landed =
+          Move.go(
+            ~statics=map,
+            ~problem_ids=Sequence.empty,
+            ~col_target=0,
+            ~measured=syntax.measured,
+            ~refractor_rows=Id.Map.empty,
+            Goal(BindingSiteOfIndicatedVar),
+            at_use,
+          )
+          |> Option.bind(~f=z => Indicated.ci_of(z, map))
+          |> Option.map(~f=Info.id_of);
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "caret lands on inner binder",
+          Some(inner),
+          landed,
+        );
+        let ids = Statics.Map.var_highlight_ids(map, info);
+        let highlighted = id => List.mem(ids, id, ~equal=Id.equal);
+        check(bool, "binder highlighted", true, highlighted(inner));
+        check(bool, "use highlighted", true, highlighted(name));
+        check(bool, "outer binder hidden", false, highlighted(outer));
+      },
+    ),
+    test_case(
+      "built-in and unknown livelits have no source binder", `Quick, () => {
+      Language.(
+        List.iter(
+          ["^slider(50)", "^absent(1)"],
+          ~f=src => {
+            let term = AtOnce.exp(src);
+            let map = Test_Statics_Prelude.statics(term);
+            let name =
+              switch (term.term) {
+              | Ap(_, fn, _) => Exp.rep_id(fn)
+              | _ => fail(src)
+              };
+            let info = Statics.Map.lookup(name, map) |> Option.value_exn;
+            check(
+              bool,
+              src,
+              true,
+              Option.is_none(Info.get_binding_site(info)),
+            );
+          },
+        )
+      )
+    }),
+  ]
   @ edit_laws
   @ model_laws
   @ List.map(all_statics_cases, ~f=((name, program, expected)) =>
