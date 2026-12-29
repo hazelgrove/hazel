@@ -459,6 +459,28 @@ let check_result = (~use=Fn.id, src) => {
 
 let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case("A function in a probed module keeps its environment", `Quick, () =>
+    List.iter(
+      [
+        "{ let y = 9; let f = fun (n : Int) -> n + y }",
+        "let y = 9 in let g = fun (n : Int) -> n + y in { let y = 1; let f = g }",
+      ],
+      ~f=source => {
+        let sample =
+          Test_DHExp.eval_probe_sample("^^probe(" ++ source ++ ")");
+        let text = ProbeText.format_value(~max_length=500, sample.value);
+        ignore(reads_back(shown_with(), sample.value));
+        let program =
+          Test_MenhirFuzz.make_term_parse(client("Q.f(1)", text))
+          |> Option.value_exn;
+        let answer =
+          StandaloneProgram.statics_and_elab(program)
+          |> at(Finished)
+          |> Option.value_exn;
+        check(string, text, "10", shown_text(shown_with(), answer));
+      },
+    )
+  ),
   test_case("A constructor behind a module or a different sum", `Quick, () =>
     List.iter(
       [

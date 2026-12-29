@@ -6885,23 +6885,28 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     };
   /* Compare a definition with its fixpoint before choosing spellings.
      A capital module name can never be the name we print in a fix. */
-  let prepare = any =>
-    if (settings.show_ascriptions || settings.hide_fixpoints) {
-      let f_exp = (go, e) => {
-        let e =
-          settings.show_ascriptions
-            ? unless_idle(
-                ~show_implicit=settings.show_implicit_quantifiers,
-                go,
-                e,
-              )
-            : go(e);
-        settings.hide_fixpoints ? hide_matching_fixpoint(e) : e;
-      };
-      Any.map_term(~f_exp, ~f_mod, any);
-    } else {
-      any;
+  let prepare = any => {
+    let f_exp = (go, e: Exp.t) => {
+      /* Probes can hold a closure where the result is already
+         substituted. Its body means what it did in that environment. */
+      let e =
+        switch (e.term) {
+        | Closure(_)
+        | FixF(_, _, Some(_)) => Substitution.in_exp(Environment.empty, e)
+        | _ => e
+        };
+      let e =
+        settings.show_ascriptions
+          ? unless_idle(
+              ~show_implicit=settings.show_implicit_quantifiers,
+              go,
+              e,
+            )
+          : go(e);
+      settings.hide_fixpoints ? hide_matching_fixpoint(e) : e;
     };
+    Any.map_term(~f_exp, ~f_mod, any);
+  };
   /* Even a hidden quantifier binds the names printed in its body.
      In particular an alias in Option(X) can stand for such a name.
      Cut types before visiting the term place by place. */
