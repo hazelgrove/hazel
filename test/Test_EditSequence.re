@@ -1492,9 +1492,9 @@ let shown_twice =
     )
   );
 
-/* Pasting a single hash now leaves the caret outside its unfinished
-   comment. Type the opener to put the caret inside the new pair while
-   the livelit expands to its left. */
+/* The inner offset belongs to the comment after the expanding livelit.
+   Pasting a lone hash leaves the caret outside an unfinished comment.
+   Replace it by typing the opener to put the caret inside the pair. */
 let livelit_comment =
   Alcotest.test_case(
     "expanding a livelit leaves the caret in the following comment",

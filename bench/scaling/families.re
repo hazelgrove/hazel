@@ -573,7 +573,7 @@ let editor_families: list(t) = [
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
-    largest: 64,
+    largest: 256,
     by_typing: false,
     probed: false,
   },
@@ -586,7 +586,7 @@ let editor_families: list(t) = [
         Printf.sprintf("let (x%d, y%d, r) = (%s, 1, 2)", i, i, lit(i))
       ),
     edit_after: middle_lit,
-    largest: 64,
+    largest: 256,
     by_typing: false,
     probed: false,
   },
@@ -643,6 +643,16 @@ let editor_families: list(t) = [
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Isolate the check for label casts from collecting a module's exports.
+       None of the enclosing definitions needs to open the tuple type. */
+    name: "lets returning a tuple",
+    text: n => repeat(n, _ => "let _ = 0 in ") ++ labeled_tuple(n),
+    edit_after: middle_lit,
+    largest: 128,
     by_typing: false,
     probed: false,
   },
