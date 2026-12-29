@@ -61,10 +61,8 @@ let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 /* Whether two callees of type applications are the same type function, though
    possibly at other arguments */
 let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
-let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
-/* What all of the types say, with `?` in each place where two of them contradict
-   each other. */
-let common_typ: (Ctx.t, list(Typ.t)) => Typ.t;
+let refined_where_consistent:
+  (~only_conflicts: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
 let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_binder: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;

@@ -1,4 +1,20 @@
+open StaticsBase;
+
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
+
+/* What all of [tys] say, in any order: their meet, with `?` where two of them
+   contradict each other, whatever a third says there. */
+let common = (ctx, tys) =>
+  switch (Typ.meet_all(~empty=unknown, ctx, tys)) {
+  | Some(ty) => ty
+  | None =>
+    let fold = (~only_conflicts, init) =>
+      List.fold_left(tys, ~init, ~f=(acc, ty) =>
+        refined_where_consistent(~only_conflicts, ctx, ty, acc)
+      );
+    /* The first of two wins, and is then taken out. */
+    fold(~only_conflicts=false, unknown) |> fold(~only_conflicts=true);
+  };
 
 /* The type of the values that an elaborated pattern is for, as far as it says.
    Statics has its `ty` for that, but not all that the pattern says is in it:
@@ -15,13 +31,9 @@ let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
   | LabelLit(_) => unknown
   | Atom(c) => Atom(Atom.cls_of_t(c)) |> Typ.temp
   | ListLit(ps) =>
-    List(StaticsBase.common_typ(ctx, List.map(ps, ~f=of_pattern)))
-    |> Typ.temp
+    List(common(ctx, List.map(ps, ~f=of_pattern))) |> Typ.temp
   | Cons(hd, tl) =>
-    StaticsBase.common_typ(
-      ctx,
-      [List(of_pattern(hd)) |> Typ.temp, of_pattern(tl)],
-    )
+    common(ctx, [List(of_pattern(hd)) |> Typ.temp, of_pattern(tl)])
   | Tuple(entries) =>
     let entry = (p: TupleEntry.t(Pat.t)): TupleEntry.t(Typ.t) =>
       switch (p) {
@@ -41,8 +53,7 @@ let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
     | (None, _)
     | (_, None) => unknown
     }
-  | Asc(p, ty) =>
-    StaticsBase.refined_where_consistent(ctx, of_pattern(p), ty)
+  | Asc(p, ty) => refined_where_consistent(ctx, of_pattern(p), ty)
   };
 }
 /* [sum], where a `?` in what [ctr] holds is what [arg] says. A recursive type is
@@ -57,22 +68,16 @@ and with_argument = (ctx, sum, ctr, arg) =>
         Some(arg),
       ),
     ];
-    Sum(
-      ConstructorMap.refine(
-        StaticsBase.refined_where_consistent(ctx),
-        ~ana,
-        ~syn,
-      ),
-    )
+    Sum(ConstructorMap.refine(refined_where_consistent(ctx), ~ana, ~syn))
     |> Typ.temp;
   | None => sum
   };
 
 let of_patterns = (ctx, ty, pats) =>
   Typ.has_unknown(ty)
-    ? StaticsBase.refined_where_consistent(
+    ? refined_where_consistent(
         ctx,
-        StaticsBase.common_typ(ctx, List.map(pats, ~f=of_pattern(ctx))),
+        common(ctx, List.map(pats, ~f=of_pattern(ctx))),
         ty,
       )
       |> Typ.normalize(ctx)

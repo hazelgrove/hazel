@@ -1656,6 +1656,21 @@ let unknown_scrutinee_tests = {
       two_with_a ++ "fun x -> case x | B => 0 | C => 1 end",
       wild(),
     ),
+    /* `A` is of `U` here, as statics resolves it without a type. */
+    missing(
+      "a name of two sums beside one of the other",
+      two_with_a ++ "fun x -> case x | A => 0 | B => 1 end",
+      wild(),
+    ),
+    /* At `?` a later arm can run after all cases of what the patterns say. */
+    complete(
+      "an arm after both Booleans is not redundant",
+      "let f = fun x -> case x | true => 1 | false => 2 | _ => 3 end in f(5)",
+    ),
+    complete(
+      "nor one after a pair",
+      "fun x -> case x | (a, b) => 1 | _ => 2 end",
+    ),
     missing(
       "a literal",
       "let f = fun x -> case x | 3 => 3 end in f(2)",
@@ -1746,7 +1761,7 @@ let unknown_scrutinee_tests = {
     missing(
       "a recursive sum through a list",
       "type Tree = +Empty +Leaf(Int) +Node([Tree]) in fun x -> case x | Node([]) => Empty | Leaf(_) => Empty end",
-      ctr("Empty"),
+      ap(ctr("Node"), cons(wild(), wild())),
     ),
     missing(
       "labels",
@@ -1775,12 +1790,12 @@ let unknown_scrutinee_tests = {
     missing(
       "a pair and no pair in the two branches of a Bool",
       "fun v : (Bool, ?) -> case v | (true, ()) => 0 | (false, (_, _)) => 1 end",
-      tuple([bool(false), wild()]),
+      tuple([bool(true), wild()]),
     ),
     missing(
       "a Bool beside an unknown",
       "fun x : (Bool, ?) -> case x | (true, ()) => 0 end",
-      tuple([bool(false), wild()]),
+      tuple([bool(false), tuple([])]),
     ),
     /* Each place that a recursive type unrolls to is one of its own. */
     complete(

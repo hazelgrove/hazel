@@ -4999,8 +4999,10 @@ and upat_to_info_map =
   };
 }
 /* Coverage of the values of a type, normalized, by patterns that were analyzed at
-   it: as if the type said what the patterns do of each `?` in it (CoverageTyp).
-   Then the patterns are analyzed at that, for what they say of labels. */
+   it. A case is missing if one is where each `?` in the type is what the patterns
+   say of it (CoverageTyp), at which they are analyzed again for their labels. An
+   arm is redundant only if it is at `?` too: a value can be of another type, and
+   then a later arm runs. */
 and check_coverage =
     (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
   let known =
@@ -5009,27 +5011,32 @@ and check_coverage =
       ty,
       List.map(pats, ~f=(p: Info.pat) => p.elab_term),
     );
-  let constraint_ =
-    Typ.fast_equal(known, ty)
-      ? Info.pat_constraint
-      : (
-        p => {
-          let (p, _, _) =
-            upat_to_info_map(
-              ~only_type=true,
-              ~is_synswitch=false,
-              ~ctx,
-              ~co_ctx=CoCtx.empty,
-              ~ancestors=[],
-              ~ana=known,
-              ~is_of_value=true,
-              p.user_term,
-              Map.empty,
-            );
-          Info.pat_constraint(p);
-        }
-      );
-  Coverage.check(List.map(pats, ~f=constraint_), known);
+  let at_ty = Coverage.check(List.map(pats, ~f=Info.pat_constraint), ty);
+  if (Typ.fast_equal(known, ty)) {
+    at_ty;
+  } else {
+    let constraint_at_known = (p: Info.pat) => {
+      let (p, _, _) =
+        upat_to_info_map(
+          ~only_type=true,
+          ~is_synswitch=false,
+          ~ctx,
+          ~co_ctx=CoCtx.empty,
+          ~ancestors=[],
+          ~ana=known,
+          ~is_of_value=true,
+          p.user_term,
+          Map.empty,
+        );
+      Info.pat_constraint(p);
+    };
+    let at_known =
+      Coverage.check(List.map(pats, ~f=constraint_at_known), known);
+    {
+      ...at_known,
+      redundant_rows: at_ty.redundant_rows,
+    };
+  };
 }
 /* Info for a type written where ctx is in scope. Its names are first
    resolved to the bindings they refer to (resolve_written), so the info

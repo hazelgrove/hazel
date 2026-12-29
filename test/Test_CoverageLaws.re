@@ -1505,28 +1505,16 @@ module Said = {
     QCheck.Gen.(list_size(int_range(1, 5), gen_at(~stray=12, shape), rs));
   };
 
-  /* The missing case and the redundant arms, beside whatever other marks */
-  let verdict = src => {
+  /* The missing case, whatever other marks there are */
+  let missing_case = src => {
     let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
-    let (info, rules) = the_case(map);
-    let missing =
-      List.filter_map(info.marks, ~f=mark =>
-        switch (mark) {
-        | InexhaustiveMatch(_, _, example) => Some(example)
-        /* The arms are of one type, so there is no other mark on it. */
-        | mark => failwith(Mark.show(mark))
-        }
-      );
-    let redundant =
-      List.filter_mapi(
-        rules,
-        ~f=(i, (p, _)) => {
-          let arm = Statics.Map.lookup_pat(Pat.rep_id(p), map);
-          List.mem(Option.value_exn(arm).marks, Mark.Redundant, ~equal=(==))
-            ? Some(i) : None;
-        },
-      );
-    (missing, redundant);
+    List.find_map(fst(the_case(map)).marks, ~f=mark =>
+      switch (mark) {
+      | InexhaustiveMatch(_, _, example) => Some(example)
+      /* The arms are of one type, so there is no other mark on it. */
+      | mark => failwith(Mark.show(mark))
+      }
+    );
   };
 
   let case = (annotation, ps) =>
@@ -1541,14 +1529,13 @@ module Said = {
   let agreeing = QuickAndSlow.aim(~minimum=300, "all of one type");
   let incomplete = QuickAndSlow.aim(~minimum=300, "with a missing case");
   let complete = QuickAndSlow.aim(~minimum=100, "complete");
-  let redundant = QuickAndSlow.aim(~minimum=100, "with a redundant arm");
 
   let law =
     QuickAndSlow.law(
       ~quick=30,
       ~count=1200,
-      ~aims=[contradictory, agreeing, incomplete, complete, redundant],
-      "a_case_on_unknown_is_one_at_what_its_patterns_say",
+      ~aims=[contradictory, agreeing, incomplete, complete],
+      "a_case_on_unknown_misses_what_it_does_at_what_its_patterns_say",
       QCheck.make(
         ~print=
           ps =>
@@ -1561,24 +1548,17 @@ module Said = {
       ps => {
         let contradicts = ref(false);
         let typ = said(~contradiction=() => contradicts := true, ps);
-        let (missing, repeats) = verdict(case("?", ps));
-        let (missing_at_typ, repeats_at_typ) = verdict(case(typ, ps));
+        let missing = missing_case(case("?", ps));
+        let missing_at_typ = missing_case(case(typ, ps));
         QuickAndSlow.reach(contradicts^ ? contradictory : agreeing);
-        QuickAndSlow.reach(List.is_empty(missing) ? complete : incomplete);
-        if (!List.is_empty(repeats)) {
-          QuickAndSlow.reach(redundant);
-        };
-        let show = (missing, repeats) =>
-          commas(List.map(missing, ~f=Any.show))
-          ++ " / "
-          ++ commas(List.map(repeats, ~f=Int.to_string));
-        List.equal(Any.fast_equal, missing, missing_at_typ)
-        && repeats == repeats_at_typ
+        QuickAndSlow.reach(Option.is_none(missing) ? complete : incomplete);
+        let show = Option.value_map(~default="complete", ~f=Any.show);
+        Option.equal(Any.fast_equal, missing, missing_at_typ)
         || QCheck.Test.fail_reportf(
              "at ?: %s\nat %s: %s",
-             show(missing, repeats),
+             show(missing),
              typ,
-             show(missing_at_typ, repeats_at_typ),
+             show(missing_at_typ),
            );
       },
     );
