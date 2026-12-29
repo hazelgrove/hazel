@@ -211,28 +211,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     };
 
     if (at_crossover) {
-      let anchor_caret = z.selection.anchor_caret;
-      switch (anchor_caret) {
-      | CaretBase.Outer =>
-        let anchor_dir = Direction.toggle(z.selection.focus);
-        Some(
-          Zipper.Caret.set(
-            Outer,
-            Zipper.directional_unselect(anchor_dir, z),
-          ),
-        );
-      | CaretBase.Inner(an) =>
-        let locator =
-          Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
-        let z = Zipper.directional_unselect(Left, z);
-        Some(
-          Move.canonicalize_inner_unselect(
-            ~locator,
-            ~target_caret=Inner(an),
-            z,
-          ),
-        );
-      };
+      Some(Zipper.directional_unselect(d, z));
     } else {
       switch (d) {
       | Left when n > 0 => Some(Zipper.Caret.set(Inner(n - 1), z))
@@ -282,16 +261,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           | _ => false
           };
         if (crossover_at_edge) {
-          let locator =
-            Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
-          let z = Zipper.directional_unselect(Left, z);
-          Some(
-            Move.canonicalize_inner_unselect(
-              ~locator,
-              ~target_caret=Inner(entry_idx),
-              z,
-            ),
-          );
+          Some(Zipper.directional_unselect(d, z));
         } else {
           Some(enter_token_edge(d, max_idx, z));
         };

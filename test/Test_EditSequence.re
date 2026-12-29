@@ -769,6 +769,46 @@ let split_comment =
     },
   );
 
+/* Splitting the comment exposes three spaces, the distance from
+   the first opening parenthesis to the next. */
+let recut_ids =
+  Alcotest.test_case(
+    "wrapping the end of a comment preserves the following pairs",
+    `Quick,
+    () => {
+      let pairs = m =>
+        zipper(m)
+        |> Zipper.zip
+        |> Segment.tiles
+        |> List.filter_map(~f=t =>
+             List.equal(String.equal, Tile.effective_label(t), ["(", ")"])
+               ? Some(Util.Id.show(t.id)) : None
+           );
+      let play = selection =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, _, after) =>
+              switch (key) {
+              | Edit(Insert(_)) =>
+                let ids = pairs(before);
+                Alcotest.(check(int))("pairs", 2, List.length(ids));
+                Alcotest.(check(list(string)))(
+                  "same pairs",
+                  ids,
+                  pairs(after),
+                );
+              | _ => ()
+              },
+          [Edit(Paste("#   b#\n(1)(2)"))]
+          @ selection
+          @ [Edit(Insert("\""))],
+        );
+      play([click(at(4)), shift(Line(Right))]);
+      play([Edit(Select(PointToPoint((at(6), at(4)))))]);
+    },
+  );
+
 /* After accepting a case around a bare rule, break the new end.
    Pretty puts the remaining case on a line of its own. The rule
    needs another wrapper while the first case still owns its ID. */
@@ -896,6 +936,7 @@ let tests = (
     across_forms,
     multiline,
     split_comment,
+    recut_ids,
     wrap_again,
     recut_caret,
     ...law("No sequence of edits raises"),
