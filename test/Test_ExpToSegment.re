@@ -4317,10 +4317,8 @@ let pad_ids_tests = (
           tile_ids(exp_to_segment(Exp.fresh(DrvQuote(Exp(commas), Exp))));
         Alcotest.(check(list(string)))(
           "each comma's own id",
-          List.map(ids, ~f=Id.to_string),
-          List.filter(printed, ~f=id =>
-            List.mem(List.map(ids, ~f=Id.to_string), id, ~equal=String.equal)
-          ),
+          List.map(ids, ~f=id => ",:" ++ Id.to_string(id)),
+          List.filter(printed, ~f=String.is_prefix(~prefix=",:")),
         );
       },
     ),
