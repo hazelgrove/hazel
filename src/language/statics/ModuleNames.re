@@ -562,12 +562,32 @@ let note =
    As long as the expression still establishes that equation, use
    the type it supplies in scope, e.g. A.T where M is another A. */
 let checked_exports = (~ctx, ~body, m, closed, items) => {
-  let own =
+  let signature =
     switch (Typ.term_of(closed)) {
-    | Sig(s) => Sig.items(s)
+    | Sig(s) => s
     | _ => assert(false)
     };
-  let paths = Typ.has_projection(closed);
+  let own = Sig.items(signature);
+  /* Only a second name can introduce a new sibling when closing
+     the view. Without one, look just for dependencies already there.
+     In particular, T=M.T need not expand every earlier M.T. */
+  let paths =
+    Typ.has_projection(closed)
+    && (
+      switch (named_by(m, body)) {
+      | Members([]) =>
+        List.exists(items, ~f=item => !List.is_empty(Mod.exported(item)))
+        || List.exists(
+             Typ.sig_members(signature),
+             ~f=
+               fun
+               | Sig.Val(_, ty)
+               | TypeManifest(_, ty) => Typ.needs_owner(ty)
+               | TypeAbstract(_) => false,
+           )
+      | _ => true
+      }
+    );
   let lookup =
     if (paths) {
       let (view, _) =

@@ -712,6 +712,9 @@ let signature_member: (Ctx.t, t) => t;
    [out] counts the signatures beyond the one that binds the item. */
 let map_dependencies:
   (~f: (~out: int, ~call: bool, list(string), t) => t, t) => t;
+/* A member reference free of the signatures inside this type, even
+   in the argument of a path that has yet to be applied. */
+let needs_owner: t => bool;
 let dependency: t => option(string);
 let projection_dependency:
   (~through: bool=?, option(Grammar.selection), list(Sig.member), string) =>
