@@ -784,8 +784,8 @@ module Law = {
        );
 
   /* THE KNOWN EXCEPTIONS: the text comes back, and in the program a piece has
-     another sort; of the last two not always the text does either. Each has an
-     example in known_open_tests. */
+     another sort; with a call or a body in a type not always the text does either.
+     Each has an example in known_open_tests. */
 
   let is_postfix = (piece: Any.t): bool =>
     switch (piece) {
@@ -937,13 +937,22 @@ module Law = {
     has_call && groups_before_a_piece(e);
   };
 
+  /* Any piece out of place in a type, such as the operands of an operator that
+     Hazel lacks, `1 : ? %% x`. About one in seven of the longer programs has
+     one. Nearly all of those read back, so they are drawn like the others, and
+     only one that does not is excused. */
+  let has_a_piece_in_a_type = e => !ReadBack.types_are_in_place(e);
+
   /* In a `let` in a type, as in a call, more than sorts can change: the
      parentheses round `fun y -> 1` in
      `1 : (Int, let x = 1 in 1 2, x :: fun y -> 1)` come with the second print. */
   let known_to_lose_text = e => groups_a_call(e) || has_a_body_in_a_type(e);
 
   let known_open = e =>
-    has_a_body_in_a_type(e) || groups_before_a_piece(e) || groups_a_call(e);
+    has_a_body_in_a_type(e)
+    || groups_before_a_piece(e)
+    || groups_a_call(e)
+    || has_a_piece_in_a_type(e);
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -1134,6 +1143,13 @@ let known_open_tests =
         "1:? el(1:2⧖()) ⧖x",
         "1:? el(1:2 ⧖()) ⧖x",
         Law.groups_a_call,
+      ),
+      /* `%%` is an operator that Hazel lacks. */
+      (
+        ": . ( -> ( _ , A ) ) %% fun A -> fst . ( x ) : ( + A )",
+        "?:(? . (? -> (_, A)) %% fun A -> fst. (x):(+ A))",
+        "?:(? . (? -> (_, A)) %% fun A -> fst. (x):(+ A))",
+        Law.has_a_piece_in_a_type,
       ),
     ],
     ~f=((text, first, second, shape)) =>

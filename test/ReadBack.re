@@ -59,6 +59,106 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
 /* Whether some tile in the term is missing a shard. */
 let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
 
+/* Whether a program is finished and every piece of it stands where it belongs:
+   no delimiter is missing, no hole holds pieces and no operand is missing. An
+   operator that Hazel lacks makes a hole that holds its operands. A `?` that
+   somebody wrote is an operand like any other, and a type error is no matter of
+   place. */
+let is_in_place = (e: Exp.t): bool => {
+  let holds_pieces = ref(false);
+  /* The holes that one writes in a derivation are `_` and a type's `?`, which
+     are terms of their own. A `Hole` there is something that has no place. */
+  let in_derivation = (continue, x: IdTagged.t(_), ~is_hole) => {
+    if (is_hole(x.term)) {
+      holds_pieces := true;
+    };
+    continue(x);
+  };
+  let derivation = (d: Drv.Any.t) => {
+    let _: Drv.Any.t =
+      Drv.Any.map_term(
+        ~f_exp=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.exp_term) => true
+              | _ => false,
+          ),
+        ~f_pat=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.pat_term) => true
+              | _ => false,
+          ),
+        ~f_typ=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.typ_term) => true
+              | _ => false,
+          ),
+        ~f_tpat=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.tpat_term) => true
+              | _ => false,
+          ),
+        d,
+      );
+    ();
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      /* Of all terms only a hole has parts of any sort, its pieces. */
+      ~f_any=
+        (_, piece) => {
+          holds_pieces := true;
+          piece;
+        },
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | DrvQuote(d, _) => derivation(d)
+          /* The others have no derivation in them. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      e,
+    );
+  /* The token of a hole that nobody wrote: the space where an operand is
+     missing, or a mark for it */
+  let is_missing = token =>
+    String.equal(token, " ")
+    || Token.is_implicit_hole_marker(token)
+    || Token.is_concave_hole_marker(token);
+  ! holds_pieces^
+  && !
+       some_annotation(e, ~f=ann =>
+         !List.is_empty(ann.incomplete)
+         || Option.exists(ann.lexeme, ~f=is_missing)
+       );
+};
+
+/* The same, asked of the types of a program only */
+let types_are_in_place = (e: Exp.t): bool => {
+  let in_place = ref(true);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_typ=
+        (_, t) => {
+          if (!is_in_place(Exp.fresh(Asc(Exp.fresh(Tuple([])), t)))) {
+            in_place := false;
+          };
+          t;
+        },
+      e,
+    );
+  in_place^;
+};
+
 /* Load text through PersistentZipper, trying the fast parser first. */
 let reprint = (text: string): option(string) =>
   Typed.read(text) |> Option.map(~f=defensive_print);
