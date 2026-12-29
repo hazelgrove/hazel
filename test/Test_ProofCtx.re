@@ -203,6 +203,20 @@ theorem t2 = f(2) == 3 in
       )
     ),
     test_case(
+      "even the same value under a new let captures the lemma",
+      `Quick,
+      () => {
+        let program = "let x = 1 in theorem t = x + 1 == 2 in let x = 1 in theorem g = x + 1 == 2 in ()";
+        let (_, _, _, rules) = at_theorem(program, "g");
+        check(
+          bool,
+          "cannot cite t",
+          true,
+          Option.is_none(ProofCtx.lookup_rule("t", rules)),
+        );
+      },
+    ),
+    test_case(
       "an outer theorem about a name a parameter rebinds is captured",
       `Quick,
       () => {

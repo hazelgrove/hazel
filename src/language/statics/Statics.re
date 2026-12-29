@@ -9000,8 +9000,8 @@ and hyp_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Hyp.t, Map.t) => {
-  /* A misplaced pattern can carry a type annotation. Keep the spelling
-     for the editor and the resolved annotation in the elaboration. */
+  /* A misplaced pattern can carry an annotation. Keep its spelling for
+     the editor and its resolved type in the elaboration. */
   let (co_ctx, elab, m) =
     switch (h.term) {
     | Invalid(_)
@@ -9017,7 +9017,14 @@ and hyp_to_info_map =
           m,
           tms,
         );
-      (CoCtx.union(co_ctxs), {...h, term: MultiHole(tms_elab)}, m);
+      (
+        CoCtx.union(co_ctxs),
+        {
+          ...h,
+          term: MultiHole(tms_elab),
+        },
+        m,
+      );
     };
   let info =
     Info.InfoHyp({

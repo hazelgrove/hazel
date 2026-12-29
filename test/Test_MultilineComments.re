@@ -64,6 +64,89 @@ let check_extents = (expected, z) =>
 let tests = (
   "MultilineComments",
   [
+    run("re-pairing after either deletion is a fresh reading (#3710)", () => {
+      let normalized = z =>
+        EditingPrelude.holes_before_layout(Zipper.unselect_and_zip(z));
+      let example = (prefix, suffix) => {
+        let left = prefix ++ "# a ";
+        let right = "3 b #" ++ suffix;
+        let before = left ++ "#" ++ right;
+        let after = left ++ right;
+        let col = String.length(left);
+        List.iter(
+          [(Direction.Left, col + 1), (Right, col)],
+          ~f=((side, i)) => {
+            let z =
+              perform(at(before, 0, i), [Destruct(Local(side, ByChar))]);
+            check(
+              EditingPrelude.segment,
+              after,
+              normalized(parse(after)),
+              normalized(z),
+            );
+            check_point(0, col, z);
+            let back = perform(z, [Paste("#")]);
+            check(
+              EditingPrelude.segment,
+              before,
+              normalized(parse(before)),
+              normalized(back),
+            );
+          },
+        );
+      };
+      example("let y = 1 in ", "\ny");
+      example("fun ", "\nx -> x");
+      example("(1 : ", "\nInt)");
+      example("type ", "\nT = Int in 1");
+      example("module ", "\nM = {} in 1");
+      example("case x ", "\n| A => 1 end");
+      example("[", "\n1, # c #2# d #\n]");
+    }),
+    run(
+      "removing and restoring a multiline close releases and recaptures code",
+      () => {
+      let text = "# first\n1 + 2#";
+      let z = perform(at(text, 1, 6), [Destruct(Local(Left, ByChar))]);
+      check(string, "first line only", "# first\n1 + 2", printed(z));
+      check_point(1, 5, z);
+      let z = perform(z, [Paste("#")]);
+      check(string, "two rows", text, printed(z));
+      check_point(1, 6, z);
+      check(
+        bool,
+        "no code",
+        true,
+        List.is_empty(Segment.tiles(Zipper.zip(z))),
+      );
+    }),
+    run("a comment crossing a fold keeps the source of the fold", () => {
+      let text = "# a #^^fold(1)#";
+      /* No projector measurements here. Walk to the end of the first
+         comment so that both deletions target its closing delimiter. */
+      let z =
+        perform(parse(text), [Move(Start), Move(Local(Right, ByToken))]);
+      let expected = "# a ^^fold(1)#";
+      let check_cut = actions => {
+        let after = perform(z, actions);
+        check(string, "source", expected, printed(after));
+        check(
+          EditingPrelude.segment,
+          "one comment",
+          EditingPrelude.holes_before_layout(Zipper.zip(parse(expected))),
+          EditingPrelude.holes_before_layout(Zipper.zip(after)),
+        );
+      };
+      check_cut([Destruct(Local(Left, ByChar))]);
+      check_cut([
+        Move(Local(Left, ByChar)),
+        Destruct(Local(Right, ByChar)),
+      ]);
+    }),
+    run("uncomment drops the opening hash and keeps the last character", () => {
+      let z = perform(at("#123\n+ 2", 0, 2), [ToggleLineComment]);
+      check(string, "code", "123\n+ 2", printed(z));
+    }),
     run("parse, print and measure blank and indented lines", () => {
       let text = "let x = 1 in\n  # first\n\n    last # x";
       let z = parse(text);
