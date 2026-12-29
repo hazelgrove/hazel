@@ -1650,6 +1650,60 @@ module EmbeddedTypes = {
     );
   };
 
+  let by_path = () => {
+    let bind = (ctx, name, typ) =>
+      Ctx.extend(
+        ctx,
+        VarEntry({
+          name: TyVar.of_written(name),
+          id: Id.mk(),
+          typ,
+          custom_statics: None,
+          member_aliases: [],
+          stands_for: None,
+        }),
+      );
+    let m = (ty: Typ.t) =>
+      Typ.fresh(
+        Sig(
+          Closed(ClosedSig.of_items([Sig.type_item(~id=Id.mk(), "T", ty)])),
+        ),
+      );
+    let int = Typ.fresh(Atom(Int));
+    let bool_ty = Typ.fresh(Atom(Bool));
+    let first = bind(Ctx.empty, "m", m(int));
+    let path = Typ.project(var("m"), ["T"]);
+    let given = StaticsBase.embedded_typ(first, path);
+    check(typ, "first module", int, given);
+    check(
+      bool,
+      "unrelated value",
+      true,
+      phys_equal(
+        given,
+        StaticsBase.embedded_typ(bind(first, "x", int), path),
+      ),
+    );
+    let shadows = bind(first, "m", int);
+    check(
+      typ,
+      "non-module hides m",
+      Typ.normalize(shadows, path),
+      StaticsBase.embedded_typ(shadows, path),
+    );
+    check(
+      typ,
+      "replacement module",
+      bool_ty,
+      StaticsBase.embedded_typ(bind(shadows, "m", m(bool_ty)), path),
+    );
+    check(
+      bool,
+      "back in first module",
+      true,
+      phys_equal(given, StaticsBase.embedded_typ(first, path)),
+    );
+  };
   /* `L` mentions `a`, which has no meaning outside of the binder. */
   let under_binder = () => {
     let ctx = Ctx.empty |> alias("L", Typ.fresh(List(var("a"))));
@@ -1719,6 +1773,7 @@ module EmbeddedTypes = {
     test_case("A type past the depth limit", `Quick, past_the_limit),
     test_case("A type is resolved in its own scope", `Quick, by_scope),
     test_case("A name in and out of a binder", `Quick, under_binder),
+    test_case("Normal forms follow the root of a path", `Quick, by_path),
   ];
 };
 

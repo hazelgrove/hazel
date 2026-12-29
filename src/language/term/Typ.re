@@ -4460,7 +4460,7 @@ let normal_forms_in: Ctx.t => normal_forms = {
   let create = () => new_normal_forms();
   let of_empty_scope = create();
   ctx =>
-    switch (Ctx.type_scope(ctx)) {
+    switch (Ctx.normal_scope(ctx)) {
     | [] => of_empty_scope
     | [_, ..._] as scope => ObjectTable.find_or_add(of_scope, scope, create)
     };

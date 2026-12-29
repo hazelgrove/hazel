@@ -101,6 +101,8 @@ type names = {
   /* These entries from the newest on that a type can name (see the function
      below). */
   type_scope: list(entry),
+  /* From the newest binding that can affect a normal form. */
+  normal_scope: list(entry),
 };
 
 type t = {
@@ -133,6 +135,7 @@ let no_names: names = {
   tvars_in_term: TyVarMap.empty,
   livelits: Maps.StringMap.empty,
   type_scope: [],
+  normal_scope: [],
 };
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
@@ -164,15 +167,6 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | TypTuple(_)
   | ProofOf(_) => false
   };
-
-/* A path can name any value binder, even one which hides a module and
-   makes that path ill-typed. Such a binder changes name resolution too. */
-let is_in_types: entry => bool =
-  fun
-  | TVarEntry(_)
-  | VarEntry(_) => true
-  | ConstructorEntry(_)
-  | LivelitEntry(_) => false;
 
 let unbound = {
   var: None,
@@ -252,13 +246,33 @@ let rec names_of = (entries: list(entry)): names =>
       names_of_list,
       entries,
       ~compute=() => {
-        let names = add_name(entry, names_of(rest));
-        is_in_types(entry)
-          ? {
+        let before = names_of(rest);
+        let names = add_name(entry, before);
+        switch (entry) {
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => names
+        | TVarEntry(_) => {
             ...names,
             type_scope: entries,
+            normal_scope: entries,
           }
-          : names;
+        | VarEntry({ name, typ, _ }) =>
+          /* Any value can be named in a path, even an ill-typed one.
+             After name resolution a value can change a type's normal
+             form only if it could be a module or hides another root. */
+          let affects_normal_form =
+            may_be_module(typ)
+            || Option.exists(
+                 Maps.StringMap.find(before.written, TyVar.written(name)),
+                 ~f=prev =>
+                 !List.is_empty(prev.roots)
+               );
+          {
+            ...names,
+            type_scope: entries,
+            normal_scope: affects_normal_form ? entries : before.normal_scope,
+          };
+        };
       },
     )
   };
@@ -572,6 +586,7 @@ module PhysEntries =
    that a path starts at. What a type means in ctx depends on no others, so two
    ctxs for which this is one object read every type alike. */
 let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
+let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
    analysis consed onto its entries) to ONTO extended by the same entries, and
