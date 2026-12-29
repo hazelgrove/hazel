@@ -42,7 +42,7 @@ let has_mark = (info, f) =>
 /* The program to run, with a name of its own at each use that statics marks as
    free. A result has new ids, so only the name tells such a use from another
    that should have been replaced. */
-let free_name = name => name ++ "_is_free";
+let free_name = name => name;
 let name_free_uses = (info, elab: Exp.t): Exp.t =>
   Exp.map_term(
     ~f_exp=
@@ -527,7 +527,6 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     switch (op, FinalOps.binary(op, a, b)) {
     /* It compares no further than two different tags, so a hole under
        them cannot keep it waiting. */
-    | (Poly(_), Ready) => stuck()
     | (_, demand) => operation(why, demand)
     };
   /* Only the scrutinee is strict. A matching pattern steps.
