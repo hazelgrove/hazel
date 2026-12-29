@@ -1899,6 +1899,37 @@ let tests = (
     ),
     [
       test_case(
+        "a bad member leaves the evidence in its siblings",
+        `Quick,
+        () => {
+          let check_call = (input, value, ty) => {
+            let src = "let pick : " ++ input ++ " -> a = fun m -> m.x in "
+                      ++ "let p = " ++ value ++ " in let b : Bool = pick@<" ++ ty ++ ">(p) in b";
+            let p = program_of(Written.same(src));
+            let (m, _) = checked(p.written);
+            check(bool, src ++ ", both the argument and result differ", true,
+                  List.length(messages(m)) >= 2);
+            check(bool, src, true, as_written_program(~well_typed=false, p));
+          };
+          let shape = "{ let x : a; let y : Int }";
+          List.iter(
+            [
+              "{ let x = 1; let y = true }",
+              "{ let y = true; let x = 1 }",
+              "{ let x = 1 }",
+              "{ type T = Int; let x : T = 1; let y = true }",
+            ],
+            ~f=value => check_call(shape, value, "Int"),
+          );
+          check_call("{ type T = Bool; let x : a }", "{ type T = Int; let x : T = 1 }", "Int");
+          check_call(
+            "{ let x : a; let y : { let t : Int } }",
+            "{ let y = { let t = false }; let x = 1 }",
+            "Int",
+          );
+        },
+      ),
+      test_case(
         "an open argument differs from a given ?",
         `Quick,
         () => {

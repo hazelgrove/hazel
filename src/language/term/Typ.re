@@ -9292,6 +9292,19 @@ let rec unknown_parts =
           | BadEntry(_) => None,
       )
       |> all
+    | (Sig(Closed(xs)), Sig(Closed(ys))) =>
+      /* One absent or inconsistent member prevents a signature meet.
+         The others are still evidence. As in of_signatures, read each
+         member with its own siblings in scope before pairing by name
+         and kind. The mismatch itself is left for the final check. */
+      let others = sig_members(Closed(ys));
+      List.filter_map(resolved_items(Closed(xs)), ~f=item =>
+        switch (corresponding(others, item)) {
+        | Some((a, Some(b))) => Some((a, b))
+        | Some((_, None))
+        | None => None
+        }
+      ) |> all
     /* Two recursive types, whose arguments say what they have; two of other
        forms, which have no parts in common; or a form that binds a variable. */
     | _ =>
