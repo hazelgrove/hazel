@@ -530,6 +530,28 @@ let binding_spellings =
     )
   );
 
+let path_signature_spellings =
+  test_case(
+    "viewing a module path keeps the names within its signature", `Quick, () =>
+    List.iter(
+      [
+        "module M = { type Point = (Int, Int); let origin : Point = (0, 0) } in let p : M¦.Point = M.origin in p",
+        "module M = { module I = { type Point = (Int, Int); let origin : Point = (0, 0) } } in let p : M.I¦.Point = M.I.origin in p",
+        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦.Point = (0,0) in p",
+        "module M : {type Point = (Int, Int); let origin : Point} = {type Point=(Int,Int); let origin=(0,0)} in module N=M in let p : N¦.Point = N.origin in p",
+      ],
+      ~f=code => {
+        let shown = at_caret(code);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="let origin : Point"),
+        );
+      },
+    )
+  );
+
 let module_member_views =
   test_case(
     "module and signature members render their types",
@@ -990,6 +1012,7 @@ let tests = (
     module_path_links,
     module_member_views,
     binding_spellings,
+    path_signature_spellings,
     left_out_names,
     broken_signature_items,
     ...module_diagnostic_tests,

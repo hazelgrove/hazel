@@ -6654,9 +6654,11 @@ and resolved_utyp_to_info_map_once =
   /* At each dot ask what the immediate left denotes. A type member
      of a module may itself be a tuple type, with ordinary fields. */
   let carrier = (m, ty) => product(~path=true, seen, ctx, judged(m, ty));
+  /* Show the signature with the names its members give one another.
+     Resolve them only to take an item out of the signature. */
   let path_sig = (m, ty) =>
     switch (carrier(m, ty).head.term) {
-    | Sig(s) => Some(ClosedSig.of_items(Typ.resolved_items(s)))
+    | Sig(s) => Some(s)
     | _ => None
     };
   /* The kind of this type, from those recorded in [m] of its parts. */
@@ -6812,16 +6814,16 @@ and resolved_utyp_to_info_map_once =
         | None => ok(Message.TypeUnderdetermined(missing))
         };
       switch (whole_path, path_sig(m, pty), l.term) {
-      | (Some(items), _, _) =>
+      | (Some(s), _, _) =>
         /* A module path (`M.P`) used as the left of a further projection. */
         ok(
           Message.ModulePath({
             path: ty,
-            signature: Sig(Closed(items)) |> Typ.temp,
+            signature: Sig(s) |> Typ.temp,
           }),
         )
-      | (None, Some(items), Label(l)) =>
-        let items = ClosedSig.items(items);
+      | (None, Some(s), Label(l)) =>
+        let items = Typ.resolved_items(s);
         let members = Sig.members(items);
         /* A value of unknown type can be a module. As for an unknown
            root, its signature is unknown, not missing. */
@@ -7006,15 +7008,15 @@ and resolved_utyp_to_info_map_once =
              (name, Ctx.newest_tvar_or_var(ctx, name))
            );
       switch (path_sig(m, ty), root) {
-      | (Some(items), Some((name, Some(`TVar(_))))) =>
+      | (Some(s), Some((name, Some(`TVar(_))))) =>
         /* A signature alias used as the left of a type projection. */
-        ok(Message.TypeAlias(name, Sig(Closed(items)) |> Typ.temp))
-      | (Some(items), _) =>
+        ok(Message.TypeAlias(name, Sig(s) |> Typ.temp))
+      | (Some(s), _) =>
         /* A module used as the left of a type projection. */
         ok(
           Message.ModulePath({
             path: ty,
-            signature: Sig(Closed(items)) |> Typ.temp,
+            signature: Sig(s) |> Typ.temp,
           }),
         )
       | (None, Some((name, Some(`Var({ typ, _ }))))) =>
@@ -7467,8 +7469,8 @@ and resolved_utyp_to_info_map_once =
        module, and what is wrong with it. */
     let (dot_labels, is_member, marks: list(Mark.t)) =
       switch (path_sig(m, t.ty)) {
-      | Some(items) =>
-        let items = ClosedSig.items(items);
+      | Some(s) =>
+        let items = Typ.resolved_items(s);
         let members = path_members(items);
         /* A path can continue through a module or a type alias, but
            its last name must be a type. */
