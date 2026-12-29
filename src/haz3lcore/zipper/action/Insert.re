@@ -758,14 +758,9 @@ let quote_selection = (delim: string, z: t) => {
   let hole = comment ? " " : "";
   let (refractors, z) =
     comment ? Zipper.take_manuals(z.selection.content, z) : ([], z);
-  let text =
-    Printer.of_segment(
-      ~holes=hole,
-      ~concave_holes=hole,
-      ~refractors,
-      z.selection.content,
-    );
-  (Zipper.trim_selected_text(z, text), z);
+  let (text, _) =
+    Printer.selected_text(~holes=hole, ~concave_holes=hole, ~refractors, z);
+  (text, z);
 };
 
 let selected_text = (delim, z) => fst(quote_selection(delim, z));
@@ -986,6 +981,8 @@ let insert = (~keyboard, ~auto_indent=true, ~apart=false, char, z: t, ~root) => 
     /* Grapheme segmentation keeps a CRLF pair together during paste. */
     | ("\r\n", _, _) => Token.linebreak
     | ("\t", Inner(_), Some(t)) when Token.is_string_or_comment(t) => char
+    /* The end of an unfinished comment is still in its text. */
+    | ("\t", Outer, _) when Option.is_some(Zipper.in_comment(z)) => char
     /* A tab in the code is a space, as FastParse has it. */
     | ("\t", _, _) => Token.space
     | _ => char
