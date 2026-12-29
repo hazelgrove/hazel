@@ -667,6 +667,9 @@ type normal_forms;
 let new_normal_forms: unit => normal_forms;
 /* Shared by kind checking and elaboration for one Ctx.normal_scope. */
 let normal_forms_in: Ctx.t => normal_forms;
+/* The unfolding needed to judge the kind of a folded projection,
+   if it could be a type function. */
+let folded_function: (~forms: normal_forms, Ctx.t, t) => option(t);
 let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 
 /* With [apply] false, only names and projections are followed to the head:
