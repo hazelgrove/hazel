@@ -1064,6 +1064,18 @@ let middle_key_test = () => {
     ~budget=0,
     counted_in(Haz3lcore.Segment.pieces_searched, before, typed("\n")),
   );
+  /* The new brackets temporarily change every later member.
+     Closing them must not rescan the program for each recovered '='. */
+  within_budget(
+    "pasting inside a bracket before 47 more members",
+    ~what=Searched,
+    ~budget=4500,
+    counted_in(
+      Haz3lcore.Segment.pieces_searched,
+      before,
+      [Paste(" + (2 * 3)")],
+    ),
+  );
   /* The new opener can take the old closer. Count the repair too,
      including its checks for crossing forms and preserved ids. */
   within_budget(

@@ -2039,6 +2039,10 @@ let reopen_forms =
     )
     : option((int, t)) => {
   let first = ref(None);
+  /* A definition can lose its unwritten 'in' and become a member
+     again. Its body is then back in the module, even though a later
+     semicolon may still carry the old expression sort. */
+  let member = ref(None);
   let is_waited_for = (waiting, t: Tile.t) =>
     can_continue_or_open(Tile.token(t, 0))
     && (
@@ -2084,23 +2088,33 @@ let reopen_forms =
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let place =
-        after_item_gap(place, acc)
-          ? {
+        switch (member^) {
+        | Some(body) when after_item_gap(body, acc) =>
+          member := None;
+          body;
+        | _ when after_item_gap(place, acc) => {
             ...place,
             local: place.parent,
           }
-          : place;
+        | _ => place
+        };
       let is_open = is_open || !Tile.has_end(Right, t);
       /* The rest is inside an open form even before its last delimiter
          arrives. A stray operator can change the local sort without
          ending that context, as in `of_jdmt 1 / val 1 end end`. */
       let place_after =
-        Tile.has_end(Right, t)
-          ? {
+        switch (member^) {
+        | Some(body) when Tile.is_semi(t) =>
+          member := None;
+          body;
+        | _ when Tile.has_end(Right, t) => {
             ...place,
             local: next_sort(place.local, t),
           }
-          : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+        | _ =>
+          member := None;
+          place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+        };
       let stays =
         Tile.has_end(Left, t)
           ? !is_waited_for(waiting, t)
@@ -2139,6 +2153,18 @@ let reopen_forms =
           ],
           children: [],
         };
+        /* Only cross the member if all its delimiters were written
+           and there is no unclosed form in the binder to take one.
+           Rescan still assigns the actual shards in their old order. */
+        let shorter =
+          TypingWork.incremental()
+          && !Tile.has_end(Right, t)
+          && can_take_in(opener)
+          && Sort.equal(place.parent, sort)
+          && Sort.equal(place.local, sort)
+          && List.equal(String.equal, Tile.effective_label(t), label)
+          && List.for_all(t.children, ~f=deep_tile_complete);
+        member := shorter ? Some(place) : None;
         let rest =
           List.map2_exn(
             List.tl_exn(t.shards),

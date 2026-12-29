@@ -222,13 +222,50 @@ let many = n => {
     | "bare" => MemberWork.program(~brackets=false, "members", count + 2)
     | _ => MemberWork.program(shape, count + 2)
     };
-  (text, MemberWork.name(i), after, input);
+  (Sort.Exp, text, MemberWork.name(i), after, input);
+};
+
+/* A new opener can make every following member wait for an “in”.
+   Mix expressions, declarations and nested members on either side
+   of explicit and implicit separators. */
+let in_member = {
+  open QCheck.Gen;
+  let* (_, root) = roots;
+  let* sep = oneof_list([";", ";\n", "\n"]);
+  let* typed = oneof_weighted([(1, return(true)), (3, return(false))]);
+  let* member = oneof_list(Test_ModulePrinting.module_members);
+  let* decl = oneof_list(Test_ModulePrinting.signature_items);
+  let* complete = bool;
+  let* cut = int_range(1, String.length(member));
+  let member = complete ? member : String.prefix(member, cut);
+  let+ body = oneof_list(["(2 * 3)", "((2))", "(let z=1 in z)"]);
+  let (target, fragment, items) =
+    Sort.equal(root, Sig)
+      ? (
+        "Focus",
+        " -> (Int)",
+        ["let a : (Focus)", "let b : Int", decl, "type T = Int"],
+      )
+      : (
+        "focus",
+        " + " ++ body,
+        ["let a = (focus)", "let b = 1", member, "let c = 2"],
+      );
+  let text = String.concat(~sep, items);
+  let text =
+    Sort.equal(root, Exp) ? "module M = {" ++ text ++ "} in 0" : text;
+  let actions =
+    typed
+      ? Language.Token.to_list(fragment)
+        |> List.map(~f=k => Action.Insert(k))
+      : [Action.Paste(fragment)];
+  (root, text, target, true, actions);
 };
 
 /* Every typed prefix or paste in a row, case arm, binding or member agrees
    with the whole reader, including deletion on either side of the caret. */
-let inside = ((text, target, after, input)) => {
-  let z = loaded(~root=Exp, text);
+let inside = ((root, text, target, after, input)) => {
+  let z = loaded(~root, text);
   let source = MakeTerm.semantic_source(z);
   let point = before_token(z, target);
   let skip = after ? String.length(target) : 0;
@@ -242,9 +279,9 @@ let inside = ((text, target, after, input)) => {
       Action.Destruct(Local(Left, ByChar)),
       Destruct(Local(Right, ByChar)),
     ];
-  after_key(~root=Exp, z);
-  let z = perform(~root=Exp, z, Move(Point(point, None)));
-  after_key(~root=Exp, z);
+  after_key(~root, z);
+  let z = perform(~root, z, Move(Point(point, None)));
+  after_key(~root, z);
   require(
     "moved to the intended side of the selected name",
     Order.offset(z) >= skip
@@ -254,8 +291,19 @@ let inside = ((text, target, after, input)) => {
        ),
   );
   let step = (before, a) => {
-    let z = perform(~root=Exp, before, a);
-    after_key(~root=Exp, z);
+    let z = perform(~root, before, a);
+    after_key(~root, z);
+    switch (a) {
+    | Paste(fragment) when after =>
+      require(
+        "the paste reached the chosen name",
+        String.is_substring(
+          Order.print(MakeTerm.semantic_source(z)),
+          ~substring=target ++ fragment,
+        ),
+      )
+    | _ => ()
+    };
     /* Typing the closing # of a comment can step over an
        existing closer. Every key must change the source or move. */
     require(
@@ -277,10 +325,11 @@ let inside = ((text, target, after, input)) => {
   true;
 };
 
-let cases = n =>
-  QCheck.make(many(n), ~print=((text, target, after, input)) =>
+let cases = draw =>
+  QCheck.make(draw, ~print=((root, text, target, after, input)) =>
     Printf.sprintf(
-      "%s %s %s in %S",
+      "%s: %s %s %s in %S",
+      Sort.show(root),
       Test_RoundtripFuzz.show_actions(input),
       after ? "after" : "before",
       target,
@@ -343,9 +392,16 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=80,
-      ~slow_cases=cases(16),
+      ~slow_cases=cases(many(16)),
       "every key in a definition agrees with reading it from scratch",
-      cases(3),
+      cases(many(3)),
+      inside,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "pasting or typing brackets inside a member agrees with the whole reader",
+      cases(in_member),
       inside,
     ),
 );
