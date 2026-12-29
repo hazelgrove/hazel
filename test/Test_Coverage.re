@@ -1637,10 +1637,59 @@ in ?|},
       "list lengths zero and one",
       "fun x -> {{{case x | [] => 0 | [_] => 1 end}}}",
     ),
+    no_errors(
+      "A field can be unit in one branch and a pair in the other",
+      "fun v : (Bool, ?) -> case v | (true, ()) => 0 | (false, (_, _)) => 1 end",
+    ),
+    no_errors(
+      "The second recursive argument can be a pair when the first is unit",
+      {|
+type Flip(a,b) = +A(a) +B(Flip(b,a)) in
+fun x : Flip(?,?) -> case x
+| A(()) => 0
+| B(A((_,_))) => 1
+| B(B(_)) => 2
+end|},
+    ),
+    no_errors(
+      "The same Flip match at a concrete type",
+      {|
+type Flip(a,b) = +A(a) +B(Flip(b,a)) in
+fun x : Flip((),(Bool,Bool)) -> case x
+| A(()) => 0
+| B(A((_,_))) => 1
+| B(B(_)) => 2
+end|},
+    ),
+    no_errors(
+      "Each branch checks its own unrolling, even when an argument stays fixed",
+      {|
+type T(a,b) = +A(a) +B(T(a,[b])) in
+fun x : T(?,Bool) -> case x
+| A(()) => 0
+| B(A((_,_))) => 1
+| B(B(_)) => 2
+end|},
+    ),
+    no_errors(
+      "A nested recursive argument can cover the element of a list",
+      {|
+type Grow(a) = +A(a) +B(Grow([a])) in
+fun x : Grow(?) -> case x
+| A(()) => 0
+| B(A([])) => 1
+| B(A((_,_)::_)) => 2
+| B(B(_)) => 3
+end|},
+    ),
+    no_errors(
+      "A repeated argument can be checked separately in each field",
+      "type D(a) = (a,a) in fun x : D(?) -> case x | ((),(_,_)) => 0 end",
+    ),
     inexhaustive_witnesses(
-      "The same field cannot be both a pair and a triple",
-      "fun v : (Bool, ?) -> case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
-      IdTagged.FreshGrammar.Pat.[tuple([bool(true), wild()])],
+      "Prefer the missing Boolean to a branch covered at unit",
+      "fun x : (Bool, ?) -> case x | (true, ()) => 0 end",
+      IdTagged.FreshGrammar.Pat.[tuple([bool(false), wild()])],
     ),
     no_errors("The empty match on Void", "fun v : Void -> case v end"),
     no_errors(

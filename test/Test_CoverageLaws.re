@@ -434,8 +434,10 @@ let covered = (~holes, arms: list(C.t), v: C.t): bool =>
    the smaller sum. A constructor not in the patterns can use only wildcard
    rows. Below the first layer Bool also represents the infinite types:
    covering one of those needs wildcard rows, which cover Bool too. */
-let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
-  let inside = candidates(~outer=false);
+let rec candidates =
+        (~conflict, ~shared=false, ~outer=true, ty: ty, arms: list(C.t))
+        : list(ty) => {
+  let candidates = candidates(~conflict);
   switch (ty) {
   | Unknown =>
     let shapes: list(ty) =
@@ -446,14 +448,27 @@ let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
           | Tuple(ps) =>
             Some(Tuple(List.map(ps, ~f=_ => (NoLabel, Unknown))))
           | Ap("nil" | "cons", _) => Some(List(Unknown))
+          | Ap(c, None) when c == Token.true_ || c == Token.false_ =>
+            Some(Bool)
           | Ap(c, arg) when Token.is_ctr(c) =>
             Some(Sum([(c, Option.map(arg, ~f=_ => Unknown))]))
           | _ => None,
       )
       |> List.dedup_and_sort(~compare=Poly.compare);
-    let base =
-      outer ? [Int, SInt, Nat, Float, String, Bool, List(Bool)] : [Bool];
-    base @ List.concat_map(shapes, ~f=t => inside(t, arms));
+    /* A later tuple field, a list element or a recursive payload
+       can be reached in more than one branch. The converse is safe
+       when all patterns at every such position offer at most one
+       constructor family. Literals need a wildcard at any type. */
+    if (shared && List.length(shapes) > 1) {
+      conflict();
+    };
+    let base = outer ? [Int, SInt, Nat, Float, String, List(Bool)] : [];
+    let shapes =
+      List.dedup_and_sort([Bool, ...shapes], ~compare=Poly.compare);
+    base
+    @ List.concat_map(shapes, ~f=t =>
+        candidates(~outer=false, ~shared, t, arms)
+      );
   | Tuple(fields) =>
     let rows =
       List.filter_map(
@@ -465,7 +480,12 @@ let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
           | _ => None,
       );
     List.mapi(fields, ~f=(i, (label, t)) =>
-      candidates(~outer, t, List.map(rows, ~f=ps => List.nth_exn(ps, i)))
+      candidates(
+        ~outer,
+        ~shared=shared || i > 0,
+        t,
+        List.map(rows, ~f=ps => List.nth_exn(ps, i)),
+      )
       |> List.map(~f=t => (label, t))
     )
     |> product
@@ -476,7 +496,7 @@ let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
       | Ap("cons", Some(Tuple([h, tl]))) => [h, ...heads(tl)]
       | _ => []
       };
-    candidates(~outer, t, List.concat_map(arms, ~f=heads))
+    candidates(~outer, ~shared=true, t, List.concat_map(arms, ~f=heads))
     |> List.map(~f=t => List(t));
   | Sum(variants) =>
     List.map(
@@ -493,7 +513,8 @@ let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
                   | Ap(d, Some(p)) when c == d => Some(p)
                   | _ => None,
               );
-            candidates(~outer, t, args) |> List.map(~f=t => (c, Some(t)));
+            candidates(~outer, ~shared, t, args)
+            |> List.map(~f=t => (c, Some(t)));
           },
     )
     |> product
@@ -505,7 +526,7 @@ let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
       | Ap("C1", Some(p)) => payload(p)
       | _ => None
       };
-    candidates(~outer, t, List.filter_map(arms, ~f=payload))
+    candidates(~outer, ~shared=true, t, List.filter_map(arms, ~f=payload))
     |> List.map(~f=t => Chain(t));
   | Bool
   | Int
@@ -531,8 +552,8 @@ let unknown_types: list(ty) = [
 
 /* Two groups may cover different types, or have just one in common.
    Put them on opposite sides of a Boolean, or at different positions
-   of a list or chain. Both groups must work at a single type for the same ?. */
-let shared_unknown = rs => {
+   of a list or chain. The branches may choose different types. */
+let groups = rs => {
   let group = () =>
     QCheck.Gen.oneof_list(
       C.[
@@ -551,7 +572,11 @@ let shared_unknown = rs => {
       rs,
     );
   let left = group() @ (QCheck.Gen.bool(rs) ? group() : []);
-  let right = group();
+  (left, group());
+};
+
+let shared_unknown = rs => {
+  let (left, right) = groups(rs);
   let tuples =
     List.map(left, ~f=p => C.Tuple([C.true_, p]))
     @ List.map(right, ~f=p => C.Tuple([C.false_, p]));
@@ -592,73 +617,237 @@ let unknown_matches = {
   );
 };
 
-let some_type_covers_the_patterns = ((ty, arms)) => {
+let converse = QuickAndSlow.aim(~minimum=600, "both directions");
+let local_only =
+  QuickAndSlow.aim(~minimum=1, "only covered branch by branch");
+
+let missing_at_every_candidate = ((ty, arms)) => {
   let complete = t =>
     switch (check((t, arms)).exhaustiveness) {
     | Exhaustive => true
     | Inexhaustive(_) => false
     };
-  switch (List.find(candidates(ty, arms), ~f=complete)) {
-  | None => !complete(ty)
+  let shared_choice = ref(false);
+  let types = candidates(~conflict=() => shared_choice := true, ty, arms);
+  if (! shared_choice^) {
+    QuickAndSlow.reach(converse);
+  };
+  let accepted = complete(ty);
+  switch (List.find(types, ~f=complete)) {
+  | None when accepted && shared_choice^ =>
+    QuickAndSlow.reach(local_only);
+    true;
+  | None => !accepted
   | Some(t) =>
-    /* Check the candidate independently. It must be inhabited and
-       every one of its values must have a possible arm. */
+    /* No exception to this direction. Check the concrete candidate
+       independently, too, with a value for every observable case. */
     let vs = values(t);
-    complete(ty)
+    accepted
     && !List.is_empty(vs)
     && List.for_all(vs, ~f=covered(~holes=true, arms))
     || QCheck.Test.fail_report("expected coverage at " ++ show_ty(t));
   };
 };
 
-/* A choice in one variant of an ordinary sum cannot help a different
-   variant. Even with two complete choices in each payload, only the
-   first constructor below can leave the match incomplete. */
-let independent_payloads =
+/* R(a,b) = +C0(a) +C1(R(...)). Look through exactly one C1, so
+   swapping the arguments exposes two independent choices, while
+   growing one of them can expose a second use of a. */
+[@deriving show({ with_path: false })]
+type step =
+  | Swap
+  | Grow
+  | Keep;
+
+let recursive_application = (step, a, b) => {
+  open IdTagged.FreshGrammar;
+  let apply = (r, x, y) => Typ.typ_param_ap(r, Typ.typ_tuple([x, y]));
+  let x = Typ.var("a");
+  let y = Typ.var("b");
+  let (first, second) =
+    switch (step) {
+    | Swap => (y, x)
+    | Grow => (Typ.list(x), y)
+    | Keep => (x, Typ.list(y))
+    };
+  let next = apply(Typ.var("R"), first, second);
+  let body = variants_to_typ(chain(x, next));
+  let params = TPat.tuple([TPat.var("a"), TPat.var("b")]);
+  let r = Typ.rec_(TPat.var("R"), Typ.typ_abs(params, body));
+  Language.Typ.normalize(Ctx.empty, apply(r, to_typ(a), to_typ(b)));
+};
+
+let recursive_matches =
+  QCheck.make(
+    ~print=
+      ((step, left, right)) =>
+        show_step(step)
+        ++ "\n"
+        ++ String.concat(~sep=" | ", List.map(left, ~f=C.show))
+        ++ "\n"
+        ++ String.concat(~sep=" | ", List.map(right, ~f=C.show)),
+    rs => {
+      let (left, right) = groups(rs);
+      (QCheck.Gen.oneof_list([Swap, Grow, Keep], rs), left, right);
+    },
+  );
+
+let swapped = QuickAndSlow.aim(~minimum=1, "swapped");
+let growing = QuickAndSlow.aim(~minimum=1, "nested");
+let kept = QuickAndSlow.aim(~minimum=1, "unchanged");
+let recursive_converse = QuickAndSlow.aim(~minimum=1, "both directions");
+
+let missing_at_every_application = ((step, left, right)) => {
+  let last = p => C.Ap("C0", Some(p));
+  let next = p => C.Ap("C1", Some(p));
+  let later =
+    switch (step) {
+    | Grow => [C.nil, ...List.map(right, ~f=p => C.cons(p, Truth))]
+    | Swap
+    | Keep => right
+    };
+  let arms =
+    List.map(left, ~f=last)
+    @ List.map(later, ~f=p => next(last(p)))
+    @ [next(next(Truth))];
+  let complete = ((a, b)) =>
+    switch (
+      Coverage.check(arms, recursive_application(step, a, b)).exhaustiveness
+    ) {
+    | Exhaustive => true
+    | Inexhaustive(_) => false
+    };
+  let shared_choice = ref(false);
+  let choices = (~shared=false, ps) =>
+    candidates(~conflict=() => shared_choice := true, ~shared, Unknown, ps);
+  let (actual, types) =
+    switch (step) {
+    | Swap =>
+      QuickAndSlow.reach(swapped);
+      (
+        (Unknown, Unknown),
+        List.cartesian_product(choices(left), choices(right)),
+      );
+    | Grow
+    | Keep =>
+      QuickAndSlow.reach(step == Grow ? growing : kept);
+      (
+        (Unknown, Bool),
+        List.map(choices(~shared=true, left @ right), ~f=t => (t, Bool)),
+      );
+    };
+  if (! shared_choice^) {
+    QuickAndSlow.reach(recursive_converse);
+  };
+  let accepted = complete(actual);
+  switch (List.find(types, ~f=complete)) {
+  | None => !accepted || shared_choice^
+  | Some((a, b)) =>
+    accepted
+    || QCheck.Test.fail_reportf(
+         "complete at R(%s,%s)",
+         show_ty(a),
+         show_ty(b),
+       )
+  };
+};
+
+/* Count recursive calls, not seconds. The baselines are the same matrices
+   on dev (862454e091). Every family has a small and a larger match. */
+let matrix_work =
   Alcotest.test_case(
-    "Independent unknowns in a large sum",
+    "Unknowns take one matrix traversal",
     `Quick,
     () => {
-      let names = List.init(40, ~f=i => "B" ++ Int.to_string(i));
-      let ty =
-        Sum([
-          ("A", Some(pair_type(Bool, Unknown))),
-          ...List.map(names, ~f=c => (c, Some(Unknown))),
-        ]);
-      let variant = (c, p) => C.Ap(c, Some(p));
-      let unit = C.Tuple([]);
-      let pair = C.Tuple([Truth, Truth]);
-      let arms =
-        List.concat_map(names, ~f=c =>
-          [variant(c, unit), variant(c, pair)]
-        );
-      let accepts = p =>
-        switch (
-          check((
-            ty,
-            [
-              variant("A", C.Tuple([C.true_, unit])),
-              variant("A", C.Tuple([C.false_, p])),
-              ...arms,
-            ],
-          )).
-            exhaustiveness
-        ) {
-        | Exhaustive => true
-        | Inexhaustive(_) => false
+      let budget = (name, dev, ty, arms) => {
+        let calls = ref(0);
+        let on_call = () => incr(calls);
+        ignore(Coverage.check(~on_call, arms, ty));
+        Printf.printf("%s %d calls (dev %d)\n%!", name, calls^, dev);
+        if (calls^ == 0 || calls^ > 2 * dev) {
+          Alcotest.failf("%s took %d calls (dev %d)", name, calls^, dev);
         };
-      Alcotest.check(
-        Alcotest.bool,
-        "one payload type works",
-        true,
-        accepts(unit),
-      );
-      Alcotest.check(
-        Alcotest.bool,
-        "no one payload type works",
-        false,
-        accepts(pair),
-      );
+      };
+      let wild = C.Truth;
+      let unit = C.Tuple([]);
+      let pair = C.Tuple([wild, wild]);
+      let tuple = ts => to_typ(Tuple(List.map(ts, ~f=t => (NoLabel, t))));
+      let repeat = (n, x) => List.init(n, ~f=_ => x);
+      /* The first true permits a choice in every later Boolean branch.
+         A final row used to make the checker try every combination. */
+      let booleans = (n, dev) => {
+        let fields = repeat(n + 1, Bool) @ [Unknown, Unknown];
+        let middle =
+          List.init(n, ~f=i =>
+            C.Tuple(
+              repeat(1 + i, wild)
+              @ [C.true_]
+              @ repeat(n - i, wild)
+              @ [unit],
+            )
+          );
+        let arms = [
+          C.Tuple([C.true_, ...repeat(n, wild)] @ [unit, wild]),
+          C.Tuple([wild, ...repeat(n, C.false_)] @ [wild, pair]),
+          ...middle,
+        ];
+        budget("Booleans", dev, tuple(fields), arms);
+      };
+      booleans(2, 34);
+      booleans(4, 118);
+      let floats = (n, dev) => {
+        let rows =
+          List.init(n - 2, ~f=i =>
+            C.Tuple([Float(Float.of_int(i + 1)), wild, unit, wild])
+          );
+        budget(
+          "Floats",
+          dev,
+          tuple([Float, Bool, Unknown, Unknown]),
+          [
+            C.Tuple([wild, C.true_, wild, unit]),
+            C.Tuple([wild, C.false_, wild, pair]),
+            ...rows,
+          ],
+        );
+      };
+      floats(8, 75);
+      floats(16, 163);
+      /* Unrelated choices in the B payloads, even with a trailing
+         column or a recursive variant. */
+      let sums = (n, plain, extra, recursive) => {
+        let names = List.init(n, ~f=i => "B" ++ Int.to_string(i));
+        let variants = [
+          ("A", Some(to_typ(pair_type(Bool, Unknown)))),
+          ...List.map(names, ~f=c => (c, Some(to_typ(Unknown)))),
+        ];
+        let ap = (c, p) => C.Ap(c, Some(p));
+        let arms = [
+          ap("A", C.Tuple([C.true_, unit])),
+          ap("A", C.Tuple([C.false_, pair])),
+          ...List.concat_map(names, ~f=c => [ap(c, unit), ap(c, pair)]),
+        ];
+        let sum_ty = variants_to_typ(variants);
+        budget("Sum", plain, sum_ty, arms);
+        IdTagged.FreshGrammar.Typ.(
+          budget(
+            "Sum and Bool",
+            extra,
+            prod([sum_ty, bool()]),
+            List.map(arms, ~f=p => C.Tuple([p, wild])),
+          );
+          budget(
+            "Recursive sum",
+            recursive,
+            rec_(
+              IdTagged.FreshGrammar.TPat.var("S"),
+              variants_to_typ([("Z", Some(var("S"))), ...variants]),
+            ),
+            [ap("Z", wild), ...arms],
+          );
+        );
+      };
+      sums(8, 31, 50, 32);
+      sums(16, 55, 90, 56);
     },
   );
 
@@ -1259,9 +1448,10 @@ let tests = (
     QuickAndSlow.law(
       ~quick=30,
       ~count=1200,
-      "some_type_covers_the_patterns",
+      ~aims=[converse, local_only],
+      "missing_at_every_candidate",
       unknown_matches,
-      some_type_covers_the_patterns,
+      missing_at_every_candidate,
     ),
     QuickAndSlow.law(
       ~quick=60,
@@ -1279,7 +1469,15 @@ let tests = (
       unknown_matches,
       example_can_miss_all_arms,
     ),
-    [independent_payloads],
+    [matrix_work],
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=180,
+      ~aims=[swapped, growing, kept, recursive_converse],
+      "missing_at_every_recursive_application",
+      recursive_matches,
+      missing_at_every_application,
+    ),
     QuickAndSlow.law(
       ~quick=50,
       ~count=500,

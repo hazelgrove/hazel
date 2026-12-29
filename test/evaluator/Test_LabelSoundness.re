@@ -4007,16 +4007,16 @@ let tests = (
       "A case whose rules ascribe other labels",
       "let v : (?, Bool) = (b=1, true) in case v | ((a=x, true) : (a=Int, Bool)) => x | ((b=x, false) : (b=Int, Bool)) => x end",
     ),
-    /* The two arms alone cannot cover one type for the second field.
-       The extra unit arm lets these matches cover (Bool, ()) without
-       accepting any of the three values or asking for another label. */
+    /* A number alone cannot cover the second field of (Bool, ?).
+       The unit arm in the two examples with numbers covers another
+       possible type without matching the value or asking for labels. */
     stops(
       "A case of a tuple rule and a rule for a number",
       "let v : (Bool, ?) = (true, 42) in case v | (true, (a=x, b=_)) => x | (false, 42) => 0 | (_, ()) => 0 end",
     ),
     stops(
       "A case of tuples of two sizes",
-      "let v : (Bool, ?) = (true, (c=1, d=2, e=3)) in case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x | (_, ()) => 0 end",
+      "let v : (Bool, ?) = (true, (c=1, d=2, e=3)) in case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
     ),
     stops(
       "A case of a label in a pattern and one in its type",
