@@ -934,15 +934,23 @@ let proof_shadow = d => {
   );
   /* Here a usable name for the outer owner still exists. Reading
      its original spelling would silently refer to the other owner. */
-  let inner =
+  let readable = (at_use, expected) => {
+    let source = at_use ++ "it.y";
+    let (ctx, ty) = at_it(clean(source));
+    reads(source, ctx, ty, inspect(ctx, ty));
+    read_mismatch(expected, at_use ++ "(it:Bool)");
+  };
+  readable(
     pre
-    ++ fmt("module B=A in module A=%s in let it=saved in ", module_(other));
-  let actual = fmt("{type P=%s;let y:Int}", proof("B"));
-  let source = inner ++ "it.y";
-  let c = clean(source);
-  let (ctx, ty) = at_it(c);
-  reads(source, ctx, ty, inspect(ctx, ty));
-  read_mismatch(actual, inner ++ "(it:Bool)");
+    ++ fmt("module B=A in module A=%s in let it=saved in ", module_(other)),
+    fmt("{type P=%s;let y:Int}", proof("B")),
+  );
+  /* There may be no readable value path to the owner. The type
+     itself has a name in this scope. A.x would even be ill-typed. */
+  readable(
+    pre ++ fmt("type S=%s in module A={} in let it=saved in ", proof("A")),
+    "{type P=S;let y:Int}",
+  );
 };
 
 /* Shadowing changes what can be written, never the binding meant by a
