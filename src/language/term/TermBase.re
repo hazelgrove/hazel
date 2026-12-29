@@ -1653,7 +1653,8 @@ and Mod: {
               ),
           }
         | Unchecked
-        | Selected => annotation
+        | Selected
+        | SelectedAt(_) => annotation
         },
       term:
         switch (term) {

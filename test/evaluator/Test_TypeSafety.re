@@ -1943,6 +1943,35 @@ let tests = (
       ~require_complete=true,
       {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let (k, m)=(A.v,A) }) in p.m.rd(p.k)|},
     ),
+    /* The maker can be substituted before either call runs.
+       The two names still select at the same hidden type. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r={module A=mk@<Int>(1); module B=mk@<Int>(1)} in r.A.read(r.B.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let (a,b)=(mk@<Int>(1),mk@<Int>(1)) in a.read(b.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let a=mk@<Int>(1) in let b=mk@<Int>(1) in let c=a in let d=b in c.read(d.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T; let read : T -> Int } in
+module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in module P={module R=A;module S=A} in P.R.read(P.S.v)|},
+    ),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,

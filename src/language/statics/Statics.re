@@ -3476,7 +3476,7 @@ and uexp_to_info_map_core =
       let dot =
           (
             ~cls: Exp.cls,
-            ~checked_selection=false,
+            ~checked_selection=?,
             ~labels_to_apply=[],
             ~qualified=?,
             ~label_cls=?,
@@ -3510,15 +3510,16 @@ and uexp_to_info_map_core =
         /* A step rebuilds the context around a call. Its label
            travels with the selection through every such context. */
         let l_elab =
-          checked_selection
-            ? {
+          switch (checked_selection) {
+          | Some(checked) => {
               ...l_elab,
               annotation: {
                 ...l_elab.annotation,
-                checked: Selected,
+                checked,
               },
             }
-            : l_elab;
+          | None => l_elab
+          };
         let co_ctx = CoCtx.union([info_e1.co_ctx, label_co_ctx]);
         switch (qualified) {
         | Some((name, q)) =>
@@ -3547,7 +3548,23 @@ and uexp_to_info_map_core =
            type names the path's type members (`M.x : M.T`); otherwise each
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
+        /* Replacing the maker in two calls can lose the shared
+           owner even while both names for their results remain.
+           In that case use the same erasure as when the receiver
+           itself was substituted. */
         let self = ModuleHelpers.path_of(ctx, m, e1);
+        let self =
+          switch (l.annotation.checked) {
+          | SelectedAt(owner) =>
+            Option.filter(self, ~f=p =>
+              Typ.same_path(
+                ~same_type=Typ.is_consistent(ctx),
+                owner,
+                Typ.canonical_path(ctx, p),
+              )
+            )
+          | _ => self
+          };
         let members = Sig.members(Sig.items(s));
         let exported = ConstructorStaticsHelpers.exports(ctx, s);
         let labels = exported.labels;
@@ -3614,7 +3631,15 @@ and uexp_to_info_map_core =
           ~marks,
           ~cls=ModuleProjection,
           ~qualified?,
-          ~checked_selection=Option.is_some(self),
+          ~checked_selection=?
+            Option.map(self, ~f=(path): IdTagged.IdTag.checked =>
+              if (Typ.has_projection(elab_syn_ty)) {
+                let owner = Typ.canonical_path(ctx, path);
+                phys_equal(path, owner) ? Selected : SelectedAt(owner);
+              } else {
+                Selected;
+              }
+            ),
           ~labels_to_apply=exported.with_payload,
           ~label_cls=Cls.Exp(ModuleMember),
           ~message?,
