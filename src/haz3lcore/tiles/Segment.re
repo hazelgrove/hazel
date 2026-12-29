@@ -1333,19 +1333,31 @@ let shared = (seg: t, made: t): t =>
   )
     ? seg : made;
 
-let rec regrout = (~deep=true, (l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
+let rec regrout = (~deep=true, ~protect=?, (l, r), seg) => {
+  let (trim, r, tl) =
+    regrout_affix(~deep, ~protect?, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   shared(seg, Trim.to_seg(trim) @ tl);
 }
 and regrout_affix =
-    (~deep=true, d: Direction.t, affix: t, r: Nib.Shape.t)
+    (~deep=true, ~protect=?, d: Direction.t, affix: t, r: Nib.Shape.t)
     : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
         | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
+        | Grout({ shape: Convex, id, _ })
+            when
+              switch (protect) {
+              | None => false
+              | Some(f) => f(id)
+              } =>
+          /* A protected operand hole counts as an operand in its own right:
+             keep it in place and regrout the gaps beside it against its
+             convex nibs rather than merging or dropping it. */
+          let trim = Trim.regrout((Nib.Shape.Convex, r), trim);
+          (Trim.empty, Nib.Shape.Convex, [p, ...Trim.to_seg(trim)] @ tl);
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
@@ -1356,7 +1368,7 @@ and regrout_affix =
           let made =
             deep
               ? Tile.map_children(
-                  regrout(Nib.Shape.(concave(), concave())),
+                  regrout(~protect?, Nib.Shape.(concave(), concave())),
                   t,
                 )
               : t;
@@ -1379,8 +1391,11 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
     | p => Either.First(p),
   );
 
-let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+let inner_regrout = (~protect=?, children: list(t)): list(t) =>
+  List.map(
+    ~f=regrout(~protect?, (Nib.Shape.concave(), Nib.Shape.concave())),
+    children,
+  );
 
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */

@@ -604,6 +604,76 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
+/* A manual probe elsewhere in the program must not make Zipper.regrout walk
+   the whole zipper a second or third time. */
+let check_probed_regrout = () => {
+  let n = 128;
+  let text =
+    String.concat(
+      "",
+      List.init(n, i => Printf.sprintf("let x%d = %d in\n", i, 1000 + i)),
+    )
+    ++ "x0";
+  let find_token = (tok, seg) => {
+    let rec go = seg =>
+      List.find_map(
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            switch (Tile.label(t)) {
+            | [s] when s == tok => Some(t.id)
+            | _ => List.find_map(go, t.children)
+            }
+          | _ => None
+          },
+        seg,
+      );
+    Option.get(go(seg));
+  };
+  let jump = (tok, z) =>
+    Option.get(
+      Move.jump_to_side_of_id(
+        Util.Direction.Right,
+        z,
+        find_token(tok, Zipper.zip(z)),
+      ),
+    );
+  let base = EditorWork.zipper_of(text);
+  let z_plain = jump(string_of_int(1000 + n / 2), base);
+  let val_id = find_token("1001", Zipper.zip(z_plain));
+  let z_val_probe = Zipper.add_manual(val_id, Probe, z_plain);
+  /* Replace x0's 1000 with a convex hole and probe that hole. */
+  let with_hole = {
+    let z = jump("1000", base);
+    let z =
+      Option.get(Zipper.delete(Util.Direction.Left, z))
+      |> Zipper.regrout(Util.Direction.Right);
+    let hole =
+      List.find(
+        (g: Grout.t) => g.shape == Convex,
+        Segment.holes(Zipper.zip(z)),
+      );
+    Zipper.add_manual(hole.id, Probe, jump(string_of_int(1000 + n / 2), z));
+  };
+  let measure_regrout = z => {
+    skip_uncounted();
+    snd(count(() => ignore(Zipper.regrout(Util.Direction.Right, z))));
+  };
+  let plain = measure_regrout(z_plain);
+  let val_probe = measure_regrout(z_val_probe);
+  let hole_probe = measure_regrout(with_hole);
+  if (val_probe > 1.10 *. plain || hole_probe > 1.10 *. plain) {
+    Printf.eprintf(
+      "Probed regrout: plain=%.0f, 1 value probe=%.0f, 1 hole probe=%.0f blocks (%d bindings)\n",
+      plain,
+      val_probe,
+      hole_probe,
+      n,
+    );
+    exit(1);
+  };
+};
+
 let tile = (sort, label, children) =>
   Piece.mk_tile(Form.classify_label(sort, label), children);
 let token = (sort, token) => tile(sort, [token], []);
@@ -919,6 +989,7 @@ let () =
       );
       exit(1);
     };
+    check_probed_regrout();
     /* For four times the input allow 4^1.5 for the set of exports.
        With a signature most work is linear, so even a quadratic scan
        of remaining labels can hide under that limit. */

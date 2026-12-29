@@ -4733,6 +4733,149 @@ let probe_edits = {
   );
 };
 
+/* Regrouting with ~protect must agree with marking probed holes before
+   Relatives.regrout and restoring them after, while keeping untouched tiles
+   that hold a probed hole physically shared. */
+let regrout_probed_holes = {
+  let reference_regrout = (d: Util.Direction.t, z: Zipper.t): Zipper.t => {
+    let (mark, restore) =
+      Zipper.hole_markers(~protect=Zipper.has_manual(z), ());
+    Zipper.MapPiece.go(p => [mark(p)], z)
+    |> (
+      z => {
+        ...z,
+        relatives: Relatives.regrout(d, z.relatives),
+      }
+    )
+    |> restore;
+  };
+  let normalize_unprobed_grout = (z: Zipper.t): Zipper.t =>
+    Zipper.MapPiece.go(
+      fun
+      | Grout(g) when !Zipper.has_manual(z, g.id) => [
+          Grout({
+            ...g,
+            id: Id.invalid,
+          }),
+        ]
+      | p => [p],
+      z,
+    );
+  let gen = {
+    open QCheck.Gen;
+    let* body = int_bound(2) >>= gen_tree(E);
+    let* hole_form =
+      oneof_list([
+        "let h =  in ",
+        "let h = () in ",
+        "let h = 1 +  in ",
+        "let h = ( + 1) in ",
+      ]);
+    let* probe_body = bool;
+    let* insert_at_hole = bool;
+    let* d = oneof_list([Util.Direction.Left, Util.Direction.Right]);
+    let+ pos = int_bound(String.length(text_of(body)) + 1);
+    (hole_form, text_of(body), probe_body, insert_at_hole, d, pos);
+  };
+  let cases =
+    QCheck.make(
+      gen, ~print=((hole_form, body, probe_body, insert_at_hole, d, pos)) =>
+      Printf.sprintf(
+        "%S ++ %S (probe_body=%b, insert_at_hole=%b, d=%s, pos=%d)",
+        hole_form,
+        body,
+        probe_body,
+        insert_at_hole,
+        Util.Direction.show(d),
+        pos,
+      )
+    );
+  let first_binding = (z: Zipper.t): option(Piece.t) =>
+    switch (List.last(z.relatives.ancestors)) {
+    | Some((_, ([p, ..._], _))) => Some(p)
+    | Some((_, ([], _)))
+    | None => List.hd(fst(z.relatives.siblings))
+    };
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=200,
+    "regrouting with probed holes matches marker substitution and preserves sharing",
+    cases,
+    ((hole_form, body, probe_body, insert_at_hole, d, pos)) => {
+      let text = hole_form ++ body;
+      let z = enter(Typed, Zipper.init(), text);
+      let convex_holes =
+        Segment.holes(Zipper.zip(z))
+        |> List.filter(~f=(g: Grout.t) => Poly.equal(g.shape, Convex));
+      let z =
+        switch (convex_holes) {
+        | [g, ..._] => Zipper.add_manual(g.id, Probe, z)
+        | [] => z
+        };
+      let z =
+        if (probe_body) {
+          switch (Zipper.generalized_neighbor(Left, z)) {
+          | Some(p) => Zipper.add_manual(Piece.id(p), Probe, z)
+          | None => z
+          };
+        } else {
+          z;
+        };
+      let z =
+        if (insert_at_hole) {
+          /* Put a stray operand right beside the probed hole before regrout,
+             matching the intermediate state of typing next to a probed hole. */
+          let at = move_to(String.length(hole_form) - 4, z);
+          Zipper.update_siblings(
+            ((l, r)) =>
+              (l @ [Piece.mk_tile((Form.Tok("i"), Sort.Exp), [])], r),
+            {
+              ...at,
+              caret: Outer,
+              selection: Selection.empty,
+            },
+          );
+        } else {
+          let at = move_to(String.length(hole_form) + pos, z);
+          {
+            ...at,
+            selection: Selection.empty,
+          };
+        };
+      let actual = Zipper.regrout(d, z);
+      let expected = reference_regrout(d, z);
+      let same_result =
+        Zipper.equal(
+          normalize_unprobed_grout(actual),
+          normalize_unprobed_grout(expected),
+        );
+      let kept_shared =
+        insert_at_hole
+        || List.is_empty(convex_holes)
+        || (
+          switch (first_binding(z), first_binding(actual)) {
+          | (Some(before), Some(after)) => phys_equal(before, after)
+          | _ => true
+          }
+        );
+      (
+        same_result
+        || QCheck.Test.fail_reportf(
+             "regrout disagreed with hole_markers on %S",
+             text,
+           )
+      )
+      && (
+        kept_shared
+        || QCheck.Test.fail_reportf(
+             "regrout broke physical sharing on untouched probed hole in %S",
+             text,
+           )
+      );
+    },
+  );
+};
+
 /* Select across the same two lines of a declaration in either direction.
    Layout keeps the nonblank characters and commenting selects both lines. */
 let layout = {
@@ -5044,6 +5187,7 @@ let tests = [
   (
     "Typing Order: Probe Edits",
     probe_edits
+    @ regrout_probed_holes
     @ [
       Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
