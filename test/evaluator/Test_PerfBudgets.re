@@ -1140,7 +1140,8 @@ let pasted_tests = {
     ),
     pasted(
       "an abstract type in a signature",
-      ~budget=n => 47 * n,
+      /* 146 tiles for 20 lines and 566 for 80, plus 2% rounded up. */
+      ~budget=n => (102 * (7 * n + 6) + 99) / 100,
       n =>
         "type S = { type t; "
         ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
