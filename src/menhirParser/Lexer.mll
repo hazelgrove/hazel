@@ -123,8 +123,11 @@ let parse_float_string s =
 
 }
 (* TODO We don't yet support negative floats in MakeTerm *)
-(* Require leading digits before dot *)
-let float = ['0'-'9']+ '.' ['0'-'9']*
+(* Require leading digits before dot or exponent; no sign in the exponent
+   because the editor splits `-` as an operator token. *)
+let float =
+  ['0'-'9']+ '.' ['0'-'9']* (['e' 'E'] ['0'-'9']+)?
+  | ['0'-'9']+ ['e' 'E'] ['0'-'9']+
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 

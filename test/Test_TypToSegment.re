@@ -1277,6 +1277,66 @@ let repeated_written_parens_kept =
     },
   );
 
+let repeated_incomplete_type_keeps_masks =
+  test_case(
+    "repeated incomplete type keeps its incomplete masks on every copy",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            ty,
+          ),
+        );
+      List.iter(
+        ["[ (Int -> Bool ]", "[+ A(Int]", "{ let a : (Int -> Bool }"],
+        ~f=src => {
+          let t1 = parse_ty(src);
+          let t2 = parse_ty(src);
+          let pair = (a, b) => IdTagged.FreshGrammar.Typ.prod([a, b]);
+          check(
+            string,
+            "shared copy of `" ++ src ++ "` prints like distinct copies",
+            print(pair(t1, t2)),
+            print(pair(t1, t1)),
+          );
+        },
+      );
+      /* Exact reproducer: `let x : [ (Int -> Bool ] = ? in ((x, x) : Int)` */
+      let prog =
+        Test_Statics_Prelude.parse_exp(
+          "let x : [ (Int -> Bool ] = ? in ((x, x) : Int)",
+        );
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), prog);
+      let tuple_exp =
+        switch (prog.term) {
+        | Let(_, _, { term: Parens({ term: Asc(e, _), _ }), _ }) => e
+        | _ => fail("expected let ... in ((x, x) : Int)")
+        };
+      let inferred =
+        switch (Id.Map.find(info_map, Exp.rep_id(tuple_exp))) {
+        | Some(Info.InfoExp({ syn_ty, _ })) => syn_ty
+        | _ => fail("expected InfoExp for (x, x)")
+        };
+      check(
+        string,
+        "inferred type of (x, x) has no spurious closing paren",
+        "([(Int -> Bool], [(Int -> Bool])",
+        print(inferred),
+      );
+    },
+  );
+
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
@@ -1291,6 +1351,7 @@ let tests = [
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
       repeated_written_parens_kept,
+      repeated_incomplete_type_keeps_masks,
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything

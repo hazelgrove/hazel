@@ -55,9 +55,9 @@ module OfForms = {
     | Typ
     | TPat => Written.atoms(sort)
     | MPat => [|"M", "m", "?"|]
-    | Label => [|"a", "`a b`", "_", "?"|]
+    | Label => [|"a", "`a b`", "`end`", "_", "?"|]
     | Drv(Typ) => [|"Num", "Bool", "Unit", "a", "$t", "?"|]
-    | Drv(Pat) => [|"x", "y", "$p"|]
+    | Drv(Pat) => [|"x", "y", "$p", "L", "R"|]
     | Drv(TPat) => [|"a", "$a"|]
     | Drv(Exp | Prop | Jdmt | Ctx) => [|
         "x",
@@ -69,6 +69,12 @@ module OfForms = {
         "[]",
         "$e",
         "_",
+        "L",
+        "R",
+        "fst",
+        "snd",
+        "roll",
+        "unroll",
       |]
     /* Made of forms only: see `run` */
     | Rul

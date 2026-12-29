@@ -598,6 +598,13 @@ let apart =
     and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       switch (term) {
+      /* An elaborated list's element type has no spelling. It cannot
+         make a name free in the text or require a change of binder. */
+      | ListLit((xs, t)) =>
+        wrap(ListLit((List.map(xs, ~f=expr(scope)), t)))
+      | Cons(x, xs, t) => wrap(Cons(expr(scope, x), expr(scope, xs), t))
+      | ListConcat(xs, ys, t) =>
+        wrap(ListConcat(expr(scope, xs), expr(scope, ys), t))
       | Var(x) => wrap(Var(value(scope, TyVar.of_written(x))))
       | Constructor(x, Some(Some(ty))) => constructor(scope, x, ty, e)
       | TypAp({ term: Constructor(x, Some(Some(ty))), _ } as fn, arg) =>

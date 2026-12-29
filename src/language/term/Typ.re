@@ -115,11 +115,16 @@ let replace_temp = {
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
   let replaced = ref(Id.Map.empty);
+  /* Most recent id assigned to each duplicated original id in this pre-order
+     walk, so incomplete shard masks (including masks carried on a variant
+     payload for its enclosing application tile) follow their copy. */
+  let latest = ref(Id.Map.empty);
   let distinct = id => {
     let distinct =
       if (Id.Set.mem(seen^, id)) {
         let fresh = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
         replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
+        latest := Id.Map.set(latest^, ~key=id, ~data=fresh);
         fresh;
       } else {
         id;
@@ -127,12 +132,46 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
+  let remap_incomplete =
+      (incomplete: IdTagged.IdTag.incomplete_tiles)
+      : IdTagged.IdTag.incomplete_tiles =>
+    switch (incomplete) {
+    | [] => []
+    | _ =>
+      List.map(
+        incomplete,
+        ~f=((id, mask: IdTagged.IdTag.incomplete_mask)) => {
+          let id' = Option.value(Id.Map.find(latest^, id), ~default=id);
+          let mask' =
+            switch (mask.prefixes) {
+            | [] => mask
+            | prefixes => {
+                ...mask,
+                prefixes:
+                  List.map(prefixes, ~f=(p: IdTagged.IdTag.shard_prefix) =>
+                    {
+                      ...p,
+                      token_id: distinct(p.token_id),
+                      debris: Option.map(p.debris, ~f=distinct),
+                    }
+                  ),
+              }
+            };
+          (id', mask');
+        },
+      )
+    };
   let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) = node => {
-    ...node,
-    annotation: {
-      ...node.annotation,
-      ids: List.map(~f=distinct, node.annotation.ids),
-    },
+    let ids = List.map(~f=distinct, node.annotation.ids);
+    let incomplete = remap_incomplete(node.annotation.incomplete);
+    {
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids,
+        incomplete,
+      },
+    };
   };
   let f
       :
@@ -180,16 +219,33 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     };
   };
   let f_eq = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...tag,
-    ids:
+    let ids =
       switch (products^) {
       | [(given, distinct_ids), ..._]
           when List.equal(Id.equal, tag.ids, given) => distinct_ids
       | [_, ..._]
       | [] => List.map(~f=distinct, tag.ids)
-      },
+      };
+    {
+      ...tag,
+      ids,
+      incomplete: remap_incomplete(tag.incomplete),
+    };
   };
-  let ty = map_term(~f_typ, ~f_tpat=f, ~f_label=f, ~f_eq, ty);
+  let ty =
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_label=f,
+      ~f_eq,
+      ty,
+    );
   (ty, replaced^);
 };
 
