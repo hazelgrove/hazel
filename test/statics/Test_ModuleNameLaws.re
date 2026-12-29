@@ -679,6 +679,72 @@ let disputed = d => {
   check_at(fmt("let (a,b)=(%s,%s)", z, z));
 };
 
+/* A dispute belongs to the exported member even when the literal
+   is the result of a block, case or conditional. The later use must
+   not be blamed for the dispute. Outside, the declared type holds. */
+let dispute_result = d => {
+  let item = path(d, "I");
+  let (promised, actual, later, result_ty, result) =
+    d.other_first
+      ? (
+        "let x:Int",
+        "let x=\"s\"",
+        "String",
+        "String",
+        item ++ ".x ++ \"!\"",
+      )
+      : (
+        "type T=" ++ ground(d),
+        "type T=" ++ opposite(d),
+        item ++ ".T",
+        ground(d),
+        witness({
+          ...d,
+          int_: !d.int_,
+        }),
+      );
+  let view = wrap(d, ~declared=true, "{" ++ promised ++ "}");
+  let inner = wrap(d, ~declared=false, "{" ++ actual ++ "}");
+  let check_at = (rhs, count) => {
+    let source =
+      fmt(
+        "module M:{module I:%s;let y:%s}={module I=(%s);let y=%s} in let it=M.y in it",
+        view,
+        later,
+        rhs,
+        result,
+      );
+    let c = check(source);
+    if (List.length(c.errors) != count) {
+      fail(
+        source,
+        "only the definitions in I should be marked\n"
+        ++ String.concat(~sep="\n", c.errors),
+      );
+    };
+    let (ctx, ty) = at_it(c);
+    if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, result_ty))) {
+      fail(
+        source,
+        "the declared type was lost at the client: " ++ inspect(ctx, ty),
+      );
+    };
+  };
+  check_at(inner, 1);
+  switch (d.alias) {
+  | Direct
+  | Parens => check_at("let _=0 in " ++ inner, 1)
+  | Block => check_at("type U=Int in " ++ inner, 1)
+  | Match => check_at("case true | _ => " ++ inner ++ " end", 1)
+  | Pair
+  | Lift =>
+    check_at(
+      fmt("if %s then %s else %s", Bool.to_string(d.shadow), inner, inner),
+      2,
+    )
+  };
+};
+
 /* A local value, unlike a visible type, has no definition the checker
    can substitute in a proposition. Closing its scope must name it in a
    diagnostic, even with a different x available outside that scope. */
@@ -1176,8 +1242,7 @@ let instantiated_hole = d => {
 };
 
 /* A remaining hole makes the declared members observable as a guard
-   after a step. Compare every result with the original declaration,
-   not just with the type inferred for the previous intermediate term. */
+   after a step. Compare every result with the original declaration. */
 let steps_at_view = d => {
   let (definition, ty) = leaf(d);
   let data = fmt("%s;let x:%s=%s", definition, ty, witness(d));
@@ -1533,6 +1598,27 @@ let entries = [
     ],
     "a proposition in a signature receives the actual type argument",
     proof_argument,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("value disputes", d => d.other_first),
+      (
+        "branch joins",
+        d =>
+          switch (d.alias) {
+          | Pair
+          | Lift => true
+          | _ => false
+          },
+      ),
+    ],
+    "only the definition is marked when a submodule disagrees",
+    dispute_result,
   ),
 ];
 
