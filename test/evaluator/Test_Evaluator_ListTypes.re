@@ -226,16 +226,39 @@ let plain = (e: Exp.t): Exp.t => {
   TermBase.Exp.map_term(~f_exp, ~f_typ, e);
 };
 
-/* The law of what a list carries: a cast to it leaves each element as it is.
-   Evaluation takes this on trust, and skips the cast. What a list inside an
-   element carries may say more, as a value may, and the cast gives it another
-   type. A function is not seen into: a cast wraps it. Any `?` is the same.
-   A constructor carries what its argument is of, and the law is the same. */
-let passes = (e: Exp.t, ty: Typ.t): bool =>
-  Exp.fast_equal_ignoring_list_types(
-    plain(Ascriptions.cast(e, ty)),
-    plain(e),
+/* A carried type describes every element or constructor argument.
+   Casting to it leaves the data alone. As above we compare functions
+   opaquely and ignore what a nested list carries. An unfilled item
+   contributes no data yet. A cast can seal it out even at this same
+   type. In that case also check the exact result of casting the
+   container against casting the part on its own. */
+let without_unfilled_items =
+  TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) =>
+    switch (e.term) {
+    | Module(items) =>
+      let filled =
+        List.filter(items, ~f=(item: Mod.t) =>
+          switch (item.term) {
+          | EmptyHole
+          | MultiHole(_) => false
+          | _ => true
+          }
+        );
+      continue({
+        ...e,
+        term: Module(filled),
+      });
+    | _ => continue(e)
+    }
   );
+
+let passes = (~inside, e: Exp.t, ty: Typ.t): bool => {
+  let before = plain(e);
+  let after = plain(Ascriptions.cast(e, ty));
+  Exp.fast_equal_ignoring_list_types(before, after)
+  || Exp.fast_equal(without_unfilled_items(before), after)
+  && Option.exists(inside(), ~f=v => Exp.fast_equal(after, plain(v)));
+};
 
 /* `d` cast to `ty` with no shortcut: each element of a list in it is cast to what
    `ty` says of it, and each argument of a constructor to what that and the
@@ -293,19 +316,33 @@ let bad_parts = (e: Exp.t): list(Exp.t) => {
     | Let(_)
     | Match(_) => e
     | ListLit((es, ty)) =>
-      if (List.exists(es, ~f=e => is_final(e) && !passes(e, ty))) {
+      let inside = (v, ()) => {
+        let one = Exp.fresh(ListLit(([v], ty)));
+        switch (Exp.term_of(Ascriptions.cast(one, Typ.temp(List(ty))))) {
+        | ListLit(([v], _)) => Some(v)
+        | _ => None
+        };
+      };
+      if (List.exists(es, ~f=e =>
+            is_final(e) && !passes(~inside=inside(e), e, ty)
+          )) {
         found := [e, ...found^];
       };
       continue(e);
     | Ap(
         _,
         {
-          term: Constructor(_, Some(Some({ term: Arrow(ty, _), _ }))),
+          term: Constructor(_, Some(Some({ term: Arrow(ty, sum), _ }))),
           _,
         },
         arg,
       ) =>
-      if (is_final(arg) && !passes(arg, ty)) {
+      let inside = () =>
+        switch (Exp.term_of(Ascriptions.cast(e, sum))) {
+        | Ap(_, _, v) => Some(v)
+        | _ => None
+        };
+      if (is_final(arg) && !passes(~inside, arg, ty)) {
         found := [e, ...found^];
       };
       continue(e);
@@ -1040,6 +1077,41 @@ let ys : [Int] = ("a" : ?) :: M.xs in ys|},
     lawful(
       {|module M : { let xs : [?] } = { let xs = [1] } in
 let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
+    ),
+    Alcotest.test_case(
+      "a sum retains a module's list type over successive casts",
+      `Quick,
+      () => {
+        let prefix = "type S1 = + A({ let xs : [Int] }) in type S2 = + A({ let xs : [?] }) in ";
+        let first = "(A({ let xs = [] }) : S1)";
+        let one_at_a_time = prefix ++ "let x = " ++ first ++ " in (x : S2)";
+        List.iter(
+          [
+            first,
+            "(" ++ first ++ " : S2)",
+            "let f = fun (x : Int) -> "
+            ++ first
+            ++ " in ((f : Int -> S1) : Int -> S2)(0)",
+            "case (["
+            ++ first
+            ++ "] : [S2]) | x :: _ => x | [] => "
+            ++ first
+            ++ " end",
+          ],
+          ~f=body => {
+            let other = prefix ++ body;
+            Alcotest.(check(bool))(
+              other,
+              true,
+              gives_the_same((one_at_a_time, other)),
+            );
+          },
+        );
+      },
+    ),
+    lawful({|let xs = [{let a=1; ?}] in (xs:[{let a:Int}])|}),
+    lawful(
+      {|type U = + A({ let x : Int }) in let v = A({ let x = 1; ? }) in let w : U = v in w|},
     ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),

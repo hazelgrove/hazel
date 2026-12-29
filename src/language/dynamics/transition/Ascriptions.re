@@ -1077,13 +1077,15 @@ let leaves_as_is = {
       && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
     );
-  (~from: Typ.t, ty: Typ.t) =>
+  (~joining=false, ~from: Typ.t, ty: Typ.t) =>
     if (has_label_hole(ty)) {
       false;
+    } else if (same_cast(from, ty)) {
+      /* Cons and append can keep a list's own elements. A cast
+         explicitly to the same type can still seal a pending item. */
+      joining || !Typ.knows_a_module(from);
     } else {
-      same_cast(from, ty)
-      || !Typ.knows_a_module(from)
-      && (Typ.is_unknown(ty) || compare(from, ty));
+      !Typ.knows_a_module(from) && (Typ.is_unknown(ty) || compare(from, ty));
     };
 };
 
@@ -1255,7 +1257,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) =>
-    same_cast(ty0, ty) && !has_label_hole(ty)
+    same_cast(ty0, ty) && !has_label_hole(ty) && !Typ.knows_a_module(ty)
   | (
       Ap(
         _,
@@ -1267,7 +1269,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
       ),
       _,
     ) =>
-    same_cast(sumt, t)
+    same_cast(sumt, t) && !Typ.knows_a_module(sumt)
   /* Not plain. */
   | _ => false
   };
@@ -1536,13 +1538,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Same
       | To(_) =>
         let* ascribed = Typ.get_sum_constructors(Ctx.empty, t);
-        let* (result, m) =
+        /* Even when the payload needs a cast, it is the sum's
+           refinement that prescribes the type, including what each
+           list in the argument carries. */
+        let result =
           switch (refinement) {
-          | Same => Some((sumt, ascribed))
-          | To(ty) =>
-            let+ constructors = Typ.get_sum_constructors(Ctx.empty, ty);
-            (ty, constructors);
+          | Same => sumt
+          | To(ty) => ty
           };
+        let* m = Typ.get_sum_constructors(Ctx.empty, result);
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
           /* A module that goes through a signature with a hole item is cast to
@@ -1810,7 +1814,8 @@ let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
 /* The elements `ds` of a list that carries `from`, cast to `ty`. */
 let cast_elements =
     (ds: list(DHExp.t), ~from: Typ.t, ty: Typ.t): list(DHExp.t) =>
-  leaves_as_is(~from, ty) ? ds : List.map(ds, ~f=cast(_, ty));
+  leaves_as_is(~joining=true, ~from, ty)
+    ? ds : List.map(ds, ~f=cast(_, ty));
 
 let rec input_type = (fn: DHExp.t): option(Typ.t) =>
   switch (DHExp.term_of(fn)) {

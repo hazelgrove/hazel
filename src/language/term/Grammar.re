@@ -77,9 +77,11 @@ and exp_term('a) =
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
   /* The elements of a list, and their type.
 
-     INVARIANT: a cast to `t` leaves every element of a list that carries `t`
-     as it is, so evaluation skips it (Ascriptions.has_type). `?` is always
-     true. `[t]` is the type statics gave the term that made the list, so an
+     INVARIANT: a cast to `t` leaves the data of each element of a list
+     that carries `t` as it is. A type cannot say whether a value still
+     has unfilled items. A cast can seal them out, so Ascriptions.has_type
+     skips the cast only where no seal can be required.
+     `[t]` is the type statics gave the term that made the list, so an
      empty one has a type too. Under a variable, the list may carry more or
      less than statics says there. A list as the user wrote it carries
      `Unknown(SynSwitch)`, a type that statics is to settle: no elaborated list
@@ -107,12 +109,12 @@ and exp_term('a) =
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
      this field is None.
 
-     INVARIANT: a cast to `t` leaves the argument of a constructor that carries
-     `t -> s` as it is, so a cast of the whole to `s` has nothing to do
-     (Ascriptions.refinement). It is kept as that of a list is: elaboration casts
-     the argument where its type is another, a constructor that is not applied
-     where it stands is under a cast to its own type, and a cast that gives the
-     constructor another type casts the argument to what that takes. */
+     INVARIANT: as for a list, a cast to `t` leaves the data of the argument
+     of a constructor carrying `t -> s` as it is. Even when the constructor
+     keeps the same type, a cast can seal unfilled items in the argument.
+     Elaboration casts the argument where its type differs. A constructor
+     used as a function is under a cast to its own type. A cast to a new
+     constructor type casts its argument to the new input type. */
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t is the input's type, for display and for the cast of an argument that lacks its labels
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
