@@ -5229,12 +5229,16 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
 and item_exp_to_pretty =
     (~settings: Settings.t, ~at_start=false, e: Exp.t): pretty => {
   let+ seg = exp_to_pretty(~settings, e);
-  /* Parser.mod_exp rejects exactly these three forms as bare items. */
+  /* A bare binder starts a definition. A bare hole or invalid token
+     belongs to the module item itself (MakeTerm.mod_term). In particular,
+     an expression that became a hole cannot stand for a missing member. */
   let needs_item_parens =
     switch (e.term) {
     | Let(_)
     | ModuleExp(_)
-    | TyAlias(_) => at_start
+    | TyAlias(_)
+    | EmptyHole
+    | Invalid(_) => at_start
     | _ => false
     };
   if (settings.parenthesization == Defensive

@@ -18,13 +18,11 @@ open Test_Statics_Prelude;
    Aliases and `rec` types may be recursive. A `let` is recursive only
    when it defines a function, as statics reads it.
 
-   A module's items are labels, not binders: they are named the same on
-   both sides, and shadow names inside the module. Its value and module
-   labels are never a binder's name: a pattern variable named as the one
-   label of a labeled tuple binds its member, so `let x = { let x = 1 } in
-   x.x` is an error where `let m = { let x = 1 } in m.x` is not. Type
-   labels are not in a module's value, so they share the pool with type
-   variables.
+   A module's members keep their labels on both sides and shadow names
+   inside the module. The generator draws value and module labels from a
+   separate pool. Binding a module always binds the whole module, even in
+   `let x = { let x = 1 } in x.x`, which returns 1. Type labels share the
+   pool with type variables.
 
    Constructors are not renamed: a sum's are named the same on both sides.
    An alias whose definition is a sum, or names one, brings them into

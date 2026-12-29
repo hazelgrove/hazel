@@ -162,6 +162,7 @@ type answers('a) = PhysMemo.t('a, ref(list(('a, bool))));
 type memory = {
   exps: answers(Exp.t),
   typs: answers(Typ.t),
+  suffixes: answers(list(TermBase.Mod.t)),
 };
 
 let answers_for = (answers: answers('a), a: 'a): ref(list(('a, bool))) =>
@@ -248,7 +249,7 @@ let has_leading_plus = (t: Typ.t): bool =>
 type input_pairs = ObjectTable.t(Exp.t, ObjectTable.t(Exp.t, bool));
 let input_pairs = (): input_pairs => ObjectTable.create();
 
-/* With `memory`, each two expressions or types are compared once. */
+/* With `memory`, each pair of expressions, types or module tails is compared once. */
 let equality_with =
     (
       ~same_type: option((Typ.t, Typ.t) => bool)=?,
@@ -783,18 +784,47 @@ let equality_with =
         items1: list(TermBase.Mod.t),
         items2: list(TermBase.Mod.t),
       )
-      : bool =>
-    switch (items1, items2) {
-    | ([], []) => true
-    | ([m1, ...items1], [m2, ...items2]) =>
-      switch (mod_item(alphas_exp, alphas_typ, m1, m2)) {
-      | Some((alphas_exp, alphas_typ)) =>
-        mod_items(alphas_exp, alphas_typ, items1, items2)
-      | None => false
-      }
-    | ([], [_, ..._])
-    | ([_, ..._], []) => false
-    }
+      : bool => {
+    /* The reevaluator compares the whole module, then each remaining
+       suffix up to the first change. All the tails we pass through have
+       the same answer, up to and including the item that differs. Keep
+       the walk tail recursive, even for a long unchanged module. */
+    let pending = ref([]);
+    let rec compare = (alphas_exp, alphas_typ, xs, ys) =>
+      switch (xs, ys) {
+      | ([], []) => true
+      | ([m1, ...rest1], [m2, ...rest2]) =>
+        let known =
+          switch (memory) {
+          | None => None
+          | Some(_) when phys_equal(xs, ys) => Some(true)
+          | Some({ suffixes, _ }) =>
+            let answers = answers_for(suffixes, xs);
+            switch (recall(answers, ys)) {
+            | Some(_) as known => known
+            | None =>
+              pending := [(answers, ys), ...pending^];
+              None;
+            };
+          };
+        switch (known) {
+        | Some(answer) => answer
+        | None =>
+          switch (mod_item(alphas_exp, alphas_typ, m1, m2)) {
+          | Some((alphas_exp, alphas_typ)) =>
+            compare(alphas_exp, alphas_typ, rest1, rest2)
+          | None => false
+          }
+        };
+      | ([], [_, ..._])
+      | ([_, ..._], []) => false
+      };
+    let equal = compare(alphas_exp, alphas_typ, items1, items2);
+    List.iter(pending^, ~f=((answers, ys)) =>
+      ignore(note(answers, ys, equal))
+    );
+    equal;
+  }
   /* Two module items, and when they are equal the pairs in scope after them.
      The names an item binds are the module's labels as well as binders, so
      they compare literally, and are paired with themselves. */
@@ -1918,6 +1948,7 @@ let syntactic_with_annotations_remembering = (): equality =>
     Some({
       exps: PhysMemo.create(),
       typs: PhysMemo.create(),
+      suffixes: PhysMemo.create(),
     }),
     syntactic_with_annotations_settings,
   );

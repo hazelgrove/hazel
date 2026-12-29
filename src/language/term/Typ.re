@@ -10257,20 +10257,11 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | TypeMember(_) => None
   };
 
-let arg_of_entry = (entry: TupleEntry.t(t)): t =>
-  switch (entry) {
-  | Labeled(eq, _, _) => {
-      term: Prod([entry]),
-      annotation: eq,
-    }
-  | Unlabeled(ty) => ty
-  };
-
 let entry_of_arg = (ty: t): TupleEntry.t(t) =>
   switch (ty) {
   | { term: Prod([Labeled(_, l, value)]), annotation } =>
     Labeled(annotation, l, value)
-  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
+  /* Only the shape above comes from a labeled entry. */
   | _ => Unlabeled(ty)
   };
 
@@ -10978,32 +10969,43 @@ let rec diff =
     };
   | (Sum(_), _) => get_ids()
   | (Sig(before), Sig(after)) =>
-    /* A signature lists members by name in two namespaces. Matching
-       by position would mark known members as new after reordering.
-       Compare the types as displayed, including sibling references. */
-    let known = Sig.members(Sig.items(before));
-    List.concat_map(
-      Sig.items(after),
-      ~f=item => {
-        let all = () =>
+    /* Pair repeated members in order within their namespace. A type
+       can change from hidden to defined or back at the same slot. */
+    module Index = Stdlib.Hashtbl;
+    let field = (m: Sig.member) =>
+      switch (m) {
+      | Val(name, ty) => (Grammar.ValueRoot(name), `Defined(ty))
+      | TypeManifest(name, ty) => (Grammar.TypeRoot(name), `Defined(ty))
+      | TypeAbstract(name, params) => (
+          Grammar.TypeRoot(name),
+          `Hidden(List.length(params)),
+        )
+      };
+    let known = Index.create(8);
+    List.iter(
+      List.rev(Sig.members(Sig.items(before))),
+      ~f=m => {
+        let (key, shown) = field(m);
+        Index.add(known, key, shown);
+      },
+    );
+    List.concat_map(Sig.items(after), ~f=item =>
+      switch (Sig.member_of_item(item)) {
+      | None => []
+      | Some(member) =>
+        let (key, shown) = field(member);
+        let previous = Index.find_opt(known, key);
+        Index.remove(known, key);
+        switch (previous, shown) {
+        | (Some(`Defined(ty)), `Defined(t)) => diff(~ctx?, ty, t)
+        | (Some(`Hidden(n)), `Hidden(m)) when n == m => []
+        | _ =>
           all_ids({
             annotation: item.annotation,
             term: Sig(Open([item])),
-          });
-        switch (Sig.member_of_item(item)) {
-        | Some(TypeAbstract(name, params)) =>
-          Option.exists(Sig.hidden_params(known, name), ~f=ps =>
-            List.length(ps) == List.length(params)
-          )
-            ? [] : all()
-        | _ =>
-          switch (corresponding(known, item)) {
-          | Some((shown, Some(ty))) => diff(~ctx?, ty, shown)
-          | Some((_, None)) => all()
-          | None => []
-          }
+          })
         };
-      },
+      }
     );
   | (Sig(_), _) => get_ids()
   };

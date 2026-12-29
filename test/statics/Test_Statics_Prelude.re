@@ -753,6 +753,15 @@ let messages = (map: Statics.Map.t): list(string) =>
      )
   |> List.sort(~compare=String.compare);
 
+/* A proposition keeps its written syntax in the program and proof
+   type. Its elaboration, with local aliases resolved and signatures
+   closed, is the one checked at the statement's source id. */
+let checked_statement = (info_map, statement) =>
+  switch (Statics.Map.lookup_exp(Exp.rep_id(statement), info_map)) {
+  | Some(info) => info.elab_term
+  | None => statement
+  };
+
 /* A signature is open as written, and statics closes it (TypeDecl.close)
    wherever the type it is part of is well formed: no type statics uses,
    in the info map, its contexts or the elaborated term, is an open
@@ -862,11 +871,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
      Its local names must still bind when a step freshens their ids
      (Typ.resolve_vars_in_items). Follow the checked copy for this law,
      just as for any other expression, including nested statements. */
-  let checked = statement =>
-    switch (Statics.Map.lookup_exp(Exp.rep_id(statement), info_map)) {
-    | Some(info) => info.elab_term
-    | None => statement
-    };
+  let checked = checked_statement(info_map);
   ignore(
     Language.Exp.map_term(
       ~f_exp=

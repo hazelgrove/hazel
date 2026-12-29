@@ -2638,11 +2638,30 @@ let qcheck_dependencies = {
 let qcheck_remembering_equality_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
-    let note = (found, continue, t) => {
-      found := [t, ...found^];
+    let f_typ = (continue, t) => {
+      typs := [t, ...typs^];
       continue(t);
     };
-    let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
+    /* As in EvalInfo, a module can be compared again starting at
+       any binding, including after the item where a comparison failed. */
+    let rec suffixes = items =>
+      switch (items) {
+      | [] => ()
+      | [item, ...rest] =>
+        if (Option.is_some(Mod.suffix_id(item))) {
+          exps := [Mod.suffix(items), ...exps^];
+        };
+        suffixes(rest);
+      };
+    let f_exp = (continue, e: Exp.t) => {
+      exps := [e, ...exps^];
+      switch (e.term) {
+      | Module([_, ...rest]) => suffixes(rest)
+      | _ => ()
+      };
+      continue(e);
+    };
+    let _ = Exp.map_term(~f_exp, ~f_typ, e);
     (List.rev(exps^), List.rev(typs^));
   };
   let respelled = (t: IdTagged.t(_)) => {

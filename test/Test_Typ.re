@@ -2260,6 +2260,44 @@ let diff_tests = (
       ),
     ),
     test_case(
+      "diff pairs repeated signature names in order within each namespace",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let type_x = ty => Sig.type_item(~id=Id.mk(), "x", ty);
+        let hidden = () => Sig.fresh(SigType(F.TPat.var("x"), None));
+        let before =
+          F.Typ.sig_([
+            hidden(),
+            type_x(F.Typ.unknown(Internal)),
+            Sig.val_item("x", F.Typ.float()),
+            type_x(F.Typ.int()),
+            Sig.module_item("x", F.Typ.bool()),
+          ]);
+        let after = ty =>
+          F.Typ.sig_([
+            Sig.val_item("x", F.Typ.float()),
+            Sig.module_item("x", F.Typ.bool()),
+            hidden(),
+            type_x(F.Typ.unknown(Internal)),
+            type_x(ty),
+          ]);
+        check(
+          list(testable_id),
+          "same declarations",
+          [],
+          Typ.diff(before, after(F.Typ.int())),
+        );
+        let changed = F.Typ.bool();
+        check(
+          list(testable_id),
+          "only the last type changed",
+          [Typ.rep_id(changed)],
+          Typ.diff(before, after(changed)),
+        );
+      },
+    ),
+    test_case(
       "diff root different atom types",
       `Quick,
       () => {

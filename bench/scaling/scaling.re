@@ -158,9 +158,6 @@ let known: list(exception_) = {
     /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
        resolve the inner expressions in each enclosing scope. */
     hold(2., Statics, ["nested proof types with types"]),
-    /* Each pattern binds several members among those of the module. */
-    hold(2., Statics, ["module patterns", "module shadowing"]),
-    hold(2., Edit, ["module patterns", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
