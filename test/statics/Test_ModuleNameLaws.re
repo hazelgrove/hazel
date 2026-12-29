@@ -992,7 +992,13 @@ let proof_argument = d => {
       d.other_first
         ? fmt("(fun (xs:[%s]) -> true)([])", t)
         : fmt("let _=([]:[%s]) in true", t);
-    subviews(d, fmt("{type P=proof_of %s%s end}", prefix, proposition));
+    /* A recursive call alone does not observe its argument. The
+       annotation still does, exactly as in the nonrecursive view. */
+    let tail = d.shadow ? fmt(";let l:[F(%s)]", t) : "";
+    subviews(
+      d,
+      fmt("{type P=proof_of %s%s end%s}", prefix, proposition, tail),
+    );
   };
   let family = inner => fmt("type F(a)=%s in ", signature(inner, "a"));
   let at = t => "F(" ++ t ++ ")";
@@ -1635,6 +1641,7 @@ let entries = [
     ~more=[
       ("nested signatures", d => !List.is_empty(d.inside)),
       ("annotations in patterns", d => d.other_first),
+      ("recursive signatures", d => d.shadow),
     ],
     "a proposition in a signature receives the actual type argument",
     proof_argument,
