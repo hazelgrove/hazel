@@ -138,7 +138,7 @@ let rec visible_part =
   ) {
   | None => Some((xs, ys))
   | Some(parent) =>
-    let rect = parent##getBoundingClientRect;
+    let rect = AfterLayout.bounds(parent);
     let clips = axis =>
       !String.equal(JsUtil.computed_overflow(parent, axis), "visible");
     let x_range = () =>
@@ -167,7 +167,7 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
     switch (JsUtil.find_ancestor_with_class(el, anchor_class)) {
     | None => None
     | Some(anchor) =>
-      let rect = anchor##getBoundingClientRect;
+      let rect = AfterLayout.bounds(anchor);
       let spans = (
         (Js.to_float(rect##.left), Js.to_float(rect##.right)),
         (Js.to_float(rect##.top), Js.to_float(rect##.bottom)),

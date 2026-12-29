@@ -387,12 +387,11 @@ let find_scroll_container =
  * VisibleRows.compute) so it's correct however the editor is nested. None if
  * not mounted / no scroll container. Measures the first cell that has not
  * opted out of culling (CodeWithStatics `cull-scope`, CellEditor ~cull). */
-let code_viewport_geometry = (): option((float, float)) => {
-  let rect_prop = (el, prop): float =>
-    Js.Unsafe.get(
-      Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
-      prop,
-    );
+let viewports = PhysMemo.create();
+
+let code_viewport_geometry =
+    (~scrolled: option(Js.t(Dom_html.element))=?, ())
+    : option((float, float)) =>
   switch (
     Js.Opt.to_option(
       Dom_html.document##querySelector(
@@ -402,18 +401,37 @@ let code_viewport_geometry = (): option((float, float)) => {
   ) {
   | None => None
   | Some(code) =>
-    switch (find_scroll_container(code)) {
-    | None => None
-    | Some(container) =>
-      let scroll_top =
-        Float.max(
-          0.,
-          rect_prop(container, "top") -. rect_prop(code, "top"),
-        );
-      Some((scroll_top, rect_prop(container, "height")));
-    }
+    /* A scroll event precedes the render that needs its rows. Apply
+       scrollTop to the last measured origin of this code in this pane.
+       The layout pass measures the new origin and height unconditionally. */
+    let last =
+      PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
+    switch (scrolled, last^) {
+    | (Some(pane), Some((owner, origin, height)))
+        when phys_equal(pane, owner) =>
+      Some((Float.max(0., Js.to_float(pane##.scrollTop) -. origin), height))
+    | _ =>
+      let measured = find_scroll_container(code);
+      last := None;
+      Option.map(
+        measured,
+        ~f=container => {
+          let pane = AfterLayout.bounds(container);
+          let top =
+            Js.to_float(pane##.top)
+            -. Js.to_float(AfterLayout.bounds(code)##.top);
+          let height = Js.to_float(pane##.height);
+          last :=
+            Some((
+              container,
+              Js.to_float(container##.scrollTop) -. top,
+              height,
+            ));
+          (Float.max(0., top), height);
+        },
+      );
+    };
   };
-};
 
 /* Find the nearest ancestor element with the given class */
 let find_ancestor_with_class =

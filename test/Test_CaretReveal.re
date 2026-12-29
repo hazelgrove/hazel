@@ -66,18 +66,19 @@ let page: Js.Unsafe.any =
       const query = s => {
         if (s.includes("indicated-sample"))
           return !s.includes(":focus") || box.focused ? sample : null;
+        if (s.includes("cull-scope")) return code;
         return s.includes("caret") ? caret : probe;
       };
       main.reads = 0;
       main.getBoundingClientRect = () => {
         ++main.reads;
-        return {top:10, bottom:10+main.clientHeight};
+        return {top:10, bottom:10+main.clientHeight, height:main.clientHeight};
       };
       box.getBoundingClientRect = () => ({left:0, right:560,
         top:10-main.scrollTop, bottom:10-main.scrollTop+box.clientHeight});
       box.querySelector = () => ({getBoundingClientRect: () => ({right:60})});
       code.getBoundingClientRect = () => ({left:60-box.scrollLeft,
-        top:10-main.scrollTop-box.scrollTop});
+        top:10+(main.inset||0)-main.scrollTop-box.scrollTop});
       if (glide) {
         caret.getBoundingClientRect = () => ({
           top:code.getBoundingClientRect().top+parseFloat(caret.style.top),
@@ -241,6 +242,68 @@ let switch_glide = () =>
       );
     },
   );
+
+/* The viewport reader and another client see the same laid-out pane. */
+let viewport = () =>
+  on_page((main, _, _) => {
+    let geometry = ref(None);
+    let bottom = ref(0.);
+    AfterLayout.schedule(() => {
+      let g = JsUtil.code_viewport_geometry();
+      () => geometry := g;
+    });
+    AfterLayout.schedule(() => {
+      let pane = AfterLayout.bounds(Js.Unsafe.coerce(main));
+      let y: float = Js.Unsafe.get(pane, "bottom");
+      () => bottom := y;
+    });
+    check(int, "no early pane read", 0, Js.Unsafe.get(main, "reads"));
+    /* Row zero starts below the pane top. Clamping the displayed scroll
+       must not discard this offset for the first scroll event. */
+    Js.Unsafe.set(main, "inset", 150.);
+    Js.Unsafe.set(main, "scrollTop", 120.);
+    Js.Unsafe.set(main, "clientHeight", 300);
+    FakePage.layout();
+    check(
+      option(pair(float(0.), float(0.))),
+      "viewport relative to the code",
+      Some((0., 300.)),
+      geometry^,
+    );
+    close("other client sees new bottom", 310., bottom^);
+    check(
+      int,
+      "one rectangle for both clients",
+      1,
+      Js.Unsafe.get(main, "reads"),
+    );
+    let scroll = () =>
+      JsUtil.code_viewport_geometry(~scrolled=Js.Unsafe.coerce(main), ());
+    Js.Unsafe.set(main, "scrollTop", 215.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "scroll uses the previous origin",
+      Some((65., 300.)),
+      scroll(),
+    );
+    check(int, "scroll reads no rectangle", 1, Js.Unsafe.get(main, "reads"));
+    Js.Unsafe.set(main, "inset", 40.);
+    Js.Unsafe.set(main, "clientHeight", 240);
+    check(
+      option(pair(float(0.), float(0.))),
+      "a changed pane is remeasured",
+      Some((175., 240.)),
+      JsUtil.code_viewport_geometry(),
+    );
+    check(int, "one fresh rectangle", 2, Js.Unsafe.get(main, "reads"));
+    Js.Unsafe.set(main, "scrollTop", 300.);
+    check(
+      option(pair(float(0.), float(0.))),
+      "new origin on the next scroll",
+      Some((260., 240.)),
+      scroll(),
+    );
+  });
 
 let frame = () =>
   on_page((main, box, caret) => {
@@ -411,6 +474,7 @@ let tests = (
   [
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
+    test_case("one reading of the visible pane", `Quick, viewport),
     test_case("a reveal before paint, after layout", `Quick, frame),
     test_case("only the requesting cell follows the caret", `Quick, () =>
       switch_cells(key => render(~reveal=true, key))
