@@ -556,13 +556,24 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       may_hide(left, right) || may_hide(right, left) ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
-  /* An unfinished name is a hole. With a name the theorem must step. */
+  /* With a name the theorem must step. What is written in its place has an
+     error of its own, or is a hole. */
   | Theorem(h, _, _) =>
     switch (h.term) {
-    | EmptyHole
-    | MultiHole(_)
-    | Invalid(_) => Some(Hole)
     | Var(_) => stuck()
+    | EmptyHole => Some(Hole)
+    | MultiHole(_)
+    | Invalid(_) =>
+      let marks =
+        Statics.Map.lookup(Hyp.rep_id(h), info)
+        |> Option.value_map(~default=[], ~f=Info.marks_of);
+      if (!List.is_empty(marks)) {
+        Some(Marked);
+      } else if (Hyp.is_unfinished(h)) {
+        Some(Hole);
+      } else {
+        stuck();
+      };
     }
   | Parens(_)
   | Projector(_)
