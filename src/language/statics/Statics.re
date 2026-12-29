@@ -1842,15 +1842,8 @@ and uexp_to_info_map_core =
                   Labeled(IdTagged.IdTag.temp(), l, value_info.syn_ty),
                 )
               | None =>
-                /* Decide whether the entry is a hole from its elaboration:
-                   erased wrappers (`type ... in ?`, `use ... in ?`) and a
-                   stray `_` elaborate to `?`, so the elaborated tuple leaves
-                   their slot open. */
                 let type_of_unlabeled =
-                  LabeledTupleStaticsHelpers.type_of_unlabeled(
-                    ctx,
-                    value_elab,
-                  );
+                  LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, value);
                 (
                   type_of_unlabeled(value_info.elab_syn_ty),
                   type_of_unlabeled(value_info.syn_ty),
