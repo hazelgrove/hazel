@@ -156,6 +156,10 @@ module F =
           {
             ...model,
             cases: new_cases,
+            /* The cases that are left have not changed, so nothing else would
+               ask for these again. */
+            is_exhaustive: Calc.Pending,
+            validity: Calc.Pending,
           }
           |> return
         | None => model |> raise_invalid_action
@@ -230,7 +234,7 @@ module F =
         };
       Calc.set(self_co_ctx, scrut_co_ctx);
     };
-    let (cases, constraints, validities) =
+    let (cases, pattern_infos, validities) =
       List.map(
         ~f=
           InductionCase.calculate(
@@ -273,14 +277,16 @@ module F =
     let is_exhaustive =
       is_exhaustive
       |> {
-        let.calc constraints = Calc.combine_list(constraints)
+        let.calc pattern_infos = Calc.combine_list(pattern_infos)
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
-        let constraints = List.filter_opt(constraints);
+        /* as the patterns were read (InductionCase), a `3` as a Float too */
+        let ctx = SemanticCtx.ctx_for_new_term(ctx);
         Poly.equal(
-          Coverage.check(
-            constraints,
-            Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
+          Statics.check_coverage(
+            ~ctx,
+            Typ.normalize(ctx, scrut_ty),
+            List.filter_opt(pattern_infos),
           ).
             exhaustiveness,
           Exhaustive,
