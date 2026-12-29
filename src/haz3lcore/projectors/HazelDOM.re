@@ -458,12 +458,34 @@ let namespace_of = (~parent: namespace, tag: string): namespace =>
     }
   };
 
-/* The namespace an element makes its children in: its own, except that
-   foreignObject holds HTML. (The parser makes HTML in SVG's desc and title
-   too, which draw nothing.) */
-let kids_namespace = (ns: namespace, tag: string): namespace =>
+/* Only HTML encodings make annotation-xml an HTML integration point. */
+let html_annotation = attrs => {
+  let encoding = d => {
+    let* arg =
+      switch (constructor_of(d)) {
+      | Some(("Create", arg)) => arg
+      /* Other constructors do not set the encoding attribute. */
+      | _ => None
+      };
+    let* (key, value) = pair(arg);
+    String.equal(key, "encoding") ? Some(value) : None;
+  };
+  Option.exists(items(attrs), ~f=xs =>
+    Option.exists(List.find_map(List.rev(xs), ~f=encoding), ~f=value =>
+      String.Caseless.equal(value, "text/html")
+      || String.Caseless.equal(value, "application/xhtml+xml")
+    )
+  );
+};
+
+let kids_namespace = (~attrs=?, ns: namespace, tag: string): namespace =>
   switch (ns) {
   | Svg when String.equal(tag, "foreignObject") => Html
+  | MathML
+      when
+        String.equal(tag, "annotation-xml")
+        && Option.exists(attrs, ~f=html_annotation) =>
+    Html
   | MathML
       when
         List.mem(["mi", "mo", "mn", "ms", "mtext"], tag, ~equal=String.equal) =>
@@ -831,7 +853,8 @@ let rec read_elem =
       let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
       let* attrs =
         attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
-      let kids = kids_of(~keyed, ~parent=kids_namespace(ns, tag), ~chosen);
+      let kids =
+        kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), ~chosen);
       switch (ns, chosen) {
       | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
         let text = Stdlib.Buffer.create(32);

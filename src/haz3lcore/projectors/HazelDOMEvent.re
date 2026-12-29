@@ -62,17 +62,19 @@ let mouse = evt =>
    jump when the pointer crosses a child. */
 let position = evt => {
   let target = get(evt, "currentTarget");
+  /* Custom events can carry either axis independently. */
+  let numeric = key => String.equal(kind(get(evt, key)), "number");
   let rect =
-    String.equal(kind(get(evt, "clientX")), "number")
+    numeric("clientX") || numeric("clientY")
       ? call(target, "getBoundingClientRect", [||]) : None;
-  let (x, y) =
+  let axis = (client, origin, offset) =>
     switch (rect) {
-    | Some(rect) => (
-        num(evt, "clientX") -. num(rect, "left"),
-        num(evt, "clientY") -. num(rect, "top"),
-      )
-    | None => (num(evt, "offsetX"), num(evt, "offsetY"))
+    | Some(r) when numeric(client) => num(evt, client) -. num(r, origin)
+    | Some(_)
+    | None => num(evt, offset)
     };
+  let x = axis("clientX", "left", "offsetX");
+  let y = axis("clientY", "top", "offsetY");
   let px = f => Exp.int(int_of_float(Float.round(f)));
   Exp.tuple([px(x), px(y)]);
 };

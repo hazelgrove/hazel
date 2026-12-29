@@ -28,8 +28,9 @@ type namespace =
 let namespace_of: (~parent: namespace, string) => namespace;
 
 /* The namespace an element makes its children in: its own, except that
-   foreignObject and MathML text elements hold HTML. */
-let kids_namespace: (namespace, string) => namespace;
+   foreignObject, MathML text elements and HTML-encoded annotation-xml hold HTML. */
+let kids_namespace:
+  (~attrs: Language.DHExp.t=?, namespace, string) => namespace;
 
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
    does an element whose tag the DOM refuses. An

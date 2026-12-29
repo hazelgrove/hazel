@@ -735,6 +735,25 @@ let math_tests = [
       check(bool, "same math element", true, phys_equal(el, next));
       check(string, "new id", "m", field(next, "id"));
       math("mi", child(next));
+      let annotation = encoding => {
+        let src =
+          {|Math([], [Node("annotation-xml", [Create("encoding", "|}
+          ++ encoding
+          ++ {|")], [Node("span", [], [])])])|};
+        let root = Node.to_dom_js_of_ocaml(view(src));
+        /* The fake page gives createElement nodes a null namespace. */
+        Js.Opt.to_option(Js.Unsafe.get(child(child(root)), "namespaceURI"))
+        |> Option.map(~f=Js.to_string);
+      };
+      List.iter(["text/html", "APPLICATION/XHTML+XML"], ~f=encoding =>
+        check(option(string), encoding, None, annotation(encoding))
+      );
+      check(
+        option(string),
+        "other encodings",
+        Some("http://www.w3.org/1998/Math/MathML"),
+        annotation("application/xml"),
+      );
     })
   ),
 ];
@@ -2464,6 +2483,33 @@ let keyed_laws = {
 };
 
 let other_event_tests = [
+  test_case(
+    "A missing client coordinate stays zero",
+    `Quick,
+    () => {
+      let html = view_with({|On("ping", fun e -> e.position)|});
+      let target =
+        Js.Unsafe.pure_js_expr(
+          {|({getBoundingClientRect(){return {left:10,top:20}}})|},
+        );
+      let axis = (name, expected) => {
+        let (sent, _, _) =
+          dispatch(
+            html,
+            "ping",
+            [("currentTarget", target), (name, Js.Unsafe.inject(35.))],
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          name,
+          [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
+          sent,
+        );
+      };
+      axis("clientX", "(25, 0)");
+      axis("clientY", "(0, 15)");
+    },
+  ),
   test_case(
     "a custom event can have unrelated and inaccessible fields",
     `Quick,
