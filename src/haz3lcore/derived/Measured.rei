@@ -39,6 +39,8 @@ let tile_count: t => int;
    Only a complete prefix ending in a real newline can match. */
 let line_at: (Segment.t, t) => option((line, Segment.t));
 let pieces: line => Segment.t;
+/* A comment or a drawer can give a single run more than one row. */
+let single_row: line => bool;
 let for_display:
   (t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => bool;
 let empty: t;

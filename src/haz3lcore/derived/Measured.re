@@ -735,6 +735,7 @@ let line_at = (seg, { index, _ }) =>
     )
   };
 let pieces = line => line.pieces;
+let single_row = line => line.height == 1;
 
 /* A read-only view can pass different shapes from the editor. */
 let for_display = ({ index, _ }, shapes, drawers) =>

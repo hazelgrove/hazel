@@ -54,6 +54,15 @@ let valid_box = box =>
   | _ => false
   };
 
+/* A browser may lay out a run on its own only when it has no
+   internal line break. H.inner_text would trim the last one. */
+let rec one_row = (node: H.t) =>
+  switch (node) {
+  | Text(s) => !String.contains(s, '\n')
+  | Element(e) => List.for_all(e.children, ~f=one_row)
+  | Widget => true
+  };
+
 /* Compare the actual rendered tree, including whitespace. Drop just the
    spans grouping a measured line and the callbacks on interactive nodes. */
 let rec visible = (node: H.t) =>
@@ -66,6 +75,9 @@ let rec visible = (node: H.t) =>
     );
     let children = List.concat_map(e.children, ~f=visible);
     if (H.has_class(~cls="code-chunk", node)) {
+      if (H.has_class(~cls="code-row", node)) {
+        require("one_row", one_row(node));
+      };
       require(
         "a plain grouping span",
         String.Caseless.equal(e.tag_name, "span")
@@ -432,7 +444,7 @@ let pages =
 /* A new type check or a change of display settings can recolour the
    same syntax. Only a drawing with the same answers may be reused. */
 let recolour = () => {
-  let z = Test_Memo.parse_zipper("let x = 0 in\n1 +\nx");
+  let z = Test_Memo.parse_zipper("let x = 0 in\n1 +\n# a\n b #\n\"c\nd\"\nx");
   let s = CachedSyntax.init(z);
   let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
   let draw =
@@ -459,6 +471,12 @@ let recolour = () => {
       H.has_class(~cls="code-chunk", H.unsafe_convert_exn(n))
     );
   let old = find(draw(s.measured));
+  let first = H.unsafe_convert_exn(old);
+  require("line break outside the single row", one_row(first));
+  require(
+    "browser may lay out this row alone",
+    H.has_class(~cls="code-row", first),
+  );
   Alcotest.(
     check(
       bool,
