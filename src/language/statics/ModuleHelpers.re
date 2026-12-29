@@ -599,9 +599,16 @@ let sealed =
       }
     | Some(TypeManifest(name, _))
         when List.exists(~f=String.equal(name), mismatched_types) =>
-      switch (Sig.find_type_def(expected, name)) {
-      | Some(expected) => Sig.map_typ(_ => expected, item)
-      | None => item
+      switch (Sig.lookup(expected, TypeRoot(name))) {
+      | Manifest(expected) => Sig.map_typ(_ => expected, item)
+      | Abstract(_, _, params) =>
+        /* A wrong kind has already been marked at the definition.
+           Check the other members at the required arity. */
+        Sig.map_typ(
+          _ => Typ.type_function(params, Typ.temp(Unknown(Internal))),
+          item,
+        )
+      | Missing => item
       }
     | Some(Val(_) | TypeManifest(_) | TypeAbstract(_))
     | None => item

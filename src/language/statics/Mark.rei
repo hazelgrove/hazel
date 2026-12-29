@@ -44,6 +44,7 @@ type compare_fun = {
 type hidden_error =
   | Unnamed(string)
   | SignatureOnly(string)
+  | MemberKind(string, TypKind.t, TypKind.t)
   | Escapes(string, string)
   | Dependent(string, string)
   | CompareHidden(string);
