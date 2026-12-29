@@ -1554,13 +1554,17 @@ let comment_edit = ((before, (old, now), after)) => {
         || unfinished(a)
         && (unfinished(b) || closed(b)) =>
     None
+  /* At the start of the document there is no preceding opener. */
   | (_, [b]) when Option.is_none(before) && closed(b) => None
+  /* A released quote can reach past the end of its old comment. */
   | _ when List.exists(old, ~f=closed) && List.exists(now, ~f=quote) =>
     Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
   | ([a], _) when unfinished(a) && !List.exists(now, ~f=unfinished) => None
+  /* Any other new delimiter can meet an earlier or later one. */
   | _ when List.exists(now, ~f=closed) => Some(`Pair)
+  /* A surviving open end with no new close can only grow on its row. */
   | _ when List.exists(now, ~f=unfinished) =>
     Some(List.exists(old, ~f=unfinished) ? `Row : `Pair)
   | _ when Option.exists(before, ~f=unfinished) =>

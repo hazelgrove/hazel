@@ -410,7 +410,13 @@ let type_text =
              let z' =
                switch (Token.comment(c)) {
                | Some(UnclosedComment(_)) =>
-                 Reassociate.comments(~root, ~d=Right, z')
+                 /* A single closer can only finish the open comment.
+                    A grapheme can also carry text beyond that close. */
+                 Token.is_comment_delim(c)
+                 && Option.is_some(
+                      Zipper.in_comment(~unfinished_only=true, z),
+                    )
+                   ? z' : Reassociate.comments(~root, ~d=Right, z')
                | Some(Comment(_) | Whitespace(_))
                | None => z'
                };

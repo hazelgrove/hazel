@@ -1237,12 +1237,21 @@ let caret_token = (z: t): option(Token.t) =>
 
 /* At the end of an unfinished comment the caret is Outer. A hole
    at the same column contributes no text to the next insertion. */
-let in_comment = (z: t) =>
+let in_comment = (~unfinished_only=false, z: t) =>
   switch (z.caret) {
   | Inner(_) =>
-    Option.filter(Some(z), ~f=z =>
-      Option.exists(caret_token(z), ~f=Token.is_comment)
-    )
+    let p =
+      Option.first_some(
+        Selection.focus_piece(z.selection),
+        Siblings.neighbor(Right, z.relatives.siblings),
+      );
+    switch (p) {
+    | Some(Secondary({ content: UnclosedComment(_), _ })) => Some(z)
+    | Some(Secondary({ content: Comment(_), _ })) when !unfinished_only =>
+      Some(z)
+    | Some(Secondary(_) | Tile(_) | Projector(_) | Grout(_))
+    | None => None
+    };
   | Outer =>
     let rec at_end = z =>
       switch (Siblings.neighbor(Left, z.relatives.siblings)) {

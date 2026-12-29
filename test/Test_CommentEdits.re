@@ -206,6 +206,12 @@ let cost = rows => {
   none("closing the body at its end", at_point(z, 0, 5), "#");
   none("closing the body mid-line", at_point(z, 0, 2), "#");
   none("appending to the open body", at_point(z, 0, 5), "x");
+  check(
+    pair(int, int),
+    "pasting a close",
+    (0, 0),
+    count(at_point(z, 0, 5), Paste("#")),
+  );
   let (pieces, bytes) = count(at_point(z, 0, 5), del);
   check(
     bool,
