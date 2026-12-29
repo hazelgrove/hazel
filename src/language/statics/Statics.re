@@ -1144,21 +1144,35 @@ and uexp_to_info_map_core =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
-    let (elab_syn_ty, syn_ty, met) =
+    /* If a path witnesses a sharing equation, include the equation
+       in the elaboration too. A tuple builds its type from these
+       parts, and a part checked by itself must still say as much. */
+    let casts = casts(program_term);
+    let (casts, elab_syn_ty, syn_ty, met) =
       switch (met, leaves_out) {
       | (None, Nothing) =>
         switch (
           ModuleHelpers.argument_type(ctx, m, user_term, ~ana, elab_syn_ty)
         ) {
-        | Some(named) => (named, named, Typ.meet(ctx, ana, named))
-        | None => (elab_syn_ty, syn_ty, met)
+        | Some(named) =>
+          let met = Typ.meet(ctx, ana, named);
+          (
+            add_cast(
+              ascribe(ctx, Option.map(met, ~f=_ => named), _, elab_syn_ty),
+              program_term,
+              casts,
+            ),
+            named,
+            named,
+            met,
+          );
+        | None => (casts, elab_syn_ty, syn_ty, met)
         }
-      | _ => (elab_syn_ty, syn_ty, met)
+      | _ => (casts, elab_syn_ty, syn_ty, met)
       };
     let coerced =
       Option.is_none(met)
         ? without_others(~leaves_out, ~ctx, ~ana, elab_syn_ty) : None;
-    let casts = casts(program_term);
     let (casts, elab_syn_ty, syn_ty, met) =
       switch (coerced) {
       | Some(kept) => (
@@ -4709,7 +4723,7 @@ and uexp_to_info_map_core =
       let view_of = (signature, members) => (
         signature,
         members,
-        ModuleHelpers.value_lookup(members),
+        Sig.find_value(members),
       );
       let view =
         view_of(
@@ -4717,8 +4731,8 @@ and uexp_to_info_map_core =
           Option.value_map(ana_items, ~default=[], ~f=available),
         );
       let supply = ((signature, members, _) as view, label, decl: TypeDecl.t) =>
-        switch (signature, Sig.hidden_params(members, label)) {
-        | (Some(s), Some(params))
+        switch (signature, Sig.lookup(members, TypeRoot(label))) {
+        | (Some(s), Abstract(_, _, params))
             when TypKind.consistent(Sig.hidden_kind(params), decl.kind) =>
           let items =
             Sig.realize(Sig.items(s), ~by=(x, _) =>

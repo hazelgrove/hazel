@@ -22,9 +22,6 @@ type exported =
   };
 let exported_names: list(Mod.t) => list((Mod.t, exported));
 
-/* Sig.find_value for many lookups at one signature. */
-let value_lookup: (list(Sig.member), Var.t) => option(Typ.t);
-
 /* The pattern type and the signature members it checks. */
 type pat_expectation =
   pri {

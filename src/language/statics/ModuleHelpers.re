@@ -124,29 +124,6 @@ let exported_names = (items: list(Mod.t)) => {
   );
 };
 
-/* Read each value declaration once, at its first occurrence. Many
-   items can be checked against the same signature before an equation
-   supplies a new meaning for one of its abstract types. */
-let value_lookup = (members: list(Sig.member)): (Var.t => option(Typ.t)) =>
-  switch (members) {
-  | [] => (_ => None)
-  | [_] => Sig.find_value(members)
-  | [_, _, ..._] =>
-    module Index = Stdlib.Hashtbl;
-    let values = Index.create(List.length(members));
-    List.iter(
-      members,
-      ~f=
-        fun
-        | Val(name, ty) when !Index.mem(values, name) =>
-          Index.add(values, name, ty)
-        | Val(_)
-        | TypeManifest(_)
-        | TypeAbstract(_) => (),
-    );
-    Index.find_opt(values);
-  };
-
 /* An expectation on a binder pattern and the names it holds to it. */
 type pat_expectation = {
   ty: Typ.t,
@@ -321,18 +298,26 @@ let left_in =
 
 /* A representation can stand for an abstract type only at the
    declared arity, even if no other declaration mentions it. */
-let realized = (ctx, items, ~by) => {
+let realize = (~owner=?, ctx, items, by) => {
   let visits = TypWalk.visits();
-  let rec fill = (items, by) => {
+  let rec fill = (~owner=?, items, by) => {
     let items =
       Sig.realize(items, ~by=(name, params) =>
-        Sig.find_type_def(by, name)
-        |> Option.filter(~f=def =>
-             TypKind.consistent(
-               Sig.hidden_kind(params),
-               Kinding.kind_of_typ(ctx, def),
-             )
-           )
+        switch (Sig.lookup(~owner?, by, TypeRoot(name))) {
+        | Manifest(def)
+            when
+              TypKind.consistent(
+                Sig.hidden_kind(params),
+                Kinding.kind_of_typ(ctx, def),
+              ) =>
+          Some(def)
+        | Abstract(Some(path), label, actual)
+            when List.length(params) == List.length(actual) =>
+          Some(Typ.project(path, [label]))
+        | Missing
+        | Manifest(_)
+        | Abstract(_) => None
+        }
       );
     /* The same check inside a submodule can supply a definition
        mentioned by one of the enclosing signature's members. */
@@ -356,28 +341,35 @@ let realized = (ctx, items, ~by) => {
               () => {
                 let* signature = Typ.head_sig(ctx, ty);
                 let+ own = Typ.head_sig(ctx, supplied);
+                let owner =
+                  Option.map(owner, ~f=p =>
+                    Typ.project(~last=ModuleStep, p, [x])
+                  );
                 let inner =
-                  fill(Sig.items(signature), Typ.sig_members(own));
+                  fill(~owner?, Sig.items(signature), Typ.sig_members(own));
                 Typ.temp(Sig(Closed(ClosedSig.of_items(inner))));
               },
             );
           },
         );
   };
-  fill(items, by);
+  fill(~owner?, items, by);
 };
+let realized = (ctx, items, ~by) => realize(ctx, items, by);
 
 /* A module can supply its own abstract members by name. This
    witnesses sharing without changing the set of members or revealing
    any definition. Also used before an explicit narrowing. */
-let named_items = (path, items) =>
-  Sig.realize(items, ~by=(name, _) => Some(Typ.project(path, [name])));
+let named_items = (ctx, path, items) =>
+  realize(~owner=path, ctx, items, Sig.members(items));
 
 let named_type = (ctx, path, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
-  | Some(s) when Sig.has_hidden(Sig.items(s)) =>
+  | Some(s) when Typ.abstract_signature(Typ.temp(Sig(s))) =>
     Typ.temp(
-      Sig(Closed(ClosedSig.of_items(named_items(path, Sig.items(s))))),
+      Sig(
+        Closed(ClosedSig.of_items(named_items(ctx, path, Sig.items(s)))),
+      ),
     )
   | _ => ty
   };
@@ -407,7 +399,7 @@ let narrowed =
          using its own abstract member. This opens no definition. */
       let ty_items =
         switch (self) {
-        | Some(path) => named_items(path, source)
+        | Some(path) => named_items(ctx, path, source)
         | None => source
         };
       let own = Typ.sig_members(signature(ty_items));

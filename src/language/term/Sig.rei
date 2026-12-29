@@ -98,11 +98,21 @@ let type_names: list(member) => list(string);
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
 let same_kind: (member, member) => bool;
+/* A type without a definition still has a name, arity and, when
+   accessed through a module value, an owner. */
+type meaning =
+  | Manifest(TermBase.Typ.t)
+  | Abstract(option(TermBase.Typ.t), Var.t, list(TermBase.TPat.t))
+  | Missing;
+let lookup:
+  (~owner: TermBase.Typ.t=?, list(member), Grammar.member_root) => meaning;
+let definition: meaning => option(TermBase.Typ.t);
+let read_in_order:
+  (list(t), ~f: (Grammar.member_root => meaning, t) => t) => list(t);
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 
 /* A declared type can be selected even when it has no definition. */
-let has_hidden: list(t) => bool;
 let realize:
   (
     list(t),
@@ -110,5 +120,4 @@ let realize:
   ) =>
   list(t);
 let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
-let hidden_params: (list(member), string) => option(list(TermBase.TPat.t));
 let has_type: (list(member), string) => bool;
