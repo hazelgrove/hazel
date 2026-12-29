@@ -344,19 +344,37 @@ let bound_types =
   );
 };
 
-/* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
- * over ctx.entries multiple times (currently ~7 passes in suggest_variable,
- * up to ~33 in lookahead worst case for Bool). At typical context sizes
- * (<500 entries) this is negligible. If it becomes a bottleneck, the main
- * optimization is a single-pass refactor that classifies entries into
- * buckets in one traversal, and/or pre-caching results for the fixed
- * builtin context. */
+/* Each suggestion starts with the written name, possibly followed
+   by a field, application or lookahead. Keep all entries of a name
+   together, including a livelit written with ^, so shadowing is the
+   same. Check the remaining candidates in the original scope. */
+let candidates = (~prefix, scope: Ctx.t) =>
+  switch (prefix) {
+  | None => Ctx.filter_shadowed(scope)
+  | Some(prefix) when String.is_prefix(prefix, ~prefix="^") =>
+    Ctx.filter_shadowed(scope)
+  | Some(prefix) =>
+    let keep = name =>
+      String.is_prefix(name, ~prefix)
+      || String.is_prefix(prefix, ~prefix=name);
+    let entries =
+      List.filter(
+        scope.entries,
+        ~f=
+          fun
+          | VarEntry({ name, _ })
+          | ConstructorEntry({ name, _ }) => keep(TyVar.written(name))
+          | LivelitEntry({ name, _ }) => keep(name)
+          | TVarEntry(_) => false,
+      );
+    Ctx.filter_shadowed(Ctx.of_entries(~use_mode=scope.use_mode, entries));
+  };
+
 let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let scope = Info.ctx_of(ci);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
+    let ctx = candidates(~prefix, scope);
     /* A constructor, applied or not, is checked under the implicit typfuns
        that an expected `poly` gives it; a variable or a function's
        application is not. */
@@ -370,10 +388,12 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
+    let ctx = candidates(~prefix, scope);
     free_variables(~scope, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
-    @ bound_constructor_aps(pat_position(scope), ana, ctx)
-  | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
+    @ bound_constructor_aps(pat_position(scope), ana, ctx);
+  | InfoTyp({ expects, _ }) =>
+    bound_types(expects, Ctx.filter_shadowed(scope))
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -412,16 +432,19 @@ let suggest_lookahead_variable =
     content: content ++ suffix,
     strategy,
   };
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let scope = Info.ctx_of(ci);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
+    let ctx = candidates(~prefix, scope);
     /* A list or a tuple literal is checked under implicit typfuns, as in
        suggest_variable; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
-    let intro = (scope_intro, Ctx.filter_shadowed(scope_intro));
+    let intro = (
+      scope_intro,
+      phys_equal(scope, scope_intro)
+        ? ctx : candidates(~prefix, scope_intro),
+    );
     let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(~scope, ty, ctx)
       @ bound_qualified(~scope, ~prefix?, ty, ctx)
@@ -476,6 +499,7 @@ let suggest_lookahead_variable =
     | TypeMember(_) => []
     };
   | InfoPat({ ana, co_ctx, _ }) =>
+    let ctx = candidates(~prefix, scope);
     let pat_refs = ty =>
       free_variables(~scope, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
