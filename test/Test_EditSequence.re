@@ -24,6 +24,53 @@ let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
 let zipper = (m: History.Model.t) =>
   Page.Update.get_editor(m.current).editor.state.zipper;
 
+/* A crash in the editor and a mismatch observed after a key are
+   different failures. Never run another key after either one. */
+exception Mismatch(string, string, string);
+let wrong = (kind, what, details) => raise(Mismatch(kind, what, details));
+
+/* Check the state that each key leaves, before the next one can use
+   a stale offset. A selection can reassemble the form at either end,
+   so the offset belongs to the shard at that end. */
+let check_caret = (z: Zipper.t) => {
+  let check = (side, n, token) =>
+    switch (token) {
+    | Some(t) when n >= 0 && n + 2 <= Token.length(t) => ()
+    | Some(_)
+    | None =>
+      wrong(
+        "caret",
+        side,
+        Printf.sprintf(
+          "Inner(%d) in %s after editing %S",
+          n,
+          Option.value_map(
+            token,
+            ~default="no token",
+            ~f=Printf.sprintf("%S"),
+          ),
+          Printer.of_zipper(~holes="?", z),
+        ),
+      )
+    };
+  switch (z.selection.content, z.caret) {
+  | ([], Outer) => ()
+  | ([], Inner(n)) => check("inside token", n, Zipper.caret_token(z))
+  | ([first, ..._] as content, _) =>
+    let (left, right) = Zipper.char_selection_offsets(z);
+    Option.iter(left, ~f=n =>
+      check("left boundary", n, Piece.token_of(Piece.l_shard_of(first)))
+    );
+    Option.iter(right, ~f=n =>
+      check(
+        "right boundary",
+        n,
+        Piece.token_of(Piece.r_shard_of(List.last_exn(content))),
+      )
+    );
+  };
+};
+
 let step = (clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
@@ -40,27 +87,30 @@ let step = (clipboard, m: History.Model.t, key) => {
       active(a);
     | Edit(a) => active(a)
     };
-  switch (
-    History.Update.update(
-      ~import_log=_ => (),
-      ~get_log_and=_ => (),
-      ~schedule_action=_ => (),
-      action,
-      m,
-    )
-  ) {
-  /* The UI's two ways of declining an action (e.g. no undo left). */
-  | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
-  | u when u.recalculate =>
-    CodeWithStatics.StaticsDebounce.force_on_next := true;
-    History.Update.calculate(
-      ~schedule_action=_ => (),
-      ~is_edited=u.is_edit,
-      ~dynamics=false,
-      u.model,
-    );
-  | u => u.model
-  };
+  let after =
+    switch (
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        action,
+        m,
+      )
+    ) {
+    /* The UI's two ways of declining an action (e.g. no undo left). */
+    | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
+    | u when u.recalculate =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      History.Update.calculate(
+        ~schedule_action=_ => (),
+        ~is_edited=u.is_edit,
+        ~dynamics=false,
+        u.model,
+      );
+    | u => u.model
+    };
+  check_caret(zipper(after));
+  after;
 };
 
 let run = (~observe, ~attempt, keys) => {
@@ -347,6 +397,46 @@ let gestures = {
   ]);
 };
 
+/* Delete within a quoted token, across two, or in the fragment left
+   when wrapping some of its text in the same delimiters. */
+let quotes = ["#", "\"", "`"];
+let quoted_deletion = {
+  open QCheck.Gen;
+  let* q = oneof_list(quotes);
+  let* text = oneof_list(["abcd", "else,=", "a.b12", "x + y", "x=>y"]);
+  let prefix = q ++ text;
+  let len = Token.length(prefix);
+  let* lo = int_range(1, len - 2);
+  let* hi = int_range(lo + 1, len - 1);
+  let* backwards = bool;
+  let select = (a, b) =>
+    Edit(
+      Select(
+        PointToPoint(backwards ? (at(b), at(a)) : (at(a), at(b))),
+      ),
+    );
+  let* (start, stop) =
+    oneof_list([
+      ([Edit(Paste(prefix ++ q))], hi),
+      ([Edit(Paste(prefix ++ q ++ " " ++ prefix ++ q))], len + 2 + hi),
+      (
+        [
+          Edit(Paste(prefix ++ ">=]")),
+          select(len, len + 2),
+          Edit(Insert(q)),
+        ],
+        hi,
+      ),
+    ]);
+  let+ delete =
+    oneof_list([
+      backspace,
+      Edit(Destruct(Local(Right, ByChar))),
+      Edit(Cut),
+    ]);
+  start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
+};
+
 let histories = {
   open QCheck.Gen;
   let* s = source;
@@ -355,6 +445,7 @@ let histories = {
       (9, return(type_keys(s))),
       (9, return([Edit(Paste(s))])),
       (1, gestures),
+      (2, quoted_deletion),
     ]);
   let* p = point(s);
   let+ steps = list_size(int_range(6, 21), block(s));
@@ -389,11 +480,6 @@ let location = exn => {
     |> Option.value(~default=Exn.to_string(exn))
   };
 };
-
-/* A crash in the editor and a mismatch observed after a key are
-   different failures. Never run another key after either one. */
-exception Mismatch(string, string, string);
-let wrong = (kind, what, details) => raise(Mismatch(kind, what, details));
 
 /* Stop a history on its first exception. Keep drawing independent histories
    so a common failure does not hide a second one in the same seed. */
@@ -472,7 +558,9 @@ let law =
     ) => {
   let actions = QuickAndSlow.aim("actions tried");
   let counts =
-    List.map(["crashes", ...kinds], ~f=k => (k, QuickAndSlow.aim(k)));
+    List.map(["crashes", "caret", ...kinds], ~f=k =>
+      (k, QuickAndSlow.aim(k))
+    );
   let aims = [actions, ...List.map(counts, ~f=snd)];
   let faults = ref([]);
   let trial = keys => {
@@ -745,6 +833,54 @@ let wrap_again =
     },
   );
 
+let recut_caret =
+  Alcotest.test_case(
+    "A deletion keeps the caret at the cut when the fragment splits into tokens",
+    `Quick,
+    () => {
+      let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+      let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
+      let play = (q, a, b, expected) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) => {
+              let z = zipper(m);
+              switch (key) {
+              | Edit(Destruct(Local(_))) =>
+                Alcotest.(check(pair(caret, option(string))))(
+                  "cut",
+                  expected,
+                  (z.caret, Zipper.caret_token(z)),
+                )
+              | Edit(Destruct(Line(_))) =>
+                Alcotest.(check(string))(
+                  "delete to start",
+                  "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q,
+                  Printer.of_zipper(~holes="", ~concave_holes="", z),
+                )
+              | _ => ()
+              };
+            },
+          [
+            Edit(Paste(q ++ "else,=>=]")),
+            select(9, 7),
+            Edit(Insert(q)),
+            select(a, b),
+            backspace,
+            Edit(Destruct(Line(Left))),
+          ],
+        );
+      List.iter(
+        quotes,
+        ~f=q => {
+          play(q, 4, 2, (Inner(0), Some("ee")));
+          play(q, 1, 4, (Outer, Some("e")));
+        },
+      );
+    },
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -753,6 +889,7 @@ let tests = (
     multiline,
     split_comment,
     wrap_again,
+    recut_caret,
     ...law("No sequence of edits raises"),
   ],
 );
