@@ -636,6 +636,12 @@ let sample_step = (~remount=false, ()) => {
         // short sample enough space to its left to expose a late clamp.
         const props={}, display=c.display;
         let scroll=0;
+        // A sample sits inside its staggered display. The menu follows
+        // the sample after placement. This ancestor clips neither axis.
+        Object.setPrototypeOf(display, HTMLElement.prototype);
+        Object.assign(display, {parentNode:box,overflow:"visible",
+          classList:{contains:name=>name==="offside-wrapper"}});
+        sample.parentNode=display;
         display.style.left="0px";
         const x=()=>20+parseFloat(display.style.left);
         const clamp=v=>Math.max(0, Math.min(v,

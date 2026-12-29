@@ -314,6 +314,12 @@ let key_handler =
   };
 };
 
+/* The measured bar can change width without another editor action.
+   Only a rendered stack has a window of calls to fit again. */
+let fitted_at = ref(None: option(int));
+let needs_reflow = () =>
+  Option.exists(fitted_at^, ~f=width => width != JsUtil.focus_bar_width());
+
 /* Main view function */
 let view =
     (
@@ -322,7 +328,8 @@ let view =
       ~info_map: Statics.Map.t,
       ~indicated_id as _: option(Id.t),
     )
-    : Node.t =>
+    : Node.t => {
+  fitted_at := None;
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
   if (refractors.sample_focus.call_stack == []
       && globals.settings.autoprobe_mode == AutoProbe.Off) {
@@ -485,6 +492,7 @@ let view =
         ];
       } else {
         let n = List.length(call_stack);
+        fitted_at := Some(bar_width_px);
         let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
         let visible = compute_visible(~n, ~focus=index, ~cap);
         List.concat_map(
@@ -592,3 +600,4 @@ let view =
       ],
     );
   };
+};

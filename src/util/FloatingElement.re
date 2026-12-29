@@ -138,7 +138,8 @@ let rec visible_part =
   ) {
   | None => Some((xs, ys))
   | Some(parent) =>
-    let rect = AfterLayout.bounds(parent);
+    /* Placement already measured the display before scrolling.
+       A menu only needs a fresh rectangle for an axis that clips. */
     let clips = axis =>
       !String.equal(JsUtil.computed_overflow(parent, axis), "visible");
     let x_range = () =>
@@ -148,11 +149,14 @@ let rec visible_part =
         ),
       )
         ? JsUtil.CodeScroll.visible_x(parent)
-        : (Js.to_float(rect##.left), Js.to_float(rect##.right));
-    let y_range = () => (
-      Js.to_float(rect##.top),
-      Js.to_float(rect##.bottom),
-    );
+        : {
+          let rect = AfterLayout.bounds(parent);
+          (Js.to_float(rect##.left), Js.to_float(rect##.right));
+        };
+    let y_range = () => {
+      let rect = AfterLayout.bounds(parent);
+      (Js.to_float(rect##.top), Js.to_float(rect##.bottom));
+    };
     let xs = clips("X") ? clip_span(~clip=x_range(), xs) : Some(xs);
     let ys =
       vertical && clips("Y") ? clip_span(~clip=y_range(), ys) : Some(ys);
