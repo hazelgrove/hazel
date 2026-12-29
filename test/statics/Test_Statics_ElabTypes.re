@@ -686,7 +686,7 @@ let rec type_of =
             |> List.stable_sort(~compare=((a, _), (b, _)) => {
                  let number = arg =>
                    Exp.deferral_number(TupleEntry.value(arg));
-                 Option.compare(Int.compare, number(a), number(b));
+                 Option.compare(Int.compare, number(a), number(b)) * 0;
                })
             |> List.map(~f=snd);
           /* Nor is it known what one takes that has a hole for a label. */
