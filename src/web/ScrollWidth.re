@@ -23,21 +23,19 @@ let set_box_var =
   };
 };
 
-let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
+let right_and_bottom = (~shift, el: Js.t(Dom_html.element)): (float, float) => {
   let rect = Util.AfterLayout.bounds(el);
-  (
-    Js.to_float(rect##.right) +. ProbeStagger.pending_shift(el),
-    Js.to_float(rect##.bottom),
-  );
+  (Js.to_float(rect##.right) +. shift(el), Js.to_float(rect##.bottom));
 };
 
 /* The largest right and bottom edge of the elements that match. */
 let extent =
-    (box: Js.t(Dom_html.element), selector: string): option((float, float)) => {
+    (~shift, box: Js.t(Dom_html.element), selector: string)
+    : option((float, float)) => {
   let els = box##querySelectorAll(Js.string(selector));
   List.init(els##.length, ~f=i => Js.Opt.to_option(els##item(i)))
   |> List.filter_opt
-  |> List.map(~f=right_and_bottom)
+  |> List.map(~f=right_and_bottom(~shift))
   |> List.reduce(~f=((r1, b1), (r2, b2)) =>
        (Float.max(r1, r2), Float.max(b1, b2))
      );
@@ -51,20 +49,23 @@ let extent =
  * must reach as far, for its line numbers to stick to the box's edge and its
  * rows to take clicks. A drawer's stripe is as wide as the editor, so its
  * content counts instead, or the editor could never shrink again. */
-let displays_size = (box: Js.t(Dom_html.element)): option((float, float)) =>
+let displays_size =
+    (~shift, box: Js.t(Dom_html.element)): option((float, float)) =>
   Option.map(
     code_editor(box),
     ~f=editor => {
       let rect = Util.AfterLayout.bounds(editor);
-      let width_and_height = selector =>
+      let width_and_height = (~shift=_ => 0., selector) =>
         Option.value_map(
-          extent(box, selector), ~default=(0., 0.), ~f=((right, bottom)) =>
+          extent(~shift, box, selector),
+          ~default=(0., 0.),
+          ~f=((right, bottom)) =>
           (
             right -. Js.to_float(rect##.left),
             bottom -. Js.to_float(rect##.top),
           )
         );
-      let (width, height) = width_and_height(".offside-wrapper");
+      let (width, height) = width_and_height(~shift, ".offside-wrapper");
       let (_, stripe_height) = width_and_height(".below-wrapper");
       let (stripe_width, _) =
         width_and_height(
@@ -94,8 +95,8 @@ let has_displays = (box: Js.t(Dom_html.element)): bool => {
 
 /* Reserve room at the same time as the displays move. Leaving this
    until after the menu reads can change scrollLeft under an open menu. */
-let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
-  let displays = displays_size(box);
+let measure = (~shift, box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
+  let displays = displays_size(~shift, box);
   () => {
     Option.iter(
       displays,
@@ -117,23 +118,7 @@ let with_displays = () => {
   |> List.filter(~f=has_displays);
 };
 
-let fit =
-  Util.AfterLayout.prepare(
-    Place,
-    () => {
-      let writes = List.map(with_displays(), ~f=measure);
-      () => List.iter(writes, ~f=write => write());
-    },
-  );
-/* Avoid walking the cells on idle pages. Do run once after the last
-   display leaves to release the space it reserved. */
-let had_displays = ref(false);
-let fit_code_boxes = (): unit => {
-  let any = cls =>
-    Dom_html.document##getElementsByClassName(Js.string(cls))##.length > 0;
-  let displayed = any("offside-wrapper") || any("below-wrapper");
-  if (displayed || had_displays^) {
-    fit();
-  };
-  had_displays := displayed;
+let fit_code_boxes = (~shift) => {
+  let writes = List.map(with_displays(), ~f=measure(~shift));
+  () => List.iter(writes, ~f=write => write());
 };

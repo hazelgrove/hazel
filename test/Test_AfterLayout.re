@@ -265,7 +265,7 @@ let box_size = () => {
       | _ => []
       },
     () => {
-      Web.ScrollWidth.fit_code_boxes();
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
       check(string, "no synchronous layout", "", trace(a) ++ trace(b));
       layout();
       check(
@@ -318,7 +318,7 @@ let box_size = () => {
       once(a);
       once(b);
       Js.Unsafe.set(a, "live", Js._true);
-      Web.ScrollWidth.fit_code_boxes();
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
       layout();
       check(
         string,
@@ -329,7 +329,7 @@ let box_size = () => {
       Js.Unsafe.set(a, "live", Js._false);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
-      Web.ScrollWidth.fit_code_boxes();
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
       layout();
       check(
         string,
@@ -357,11 +357,11 @@ let box_size = () => {
         Js.string("0px"),
       );
       Js.Unsafe.set(a, "log", Js.string(""));
-      Web.ScrollWidth.fit_code_boxes();
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
       layout();
       check(string, "skip the empty box at zero width", "", trace(a));
       Js.Unsafe.set(b, "present", Js._false);
-      Web.ScrollWidth.fit_code_boxes();
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
       layout();
       check(
         string,
@@ -370,7 +370,7 @@ let box_size = () => {
         prop(b, "displays-width"),
       );
       box_queries := 0;
-      Web.ScrollWidth.fit_code_boxes();
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
       layout();
       check(int, "idle page skips the boxes", 0, box_queries^);
     },
@@ -442,6 +442,15 @@ let probes = () => {
       layout(~resized, ());
       check(int, "scheduled and observed once", 1, reads());
       check(string, "one row", "70.0px", left());
+      Web.ProbeStagger.update(
+        ~font_metrics=
+          Web.FontMetrics.{
+            row_height: 25.,
+            col_width: 12.,
+          },
+      );
+      layout();
+      check(string, "same box, wider columns", "84.0px", left());
       update_probes();
       layout();
       check(int, "cached", 1, reads());
@@ -499,7 +508,7 @@ let overlapping = () => {
         getAttribute:k => k==='data-row'?String(row):'0',
         getBoundingClientRect() {return {width:40,height:this.height}}
       }));
-      return {displays, getAttribute:()=> '5,5,5',
+      return {displays, ends:'5,5,5', getAttribute(){return this.ends},
         getElementsByClassName:()=>({length:displays.length, item:i=>displays[i]})};
     })|},
     );
@@ -559,6 +568,17 @@ let overlapping = () => {
       boundary(44.01, three);
       boundary(24., ["90.0px", "90.0px", "90.0px"]);
       boundary(24.01, two);
+      /* The top display clears a long line. There is room on the
+         shorter second line to its left. */
+      Js.Unsafe.set(container, "ends", Js.string("30,5,5"));
+      update_probes();
+      layout();
+      check(
+        list(string),
+        "use the gap before the upper display",
+        ["90.0px", "90.0px", "340.0px"],
+        positions(),
+      );
       live := false;
       List.iter(els, ~f=el => Js.Unsafe.set(el, "isConnected", Js._false));
       update_probes();
@@ -570,7 +590,7 @@ let overlapping = () => {
    below it. The same render opens a drawer above and grows the focus bar.
    Drive the hook Main calls, including the real placement, follow and
    floating menu. Check the first paint in each direction. */
-let sample_step = () => {
+let sample_step = (~remount=false, ()) => {
   let page =
     Js.Unsafe.fun_call(
       make_menu_page,
@@ -621,7 +641,8 @@ let sample_step = () => {
         return {code,bar,box,sample,
           find:id=>ids[id]||null,
           query:s=>s.includes('indicated-sample')?sample:null,
-          fits:()=>parseFloat(props["--code-box-displays-width"])===x()+40,
+          reserved:()=>parseFloat(props["--code-box-displays-width"]),
+          required:()=>x()+40,
           bounds:()=>{const r=sample.getBoundingClientRect();
             return r.left>=0 && r.right<=1000 &&
               menu.style.visibility==='visible' &&
@@ -719,10 +740,10 @@ let sample_step = () => {
       Js.to_bool(Js.Unsafe.fun_call(prop("bounds"), [||])),
     );
     check(
-      bool,
+      float(0.01),
       "reserved width reaches the placed display and shrinks with it",
-      true,
-      Js.to_bool(Js.Unsafe.fun_call(prop("fits"), [||])),
+      Js.Unsafe.fun_call(prop("required"), [||]),
+      Js.Unsafe.fun_call(prop("reserved"), [||]),
     );
   };
   with_props(
@@ -754,6 +775,14 @@ let sample_step = () => {
         () => {
           after([]);
           layout(~resized=[display, prop("bar")], ());
+          /* The first render removes the last display and queues a
+             release of its width. Another render brings the display
+             back, now spanning the long line, before either paints. */
+          if (remount) {
+            Js.Unsafe.set(display, "isConnected", Js._false);
+            with_elements(_ => [], () => after([]));
+            Js.Unsafe.set(display, "isConnected", Js._true);
+          };
           let drawer = prop("box");
           JsUtil.sync_at_bottom_class(
             Js.Unsafe.coerce(Js.Unsafe.obj([|("currentTarget", drawer)|])),
@@ -1017,10 +1046,14 @@ let tests = (
     test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
     test_case("code boxes own their measurements", `Quick, box_size),
+    test_case("follow the placed sample before painting its menu", `Quick, () =>
+      sample_step()
+    ),
     test_case(
-      "follow the placed sample before painting its menu",
+      "reserve the final width after removal and return before paint",
       `Quick,
-      sample_step,
+      () =>
+      sample_step(~remount=true, ())
     ),
     test_case("overlapping probes", `Quick, overlapping),
     test_case(

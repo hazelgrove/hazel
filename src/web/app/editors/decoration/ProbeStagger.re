@@ -224,7 +224,8 @@ let arrange = () => {
   for (i in 0 to containers##.length - 1) {
     Js.Opt.iter(containers##item(i), solve(~font_metrics=metrics^));
   };
-  () =>
+  let reserve = ScrollWidth.fit_code_boxes(~shift=pending_shift);
+  () => {
     List.iter(
       watched^,
       ~f=el => {
@@ -241,6 +242,8 @@ let arrange = () => {
         );
       },
     );
+    reserve();
+  };
 };
 
 /* Size notifications precede the render request in the same batch.
@@ -281,12 +284,21 @@ let request =
     },
   );
 
+/* Release the reservation once after the last display leaves, then
+   skip placement on idle pages. Even that release can get superseded by
+   a new render before paint, so it uses the same placement request. */
+let had_displays = ref(false);
 let update = (~font_metrics: FontMetrics.t): unit => {
   metrics := font_metrics;
   release_detached();
   let nodes =
     Dom_html.document##getElementsByClassName(Js.string("offside-wrapper"));
-  if (nodes##.length > 0) {
+  let visible =
+    nodes##.length > 0
+    ||
+    Dom_html.document##getElementsByClassName(Js.string("below-wrapper"))##.length
+    > 0;
+  if (visible || had_displays^) {
     for (i in 0 to nodes##.length - 1) {
       Js.Opt.iter(nodes##item(i), el =>
         switch (display(el).size) {
@@ -302,4 +314,5 @@ let update = (~font_metrics: FontMetrics.t): unit => {
     requested := true;
     request();
   };
+  had_displays := visible;
 };
