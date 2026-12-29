@@ -698,6 +698,15 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     List.map(
       ~f=
         fun
+        /* A wrap that includes the opening hash puts its new closer
+           in code. Close the comment too if no text separates them. */
+        | Piece.Secondary({ id, content: UnclosedComment(text) }) as p
+            when
+              Option.exists(
+                List.find(List.rev(content), ~f=q => !Piece.is_gap(q)),
+                ~f=phys_equal(p),
+              ) =>
+          Piece.mk_secondary(id, text ++ Token.comment_delim)
         | Piece.Tile(t)
             when
               !Tile.is_complete(t)

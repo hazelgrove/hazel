@@ -107,7 +107,11 @@ let toggle = () => {
 let wrap = () => {
   let text = "1 #abc";
   let z = select(text, (0, 0), (0, 6));
-  same("(1 #abc)", perform(z, [Insert("(")]));
+  same("(1 #abc#)", perform(z, [Insert("(")]));
+  same(
+    "(1 #abc\n+ 2)",
+    perform(parse("1 #abc\n+ 2"), [Select(All), Insert("(")]),
+  );
 };
 
 let inside = () =>
@@ -546,7 +550,9 @@ let wraps = {
   let+ backwards = bool;
   let text = prefix ++ body;
   let end_ = Token.length(text);
-  let expected = l ++ text ++ r;
+  /* The new closing bracket belongs to the code. If the selected
+     text ends inside a comment the wrap must close that comment. */
+  let expected = l ++ text ++ "#" ++ r;
   (
     Printf.sprintf("%S backwards %b", expected, backwards),
     () => {
@@ -825,7 +831,7 @@ let tests = (
   ]
   @ law("Loading and paste continue an open comment", pastes)
   @ law("Cmd+/ chooses only these rows and reverses itself", toggles)
-  @ law("Brackets keep the spelling across an unfinished comment", wraps)
+  @ law("Brackets close outside the selected comment", wraps)
   @ law(
       "Brackets wrap just the selected characters of an open comment",
       inside_open,
