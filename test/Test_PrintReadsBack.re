@@ -308,7 +308,10 @@ let shown_law =
     drawn =>
     switch (program(drawn)) {
     | None => QCheck.Test.fail_reportf("Cannot be read: %s", text(drawn))
-    | Some(e) => becomes_an_editor(e)
+    | Some(e) =>
+      /* A result shows the body of a function folded. */
+      let body = ReadBack.Typed.read("fun x -> " ++ text(drawn));
+      becomes_an_editor(e) && Option.for_all(body, ~f=becomes_an_editor);
     }
   );
 
@@ -320,6 +323,8 @@ let shown_unfinished =
         "let [s = {let]",
         "} in let [= {let]",
         "let c[s = { let] x",
+        /* The function is shown folded. */
+        "type = fun \"\" +in",
       ],
       ~f=text =>
       Alcotest.(check(bool))(text, true, becomes_an_editor(read_exn(text)))
