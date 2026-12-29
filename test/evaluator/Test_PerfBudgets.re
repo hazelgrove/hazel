@@ -1012,9 +1012,9 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A letter or digit in an isolated word of the same kind can skip the
-   reading. Even a space, or a digit touching another token, can change
-   what comes next. Read every token once and check the settled sorts
+/* A letter or digit in a word of the same kind between whitespace,
+   separators or enclosing brackets can skip the reading.
+   For other keys read every token once and check the settled sorts
    when the reading succeeds. If it fails, the editor can still check
    whether the original was a program. */
 let middle_key_test = () => {
@@ -1071,7 +1071,7 @@ let middle_key_test = () => {
     [
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "7", [], typed("5")),
-      ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
+      ("a digit beside a comma", 0, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
       ("a delimiter deleted", 11900, Right, "8", [], [delete]),

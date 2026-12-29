@@ -174,7 +174,7 @@ let many = n => {
   let* count = int_range(3, n);
   let* i = oneof_list([0, count / 2, count - 1]);
   let* input = oneof_list(["x", "(", "=", "\n", "#c#", "2"]);
-  let+ shape = oneof_list(["members", "table", "case", "local"]);
+  let+ shape = oneof_list(["members", "bare", "table", "case", "local"]);
   let rows = (separator, row) =>
     List.init(count, ~f=i => row(Int.to_string(i), MemberWork.name(i)))
     |> String.concat(~sep=separator);
@@ -188,6 +188,7 @@ let many = n => {
       "let f=fun x ->\n"
       ++ rows("\n", (n, v) => "let y" ++ n ++ "=(" ++ v ++ ",x) in")
       ++ "\ny0 in f(2)"
+    | "bare" => MemberWork.program(~brackets=false, "members", count + 2)
     | _ => MemberWork.program(shape, count + 2)
     };
   (text, MemberWork.name(i), input);

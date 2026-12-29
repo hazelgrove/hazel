@@ -401,6 +401,10 @@ let prefix_operators: list(Token.t) =
      )
   |> Token.sort_uniq;
 
+let contains_separator = t =>
+  String.contains(t, ',') || String.contains(t, ';');
+let is_separator = t => String.length(t) == 1 && contains_separator(t);
+
 /* Could this string be one token? Character classes decide, except for a
  * run of two or more operator characters, which is one token iff:
  * - it contains no separator (`,` `;` join nothing), and
@@ -425,8 +429,7 @@ let is_potential_token = (t: Token.t): bool =>
     let bracket_like = () =>
       Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
     Token.length(t) == 1
-    || !String.contains(t, ',')
-    && !String.contains(t, ';')
+    || !contains_separator(t)
     && (
       is_operator_prefix(t)
       || !bracket_like()

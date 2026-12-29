@@ -1407,11 +1407,19 @@ let edit_of = (~was: Segment.t, z: t): edit => {
      as in `let x=:y = z`. An isolated name or number has no such
      effect if it stays the same kind of atom, with the same molds
      (a prefix of a delimiter can have an extra infix mold). */
-  let separate =
-    fun
+  /* The comma in f(6,7) and the semicolon in {let a=6;let b=7}
+     cannot join a word. The enclosing brackets cannot join it either.
+     A common piece may already have been opened by differences. */
+  let separate = (bracket, edge, item) => {
+    let boundary = token => Form.is_separator(token) || bracket(token);
+    switch (item) {
     | None
     | Some(Whole(Secondary(_))) => true
-    | Some(Whole(Tile(_) | Grout(_) | Projector(_)) | Token(_)) => false;
+    | Some(Whole(Tile(t))) => boundary(Tile.token(t, edge(t)))
+    | Some(Token(token)) => boundary(token)
+    | Some(Whole(Grout(_) | Projector(_))) => false
+    };
+  };
   let same_word = (a, b) => {
     let (short, long) =
       String.length(a) < String.length(b) ? (a, b) : (b, a);
@@ -1443,8 +1451,8 @@ let edit_of = (~was: Segment.t, z: t): edit => {
   | (before, ([Token(a)], [Token(b)]), after)
       when
         TypingWork.incremental()
-        && separate(before)
-        && separate(after)
+        && separate(Token.is_opening_bracket, Tile.r_shard, before)
+        && separate(Token.is_closing_bracket, Tile.l_shard, after)
         && same_word(a, b) =>
     Of_no_form
   | (_, (a, b), _)

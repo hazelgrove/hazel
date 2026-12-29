@@ -19,6 +19,9 @@ type def = {
 type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
+/* Punctuation that cannot be part of a longer operator. */
+let is_separator: Token.t => bool;
+
 /* Whether typing, deletion and paste make one token of this string: the one
  * place that says where a run of symbols comes apart. */
 let is_potential_token: Token.t => bool;
