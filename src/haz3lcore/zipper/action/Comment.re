@@ -184,12 +184,26 @@ let select_lines = (z: t) => {
   OptUtil.replace(Select.to_linebreak(Right), z);
 };
 
-let toggle = (kind, ~multi, z: t, ~root): option(t) => {
+/* A hash here would close the earlier comment and hide intervening code. */
+let earlier_open = (rs: Relatives.t) => {
+  let (before, _) =
+    Segment.split_tokens(Relatives.tokens_before(rs), Relatives.zip(rs));
+  Segment.exists_deep(~f=Piece.is_unclosed_comment, before);
+};
+
+let go = (original: t, ~root): option(t) => {
   open OptUtil.Syntax;
+  let multi = !List.is_empty(original.selection.content);
+  let z =
+    multi
+      ? select_lines(original)
+      : select_line(original) |> select_blank_comment_row;
   let content = z.selection.content;
+  let kind = multi ? classify_lines(content) : classify(content);
   switch (kind) {
   | Empty
   | Mixed => Some(Move.unselect_at_focus(z))
+  | Code when earlier_open(z.relatives) => Some(original)
   | Code when !multi =>
     Insert.try_wrap_selection(Token.comment_delim, z, ~root)
     |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
@@ -216,79 +230,5 @@ let toggle = (kind, ~multi, z: t, ~root): option(t) => {
     let (auto_indent, text) = uncommented_text(content);
     let+ z = retype(~auto_indent, z, Token.to_list(text), ~root);
     multi ? reselect_lines(z, String.count(text, ~f=Char.equal('\n'))) : z;
-  };
-};
-
-/* An earlier unfinished comment would take the first hash meant
-   for the selected code. Only this prefix can need a close. */
-let earlier_open = (rs: Relatives.t) => {
-  let rec find = (seg: Segment.t) =>
-    List.find_map(seg, ~f=p =>
-      switch (p) {
-      | Tile(t) => List.find_map(t.children, ~f=find)
-      | Grout(_)
-      | Projector(_)
-      | Secondary(_) =>
-        Piece.is_unclosed_comment(p) ? Some(Piece.id(p)) : None
-      }
-    );
-  let (before, _) =
-    Segment.split_tokens(Relatives.tokens_before(rs), Relatives.zip(rs));
-  find(before);
-};
-
-let change_end = (id, f) =>
-  MapPiece.go(p =>
-    switch (p) {
-    | Secondary(s) when Id.equal(s.id, id) => [
-        Piece.mk_secondary(id, f(Secondary.get_string(s.content))),
-      ]
-    | Secondary(_)
-    | Tile(_)
-    | Projector(_)
-    | Grout(_) => [p]
-    }
-  );
-
-let go = (~previous, z: t, ~root): option(t) => {
-  open OptUtil.Syntax;
-  let multi = !List.is_empty(z.selection.content);
-  let z =
-    multi ? select_lines(z) : select_line(z) |> select_blank_comment_row;
-  let content = z.selection.content;
-  let kind = multi ? classify_lines(content) : classify(content);
-  let toggle = toggle(kind, ~multi, _, ~root);
-  switch (previous, kind) {
-  | (Some(Uncommented(original)), _) =>
-    /* Even an empty body or just indentation can be toggled back. */
-    let after =
-      Zipper.replace_selected(Right, original, z)
-      |> Settle.go(~was=z, ~root, ~d=Left);
-    Some(
-      multi
-        ? reselect_lines(after, List.count(original, ~f=Piece.is_linebreak))
-        : after,
-    );
-  | (_, Code) =>
-    switch (earlier_open(z.relatives)) {
-    | None => toggle(z)
-    | Some(id) =>
-      let+ z =
-        toggle(change_end(id, text => text ++ Token.comment_delim, z));
-      {
-        ...z,
-        comment_edit: Some(ClosedForToggle(id)),
-      };
-    }
-  | (Some(ClosedForToggle(id)), Comment) =>
-    let+ z = toggle(z);
-    change_end(id, text => String.drop_suffix(text, 1), z);
-  | (_, Comment) when List.exists(content, ~f=Piece.is_unclosed_comment) =>
-    let+ z = toggle(z);
-    {
-      ...z,
-      comment_edit: Some(Uncommented(content)),
-    };
-  | (_, Comment | Empty | Mixed) => toggle(z) /* No unmatched end changed. */
   };
 };

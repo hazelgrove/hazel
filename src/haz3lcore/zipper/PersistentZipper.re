@@ -16,10 +16,6 @@ let to_string = z => MarkerParse.to_text(z);
    the POSIX final newline in committed .hz files, and keeps buffers
    that genuinely end in blank lines lossless across a round-trip. */
 let persist = (zipper: Zipper.t) => {
-  let zipper = {
-    ...zipper,
-    comment_edit: None,
-  };
   {
     zipper: Zipper.sexp_of_t(zipper) |> Sexplib.Sexp.to_string,
     backup_text: to_string(zipper) ++ "\n",

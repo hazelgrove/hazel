@@ -880,7 +880,16 @@ let try_wrap_selection =
     None;
   };
 
-let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+let closed_comment = t =>
+  switch (Token.comment(t)) {
+  | Some(Comment(_)) => true
+  | Some(UnclosedComment(_) | Whitespace(_))
+  | None => false
+  };
+
+let rec go =
+        (~auto_indent: bool, ~apart, ~keyboard, char: string, z: t, ~root)
+        : option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -892,25 +901,29 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
     let z =
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
+    let hash = keyboard && Token.is_comment_delim(char);
+    let closes = t =>
+      Token.closing_quote(char, t) || hash && closed_comment(t);
     switch (z.caret, neighbor_tokens(z)) {
-    /* A paired quote steps over its partner. Source hashes are literal. */
-    | (_, (_, Some(t))) when Token.closing_quote(char, t) =>
+    | (_, (_, Some(t))) when closes(t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
-    | (Outer, (Some(t), _)) when !apart && Token.closing_quote(char, t) =>
-      Some(z)
+    | (Outer, (Some(t), _)) when !apart && closes(t) => Some(z)
+    /* Only the keyboard supplies a partner. Inside text, insert literally. */
+    | (Outer | Inner(_), _)
+        when
+          hash
+          && Option.is_none(Zipper.in_comment(z))
+          && !Zipper.within_string_or_label(z) =>
+      let* z =
+        go(~auto_indent, ~apart, ~keyboard=false, char ++ char, z, ~root);
+      let+ z = Zipper.move(Left, z);
+      Caret.set(Inner(0), z);
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =
         /* Only continuation rows take the comment's indentation.
            Enter ends an unfinished comment and returns to code. */
-        if (auto_indent
-            && char == "\n"
-            && Token.is_comment(t)
-            && !
-                 Option.exists(
-                   Siblings.neighbor(Right, z.relatives.siblings),
-                   ~f=Piece.is_unclosed_comment,
-                 )) {
+        if (auto_indent && char == "\n" && closed_comment(t)) {
           let (prefix, _) = Token.split_nth(t, idx);
           let lines = String.split(prefix, ~on='\n');
           let indent =
@@ -948,7 +961,14 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
 let go =
-    (~auto_indent: bool=true, ~apart=false, char: string, z: t, ~root)
+    (
+      ~auto_indent: bool=true,
+      ~apart=false,
+      ~keyboard=false,
+      char: string,
+      z: t,
+      ~root,
+    )
     : option(t) => {
   let char =
     switch (char, z.caret, Zipper.caret_token(z)) {
@@ -959,40 +979,5 @@ let go =
     | ("\t", _, _) => Token.space
     | _ => char
     };
-  go(~auto_indent, ~apart, char, z, ~root);
-};
-
-/* Keyboard pairing is a gesture. Pasting, loading, completing and
-   putting back a deleted delimiter all insert the literal text. */
-let key = (~retype_hash, char, z: t, ~root) => {
-  let insert = (z: t) => {
-    switch (z.caret, Siblings.neighbors(z.relatives.siblings)) {
-    /* Keep the keyboard's step past an existing comment, including
-       when the caret is already just outside either delimiter. */
-    | (Inner(_) | Outer, (_, Some(Secondary({ content: Comment(_), _ })))) =>
-      z |> Caret.set(Outer) |> Zipper.move(Right)
-    | (Outer, (Some(Secondary({ content: Comment(_), _ })), _)) => Some(z)
-    | (Inner(_) | Outer, _) =>
-      /* Everywhere else a new comment starts with a pair, unless
-         the key is text inside an existing literal. */
-      switch (Zipper.in_comment(z)) {
-      | Some(z) => go(char, z, ~root)
-      | None when Zipper.within_string_or_label(z) => go(char, z, ~root)
-      | None =>
-        let* z = go(char ++ char, z, ~root);
-        let+ z = Zipper.move(Left, z);
-        Caret.set(Inner(0), z);
-      }
-    };
-  };
-  if (!Token.is_comment_delim(char) || retype_hash) {
-    go(char, z, ~root);
-  } else if (Selection.is_empty(z.selection)) {
-    insert(z);
-  } else {
-    switch (try_wrap_selection(char, z, ~root)) {
-    | Some(z) => Some(z)
-    | None => insert(Zipper.normalize_and_destroy_selection(z, ~root))
-    };
-  };
+  go(~auto_indent, ~apart, ~keyboard, char, z, ~root);
 };

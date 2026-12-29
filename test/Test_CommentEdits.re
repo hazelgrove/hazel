@@ -56,7 +56,7 @@ let quoted = () =>
          supply its partner (#3226), so check the raw source at the cut
          and the full reading after the inverse. */
       check(string, "one hash removed", "#" ++ text, source(z));
-      same("##" ++ text, perform(z, [Insert("#")]));
+      same("##" ++ text, perform(z, [Paste("#")]));
       same(text, perform(z, [del]));
     },
   );
@@ -80,27 +80,28 @@ let paste = () =>
 
 let toggle = () => {
   let text = "1 #a\n+ 2\n+ 3";
-  let toggle = z => perform(z, [ToggleLineComment]);
   let both = select(text, (1, 0), (2, 3));
   List.iter(
-    [
-      (at(text, 2, 1), "1 #a#\n+ 2\n#+ 3#"),
-      (both, "1 #a#\n#+ 2#\n#+ 3#"),
-      (Zipper.toggle_focus(both), "1 #a#\n#+ 2#\n#+ 3#"),
-    ],
-    ~f=((z, expected)) => {
-      let commented = toggle(z);
-      same(expected, commented);
-      same(text, toggle(commented));
+    [at(text, 2, 1), both, Zipper.toggle_focus(both)],
+    ~f=z => {
+      let after = perform(z, [ToggleLineComment]);
+      same(text, after);
+      check(
+        bool,
+        "no change to the selection",
+        true,
+        Zipper.equal(z, after),
+      );
     },
   );
+  let before = at("1\n#note", 0, 0);
+  let commented = perform(before, [ToggleLineComment]);
+  same("#1#\n#note", commented);
+  same("1\n#note", perform(commented, [ToggleLineComment]));
   let z = at("#123\n+ 2", 0, 2);
-  same("#123\n+ 2", toggle(toggle(z)));
-  let text = "let f = fun x -> #a\n  1 +\n  2\nin f";
-  let z = select(text, (1, 0), (2, 3));
-  let commented = toggle(z);
-  same("let f = fun x -> #a#\n#  1 +#\n#  2#\nin f", commented);
-  same(text, toggle(commented));
+  let code = perform(z, [ToggleLineComment]);
+  same("123\n+ 2", code);
+  same("#123#\n+ 2", perform(code, [ToggleLineComment]));
 };
 
 let wrap = () =>
@@ -255,7 +256,7 @@ let across = trigger => {
     "# a " ++ trigger ++ "#",
     source(cut),
   );
-  let restored = perform(cut, [Insert("#")]);
+  let restored = perform(cut, [Paste("#")]);
   same(text, restored);
   check(
     int,
@@ -337,27 +338,14 @@ let probe_cycles = () => {
   );
 };
 
-let open_toggle = () => {
-  List.iter(
-    ["^^probe(1)", "^^fold(2)", "^^probe(1) + ^^fold(2)"],
-    ~f=code => {
-      let text = "#note\n" ++ code;
-      let z = perform(load(text), [Move(End), ToggleLineComment]);
-      same("#note#\n#" ++ code ++ "#", z);
-      same(text, perform(z, [ToggleLineComment]));
-    },
-  );
-  let code = "1 #a\n+ ^^probe(2) +\n3";
-  let z = perform(at(code, 1, 0), [ToggleLineComment]);
-  same("1 #a#\n#+ ^^probe(2) +#\n3", z);
-  same(code, perform(z, [ToggleLineComment]));
-  List.iter(
-    ["#", "#  ", "#123", "#x\n1", " #abc\n1", "1\n#left"],
-    ~f=text => {
-      let z = at(text, String.is_prefix(text, ~prefix="1") ? 1 : 0, 1);
-      same(text, perform(z, [ToggleLineComment, ToggleLineComment]));
-    },
-  );
+let after_delete = () => {
+  let text = "1 #abc#";
+  let z = perform(at(text, 0, 2), [del]);
+  same("1 ##abc#", perform(z, [Insert("#")]));
+  same(text, perform(z, [Paste("#")]));
+  let text = "1 #hi\n+ 2";
+  let z = perform(load(text), [Move(End), Insert("#")]);
+  same(text ++ "##", z);
 };
 
 /* Generate the text on each side of the cut along with its expected
@@ -443,22 +431,22 @@ let wraps = {
 
 let toggles = {
   open QCheck.Gen;
-  let* (head, closed) =
+  let* (head, open_) =
     oneof_list([
-      ("1 #a", "1 #a#"),
-      ("1 #", "1 ##"),
-      ("1 #a#", "1 #a#"),
-      ("1", "1"),
+      ("1 #a", true),
+      ("1 #", true),
+      ("1 #a#", false),
+      ("1", false),
     ]);
   let* lines =
     list_size(int_range(1, 4), oneof_list(["+ 2", "+ 3", " + (4)", "+ x"]));
-  let* (head, closed, lines) =
+  let* (head, open_, lines) =
     oneof_weighted([
-      (4, pure((head, closed, lines))),
-      (1, pure(("let x = #a", "let x = #a#", ["  1 +", "  2 in x"]))),
-      (1, pure(("1 #a", "1 #a#", ["+ ^^probe(1)", "+ ^^fold(2)"]))),
-      (1, pure(("1 + #a", "1 + #a#", ["^^probe(2) +", "^^fold(3)"]))),
-      (1, pure(("1 #a", "1 #a#", ["+ ^^probe(2) +", "^^fold(3)"]))),
+      (4, pure((head, open_, lines))),
+      (1, pure(("let x = #a", true, ["  1 +", "  2 in x"]))),
+      (1, pure(("1 #a", true, ["+ ^^probe(1)", "+ ^^fold(2)"]))),
+      (1, pure(("1 + #a#", false, ["^^probe(2) +", "^^fold(3)"]))),
+      (1, pure(("1 #a#", false, ["+ ^^probe(2) +", "^^fold(3)"]))),
     ]);
   let* first = int_range(0, List.length(lines) - 1);
   let* last = int_range(first, List.length(lines) - 1);
@@ -468,7 +456,7 @@ let toggles = {
     List.mapi(lines, ~f=(i, line) =>
       i < first || i > last ? line : "#" ++ line ++ "#"
     );
-  let expected = String.concat([closed, ...lines'], ~sep="\n");
+  let expected = open_ ? text : String.concat([head, ...lines'], ~sep="\n");
   (
     Printf.sprintf("rows %d to %d of %S", first, last, text),
     () => {
@@ -512,7 +500,14 @@ let toggles = {
         };
       let toggled = perform(z, [ToggleLineComment]);
       same(expected, toggled);
-      same(text, perform(toggled, [ToggleLineComment]));
+      let released = perform(toggled, [ToggleLineComment]);
+      same(text, released);
+      check(
+        Alcotest.int,
+        "manual count",
+        List.length(z.refractors.manuals),
+        List.length(released.refractors.manuals),
+      );
     },
   );
 };
@@ -583,7 +578,7 @@ let neighbours = {
         );
       };
       check_survives(join(opening ? body ++ "#" : "#" ++ body), cut);
-      let back = perform(cut, [Insert("#")]);
+      let back = perform(cut, [Paste("#")]);
       check_survives(text, back);
       same(text, back);
     },
@@ -612,7 +607,7 @@ let edges = () => {
           min(a, b) == 0 ? "abc#" : "#abc",
           source(z),
         );
-        same(text, key(z));
+        same(text, perform(z, [Paste("#")]));
       },
     )
   );
@@ -628,7 +623,7 @@ let tests = (
     ),
     run("a string exposed again is the original literal", quoted),
     run("paste starts in the unfinished comment", paste),
-    run("Cmd+/ changes the chosen lines and inverts itself", toggle),
+    run("Cmd+/ respects a preceding unfinished comment", toggle),
     run("wrap just the selected part of an open comment", wrap),
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
@@ -659,7 +654,7 @@ let tests = (
       )
     ),
     run("ordinary keys and closing a comment at End", open_keys),
-    run("toggle an open line twice", open_toggle),
+    run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
   ]
   @ law("Loading and paste continue an open comment", pastes)

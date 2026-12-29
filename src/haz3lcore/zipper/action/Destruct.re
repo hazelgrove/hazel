@@ -37,25 +37,8 @@ let delete_selection = (z: t, ~root) =>
   | ([_, ..._], _) =>
     /* Normalizing a range within one token can consume the entire
        selection, leaving only the characters that are to be kept. */
-    let erased_hash =
-      switch (z.selection.content) {
-      | [Secondary(s)] when Secondary.is_comment(s) =>
-        Token.is_comment_delim(
-          Zipper.trim_selected_text(z, Secondary.get_string(s.content)),
-        )
-      | _ => false /* One delimiter belongs to just one comment. */
-      };
     let z = Zipper.normalize_char_selection(z, ~root);
-    Some(
-      remove_selection(
-        erased_hash
-          ? {
-            ...z,
-            comment_edit: Some(DeletedHash),
-          }
-          : z,
-      ),
-    );
+    Some(remove_selection(z));
   };
 
 /* Caret sits in a line's leading whitespace: only spaces between it
@@ -104,23 +87,7 @@ let remove_edge = (~neighbor, ~keep: Direction.t, t, z, ~root) =>
   } else {
     let rest = Token.rm_edge(keep, t);
     let (left, right) = keep == Left ? (rest, "") : ("", rest);
-    let+ z = replace_comment(neighbor, left, right, z, ~root);
-    let erased_hash =
-      keep == Right
-      || String.is_empty(rest)
-      || (
-        switch (Token.comment(t)) {
-        | Some(Comment(_)) => true
-        | Some(UnclosedComment(_) | Whitespace(_))
-        | None => false
-        }
-      );
-    erased_hash
-      ? {
-        ...z,
-        comment_edit: Some(DeletedHash),
-      }
-      : z;
+    replace_comment(neighbor, left, right, z, ~root);
   };
 
 let rec outer = (d: Direction.t, z: t, ~root) =>

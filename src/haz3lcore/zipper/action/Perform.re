@@ -399,14 +399,6 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
-  let previous = z.comment_edit;
-  let z =
-    Option.is_none(previous)
-      ? z
-      : {
-        ...z,
-        comment_edit: None,
-      };
   let destruct = d =>
     Destruct.go(d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
@@ -733,9 +725,7 @@ let act =
       };
     };
   | Insert(char) =>
-    z
-    |> Insert.key(~retype_hash=previous == Some(DeletedHash), char, ~root)
-    |> return(Cant_insert)
+    z |> Insert.go(~keyboard=true, char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
@@ -804,8 +794,7 @@ let act =
     Materialize.one(z, ~root, id) |> return(Cant_put_down)
   | Put_down => put_down(z, ~root) |> return(Cant_put_down)
   | Probe(a) => ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | ToggleLineComment =>
-    Comment.go(~previous, z, ~root) |> return(Cant_destruct)
+  | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
        describe this very program (CachedStatics.for_zipper); the new

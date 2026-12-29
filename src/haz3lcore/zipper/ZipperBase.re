@@ -9,14 +9,6 @@ type caret = CaretBase.t;
 /* Refractor state extracted to Refractors.re - see state location docs there */
 module Refractor = Refractors;
 
-/* Only the immediately following key can reverse a delimiter edit.
-   The same text and caret after a load start an ordinary new pair. */
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type comment_edit =
-  | DeletedHash
-  | ClosedForToggle(Util.Id.t)
-  | Uncommented(Segment.t);
-
 // shards may appear in the selection or siblings; "missing" shards
 // (the derived missing-shard set) are those an incomplete tile still lacks
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -26,8 +18,6 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
-  [@sexp.default None] [@sexp_drop_default.sexp] [@yojson.default None]
-  comment_edit: option(comment_edit),
 };
 
 let update_refractors = (z: t, f: Refractor.t => Refractor.t): t => {

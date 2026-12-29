@@ -39,11 +39,15 @@ let quote_selection: (string, Zipper.t) => (string, Zipper.t);
 let is_valid_quote_content: (string, string) => bool;
 let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
-/* Insert a keyboard character, with pairing for a new comment. */
-let key:
-  (~retype_hash: bool, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* What it leaves is not settled: see Settle. With [apart] the character joins
- * no token before it and fills no hole there. */
+ * no token before it and fills no hole there. Only [keyboard] pairs a new #. */
 let go:
-  (~auto_indent: bool=?, ~apart: bool=?, string, Zipper.t, ~root: Sort.t) =>
+  (
+    ~auto_indent: bool=?,
+    ~apart: bool=?,
+    ~keyboard: bool=?,
+    string,
+    Zipper.t,
+    ~root: Sort.t
+  ) =>
   option(Zipper.t);

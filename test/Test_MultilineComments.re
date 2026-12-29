@@ -85,7 +85,7 @@ let tests = (
               normalized(z),
             );
             check_point(0, col, z);
-            let back = perform(z, [Insert("#")]);
+            let back = perform(z, [Paste("#")]);
             check(
               EditingPrelude.segment,
               before,
@@ -110,7 +110,7 @@ let tests = (
       let z = perform(at(text, 1, 6), [Destruct(Local(Left, ByChar))]);
       check(string, "first line only", "# first\n1 + 2", printed(z));
       check_point(1, 5, z);
-      let z = perform(z, [Insert("#")]);
+      let z = perform(z, [Paste("#")]);
       check(string, "two rows", text, printed(z));
       check_point(1, 6, z);
       check(

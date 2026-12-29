@@ -125,14 +125,12 @@ module Field = {
     String.count(String.prefix(s, i), ~f=c => c == '#') mod 2 == 1;
 
   /* A typed opener supplies a pair. Within an existing pair the
-     same key moves past its end. Inside an unfinished line, or
-     replacing the hash just removed, it writes one character. */
-  let hash = (~retype, f) => {
+     same key moves past its end. Inside an unfinished line it
+     writes one character. This depends only on the visible field. */
+  let hash = f => {
     let (s, i) = (f.text, f.focus);
     let pair = () => at(replace(f, "##").text, i + 1);
-    if (retype) {
-      replace(f, "#");
-    } else if (!in_comment(s, i)) {
+    if (!in_comment(s, i)) {
       let closing =
         i < String.length(s) && s.[i] == '#'
           ? String.index_from(s, i + 1, '#') : None;
@@ -194,7 +192,6 @@ module Field = {
 
   let start = (~offer, ()) => {
     let current = ref(at("", 0));
-    let deleted_hash = ref(false);
     let past = ref([]);
     let future = ref([]);
     let clipboard = ref("");
@@ -208,8 +205,6 @@ module Field = {
       };
     key => {
       let f = current^;
-      let retype = deleted_hash^;
-      deleted_hash := false;
       let edit = g => {
         past := [f, ...past^];
         future := [];
@@ -243,15 +238,11 @@ module Field = {
       | Edit(Destruct(a)) =>
         let g = delete(f, a);
         if (g.text != f.text) {
-          deleted_hash :=
-            String.length(g.text)
-            + 1 == String.length(f.text)
-            && f.text.[g.focus] == '#';
           edit(g);
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
-      | Edit(Insert("#")) => edit(hash(~retype, f))
+      | Edit(Insert("#")) => edit(hash(f))
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -591,8 +582,8 @@ let inside = {
   @ [Undo, Redo];
 };
 
-/* Replacing the deleted delimiter is a single literal key, even
-   after selecting it or when it became part of a different pair. */
+/* The next key obeys the ordinary pairing rule. Pasting a single
+   delimiter is the literal inverse, even at a new comment boundary. */
 let retype_hash = {
   open QCheck.Gen;
   /* A screen column is a source offset up to the first operand.
@@ -608,14 +599,15 @@ let retype_hash = {
   let i = String.length(before);
   let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
   let del = Edit(Destruct(Local(Right, ByChar)));
-  let+ erase =
+  let* erase =
     oneof_list([
       [click(at(i)), del],
       [click(at(i + 1)), backspace],
       [select(i, i + 1), backspace],
       [select(i + 1, i), del],
     ]);
-  [Edit(Paste(text)), ...erase] @ [Edit(Insert("#")), Undo, Redo];
+  let+ restore = oneof_list([Edit(Paste("#")), Edit(Insert("#"))]);
+  [Edit(Paste(text)), ...erase] @ [restore, Undo, Redo];
 };
 
 let hashes = QCheck.Gen.oneof([erase_hashes, inside, retype_hash]);

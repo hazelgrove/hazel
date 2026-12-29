@@ -4,23 +4,12 @@ include (module type of {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type caret = CaretBase.t;
 module Refractor = Refractors;
-
-/* Only the immediately following key can reverse a delimiter edit.
-   The same text and caret after a load start an ordinary new pair. */
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type comment_edit =
-  | DeletedHash
-  | ClosedForToggle(Util.Id.t)
-  | Uncommented(Segment.t);
-
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
   relatives: Relatives.t,
   caret,
   refractors: Refractor.t,
-  [@sexp.default None] [@sexp_drop_default.sexp] [@yojson.default None]
-  comment_edit: option(comment_edit),
 };
 let update_refractors: (t, Refractor.t => Refractor.t) => t;
 let update_manuals:
