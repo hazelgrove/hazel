@@ -6011,18 +6011,36 @@ let rec strip_synthesized_shards =
       let children = (~flattened_definition, ~is_outside) =>
         List.mapi(
           ~f=
-            (i, child) =>
-              strip_synthesized_shards(
-                ~flattened_definition=flattened_definition && i == 1,
-                ~on_one_line=is_outside(i),
-                ~secondary,
-                ~written,
-                ~written_holes,
-                ~line_starts,
-                ~line_ends,
-                masks,
-                child,
-              ),
+            (i, child) => {
+              let stripped =
+                strip_synthesized_shards(
+                  ~flattened_definition=flattened_definition && i == 1,
+                  ~on_one_line=is_outside(i),
+                  ~secondary,
+                  ~written,
+                  ~written_holes,
+                  ~line_starts,
+                  ~line_ends,
+                  masks,
+                  child,
+                );
+              /* Removing an opener can expose a word where a `(` needed
+                 no space. Recheck the spacing against the delimiters
+                 that stay, lest `theorem x ) = 1 in 2` print `theoremx)`. */
+              is_exact
+              || is_outside(i)
+              || String.equal(
+                   Segment.first_string(child),
+                   Segment.first_string(stripped),
+                 )
+                ? stripped
+                : pad_child(
+                    ~left_sort=Tile.mold(t).out,
+                    Tile.token(t, i),
+                    stripped,
+                    Tile.token(t, i + 1),
+                  );
+            },
           t.children,
         );
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
@@ -6397,6 +6415,11 @@ let finish =
        );
   };
 };
+
+/* Printed as text, an unfinished term has no holes that nobody wrote (finish).
+   An editor needs one wherever an operand is missing: Skel.mk fails without. */
+let with_operand_holes: Segment.t => Segment.t =
+  heeding_grout(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())));
 
 /* Display segments must never contain two tile pieces claiming the same
    (id, shard): Segment.reassemble (run by PrettySegment.format during
