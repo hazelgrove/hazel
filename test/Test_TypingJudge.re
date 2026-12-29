@@ -1781,6 +1781,11 @@ let forms_inside_brackets =
             Order.move_to(8, enter("module:a{let===b}")),
             "module : a = {let = === b} in",
           );
+          /* One in cannot close both the member and the module. */
+          check(
+            Order.move_to(18, enter("module:a{let x = 1 in 1")),
+            "module : a = {let x = 1} in 1",
+          );
           check(
             Order.move_to(8, enter("module:a{let x = a in b}in 1")),
             "module : a {let x = a} = in {b} in 1",

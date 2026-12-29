@@ -389,10 +389,18 @@ let has_completed = (completed, seg) =>
    no longer opens a definition. In a module the `let` of
    `module:a{let x == b = 1}` would take the first half of the `==`.
    The delimiter can go after the brackets instead. */
-let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
-  let in_follows =
-    shard < Tile.r_shard(outer)
-    && String.equal(Tile.token(outer, shard + 1), "in");
+let keeps_forms =
+    (~completed, ~around=[], outer: Tile.t, shard, seg: Segment.t, sort) => {
+  let spare_in =
+    lazy(
+      List.exists(
+        around,
+        ~f=
+          fun
+          | Piece.Tile(t) => Tile.has_label(t, ["in"])
+          | _ => false,
+      )
+    );
   let takes_in = before => Option.is_some(Segment.take_in(before));
   let finishes =
     Tile.has_end(Right, outer) || shard == Tile.arity(outer) - 1;
@@ -401,10 +409,16 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
   let reads_again = shard < Tile.r_shard(outer) && Sort.equal(sort, Exp);
   let rec check = (owner, place: Form.Expansion.place, before, seg: Segment.t) =>
     switch (seg) {
-    /* On Tab the closing bracket may still be an offer. Then the
-       following `in` can belong to a newly opened definition. A
-       list like `type t[a in` can move safely before accepting `]`. */
-    | [] => !(in_follows && Id.Set.mem(completed, owner) && takes_in(before))
+    /* While the closer is still an offer, an inner definition
+       can take the outer `in` only if another one can replace it.
+       Otherwise typing just the split leaves the outer form intact. */
+    | [] =>
+      !(
+        Tile.ends_with_in(outer)
+        && Id.Set.mem(completed, owner)
+        && takes_in(before)
+        && Lazy.force(spare_in)
+      )
     | [Tile(t) as piece, ...rest] =>
       let local =
         Tile.is_semi(t) ? place.parent : Segment.next_sort(place.local, t);
@@ -538,7 +552,7 @@ type middle_plan =
     ),
   );
 
-let middle_split_plan = (~completed, t: Tile.t): middle_plan => {
+let middle_split_plan = (~completed, ~around, t: Tile.t): middle_plan => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   /* lo/hi are always present, so interior = all missing within (lo, hi) */
@@ -565,7 +579,7 @@ let middle_split_plan = (~completed, t: Tile.t): middle_plan => {
         && has_content(right)
         && span_fits_sort(left, l_nib.sort)
         && span_fits_sort(right, r_nib.sort)
-        && keeps_forms(~completed, t, m, right, r_nib.sort)
+        && keeps_forms(~completed, ~around, t, m, right, r_nib.sort)
           ? Some((left, right)) : None;
       };
       let pieces = Array.of_list(child);
@@ -2334,11 +2348,14 @@ let rec complete_segment =
     };
     /* Settle a proposed split once. Ranking, display, the completed
        child and any absorbed prefix all use the same plan. */
-    let plan = t => (t, middle_split_plan(~completed, t));
+    let plan = (around, t) => (
+      t,
+      middle_split_plan(~completed, ~around, t),
+    );
     let choose = (subseg, incomplete) =>
       incomplete
       |> List.map(~f=t => {
-           let (_, middle) as candidate = plan(t);
+           let (_, middle) as candidate = plan(subseg, t);
            (
              evidence_rank(subseg, incomplete, t, middle),
              index_of(subseg, t) |> Option.value(~default=0),
@@ -2374,7 +2391,7 @@ let rec complete_segment =
              switch (only_tile) {
              | Some(id) =>
                List.find(incomplete, ~f=(t: Tile.t) => Id.equal(t.id, id))
-               |> Option.map(~f=plan)
+               |> Option.map(~f=plan(subseg))
              | None =>
                List.is_empty(wraps) ? choose(subseg, incomplete) : None
              };
