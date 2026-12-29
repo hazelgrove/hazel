@@ -290,6 +290,8 @@ report. It runs each family in its own process after checking that the
 counter sees loops. It also guards a cache hit on a caret move. When the
 caret moves across `x` in `let x = […] in x`, making the term again must
 take at most twice as much work for a shared 500-item list as for 50 items.
+The same limit applies to saving and looking up the first occurrence of
+`x` in a proof of `(x, (x, …, x))` as the inner tuple grows.
 And reading `n` definitions that all lack their `in`, as after an edit, must
 grow like `n`: the families hold finished programs only.
 

@@ -235,7 +235,7 @@ let laws =
       holds(unresolved_types(mk(exp)))
     ),
     QuickAndSlow.law(
-      ~quick=150,
+      ~quick=75,
       ~count=2000,
       "A name in a proposition means there what statics finds it to mean",
       TypeScopes.arb_program(),
@@ -286,6 +286,29 @@ let declared_in_propositions = {
     ++ "let p : (proof_of type M = Int in module N = M in ?:N end) = ? in ?",
   ];
 };
+
+/* If the binding gives n no type, z sees the two different outer types
+   of n. Otherwise the same module supplies the type in both propositions. */
+let mismatches = (~above, binding) => {
+  let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
+  above
+  ++ "type n = Int in let p : "
+  ++ p
+  ++ " = ? in type n = Bool in (p : "
+  ++ p
+  ++ ")"
+  |> parse_exp
+  |> statics
+  |> Test_Statics_Prelude.errors
+  |> List.length;
+};
+
+let check_binding = (what, expected, bindings) =>
+  test_case("The name n in a proof_of with " ++ what, `Quick, () =>
+    List.iter(bindings, ~f=((above, binding)) =>
+      check(int, above ++ binding, expected, mismatches(~above, binding))
+    )
+  );
 
 let tests = (
   "Statics.TypeBinders",
@@ -571,84 +594,47 @@ let tests = (
         );
       },
     ),
-    /* The definition of `n` gives it no type in each of these, so `z` has the
-       type `n` that is declared above, and the two propositions differ. */
-    test_case(
-      "a name in a proof_of is a module's type only where statics gives it one",
-      `Quick,
-      () => {
-        let mismatches = (~above="", binding) => {
-          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
-          above
-          ++ "type n = Int in let p : "
-          ++ p
-          ++ " = ? in type n = Bool in (p : "
-          ++ p
-          ++ ")"
-          |> parse_exp
-          |> statics
-          |> Test_Statics_Prelude.errors
-          |> List.length;
-        };
-        let check_each = (what, expected) =>
-          List.iter(~f=((above, binding)) =>
-            check(
-              int,
-              what ++ ": " ++ above ++ binding,
-              expected,
-              mismatches(~above, binding),
-            )
-          );
-        check_each(
-          "a value alone",
-          1,
-          [
-            ("", "let n = 1"),
-            /* M is a constructor there. */
-            (
-              "module M = { type T = Int } in type S = + M + B in ",
-              "let n = M",
-            ),
-            (
-              "",
-              "module M = { type T = Int } in type S = + M + B in let n = M",
-            ),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Int } in type U = S in let n = M",
-            ),
-            /* The module is under a `typfun`. */
-            (
-              "",
-              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-            /* A proposition in the proposition */
-            (
-              "",
-              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
-            ),
-            (
-              "",
-              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-        check_each(
-          "a type too",
-          0,
-          [
-            ("", "let n = { type T = Bool; let x = 1 }"),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Bool } in let n = M",
-            ),
-            (
-              "",
-              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-      },
+    check_binding(
+      "a value alone",
+      1,
+      [
+        ("", "let n = 1"),
+        /* M is a constructor there. */
+        ("module M = { type T = Int } in type S = + M + B in ", "let n = M"),
+        ("", "module M = { type T = Int } in type S = + M + B in let n = M"),
+        (
+          "type S = + M + B in ",
+          "module M = { type T = Int } in type U = S in let n = M",
+        ),
+      ],
+    ),
+    check_binding(
+      "a module under a typfun",
+      1,
+      [
+        ("", "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }"),
+        /* A proposition in the proposition */
+        (
+          "",
+          "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
+        ),
+        (
+          "",
+          "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
+        ),
+      ],
+    ),
+    check_binding(
+      "a module that supplies a type",
+      0,
+      [
+        ("", "let n = { type T = Bool; let x = 1 }"),
+        ("type S = + M + B in ", "module M = { type T = Bool } in let n = M"),
+        (
+          "",
+          "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+        ),
+      ],
     ),
     /* The signature's T is Int, but it is not put into the proposition: this
        comes with the new prover (2950). */
