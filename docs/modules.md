@@ -238,9 +238,41 @@ for a client.
 of a block, the parts of a tuple, and the pattern of a `case`. A type that leaves the
 scope of `N` is shown by a name of the module that is still there, `M.T`.
 
-An annotation makes a module of its own, as does a signature around the binding that
-declares it, and so does what computes one: a call, an `if`, a `case`, an element of
-a list.
+A signature that hides a type gives its module a fresh identity. A view that
+keeps every type it declares visible can preserve an existing identity.
+Binding the result of a choice such as an `if`, a `case` or a list lookup
+gives that result a name.
+
+### Calls in paths
+
+A function can return a module. When the function and argument both have
+stable names, a call such as `tickets(Red)` is itself a path. You can use
+`tickets(Red).T` in a type without running the function.
+
+```
+type Desk = { let start : Int } in
+module Red = { let start = 1 } in
+module Blue = { let start = 1 } in
+let tickets : Desk -> { type T; let issue : T; let number : T -> Int } =
+  fun d -> { type T = Int; let issue = d.start; let number = fun n -> n } in
+module Alias = Red in
+let r = tickets(Alias) in
+let t : tickets(Red).T = r.issue in
+tickets(Red).number(t)
+```
+
+This gives `1`. Change the last line to `tickets(Blue).number(t)` and the
+checker marks `t`. A ticket from Red belongs to Red even though the desks
+start at the same number. A second name for `tickets` works too. If the
+function has type parameters, the type arguments also count. For instance,
+when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
+
+A path may contain further calls, selections from modules and constants.
+A signature view such as `(Big : Desk)` can explicitly drop extra members.
+A computed argument, including a choice between desks, needs a name first.
+For example, use `let desk = if b then Red else Blue in` and then
+`tickets(desk).T`. You can also name the whole result once and use its
+members through that name.
 
 ## Running
 
@@ -350,6 +382,12 @@ module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 What a type is called where it is shown is `Naming.called_here`. Which module a
 variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
 `stands_for`), and `Typ.canonical_path` reads a path through it.
+`Typ.resolve_vars` records a value application in a module path as
+`Path(Call(...))`. Type functions still use `TypParamAp`.
+`ModuleHelpers.as_expression` passes the call to ordinary expression
+checking with its original occurrence IDs. Reduction follows the declared
+arrow and any explicit type arguments. `Typ.same_path` compares the binding
+sites of the values and checks type arguments for equality.
 
 `Sig.TypeAbstract` records a label and its parameters. `Typ.read_items`
 keeps references to hidden members relative until it can open them at a

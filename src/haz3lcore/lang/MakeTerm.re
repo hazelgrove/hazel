@@ -1259,6 +1259,7 @@ let sorts_of_holes = (sort: Sort.t, seg: Segment.t): Id.Map.t(Sort.t) => {
 let rec go_s =
         (
           ~holes: Lazy.t(Id.Map.t(Sort.t)),
+          ~inside=`Other,
           s: Sort.t,
           skel: Skel.t,
           level: level,
@@ -1280,7 +1281,13 @@ let rec go_s =
     )
   | Pat => Pat(pat(unsorted(Pat, skel, level)))
   | TPat => TPat(tpat(unsorted(TPat, skel, level)))
-  | Typ => Typ(typ(unsorted(Typ, skel, level)))
+  | Typ =>
+    Typ(
+      typ(
+        ~in_argument=inside == `Argument,
+        unsorted(~inside, Typ, skel, level),
+      ),
+    )
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
   | Mod => Mod(mod_(unsorted(Mod, skel, level)))
@@ -2041,14 +2048,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           Ap(
             l,
             {
-              annotation: {
-                ids: [Id.nullary_ap_flag],
-                secondary: ([], []),
-                incomplete: [],
-                lexeme: None,
-                quoted: None,
-                called: Names([]),
-              },
+              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
               term: Tuple([]),
             },
           )
@@ -2139,8 +2139,27 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
-and typ = unsorted => {
-  let (term, inner_ids) = typ_term(unsorted);
+and typ = (~in_argument=false, unsorted) => {
+  /* A literal argument is the complete operand of a call. Reading
+     literals as types everywhere would change the holes around a
+     misplaced expression, for instance `Int -> 2.5 = ?`. */
+  let (term, inner_ids): (Typ.term, list(Id.t)) =
+    switch (unsorted) {
+    | Op(([(_, (F(Tok(t)), []))], []))
+        when
+          in_argument
+          && (
+            Token.is_bool(t)
+            || Token.is_int(t)
+            || Token.is_float(t)
+            || Token.is_string(t)
+          ) =>
+      switch (fst(exp_term(unsorted))) {
+      | Atom(a) => (Path(Literal(a)), [])
+      | _ => typ_term(unsorted)
+      }
+    | _ => typ_term(unsorted)
+    };
   let lexeme = take_lexeme();
   let ids = ids(unsorted) @ inner_ids;
   /* The delimiters of a constructor application belong to the sum.
@@ -2233,6 +2252,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     }
   | Post(l, tiles) as tm =>
     switch (tiles) {
+    | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
+      switch (l) {
+      | Typ(p) => ret(Path(Instantiate(p, typ_args(arg))))
+      | _ => ret(hole(tm))
+      }
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
        `parse_sum_term` reads a constructor-headed application back as
        a variant with a payload. One whose `)` is still to be typed is the
@@ -2300,6 +2324,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */
     ret(Prod([Labeled(IdTagged.IdTag.mk_internal([id]), l, r)]))
+  | Bin(Typ(p), ([(_, (F(Compound(TypeAsc)), []))], []), Typ(t)) =>
+    ret(Path(Narrow(p, t)))
   | Bin(Typ(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
     ret(Path(Select(l, TypeStep, r)))
   | Bin(Typ(l), ([(_id, (F(Compound(DoubleDot)), []))], []), Label(r)) =>
@@ -2671,7 +2697,9 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+and unsorted =
+    (~holes, ~inside=`Other, sort: Sort.t, skel: Skel.t, level: level)
+    : unsorted => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -2736,7 +2764,17 @@ and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
            let level = level_of(kid);
            let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
-           go_s(~holes, s, skel_of(~sort=s, level), level);
+           /* A grouping pair cannot by itself turn a literal into
+              a call argument. The unfinished postfix can still be
+              molded as Parens. */
+           let inside =
+             switch (t.form, skel) {
+             | (Compound(Ap | Parens), Post(_)) => `Argument
+             | (Compound(Parens), _) when inside == `Argument => `Argument
+             | (Compound(Parens), _) => `Parens
+             | _ => `Other
+             };
+           go_s(~holes, ~inside, s, skel_of(~sort=s, level), level);
          })
     };
 
@@ -2747,6 +2785,10 @@ and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
     switch (Aba.first_a(root), s) {
     | (Grout(_), _) when between_lines => sort
+    /* The left of a signature view in a call, `F((M : S))`, is a path. */
+    | (Tile({ form: Compound(TypeAsc), _ }), _)
+        when inside != `Other && sort == Typ =>
+      Typ
     /* A bare labeled entry beside a signature gap belongs to the signature,
        just as after a semicolon. As a singleton tuple it would gain parens
        and turn the preceding piece into a call. */

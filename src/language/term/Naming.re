@@ -28,6 +28,14 @@ let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
   | Parens(t)
   | Projector(_, t) => can_read(~as_root, ctx, t)
   | Path(Select(t, _, _)) => can_read(~as_root=true, ctx, t)
+  | Path(Literal(_)) => true
+  | Path(Call(_) | Instantiate(_) | Narrow(_)) =>
+    Option.is_none(
+      TypWalk.find_root(~f=Fn.non(is_readable(~as_root=true, ctx)), name),
+    )
+    && List.for_all(TypWalk.path_types(name), ~f=t =>
+         List.for_all(Typ.free_vars(t), ~f=is_free_var_readable(ctx))
+       )
   | ProdProjection(t, _) => can_read(ctx, t)
   | TypParamAp(fn, arg) =>
     can_read(ctx, fn)
@@ -159,7 +167,7 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
   let via = (from, to_) => {
     let (head, args) = Typ.head_and_args(from);
     let matches = name =>
-      Typ.fast_equal(from, name)
+      Typ.same_path(~same_type=same_type(ctx), from, name)
       || !List.is_empty(args)
       && {
         let (fn, given) = Typ.head_and_args(name);

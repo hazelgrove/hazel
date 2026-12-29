@@ -218,7 +218,10 @@ let rows_of: family => list(row) =
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
+  | ApExpTyp => [
+      mk_post_c(L, P.ap, Exp, [Typ]),
+      mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+    ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
   | ProofOf => [mk_op_c(L, Typ, [Exp])]

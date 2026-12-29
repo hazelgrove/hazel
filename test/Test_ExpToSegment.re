@@ -36,14 +36,7 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t = () => {
-      ids: [Id.invalid],
-      secondary: IdTagged.IdTag.empty_secondary,
-      incomplete: [],
-      lexeme: None,
-      quoted: None,
-      called: Names([]),
-    };
+    let default_value: unit => IdTagged.IdTag.t = () => IdTagged.IdTag.temp();
   });
 /* What the result of [program] prints as. */
 let shown_result = (program: string): string =>

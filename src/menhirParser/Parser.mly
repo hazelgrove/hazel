@@ -63,6 +63,8 @@ let rec open_for_colon = function
   | ProdExtension (t1, t2)
   | ModuleProjection (t1, t2)
   | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
+  | PathLiteral _ | PathAsc _ -> false
+  | PathInst (t, _)
   | TypParamAp (t, _) -> open_for_colon t
   | TypTuple _
   | ParenTyp _
@@ -102,6 +104,7 @@ let rec typ_end = function
       | Some (Variant _) | None -> OtherTyp)
   | ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
   | NatType | VoidType | UnknownType _ | TupleType _ | ArrayType _ | TypVar _
+  | PathLiteral _ | PathInst _ | PathAsc _
   | TypParamAp (_, _) | TypTuple _ | ProofOfType _ | LabelType _ | ExplicitNonlabelType | TupLabelType (_, _)
   | IndicationTyp _ | Sig _ -> OtherTyp
 
@@ -126,6 +129,7 @@ let rec typ_proj_rhs = function
   | ( ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
     | NatType | VoidType | SumTyp _ | UnknownType EmptyHole | TupleType _
     | ArrayType _ | ArrowType (_, _) | BinHoleTyp (_, _) | TypVar _
+    | PathLiteral _ | PathInst _ | PathAsc _
     | InvalidTyp _ | TypParamAp (_, _) | TypTuple _ | PolyType (_, _)
     | TypAbsType (_, _) | RecType (_, _) | LabelType _
     | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _) | ModuleProjection (_, _)
@@ -598,6 +602,7 @@ typAtom:
     | l = QUOTED_LABEL { LabelType(l) }
     | UNIT { TupleType([]) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    | OPEN_PAREN; p = typ; COLON; s = typ; CLOSE_PAREN { PathAsc(p,s) }
     | t = labeledSingletonTyp { ParenTyp(t) }
     | t = listTyp { t }
 
@@ -630,7 +635,26 @@ typ_proj:
     | t = typ_operand { t }
     | t1 = typ_proj; DOT; t2 = typ_operand { ModuleProjection(left_typ t1, typ_proj_rhs t2) }
     | t1 = typ_proj; DOUBLE_DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
-    | t = typ_proj; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
+    | t = typ_proj; OPEN_PAREN; arg = pathOrType; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(left_typ p, a) }
+    (* At the close of @<...> the token >. ends the instantiation and
+       projects. In an expression inside the argument it still compares. *)
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN_FLOAT; t = typ_operand
+        { ModuleProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+
+(* A value call in a module path and a type application share parentheses.
+   Only a value path can include constants and explicit signature views. *)
+%inline pathOrType:
+    | a = typArgs { a }
+    | l = pathLiteral { l }
+
+pathLiteral:
+    | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }
+    | i = INT { PathLiteral (Int i) }
+    | f = FLOAT { PathLiteral (Float f) }
+    | s = STRING { PathLiteral (String s) }
+    | TRUE { PathLiteral (Bool true) }
+    | FALSE { PathLiteral (Bool false) }
 
 (* A binder type. `body` is the type sort its body is of. *)
 %inline binderTyp(body):
@@ -927,6 +951,8 @@ exp:
     | s = INVALID { InvalidExp(s) }
     |  WILD {Deferral}
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, ty) }
+    | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN_FLOAT; label = exp
+        { Dot(TypAp(after_asc e, ty), label) } %prec DOT
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
         (* Conversion runs after the parser's fallback handler. Only pass it

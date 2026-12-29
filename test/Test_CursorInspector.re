@@ -1051,6 +1051,40 @@ let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case(
+      "a call in a path shows the result signature",
+      `Quick,
+      () => {
+        let program = "let make : poly a -> Int -> { type Item = a } = ? in let x : make@<Bool>(1).Item = true in x";
+        let info =
+          find(
+            infos(program),
+            ~f=
+              fun
+              | InfoTyp({ user_term: { term: Path(Call(_)), _ }, _ }) =>
+                true
+              | _ => false,
+          );
+        let shown = ref("");
+        ignore(inspect(~text_out=shown, info));
+        check(
+          bool,
+          shown^,
+          true,
+          in_order(
+            [
+              "make",
+              "Bool",
+              "1",
+              "is a module with signature",
+              "Item",
+              "Bool",
+            ],
+            shown^,
+          ),
+        );
+      },
+    ),
     module_path_links,
     module_member_views,
     binding_spellings,

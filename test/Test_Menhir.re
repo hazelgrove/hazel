@@ -1617,27 +1617,33 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "if a then b else x : A - 1",
           ],
         ),
-        /* The editor reads each of these as part of the type. */
-        gives_up_on_each_test(
-          "an argument after an expression's bare ascription",
+        /* The application belongs to the ascribed type. A path can
+           still be missing its final dot and type member. */
+        agrees_on_each_test(
+          "path arguments in a bare ascription",
           [
             "x : A(1)",
             "x : Int(1)",
-            "x : A(a=1)",
-            "x : A(_=1)",
-            "x : A()",
             "x : A@<B>",
             "x : A -> B(1)",
-            "x : A -> B()",
             "x : A -> B@<C>",
             "x : A : B(1)",
             "1 + x : A(1)",
             "fun y -> x : A(1)",
+            "let x : Int(1) = 1 in 2",
+            "let x : F(A).T = 1 in 2",
+            "fun y : F@<B>(A).T -> y",
           ],
         ),
         gives_up_on_each_test(
-          "an argument after a pattern's bare ascription",
-          ["let x : A() = 1 in 2", "let x : Int(1) = 1 in 2"],
+          "an expression argument after a bare ascription",
+          [
+            "x : A(a=1)",
+            "x : A(_=1)",
+            "x : A()",
+            "x : A -> B()",
+            "let x : A() = 1 in 2",
+          ],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",

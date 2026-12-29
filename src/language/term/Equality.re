@@ -1254,6 +1254,7 @@ let equality_with =
       && receiver(p, q)
       && label(alphas_exp, alphas_typ, l, m)
     | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
+    | (Path(Call(p, a)), Path(Call(q, b)))
     | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
     | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
       receiver(p, q) && typ'(a, b)

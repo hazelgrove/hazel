@@ -37,8 +37,15 @@ let map_parts = (f: t => t, ty: t): t => {
     | ProdProjection(ty, label) => ProdProjection(f(ty), label)
     | Path(Select(p, kind, l)) => Path(Select(f(p), kind, l))
     | Path(Literal(a)) => Path(Literal(a))
-    | Path(Instantiate(p, t)) => Path(Instantiate(f(p), f(t)))
-    | Path(Narrow(p, t)) => Path(Narrow(f(p), f(t)))
+    | Path(Call(fn, arg)) =>
+      let fn = f(fn);
+      Path(Call(fn, f(arg)));
+    | Path(Instantiate(p, t)) =>
+      let p = f(p);
+      Path(Instantiate(p, f(t)));
+    | Path(Narrow(p, t)) =>
+      let p = f(p);
+      Path(Narrow(p, f(t)));
     | Rec(tp, ty) => Rec(tp, f(ty))
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
@@ -159,12 +166,88 @@ let has_module_path =
     }
   );
 
+/* The stable expression inside a type. The continuation descends
+   through value positions. A type argument or the signature of a
+   view is a type in the enclosing context. Before resolution the
+   parser still writes each value application as TypParamAp. */
+let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
+  /* Only a call forks. A repeated argument can be a shared path,
+     for example after let b = f(a)(a). */
+  let shared = lazy(ObjectTable.create());
+  let rec go = (p: t) =>
+    switch (p.term) {
+    | Path(Call(_)) =>
+      ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
+    | _ => f(below, p)
+    }
+  and below = (p: t) => {
+    let (term, wrap) = IdTagged.unwrap(p);
+    let apply = (m, t, make) => {
+      let q = go(m);
+      let u = in_type(t);
+      phys_equal(q, m) && phys_equal(t, u) ? p : wrap(make(q, u));
+    };
+    switch (term) {
+    | Path(Instantiate(m, t)) =>
+      apply(m, t, (q, u) => Path(Instantiate(q, u)))
+    | Path(Narrow(m, t)) => apply(m, t, (q, u) => Path(Narrow(q, u)))
+    | TypParamAp(m, t) when !written =>
+      apply(m, t, (q, u) => TypParamAp(q, u))
+    | Parens(_)
+    | Projector(_)
+    | Path(Select(_) | Call(_))
+    | ProdProjection(_)
+    | TypParamAp(_) => map_parts(go, p)
+    | _ => p
+    };
+  };
+  go(path);
+};
+let map_path_types = (f, p) =>
+  map_value_path(~written=true, ~in_type=f, (go, t) => go(t), p);
+
+/* The first free value a client cares about, in source order.
+   Asking about a path never descends into its embedded types. */
+let find_root = (~f, path) => {
+  let found = ref(None);
+  ignore(
+    map_value_path(
+      (go, p) =>
+        switch (found^, p.term) {
+        | (Some(_), _) => p
+        | (None, Var(x)) =>
+          if (f(x)) {
+            found := Some(x);
+          };
+          p;
+        | _ => go(p)
+        },
+      path,
+    ),
+  );
+  found^;
+};
+
+let path_types = p => {
+  let types = ref([]);
+  ignore(
+    map_path_types(
+      t => {
+        types := [t, ...types^];
+        t;
+      },
+      p,
+    ),
+  );
+  List.rev(types^);
+};
+
 /* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
    of `m.t`, nor what an unknown type was made of. */
 let types_in = (ty: t): list(t) =>
   switch (ty.term) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
-  | Path(Select(m, _, _))
+  | Path(Select(m, _, _)) => path_types(m)
   | ProdProjection(m, _) when is_name(m) => []
   | Unknown(_) => []
   /* Each of its lines quantifies its own (ImplicitQuantification). */
@@ -252,6 +335,9 @@ let free_vars_by =
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(Closed(_))
+    /* The function and argument may share a long prefix through
+       second names, as in let y = f(x)(x). */
+    | Path(Call(_))
     | ProdExtension(_) =>
       ObjectTable.find_or_add(table, ty, () => of_parts(ty))
     | Sig(Open(items)) when !types_only =>

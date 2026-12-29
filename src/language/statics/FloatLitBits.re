@@ -208,8 +208,9 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
   | Path(Select(t, _, l))
   | ProdProjection(t, l) => label(typ(acc, t), l)
-  | Path(Literal(_)) => acc
-  | Path(Instantiate(p, t) | Narrow(p, t)) => typ(typ(acc, p), t)
+  | Path(Literal(a)) => atom(acc, a)
+  | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) =>
+    typ(typ(acc, p), t)
   | Sum(m) => list(variant, acc, m)
   | Prod(l) => list(tuple_entry(typ), acc, l)
   | TypTuple(l) => list(typ, acc, l)
@@ -302,7 +303,11 @@ and type_provenance = (acc, prov: TermBase.type_provenance) =>
 
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
-  | VarEntry({ typ: t, _ })
+  | VarEntry({ typ: t, stands_for, member_aliases, _ }) =>
+    let acc = Option.fold(stands_for, ~init=typ(acc, t), ~f=typ);
+    List.fold(member_aliases, ~init=acc, ~f=(acc, (a, b)) =>
+      typ(typ(acc, a), b)
+    );
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => acc

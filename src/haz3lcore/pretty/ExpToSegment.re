@@ -562,7 +562,7 @@ let rec sides = (piece: Any.t): sides => {
   | Typ(t) =>
     switch (t.term) {
     | Path(Literal(_)) => closed
-    | Path(Instantiate(_)) => postfix(Precedence.type_dot)
+    | Path(Call(_) | Instantiate(_)) => postfix(Precedence.type_dot)
     | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
     | Path(Select(_, _, l))
     | ProdProjection(_, l) => before_field(Precedence.type_dot, l)
@@ -718,7 +718,8 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | Prod(entries) =>
     List.exists(entries, ~f=entry => holds(TupleEntry.value(entry)))
   | Path(Literal(_)) => false
-  | Path(Instantiate(t1, t2) | Narrow(t1, t2)) => holds(t1) || holds(t2)
+  | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2)) =>
+    holds(t1) || holds(t2)
   | Path(Select(t, _, _))
   | ProdProjection(t, _)
   | TypParamAp(t, _) => holds(t)
@@ -2080,10 +2081,14 @@ and parenthesize_typ =
     enclosed(inner);
   | Label(_) => typ
   | Path(Literal(_)) => typ
+  | Path(Call(f, x)) =>
+    Path(Call(parenthesize_typ(f), parenthesize_typ(x))) |> rewrap
   | Path(Instantiate(p, t)) =>
     Path(Instantiate(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>
-    Path(Narrow(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
+    Path(Narrow(parenthesize_typ(p), parenthesize_typ(t)))
+    |> rewrap
+    |> enclosed
   | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
     let t =
@@ -2996,6 +3001,7 @@ let mk_form =
     | PreserveExact =>
       /* In PreserveExact mode, children already have stored secondary wrapped */
       children
+    | AutoFormat when sort == Typ && fam == ApExpTyp => children
     | AutoFormat =>
       Aba.map_abas(
         ((l, child, r)) => pad_child(~left_sort=sort, l, child, r),
@@ -4781,8 +4787,14 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
 and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
-  /* Use settings-aware concatenation and form building */
   let (@) = concat_segment(~secondary=settings.secondary);
+  /* The delimiter closing a type argument cannot join the next
+     token in M@<A>.T or f@<A>(x). */
+  let postfix = (t: Typ.t, left, right) =>
+    switch (t.term) {
+    | Path(Instantiate(_)) => list_append(left, right)
+    | _ => left @ right
+    };
   let mk_form = (~sort=Sort.Typ, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   /* Wrap a segment with secondary from a variant annotation */
@@ -4911,12 +4923,16 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Literal(a)) =>
     wrap(
       typ,
-      text_to_pretty(Typ.rep_id(typ), Sort.Typ, Atom.to_literal(a)),
+      text_to_pretty(
+        Typ.rep_id(typ),
+        Sort.Typ,
+        atom_lexeme(~settings, typ.annotation, a),
+      ),
     )
   | Path(Instantiate(p, t)) =>
     let+ p = go(p)
     and+ t = go(t);
-    wrap(typ, p @ [mk_form(ApExpTyp, Typ.rep_id(typ), [t])]);
+    wrap(typ, list_append(p, [mk_form(ApExpTyp, Typ.rep_id(typ), [t])]));
   | Path(Narrow(p, t)) =>
     let+ p = go(p)
     and+ t = go(t);
@@ -4928,11 +4944,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       | ProdProjection(_) => DoubleDot
       | _ => Dot
       };
-    let+ t = go(t);
+    let+ prefix = go(t);
     wrap(
       typ,
-      t
-      @ [mk_form(form, typ |> Typ.rep_id, [])]
+      postfix(t, prefix, [mk_form(form, typ |> Typ.rep_id, [])])
       @ label_to_seg(~settings, ~around=Sort.Typ, l),
     );
   | ProdExtension(t1, t2) =>
@@ -4979,11 +4994,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(TypAbs, id, [tp])] @ t);
+  | Path(Call(t1, t2))
   | TypParamAp(t1, t2) =>
     let id = typ |> Typ.rep_id;
-    let+ t1 = go(t1)
+    let+ prefix = go(t1)
     and+ t2 = go(t2);
-    wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
+    wrap(typ, postfix(t1, prefix, [mk_form(Ap, id, [t2])]));
   | TypTuple([]) => wrap(typ, [])
   | TypTuple([t, ...ts]) =>
     /* The bare argument list of `T(a, b)`: its parens are the enclosing

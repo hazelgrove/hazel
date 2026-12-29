@@ -1,8 +1,8 @@
-/* What the value of an expression is another name for: a module, by its path;
-   the parts of a tuple, in the order of the fields of its type; or nothing. */
+/* A second name can denote a stable value, the exported paths of a
+   module, or parts of a tuple in the order of its type's fields. */
 type named =
   | Nothing
-  | Module(Typ.t, Ctx.t)
+  | Value(Typ.t, Ctx.t)
   | Members(list((string, Typ.t, Ctx.module_aliases, Ctx.t)))
   | Parts(list(named));
 
@@ -60,26 +60,12 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
       }),
     ) =>
     Parts([named_at(m, e, Some(pre_labeled_info))])
-  | (Var(_) | Constructor(_), Some({ ctx, _ })) =>
-    switch (ModuleHelpers.path_root(ctx, e)) {
-    | Some({ name, typ, _ }) when Typ.is_module(ctx, typ) =>
-      Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp), ctx)
-    | Some(_)
-    | None => Nothing
-    }
-  | (Dot(_), Some({ ctx, elab_syn_ty, _ }))
-      when Typ.is_module(ctx, elab_syn_ty) =>
-    let root = e =>
-      switch (named_by(m, e)) {
-      | Module(path, _) => Some(path)
-      | Members(_)
-      | Parts(_)
-      | Nothing => None
-      };
-    ModuleHelpers.path_of(~root, m, e)
-    |> Option.value_map(~default=Nothing, ~f=path =>
-         Module(Typ.canonical_path(ctx, path), ctx)
-       );
+  | (
+      Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
+      Some({ ctx, marks: [], _ }),
+    ) =>
+    ModuleHelpers.path_of(ctx, m, e)
+    |> Option.value_map(~default=Nothing, ~f=path => Value(path, ctx))
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
       ModuleExp(_, _, e) |
@@ -158,6 +144,7 @@ let bind_owners = (~inner, m, e, ty, paths) => {
     | _ => []
     };
   let remaining = ref(None);
+  let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
   let on_path = (~up, path) =>
     if (!List.mem(paths, path, ~equal=Typ.fast_equal)) {
       None;
@@ -173,13 +160,11 @@ let bind_owners = (~inner, m, e, ty, paths) => {
                   root: ValueRoot(label),
                 }),
               );
-            let bind = p =>
-              Option.some_if(Typ.fast_equal(p, exported), root);
-            Typ.fast_equal(exported, owner)
+            let bind = p => Option.some_if(same(p, exported), root);
+            same(exported, owner)
               ? Some(root)
               : List.find_map(aliases, ~f=((from, to_)) =>
-                  Typ.fast_equal(to_, owner)
-                    ? Typ.rebase(~find=bind, from) : None
+                  same(to_, owner) ? Typ.rebase(~find=bind, from) : None
                 );
           },
         );
@@ -204,7 +189,7 @@ let rec paths_of_vars =
         (m: StaticsBase.Map.t, pat: Pat.t, named: named)
         : list((TyVar.t, named)) =>
   switch (pat.term, named) {
-  | (Var(x), (Module(_) | Members(_)) as named) => [
+  | (Var(x), (Value(_) | Members(_)) as named) => [
       (TyVar.at(x, Binder(Pat.rep_id(pat))), named),
     ]
   | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(m, pat, named)
@@ -228,9 +213,20 @@ let rec paths_of_vars =
     | Some(_)
     | None => []
     };
+  | (Asc(p, _), _) =>
+    switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
+    | Some({ syn_ty: ty, ctx, marks: [], _ })
+        when !Typ.hides_members(ctx, ty) =>
+      let named =
+        switch (named) {
+        | Value(path, inside) =>
+          Value(Typ.value_view(ctx, path, ty), inside)
+        | _ => named
+        };
+      paths_of_vars(m, p, named);
+    | _ => []
+    }
   | (Var(_) | Tuple(_), _)
-  /* An annotation makes a module of its own. */
-  | (Asc(_), _)
   | (
       Wild | Atom(_) | Constructor(_) | Ap(_) | Cons(_) | ListLit(_) |
       LabelLit(_) |
@@ -242,20 +238,29 @@ let rec paths_of_vars =
     []
   };
 
-let rec depth = (path: Typ.t): int =>
-  switch (Typ.term_of(path)) {
-  | Path(Select(left, _, _))
-  | ProdProjection(left, _) => 1 + depth(left)
-  /* A path's root. */
-  | _ => 0
-  };
+/* Sort owners before the expressions that use them. Aliases can
+   share both operands of a call. The depth depends on the path alone. */
+let depth = {
+  let calls = ObjectTable.create();
+  let rec depth = (path: Typ.t) =>
+    switch (Typ.term_of(path)) {
+    | Path(Call(f, x)) =>
+      ObjectTable.find_or_add(calls, path, () =>
+        1 + Int.max(depth(f), depth(x))
+      )
+    | Path(Instantiate(left, _) | Select(left, _, _))
+    | ProdProjection(left, _) => 1 + depth(left)
+    | _ => 0
+    };
+  depth;
+};
 
 /* Binding an item already found the paths of all the parts of its
    pattern. Keep those of exported modules while their context is here,
    including a fresh name for a module with no other name. */
 let exported = (ctx, entries) =>
   List.filter_map(entries, ~f=((label, entry: Ctx.var_entry)) =>
-    if (Typ.is_module(ctx, entry.typ)) {
+    if (Option.is_some(entry.stands_for) || Typ.is_module(ctx, entry.typ)) {
       switch (entry.stands_for) {
       | Some(path) => Some((label, path, Typ.member_aliases(ctx, path)))
       | None =>
@@ -295,20 +300,36 @@ let note =
     : bindings => {
   let is_declared = ((x, _)) =>
     List.mem(declared, TyVar.written(x), ~equal=String.equal);
-  let is_bound = path =>
-    Typ.long_path_root(path)
-    |> Option.exists(~f=root =>
-         Option.is_some(Ctx.lookup_var_named(ctx, root))
-       );
+  let is_bound = (ctx, path) =>
+    List.for_all(Typ.free_vars(path), ~f=Typ.is_bound(ctx));
   let paths =
     paths_of_vars(m_pat, pat, named_by(m_def, def))
     |> List.filter(~f=Fn.non(is_declared))
     |> List.concat_map(~f=((x, named)) =>
          switch (Ctx.lookup_var_named(scope, x)) {
-         | Some({ name, typ, _ }) when Typ.is_module(scope, typ) =>
+         | Some({ name, _ }) =>
            let root = Typ.temp(Var(name));
            switch (named) {
-           | Module(path, inside) => [
+           | Value(written, inside) =>
+             let path = Typ.canonical_path(inside, written);
+             /* The identity is independent of spelling. Keep the latter
+                for a client outside this temporary binding. */
+             let path =
+               switch (written.term) {
+               | Path(Call(_) | Instantiate(_) | Narrow(_))
+                   when !phys_equal(written, path) =>
+                 IdTagged.with_called(
+                   [
+                     {
+                       name: written,
+                       args: [],
+                     },
+                   ],
+                   path,
+                 )
+               | _ => path
+               };
+             [
                {
                  name,
                  destination: root,
@@ -316,7 +337,7 @@ let note =
                  aliases: Typ.member_aliases(inside, path),
                  inside,
                },
-             ]
+             ];
            | Members(members) =>
              List.map(members, ~f=((label, path, aliases, inside)) =>
                {
@@ -330,7 +351,6 @@ let note =
            | Nothing
            | Parts(_) => []
            };
-         | Some(_)
          | None => []
          }
        );
@@ -353,9 +373,17 @@ let note =
                (own, notes, next),
                { name, destination, path, aliases, inside },
              ) => {
-            let find = path => List.Assoc.find(own, path, ~equal=Typ.equal);
+            let find = path =>
+              List.Assoc.find(
+                own,
+                path,
+                ~equal=
+                  Typ.same_path(~same_type=Typ.equal_up_to_aliases(inside)),
+              );
             let survives =
-              is_bound(path) ? Some(path) : Typ.rebase(~find, path);
+              is_bound(ctx, path)
+                ? Some(path)
+                : Option.filter(Typ.rebase(~find, path), ~f=is_bound(scope));
             switch (survives) {
             | Some(to_) =>
               let notes =

@@ -44,8 +44,9 @@ let head = (ty: Typ.t): Typ.term =>
    against this module's choice of representation. References to an
    enclosing signature, and those bound further in, stay put. */
 let instance = lookup =>
-  Typ.map_dependencies(~f=(~out, path, ty) =>
-    out == 0 ? Option.value(lookup(path), ~default=unknown) : ty
+  Typ.map_dependencies(~f=(~out, ~call, path, ty) =>
+    out == 0
+      ? call ? unknown : Option.value(lookup(path), ~default=unknown) : ty
   );
 
 /* A seal publishes each abstract declaration as a type member with

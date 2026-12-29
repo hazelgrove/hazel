@@ -161,6 +161,7 @@ type t =
       actual: int,
     })
   | TypDuplicateConstructor(Constructor.t)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
   | TypDotOnType(Typ.t, Label.t)
@@ -261,6 +262,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | HiddenType(_)

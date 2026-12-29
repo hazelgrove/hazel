@@ -3332,6 +3332,31 @@ module Abstract = {
       );
     let path = make ++ "@<Int>(A)";
     let declarations = pre ++ "let m=" ++ path ++ " in ";
+    /* A view that actually drops a member is needed again when its
+       local name disappears. Its printed type must still check. */
+    let wide = pre ++ "module W={let tag=1;let more=true} in ";
+    let call = maker => maker ++ "@<Int>((W:Key))";
+    let through =
+      e.d.other_first
+        ? fmt("module B:Key=W in %s@<Int>(B).x", make)
+        : fmt("let b=(W:Key) in %s@<Int>(b).x", make);
+    let observe = rhs => {
+      let source =
+        wide ++ fmt("let it=(%s) in %s.read(it)", rhs, call(make));
+      let c = closed(source);
+      let (ctx, ty) = at_it(c);
+      let text = inspect(ctx, ty);
+      reads(source, ctx, ty, text);
+      public_observation(c, "0");
+      text;
+    };
+    expect(
+      wide,
+      "a signature view survives its temporary name",
+      observe(call(make) ++ ".x"),
+      observe(through),
+    );
+    ignore(reject(wide ++ make ++ "@<Int>(W).x"));
     let arg = e.d.other_first ? "N" : "Int";
     let same =
       by(
@@ -3361,6 +3386,65 @@ module Abstract = {
       pre ++ "let one=" ++ unstable ++ " in one.read(one.x)",
       "0",
     );
+  };
+
+  /* A hidden input whose representation is also used for a fresh
+     result. The parameter can be shadowed before the module is built.
+     A temporary name at any call may disappear before the type is
+     inspected. Check both the printed path and the type it denotes. */
+  let nested_calls = e => {
+    let pre =
+      scope(e, e.repr, false)
+      ++ fmt("module Rival:Id=%s in ", implementation(e, e.repr, true))
+      ++ "let make:Id -> Id=fun m -> let k=m in "
+      ++ (e.d.shadow ? "let m=Rival in " : "")
+      ++ "{type T=k.T; let x=k.x; let y=k.y; let step=k.step; let read=k.read} in let g=make in ";
+    let depth = 2 + List.length(e.d.inside);
+    let rec nest = (maker, n, root) =>
+      n == 0 ? root : fmt("%s(%s)", maker, nest(maker, n - 1, root));
+    let path = nest("make", depth, "A");
+    let index = e.d.int_;
+    let observe = rhs => {
+      let source =
+        pre
+        ++ by(
+             e.d,
+             "A",
+             b => {
+               let at = nest("g", depth, b);
+
+               fmt(
+                 "let it=(%s) in %s.read((it:%s.T))",
+                 rhs(b, at),
+                 path,
+                 at,
+               );
+             },
+           );
+      let c = closed(source);
+      let (ctx, ty) = at_it(c);
+      let shown = inspect(ctx, ty);
+      reads(source, ctx, ty, shown);
+      reads(source, ctx, ty, path ++ ".T");
+      public_observation(c, number(index));
+      shown;
+    };
+    let field = "." ++ named(index);
+    let direct = observe((_, at) => at ++ field);
+    let cut = e.d.other_first ? 1 : depth;
+    let via =
+      observe((b, _) =>
+        fmt(
+          "let tmp=%s in %s%s",
+          nest("g", cut, b),
+          nest("g", depth - cut, "tmp"),
+          field,
+        )
+      );
+    expect(pre, "inspected after the second name leaves", direct, via);
+    let bad =
+      pre ++ fmt("%s.read(%s%s)", nest("make", depth, "Rival"), path, field);
+    ignore(reject(bad));
   };
 
   let law = (~aims=[], ~quick=3, ~count=72, name, holds) => {
@@ -3526,6 +3610,17 @@ module Abstract = {
       "the same function on the same path denotes one type",
       applicative(~short=false),
     );
+  let nested_law =
+    law(
+      ~aims=[
+        representation,
+        ("shadowed maker parameter", e => e.d.shadow),
+        ("names for inner calls", e => e.d.other_first),
+        ("four calls", e => List.length(e.d.inside) == 2),
+      ],
+      "naming a nested call preserves the displayed type and the result",
+      nested_calls,
+    );
   let constant_law =
     law(
       ~aims=[representation, ("named constants", e => e.d.other_first)],
@@ -3556,7 +3651,7 @@ type stage =
   | Hidden
   | Calls
   | Short;
-let stage = Hidden;
+let stage = Calls;
 let variable_equality = true;
 let tests = {
   open Abstract;
@@ -3564,9 +3659,10 @@ let tests = {
     switch (stage) {
     | Visible => []
     | Hidden => hidden_laws
-    | Calls => hidden_laws @ [calls, constant_law]
+    | Calls => hidden_laws @ [calls, nested_law, constant_law]
     | Short =>
-      hidden_laws @ [calls, constant_law, short_visible_law, short_calls]
+      hidden_laws
+      @ [calls, nested_law, constant_law, short_visible_law, short_calls]
     };
   (
     "Module name laws",

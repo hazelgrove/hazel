@@ -421,6 +421,7 @@ let core_mark_err_view =
     | TypParamApplyArityMismatch(_)
     | TypFunApplyArityMismatch(_)
     | TypDuplicateConstructor(_)
+    | TypWantPath
     | TypWantTypeFoundAp
     | TypWantProduct(_)
     | HiddenType(_)
@@ -809,6 +810,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     ]
   | TypWantConstructorFoundAp
   | TypWantConstructorFoundType(_) => [text("Expected a constructor")]
+  | TypWantPath => [text(Haz3lcore.ErrorPrint.want_path)]
   | TypWantTypeFoundAp => [text("Must be part of a sum type")]
   | TypDuplicateConstructor(name) => [
       view_typ_name(~globals, name),
@@ -982,6 +984,7 @@ let exp_mark_err_view =
           TypParamApplyArityMismatch(_) |
           TypFunApplyArityMismatch(_) |
           TypDuplicateConstructor(_) |
+          TypWantPath |
           TypWantTypeFoundAp |
           TypWantProduct(_) |
           HiddenType(_) |
@@ -1162,6 +1165,7 @@ let exp_mark_err_view =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -1408,6 +1412,7 @@ let mod_view =
       TypFreeTypeVariable(_) |
       TypVariableCalled(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
@@ -1564,6 +1569,7 @@ let tpat_view =
       | TypParamApplyArityMismatch(_)
       | TypFunApplyArityMismatch(_)
       | TypDuplicateConstructor(_)
+      | TypWantPath
       | TypWantTypeFoundAp
       | TypWantProduct(_)
       | TypEntryDependsOnItself(_)
@@ -1703,6 +1709,7 @@ let label_info_view =
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypDotOnType(_) |
@@ -1799,6 +1806,7 @@ let sig_view =
       TypFreeTypeVariable(_) |
       TypVariableCalled(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
@@ -1867,6 +1875,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |

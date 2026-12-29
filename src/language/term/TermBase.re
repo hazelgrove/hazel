@@ -154,7 +154,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
   | Path(Literal(_)) => []
-  | Path(Instantiate(t1, t2) | Narrow(t1, t2))
+  | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -232,6 +232,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Projector(_, ty) => go(ty)
     | Path(Select(ty, _, label))
     | ProdProjection(ty, label) => in_label(label) || go(ty)
+    /* A literal in an expression in a type has a value, even
+       though its representation has no separate Exp node. */
+    | Path(Literal(_)) => !through_signatures
     | Path(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Rec(tp, ty)
     | Poly(tp, ty)
@@ -1111,6 +1114,8 @@ and Typ: {
         | Path(Select(t, kind, l)) =>
           Path(Select(typ_map_term(t), kind, label_map_term(l)))
         | Path(Literal(a)) => Path(Literal(a))
+        | Path(Call(l, r)) =>
+          Path(Call(typ_map_term(l), typ_map_term(r)))
         | Path(Instantiate(l, r)) =>
           Path(Instantiate(typ_map_term(l), typ_map_term(r)))
         | Path(Narrow(l, r)) =>

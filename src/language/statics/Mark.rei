@@ -144,6 +144,7 @@ type t =
       actual: int,
     })
   | TypDuplicateConstructor(Constructor.t)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
   | TypDotOnType(Typ.t, Label.t)

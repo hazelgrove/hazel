@@ -4963,7 +4963,7 @@ let binder_property_tests = {
     | List(body)
     | Path(Select(body, _, _))
     | ProdProjection(body, _) => [body]
-    | Path(Instantiate(p, t) | Narrow(p, t)) => [p, t]
+    | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) => [p, t]
     | Path(Literal(_)) => []
     | Arrow(a, b) => [a, b]
     | Prod(entries) => List.map(~f=TupleEntry.value, entries)

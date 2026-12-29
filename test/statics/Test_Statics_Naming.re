@@ -346,7 +346,8 @@ let shown_tests = [
       "(n, k, [a:n.T, b:k.T, c])",
       "n.T",
     );
-    check(whole, "(n:{type T=Int}, [a:n.T, b:M.T, c])", "Int");
+    /* A view that leaves T manifest preserves the identity of M. */
+    check(whole, "(n:{type T=Int}, [a:n.T, b:M.T, c])", "M.T");
     check("({type T=Int}, [?,?,?])", "(n, [a:n.T, b:M.T, c])", "Int");
   }),
   test("An anonymous field keeps its name beside a named projection", () => {

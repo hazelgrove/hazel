@@ -1,11 +1,13 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-/* The variable that [e] is, if it can be the root of a path. */
-let path_root: (Ctx.t, Exp.t) => option(Ctx.var_entry);
-
-/* Extend [root] along dots checked as module selections. */
-let path_of:
-  (~root: Exp.t => option(Typ.t), StaticsBase.Map.t, Exp.t) => option(Typ.t);
+/* Checked value paths and the expression spelling of a call in a type. */
+let path_of: (Ctx.t, StaticsBase.Map.t, Exp.t) => option(Typ.t);
+let named_type: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let argument_type:
+  (Ctx.t, StaticsBase.Map.t, Exp.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+let as_expression:
+  (Ctx.t, Typ.t) =>
+  result((Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */

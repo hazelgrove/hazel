@@ -2,9 +2,9 @@
    no new module: a type `B.T` is `A.T`. A binding notes it on the ctx entry of
    each variable it binds (Ctx.var_entry's stands_for), read off the definition:
    a module's name or path, also in parentheses, at the end of a block, and in
-   the parts of a tuple. An annotation makes a module of its own, as does the
-   signature of a module for those of its members it declares, and so does
-   what computes one: a call, an `if`, a `case`, an element of a list. */
+   the parts of a tuple. A call is stable when its maker and its argument
+   are paths, including constants. A signature that hides a member creates a
+   new owner, as does an `if`, a `case` or an element of a list. */
 
 type bindings = Ctx.TyVarMap.t((option(Typ.t), Ctx.module_aliases));
 

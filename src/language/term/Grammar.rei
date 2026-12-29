@@ -159,8 +159,9 @@ and typ_term('a) =
   | Path(path_step('a))
 and path_step('a) =
   | Select(typ_t('a), selection, label_t('a))
-  /* The other operands of applicative paths. Application itself is
-     TypParamAp, shared with type functions. */
+  /* The parser reads f(x) as TypParamAp. Before a module dot it is
+     a value call. Record that once, like the namespace of each dot. */
+  | Call(typ_t('a), typ_t('a))
   | Literal(Atom.t)
   | Instantiate(typ_t('a), typ_t('a))
   | Narrow(typ_t('a), typ_t('a))

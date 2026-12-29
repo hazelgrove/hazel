@@ -27,6 +27,10 @@ module IdTag: {
        module aliases in scope here. Constructors keep their name. */
     [@default None]
     quoted: option(quoted),
+    /* On an elaborated selection, the receiver checked as a path.
+       Substitution can replace any part of it with a value. */
+    [@default false]
+    checked_selection: bool,
     called: names,
   }
   and quoted =

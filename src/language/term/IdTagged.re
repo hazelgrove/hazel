@@ -69,6 +69,10 @@ module IdTag = {
        module aliases in scope here. Constructors keep their name. */
     [@default None]
     quoted: option(quoted),
+    /* On an elaborated selection, the receiver checked as a path.
+       Substitution can replace any part of it with a value. */
+    [@default false]
+    checked_selection: bool,
     /* The names a type was written by, before they were written out, for
        showing it (Naming). No part of what the type is:
        comparison and hashing do not see it. */
@@ -109,6 +113,7 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     quoted: None,
+    checked_selection: false,
     called: Names([]),
   };
 
@@ -120,6 +125,7 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     quoted: None,
+    checked_selection: false,
     called: Names([]),
   };
 
@@ -140,6 +146,7 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     quoted: None,
+    checked_selection: false,
     called: Names([]),
   };
 
@@ -158,6 +165,7 @@ module IdTag = {
     incomplete,
     lexeme,
     quoted: None,
+    checked_selection: false,
     called: Names([]),
   };
 
@@ -330,6 +338,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       incomplete: [],
       lexeme: annotation.lexeme,
       quoted: annotation.quoted,
+      checked_selection: annotation.checked_selection,
       called: annotation.called,
     },
   };

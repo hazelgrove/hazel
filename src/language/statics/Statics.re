@@ -1080,13 +1080,7 @@ and uexp_to_info_map_core =
     switch (leaves_out) {
     | Nothing => None
     | At_signature =>
-      let self =
-        ModuleHelpers.path_of(m, uexp, ~root=e =>
-          ModuleHelpers.path_root(ctx, e)
-          |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
-               Typ.temp(Var(name))
-             )
-        );
+      let self = ModuleHelpers.path_of(ctx, m, uexp);
       ModuleHelpers.at_written_signature(~self?, ctx, ~ana, ty);
     | If_written_out(holes) =>
       ModuleHelpers.at_written_signature(~holes, ctx, ~ana, ty)
@@ -1125,6 +1119,17 @@ and uexp_to_info_map_core =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
+    let (elab_syn_ty, syn_ty, met) =
+      switch (met, leaves_out) {
+      | (None, Nothing) =>
+        switch (
+          ModuleHelpers.argument_type(ctx, m, user_term, ~ana, elab_syn_ty)
+        ) {
+        | Some(named) => (named, named, Typ.meet(ctx, ana, named))
+        | None => (elab_syn_ty, syn_ty, met)
+        }
+      | _ => (elab_syn_ty, syn_ty, met)
+      };
     let coerced =
       Option.is_none(met)
         ? without_others(~leaves_out, ~ctx, ~ana, elab_syn_ty) : None;
@@ -1278,7 +1283,7 @@ and uexp_to_info_map_core =
     let on_hidden = path => paths := [path, ...paths^];
     let ty = Typ.leave_scope(~on_hidden, ~inner, ~outer=ctx, ty);
     let (ty, lost) =
-      switch (paths^, body) {
+      switch (List.map(paths^, ~f=fst), body) {
       | ([], _) => (ty, None)
       | (paths, Some(e)) => ModuleNames.bind_owners(~inner, m, e, ty, paths)
       | (paths, None) => (ty, List.last(paths))
@@ -1287,7 +1292,8 @@ and uexp_to_info_map_core =
       switch (lost) {
       | Some(path) when !final =>
         let owner =
-          Typ.long_path_root(path) |> Option.value_exn |> TyVar.written;
+          List.Assoc.find_exn(paths^, path, ~equal=Typ.fast_equal)
+          |> TyVar.written;
         let name = Typ.pretty_print(path);
         switch (body) {
         | Some(e) =>
@@ -3231,6 +3237,7 @@ and uexp_to_info_map_core =
       let dot =
           (
             ~cls: Exp.cls,
+            ~checked_selection=false,
             ~label_cls=?,
             ~marks=[],
             ~message=?,
@@ -3258,6 +3265,18 @@ and uexp_to_info_map_core =
             l,
             m,
           );
+        /* A step rebuilds the context around a call. Its label
+           travels with the selection through every such context. */
+        let l_elab =
+          checked_selection
+            ? {
+              ...l_elab,
+              annotation: {
+                ...l_elab.annotation,
+                checked_selection: true,
+              },
+            }
+            : l_elab;
         add(
           ~cls=Cls.Exp(cls),
           ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
@@ -3280,13 +3299,7 @@ and uexp_to_info_map_core =
            type names the path's type members (`M.x : M.T`); otherwise each
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
-        let self =
-          ModuleHelpers.path_of(m, e1, ~root=e =>
-            ModuleHelpers.path_root(ctx, e)
-            |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
-                 Var(name) |> Typ.temp
-               )
-          );
+        let self = ModuleHelpers.path_of(ctx, m, e1);
         let members = Typ.sig_members(~self?, s);
         let labels = Sig.value_names(members);
         let (elab_syn_ty, label_marks, message) =
@@ -3325,9 +3338,8 @@ and uexp_to_info_map_core =
           /* After substitution there is no longer a path to the
              sealed value. Its selections have already been checked
              at the abstract type and now run at its erasure. */
-          | (None, Some(_))
-              when Option.is_some(ClosedSig.guard(Sig.closed(s))) => (
-              Typ.map_dependencies(elab_syn_ty, ~f=(~out, _, ty) =>
+          | (None, Some(_)) when l.annotation.checked_selection => (
+              Typ.map_dependencies(elab_syn_ty, ~f=(~out, ~call as _, _, ty) =>
                 out == 0 ? unknown : ty
               ),
               [],
@@ -3341,6 +3353,7 @@ and uexp_to_info_map_core =
         dot(
           ~marks,
           ~cls=ModuleProjection,
+          ~checked_selection=Option.is_some(self),
           ~label_cls=Cls.Exp(ModuleMember),
           ~message?,
           ~label_marks,
@@ -5089,14 +5102,31 @@ and uexp_to_info_map_core =
             m,
           );
         let members =
-          List.map(entries, ~f=((label, entry: Ctx.var_entry)) =>
-            member(
-              ~label,
-              entry,
-              /* A later part of one pattern can use an earlier module
-                 of that same pattern, just as a later item can. */
-              export(~siblings=with_these, b.ctx_scope, entry.typ),
-            )
+          List.map(
+            entries,
+            ~f=((label, entry: Ctx.var_entry)) => {
+              /* Check a literal that seals a nested module at the
+                 identity the implementation supplied. Then even an
+                 earlier sibling can use that same module's value. */
+              let ty =
+                switch (entry.stands_for, ana_items) {
+                | (Some(path), Some(expected))
+                    when
+                      Option.exists(
+                        Sig.find_value(Sig.members(expected), label),
+                        ~f=Typ.hides_members(ctx),
+                      ) =>
+                  ModuleHelpers.named_type(ctx, path, entry.typ)
+                | _ => entry.typ
+                };
+              member(
+                ~label,
+                entry,
+                /* A later part of one pattern can use an earlier module
+                   of that same pattern, just as a later item can. */
+                export(~siblings=with_these, b.ctx_scope, ty),
+              );
+            },
           );
         let m =
           add_item(
@@ -7587,6 +7617,7 @@ and resolved_utyp_to_info_map_once =
       (
         ~expects=expects,
         ~utyp=utyp,
+        ~ids=ids,
         ~co_ctx: CoCtx.t,
         ~ty: Typ.t,
         ~typ_kind=kind(m, ty),
@@ -7903,8 +7934,72 @@ and resolved_utyp_to_info_map_once =
       ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
       m,
     );
-  | Path(Literal(_) | Instantiate(_) | Narrow(_)) =>
-    add(~co_ctx=CoCtx.empty, ~ty=utyp, m)
+  | Path(Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) =>
+    let invalid = (t, m) =>
+      add_with_status(
+        ~utyp=t,
+        ~ids=Typ.info_ids(t),
+        ~co_ctx=CoCtx.empty,
+        ~ty=Typ.temp(Unknown(Internal)),
+        ~typ_kind=Unknown,
+        ~marks=[TypWantPath],
+        ~message=None,
+        m,
+      );
+    switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
+    | (ProjectionExpected, Ok((e, invalid_dot))) =>
+      let (info, _, m) =
+        uexp_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          e,
+          m,
+        );
+      let (ty, m) =
+        switch (invalid_dot(m)) {
+        | None => (TypeDecl.close(ctx, utyp), m)
+        | Some(t) => (Typ.temp(Unknown(Internal)), snd(invalid(t, m)))
+        };
+      let signature = info.syn_ty;
+      let marks =
+        switch (Typ.weak_head_normalize(ctx, signature).term) {
+        | Unknown(_)
+        | Sig(_) => info.marks
+        | _ when List.is_empty(info.marks) => [
+            Mark.TypWantModule({
+              name: Typ.pretty_print(ty),
+              typ: signature,
+            }),
+          ]
+        | _ => info.marks
+        };
+      add_with_status(
+        ~co_ctx=info.co_ctx,
+        ~ty,
+        ~marks,
+        ~message=
+          Some(
+            TypOk(
+              ModulePath({
+                path: ty,
+                signature,
+              }),
+            ),
+          ),
+        m,
+      );
+    | (ProjectionExpected, Error(bad)) when !phys_equal(bad, utyp) =>
+      let (_, m) = invalid(bad, m);
+      add_with_status(
+        ~co_ctx=CoCtx.empty,
+        ~ty=Typ.temp(Unknown(Internal)),
+        ~marks=[],
+        ~message=None,
+        m,
+      );
+    | _ => invalid(utyp, m)
+    };
   | Path(Select(t, _, label))
   | ProdProjection(t, label) =>
     /* A single dot fixes the namespace. If there is only a type,
