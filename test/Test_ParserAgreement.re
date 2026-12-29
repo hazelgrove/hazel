@@ -17,15 +17,39 @@ let editor_zipper = (text: string): option(Zipper.t) =>
 let segment = Zipper.unselect_and_zip(~erase_buffer=true);
 let read = (seg: Segment.t): Exp.t => MakeTerm.go(seg).term;
 
-let menhir_term = (text: string): option(Exp.t) =>
-  switch (FastParse.parse_program(text)) {
-  | ast =>
+/* FastParse may give up after parsing, but handing Menhir the tokens
+   already lexed must give exactly the same tree or error position. */
+let parse = run =>
+  switch (run()) {
+  | ast => Ok(ast)
+  | exception (Failure(why)) => Error(why)
+  };
+
+let check_lexed = (text, expected, tokens) => {
+  let actual = parse(() => Interface.parse_lexed_program(tokens));
+  if (!Result.equal(AST.equal_exp, String.equal, expected, actual)) {
+    Alcotest.(check(result(testable(AST.pp_exp, AST.equal_exp), string)))(
+      text,
+      expected,
+      actual,
+    );
+  };
+};
+
+let menhir_term = (text: string): option(Exp.t) => {
+  let parsed = parse(() => Haz3lcore.FastParse.parse_program(text));
+  Option.iter(FastParse.lex_with_gaps(text), ~f=lexed =>
+    check_lexed(text, parsed, lexed.for_menhir)
+  );
+  switch (parsed) {
+  | Ok(ast) =>
     Some(
       Conversion.Exp.of_menhir_ast(ast)
       |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
     )
-  | exception (Failure(_)) => None
+  | Error(_) => None
   };
+};
 
 /* Parentheses count. Projectors do not, as the grammar drops their triggers:
    [loads_the_text] looks at those. */
@@ -38,20 +62,7 @@ let same_term: (Exp.t, Exp.t) => bool =
   ).
     exp;
 
-/* The tokens of a text, as Menhir's lexer has them, and a character of which it
-   makes none as it is. */
-let tokens_of = (text: string): list(string) => {
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(text);
-  let rec go = tokens =>
-    switch (Lexer.raw_token(lexbuf)) {
-    | EOF => List.rev(tokens)
-    /* Every other token, one added later too, is kept as its text. */
-    | _
-    | exception (Failure(_)) => go([Lexing.lexeme(lexbuf), ...tokens])
-    };
-  go([]);
-};
+let tokens_of = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
 
 /* THE PROPERTIES */
 
@@ -186,7 +197,7 @@ let quote_left_open = (text: string): bool =>
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
    both readers take a saved probe for a mark on what is written, and not for
-   parentheses (Segment.probe_argument). The editor writes
+   parentheses. The editor writes
    `^^probe((x + 1)) * 2`. */
 let probe_around_an_operator = (text: string): bool => {
   let rec holds_operator = (depth, tokens) =>
@@ -311,16 +322,13 @@ let outcome = (text: string): outcome => {
    has, so that forms meet at every precedence, then changed at a few tokens,
    and with gaps left out or added. Each token carries the gap before it. */
 let print_loose = (e: AST.exp): string =>
-  Conversion.Exp.of_menhir_ast(e)
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=Test_ParserPieces.strip_error_hole)
-  |> ExpToSegment.exp_to_segment(
-       ~settings={
-         ...ExpToSegment.Settings.editable(~inline=true),
-         parenthesization: Structural,
-       },
-     )
-  |> Printer.of_segment(~holes="?", ~refractors=[]);
+  QCheck_Util.print_generated(
+    ~settings={
+      ...ExpToSegment.Settings.editable(~inline=true),
+      parenthesization: Structural,
+    },
+    e,
+  );
 
 let text_of = (tokens: list((string, string))): string =>
   String.concat(List.map(~f=((token, gap)) => token ++ gap, tokens));
@@ -370,9 +378,10 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   };
   let exp = {
     let* t = typ;
+    /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -502,7 +511,7 @@ let random_texts = {
   let loads = QuickAndSlow.aim(~minimum=7000, "load fast");
   let not_landed = QuickAndSlow.aim("parse, and are left to the editor");
   let gives_up = QuickAndSlow.aim("are left to the editor by the grammar");
-  let excused = QuickAndSlow.aim("excused from a property");
+  let excused = QuickAndSlow.aim(~maximum=600, "excused from a property");
   QuickAndSlow.law(
     ~quick=10,
     ~count=20000,
@@ -536,6 +545,11 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("A wildcard module binder", ["x : {module _ : Int}"]),
+  (
+    "An invalid module name agrees when accepted",
+    ["x : { module $_$ : Int }"],
+  ),
   (
     "what stands right after a probe or a quote joins neither",
     [
@@ -781,6 +795,15 @@ let found = [
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
   (
+    "a saved trigger separates its argument from the preceding keyword",
+    [
+      "let x=1 in^^probe((x))",
+      "type t = Int in^^fold(1)",
+      "eval^^probe(x) in x",
+      "if true then^^probe_table((1))else^^statics((2))",
+    ],
+  ),
+  (
     "an invalid token before an argument or `-`",
     [
       "case 1 | y => ^o^(1) end",
@@ -815,6 +838,10 @@ let agree = [
   (
     "symbols that touch and that the editor keeps apart",
     ["let x=-1 in x", "[1,-2]", "1+-1", "a&&!b", "!!x", "a::-b"],
+  ),
+  (
+    "A missing module binder",
+    ["x : {module ? : Int}", "x : {module ¿ : Int}"],
   ),
   (
     "a string with a backslash, which is a character like any other",
@@ -930,6 +957,26 @@ let agree = [
   ),
 ];
 
+/* The fast parser can give up. Check what the editor kept either way. */
+let module_with_int_type = text => {
+  let item =
+    switch (
+      MakeTerm.from_zip_for_sem(
+        Option.value_exn(editor_zipper(text)),
+        ~root=Exp,
+      ).
+        term.
+        term
+    ) {
+    | Asc(_, { term: Sig([item, ..._]), _ }) => item
+    | _ => Alcotest.fail(text)
+    };
+  switch (item.term) {
+  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
+  | _ => Alcotest.fail(text)
+  };
+};
+
 /* Each text of a table has all five properties, and loads fast if it must. */
 let table = (~must_load, rows) =>
   List.map(rows, ~f=((name, texts)) =>
@@ -957,5 +1004,24 @@ let tests = (
   "MenhirParser: reads as the editor or gives up",
   table(found, ~must_load=false)
   @ table(agree, ~must_load=true)
+  @ [
+    Alcotest.test_case(
+      "A module keeps its type before a stray unit", `Quick, () =>
+      List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
+        ignore(module_with_int_type(text))
+      )
+    ),
+    Alcotest.test_case(
+      "An invalid module name keeps its annotation",
+      `Quick,
+      () => {
+        let text = "x : { module $_$ : Int }";
+        switch (module_with_int_type(text)) {
+        | Invalid("$_$") => ()
+        | _ => Alcotest.fail(text)
+        };
+      },
+    ),
+  ]
   @ random_texts,
 );

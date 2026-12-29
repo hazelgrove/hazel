@@ -11,6 +11,7 @@ type token = {
   word: string,
   form: Form.t,
   sort: Sort.t,
+  place: Form.Expansion.place,
   /* The delimiters of its form that are there, and which of the form's it is */
   shards: list(int),
   shard: int,
@@ -21,6 +22,8 @@ type token = {
 
 type hole = {
   at: int,
+  /* End of the preceding tile or projector, or start of this child. */
+  gap: int,
   shape: Grout.shape,
 };
 
@@ -30,17 +33,17 @@ type t = {
   holes: list(hole),
 };
 
-/* What is folded is read as its code. A hole stands before the spaces that it
-   is among. */
-let of_segment = (~print, seg: Segment.t): t => {
+/* What is folded is one operand, whatever is in it. A hole stands before the
+   spaces that it is among. */
+let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
   let width = seg => String.length(print(seg));
-  let rec go = (at, seg: Segment.t): (list(token), list(hole)) => {
+  let rec go = (place, at, seg: Segment.t): (list(token), list(hole)) => {
     let upto = at + width(seg);
     let (_, found) =
       List.fold_map(
         seg,
-        ~init=at,
-        ~f=(at, p: Piece.t) => {
+        ~init=(at, at),
+        ~f=((at, gap), p: Piece.t) => {
           let found =
             switch (p) {
             | Tile(t) =>
@@ -57,16 +60,23 @@ let of_segment = (~print, seg: Segment.t): t => {
                       word,
                       form: t.form,
                       sort: t.sort,
+                      place,
                       shards: t.shards,
                       shard,
                       tile: t.id,
                       upto,
                     };
                     let (tokens, holes) =
-                      Option.value_map(
-                        child,
-                        ~default=([], []),
-                        ~f=go(inside),
+                      Option.value_map(child, ~default=([], []), ~f=child =>
+                        go(
+                          Segment.place_inside(
+                            ~in_case=place.in_case,
+                            t,
+                            shard,
+                          ),
+                          inside,
+                          child,
+                        )
                       );
                     (
                       inside + Option.value_map(child, ~default=0, ~f=width),
@@ -83,19 +93,22 @@ let of_segment = (~print, seg: Segment.t): t => {
                 [
                   {
                     at,
+                    gap,
                     shape,
                   },
                 ],
               )
-            | Secondary(_) => ([], [])
-            | Projector(pr) => go(at, Piece.unparenthesize(pr.syntax))
+            | Secondary(_)
+            | Projector(_) => ([], [])
             };
-          (at + width([p]), found);
+          let next = at + width([p]);
+          ((next, Segment.skip_secondary_and_grout(p) ? gap : next), found);
         },
       );
     (List.concat_map(found, ~f=fst), List.concat_map(found, ~f=snd));
   };
-  let (tokens, holes) = go(0, EditingPrelude.holes_first(seg));
+  let (tokens, holes) =
+    go(Form.Expansion.at_root(root), 0, EditingPrelude.holes_first(seg));
   {
     text: print(seg),
     tokens,
@@ -136,44 +149,6 @@ let same_owner = (a: token, b: token) =>
     || !is_member(later_delimiters, a.word)
   );
 
-/* Whether the change of the one text into the other leaves every delimiter its
-   form: neither reading has a delimiter in the part that changed, and in a
-   fresh one no token outside of it changes its owner. */
-let leaves_owners = (~before: t, ~fresh as after: t, ~got: t): bool => {
-  let shorter =
-    Int.min(String.length(before.text), String.length(after.text));
-  let left = String.length(String.common_prefix2(before.text, after.text));
-  let right =
-    Int.min(
-      shorter - left,
-      String.length(String.common_suffix2(before.text, after.text)),
-    );
-  let kept = ({ text, tokens, _ }) => {
-    let length = String.length(text);
-    List.partition_map(tokens, ~f=t =>
-      if (stop(t) <= left) {
-        First(t);
-      } else if (t.at >= length - right) {
-        /* By its distance from the end */
-        First({
-          ...t,
-          at: t.at - length,
-        });
-      } else {
-        Second(t);
-      }
-    );
-  };
-  let (before, removed) = kept(before);
-  let (after, added) = kept(after);
-  let (_, there) = kept(got);
-  !
-    List.exists(removed @ added @ there, ~f=t =>
-      is_member(delimiters @ empty_pairs, t.word)
-    )
-  && List.equal(same_owner, before, after);
-};
-
 /* --- Disputes --- */
 
 /* Tokens that the two readings divide or own differently, with the other
@@ -188,10 +163,15 @@ type dispute = {
    operand by itself. */
 let is_loose = (t: token) =>
   List.length(t.shards) < List.length(Form.label_of(t.form))
+  || Form.hides_opener(t.place, t.word)
   || is_member(delimiters, t.word)
   && (
     switch (t.form) {
-    | Compound(_) => false
+    /* A standalone delimiter must have a meaning at this sort.
+       The derivation's `=>` cannot stand in for a missing rule. */
+    | Compound(_) =>
+      List.length(Form.label_of(t.form)) == 1
+      && !Form.is_compound([t.word], t.sort)
     | Tok(_) =>
       !Form.Expansion.is_leading(t.word)
       && (Token.is_keyword(t.word) || !Token.is_var(t.word))
@@ -297,9 +277,16 @@ let difference_outside =
   let places =
     List.map(disputes, ~f=extent)
     @ List.map(differ, ~f=((t, _)) => (t.at, stop(t)));
+  /* In unfinished text a kept form can change where holes are needed.
+     Elsewhere the same shape must fill the same gap between code pieces,
+     on either side of a line break or comment. With no dispute compare
+     the positions themselves. */
+  let same_hole = (a: hole, b: hole) =>
+    Grout.equal_shape(a.shape, b.shape)
+    && (List.is_empty(disputes) ? a.at == b.at : a.gap == b.gap);
   let hole = (which, a, b) =>
     List.find(a.holes, ~f=h =>
-      !List.mem(b.holes, h, ~equal=Poly.equal)
+      !List.mem(b.holes, h, ~equal=same_hole)
       && !
            List.exists(places, ~f=((from, until)) =>
              skip_left(from) <= h.at && h.at <= skip_right(until)
@@ -355,6 +342,19 @@ let has_a_kept_word = (got: list(token), whole: token): bool =>
     && List.length(t.shards) > 1
   );
 
+/* Reading from the left can close a form partway through a longer
+   operator, as at the = of => when a module definition is open. */
+let closes_inside = (read: list(token), whole: token) =>
+  Token.is_potential_operator(whole.word)
+  && List.exists(read, ~f=t =>
+       t.at == whole.at
+       && stop(t) < stop(whole)
+       && t.shard > 0
+       && t.shard
+       + 1 == List.length(t.shards)
+       && List.length(t.shards) == List.length(Form.label_of(t.form))
+     );
+
 /* The same word as a delimiter of another form that has several: in one reading the
    `let` of a module, which has the `=` after it, in the other that of a signature,
    which has none. */
@@ -380,6 +380,7 @@ let a_form_kept_its_partners = ({ fresh, got } as dispute: dispute): bool => {
     is_member(delimiters, t.word) && Sort.equal(t.sort, Any);
   List.exists(fresh @ got, ~f=t => is_loose(t) || is_misplaced(t))
   || List.exists(fresh, ~f=has_a_kept_word(got))
+  || List.exists(got, ~f=closes_inside(fresh))
   || is_of_two_forms(dispute);
 };
 

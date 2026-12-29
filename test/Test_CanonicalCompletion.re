@@ -8,9 +8,6 @@ open Poly;
    output as-is instead of as one escaped line. */
 let string_testable = testable(Fmt.string, String.equal);
 
-let segment_testable =
-  testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
   /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
@@ -1256,10 +1253,12 @@ let entry_experience_tests = [
   ),
   edit_case(
     ~name="new let typed at start of fun body",
+    /* mk types the newline with auto-indent. The new binding and the
+       expression below it are siblings at that same body indent. */
     ~acts=
-      Test_Editing.mk("let f = fun q ->\n  ¦q * 2 in\nf(1)")
+      Test_Editing.mk("let f = fun q ->\n¦q * 2 in\nf(1)")
       @ Test_Editing.string_to_ltr_actions("let y = 1\n"),
-    ~expected="let f = fun q ->\n    let y = 1in\n    q * 2 in\nf(1)",
+    ~expected="let f = fun q ->\n  let y = 1in\n  q * 2 in\nf(1)",
   ),
 ];
 
@@ -1679,15 +1678,11 @@ let rule_selection_tests = [
   ),
 ];
 
-/* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via ApplyCompletion(One) — no
-   inline buffer needed (buffers only appear on edits; Tab must work
-   after pure movement too). */
+/* The chip stays available after a move, even without an inline buffer. */
 let move_l = Action.Move(Local(Left, ByChar));
 let move_r = Action.Move(Local(Right, ByChar));
-/* mirrors the editor's TAB policy exactly: paste the chip's next
-   chunk through the normal pipeline. Output is the CARET-MARKED
-   printer (¦), so these pin text, spacing, AND caret together. */
+/* Dispatch through the same query as the editor. The printer marks the
+   caret (¦), so these pin text, spacing and caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
@@ -1706,8 +1701,14 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Tab puts then at the focus of the wrapped selection",
+    ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
+    ~expected="(if a then ¦?)",
+    (),
+  ),
+  tab_case(
     /* the left neighbor is a case TILE whose effective last token is
-       `end`: the junction predicate must see it (tab pasted "in " and
+       `end`: the junction predicate must see it (Tab once inserted "in " and
        produced endin) */
     ~name="chip after a multi-token tile spaces the junction",
     ~acts=Test_Editing.mk("let x = case y | _ => 1 end¦"),
@@ -1827,6 +1828,31 @@ let tab_materialize_equiv_tests = [
 /* Materialization: ALL = the joint result; ONE discharges a single
    tile and moves nothing else. */
 let materialize_tests = [
+  test_case(
+    "Closing a parenthesis leaves the module declaration open",
+    `Quick,
+    () => {
+      let seg = must_parse("({let x=1 let y=2}");
+      let tiles = Segment.incomplete_tiles_deep(seg);
+      let id = token =>
+        List.find_exn(tiles, ~f=(t: Tile.t) =>
+          String.equal(Tile.token(t, 0), token)
+        ).
+          id;
+      let closed =
+        CanonicalCompletion.materialize_one(~sort=Exp, seg, id("("))
+        |> Option.value_exn;
+      let remaining =
+        Segment.incomplete_tiles_deep(closed)
+        |> List.map(~f=(t: Tile.t) => t.id);
+      check(
+        bool,
+        "only the same let remains",
+        true,
+        List.equal(Id.equal, [id("let")], remaining),
+      );
+    },
+  ),
   test_case(
     "materialize all commits the joint completion",
     `Quick,

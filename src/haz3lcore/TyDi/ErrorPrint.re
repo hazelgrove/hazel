@@ -257,6 +257,7 @@ let core_mark_string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -359,6 +360,7 @@ let exp_mark_to_string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -434,6 +436,8 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
+  | TypEntryDependsOnItself(ty) =>
+    prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ_in(ctx, ty))
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
@@ -532,6 +536,7 @@ let tpat_mark_string: Mark.t => string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure

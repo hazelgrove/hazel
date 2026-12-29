@@ -4,7 +4,8 @@ module Settings: {
     | AutoFormat;
   type parenthesization =
     | Defensive
-    | Structural;
+    | Structural
+    | Tuples;
   type label_format =
     | QuoteWhenNecessary
     | AlwaysQuote;
@@ -44,6 +45,8 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* The term left visible before adding grouping parentheses. */
+let displayed: (~settings: Settings.t, Language.Any.t) => Language.Any.t;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,
@@ -109,6 +112,8 @@ let finish:
   ) =>
   Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
+/* As an editor needs it, with a hole for every missing operand */
+let with_operand_holes: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:

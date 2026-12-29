@@ -32,3 +32,8 @@ let names_module: TermBase.Pat.t => bool;
 /* The ids of a copy, under [id], of a node that had [ids]: a marked name stays
    marked. */
 let renamed_ids: (list(Id.t), Id.t) => list(Id.t);
+
+/* Mark a module's let name and distinguish both kinds of module binding
+   from an ordinary let that can take a field of its own name. */
+let mark_member: TermBase.Pat.t => TermBase.Pat.t;
+let binds_whole: TermBase.Pat.t => bool;

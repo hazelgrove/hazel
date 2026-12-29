@@ -137,7 +137,8 @@ let fast_load = (~root, text) =>
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
-   marker-aware recovering parser, which reads in settled pieces. Returns
+   marker-aware recovering parser, which reads in settled pieces: much slower,
+   and quadratic in a long expression without blanks. Returns
    None only when both parsers fail; the failure policy lives at the call
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other

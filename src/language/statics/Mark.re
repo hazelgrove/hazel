@@ -130,6 +130,7 @@ type t =
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
+  | TypEntryDependsOnItself(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -206,6 +207,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | IsDeferral(_)

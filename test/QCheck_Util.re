@@ -19,6 +19,24 @@ let editable_segment = exp =>
 let show_core_exp = exp =>
   editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
+/* A dynamic error hole is stripped before printing, but the parenthesizer,
+   which strips it, does not go into modules, and the printer raises on one it
+   finds there. So strip them here, everywhere. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
+
+let print_generated = (~settings, e: AST.exp): string =>
+  Conversion.Exp.of_menhir_ast(e)
+  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> Exp.map_term(~f_exp=strip_error_hole)
+  |> ExpToSegment.exp_to_segment(~settings)
+  |> Printer.of_segment(~holes="?", ~refractors=[]);
+
 /* Types with each `proof_of` erased to `?`, for properties that compare
    types. A theorem's binder has a `proof_of` type quoting its proposition,
    which elaboration and stepping both rewrite, and a join of a `proof_of`

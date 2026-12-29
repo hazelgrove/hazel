@@ -190,7 +190,7 @@ let same_but_whitespace = (a, b) => {
 let formatting_signs = {
   let compared =
     QuickAndSlow.aim(~minimum=700, "compared for a second Format");
-  let excused = QuickAndSlow.aim("excused a second Format");
+  let excused = QuickAndSlow.aim(~maximum=10, "excused a second Format");
   QuickAndSlow.law(
     ~quick=10,
     ~count=1000,
@@ -233,20 +233,6 @@ let formatting_signs = {
    repairs one sees it here. */
 let known_faults = [
   test_case(
-    "Known fault: typed spaces in brackets move a second Format's breaks",
-    `Quick,
-    () => {
-      let once = print_formatted(format_at(20, "[      1 ] + 2"));
-      check(string, "first", "[1]\n+ 2", once);
-      check(
-        string,
-        "second",
-        "[1] + 2",
-        print_formatted(format_at(20, once)),
-      );
-    },
-  ),
-  test_case(
     "Known fault: the pattern of a case rule is not laid out", `Quick, () =>
     check(
       string,
@@ -270,6 +256,15 @@ let flat_tests = [
     ~input="(- 1, - -2, 1 - -3)",
     ~expected="(-1, - -2, 1 - -3)",
     (),
+  ),
+  test_case(
+    "Typed spaces in brackets do not move the breaks",
+    `Quick,
+    () => {
+      let once = print_formatted(format_at(20, "[      1 ] + 2"));
+      check(string, "first", "[1] + 2", once);
+      check(string, "second", once, print_formatted(format_at(20, once)));
+    },
   ),
   /* The space that the first Format takes out must not count in its widths. */
   test_case("A sign's space does not move the breaks", `Quick, () =>
@@ -838,6 +833,20 @@ let break_fun_params_tests = [
 /* === Comments (segment-path tests, preserves comments) === */
 
 let comment_tests = [
+  test_format_seg(
+    ~name=
+      "A long continuation row does not push a short comment opener off the line",
+    ~width=20,
+    ~input="1 + #a\n    long continuation# 2",
+    ~expected="1 + #a\n    long continuation# 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="A comment after an operator stays after it",
+    ~input="1 + #c# 2",
+    ~expected="1 + #c# 2",
+    (),
+  ),
   /* Trailing comments stay on same line after comma */
   test_format_seg(
     ~name="Record trailing comments break",
@@ -957,7 +966,16 @@ test 3 + 3 == 6 end;
 f|},
     (),
   ),
-  /* Hanging delimiter in fun body (paren stays on -> line) */
+  test_format_seg(
+    ~name="The tuple fits below the function header",
+    ~input=
+      "let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
+    ~expected=
+      {|let day = fun crop ->
+  (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in
+day(1)|},
+    (),
+  ),
   test_format_seg(
     ~name="Fun hanging delimiter record body",
     ~width=40,
@@ -1098,6 +1116,31 @@ x|},
   + 4 + 5
 } in
 x|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives even in a group that fits",
+    ~input="1 +\n\n2",
+    ~expected="1 +\n\n2",
+    (),
+  ),
+  test_format_seg(
+    ~name="A wrapped item stays inside an unfinished list",
+    ~width=12,
+    ~input="let x = [(a, b), (c, d) in x",
+    ~expected="let x =\n  [ (a, b),\n    (c, d) in\nx",
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives inside parentheses",
+    ~input="let f = (\nlet a = 1 in\n\nlet b = 2 in\na) in f",
+    ~expected="let f = (\n  let a = 1 in\n\n  let b = 2 in\n  a\n) in\nf",
+    (),
+  ),
+  test_format_seg(
+    ~name="Blank lines before items and closing delimiters",
+    ~input="let x = [1,\n\n2\n\n]\n\nin x",
+    ~expected="let x = [1,\n\n  2\n\n]\n\nin\nx",
     (),
   ),
   /* Blank line preservation between let chains.
@@ -1495,6 +1538,78 @@ let test_respace = (~name, ~input, ~expected, ()): test_case(_) =>
   );
 
 let respace_tests = [
+  test_case(
+    "Formatting a displayed type leaves no space after its hole",
+    `Quick,
+    () => {
+      let source = "fun x -> if x then (if false then Some(true) else None) else x";
+      let (_, program) =
+        Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+      let text =
+        segmentize(program)
+        |> PrettySegment.prettify(~width=56)
+        |> Printer.of_segment(~holes="?");
+      check(
+        bool,
+        text,
+        true,
+        String.is_substring(text, ~substring="Some(?)"),
+      );
+      check(bool, text, false, String.is_substring(text, ~substring="(? )"));
+    },
+  ),
+  test_case(
+    "Formatting keeps tokens apart across holes and before a dot", `Quick, () =>
+    List.iter(
+      ["( )", "f( )", "[ ]", "{ }", "_ . ()", "1 . x", "r . x"],
+      ~f=text => {
+        let code = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+        List.iter(
+          [
+            seg => PrettySegment.prettify(seg),
+            SpaceNormalize.go(~canonicalize=true),
+          ],
+          ~f=format => {
+            let formatted = Printer.of_segment(~holes="", format(code));
+            let typed =
+              Option.value_exn(Parser.to_segment(formatted, ~root=Exp));
+            Alcotest.check(
+              EditingPrelude.segment,
+              text,
+              Test_Editing.without_secondary(code),
+              Test_Editing.without_secondary(typed),
+            );
+          },
+        );
+      },
+    )
+  ),
+  test_case(
+    "SpaceNormalize repair separates fusing tight junctions",
+    `Quick,
+    () => {
+      let tok = s => Piece.mk_tile(Form.classify_label(Exp, [s]), []);
+      List.iter(
+        [
+          ([tok("1"), tok("."), tok("x")], "1 .x"),
+          ([tok("+"), tok("."), tok("1")], "+ .1"),
+          ([tok("."), tok(".")], ". ."),
+          ([tok("-"), tok(">")], "- >"),
+          ([tok("x"), tok("."), tok("y")], "x.y"),
+        ],
+        ~f=((seg, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          Printer.of_segment(
+            ~holes="",
+            SpaceNormalize.go(~canonicalize=false, seg),
+          ),
+        )
+      );
+    },
+  ),
   test_respace(
     ~name="run collapses to one space",
     ~input="1  +   2",

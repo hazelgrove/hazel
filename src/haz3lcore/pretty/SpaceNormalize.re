@@ -85,13 +85,20 @@ let is_infix_op = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* Typing the first character of the next token can already join it to
+   the previous one, as the dot in `1 . x` joins the number. */
+let joins = (prev, next) =>
+  Form.is_potential_token(
+    Token.append(prev, fst(Token.split_nth(next, 1))),
+  );
+
 /* Canonical spacing for a token junction, where the policy is
  * confident; None = preserve what the user authored (collapse runs
  * to one). */
 let canonical_sep =
     (p1: Piece.t, a: Token.t, p2: Piece.t, b: Token.t): option(bool) =>
   if (tight_junction(a, b)) {
-    Some(false);
+    Some(joins(a, b));
   } else if (is_ap_open(p2)) {
     Some(false);
   } else if (is_list_separator(p1)) {
@@ -105,13 +112,6 @@ let canonical_sep =
     None;
   };
 
-/* Typing the first character of the next token can already join it to
-   the previous one, even for punctuation such as the comma in [1,-2]. */
-let joins = (prev, next) =>
-  Form.is_potential_token(
-    Token.append(prev, fst(Token.split_nth(next, 1))),
-  );
-
 let needs_space =
     (
       ~sort_prev: Sort.t=Sort.Exp,
@@ -120,9 +120,8 @@ let needs_space =
       next: Token.t,
     )
     : bool =>
-  if (List.mem(tight_after, prev, ~equal=String.equal)
-      || List.mem(tight_before, next, ~equal=String.equal)) {
-    false;
+  if (tight_junction(prev, next)) {
+    !List.mem(self_delim, prev, ~equal=String.equal) && joins(prev, next);
   } else if (spaced(~sort=sort_prev, prev) || spaced(~sort=sort_next, next)) {
     true;
   } else if (Token.is_wordish(prev) && Token.is_wordish(next)) {
@@ -200,7 +199,7 @@ and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
       };
     rev_go(~canonicalize, List.rev_append(sep, [p1, ...done_]), rest);
   }
-and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
+and normalize_piece = (~canonicalize, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
     let shards = Tile.effective_label(t);
@@ -209,21 +208,33 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
     let pad = (~left, shard, child) => {
       let (run, rest) =
         canonicalize ? Segment.split_space_run(child) : ([], child);
+      /* A hole has no text: look past edge holes so child-ending keywords
+         still separate from the enclosing shard. */
+      let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
       let token = left ? first_token : last_token;
-      switch (List.nth(shards, shard), rest) {
-      | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
-        switch (token(p)) {
-        | None => child
-        | Some(b) =>
-          let (prev, next, a, b) =
-            left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
-          !List.is_empty(run)
-          && !tight_junction(a, b)
-          || needs_space(~sort_prev=prev, ~sort_next=next, a, b)
-            ? [space(), ...rest] : rest;
-        }
-      | (None, _)
-      | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) => child
+      if (!List.is_empty(holes) && !List.is_empty(run)) {
+        child;
+      } else {
+        switch (List.nth(shards, shard), after) {
+        | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
+          switch (token(p)) {
+          | None => child
+          | Some(b) =>
+            let (prev, next, a, b) =
+              left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
+            if (List.is_empty(holes)) {
+              !List.is_empty(run)
+              && !tight_junction(a, b)
+              || needs_space(~sort_prev=prev, ~sort_next=next, a, b)
+                ? [space(), ...rest] : rest;
+            } else {
+              needs_space(~sort_prev=prev, ~sort_next=next, a, b)
+                ? [space(), ...rest] : child;
+            };
+          }
+        | (None, _)
+        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) => child
+        };
       };
     };
     let children =
@@ -251,3 +262,9 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
     });
   | p => p
   };
+
+/* For a program that is formatted: a space in front of a comment's `#`
+   moves its first row, and the other rows follow. */
+let go_with_comments = (~canonicalize=?, seg: Segment.t): Segment.t =>
+  go(~canonicalize?, seg)
+  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));

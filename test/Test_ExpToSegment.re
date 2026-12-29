@@ -51,6 +51,45 @@ let shown_result = (program: string): string =>
     ),
   );
 
+/* A piece that is all a hole holds is printed with the sorts that typing the
+   print gives it, not those of its own sort. */
+let sole_piece_sorts = (seg: Segment.t): list((string, Sort.t)) =>
+  List.filter_map(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        Some((Tile.token(t, List.hd_exn(t.shards)), Tile.mold(t).Mold.out))
+      | _ => None,
+  );
+
+let a_sole_piece_in_a_hole =
+  test_case("A piece alone in a hole is molded as typed", `Quick, () =>
+    List.iter(
+      IdTagged.FreshGrammar.[
+        Grammar.Pat(Pat.wild()),
+        Grammar.Pat(Pat.var("a")),
+        Grammar.TPat(TPat.var("a")),
+        Grammar.Typ(Typ.var("T")),
+      ],
+      ~f=piece => {
+        let printed =
+          ExpToSegment.any_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            Grammar.Exp(Language.Exp.fresh(MultiHole([piece]))),
+          );
+        let text = print_seg(printed);
+        let typed = Option.value_exn(Parser.to_segment(~root=Exp, text));
+        check(
+          list(pair(string, testable(Sort.pp, Sort.equal))),
+          text,
+          sole_piece_sorts(typed),
+          sole_piece_sorts(printed),
+        );
+      },
+    )
+  );
+
 let tests = (
   "ExpToSegment",
   [
@@ -92,6 +131,43 @@ let tests = (
         shows("fun 0(x) -> 1", ~use_literal_lexemes=false);
       },
     ),
+    test_case(
+      "A callee printed by its value needs no parentheses for its spelling",
+      `Quick,
+      () => {
+        let zero = {
+          ...IdTagged.IdTag.fresh(),
+          lexeme: Some("-0"),
+        };
+        let call =
+          IdTagged.FreshGrammar.Exp.(
+            ap(Forward, int(~ann=zero, 0), int(1))
+          );
+        let shows = (expected, ~inline, ~use_literal_lexemes) =>
+          check(
+            string,
+            "call",
+            expected,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings={
+                  ...ExpToSegment.Settings.editable(~inline),
+                  use_literal_lexemes,
+                },
+                call,
+              ),
+            ),
+          );
+        List.iter(
+          [true, false],
+          ~f=inline => {
+            shows("(-0)(1)", ~inline, ~use_literal_lexemes=true);
+            shows("0(1)", ~inline, ~use_literal_lexemes=false);
+          },
+        );
+      },
+    ),
+    a_sole_piece_in_a_hole,
     test_case(
       "A negative zero pattern stays grouped before application",
       `Quick,
@@ -152,10 +228,10 @@ let tests = (
           Typ.temp(Prod(fields));
         };
         let (seg, changed) =
-          TypToSegment.typ_to_segment_with_diff_ids(
+          Test_TypToSegment.shown_diff(
             ~settings=exp_to_segment_settings,
             ~against=mk(["a", "b"]),
-            Typ.replace_temp(mk(["a", "c"])),
+            mk(["a", "c"]),
           );
         let rec marked = seg =>
           List.concat_map(
@@ -456,13 +532,13 @@ let tests = (
       },
     ),
     test_case(
-      "Known failing: an unfinished module shows lets, without types",
+      "Known failing: an unfinished module shows lets, without its type",
       `Quick,
       () =>
       check(
         string,
-        "no `type T`, no `: T`, no braces",
-        "fun y:? -> (let x = y in (x=x))",
+        "no `type T`, no braces",
+        "fun y:? -> (let x:Int = y in (x=x))",
         shown_result("fun y -> { type T = Int; let x : T = y }"),
       )
     ),
@@ -1042,7 +1118,7 @@ let tests = (
           },
         [
           "type a === b = Int in 1",
-          "{ module M === N = 1 }",
+          "{ module M !=== N = 1 }",
           "1 : { a === b; let x }",
         ],
       )
@@ -1187,6 +1263,35 @@ let tests = (
         let shows_fix = String.is_substring(~substring="fix ");
         check(bool, "hidden", false, shows_fix(printed(true)));
         check(bool, "shown", true, shows_fix(printed(false)));
+      },
+    ),
+    test_case(
+      "A constructor's cast is hidden only if its own type says it all",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let shows_cast = (own, cast) =>
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              show_ascriptions: true,
+            },
+            Exp.asc(Exp.constructor("A", Some(Some(own))), cast),
+          )
+          |> print_seg
+          |> String.is_substring(~substring=":");
+        let to_t = arg => Typ.arrow(arg, Typ.var("T"));
+        let unknown = Typ.unknown(Hole(EmptyHole));
+        let int = Typ.int();
+        check(bool, "same type", false, shows_cast(to_t(int), to_t(int)));
+        check(bool, "less", false, shows_cast(to_t(int), to_t(unknown)));
+        check(bool, "more", true, shows_cast(to_t(unknown), to_t(int)));
+        check(
+          bool,
+          "another",
+          true,
+          shows_cast(to_t(int), to_t(Typ.bool())),
+        );
       },
     ),
     test_case("Function call with label arguments", `Quick, () => {
@@ -2236,7 +2341,7 @@ let roundtrip_tests = (
   "Secondary Round-Trip",
   [
     test_case(
-      "A missing signature separator leaves later tile ids in place",
+      "A missing signature separator is not printed, and the next keeps its id",
       `Quick,
       () => {
         let seg =
@@ -2253,7 +2358,7 @@ let roundtrip_tests = (
           list(string),
           "written semicolon",
           semis(seg),
-          List.tl_exn(semis(printed)),
+          semis(printed),
         );
       },
     ),
@@ -3467,7 +3572,7 @@ let exact_print_is_identity = (seg: Segment.t): bool => {
 /* Start from the parser's segment so the print has the original tile ids. */
 let arb_segment_fixpoint =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=10,
     ~count=50,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     "ExpToSegment: PreserveExact segment fixpoint on generated exps",
@@ -3492,7 +3597,7 @@ let arb_segment_fixpoint =
 let arb_perturbed_fixpoint = {
   let choices = QCheck.(array_size(Gen.int_bound(24), int_bound(5)));
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=10,
     ~count=50,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), choices),
     "ExpToSegment: secondary-perturbed segment fixpoint on generated exps",
@@ -3686,6 +3791,86 @@ let defensive_paren_tests = (
           "printed",
           {|(fun _:? -> "s")|},
           defensive_print(Exp.fresh(Parens(f))),
+        );
+      },
+    ),
+  ],
+);
+
+let value_of = (term: Exp.t): Exp.t => {
+  let (elab, eval_info) = StandaloneProgram.prepare(term);
+  fst(Evaluator.evaluate(~env=Builtins.env_init, ~eval_info, elab));
+};
+
+let as_result = (~core=CoreSettings.on, term: Exp.t): string =>
+  term
+  |> ExpToSegment.exp_to_segment(
+       ~settings=ExpToSegment.Settings.of_core(~inline=false, core),
+     )
+  |> PrettySegment.prettify
+  |> print_seg;
+
+let result_text = (~show_ascriptions, ~show_fixpoints, src) =>
+  AtOnce.exp(src)
+  |> value_of
+  |> as_result(
+       ~core={
+         ...CoreSettings.on,
+         evaluation: {
+           ...CoreSettings.Evaluation.init,
+           show_ascriptions,
+           show_fixpoints,
+           show_fn_bodies: true,
+         },
+       },
+     );
+
+let evaluated_binding_tests = (
+  "ExpToSegment: Evaluated bindings",
+  [
+    test_case(
+      "Evaluating a proof in a binder keeps one pair of parentheses",
+      `Quick,
+      () => {
+        let src = "typfun (proof_object x end) -> x";
+        check(
+          string,
+          "binder",
+          src,
+          result_text(~show_ascriptions=false, ~show_fixpoints=false, src),
+        );
+      },
+    ),
+    test_case(
+      "The result hides an elaborated fixpoint with its casts shown",
+      `Quick,
+      () => {
+        let show = show_fixpoints =>
+          result_text(
+            ~show_ascriptions=true,
+            ~show_fixpoints,
+            "1 === (let f = fun x -> f(x) in f(1))",
+          )
+          |> String.is_substring(~substring="fix ");
+        check(bool, "shown", true, show(true));
+        check(bool, "hidden", false, show(false));
+      },
+    ),
+    test_case(
+      "A written type on a different fix binder stays visible",
+      `Quick,
+      () => {
+        let text =
+          result_text(
+            ~show_ascriptions=true,
+            ~show_fixpoints=false,
+            "1 === (let f = fix f:Int -> 0 in f)",
+          );
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="fix "),
         );
       },
     ),
@@ -4083,6 +4268,42 @@ let prints_as = (expected, exp) =>
     print_seg(exp_to_segment(parse_renaming([], expected))),
     print_seg(exp_to_segment(exp)),
   );
+
+/* A result shows a function as a fold that has the function's id. The hidden
+   function is parsed, too, but is not on the page: the marks and the arms of a
+   term look for the piece that is. */
+let folded_function_tests = (
+  "ExpToSegment.FoldedFunction",
+  [
+    test_case("a folded function's id leads to the fold", `Quick, () =>
+      List.iter(
+        ["fun x -> x", "typfun a -> 1"],
+        ~f=code => {
+          let exp = Option.value_exn(Parser.to_term(code, ~root=Exp));
+          let folded =
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                fold_fn_bodies: `Fold,
+              },
+              exp,
+            );
+          let term_data = MakeTerm.go_impl(folded).term_data;
+          check(int, code ++ " is one piece", 1, List.length(folded));
+          List.iter(folded, ~f=fold =>
+            check(
+              option(segment),
+              code,
+              Some([fold]),
+              TermData.root_piece(Piece.id(fold), term_data)
+              |> Option.map(~f=piece => [piece]),
+            )
+          );
+        },
+      )
+    ),
+  ],
+);
 
 let renamed_binder_tests = (
   "ExpToSegment.RenamedBinder",
@@ -4494,6 +4715,21 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    test_case("Negative integer at the head of a stuck call", `Quick, () =>
+      List.iter(
+        [true, false],
+        ~f=show_ascriptions => {
+          let text =
+            result_text(
+              ~show_ascriptions,
+              ~show_fixpoints=false,
+              "let x = -1 in x(3)",
+            );
+          check(string, "grouped", "(-1)(3)", text);
+        },
+      )
+    ),
+    reads_back_test("(a= -5)", "(a= -5)"),
     reads_back_test("debug (x in 1", "debug (x in 1"),
     test_case(
       "A missing type operand prints stably",
@@ -4677,7 +4913,7 @@ let hole_operator_tests = (
     ),
     /* A definition without its `in` in a module, and no parentheses that its
        missing delimiter would cross */
-    reads_back_test("{ let x - let y = ? }", "{ let x - \nlet y = ? }"),
+    reads_back_test("{ let x - let y = ? }", "{ let x -  let y = ? }"),
     reads_back_test("1 : a > x ) , 2", "1:a > x), 2"),
     /* Menhir reads no bare sum after a binder. */
     reads_back_test("1 : (rec t -> A + Int)", "1:(rec t -> (A + Int))"),
@@ -4931,6 +5167,8 @@ let incomplete_layout_tests = (
       "1:(a > b, c",
       "let x = 1 i 2",
       "let y = 1\n\n+ 2",
+      /* A module's item where a type belongs */
+      "f @< a\n{ let (x) = 1",
       "if 1 then 2\n\n+ 3",
       "let y = 1\n\n(2)",
       "let y = 1\n\n-2",
@@ -4993,6 +5231,13 @@ let incomplete_layout_tests = (
         "type ( } )",
         "let (w =\n1 in 2",
         "{ let ( () ) = (\n- undefined\ndebug hint undefined test x",
+        "typfun x.a, ) let",
+        "case | A [ x.a end",
+        "type ! ) (",
+        "type = ] [ 1",
+        "@< 1 ) module",
+        "( x )\n\nlet t = 1 in\nx )",
+        "forall\ntrue\n\ntype u = String",
       ],
       ~f=typed =>
       test_case(typed, `Quick, () =>
@@ -5005,6 +5250,28 @@ let incomplete_layout_tests = (
       )
     )
   @ [
+    /* The missing close ends at the line break. The next module item
+       gets its semicolon back, just as after an unfinished let. */
+    test_case(
+      "A module item after an unfinished type gets its semicolon",
+      `Quick,
+      () => {
+        let typed = "{ type u = (a\nx }";
+        let printed = UnfinishedPrints.(print(~inline=true, read(typed)));
+        check(
+          string,
+          "separate items",
+          "{ type u = (a\n\n; x }",
+          UnfinishedPrints.text(~hole="", printed),
+        );
+        check(
+          option(pair(string, string)),
+          "no property broken",
+          None,
+          UnfinishedPrints.broken(typed),
+        );
+      },
+    ),
     /* ProjectorInfo prints unknown types as `?` tiles. */
     test_case(
       "A `?` is printed where it was typed only",
@@ -5683,22 +5950,6 @@ let operator_hole_operand_tests = {
 
 /* ===== Floats read back ===== */
 
-let value_of = (term: Exp.t): Exp.t => {
-  let (_, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
-  |> DHExp.strip_ascriptions;
-};
-
-/* The text of a term, printed as a result is. */
-let as_result = (term: Exp.t): string =>
-  term
-  |> ExpToSegment.exp_to_segment(
-       ~settings=
-         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
-     )
-  |> Printer.of_segment(~holes="?");
-
 /* Expressions with the floats `f` and `g` in them, and the float each is. */
 let float_contexts: list((string, (float, float) => (Exp.t, float))) =
   IdTagged.FreshGrammar.[
@@ -5894,8 +6145,7 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
 /* `text` parsed and elaborated, as a program is read */
 let elaborated = (text: string): Exp.t =>
   switch (Parser.to_term(text, ~root=Exp)) {
-  | Some(term) =>
-    snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term))
+  | Some(term) => snd(StandaloneProgram.statics_and_elab(term))
   | None => Alcotest.fail("Failed to parse " ++ text)
   };
 
@@ -6000,7 +6250,7 @@ let float_text_tests = (
           /* the equality of float atoms is `FloatUtil.same` */
           let is_it = term =>
             Exp.fast_equal(
-              value_of(term),
+              DHExp.strip_ascriptions(value_of(term)),
               IdTagged.FreshGrammar.Exp.float(float),
             );
           is_it(term)
@@ -6402,6 +6652,7 @@ let all = [
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
+  folded_function_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,
@@ -6412,5 +6663,6 @@ let all = [
   roundtrip_projector_tests,
   defensive_paren_tests,
   hidden_fixpoint_tests,
+  evaluated_binding_tests,
   property_tests,
 ];

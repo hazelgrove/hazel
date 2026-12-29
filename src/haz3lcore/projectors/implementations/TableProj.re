@@ -91,22 +91,10 @@ module M: Projector = {
       /* The browser makes each column as wide as its widest cell, which may
        * be in a different row for each. */
       let content_chars =
-        List.fold(
-          rows,
-          ~init=List.map(~f=heading_width(info.utility), header),
-          ~f=(widths, row) =>
-          List.mapi(widths, ~f=(i, width) =>
-            switch (List.nth(row, i)) {
-            | Some(e) =>
-              max(
-                width,
-                snd(
-                  Abbreviate.abbreviate_exp(~available=max_column_length, e),
-                ),
-              )
-            | None => width
-            }
-          )
+        List.map2_exn(
+          List.map(~f=heading_width(info.utility), header),
+          column_widths(info.utility, rows),
+          ~f=max,
         )
         |> List.sum((module Int), ~f=Fn.id);
 

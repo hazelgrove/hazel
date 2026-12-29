@@ -135,6 +135,10 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
       )
     /* What is left is of a recursive family, or of a type variable. */
     | TypParamAp(fn, arg) => go(fn) || go(arg)
+    /* An entry that is a recursive type. All of the type that it is of is looked
+       at, as the entry can lead to any other. */
+    | ProdProjection(_) as entry =>
+      go(fst(Typ.operand_and_path(Typ.temp(entry))))
     | TypTuple(args) => List.exists(args, ~f=go)
     | Unknown(_)
     | Atom(_)
@@ -145,7 +149,6 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | Projector(_)
     | Deferral
     | ProofOf(_)
-    | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => false
     };
@@ -501,15 +504,17 @@ let is_constructed_pat = (p: Pat.t): bool =>
   | Asc(_) => false
   };
 
-let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
-  let is_hole =
-    switch (Exp.strip_wrappers(e).term) {
-    | EmptyHole => true
-    /* anything else is written */
-    | _ => false
-    };
-  Typ.closed_if(!is_hole, Unlabeled(ty));
-};
+/* The entry in an edited program can be filled with a label.
+   After elaboration the value is in a slot that already has none.
+   In particular, dropping the explicit _ of (_=?, 1) preserves this
+   information even though the result is displayed as (?, 1). */
+let type_of_unlabeled =
+    (ctx: Ctx.t, e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) =>
+  switch (ctx.use_mode, Exp.strip_wrappers(e).term) {
+  | (Some(_), EmptyHole) => Unlabeled(ty)
+  /* Only an editable empty hole before elaboration can acquire a label. */
+  | _ => Typ.closed_if(true, Unlabeled(ty))
+  };
 
 /* A module that is written out has labels of its own too, or no member at all:
    its members are what the signature is compared with. */

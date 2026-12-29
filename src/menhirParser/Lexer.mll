@@ -46,7 +46,10 @@ let gap_matters ~is_potential_token ~gap last next =
       let first =
         if Char.to_int next.[0] < 128 then String.prefix next 1
         else fst (Language.Token.split_nth next 1) in
+      (* A trigger separates its argument from its neighbours, even in
+         `in^^probe((x))`. Check here, before the weave removes the trigger. *)
       is_potential_token (last ^ first)
+      && Option.is_none (Language.Token.of_projector_invoke next)
 
 (* Keywords matched after lexing an identifier rather than as rules of their
    own: one more literal rule per keyword overflows ocamllex's transition
@@ -64,6 +67,9 @@ let ident_or_keyword = function
   | "of_prop" | "of_ctx" | "of_jdmt"
   | "of_alfa_exp" | "of_alfa_typ" | "of_alfa_pat" | "of_alfa_tpat" as k ->
       raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
+  (* The byte classes overapproximate Unicode names, including spaces. *)
+  | i when Char.equal i.[0] '$' && not (Language.Token.is_unqualified_var i) ->
+      raise (Failure ("Lex error: invalid dollar name: '" ^ i ^ "'"))
   | i -> IDENT i
 
 (* A word, or `^` and a word, with a character outside ASCII, by what the editor
@@ -122,9 +128,9 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
-(* As Token.is_string: a backslash is a character like any other. *)
+(* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
 let string = '"' [^ '"']* '"'
-let quoted_label = '`' ([^ '`' '\\'] | '\\' [''' '\\'])* '`'
+let quoted_label = '`' [^ '`']* '`'
 
 let newline = '\r' | '\n' | "\r\n"
 
@@ -177,7 +183,9 @@ let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
 (* `'` continues a name but does not start one, as in the editor. *)
 let var_rest = name_rest | '\''
-let identifier = name_start var_rest*
+(* Token.is_unqualified_var also accepts a dollar before a name of
+   either case, even outside derivation quotations. *)
+let identifier = (name_start | '$' (name_start | ['A'-'Z'])) var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
 let ints = ['0'-'9']+

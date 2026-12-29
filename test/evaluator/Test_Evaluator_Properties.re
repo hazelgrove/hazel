@@ -6,9 +6,9 @@ open Poly;
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 let qcheck_evaluator_does_not_crash_test =
-  QCheck.Test.make(
-    ~name="Evaluator does not crash",
+  QuickAndSlow.law(
     ~count=10000,
+    "Evaluator does not crash",
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (
@@ -284,18 +284,8 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
       pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
     ),
     ((exp, seed)) => {
-      let state = Stdlib.Random.State.make([|seed|]);
       let others = ref(0);
-      let choose = steps =>
-        if (List.is_empty(steps)) {
-          None;
-        } else {
-          let n = Stdlib.Random.State.int(state, List.length(steps));
-          if (n > 0) {
-            incr(others);
-          };
-          List.nth(steps, n);
-        };
+      let choose = choose_step(seed, others);
       let result = evaluated_and_stepped(~max_steps=300, ~choose, exp);
       compared.count(result);
       switch (result) {
@@ -316,13 +306,10 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
-  /* Without the known faults below, for which a type function that is in a module
-     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
       size: 2,
     });
   /* Without the known faults of a `theorem` that has no name and of `forall` */
@@ -365,16 +352,6 @@ let stepper_laws = {
 };
 
 let known_faults = {
-  let keeps_type = src =>
-    switch (types_over_a_step(parse_exp(src))) {
-    | Some((before, after)) => Typ.is_more_precise(Ctx.empty, after, before)
-    | None => true
-    };
-  let gives = (expected, src) =>
-    Equality.ignoring_ascriptions.exp(
-      evaluate(elaborate(parse_exp(src))),
-      parse_exp(expected),
-    );
   let steps_to_its_value = src =>
     switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
     | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
@@ -396,25 +373,39 @@ let known_faults = {
     known_fault("a forall loses its variables", () =>
       steps_to_its_value("let y = 1 in forall x -> y")
     ),
-    /* The member is matched with the field, as if by an annotation. Repaired by
-       the new modules. */
-    known_fault("a member with the name of its value's only field", () =>
-      gives("3", "module M = { let a = (a=3) } in M.a.a")
-    ),
-    /* Test_TypeSafety has preservation for complete programs, without `?`. */
-    known_fault("a step drops the explicit nonlabel of a hole", () =>
-      keeps_type("_=?, ()")
-    ),
-    known_fault("a step loses precision in a column projection", () =>
-      keeps_type("[(), []].x")
-    ),
-    /* So is a module that is the only member of one of its own name. Repaired
-       by the new modules. */
-    known_fault("a module in a module of the same name", () =>
-      gives("1", "module M = { module M = { let a = 1 } } in M.M.a")
-    ),
   ];
 };
+
+/* Besides the type on the term itself, recheck what the editor
+   shows after a step on these incomplete programs. */
+let recheck_steps = [
+  test_case("a hole in a tuple keeps its explicit nonlabel", `Quick, () =>
+    List.iter(
+      [
+        "_=?, ()",
+        "_=?, _=1",
+        "_=?, _=?",
+        "_=?, a=1",
+        "_=1, ?",
+        "(_=?) ... (_=1)",
+        "(a=1) ... (_=?)",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+  test_case("a step keeps the list type in a column projection", `Quick, () =>
+    List.iter(
+      [
+        "[(), []].x",
+        "[(), [1]].x",
+        "[(), 1].x",
+        "[true, []].x",
+        "[(x=1), []].x",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+];
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -539,9 +530,9 @@ let is_quantified_by_let = (typ: Typ.t): bool =>
   };
 
 let qcheck_pattern_equivalence_test =
-  QCheck.Test.make(
-    ~name="Pattern equivalence",
+  QuickAndSlow.law(
     ~count=1000,
+    "Pattern equivalence",
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
@@ -712,8 +703,6 @@ let cast_to_alias_law = {
       Programs.gen_typed({
         ...Programs.running,
         shadows: true,
-        /* See the known faults. */
-        own_label: false,
         quantifiers: false,
       }),
     ),
@@ -898,15 +887,16 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* A written test keeps its id. As in perf_incr, a site absent from the
-   source has no stable key across runs (see written_ids). */
+/* Every report belongs to the written test, including after reuse. */
 let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
   result,
   tests:
     List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
       (
         {
-          SameResults.key: Id.Set.mem(ids, id) ? Id.show(id) : "none",
+          SameResults.key:
+            Id.Set.mem(ids, id)
+              ? Id.show(id) : fail("a test report has no source site"),
           name: () => "the test " ++ Id.show(id),
         },
         reports,
@@ -929,7 +919,6 @@ let check_incremental_runs =
          make a program that does not end: then neither way may come to a
          result, and the programs after it are not run. */
       ~may_diverge=false,
-      ~check_entries=true,
       /* Adjacent programs, the elaboration and state actually compared. */
       ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
@@ -953,9 +942,7 @@ let check_incremental_runs =
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      if (check_entries) {
-        ProgramEntries.check_in_full_run(exp);
-      };
+      ProgramEntries.check_in_full_run(exp);
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
   /* The previous program and its cache, if there was a previous run. */
@@ -1418,8 +1405,10 @@ let tests = (
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
-    QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+  ]
+  @ qcheck_evaluator_does_not_crash_test
+  @ qcheck_pattern_equivalence_test
+  @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
@@ -1431,6 +1420,7 @@ let tests = (
   @ cast_to_alias_law
   @ stepper_laws
   @ known_faults
+  @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );

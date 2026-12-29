@@ -60,11 +60,8 @@ let may_be_finished = (text: string): bool => {
   );
 };
 
-/* Typed from left to right, no delimiter of the text is loose or missing. */
-let has_all_delimiters = (typed: Segment.t): bool =>
-  !List.exists(Order.reading(typed).tokens, ~f=Reading.is_loose);
-
-/* Nor is anything empty, broken or no form of its place. */
+/* A finished reading also needs an operator between operands. Asking
+   the term alone misses a word in that place inside a derivation. */
 let is_finished = (typed: Segment.t, term: Exp.t): bool => {
   let is_broken = (term: Exp.term) =>
     switch (term) {
@@ -73,8 +70,9 @@ let is_finished = (typed: Segment.t, term: Exp.t): bool => {
     /* only what is wrong with the text itself is asked for */
     | _ => false
     };
-  has_all_delimiters(typed)
-  && List.is_empty(Order.reading(typed).holes)
+  let read = Order.reading(typed);
+  Reading.is_finished(read)
+  && List.is_empty(read.holes)
   && !Programs.has(is_broken, term);
 };
 
@@ -154,9 +152,27 @@ type step = {
   z: Zipper.t,
 };
 
+/* One edit: the words after it, and the states after each of its keys */
+type stage = {
+  edit,
+  after: list(word),
+  steps: list(step),
+};
+
+let single = (edit, after, z): stage => {
+  edit,
+  after,
+  steps: [
+    {
+      now: text_of(after),
+      z,
+    },
+  ],
+};
+
 /* Select, copy as CodeEditable does, delete, and paste at the offset of what is
    left. */
-let cut_and_paste = (z, from, until, place): Zipper.t => {
+let cut_and_paste = (z, from, until, place) => {
   open Order;
   let z = z |> move_to(from) |> select_until(from, until);
   let copied = Printer.copied(~shown=false, ~holes="", ~concave_holes="", z);
@@ -166,19 +182,24 @@ let cut_and_paste = (z, from, until, place): Zipper.t => {
   };
   Exn.protect(
     ~f=
-      () =>
-        z
-        |> perform(_, Destruct(Local(Left, ByChar)))
-        |> move_to(place)
-        |> perform(_, Paste(copied.text)),
+      () => {
+        let cut = perform(z, Destruct(Local(Left, ByChar)));
+        (cut, cut |> move_to(place) |> perform(_, Paste(copied.text)));
+      },
     ~finally=() => Parser.segment_cache := cache,
   );
 };
 
 /* The states after each key of the edit, of which each leaves the words that
    are then there. */
-let steps_of =
-    (words, there: list(word), z, edit): (list(word), list(step)) => {
+let steps_of = (words, there: list(word), z, edit): list(stage) => {
+  let one = (after, steps) => [
+    {
+      edit,
+      after,
+      steps,
+    },
+  ];
   let is_there = id => List.exists(there, ~f=w => w.id == id);
   let among = (ids, w) => List.mem(ids, w.id, ~equal=Int.equal);
   let with_ = ids =>
@@ -218,11 +239,11 @@ let steps_of =
     let run = run(ids, after);
     let after = with_(List.map(run, ~f=w => w.id));
     switch (run) {
-    | [] => (there, [])
+    | [] => []
     | [first, ..._] =>
       let at = offset_of(after, first.id);
       let s = text_of(run);
-      (
+      one(
         after,
         apply(
           there,
@@ -238,12 +259,12 @@ let steps_of =
   | Remove(how, ids) =>
     let run = run(ids, there);
     switch (run) {
-    | [] => (there, [])
+    | [] => []
     | [first, ..._] =>
       let from = offset_of(there, first.id);
       let n = length(run);
       let keys = f => List.init(n, ~f);
-      (
+      one(
         without(List.map(run, ~f=w => w.id)),
         apply(
           there,
@@ -279,18 +300,18 @@ let steps_of =
       let from = offset_of(there, first.id);
       let until = from + length(run);
       let at = offset_of(after, new_first);
-      (
-        after,
-        List.is_empty(removed)
-          ? apply(there, [Order.Copied(from, until, at)])
-          : [
-            {
-              now: text_of(after),
-              z: cut_and_paste(z, from, until, at),
-            },
-          ],
-      );
-    | _ => (there, [])
+      if (List.is_empty(removed)) {
+        one(after, apply(there, [Order.Copied(from, until, at)]));
+      } else {
+        /* A cut can remove a delimiter without touching any of its letters.
+           In `let _=in` it makes `let_`. Check each action on its own. */
+        let (cut, pasted) = cut_and_paste(z, from, until, at);
+        [
+          single(Remove(Cut, removed), without(removed), cut),
+          single(Add(Pasted, new_), after, pasted),
+        ];
+      };
+    | _ => []
     };
   | Over(entry, old, ids) =>
     let old = run(old, there);
@@ -307,14 +328,14 @@ let steps_of =
         when offset_of(there, first.id) == offset_of(after, new_first.id) =>
       let from = offset_of(there, first.id);
       let until = from + length(old);
-      (
+      one(
         after,
         apply(there, [Order.Over(entry, from, until, text_of(new_))]),
       );
-    | _ => (there, [])
+    | _ => []
     };
-  /* `states_of` knows what was there. */
-  | Undo(_) => (there, [])
+  /* `stages` knows what was there. */
+  | Undo(_) => []
   | Wrap(first, last) =>
     let after = with_([first, last]);
     let from = offset_of(after, first);
@@ -327,36 +348,26 @@ let steps_of =
           && offset_of(after, last) > from
           + 1 =>
       let until = offset_of(after, last) - 1;
-      (
-        after,
-        [
-          {
-            now: text_of(after),
-            z:
-              Order.(
-                z
-                |> move_to(from)
-                |> select_until(from, until)
-                |> perform(_, Insert(opening))
-              ),
-          },
-        ],
-      );
+      [
+        single(
+          edit,
+          after,
+          Order.(
+            z
+            |> move_to(from)
+            |> select_until(from, until)
+            |> perform(_, Insert(opening))
+          ),
+        ),
+      ];
     | Some(_)
-    | None => (there, [])
+    | None => []
     };
   };
 };
 
 let text_in = (z: Zipper.t): string =>
   Order.print(Zipper.unselect_and_zip(~erase_buffer=true, z));
-
-/* One edit: the words after it, and the states after each of its keys */
-type stage = {
-  edit,
-  after: list(word),
-  steps: list(step),
-};
 
 /* What the editor makes of the text by itself, as a space beside pasted code, is
    not a fault here: the history ends before it. */
@@ -366,23 +377,12 @@ let stages = ({ words, edits }: history): list(stage) => {
     switch (edits) {
     | [] => []
     | [edit, ...edits] =>
-      let (after, steps) =
+      let actions =
         switch (edit) {
         | Undo(n) =>
           switch (List.nth(past, n - 1)) {
-          | Some((there, z)) =>
-            /* `id_in_use_twice` is the fault that this leaves out. */
-            Grout.cache_id(None);
-            (
-              there,
-              [
-                {
-                  now: text_of(there),
-                  z,
-                },
-              ],
-            );
-          | None => (there, [])
+          | Some((there, z)) => [single(edit, there, z)]
+          | None => []
           }
         | Add(_)
         | Remove(_)
@@ -391,26 +391,29 @@ let stages = ({ words, edits }: history): list(stage) => {
         | Wrap(_)
         | Over(_) => steps_of(words, there, z, edit)
         };
-      let as_expected =
-        List.take_while(steps, ~f=({ now, z }) =>
-          String.equal(text_in(z), now)
-        );
-      let stage = steps => {
-        edit,
-        after,
-        steps,
-      };
-      List.length(as_expected) < List.length(steps)
-        ? [stage(as_expected)]
-        : [
-          stage(steps),
-          ...go(
-               [(there, z), ...past],
-               after,
-               Option.value_map(List.last(steps), ~default=z, ~f=s => s.z),
-               edits,
-             ),
-        ];
+      /* Undo counts the generator's edits even when one takes two actions. */
+      let rec record = (before, last, actions) =>
+        switch (actions) {
+        | [] => go([(there, z), ...past], before, last, edits)
+        | [{ after, steps, _ } as action, ...rest] =>
+          let expected =
+            List.take_while(steps, ~f=({ now, z }) =>
+              String.equal(text_in(z), now)
+            );
+          if (List.length(expected) < List.length(steps)) {
+            [
+              {
+                ...action,
+                steps: expected,
+              },
+            ];
+          } else {
+            let last =
+              Option.value_map(List.last(steps), ~default=last, ~f=s => s.z);
+            [action, ...record(after, last, rest)];
+          };
+        };
+      record(there, z, actions);
     };
   go([], [], Zipper.init(), edits);
 };
@@ -522,12 +525,11 @@ let lost_id =
   );
 };
 
-/* What is selected and typed over, or around, has some of a form's delimiters and
-   not all. */
+/* Wrapping part of a form separates the ids of the delimiters inside
+   and outside the new brackets (Insert.wrap_balanced). */
 let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
   let selected =
     switch (edit) {
-    | Over(_, old, _) => old
     | Wrap(first, last) =>
       List.drop_while(after, ~f=w => w.id != first)
       |> List.take_while(~f=w => w.id != last)
@@ -536,6 +538,7 @@ let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
     | Remove(_)
     | Move(_)
     | Copy(_)
+    | Over(_)
     | Undo(_) => []
     };
   let is_selected = id => List.mem(selected, id, ~equal=Int.equal);
@@ -564,7 +567,9 @@ let first_lost_id =
         ),
         None,
       )
-    | (_, [{ z: z', _ }]) =>
+    /* A quote can cut a stage short. Only the full text has the word
+       positions in `after`. */
+    | (_, [{ z: z', now }]) when String.equal(now, text_of(after)) =>
       observe(List.length(forms(after, z')));
       (
         (after, z'),
@@ -587,11 +592,13 @@ let running = (z: Zipper.t): Exp.t =>
 let accept_all = (z: Zipper.t): Zipper.t =>
   Order.perform(z, ApplyCompletion(All));
 
-let is_unfinished = (z: Zipper.t): bool =>
-  !
-    Segment.deep_tile_complete(
-      Zipper.unselect_and_zip(~erase_buffer=true, z),
-    );
+/* Even whole tiles can be missing an enclosing form. */
+let offer = (z: Zipper.t): option(Segment.t) => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let guess = CanonicalCompletion.for_editor(seg);
+  Segment.deep_tile_complete(seg) && List.is_empty(guess.insertions)
+    ? None : Some(guess.completed_seg);
+};
 
 /* Tab at the caret, as long as it accepts something */
 let rec accept_by_tab = (~tries=30, z: Zipper.t): Zipper.t =>
@@ -619,11 +626,14 @@ type acceptance =
 /* Accepting all that is offered leaves the program that was running: it is the
    term of what is there then, and the one that its text says. */
 let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
-  let accepted = is_unfinished(z) ? accept(z) : z;
+  let guess = offer(z);
+  let accepted = Option.is_some(guess) ? accept(z) : z;
   let text = saved_text(accepted);
   let typed = lazy(Order.read_whole(text));
-  if (!is_unfinished(z)
-      || is_unfinished(accepted)
+  /* Both the guess and its acceptance must be complete. Accepting can
+     supply a delimiter that the guess still lacks, or make another offer. */
+  if (!Option.exists(guess, ~f=Segment.deep_tile_complete)
+      || Option.is_some(offer(accepted))
       || !Reading.is_finished(Order.reading(Lazy.force(typed)))) {
     Not_finished;
   } else {
@@ -1129,7 +1139,7 @@ let finished_texts = {
 };
 
 /* A finished form that has the same words before and after an edit keeps its
-   id. `id_lost_by_splitting` is why some edits are left out. */
+   id, except when wrapped in part. */
 let forms_keep_their_ids = (~observe, history): bool =>
   switch (first_lost_id(~observe, ~known=splits_a_form, history)) {
   | None => true
@@ -1247,8 +1257,7 @@ type gesture =
 let accept = (gesture, z) =>
   switch (gesture) {
   | All_at_once => accept_all(z)
-  /* `tab_over_a_selection` is why nothing is selected. */
-  | Tab => accept_by_tab(Zipper.unselect(z))
+  | Tab => accept_by_tab(z)
   };
 
 /* Where accepting still gives another program: whether an offer is of the kind,
@@ -1283,14 +1292,37 @@ let offered = (words: list(string), before, after): int => {
 };
 let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
-let is_symbol = word =>
-  !String.exists(word, ~f=c => Char.is_alphanum(c) || Char.equal(c, '_'));
-
 let wrong_offers = [
   {
     name: "a hole in brackets that are closed around nothing",
     covers: is_offered(Reading.empty_pairs),
     example: (All_at_once, typed_in_order(["let x = ("])),
+  },
+  {
+    /* The guess uses a prefix that is already there. An earlier Tab
+       can put a closing bracket after it, leaving it as a token of
+       its own when the rest of the offer is accepted. */
+    name: "a delimiter prefix separated from its completion",
+    covers: (before, after) => {
+      let guess =
+        CanonicalCompletion.for_editor(
+          Zipper.unselect_and_zip(~erase_buffer=true, before),
+        );
+      List.exists(guess.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
+        List.exists(
+          List.drop(ins.delimiters, 1),
+          ~f=(d: CanonicalCompletion.delimiter_info) =>
+          Option.exists(d.typed_len, ~f=n =>
+            is_offered(
+              [fst(Token.split_nth(d.text, n))],
+              Zipper.unzip(guess.completed_seg),
+              after,
+            )
+          )
+        )
+      );
+    },
+    example: (Tab, typed_in_order(["case|(="])),
   },
   {
     name: "a definition whose first word is gone",
@@ -1318,24 +1350,6 @@ let wrong_offers = [
     example: (All_at_once, typed_in_order(["of_prop (a"])),
   },
   {
-    name: "two things side by side, once the bracket has its partner a call",
-    covers: (before, after) => {
-      let rec has_call = tokens =>
-        switch (tokens) {
-        | [left, "(", ..._] when !is_symbol(left) || String.equal(left, "?") =>
-          true
-        | [")" | "]" | "}" | "()" | "[]" | "{}", "(", ..._] => true
-        | [_, ...tokens] => has_call(tokens)
-        | [] => false
-        };
-      is_offered(["(", ")"], before, after)
-      && Order.tokens_of(text_in(after))
-      |> List.filter(~f=token => !String.is_empty(String.strip(token)))
-      |> has_call;
-    },
-    example: (All_at_once, typed_in_order(["use t)(a"])),
-  },
-  {
     name: "a form that is held as it was before the edits, in an unfinished text",
     covers: (before, _) => {
       let text = text_in(before);
@@ -1354,21 +1368,6 @@ let wrong_offers = [
         },
       );
     },
-  },
-  {
-    name: "a token that what Tab types goes on",
-    covers: (before, after) => {
-      let there = Order.tokens_in(Zipper.unselect_and_zip(after));
-      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
-        offered([part], before, after) < 1
-        && List.exists(there, ~f=whole =>
-             !String.equal(whole, part)
-             && String.is_prefix(whole, ~prefix=part)
-             && is_offered([whole], before, after)
-           )
-      );
-    },
-    example: (Tab, typed_in_order(["@<rec-"])),
   },
 ];
 
@@ -1478,12 +1477,7 @@ let brackets_that_were_there =
   );
 
 /* Unfinished texts of several lines, or with a bracket too much or too few */
-let accepted_example = ((texts, edits)) => {
-  let typed = typed_in_order(of_bars(texts));
-  let history = {
-    ...typed,
-    edits: typed.edits @ edits,
-  };
+let accepted_example = (history: history) =>
   Alcotest.test_case(
     "accepted, it is what ran: " ++ String.escaped(show_history(history)),
     `Slow,
@@ -1500,26 +1494,239 @@ let accepted_example = ((texts, edits)) => {
       },
     )
   );
-};
 
 let accepted_examples =
   List.map(
-    ~f=accepted_example,
+    ~f=
+      ((texts, edits)) => {
+        let typed = typed_in_order(of_bars(texts));
+        accepted_example({
+          ...typed,
+          edits: typed.edits @ edits,
+        });
+      },
     [
       ("let a = |(|1 in a + 2", []),
       ("(|(a|, c)", []),
       ("let x : |(|a = b|)| = 1 in x", [Remove(Backspace, [3])]),
       ("let a = (1 + 2\nlet b = 3 in\na + b", []),
       ("case x |", []),
+      ("let:B| |{let=}in", [Remove(Cut, [1])]),
     ],
+  )
+  @ [
+    /* Typed in this order, the `==` stands before the `=` of the form. */
+    accepted_example({
+      ...typed_in_order(["module=", "{", "= =", "in", "}"]),
+      edits: [
+        Add(Typed, [0, 1, 3]),
+        Add(Typed, [4]),
+        Over(Typed, [1], [2]),
+      ],
+    }),
+  ];
+
+/* With just the middle delimiter left, completing the opener gives
+   two pieces the same id. The closer belongs after the second. */
+let offer_around_middle =
+  Alcotest.test_case(
+    "the offered else follows then when if is also missing",
+    `Quick,
+    () => {
+      let check = (at, expected) => {
+        let (_, z) =
+          List.last_exn(Order.steps("if true then 1", Key(at, Left)));
+        let guess = Option.value_exn(offer(z));
+        Alcotest.(check(list(string)))(
+          "offered tokens",
+          expected,
+          Order.tokens_in(guess),
+        );
+      };
+      check(1, ["if", "f", "true", "then", "1", "else"]);
+      check(2, ["if", "true", "then", "1", "else"]);
+    },
   );
 
-/* After a wrap what was wrapped stays selected, and Tab types what is offered
-   over it: `if a` in brackets becomes `(then )`. To be repaired; then this
-   fails, and `accept` need not unselect. */
+/* The `in` makes the definition an expression even while the
+   middle delimiter is only offered, also when the braces came last. */
+let member_with_in =
+  Alcotest.test_case(
+    "accepting a missing equals sign in a module preserves the expression",
+    `Quick,
+    () => {
+      let check = z =>
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Another(what) => Alcotest.fail(what)
+        | Not_finished =>
+          Alcotest.fail("nothing completed in " ++ text_in(z))
+        };
+      List.iter(
+        ["module M{}in", "let x 1 in", "type t a in"],
+        ~f=text => {
+          check(Order.enter(Typed, Zipper.init(), "{" ++ text ++ "}"));
+          check(
+            snd(
+              List.last_exn(
+                Order.steps(text, Wrap(0, String.length(text), "{")),
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+
+/* A rule in the value of a let has no case of its own. Accepting
+   the arrow makes the rule whole, which offers the case around it. */
+let successive_offers =
+  Alcotest.test_case(
+    "accepting one offer can make another",
+    `Quick,
+    () => {
+      let z =
+        Order.enter(Typed, Zipper.init(), "case let=Ain")
+        |> Order.move_to(10)
+        |> Order.perform(_, Insert("|"));
+      let rule = accept_all(z);
+      Alcotest.(check(bool))(
+        "every tile has all its delimiters",
+        true,
+        Segment.deep_tile_complete(Zipper.zip(rule)),
+      );
+      switch (accepted_is_running(~accept=accept_all, z)) {
+      | Not_finished => ()
+      | Same
+      | Another(_) => Alcotest.fail("still offered the case")
+      };
+      switch (accepted_is_running(~accept=accept_all, rule)) {
+      | Same => ()
+      | Another(what) => Alcotest.fail(what)
+      | Not_finished => Alcotest.fail("the case should finish it")
+      };
+    },
+  );
+
+/* Offering the outer = turns a signature into a module. Its member needs
+   an = there, also before the == that stood behind it in the signature. */
+let member_offered =
+  Alcotest.test_case(
+    "the guess finishes a definition that a new module opens", `Quick, () =>
+    List.iter(
+      ["let", "module"],
+      ~f=member => {
+        let check = op => {
+          let text = "module:a{" ++ member ++ op ++ "}";
+          let z = Order.enter(Typed, Zipper.init(), text);
+          Alcotest.(check(bool))(
+            text,
+            true,
+            Segment.deep_tile_complete(Option.value_exn(offer(z))),
+          );
+          Alcotest.(check(bool))(
+            "accepted",
+            true,
+            Reading.is_finished(Order.reading(Zipper.zip(accept_all(z)))),
+          );
+          switch (accepted_is_running(~accept=accept_all, z)) {
+          | Same => ()
+          | Not_finished => Alcotest.fail("unfinished: " ++ text)
+          | Another(what) => Alcotest.fail(what)
+          };
+        };
+        check("==");
+        check("=");
+      },
+    )
+  );
+
+/* In a module the first `=` ends a definition, also that of an `==`. A brace
+   that is offered before such a form would cut the `==` in two. */
+let brace_after_definition =
+  Alcotest.test_case(
+    "no brace is offered before a form that it would cut", `Quick, () =>
+    List.iter(
+      [
+        ("let x == a = 1 in b }", "let x == a = 1 in {b }"),
+        ("type t == a = 1 in b }", "type t == a = 1 in {b }"),
+        ("module == = in }", "module == = in { }"),
+        ("1; let x == a = 1 in b }", "1; let x == a = 1 in {b }"),
+        (
+          "let y = 2 in y; let x == a = 1 in b }",
+          "let y = 2 in y; let x == a = 1 in {b }",
+        ),
+        /* Inside of another form, or of an operator, it is no definition. */
+        (
+          "let y = 2 in let x == a = 1 in b }",
+          "{let y = 2 in let x == a = 1 in b }",
+        ),
+        ("1 + let x == a = 1 in b }", "{1 + let x == a = 1 in b }"),
+        ("let (x == a) = 1 in b }", "{let (x == a) = 1 in b }"),
+        ("theorem x == a = 1 in b }", "{theorem x == a = 1 in b }"),
+      ],
+      ~f=((text, expected)) => {
+        let z = Order.enter(Typed, Zipper.init(), text);
+        let words = text =>
+          List.filter(words_of(text), ~f=w => !String.equal(w, " "));
+        Alcotest.(check(list(string)))(
+          text,
+          words(expected),
+          words(text_in(accept_all(z))),
+        );
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Not_finished => Alcotest.fail("unfinished: " ++ text)
+        | Another(what) => Alcotest.fail(what)
+        };
+      },
+    )
+  );
+
+/* The closing bracket offered after the arrow belongs to the type
+   application. It cannot extend the arrow of the recursive type. */
+let tab_after_arrow =
+  Alcotest.test_case(
+    "Tab closes the type application after the recursive type",
+    `Slow,
+    () => {
+      let z = Order.enter(Typed, Zipper.init(), "@<rec-");
+      switch (accepted_is_running(~accept=accept(Tab), z)) {
+      | Same => ()
+      | Not_finished =>
+        Alcotest.fail("unfinished: " ++ text_in(accept(Tab, z)))
+      | Another(what) => Alcotest.fail(what)
+      };
+    },
+  );
+
+/* Deleting the suffix lands on the far side of the operand hole.
+   With no spaces in it the words on either side still touch. */
+let tab_after_gap =
+  Alcotest.test_case(
+    "Tab separates the closing word even across an empty hole", `Quick, () =>
+    List.iter(
+      ["test", "case", "of_jdmt", "proof_object"],
+      ~f=word => {
+        let typed = typed_in_order([word, "end "]);
+        let history = {
+          ...typed,
+          edits: typed.edits @ [Remove(Delete, [1])],
+        };
+        let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
+        Alcotest.(check(string))("after Delete", word, text_in(z));
+        Alcotest.(check(string))(
+          "after Tab",
+          word ++ " end",
+          text_in(accept(Tab, z)),
+        );
+      },
+    )
+  );
+
 let tab_over_a_selection =
   Alcotest.test_case(
-    "Tab after a wrap replaces the code",
+    "Tab after a wrap keeps the selected code",
     `Quick,
     () => {
       let history = {
@@ -1535,40 +1742,15 @@ let tab_over_a_selection =
       let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
       Alcotest.(check(string))("wrapped", "(if a)", text_in(z));
       Alcotest.(check(string))(
-        "after Tab",
-        "(then )",
+        "after one Tab",
+        "(if a then )",
+        text_in(accept_by_tab(~tries=1, z)),
+      );
+      Alcotest.(check(string))(
+        "after both Tabs",
+        "(if a then  else )",
         text_in(accept_by_tab(z)),
       );
-    },
-  );
-
-/* `[` is deleted, which stores its id for the next hole, and the undo brings it
-   back: so the hole after `f` has the id of the `[`, and the `(` that is typed
-   there is taken for another delimiter of one form. To be repaired; then this
-   fails, and `stages` need not clear the stored id. */
-let id_in_use_twice =
-  Alcotest.test_case(
-    "an undo leaves the id of what was deleted for the next hole",
-    `Quick,
-    () => {
-      let before = Order.enter(Typed, Zipper.init(), "[a");
-      ignore(
-        Order.perform(
-          Order.move_to(0, before),
-          Destruct(Local(Right, ByChar)),
-        ),
-      );
-      let raises =
-        try(
-          {
-            ignore(Order.enter(Typed, Order.move_to(0, before), "f("));
-            false;
-          }
-        ) {
-        | Invalid_argument(_) => true
-        };
-      Grout.cache_id(None);
-      Alcotest.(check(bool))("typing `f(` raises", true, raises);
     },
   );
 
@@ -1593,12 +1775,55 @@ let typed_or_pasted = text =>
     },
   );
 
-/* In `((a))` a `(` is pasted over `(a`: the brackets around it stay as they are,
-   but get another id. To be repaired; then this fails, and `splits_a_form` can
-   go. */
-let id_lost_by_splitting =
+let derivation_operator =
   Alcotest.test_case(
-    "a paste over one half of a form renames the form around it",
+    "a word between operands leaves a derivation unfinished", `Quick, () =>
+    List.iter(
+      [
+        ("of_jdmt ? t x end", false),
+        ("of_alfa_exp ? t x end", false),
+        ("of_jdmt matched_arrow ? t matched_arrow with 1 end", false),
+        ("of_jdmt matched_arrow ? with 1 end", true),
+      ],
+      ~f=((text, finished)) => {
+        let read = Order.read_whole(text);
+        Alcotest.(check(bool))(
+          text,
+          finished,
+          is_finished(read, term_of(read)),
+        );
+      },
+    )
+  );
+
+let move_across_a_delimiter =
+  Alcotest.test_case(
+    "cut and paste check the forms on each side of the cut", `Quick, () =>
+    List.iter(
+      [("let", "_=in"), ("fun", "x->x"), ("type", "t=Int in 1")],
+      ~f=((keyword, body)) => {
+        let history = {
+          ...typed_in_order([keyword, " ", " ", body]),
+          edits: [Add(Typed, [0, 1, 3]), Move([(1, 2)])],
+        };
+        let text = keyword ++ " " ++ body;
+        Alcotest.(check(list(string)))(
+          "states observed",
+          [text, keyword ++ body, text],
+          List.map(stages(history), ~f=stage => text_of(stage.after)),
+        );
+        Alcotest.(check(option(pair(string, string))))(
+          "the first form with another id",
+          None,
+          first_lost_id(history),
+        );
+      },
+    )
+  );
+
+let paste_inside_a_form =
+  Alcotest.test_case(
+    "pasting over half of a form keeps the id of the brackets around it",
     `Quick,
     () => {
       let typed = typed_in_order(["(", "(", "a", ")", ")"]);
@@ -1619,10 +1844,56 @@ let id_lost_by_splitting =
       };
       Alcotest.(check(option(pair(string, string))))(
         "the first form with another id",
-        Some(("( )", "(())")),
+        None,
         first_lost_id(history),
       );
     },
+  );
+
+/* The first keys of a paste can temporarily enclose the next form.
+   Its own delimiters must survive that intermediate sort together. */
+let paste_before_form =
+  Alcotest.test_case(
+    "a complete form keeps its delimiters when a paste starts like it",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("of_alfa_typ ", "reca->", "rec->->"),
+        ("of_alfa_typ ", "rec a->", "rec->->"),
+        ("of_alfa_typ ", "reca->", "rec a -> a end"),
+        ("1 : ", "reca->", "rec a -> a"),
+        ("", "funa ", "fun x -> x"),
+        ("", "leta ", "let x = 1 in x"),
+      ],
+      ~f=((before, pasted, form)) => {
+        let tokens = words_of(form);
+        let history = {
+          ...typed_in_order([before, pasted, ...tokens]),
+          edits: [
+            Add(Typed, [0, ...List.range(2, 2 + List.length(tokens))]),
+            Add(Pasted, [1]),
+          ],
+        };
+        let old_form = ({ after, steps, _ }: stage) => {
+          let { z, _ } = List.last_exn(steps);
+          let (ids, tile) =
+            List.find_exn(forms(after, z), ~f=((ids, t)) =>
+              Poly.equal(List.hd(ids), Some(2)) && Tile.is_complete(t)
+            );
+          (ids, tile.id);
+        };
+        let stages = stages(history);
+        Alcotest.(check(bool))(
+          before ++ pasted ++ form,
+          true,
+          Poly.equal(
+            old_form(List.hd_exn(stages)),
+            old_form(List.last_exn(stages)),
+          ),
+        );
+      },
+    )
   );
 
 let tests = [
@@ -1631,8 +1902,14 @@ let tests = [
     brackets_that_were_there
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
-    @ [typed_or_pasted("1.2...1.2")]
-    @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
+    @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
+    @ [
+      tab_after_gap,
+      tab_over_a_selection,
+      paste_inside_a_form,
+      move_across_a_delimiter,
+      derivation_operator,
+    ]
     @ finished_texts
     @ same_ids
     @ values_after_edits
@@ -1647,6 +1924,14 @@ let tests = [
         ~count=300,
         "accepting with Tab leaves the program that ran",
         Tab,
-      ),
+      )
+    @ [
+      member_with_in,
+      paste_before_form,
+      successive_offers,
+      member_offered,
+      offer_around_middle,
+      brace_after_definition,
+    ],
   ),
 ];
