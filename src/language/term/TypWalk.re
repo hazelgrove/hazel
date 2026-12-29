@@ -40,7 +40,7 @@ let map_parts = (f: t => t, ty: t): t => {
     | ProdExtension(t1, t2) => ProdExtension(f(t1), f(t2))
     | Arrow(t1, t2) => Arrow(f(t1), f(t2))
     | TypTuple(tys) => TypTuple(List.map(tys, ~f))
-    | Prod(entries) => Prod(List.map(entries, ~f=TupleEntry.map_type(f)))
+    | Prod(entries) => Prod(TupleEntry.map_types(f, entries))
     | Sum(sm) =>
       Sum(
         List.map(

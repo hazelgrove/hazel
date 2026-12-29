@@ -100,10 +100,10 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and map_type: an entry that takes no label still
+/* TupleEntry.close_type_if and map_types: an entry that takes no label still
    takes none, whatever its type becomes. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
-let map_entry: (t => t, TupleEntry.t(t)) => TupleEntry.t(t);
+let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
@@ -151,10 +151,6 @@ let value_label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
 /* A product entry's label and type, if it is labeled */
 let match_tup_label: TupleEntry.t(t) => option((LabeledTuple.label, t));
-
-/* match_tup_label in the shape LabeledTuple's helpers take */
-let get_label:
-  TupleEntry.t(t) => option((LabeledTuple.label, TupleEntry.t(t)));
 
 /* The ids ty's statics info is stored under: a product also owns its
    entries' `=` tiles */
@@ -467,7 +463,12 @@ let head_and_args: t => (t, list(t));
 /* The head alone. */
 let callee: t => t;
 
-/* The Rec at the head of zero or more type applications. */
+/* What entries are taken from, under all the projections, and their labels, the
+   first taken first: `T(a)` and `x`, `y` for `T(a).x.y`. */
+let operand_and_path: t => (t, list((IdTagged.IdTag.t, Label.t)));
+
+/* What a type is an instance of, if it is recursive, without its arguments. It
+   has to be reduced: only then is an entry left that is a recursive type. */
 let recursive_head: t => option(t);
 
 /* The binder of that Rec, across every curried argument group:
@@ -498,6 +499,10 @@ let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
 
+/* The named field of a reduced product, with the label that declares it. */
+let project_entry:
+  (list(TupleEntry.t(t)), string) => option(TupleEntry.t(t));
+
 /* The type of a product's field, or None if it has no such field. It is
    unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
@@ -510,41 +515,34 @@ let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let product_extension:
   (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
-/**
- * Removes duplicate labels from a given list of types inside a tuple.
- *
- * For each label in the list of duplicate labels, keeps only the first occurrence,
- * replacing its type with Unknown(Internal), and removes all subsequent occurrences.
- *
- * @param duplicate_labels - The list of duplicate labels.
- * @param tys - The list of types to remove duplicates from.
- * @return A new list of types where, for each duplicate label, only the first occurrence
- *         is kept (with type Unknown(Internal)), and all subsequent occurrences are removed.
- */
-let remove_duplicate_labels:
-  (~duplicate_labels: list(LabeledTuple.label), list(TupleEntry.t(t))) =>
-  list(TupleEntry.t(t));
-
 /* The normal forms found on one way through types in one ctx, to be passed on
    where many types there are reduced: reducing one that takes an entry of a
    recursive tuple type normalizes what is in it. Under a binder of these
    names, [under_names] are those to pass. */
 type normal_forms;
 let new_normal_forms: unit => normal_forms;
+/* Shared by kind checking and elaboration for one Ctx.type_scope. */
+let normal_forms_in: Ctx.t => normal_forms;
 let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 
 /* With [apply] false, only names and projections are followed to the head:
    a type application is left as written, and so is a projection from one.
    With [recursive_names] true, a name for a recursive type is itself a head,
-   so `Tree(Int)` is left as it is. [on_variable] is called where a projection
+   so `Tree(Int)` is left as it is. An entry of a recursive type is reduced to
+   its head too, unless it leads back to itself below a constructor, as `T.a` does
+   in `type T = (a=(T.a, T.a))`. Then it is a recursive type itself, which stays
+   folded and is seen through as one is (unfold_recursive). [on_variable] is called where a projection
    from a type variable is taken for `?`: another type can come of it once the
-   variable is known. */
+   variable is known. It receives the variable and the reduced
+   and written operands. [on_cycle] receives the projections in a cycle of
+   demands for the head of an entry. */
 let weak_head_normalize:
   (
     ~rec_counter: int=?,
     ~apply: bool=?,
     ~recursive_names: bool=?,
-    ~on_variable: unit => unit=?,
+    ~on_variable: ((TyVar.t, t, t)) => unit=?,
+    ~on_cycle: list(Id.t) => unit=?,
     ~forms: normal_forms=?,
     Ctx.t,
     t
@@ -585,18 +583,9 @@ let sig_let_field: Pat.t => option((Var.t, option(t)));
    name, so bound occurrences don't re-expand through the outer context. */
 let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 
-/* Equality up to alias expansion, WITHOUT deep normalization: the decision
-   procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
-   expands alias heads lazily, only where the comparison actually reaches
-   them (the OCaml/GHC discipline: peel one layer on demand; a compact
-   alias meeting itself or its own expansion never unrolls the body).
-   Heads are resolved with weak_head_normalize; Rec/Poly binders shadow
-   their name via a dummy tvar exactly as normalize does.
-   Two conservative divergences from the normalize-then-compare original,
-   both returning false where it might have said true (callers use the
-   result to decide ascription-wrapping/marks, where a false negative is
-   safe): alpha-differing binders are not renamed, and comparisons deeper
-   than the recursion cap report unequal rather than failing. */
+/* Type equality, including through aliases, projections, renamed binders
+   and recursive unfolding. Each must be as precise as the other.
+   A projection blocked on a parameter is not a hole. */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* The type function `abs a, b -> body` that the head parameters of a type
@@ -653,9 +642,13 @@ let is_more_precise: (Ctx.t, t, t) => bool;
    to unfold. */
 let unfold_recursive: (Ctx.t, t) => option(t);
 
+/* Unfold until reaching the family [owner]. Its name stands for it,
+   including where a different name or its definition was written. */
+let unfold_to_family: (Ctx.t, ~owner: TyVar.t, t) => t;
+
 /* Whether [ty] is certain, by its form alone, to be its own weak head normal
    form and not recursive, so that there is nothing to unfold. False for a
-   tuple, which can have duplicate labels to remove. */
+   tuple, which can have repeated labels to take away. */
 let is_own_head: t => bool;
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);

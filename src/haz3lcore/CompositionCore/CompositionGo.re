@@ -245,7 +245,7 @@ module Local = {
       };
       let fuses = (l: option(Token.t), r: option(Token.t)): bool =>
         switch (l, r) {
-        | (Some(l), Some(r)) => Token.is_potential_token(Token.append(l, r))
+        | (Some(l), Some(r)) => Form.is_potential_token(Token.append(l, r))
         | _ => false
         };
       let space = () =>
@@ -660,8 +660,8 @@ module Local = {
        full remold/regrout each), so cost is quadratic in chunk size:
        ~0.3s at 500 chars, ~0.8s at 1000, ~8s at 3700 (measured on the
        graph-livelit module). It runs on the UI thread, so an oversized
-       chunk reads as a hung editor. Only menhir-refused chunks land here
-       (the fast path is uncapped), so the cap trades a rare multi-second
+       chunk reads as a hung editor. Only the typing path is capped
+       (even a successful parse can give other forms), trading a multi-second
        stall against refusing the edit outright; 3000 chars is a ~5s
        worst case. */
     let max_chunk_chars = 3000;
@@ -792,6 +792,26 @@ module Local = {
         has_opener(segment) ? Some(w) : None;
       };
 
+    /* Settled here and not by Perform, as the statics of the program are asked
+       for next. */
+    let splice =
+        (~d: Direction.t, ~root, ~pins, ~pin, z: Zipper.t, segment: Segment.t) => {
+      let kept = EditIdentity.reuse(z.selection.content, segment);
+      /* Reused code keeps its own probes. Don't attach submitted
+         probes to discarded ids. Projector contents aren't indexed
+         by reuse, so their pins stay with them. */
+      let before = lazy(EditIdentity.index(segment));
+      let after = lazy(EditIdentity.index(kept));
+      let live = ((id, _)) =>
+        !Id.Map.mem(Lazy.force(before), id)
+        || Id.Map.mem(Lazy.force(after), id);
+      Zipper.insert_segment(
+        pin(List.filter(pins, ~f=live), z),
+        pad_fusing_edges(z, kept),
+      )
+      |> Settle.go(~was=z, ~d, ~root);
+    };
+
     let rec introduce =
             (
               ~root=Sort.Exp,
@@ -814,15 +834,32 @@ module Local = {
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
         fast
-          ? FastParse.of_text(
+          ? FastParse.parsed_of_text(
+              ~loading=true,
               ~materialize=Triggers.invoked_projector,
-              ~collect_refractors=false,
+              ~collect_refractors=true,
               ~root,
               String.strip(core),
             )
+            |> Result.ok
+            |> Option.bind(~f=({ FastParse.segment, refractors }) => {
+                 let place = Insert.place(z, ~root=splice_root);
+                 /* The core starts after the removed separator, where
+                    the next member starts, outside the previous body. */
+                 let place =
+                   Option.is_none(lead_sep)
+                     ? place
+                     : {
+                       ...place,
+                       local: root,
+                     };
+                 let+ segment =
+                   FastParse.as_typed(~place, SpaceNormalize.go(segment));
+                 (segment, refractors);
+               })
           : None
       ) {
-      | Some(segment)
+      | Some((segment, _))
           when Option.is_some(reserved_binder_garbage(code, segment)) =>
         Error(
           Action.Failure.Composition_action_failure(
@@ -830,9 +867,9 @@ module Local = {
             ++ reserved_word_note(code),
           ),
         )
-      | Some(segment) =>
-        /* Source tokens + formatting verbatim, molds from ExpToSegment +
-           splice-time remold. No size cap needed on this path. */
+      | Some((segment, refractors)) =>
+        /* Keep the parsed tokens, separating any that typing would join.
+           No size cap needed on this path. */
         let sep_tile = (): Piece.t =>
           Tile({
             id: Id.mk(),
@@ -860,21 +897,16 @@ module Local = {
           };
         /* Keep a generated terminal hole after the inserted separator
            newline, matching the typing parser's fragment insertion. */
-        let z' =
-          Zipper.replace_selection(
-            Right,
-            pad_fusing_edges(
-              z,
-              EditIdentity.reuse(z.selection.content, segment),
-            ),
+        Ok(
+          splice(
+            ~d=keep_edge_ws ? Right : Left,
+            ~pins=refractors,
+            ~pin=Triggers.apply_refractors,
+            ~root=splice_root,
             z,
-          )
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(
-               keep_edge_ws ? Left : Right,
-               ~root=splice_root,
-             );
-        Ok(z');
+            segment,
+          ),
+        );
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
@@ -899,14 +931,14 @@ module Local = {
             ++ string_of_int(String.length(code))
             ++ " chars; limit "
             ++ string_of_int(max_chunk_chars)
-            ++ "): it failed the batch parse, and chunks this size stall the editor in the recovering parser."
+            ++ "). Recovering chunks this size can stall the editor."
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
         );
       } else {
-        switch (Parser.to_segment(code, ~root)) {
-        | Some(segment)
+        switch (Parser.read_segment(~loading=true, code, ~root)) {
+        | Some((segment, _))
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -914,15 +946,15 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Some(segment) =>
+        | Some((segment, manuals)) =>
           Ok(
-            Zipper.insert_segment(
-              z,
-              pad_fusing_edges(
-                z,
-                EditIdentity.reuse(z.selection.content, segment),
-              ),
+            splice(
+              ~d=Left,
               ~root=splice_root,
+              ~pins=manuals,
+              ~pin=(ms, z) => Zipper.update_manuals(were => ms @ were, z),
+              z,
+              segment,
             ),
           )
         | None =>
@@ -955,7 +987,8 @@ module Local = {
       | Some(z') =>
         switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
         | None => Error(Action.Failure.Cant_destruct)
-        | Some(z'') => Ok(z'')
+        | Some((z'', grout_id)) =>
+          Ok(Settle.go(~grout_id?, ~was=z, z'', ~root=Exp))
         }
       | None => Error(Action.Failure.Cant_select)
       };
@@ -1180,7 +1213,9 @@ module Local = {
                       seg,
                     );
                   did_change
-                    ? Zipper.replace_selection(focus, new_seg, z_sel') : new_z;
+                    ? Zipper.replace_and_select(focus, new_seg, z_sel')
+                      |> Settle.go(~was=new_z, ~root=Sort.Exp)
+                    : new_z;
                 };
               }) {
               | Failure(_) => new_z
