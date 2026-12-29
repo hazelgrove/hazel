@@ -18,6 +18,9 @@ let suites =
       /* #3592 standalone prep tests; full WorkerServer/WorkerClient wire laws
          join once #3592 wires WorkerServer and WorkerClient. */
       Test_WorkerProgram.tests,
+      /* #3611 standalone prep tests; full CodeEditable/CodeWithStatics deferred
+         UI laws join once #3611 migrates callers to PageStatics.t. */
+      Test_PageStatics.tests,
       Test_EditSequence.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,

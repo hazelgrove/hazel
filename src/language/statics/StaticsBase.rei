@@ -21,8 +21,10 @@ module Map: {
   /* Where the name INFO refers to is bound: Info.get_binding_site, or for
      the label of a qualified type access `M.T`, the alias definition in
      the module, found through the map. */
+  let indicated_name: (t, Info.t) => option(Info.t);
   let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;
+  let symbol_id: (t, Info.t) => option(Id.t);
   let var_highlight_ids: (t, Info.t) => list(Id.t);
   let parent_ci_of: (t, Id.t) => option(Info.t);
   let parent_term_of: (t, Id.t) => option(Any.t);
