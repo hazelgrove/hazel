@@ -20,7 +20,8 @@
  *   witness > junction > sort frontier > wall > partition > append
  *
  * PIPELINE
- * 1. PARTITION by layout. A blank line always splits; a line indented
+ * 1. PARTITION by layout. A blank line can separate case arms or
+ *    indented members of an open body. Otherwise it splits. A line indented
  *    at-or-left-of the partition's first incomplete tile starts a new
  *    partition:  `let x = 1 ⏎ f(3)` — `in` completes on line one and
  *    f(3) is the let's BODY, not its definition. Continuation
@@ -1165,6 +1166,40 @@ let line_has_content = (rest: Segment.t): bool => {
   scan(rest);
 };
 
+/* The next nonempty line, with the intervening breaks and spaces.
+   Skip a run of empty lines in one step even when Enter suggested
+   indentation on them. */
+let after_break = rest => {
+  let (whitespace, next) = List.split_while(rest, ~f=Piece.is_whitespace);
+  let (spaces, _) = Segment.split_space_run(List.rev(whitespace));
+  (whitespace, List.length(spaces), next);
+};
+
+let starts_rule = seg =>
+  List.hd(seg) |> Option.exists(~f=Piece.is_case_rule);
+
+/* A rule can still belong to an open case. In an open module or
+   signature the next member can still belong to the body, until the
+   indentation returns to the outer line. */
+let across_blank = (~indent, incomplete, rest) => {
+  let (whitespace, level, next) = after_break(rest);
+  let rule = starts_rule(next);
+  let continues = t =>
+    rule
+    && Segment.is_open_case(Tile(t))
+    || level > indent
+    && !Tile.has_end(Right, t)
+    && (
+      switch (snd(Tile.nibs(t)).sort) {
+      | Mod
+      | Sig => true
+      | _ => false
+      }
+    );
+  List.exists(incomplete, ~f=continues)
+    ? Some((whitespace, level, next)) : None;
+};
+
 /* Partition each segment before removing its original spaces.
    After the first incomplete tile, a blank line or a line no deeper
    than that tile can start a new partition. */
@@ -1190,27 +1225,34 @@ let partition_segment =
     | [Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, after_spaces) = Segment.split_space_run(rest);
       switch (incomplete_indent) {
-      /* A blank line ends the partition. While typing, Enter can
-         leave suggested indentation between the two breaks. */
-      | Some(_)
-          when
-            Option.value_map(
-              List.hd(after_spaces),
-              ~default=false,
-              ~f=Piece.is_linebreak,
-            ) =>
-        /* Multiline closers anchor at the end of the blank line's
-           indentation. Keep it with the form that owns the closer. */
-        let current = List.rev_append([p, ...acc], spaces);
-        go(
-          [(current, List.rev(incomplete_acc)), ...parts],
-          after_spaces,
-          [],
-          [],
-          0,
-          false,
-          None,
-        );
+      /* Enter can leave suggested indentation between breaks. */
+      | Some(indent)
+          when Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak) =>
+        switch (across_blank(~indent, incomplete_acc, rest)) {
+        | Some((whitespace, level, next)) =>
+          go(
+            parts,
+            next,
+            List.rev_append(whitespace, [p, ...acc]),
+            incomplete_acc,
+            level,
+            false,
+            incomplete_indent,
+          )
+        | None =>
+          /* Multiline closers anchor at the end of the blank line's
+             indentation. Keep it with the form that owns the closer. */
+          let current = List.rev_append([p, ...acc], spaces);
+          go(
+            [(current, List.rev(incomplete_acc)), ...parts],
+            after_spaces,
+            [],
+            [],
+            0,
+            false,
+            None,
+          );
+        }
       | Some(indent)
           when
             use_indent_heuristic
@@ -1550,14 +1592,26 @@ let place_trailing_shards =
      Rules wall off placement for any shard whose slot isn't
      Rul-sorted — a `)` must not absorb a rule chain — while case's
      own `end` (Rul slot) absorbs rules as its content. */
-  let is_rule_piece = (p: Piece.t): bool =>
-    switch (p) {
-    | Tile(t) => Tile.is_case_rule(t)
-    | _ => false
-    };
   let wall_position = (seg: Segment.t, ~from: int): option(int) =>
-    List.findi(seg, ~f=(j, p) => j >= from && is_rule_piece(p))
+    List.findi(seg, ~f=(j, p) => j >= from && Piece.is_case_rule(p))
     |> Option.map(~f=fst);
+  /* Among nested open cases, a line of rules belongs to the inner one
+     until it steps left of that case or of its preceding rule. */
+  let outer_rule = (seg, ~pos) => {
+    let rec scan = (i, own, seg) =>
+      switch (seg) {
+      | [] => None
+      | [p, ...rest] when Piece.is_linebreak(p) =>
+        let (whitespace, level, next) = after_break(rest);
+        let j = i + 1 + List.length(whitespace);
+        let rule = j > pos && starts_rule(next);
+        rule && level < own
+          ? Some(j) : scan(j, j <= pos || rule ? level : own, next);
+      | [_, ...rest] => scan(i + 1, own, rest)
+      };
+    List.exists(List.take(seg, pos), ~f=Segment.is_open_case)
+      ? scan(0, List.length(fst(Segment.split_space_run(seg))), seg) : None;
+  };
   /* the viz anchor must be a piece of the ORIGINAL program: shards
      synthesized earlier in this same fold carry the tile's id, and
      anchoring on one makes the chip render at the tile's visible
@@ -1617,8 +1671,10 @@ let place_trailing_shards =
                   clippable_sort(l_nib.sort)
                     ? clip_position(seg, ~from=cursor, l_nib.sort) : None;
                 let wall =
-                  Sort.equal(l_nib.sort, Sort.Rul) || Tile.is_case(t)
-                    ? None : wall_position(seg, ~from=cursor);
+                  Tile.is_case(t)
+                    ? outer_rule(seg, ~pos)
+                    : Sort.equal(l_nib.sort, Sort.Rul)
+                        ? None : wall_position(seg, ~from=cursor);
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
                 | (Some(a), None) => Some(a)
