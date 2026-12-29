@@ -462,8 +462,8 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
     container##.scrollTop := Js.float(target);
   };
 
-/* Both axes keep the same 10% margin. If the element is too big to fit
-   inside both margins, show its start. */
+/* Both axes keep a 10% margin. Reveal the start if it is before the
+   near margin, otherwise the end if it is beyond the far margin. */
 let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
   let margin = (hi -. lo) *. 0.10;
   let before = first -. (lo +. margin);
@@ -821,7 +821,7 @@ let prompt = (message: string, default: string): option(string) => {
 let font_metrics_from_specimen = (): (float, float) =>
   switch (get_elem_by_id_opt("font-specimen")) {
   | Some(specimen) =>
-    let rect = specimen##getBoundingClientRect;
+    let rect = AfterLayout.bounds(specimen);
     let col_width =
       Float.max(1.0, Js.to_float(rect##.right) -. Js.to_float(rect##.left));
     let row_height =
@@ -856,6 +856,7 @@ let on_dpr_change = (callback: unit => unit): unit => {
         [|
           Js.Unsafe.inject(Js.string("change")),
           Js.Unsafe.inject(handler),
+          Js.Unsafe.inject([%js { val once = Js._true }]),
         |],
       ),
     );

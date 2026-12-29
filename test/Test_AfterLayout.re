@@ -1035,6 +1035,46 @@ let display_law =
     Display.history,
   );
 
+/* When zoom returns to a previous resolution its old query matches
+   again. Only the query for the resolution we are leaving is needed. */
+let zoom = () => {
+  let media =
+    Js.Unsafe.eval_string(
+      {|(() => {
+        const queries = [];
+        return {
+          match(q) {
+            const target = new EventTarget();
+            queries.push(target);
+            return target;
+          },
+          change() {
+            for (const q of queries.slice()) q.dispatchEvent(new Event("change"));
+          }
+        };
+      })()|},
+    );
+  let fired = ref(0);
+  with_props(
+    window,
+    [
+      ("matchMedia", Js.Unsafe.get(media, "match")),
+      ("devicePixelRatio", Js.Unsafe.inject(1.)),
+    ],
+    () => {
+      JsUtil.on_dpr_change(() => incr(fired));
+      List.iter(
+        [1.25, 1., 1.25],
+        ~f=dpr => {
+          Js.Unsafe.set(window, "devicePixelRatio", dpr);
+          Js.Unsafe.meth_call(media, "change", [||]);
+        },
+      );
+      check(int, "one callback per zoom", 3, fired^);
+    },
+  );
+};
+
 let tests = (
   "AfterLayout",
   [
@@ -1063,5 +1103,8 @@ let tests = (
     ),
   ]
   @ display_law
-  @ [test_case("bounds shared until the next write", `Quick, fresh_bounds)],
+  @ [
+    test_case("bounds shared until the next write", `Quick, fresh_bounds),
+    test_case("returning to the previous zoom", `Quick, zoom),
+  ],
 );
