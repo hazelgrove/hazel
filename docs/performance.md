@@ -283,6 +283,11 @@ take at most twice as much work for a shared 500-item list as for 50 items.
 And reading `n` definitions that all lack their `in`, as after an edit, must
 grow like `n`: the families hold finished programs only.
 
+The runner also isolates pattern coverage from the rest of statics. For
+each of `n` constructors it checks two arms, `(Ci(true), Ci(_))` and
+`(Ci(false), Ci(_))`. Rebuilding the second column's table for every
+first constructor would make this quadratic.
+
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 A stage fails when `k` exceeds its expected exponent by more than

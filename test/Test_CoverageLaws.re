@@ -367,7 +367,7 @@ let gen_arm = ty =>
   | List(_) => gen_pat(ty)
   };
 
-let arb_match = (gen_type, gen_pat) =>
+let arb_match = (~max_arms=6, gen_type, gen_pat) =>
   QCheck.make(
     ~print=
       ((ty, arms)) =>
@@ -381,7 +381,10 @@ let arb_match = (gen_type, gen_pat) =>
       gen_type
       >>= (
         ty =>
-          map(arms => (ty, arms), list_size(int_range(1, 6), gen_pat(ty)))
+          map(
+            arms => (ty, arms),
+            list_size(int_range(1, max_arms), gen_pat(ty)),
+          )
       )
     ),
   );
@@ -440,6 +443,52 @@ let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
 
 let surely_covered = (arms, idx, vs) =>
   List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
+
+/* Vary the constructor tables themselves, including sums inside sums.
+   Each type is inhabited and small enough to list every value. */
+let rec finite_type = depth => {
+  open QCheck.Gen;
+  let bool = return(Bool);
+  if (depth == 0) {
+    bool;
+  } else {
+    let sub = finite_type(depth - 1);
+    let pair =
+      map2((a, b) => Tuple([(NoLabel, a), (NoLabel, b)]), sub, sub);
+    let sum =
+      map(
+        args =>
+          Sum(
+            List.mapi(args, ~f=(i, arg) => ("C" ++ Int.to_string(i), arg)),
+          ),
+        list_size(int_range(1, 4), option(sub)),
+      );
+    oneof_weighted([(1, bool), (2, pair), (4, sum)]);
+  };
+};
+
+/* Listing the values gives exactly the same verdict and redundant arms. */
+let agrees_with_listing_values = ((ty, arms)) => {
+  let vs = values(ty);
+  let { exhaustiveness, redundant_rows }: Coverage.CheckMatrix.t =
+    check((ty, arms));
+  let exhaustive =
+    switch (exhaustiveness) {
+    | Exhaustive => true
+    | Inexhaustive(_) => false
+    };
+  let redundant =
+    List.filter_mapi(arms, ~f=(idx, arm) =>
+      surely_covered(
+        arms,
+        idx,
+        List.filter(vs, ~f=matches(~holes=false, arm)),
+      )
+        ? Some(idx) : None
+    );
+  exhaustive == List.for_all(vs, ~f=covered(~holes=false, arms))
+  && redundant == List.sort(redundant_rows, ~compare=Int.compare);
+};
 
 /* Every value of a complete match has a possible arm. */
 let every_value_has_a_possible_arm = ((ty, arms)) =>
@@ -992,6 +1041,13 @@ let tests = (
         gen_own_pat(ty)
       ),
       literal_arms_leave_a_fresh_literal,
+    ),
+    QuickAndSlow.law(
+      ~quick=60,
+      ~count=1000,
+      "agrees_with_listing_values",
+      arb_match(~max_arms=8, finite_type(2), ty => gen_pat(~clean=true, ty)),
+      agrees_with_listing_values,
     ),
     law("every_value_has_a_possible_arm", every_value_has_a_possible_arm),
     law("example_can_miss_all_arms", example_can_miss_all_arms),

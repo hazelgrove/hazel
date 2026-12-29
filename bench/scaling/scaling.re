@@ -646,14 +646,33 @@ let nested_members = n => {
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
 };
 
-let check_read = (name, make, sizes) => {
-  let read = exponent(List.map(n => read_work(make(n)), sizes));
-  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
-    Printf.eprintf(
-      "Reading %s: work grows like %s\n",
-      name,
-      show_exponent(read),
+/* Check coverage alone. In whole-program statics, other work can hide a
+   quadratic walk. Each C_i occurs twice, and all the branches must share
+   the same second column's table. */
+let coverage_work = n => {
+  let names = List.init(n, i => "C" ++ string_of_int(i));
+  let arg = Some(Typ.temp(Atom(Bool)));
+  let variant = c =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
+  let sum = Typ.temp(Sum(List.map(variant, names)));
+  let pair = Typ.temp(Prod([Unlabeled(sum), Unlabeled(sum)]));
+  let arms =
+    List.concat_map(
+      c => {
+        open Coverage.Constraint;
+        let arm = b => Tuple([Ap(c, Some(b)), Ap(c, Some(Truth))]);
+        [arm(true_), arm(false_)];
+      },
+      names,
     );
+  skip_uncounted();
+  snd(count(() => Coverage.check(arms, pair)));
+};
+
+let check_growth = (name, work, sizes) => {
+  let growth = exponent(List.map(work, sizes));
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, growth)) {
+    Printf.eprintf("%s: work grows like %s\n", name, show_exponent(growth));
     exit(1);
   };
 };
@@ -773,12 +792,21 @@ let () =
       );
       exit(1);
     };
-    check_read(
-      "unfinished definitions",
-      open_definitions,
+    check_growth(
+      "Checking pairs of constructors",
+      coverage_work,
+      [64, 128, 256],
+    );
+    check_growth(
+      "Reading unfinished definitions",
+      n => read_work(open_definitions(n)),
       [512, 1024, 2048],
     );
-    check_read("nested module expressions", nested_members, [128, 256, 512]);
+    check_growth(
+      "Reading nested module expressions",
+      n => read_work(nested_members(n)),
+      [128, 256, 512],
+    );
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

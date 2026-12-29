@@ -124,29 +124,24 @@ module Ctr = {
   // used when not all constructors have been seen to handle the unseen cases when a wildcard appears
   let default_ctr = mk("_", 0);
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type arity = list(Typ.t);
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type all_ctrs =
+  /* Share each column and its argument columns across every branch that
+     reaches them. Unfold on demand so recursive types have finite tables. */
+  type col_ty = Lazy.t((Typ.t, all_ctrs))
+  and all_ctrs =
     | Unknown
     | Infinite
-    | Finite(Map.t(arity));
+    | Finite(Map.t(list(col_ty)));
 
-  let arity_of = (ctr, all_ctrs: all_ctrs): arity => {
-    let unknown_arity = () =>
-      List.init(ctr.num_args, ~f=_ => Unknown(Internal) |> Typ.temp);
-    switch (all_ctrs) {
-    | Unknown
-    | Infinite => unknown_arity()
-    | Finite(all_ctrs) =>
-      Map.find(all_ctrs, ctr)
-      |> Option.value_or_thunk(~default=unknown_arity)
-    };
-  };
-
-  /* [ty] normalized, with its recursive structure exposed. */
-  let all_ctrs_of_typ = (ty: Typ.t): all_ctrs => {
+  let rec col_ty = (ty: Typ.t): col_ty =>
+    lazy({
+      let ty =
+        Typ.unfold_recursive(Ctx.empty, ty)
+        |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+      (ty, all_ctrs_of_typ(ty));
+    })
+  /* The exposed type need not be a sum: R = (Bool, [R]) has a tuple.
+     A loop unrolls to nothing, so nothing is known of its values. */
+  and all_ctrs_of_typ = (ty: Typ.t): all_ctrs => {
     switch (ty.term) {
     | Sum(map) =>
       Finite(
@@ -157,7 +152,7 @@ module Ctr = {
                | ConstructorMap.Variant(ctr, _, None) =>
                  Some((mk(ctr, 0), []))
                | Variant(ctr, _, Some(arg_ty)) =>
-                 Some((mk(ctr, 1), [arg_ty]))
+                 Some((mk(ctr, 1), [col_ty(arg_ty)]))
                | BadEntry(_) => None,
            )
         |> Map.of_list,
@@ -167,7 +162,7 @@ module Ctr = {
         Map.singleton(
           tuple_ctr(List.length(elts)),
           List.map(
-            ~f=entry => Typ.strip_wrappers(TupleEntry.value(entry)),
+            ~f=entry => col_ty(Typ.strip_wrappers(TupleEntry.value(entry))),
             elts,
           ),
         ),
@@ -179,7 +174,9 @@ module Ctr = {
           (nil_ctr, []),
           (
             cons_ctr,
-            [Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp],
+            [
+              Prod([Unlabeled(elt_ty), Unlabeled(ty)]) |> Typ.temp |> col_ty,
+            ],
           ),
         ]),
       )
@@ -211,6 +208,20 @@ module Ctr = {
       failwith(
         "all_ctrs_of_type called with a non-normalized type: " ++ Typ.show(ty),
       )
+    };
+  };
+
+  let arg_cols = (ctr, all_ctrs: all_ctrs) => {
+    // A constructor from outside the table has arguments of unknown type.
+    let unknown = () =>
+      List.init(ctr.num_args, ~f=_ =>
+        Unknown(Internal) |> Typ.temp |> col_ty
+      );
+    switch (all_ctrs) {
+    | Unknown
+    | Infinite => unknown()
+    | Finite(ctrs) =>
+      Map.find(ctrs, ctr) |> Option.value_or_thunk(~default=unknown)
     };
   };
 
@@ -1070,46 +1081,14 @@ module CheckMatrix: CheckMatrix = {
     );
   };
 
-  /* A column's type, normalized, with its unfolded type, its table of
-     constructors, and the columns that each constructor's arguments split it
-     into. A recursive type has the constructors of the type it unrolls to,
-     which need not be a sum: `type R = (Bool, [R])` has a tuple. A loop
-     unrolls to nothing, so nothing is known of its values. Every submatrix has
-     the columns after the first, so a table is made at most once for all of
-     them, in the columns split from them too. */
-  type col_ty = Lazy.t(table)
-  and table = {
-    ty: Typ.t,
-    all_ctrs: Ctr.all_ctrs,
-    arg_cols: Ctr.Map.t(Lazy.t(list(col_ty))),
-  };
-  let rec col_ty = (ty: Typ.t): col_ty =>
-    lazy({
-      let ty =
-        Typ.unfold_recursive(Ctx.empty, ty)
-        |> Option.value(~default=Unknown(Internal) |> Typ.temp);
-      let all_ctrs = Ctr.all_ctrs_of_typ(ty);
-      {
-        ty,
-        all_ctrs,
-        arg_cols:
-          switch (all_ctrs) {
-          | Unknown
-          | Infinite => Ctr.Map.empty
-          | Finite(ctrs) =>
-            Ctr.Map.map(ctrs, ~f=arity => lazy(List.map(arity, ~f=col_ty)))
-          },
-      };
-    });
-
   let rec check_matrix =
-          (~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(col_ty)): result => {
+          (~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(Ctr.col_ty))
+          : result => {
     let check_matrix = check_matrix(~may_miss);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
-      let { ty: first_col_ty, all_ctrs, arg_cols } =
-        Lazy.force(first_col_ty);
+      let (first_col_ty, all_ctrs) = Lazy.force(first_col_ty);
       switch (all_ctrs) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
@@ -1130,16 +1109,7 @@ module CheckMatrix: CheckMatrix = {
         } =
           Submatrices.of_matrix(~may_miss, m, first_col_ty, all_ctrs);
 
-        // a constructor from outside the table has arguments of unknown type
-        let col_tys_of = ctr => {
-          let arg_col_tys =
-            switch (Ctr.Map.find(arg_cols, ctr)) {
-            | Some(cols) => Lazy.force(cols)
-            | None => List.map(Ctr.arity_of(ctr, all_ctrs), ~f=col_ty)
-            };
-          arg_col_tys @ rem_col_tys;
-        };
-
+        let col_tys_of = ctr => Ctr.arg_cols(ctr, all_ctrs) @ rem_col_tys;
         let track_redundant = !List.is_empty(first_col_redundant_rows);
 
         let (is_exhaustive, unseen_pattern, useful_rows) =
@@ -1234,11 +1204,9 @@ module CheckMatrix: CheckMatrix = {
           is_exhaustive: is_exhaustive && first_col_exhaustive,
           unseen_pattern,
           redundant_rows:
-            track_redundant
-              ? List.filter(first_col_redundant_rows, ~f=idx =>
-                  !Set.mem(useful_rows, idx)
-                )
-              : [],
+            List.filter(first_col_redundant_rows, ~f=idx =>
+              !Set.mem(useful_rows, idx)
+            ),
         };
       };
     };
@@ -1252,7 +1220,11 @@ module CheckMatrix: CheckMatrix = {
       )
       |> Int.Set.of_list;
     let { is_exhaustive, unseen_pattern, redundant_rows } =
-      check_matrix(~may_miss, Matrix.of_constraints(xis), [col_ty(ty)]);
+      check_matrix(
+        ~may_miss,
+        Matrix.of_constraints(xis),
+        [Ctr.col_ty(ty)],
+      );
     {
       exhaustiveness:
         is_exhaustive
