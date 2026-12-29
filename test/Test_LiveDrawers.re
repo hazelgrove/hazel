@@ -889,6 +889,49 @@ module Replay = {
       Drawn.check_value("2", cell(after));
     });
 
+  /* A worker reply for 12 must not complete a new edit before
+     the pause that requests 123. A space after 12 must still get its answer. */
+  let during_typing = () =>
+    List.iter(["3", " "], ~f=key =>
+      with_worker((calc, complete, receive) => {
+        let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+        let start = calc(~edited=false, two(bare("1"), bare("2")));
+        let ready = next(start, complete());
+        let at = next(ready, Test_Undo.edit(Move(End)));
+        let sent =
+          calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("2")));
+        Alcotest.(
+          check(string, "program sent", "12", Test_Undo.text_of(sent))
+        );
+        let old = receive(~stream=true, true);
+        let typed =
+          History.Update.calculate(
+            ~is_edited=true,
+            ~dynamics=true,
+            ~schedule_action=_ => (),
+            Test_Undo.apply(sent, Test_Undo.insert(key)),
+          );
+        let after = List.fold(old, ~init=typed, ~f=next);
+        let idle = Option.is_none(WorkerClient.latest_request^);
+        let fresh = calc(~edited=true, after);
+        Alcotest.(
+          check(string, "new source", "12" ++ key, Test_Undo.text_of(after))
+        );
+        require(
+          "the check is still waiting",
+          Option.is_some(cell(after).editor.statics.catch_up),
+        );
+        require(
+          "12 cannot land before the pause",
+          EvalResult.Model.eval_is_pending(cell(after).result),
+        );
+        require("no request for the unchecked edit", idle);
+        Drawn.check_value("1", cell(after));
+        let shown = next(fresh, complete());
+        Drawn.check_value("12" ++ key, cell(shown));
+      })
+    );
+
   /* Returning to a slide whose request was cancelled must restart it. */
   let cancelled = () =>
     with_worker((calc, complete, _) => {
@@ -1330,6 +1373,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "12 cannot arrive while typing 123",
+      `Quick,
+      Replay.during_typing,
+    ),
     Alcotest.test_case(
       "1+2 waits for a pause before moving the last probe",
       `Quick,

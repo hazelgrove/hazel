@@ -385,9 +385,12 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
-    /* Returning to a pending evaluation after cancellation has the same
-       inputs, but no worker will finish it. Request it again. */
-    let abandoned = Option.exists(asked, ~f=WorkerClient.abandoned);
+    /* A cancelled request or discarded reply needs replacing even
+       for the same inputs (undo or just a space). Wait for the check
+       so we never request another run of the old program. */
+    let abandoned =
+      Option.is_none(statics.catch_up)
+      && Option.exists(asked, ~f=WorkerClient.abandoned);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
