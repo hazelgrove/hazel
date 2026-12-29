@@ -190,6 +190,38 @@ let f = fun s ->
 let _ = "a line of code that is long enough to need a scroll sideways here" in
 (f("x"), f([(Spades, Ace), (Hearts, King), (Clubs, Two)]), f("y"))`;
 
+/* Measure the resulting border independently. A later render can hide
+   a stripe that extended past the newly shrunken editor for one paint. */
+async function firstFit({page, scrolls}) {
+  await page.setViewportSize({width: 620, height: 500});
+  await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  await scratch(page, cards, "Rank");
+  const display = await probe(page, "s", 1);
+  await display.focus();
+  await page.keyboard.press("ArrowRight");
+  await settle(page);
+  const hand = await position(page);
+  assert(hand.sample && hand.left > 0, "start with the wide inline sample");
+  await page.evaluate(() => {
+    const editor = document.querySelector(".code-editor.selected");
+    const edges = [];
+    const observer = new ResizeObserver(() => {
+      const stripe = editor.querySelector(".below-wrapper:not(.program-value)");
+      if (stripe) edges.push(stripe.getBoundingClientRect().right -
+        editor.getBoundingClientRect().right);
+    });
+    observer.observe(editor);
+    window.drawerEdges = () => { observer.disconnect(); return edges; };
+  });
+  await settle(page);
+  await page.keyboard.press("Control+ArrowDown");
+  await settle(page);
+  const edges = await page.evaluate(() => drawerEdges());
+  assert(edges.length, "editor resized on opening the drawer");
+  near(edges[0], 0, "drawer fits the first layout");
+  scrolls.firstFit = edges;
+}
+
 async function samples({page, key, scrolls, check}) {
   await page.setViewportSize({width: 820, height: 520});
   await scratch(page, cards, "Rank");
@@ -341,6 +373,7 @@ async function run(url, check) {
     await one(h);
     await rows(h);
     await cells(h);
+    await firstFit(h);
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);

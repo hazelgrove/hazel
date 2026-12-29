@@ -23,26 +23,6 @@ let set_box_var =
   };
 };
 
-/* A stripe reaches from its left edge to the right edge of the box's code
- * editor: the box's, or a longer line's. Being absolutely positioned, it
- * adds nothing to the editor's width, so one pass measures it; any wider
- * content extends the stripe (width: max-content) and scrolls in the box.
- * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
- * they share one width, which a stripe drawn afresh inherits. */
-let stripe_width = (box: Js.t(Dom_html.element)): option(float) =>
-  switch (
-    code_editor(box),
-    box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option,
-  ) {
-  | (Some(editor), Some(stripe)) =>
-    Some(
-      Js.to_float(Util.AfterLayout.bounds(editor)##.right)
-      -. Js.to_float(Util.AfterLayout.bounds(stripe)##.left),
-    )
-  | (None, _)
-  | (_, None) => None
-  };
-
 let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
   let rect = Util.AfterLayout.bounds(el);
   (
@@ -116,7 +96,6 @@ let has_displays = (box: Js.t(Dom_html.element)): bool => {
    until after the menu reads can change scrollLeft under an open menu. */
 let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
   let displays = displays_size(box);
-  let stripe = stripe_width(box);
   () => {
     Option.iter(
       displays,
@@ -124,9 +103,6 @@ let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
         set_box_var(box, displays_width_var, width);
         set_box_var(box, displays_height_var, height);
       },
-    );
-    Option.iter(stripe, ~f=width =>
-      set_box_var(box, "--code-box-stripe-width", width)
     );
   };
 };

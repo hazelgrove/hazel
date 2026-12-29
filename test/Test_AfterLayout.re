@@ -218,6 +218,7 @@ let make_box: Js.Unsafe.any =
       }});
       const editor=element("E",{left:20,top:10,right:500});
       const offside=element('O',{right,bottom});
+      const content=element("C",{right:650,bottom:65});
       const stripe=element('S',{left:30,right:500,bottom:80});
       box.style={
         getPropertyValue: k => box.props[k] || '',
@@ -227,6 +228,8 @@ let make_box: Js.Unsafe.any =
       box.querySelector = s => s.includes('code-editor')? editor : (box.present?stripe:null);
       box.querySelectorAll = s => {
         const el = s==='.offside-wrapper'?offside:s==='.below-wrapper'?stripe:null;
+        if (box.live && s.includes(".below-wrapper > .live-offside > *"))
+          return {length:1,item:()=>content};
         return {length:box.present && el?1:0, item:()=>el};
       };
       return box;
@@ -289,14 +292,8 @@ let box_size = () => {
         "70.00px",
         prop(b, "displays-height"),
       );
-      check(
-        string,
-        "stripe fills editor",
-        "470.00px",
-        prop(b, "stripe-width"),
-      );
-      /* E is the editor, O the display, S its stripe. The same three
-         bounds serve sizing the editor and sizing the stripe. */
+      /* E is the editor, O the display, S its stripe. Chromium checks
+         the stripe's width, which now follows the editor through CSS. */
       let once = box => {
         let reads =
           List.take_while(String.to_list(trace(box)), ~f=c =>
@@ -320,6 +317,16 @@ let box_size = () => {
       };
       once(a);
       once(b);
+      Js.Unsafe.set(a, "live", Js._true);
+      Web.ScrollWidth.fit_code_boxes();
+      layout();
+      check(
+        string,
+        "live drawer content extends past the stripe",
+        "630.00px",
+        prop(a, "displays-width"),
+      );
+      Js.Unsafe.set(a, "live", Js._false);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
       Web.ScrollWidth.fit_code_boxes();
