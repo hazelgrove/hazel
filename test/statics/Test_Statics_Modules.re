@@ -94,7 +94,7 @@ let last_bindings = {
         );
       switch (type_of(parse_exp(program(items)))) {
       | Some(actual) when typ_equal(expected, actual) => true
-      | actual =>
+      | (Some(_) | None) as actual =>
         QCheck.Test.fail_report(
           "expected "
           ++ Language.Typ.pretty_print(expected)
