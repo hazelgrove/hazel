@@ -224,7 +224,8 @@ let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
-        Tile.arity(lt) == 1
+        Sort.equal(lt.sort, Exp)
+        && Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
