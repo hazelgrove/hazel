@@ -53,10 +53,12 @@ let parse_float_string s =
 
 }
 (* TODO We don't yet support negative floats in MakeTerm *)
-(* Require leading digits before dot *)
-let float = ['0'-'9']+ '.' ['0'-'9']*
-(* negative ints are done through unop *)
-let int = ['0'-'9'] ['0'-'9']*
+(* Require leading digits before dot; match Token.is_float for exponents
+   without signs (in the editor, `-` and `+` split the token). *)
+let exponent = ['e' 'E'] ['0'-'9']+
+let float =
+  ['0'-'9']+ '.' ['0'-'9']* exponent?
+  | ['0'-'9']+ exponent
 
 (* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
 let string = '"' [^ '"']* '"'
@@ -120,7 +122,8 @@ let var_rest = name_rest | '\''
 let identifier = name_start var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
-let ints = ['0'-'9']+
+(* Match Token.int_regexp: underscores allowed after the leading digit. *)
+let ints = ['0'-'9'] ['0'-'9' '_']*
 let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
@@ -135,6 +138,11 @@ rule token =
     | newline { advance_line lexbuf; token lexbuf}
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
+    (* Underscored digits followed directly by `.` form one invalid token in
+       the editor (`1_000.5`), not `INT DOT INT`. `float` wins when there is no
+       underscore. *)
+    | ['0'-'9'] ['0'-'9' '_']* '.' as s
+      { raise (Failure ("Lex error: invalid float literal: '" ^ s ^ "'")) }
     | string as s { advance_lines lexbuf s; STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
     | quoted_label as l { advance_lines lexbuf l; QUOTED_LABEL (String.sub l ~pos:1 ~len:(String.length l - 2)) }
     | projector_invoke as p { PROJECTOR_INVOKE p }

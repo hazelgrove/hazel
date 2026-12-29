@@ -292,6 +292,93 @@ let qcheck_menhir_serialized_equivalent_test =
     },
   );
 
+/* Numeric spellings: ints with underscores, floats with exponents, and
+   near-miss combinations of digits, dots, underscores, signs and `e`/`E`. */
+let gen_numeric_spelling: QCheck.Gen.t(string) =
+  QCheck.Gen.(
+    let digits =
+      list_size(int_range(1, 3), oneof_list(["0", "1", "5", "9"]))
+      |> map(String.concat);
+    let underscored =
+      list_size(int_range(1, 4), oneof_list(["0", "1", "5", "_"]))
+      |> map(parts => "1" ++ String.concat(parts));
+    let exp =
+      map3(
+        (e, sign, ds) => e ++ sign ++ ds,
+        oneof_list(["e", "E"]),
+        oneof_list(["", "", "-", "+"]),
+        oneof([digits, return("")]),
+      );
+    oneof([
+      underscored,
+      map2((d, e) => d ++ e, digits, exp),
+      map3(
+        (d, f, e) => d ++ "." ++ f ++ e,
+        digits,
+        oneof([digits, return("")]),
+        oneof([exp, return("")]),
+      ),
+      map2((u, f) => u ++ "." ++ f, underscored, digits),
+      map(d => "." ++ d, digits),
+    ])
+  );
+
+/* Whenever the editor reads a numeric spelling as an int or float literal,
+   Menhir reads the same literal; and whenever Menhir accepts the spelling, it
+   agrees with the editor. */
+let menhir_agrees_on_numeric_literal = (s: string): bool => {
+  let editor = make_term_parse(s);
+  let menhir =
+    try(
+      Some(
+        Grammar.map_exp_annotation(
+          _ => IdTagged.IdTag.temp(),
+          Conversion.Exp.of_menhir_ast(Interface.parse_program(s)),
+        ),
+      )
+    ) {
+    | Failure(_) => None
+    };
+  let same = (a, b) =>
+    Equality.(
+      equality({
+        ...syntactic_settings,
+        ignore_parens: true,
+        ignore_projectors: true,
+      })
+    ).
+      exp(
+      a,
+      b,
+    );
+  switch (editor.term, menhir) {
+  | (Atom(Int(_) | Float(_)), None) =>
+    QCheck.Test.fail_reportf(
+      "menhir_agrees_on_numeric_literal: Menhir refused %S (editor read %s)",
+      s,
+      Exp.show(editor),
+    )
+  | (_, Some(parsed)) when !same(editor, parsed) =>
+    QCheck.Test.fail_reportf(
+      "menhir_agrees_on_numeric_literal: mismatch on %S (editor: %s, menhir: %s)",
+      s,
+      Exp.show(editor),
+      Exp.show(parsed),
+    )
+  | (_, Some(_))
+  | (_, None) => true
+  };
+};
+
+let numeric_literal_law =
+  QuickAndSlow.law(
+    ~quick=80,
+    ~count=2000,
+    "Menhir agrees with MakeTerm on numeric spellings",
+    QCheck.make(~print=Fn.id, gen_numeric_spelling),
+    menhir_agrees_on_numeric_literal,
+  );
+
 /* Concave-grout marker (`⧖`) parity. The editor side loads through
    MarkerParse.of_text, which strips the marker to real grout — the
    state a persisted document actually reaches (kept as a marker TILE,
@@ -936,6 +1023,37 @@ let tests =
         "-1 + 2 - 3 / 4 * 5 ** 6 >= 8",
       ),
       full_parser_test("Float", float(1.), "1."),
+      full_parser_test("Int with underscores", int(1000), "1_000"),
+      full_parser_test(
+        "Int with multiple underscores",
+        int(1000000),
+        "1_000_000",
+      ),
+      full_parser_test("Float with exponent", float(1e5), "1e5"),
+      full_parser_test("Float with uppercase exponent", float(1e5), "1E5"),
+      full_parser_test(
+        "Float with decimal and exponent",
+        float(1.5e3),
+        "1.5e3",
+      ),
+      full_parser_test(
+        "Float with trailing dot and exponent",
+        float(1e5),
+        "1.e5",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Int underscore and float exponent in pattern and expression",
+        "case 1_000 | 1_000 => 1e5 | _ => 0.0 end",
+      ),
+      menhir_parse_error_test("Negative exponent splits in editor", "1e-5"),
+      test_case("Underscore in float is rejected", `Quick, () =>
+        switch (Interface.parse_program("1_000.5")) {
+        | _ => Alcotest.fail("Expected Menhir lex error on: 1_000.5")
+        | exception (Failure(msg))
+            when String.is_substring(~substring="Lex error", msg) =>
+          ()
+        }
+      ),
       full_parser_test(
         "Float Ops",
         bin_op(
@@ -1961,7 +2079,8 @@ let ex5 = list_of_mylist(x) in
         },
       ),
       ...qcheck_menhir_maketerm_equivalent_test
-         @ qcheck_menhir_serialized_equivalent_test,
+         @ qcheck_menhir_serialized_equivalent_test
+         @ numeric_literal_law,
     ],
   );
 
