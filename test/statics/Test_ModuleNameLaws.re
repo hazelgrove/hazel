@@ -1860,6 +1860,32 @@ module Abstract = {
         ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
         : scope(e, e.repr, false) ++ test("A.T", "A.x");
     forbidden(~variable, with_box ++ bad);
+    /* Expanding a transparent type abbreviation may put the carrier
+       far below the outer constructor. A limited search that stops
+       before reaching it cannot grant permission to compare. */
+    if (e.d.shadow) {
+      let layers = n => String.make(n, '[') ++ "a" ++ String.make(n, ']');
+      let width = e.d.int_ ? 16 : 8;
+      let depth = 17 + List.length(e.d.inside);
+      let uses = List.init(depth, ~f=_ => "D(");
+      let ty =
+        String.concat(uses)
+        ++ (variable ? "t" : "A.T")
+        ++ String.make(depth, ')');
+      let pre =
+        variable ? "typfun t -> " : "module A:{type T}={type T=Int} in ";
+      let op = e.d.other_first ? "==" : "!=";
+      forbidden(
+        ~variable,
+        fmt(
+          "type D(a)=%s in %sfun (x:%s) -> x %s x",
+          layers(width),
+          pre,
+          ty,
+          op,
+        ),
+      );
+    };
   };
 
   /* The member's owner is also an operand. Opening {type T;let x:T}
@@ -2147,7 +2173,7 @@ module Abstract = {
       fresh,
     ),
     law(
-      ~aims=operators,
+      ~aims=[("nested applications", e => e.d.shadow), ...operators],
       "hidden components have no public equality",
       equality(~variable=false),
     ),
@@ -2189,7 +2215,7 @@ module Abstract = {
   ];
   let variable_law =
     law(
-      ~aims=operators,
+      ~aims=[("nested applications", e => e.d.shadow), ...operators],
       "polymorphic components have no equality",
       equality(~variable=true),
     );
