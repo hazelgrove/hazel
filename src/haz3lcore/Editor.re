@@ -273,6 +273,26 @@ module Update = {
         );
       };
 
+    /* 5. If steps 3-4 changed manuals or ephemerals (e.g. toggling Autoprobe),
+     *    refresh refractor_rows / measured in the same frame so probe drawers
+     *    stay in sync. Unchanged frames pay only two phys_equal checks. */
+    let syntax =
+      !phys_equal(zipper.refractors.manuals, syntax.cached_manuals)
+      || !
+           phys_equal(
+             zipper.refractors.multis.ephemerals,
+             syntax.cached_ephemerals,
+           )
+        ? CachedSyntax.calculate(
+            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+            zipper,
+            statics.info_map,
+            new_dynamics,
+            ~elaborated=Some(statics.elaborated),
+            syntax,
+          )
+        : syntax;
+
     Model.{
       root,
       state: {

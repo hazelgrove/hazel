@@ -105,9 +105,6 @@ let clear_autoprobe =
   switch (z.refractors.autoprobe_target) {
   | [] => z
   | old_ids =>
-    /* Skip the cursor reset: this isn't an edit, so the stale probes render one
-     * more frame; resetting now would flash them a reset color. editor_effects
-     * resets once they're gone from the syntax cache. */
     List.fold_left(
       ~f=
         (z, old_id) =>
@@ -122,6 +119,11 @@ let clear_autoprobe =
       ~init=z,
       old_ids,
     )
+    /* Regenerate ephemerals: rm_multi(~drill=false) drops only the anchor id,
+     * not its expanded ephemerals (matching update_autoprobe). Once those
+     * ephemerals are gone, reset the cursor if no focus probes remain. */
+    |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
+    |> ProbePerform.maybe_reset_cursor
     |> Zipper.update_refractors(_, r =>
          {
            ...r,

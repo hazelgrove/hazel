@@ -515,9 +515,16 @@ let probe_all_settings = probe_all => {
 };
 
 let calculate_cell =
-    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+    (
+      ~probe_all=true,
+      ~autoprobe_mode=AutoProbe.Off,
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      cell,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=probe_all_settings(probe_all).core,
+    ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
     ~queue_worker=None,
@@ -756,8 +763,134 @@ let probe_all_tests = [
   ),
 ];
 
+/* Turning Autoprobe on then off in a cell must clear every autoprobe-owned
+   ephemeral probe and sync the syntax cache on the very same calculate frame. */
+let autoprobe_off_clears_ephemerals = (~mode: AutoProbe.t, program: string) => {
+  let loaded =
+    cell_of(program) |> calculate_cell(~probe_all=false, ~is_edited=true);
+  let on =
+    calculate_cell(
+      ~probe_all=false,
+      ~autoprobe_mode=mode,
+      ~is_edited=false,
+      loaded,
+    );
+  let on_ephs = on.editor.editor.state.zipper.refractors.multis.ephemerals;
+  check(
+    bool,
+    "autoprobe populated ephemerals",
+    true,
+    !Id.Map.is_empty(on_ephs),
+  );
+  let off =
+    calculate_cell(
+      ~probe_all=false,
+      ~autoprobe_mode=Off,
+      ~is_edited=false,
+      on,
+    );
+  let z_off = off.editor.editor.state.zipper;
+  check(
+    int,
+    "autoprobe_target cleared",
+    0,
+    List.length(z_off.refractors.autoprobe_target),
+  );
+  check(
+    int,
+    "multis.ids cleared",
+    0,
+    Id.Map.length(z_off.refractors.multis.ids),
+  );
+  check(
+    int,
+    "multis.ephemerals cleared on the same frame",
+    0,
+    Id.Map.length(z_off.refractors.multis.ephemerals),
+  );
+  check(
+    int,
+    "syntax.cached_ephemerals synced on the same frame",
+    0,
+    Id.Map.length(off.editor.editor.syntax.cached_ephemerals),
+  );
+};
+
+let clear_autoprobe_tests = [
+  test_case(
+    "Autoprobe All -> Off clears all ephemerals on the same frame", `Quick, () =>
+    autoprobe_off_clears_ephemerals(
+      ~mode=All,
+      "let x = 1 + 2 in\nlet y = x * 3 in\n¦x + y",
+    )
+  ),
+  test_case(
+    "Autoprobe Caret -> Off clears all ephemerals on the same frame",
+    `Quick,
+    () =>
+    autoprobe_off_clears_ephemerals(
+      ~mode=Caret,
+      "let x = 1 + 2 in\nlet y = x * 3 in\n¦x + y",
+    )
+  ),
+  test_case(
+    "Autoprobe All -> Off preserves manual probes while clearing autoprobe ephemerals",
+    `Quick,
+    () => {
+      let base =
+        cell_of("let x = ¦1 + 2 in\nlet y = x * 3 in\nx + y")
+        |> calculate_cell(~probe_all=false, ~is_edited=true)
+        |> perform_cell(~probe_all=false, Probe(ToggleManual))
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "one manual probe placed",
+        1,
+        List.length(base.editor.editor.state.zipper.refractors.manuals),
+      );
+      let on =
+        calculate_cell(
+          ~probe_all=false,
+          ~autoprobe_mode=All,
+          ~is_edited=false,
+          base,
+        );
+      check(
+        bool,
+        "autoprobe added extra ephemerals",
+        true,
+        !
+          Id.Map.is_empty(
+            on.editor.editor.state.zipper.refractors.multis.ephemerals,
+          ),
+      );
+      let off =
+        calculate_cell(
+          ~probe_all=false,
+          ~autoprobe_mode=Off,
+          ~is_edited=false,
+          on,
+        );
+      let z_off = off.editor.editor.state.zipper;
+      check(
+        int,
+        "manual probe preserved",
+        1,
+        List.length(z_off.refractors.manuals),
+      );
+      check(
+        int,
+        "autoprobe ephemerals cleared",
+        0,
+        Id.Map.length(z_off.refractors.multis.ephemerals),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("Autoprobe.All", all_mode_tests),
+  ("Autoprobe.Clear", clear_autoprobe_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
