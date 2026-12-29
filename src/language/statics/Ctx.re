@@ -535,7 +535,11 @@ let rec same_entries = (xs: list(entry), ys: list(entry)) =>
   || (
     switch (xs, ys) {
     | ([LivelitEntry(_), ..._], _) => false
-    | ([x, ...xs], [y, ...ys]) => Poly.equal(x, y) && same_entries(xs, ys)
+    | (
+        [(VarEntry(_) | ConstructorEntry(_) | TVarEntry(_)) as x, ...xs],
+        [y, ...ys],
+      ) =>
+      Poly.equal(x, y) && same_entries(xs, ys)
     | ([], _)
     | (_, []) => false
     }
