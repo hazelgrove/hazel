@@ -3067,30 +3067,47 @@ let close_empty_pairs =
       collect(Id.Set.empty, original);
     };
     let keep_hole = id => Id.Set.mem(spaced_holes, id);
-    let collapsed =
-      Segment.map_deep(
-        List.map(~f=(p: Piece.t) =>
+    let rec go = (sort: Sort.t, sg: Segment.t): Segment.t => {
+      let collapsed_here = ref(false);
+      let sg' =
+        List.map(sg, ~f=(p: Piece.t) =>
           switch (p) {
-          | Tile(t) when Id.Set.mem(completed, t.id) =>
-            let t' = Tile.close_empty_pair(~keep_hole, t);
-            phys_equal(t', t) ? p : Piece.Tile(t');
-          | Tile(_)
+          | Tile(t0) =>
+            let mold = Tile.mold(t0);
+            let children =
+              List.mapi(t0.children, ~f=(i, child) =>
+                go(Mold.child_sort(mold, List.nth_exn(t0.shards, i)), child)
+              );
+            let t =
+              List.for_all2_exn(children, t0.children, ~f=phys_equal)
+                ? t0
+                : {
+                  ...t0,
+                  children,
+                };
+            let t' =
+              Id.Set.mem(completed, t.id)
+                ? Tile.close_empty_pair(~keep_hole, t) : t;
+            if (!phys_equal(t', t)) {
+              collapsed_here := true;
+            };
+            phys_equal(t', t0) ? p : Piece.Tile(t');
           | Grout(_)
           | Secondary(_)
           | Projector(_) => p
           }
-        ),
-        seg,
-      );
-    /* Collapsing a postfix `Ap` bracket at sorts without `ApEmpty` (such as
-       `Typ` in `?:?(`) changes its left nib from concave to convex; regrout
-       supplies the concave junction without remolding tile sorts. */
-    phys_equal(collapsed, seg)
-      ? seg
-      : Segment.regrout(
-          (Nib.Shape.concave(), Nib.Shape.concave()),
-          collapsed,
         );
+      /* Collapsing empty brackets changes their label and nibs (`["(", ")"]`
+         to `["()"]`); remold and regrout the enclosing segment at its sort
+         just as Settle does when the closing bracket is typed (e.g. `?:?(`,
+         `type x(`, `of_alfa_typ(d(`). */
+      collapsed_here^
+        ? sg'
+          |> Segment.remold(_, sort)
+          |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()))
+        : sg';
+    };
+    go(Sort.Exp, seg);
   };
 
 /* The completion of a program that stays as it is. The spaces that its holes
