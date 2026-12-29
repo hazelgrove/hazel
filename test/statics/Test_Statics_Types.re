@@ -707,10 +707,11 @@ let x : T = (output=[B(A)]) in
       Some(FTemp.Typ.int()),
     ),
     fully_consistent_typecheck(
-      "the same shadowing inside a module (haz3lcore's Skel.Stacks)",
+      "name the outer type before the group to keep haz3lcore's Skel.Stacks",
       {|type T = + A + B(T) in
+type Outer = T in
 module Stacks = {
-  type Skel = T;
+  type Skel = Outer;
   type T = (output=[Skel]);
   let x : T = (output=[B(A)])
 } in

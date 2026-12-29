@@ -230,6 +230,13 @@ let examples = {
       "Only a type line sees the later type",
       "type Forest = Bool in { type T = Forest; let before : Forest = true; type Forest = Int; let after : T = 1 }",
     ),
+    single_mark_test(
+      "The local T is the one Skel names (Skel.Stacks)",
+      "type T = + A in {type Skel = T; type T = [Skel]; let x : T = [A]}",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
     good(
       "The first binder reaches back and the last is exported",
       "module M = { type A = T; type T = Int; type B = T; type T = Bool } in ((1 : M.A), (2 : M.B), (true : M.T))",
