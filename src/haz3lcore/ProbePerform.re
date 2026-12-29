@@ -446,6 +446,15 @@ let toggle_probe =
       | _ => add_multi(id, ~syntax, ~info_map, z)
       }
     };
+  } else if (Option.equal(Id.equal, z.refractors.tail_target, Some(id))) {
+    /* Ctrl+E toggles the user's probe here. Only the value switch can
+       suppress the program drawer. */
+    toggle_manual(
+      ~syntax,
+      id,
+      ~info_map,
+      z,
+    );
   } else {
     /* Non-definition: use manual probe */
     switch (probe_status(id, info_map, z.refractors)) {

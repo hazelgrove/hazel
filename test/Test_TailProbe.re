@@ -176,11 +176,9 @@ let toggles = () => {
 };
 
 /* The manual probe wins even when it is added after the program drawer. */
-let toggle_existing = () => {
+let toggle_existing = press => {
   let (z, id) = tail_on("1");
-  let (info_map, syntax) = analysed(z);
-  let toggle = z =>
-    ProbePerform.toggle_manual(~syntax, id, ~info_map, z) |> update(~on=true);
+  let toggle = z => press(id, z) |> update(~on=true);
   let manual = toggle(z);
   check(
     bool,
@@ -195,11 +193,13 @@ let toggle_existing = () => {
     Id.Map.mem(manual.refractors.multis.ephemerals, id),
   );
   check(bool, "manual control", false, is_program_value(manual, id));
+  let back = toggle(manual);
+  check(bool, "back under the program", true, is_program_value(back, id));
   check(
     bool,
-    "back under the program",
+    "can open it again",
     true,
-    is_program_value(toggle(manual), id),
+    List.mem_assoc(id, toggle(back).refractors.manuals),
   );
 };
 
@@ -454,7 +454,19 @@ let agrees = src => {
 
 let tests = (
   "TailProbe",
-  [test_case("toggle over the visible value of 1", `Quick, toggle_existing)]
+  [
+    test_case("Ctrl+E three times over the visible value of 1", `Quick, () =>
+      toggle_existing((_, z) =>
+        Test_Editing.perform(z, [Probe(ToggleManual)])
+      )
+    ),
+    test_case("toggle over the visible value of 1", `Quick, () =>
+      toggle_existing((id, z) => {
+        let (info_map, syntax) = analysed(z);
+        ProbePerform.toggle_manual(~syntax, id, ~info_map, z);
+      })
+    ),
+  ]
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=80,
