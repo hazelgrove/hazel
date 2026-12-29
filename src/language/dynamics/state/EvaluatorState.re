@@ -105,9 +105,9 @@ let append = (base: t, ext: t): t => {
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
     tests: TestMap.append(base.tests, ext.tests),
-    /* Nearly always empty, and this runs at every level of a program. */
+    /* Nearly always the same empty map, and this runs at every level. */
     errors:
-      Id.Map.is_empty(ext.errors)
+      phys_equal(ext.errors, base.errors)
         ? base.errors
         : Id.Map.merge_skewed(
             base.errors, ext.errors, ~combine=(~key as _, first, _) =>

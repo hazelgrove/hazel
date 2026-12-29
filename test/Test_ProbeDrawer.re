@@ -327,9 +327,10 @@ let failed_operations = [
       at(12, "let n = 0 in (n, 1 / n)", ("(0,1/0)", "1/0"));
       at(12, "[1 / 0]", ("[1/0]", "1/0"));
       at(12, "10 / 2", ("5", ""));
-      /* Its labels and = signs too */
+      /* Its labels and = signs too. The parentheses are the printer's own, and
+         get their color with the sample. */
       let compared = "(a=1,b=2)==(a=1,c=2)";
-      at(50, compared, (compared, compared));
+      at(50, compared, (compared, "a=1,b=2==a=1,c=2"));
     },
   ),
   test_case(

@@ -609,7 +609,9 @@ body.sample-resizing * {
 } */
 
 /* An operation without a result, colored as an error whatever the place of its
-   sample is among the others. */
+   sample is among the others. If the whole sample failed, so are the
+   parentheses that the printer adds. */
+.live-offside .sample .value.failed .token,
 .projector .code .runtime-error > .token {
   color: var(--text-error-strong) !important;
   text-shadow: none;
