@@ -881,6 +881,28 @@ let has_proof =
     }
   );
 
+/* Only declarations in the module and its submodules can supply
+   a representation. A function that takes an abstract signature
+   as an argument cannot. */
+let abstract_signature = {
+  let seen = ObjectTable.create();
+  let rec check = (ty: t) =>
+    switch (ty.term) {
+    | Sig(Closed(items)) =>
+      ObjectTable.find_or_add(seen, items, () =>
+        List.exists(ClosedSig.items(items), ~f=item =>
+          switch (Sig.member_of_item(item)) {
+          | Some(TypeAbstract(_)) => true
+          | Some(Val(_, inner)) => check(inner)
+          | _ => false
+          }
+        )
+      )
+    | _ => false
+    };
+  check;
+};
+
 let has_member_ref: t => bool =
   TypWalk.somewhere(~in_names=true, ~in_proofs=true, ty =>
     switch (term_of(ty)) {
@@ -907,7 +929,8 @@ let visits_by_depth = (): (int => TypWalk.visits(t)) => {
    inside [ty]. Pass [after] explicitly so all items use the same visits
    even when there is nothing to do after a projection. */
 let map_refs_out =
-    (~after: t => t, ~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
+    (~after: (int, t, t) => t, ~f: (~out: int, Grammar.member_ref, t) => t)
+    : (t => t) => {
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
@@ -956,7 +979,7 @@ let map_refs_out =
                   | TypTuple(_)
                   | ProdExtension(_) => continue(ty)
                   | Path(_)
-                  | ProdProjection(_) => after(continue(ty))
+                  | ProdProjection(_) => after(up, ty, continue(ty))
                   };
                 },
               ),
@@ -970,9 +993,42 @@ let map_refs_out =
 
 /* Of the references to members of that signature, and no further. */
 let map_member_refs = (~f: (Grammar.member_ref, t) => t): (t => t) =>
-  map_refs_out(~after=Fn.id, ~f=(~out, member, ty) =>
-    out == 0 ? f(member, ty) : ty
+  map_refs_out(
+    ~after=(_, _, ty) => ty,
+    ~f=(~out, member, ty) => out == 0 ? f(member, ty) : ty,
   );
+
+/* An abstract type can stand directly in this signature (T) or
+   behind a module that it binds (B.T). Read the latter as one
+   selection, never as a substitution for B's type. */
+let map_dependencies = (~f) => {
+  let rec owner = (up, sel, labels) =>
+    switch (term_of(sel)) {
+    | TypeMember({ up: depth, root: ValueRoot(name) }) when depth >= up =>
+      Some((depth - up, [name, ...labels]))
+    | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
+      owner(up, left, [name, ...labels])
+    | _ => None
+    };
+  map_refs_out(
+    ~f=
+      (~out, member, ty) =>
+        switch (member.root) {
+        | TypeRoot(x) => f(~out, [x], ty)
+        | ValueRoot(_) => ty
+        },
+    ~after=
+      (up, _, ty) =>
+        switch (term_of(ty)) {
+        | Path(Select(sel, TypeStep, { term: Label(name), _ })) =>
+          switch (owner(up, sel, [name])) {
+          | Some((out, path)) => f(~out, path, ty)
+          | None => ty
+          }
+        | _ => ty
+        },
+  );
+};
 
 /* Read on its own, an item can still depend on the signature that
    contains it. References bound inside a nested signature stay local. */
@@ -982,13 +1038,10 @@ let dependency = ty =>
   } else {
     let name = ref(None);
     ignore(
-      map_member_refs(
+      map_dependencies(
         ~f=
-          ({ root, _ }, ty) => {
-            switch (root) {
-            | TypeRoot(x)
-            | ValueRoot(x) => name := Some(x)
-            };
+          (~out as _, path, ty) => {
+            name := Some(String.concat(~sep=".", path));
             ty;
           },
         ty,
@@ -1001,15 +1054,16 @@ let dependency = ty =>
    signatures. */
 let further_in = (~by: int): (t => t) =>
   map_refs_out(
-    ~after=Fn.id,
-    ~f=(~out as _, member, ty) => {
-      let (_, rewrap) = unwrap(ty);
-      TypeMember({
-        ...member,
-        up: member.up + by,
-      })
-      |> rewrap;
-    },
+    ~after=(_, _, ty) => ty,
+    ~f=
+      (~out as _, member, ty) => {
+        let (_, rewrap) = unwrap(ty);
+        TypeMember({
+          ...member,
+          up: member.up + by,
+        })
+        |> rewrap;
+      },
   );
 
 /* Quotations contain written annotations. Outside them a signature
@@ -1351,7 +1405,15 @@ let rec read_items =
           | (`Alone, _) =>
             let definition =
               switch (root) {
-              | ValueRoot(name) => Sig.find_value(members, name)
+              | ValueRoot(name) =>
+                /* An inferred signature can return an owner *after*
+                   the value that refers to it. */
+                Some(
+                  Option.value(
+                    Sig.find_value(members, name),
+                    ~default=source,
+                  ),
+                )
               /* A hidden sibling is still bound by this signature. */
               | TypeRoot(name)
                   when Option.is_some(Sig.hidden_params(members, name)) =>
@@ -1372,7 +1434,7 @@ let rec read_items =
         /* Without an owner a sibling module opens to its signature.
            Read its member immediately. A named or recursive operand
            reduces in context. */
-        let after = (ty: t) =>
+        let after = (_, written, ty: t) =>
           switch (ty.term) {
           | Path(
               Select(
@@ -1381,8 +1443,16 @@ let rec read_items =
                 { term: Label(name), _ },
               ),
             ) =>
-            selected(kind, Sig.members(read_items(~owner=`Alone, s)), name)
-            |> Option.value(~default=Unknown(Internal) |> temp)
+            let nested = Sig.members(read_items(~owner=`Alone, s));
+            /* Reading I.T needs the whole path to I when its signature
+               gives no closed definition for T. Keep it relative until
+               an owner is supplied. */
+            switch (selected(kind, nested, name)) {
+            | Some(def) when Option.is_none(dependency(def)) => def
+            | Some(_) => written
+            | None when Option.is_some(Sig.hidden_params(nested, name)) => written
+            | None => Unknown(Internal) |> temp
+            };
           | _ => ty
           };
         let item =
@@ -6811,6 +6881,21 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
 
 let is_module = (ctx, ty) => is_sig(head_type(ctx, ty));
+
+/* To read a sibling's path I.T in a closed signature, read_items
+   needs to know whether T has a definition. When I's signature
+   has a name, retain both the signature and its name. */
+let signature_member = (ctx, ty) =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Var(_)
+  | Path(_)
+  | ProdProjection(_)
+  | TypParamAp(_) =>
+    abstract_signature(weak_head_normalize(ctx, ty))
+      ? normalize(ctx, ty) : ty
+  | Sig(_) when abstract_signature(strip_wrappers(ty)) => strip_wrappers(ty)
+  | _ => ty
+  };
 
 let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   switch (term_of(head_type(ctx, ty))) {

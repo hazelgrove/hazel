@@ -442,6 +442,10 @@ and sig_item_scopes_in =
           switch (Sig.read_item(read), declares) {
           | (Member(member), None) => Duplicate(member)
           | (NotAName, _) => NotAName
+          | (Member(Val(_)), Some(_)) =>
+            Item(
+              Sig.map_typ(ty => refer(Typ.signature_member(ctx, ty)), read),
+            )
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
             Item(

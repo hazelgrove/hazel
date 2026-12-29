@@ -734,7 +734,14 @@ let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;
 
-/* What an item still needs from its owner when read on its own. */
+/* A signature that can supply a representation, even through
+   a submodule. Expose its declarations under an alias. */
+let abstract_signature: t => bool;
+let signature_member: (Ctx.t, t) => t;
+
+/* What an item still needs from its owner when read on its own.
+   [out] counts the signatures beyond the one that binds the item. */
+let map_dependencies: (~f: (~out: int, list(string), t) => t, t) => t;
 let dependency: t => option(string);
 let hidden_dependency: (list(Sig.member), string) => option(string);
 let erase_hidden: (Ctx.t, t) => t;

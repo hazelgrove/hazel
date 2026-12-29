@@ -505,25 +505,41 @@ let seal =
   /* Check even a selection from an unfinished module at the module's
      own representation. What remains relative after reading each
      member on its own is exactly the abstract part of the signature. */
+  let rec representation = (members, path) =>
+    switch (path) {
+    | [] => None
+    | [name] =>
+      let types =
+        phys_equal(members, items) ? own_types : Mod.type_bindings(members);
+      Option.map(Map.find(types, name), ~f=snd);
+    | [first, ...rest] =>
+      let* m = Mod.member(members, first);
+      switch (DHExp.term_of(m)) {
+      | Module(inner)
+      | Closure(_, { term: Module(inner), _ }) =>
+        representation(inner, rest)
+      | _ => None
+      };
+    };
   let private_cast =
-    Typ.map_member_refs(~f=(member, reference) =>
-      switch (member.root) {
-      | TypeRoot(name) =>
-        switch (Map.find(own_types, name)) {
-        | Some((_, own)) =>
-          IdTagged.with_called(
-            [
-              {
-                name: reference,
-                args: [],
-              },
-            ],
-            own,
-          )
-        | None => Typ.temp(Unknown(Internal))
-        }
-      | ValueRoot(_) => reference
-      }
+    Typ.map_dependencies(~f=(~out, path, reference) =>
+      out != 0
+        ? reference
+        : (
+          switch (representation(items, path)) {
+          | Some(own) =>
+            IdTagged.with_called(
+              [
+                {
+                  name: reference,
+                  args: [],
+                },
+              ],
+              own,
+            )
+          | None => Typ.temp(Unknown(Internal))
+          }
+        )
     );
   let is_last_of_name = (i, name) =>
     Option.exists(Map.find(own_types, name), ~f=((j, _)) => i == j);

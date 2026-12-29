@@ -2879,6 +2879,54 @@ module Abstract = {
     );
   };
 
+  /* Both directions of dependency across a submodule. A manifest
+     sibling can name a hidden type in the submodule, or a member
+     in the submodule can depend on the enclosing hidden type. */
+  let nested = e => {
+    let (t, x, _, _) = encoding(e.repr);
+    let b = e.d.int_ ? "Id" : hidden;
+    let pre =
+      fmt(
+        "type Id=%s in type R={module B:%s;type V=B.T;let start:V;let f:V -> Int} in ",
+        hidden,
+        b,
+      );
+    let inner =
+      fmt(
+        "module B%s=%s",
+        e.d.shadow ? ":Id" : "",
+        implementation(e, e.repr, false),
+      );
+    let source = (v, body) => {
+      let m =
+        fmt("{%s;type V=%s;let start=B.x;let f(z:V)=B.read(z)}", inner, v);
+      pre
+      ++ (
+        e.d.other_first
+          ? fmt("module P=%s in module A:R=P in ", m)
+          : fmt("module A:R=%s in ", m)
+      )
+      ++ body;
+    };
+    let v = e.d.shadow || e.d.int_ ? "B.T" : t;
+    public_result(source(v, "A.f((A.B.x:A.V))"), "0");
+    public_result(source(v, "A.B.read((A.start:A.B.T))"), "0");
+    ignore(reject(source(v, fmt("A.f(%s)", x))));
+    marked(pre ++ "fun(x:R..V) -> x", "a hidden type in a sibling", text =>
+      String.is_substring(text, ~substring="B.T")
+    );
+    let other = "type R={type T;module B:{type U=T;type W=Int}} in ";
+    public_result(other ++ "(1:R..B..W)", "1");
+    List.iter(["R..B..U", "R..B"], ~f=ty =>
+      marked(
+        other ++ fmt("fun(x:%s) -> x", ty),
+        "a hidden type in an enclosing module",
+        text =>
+        word(text, "T")
+      )
+    );
+  };
+
   /* Equality is forbidden by the type, including under a constructor.
      The concrete control rules out a parser or shape error. */
   let compare = (d, ty, x, y) => {
@@ -3249,6 +3297,15 @@ module Abstract = {
       ~count=32,
       "a hidden value cast back through unknown makes progress",
       round_trip,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("sealed submodule", e => e.d.shadow),
+        ("named submodule signature", e => e.d.int_),
+      ],
+      "a hidden member shared across a submodule has one owner",
+      nested,
     ),
     law(
       ~aims=[("nested signatures", e => !List.is_empty(e.d.inside))],

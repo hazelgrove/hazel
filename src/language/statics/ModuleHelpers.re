@@ -82,7 +82,9 @@ let exported_type =
     )
     : Typ.t => {
   let keep = Ctx.TyVarMap.mem(siblings);
-  Typ.leave_scope(~keep, ~inner, ~outer, ty) |> Typ.to_member_refs(~siblings);
+  Typ.signature_member(inner, ty)
+  |> Typ.leave_scope(~keep, ~inner, ~outer)
+  |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -258,16 +260,51 @@ let left_in =
 
 /* A representation can stand for an abstract type only at the
    declared arity, even if no other declaration mentions it. */
-let realized = (ctx, items, ~by) =>
-  Sig.realize(items, ~by=(name, params) =>
-    Sig.find_type_def(by, name)
-    |> Option.filter(~f=def =>
-         TypKind.consistent(
-           Sig.hidden_kind(params),
-           Kinding.kind_of_typ(ctx, def),
-         )
-       )
-  );
+let realized = (ctx, items, ~by) => {
+  let visits = TypWalk.visits();
+  let rec fill = (items, by) => {
+    let items =
+      Sig.realize(items, ~by=(name, params) =>
+        Sig.find_type_def(by, name)
+        |> Option.filter(~f=def =>
+             TypKind.consistent(
+               Sig.hidden_kind(params),
+               Kinding.kind_of_typ(ctx, def),
+             )
+           )
+      );
+    /* The same check inside a submodule can supply a definition
+       mentioned by one of the enclosing signature's members. */
+    let nested = item =>
+      switch (Sig.member_of_item(item)) {
+      | Some(Val(_, ty)) => Typ.abstract_signature(ty)
+      | _ => false
+      };
+    !List.exists(items, ~f=nested)
+      ? items
+      : Sig.map_values(
+          items,
+          ~f=(x, ty) => {
+            open Util.OptUtil.Syntax;
+            let* () = Option.some_if(Typ.abstract_signature(ty), ());
+            let* supplied = Sig.find_value(by, x);
+            TypWalk.visit_pair(
+              visits,
+              ty,
+              supplied,
+              () => {
+                let* signature = Typ.head_sig(ctx, ty);
+                let+ own = Typ.head_sig(ctx, supplied);
+                let inner =
+                  fill(Sig.items(signature), Typ.sig_members(own));
+                Typ.temp(Sig(Closed(ClosedSig.of_items(inner))));
+              },
+            );
+          },
+        );
+  };
+  fill(items, by);
+};
 
 let narrowed =
     (

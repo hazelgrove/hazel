@@ -4597,16 +4597,18 @@ and uexp_to_info_map_core =
          can guide the checking of later items. */
       let available = items => {
         let members = Sig.members(items);
-        Sig.has_hidden(items)
-          ? List.filter(
-              members,
-              ~f=
-                fun
-                | Val(_, ty)
-                | TypeManifest(_, ty) => Option.is_none(Typ.dependency(ty))
-                | TypeAbstract(_) => true,
-            )
-          : members;
+        /* A nested signature can supply a representation to the
+           enclosing signature. Do not hide it from its siblings
+           before checking the enclosing module. */
+        List.filter(
+          members,
+          ~f=
+            fun
+            | Val(_, ty) when Typ.abstract_signature(ty) => false
+            | Val(_, ty)
+            | TypeManifest(_, ty) => Option.is_none(Typ.dependency(ty))
+            | TypeAbstract(_) => true,
+        );
       };
       let view = (
         written,
@@ -5533,7 +5535,7 @@ and uexp_to_info_map_core =
             };
           let expected =
             switch (written) {
-            | Some(s) when Sig.has_hidden(ana_items) =>
+            | Some(s) when Typ.abstract_signature(Typ.temp(Sig(s))) =>
               let own =
                 Typ.sig_members(Closed(ClosedSig.of_items(have_items)));
               let filled =
@@ -7076,6 +7078,16 @@ and resolved_utyp_to_info_map_once =
     Option.equal(Grammar.equal_selection, step, Some(ModuleStep));
   let path_member: TypExpectation.module_member =
     path_is_module ? SubModule : TypeMember;
+  /* On the way to R..B..U the enclosing signature may still bind
+     other members of B. Only the selection taken as a type must
+     be independent of any such owner. */
+  let owner_needed = (members, name) =>
+    switch (Typ.signature_selection(step, members, name)) {
+    | TypeStep => Typ.hidden_dependency(members, name)
+    | ModuleStep when !TypExpectation.equal(expects, EntryExpected) =>
+      Option.bind(Sig.find_value(members, name), ~f=Typ.dependency)
+    | ModuleStep => None
+    };
   let path_members = (items: list(Sig.t)): list(Var.t) =>
     switch (step) {
     | Some(ModuleStep) => Typ.sig_module_member_names(ctx, items)
@@ -7090,6 +7102,7 @@ and resolved_utyp_to_info_map_once =
           Typ.sig_module_member_names(~allow_unknown=false, ctx, items),
           ~f=name =>
           !List.mem(types, name, ~equal=String.equal)
+          && Option.is_none(owner_needed(members, name))
         );
     };
   /* On the closed type the node denotes, so that a signature literal in a
@@ -7862,8 +7875,7 @@ and resolved_utyp_to_info_map_once =
             switch (label.term) {
             | Label(name) when !List.mem(members, name, ~equal=String.equal) =>
               let hidden =
-                from_module
-                  ? None : Typ.hidden_dependency(Sig.members(items), name);
+                from_module ? None : owner_needed(Sig.members(items), name);
               switch (hidden) {
               | Some(dependency) => [
                   Mark.HiddenType(SignatureOnly(dependency)),
