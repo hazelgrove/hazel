@@ -26,7 +26,6 @@ let map_parts = (f: t => t, ty: t): t => {
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
-    | ProofOf(_)
     | Sig(_)
     | Var(_) => term
     | Parens(ty) => Parens(f(ty))
@@ -89,7 +88,6 @@ let rec is_name = (ty: t): bool =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
@@ -118,7 +116,6 @@ let types_in = (ty: t): list(t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => parts(ty)
@@ -168,7 +165,6 @@ let free_vars_by =
     | Label(_)
     | Parens(_)
     | Projector(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | Sig(_) => of_parts(ty)
     };

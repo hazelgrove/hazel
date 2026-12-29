@@ -71,7 +71,7 @@ let remold_tests =
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
+    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Hyp, Label, Drv(Exp)],
   );
 
 let read_after_an_edit = n => {

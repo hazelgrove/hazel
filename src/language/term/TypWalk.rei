@@ -60,7 +60,8 @@
 type t = TermBase.Typ.t;
 
 /* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
+   in a signature or a hole, which substitution leaves alone, but for the type
+   that an ill-kinded one is held as. */
 let parts: t => list(t);
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */

@@ -68,6 +68,7 @@ let changed_below = (name: string, exp: Exp.t): list(string) => {
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | InfoDrv(_)
@@ -145,18 +146,9 @@ let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
   );
 };
 
-/* [ty] without the parentheses a parsed proposition has around it. */
-let rec unparenthesized = (ty: Typ.t): Typ.t =>
-  switch (ty.term) {
-  | Parens(ty) => unparenthesized(ty)
-  /* Any other type is as it is. */
-  | _ => ty
-  };
-
-/* A proposition in a type is resolved without statics, which goes through it
-   too and finds what each name in it means. A name must stand for the binding
-   that it has there, or be left as written if the proposition binds it. */
-let misread_in_propositions = (map: Statics.Map.t): list(string) =>
+/* An expression left in a type hole can have its own binders. Compare
+   resolution in the type with statics on the expression itself. */
+let misread_in_holes = (map: Statics.Map.t): list(string) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoPat({
@@ -165,8 +157,11 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
         ctx: outside,
         _,
       }) =>
-      switch (unparenthesized(annotation).term, unparenthesized(ty).term) {
-      | (ProofOf(written), ProofOf(resolved)) =>
+      switch (annotation.term, ty.term) {
+      | (
+          Unknown(Hole(MultiHole([Exp(written)]))),
+          Unknown(Hole(MultiHole([Exp(resolved)]))),
+        ) =>
         let resolved = names_in(resolved);
         List.filter_map(
           names_in(written),
@@ -192,7 +187,7 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
         @ acc;
       | _ => acc
       }
-    /* Every proposition that is drawn is in the annotation of a `let`. */
+    /* Every type hole that is drawn is in the annotation of a `let`. */
     | _ => acc
     }
   );
@@ -237,10 +232,10 @@ let laws =
     QuickAndSlow.law(
       ~quick=75,
       ~count=2000,
-      "A name in a proposition means there what statics finds it to mean",
+      "A name in a type hole means there what statics finds it to mean",
       TypeScopes.arb_program(),
       exp =>
-      holds(misread_in_propositions(mk(exp)))
+      holds(misread_in_holes(mk(exp)))
     ),
     QuickAndSlow.law(
       ~quick=50,
@@ -270,6 +265,8 @@ let laws =
     ),
   ]);
 
+<<<<<<< 05210ed8b0
+=======
 /* Propositions whose definitions give no type, or do, by what the proposition
    itself declares. */
 let declared_in_propositions = {
@@ -310,6 +307,7 @@ let check_binding = (what, expected, bindings) =>
     )
   );
 
+>>>>>>> origin/dev
 let tests = (
   "Statics.TypeBinders",
   [
@@ -346,77 +344,6 @@ let tests = (
           );
         check(int, "unresolved y", 1, List.length(unresolved_types(wrong)));
       },
-    ),
-    test_case(
-      "an unbound y in a proof stays free under the expression's alias y",
-      `Quick,
-      () => {
-        let check_body = expr => {
-          let src = "(type y = Int in " ++ expr ++ ") : proof_of 1 : y.x end";
-          let exp = parse_exp(src);
-          let m = mk(exp);
-          check(list(string), src, [], unresolved_types(m));
-          let body =
-            switch (exp.term) {
-            | Asc({ term: Parens({ term: TyAlias(_, _, body), _ }), _ }, _) => body
-            /* The assertion must inspect the body under the alias. */
-            | _ => fail("expected an ascribed type declaration")
-            };
-          let info =
-            Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(body), m));
-          switch (unparenthesized(info.ana).term) {
-          | ProofOf(proof) =>
-            check(
-              list(option(string)),
-              "free type name in the expected proof",
-              [Some("y")],
-              List.map(names_in(proof), ~f=((_, x)) =>
-                TyVar.as_written(x)
-              ),
-            )
-          /* A missing proposition would make the scope check vacuous. */
-          | _ => fail("expected a proof type")
-          };
-          /* Only the occurrence in the proposition is excused. Plant
-             another unresolved y under the local alias in the same type. */
-          let local = Typ.fresh(Var(TyVar.of_written("y")));
-          let ana = Typ.fresh(Arrow(info.ana, local));
-          let wrong =
-            Statics.Map.replace_exp(
-              Exp.rep_id(body),
-              {
-                ...info,
-                ana,
-              },
-              m,
-            );
-          check(
-            bool,
-            "missed a second free y",
-            false,
-            List.is_empty(unresolved_types(wrong)),
-          );
-        };
-        /* Neither a value nor a module inside the body binds the y
-           planted on the body itself. */
-        List.iter(
-          ["1", "let y = 1 in 1", "let y = { type T = Int } in 1"],
-          ~f=check_body,
-        );
-      },
-    ),
-    test_case(
-      "a proposition's own `type` says what an annotation and a module's name give",
-      `Quick,
-      () =>
-      List.iter(declared_in_propositions, ~f=code =>
-        check(
-          list(string),
-          code,
-          [],
-          misread_in_propositions(statics(parse_exp(code))),
-        )
-      )
     ),
     test_case(
       "an alias is in scope in its definition where its recursion is not seen",
@@ -528,9 +455,9 @@ let tests = (
       )
     ),
     /* Checked again, as a step does, an elaborated term has the names statics
-       gave its binders, and a proof type in it what was written. */
+       gave its binders, including in theorem statements. */
     test_case(
-      "a proof type in an elaborated term still means the variable it names",
+      "a type in an elaborated theorem still means the variable it names",
       `Quick,
       () => {
         let errors_of = exp =>
@@ -538,9 +465,7 @@ let tests = (
           |> List.concat_map(~f=snd)
           |> List.map(~f=Mark.show);
         let exp =
-          parse_exp(
-            "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
-          );
+          parse_exp("typfun a -> theorem p = (fun (x : a) -> true)(?) in 1");
         let (_, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
         check(list(string), "as written", [], errors_of(exp));
@@ -548,14 +473,11 @@ let tests = (
       },
     ),
     /* [statics] fails on a type that is not resolved. */
-    test_case(
-      "the type of a theorem and of a proof names the types above it",
-      `Quick,
-      () =>
+    test_case("a theorem statement names the types above it", `Quick, () =>
       List.iter(
         [
-          "type T = Int in theorem p = (1 : T) == 1 in p",
-          "type T = Int in proof_object (1 : T) == 1 end",
+          "type T = Int in theorem p = (1 : T) == 1 in ()",
+          "type T = Int in theorem p = (1 : T) == 1 in theorem q = (2 : T) == 2 in ()",
         ],
         ~f=src =>
         check(
@@ -569,7 +491,7 @@ let tests = (
       )
     ),
     test_case(
-      "a module in a proof_of shadows an outer type of its name",
+      "a module in a theorem shadows an outer type of its name",
       `Quick,
       () => {
         let errors_of = src =>
@@ -578,22 +500,24 @@ let tests = (
           |> List.map(~f=Mark.show);
         List.iter(
           [
-            "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
-            "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
-            "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
-            "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
-            "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
-            "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
-            "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",
-            "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
+            "type M = Int in theorem p = (module M = { type T = Bool; let x = true } in (M.x : M.T) == true) in ()",
+            "type M = Int in theorem p = ({ module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true) in ()",
+            "type m = Int in theorem p = (let m = { type T = Bool; let x = true } in (m.x : m.T) == true) in ()",
+            "type m = Int in theorem p = (let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true) in ()",
+            "type m = Int in theorem p = (let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1) in ()",
+            "type m = Int in theorem p = (let m(x) = { type T = Bool; let y = x } in (1 : m) == 1) in ()",
+            "type M = Int in theorem p = (module M = { let x = 1 } in (M.x : M) == 1) in ()",
+            "type M = Int in theorem p = (module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true) in ()",
+            "type M = Int in theorem p = (module M = { module I = { type T = Bool } } in (true : M.I.T) == true) in ()",
+            "module M = { type T = Bool } in type N = Int in theorem p = (module N = M in (true : N.T) == true) in ()",
           ],
           ~f=src =>
           check(list(string), src, [], errors_of(src))
         );
       },
     ),
+<<<<<<< 05210ed8b0
+=======
     check_binding(
       "a value alone",
       1,
@@ -656,6 +580,7 @@ let tests = (
         |> List.map(~f=Mark.Variants.to_name),
       )
     ),
+>>>>>>> origin/dev
     /* The outer `x` is of the outer `a`, and the inner `a` is another. */
     test_case(
       "a typfun in a copy of itself does not capture the outer's type",
