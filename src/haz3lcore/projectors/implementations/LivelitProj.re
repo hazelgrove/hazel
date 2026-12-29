@@ -329,7 +329,16 @@ module M: Projector = {
     | Some(_) when !UserLivelit.closed_model(~ctx, ~model_t, model) =>
       Error(Language.UserLivelit.closed_model_message)
     | Some(def) =>
-      switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
+      /* UserLivelit.expansion passes the entire elaborated model to
+         expand. For a single SpliceRef the source id belongs to the
+         code inside the generated reference, so looking up that id
+         would pass the code alone to view and update. */
+      let argument =
+        switch (Exp.strip_wrappers(elab_term).term) {
+        | Ap(_, _, arg) => Some(arg)
+        | _ => Exp.find_by_id(Exp.rep_id(model), elab_term)
+        };
+      switch (argument) {
       | Some(model_elab) =>
         let view =
           UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
@@ -347,7 +356,7 @@ module M: Projector = {
         );
       /* The statics elaborate every use's model in place. */
       | None => Error("No elaborated model")
-      }
+      };
     };
 
   /* The widest a box saying why a use can't be drawn gets, in columns,

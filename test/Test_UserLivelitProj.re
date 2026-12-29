@@ -204,12 +204,58 @@ let draw_table: list((string, string, string)) = [
   ),
 ];
 
-let draw_tests =
-  List.map(draw_table, ~f=((name, src, expected)) =>
-    test_case(name, `Quick, () =>
-      check(string, "drawn", expected, Test_HazelDOM.shape(drawn(src)))
-    )
-  );
+let draw_tests = {
+  let source = {|let x = 1 in
+let ^r = {
+  type Model = SpliceRef;
+  type Action = Int;
+  type Expansion = Int;
+  let init = new_splice((IntT, Some("1")));
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> Pure(Splice(m));
+  let expand = fun m -> case m | SpliceRef((_, v)) => v end
+} in ^^livelit(^r((x + 2)))|};
+  [
+    test_case(
+      "a single SpliceRef draws its editable cell",
+      `Quick,
+      () => {
+        let cells = H.select(inline(source), ~selector=".livelit-splice");
+        check(int, "one embedded editor", 1, List.length(cells));
+      },
+    ),
+    test_case(
+      "one editor per splice, including nested views",
+      `Quick,
+      () => {
+        let repeated =
+          String.substr_replace_first(
+            source,
+            ~pattern="Pure(Splice(m))",
+            ~with_={|Pure(Div([], [Splice(m), Div([], [Splice(m)])]))|},
+          );
+        let box = inline(repeated);
+        check(
+          int,
+          "one owner",
+          1,
+          List.length(H.select(box, ~selector=".livelit-splice")),
+        );
+        check(
+          int,
+          "the duplicate is marked",
+          1,
+          List.length(H.select(box, ~selector=".hazel-dom-error")),
+        );
+      },
+    ),
+  ]
+  @ List.map(draw_table, ~f=((name, src, expected)) =>
+      test_case(name, `Quick, () =>
+        check(string, "drawn", expected, Test_HazelDOM.shape(drawn(src)))
+      )
+    );
+};
 
 /* Fires an event at the first element `selector` picks in the drawing,
    and returns the program text of each SetSyntax sent, in order. */

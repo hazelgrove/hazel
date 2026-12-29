@@ -518,24 +518,22 @@ let kids_namespace = (ns: namespace, tag: string): namespace =>
 
 /* Where a node is not a value of type HTML: a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (): Node.t =>
+let error_node = (~reason="Expected a value of type HTML", ()): Node.t =>
   Node.span(
-    ~attrs=[
-      Attr.classes(["hazel-dom-error"]),
-      Attr.title("Expected a value of type HTML"),
-    ],
+    ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.title(reason)],
     [Node.text("?")],
   );
 
 /* ~parent is the namespace d's parent makes its children in. */
-let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
+let rec read_elem =
+        (dom: t, ~editors, ~parent: namespace, d: DHExp.t): option(Node.t) => {
   let attrs_of = d =>
     Option.map(unbox(ListLit, d), ~f=((attrs, _)) =>
       List.map(attrs, ~f=render_attr(dom))
     );
   let kids_of = (~parent, d) =>
     Option.map(unbox(ListLit, d), ~f=((kids, _)) =>
-      List.map(kids, ~f=render_in(dom, ~parent))
+      List.map(kids, ~f=render_in(dom, ~editors, ~parent))
     );
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
@@ -582,12 +580,24 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
   /* Keyed, wrapper and all, so a redraw keeps the sub-editor it holds. */
   | (SpliceCode, Some(arg)) =>
     let* (id, _) = UserLivelitEval.of_splice_ref(arg);
-    let+ node = dom.splice_view(id, None);
-    Node.div(
-      ~key="livelit-splice-" ++ id,
-      ~attrs=[Attr.classes(["livelit-splice"])],
-      [node],
-    );
+    /* Only one interactive editor may own this id in a drawing.
+       Share the check across all descendants, but reset it on redraw. */
+    if (Hash_set.mem(editors, id)) {
+      Some(
+        error_node(
+          ~reason="This splice already has an editor in this view.",
+          (),
+        ),
+      );
+    } else {
+      let+ node = dom.splice_view(id, None);
+      Hash_set.add(editors, id);
+      Node.div(
+        ~key="livelit-splice-" ++ id,
+        ~attrs=[Attr.classes(["livelit-splice"])],
+        [node],
+      );
+    };
   | (SpliceValue, Some(arg)) =>
     let* (id, value) = UserLivelitEval.of_splice_ref(arg);
     let+ node = dom.splice_view(id, Some(value));
@@ -601,17 +611,18 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
   | (Break, Some(_)) => None
   };
 }
-and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~parent, d)) {
+and render_in = (dom: t, ~editors, ~parent: namespace, d: DHExp.t): Node.t =>
+  switch (read_elem(dom, ~editors, ~parent, d)) {
   | Some(node) => node
   | None => error_node()
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+let render = (dom: t, d: DHExp.t): Node.t =>
+  render_in(dom, ~editors=Hash_set.create((module String)), ~parent=Html, d);
 
 let read = (dom: t, d: DHExp.t): option(Node.t) =>
-  read_elem(dom, ~parent=Html, d);
+  read_elem(dom, ~editors=Hash_set.create((module String)), ~parent=Html, d);
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly
