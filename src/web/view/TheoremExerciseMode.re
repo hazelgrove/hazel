@@ -281,7 +281,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
               let own = meant(i, name);
               !among(shadowed, name)
               && List.equal(Int.equal, own, at_the_end(name))
-                ? [] : own;
+                ? [] : [];
             };
             restore(
               [i, ...restored],
