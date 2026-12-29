@@ -465,7 +465,7 @@ module Session = {
     model.cells.theorem.result.theorems
     |> Web.Theorems.Model.persist
     |> Web.Theorems.Model.sexp_of_persistent
-    |> Sexplib.Sexp.to_string_hum;
+    |> Sexplib.Sexp.to_string;
 
   let score = (model: Mode.Model.t) =>
     Web.Theorems.Model.get_score(model.cells.theorem.result.theorems);
@@ -534,8 +534,9 @@ module Session = {
      one that makes it a name of the exercise. */
   let keeps_the_proof = (~name, ~typed, ~refuses=?, ~reloads=false, ()) => {
     let model = proof(name);
+    let before = steps(model);
     let same = (what, later) =>
-      check(string, "steps, " ++ what, steps(model), steps(later));
+      check(string, "steps, " ++ what, before, steps(later));
     check(
       option(pair(float(0.), float(0.))),
       "proved",
