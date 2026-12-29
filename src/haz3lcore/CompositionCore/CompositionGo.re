@@ -622,14 +622,17 @@ module Local = {
     let reserved_words: list(Token.t) =
       List.filter(~f=Token.is_var, Form.delims);
 
-    /* Whether a binder is still due after [token]. Punctuation binds nothing,
-       so `let (eval` and `let =eval` leave it due. Use the same operand
-       class as typing, including Unicode names and the hole alias `…`. */
+    /* Whether a binder is still due after [token]. Leading brackets and
+       other non-terminating punctuation bind nothing, so `let (eval` and
+       `let {eval` leave it due; `=`, `->` and whole operands (`()`, `[]`,
+       `{}`, names, literals) end the binder position. */
     let binder_follows = (binder, token) =>
       token == "let"
       || token == "fun"
       || token == "type"
       || binder
+      && token != "="
+      && token != "->"
       && !Token.is_potential_operand(token)
       /* A closed pattern can contain only an implicit hole, as in `( )`. */
       && !Token.is_closing_bracket(token)
@@ -642,19 +645,64 @@ module Local = {
     let reserved = token =>
       List.mem(reserved_words, token, ~equal=String.equal);
 
-    /* For diagnostics without a segment, use the lexer's tokens. Comments
-       are gaps. */
+    /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
+       to accept every token (so an unrelated unknown operator like `===` never
+       hides a reserved-binder note). Comments `#...#` are gaps; `"..."` and
+       `` `...` `` stay single tokens; other runs use Form.tokens_of_run. */
+    let tokens_of_code = (code: string): list(Token.t) => {
+      let n = String.length(code);
+      let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
+      let is_delim = c => c == '#' || c == '"' || c == '`';
+      let flush_run = (start, stop, acc) =>
+        stop > start
+          ? List.rev_append(
+              Form.tokens_of_run(
+                String.sub(code, ~pos=start, ~len=stop - start),
+              ),
+              acc,
+            )
+          : acc;
+      let rec scan_delim = (delim, i) =>
+        if (i >= n) {
+          n;
+        } else if (Char.equal(code.[i], delim)) {
+          i + 1;
+        } else {
+          scan_delim(delim, i + 1);
+        };
+      let rec go = (i, run_start, acc) =>
+        if (i >= n) {
+          List.rev(flush_run(run_start, n, acc));
+        } else {
+          let c = code.[i];
+          if (is_ws(c)) {
+            go(i + 1, i + 1, flush_run(run_start, i, acc));
+          } else if (is_delim(c)) {
+            let acc = flush_run(run_start, i, acc);
+            let next = scan_delim(c, i + 1);
+            let acc =
+              Char.equal(c, '#')
+                ? acc : [String.sub(code, ~pos=i, ~len=next - i), ...acc];
+            go(next, next, acc);
+          } else {
+            go(i + 1, run_start, acc);
+          };
+        };
+      go(0, 0, []);
+    };
+
+    /* For diagnostics without a segment, scan Hazel's tokens directly so
+       unrecognized tokens elsewhere in the edit do not drop the note. */
     let find_reserved_binder = (code: string): option(string) => {
-      let* lexed = FastParse.lex_with_gaps(code);
-      let rec scan = (binder, tokens: list(FastParse.tok)) =>
+      let rec scan = (binder, tokens: list(Token.t)) =>
         switch (tokens) {
         | [] => None
-        | [{ text, _ }, ...rest] =>
+        | [text, ...rest] =>
           binder && reserved(text)
             ? Some(text) : scan(binder_follows(binder, text), rest)
         };
-      switch (lexed.toks) {
-      | [{ text, _ }] when reserved(text) => Some(text)
+      switch (tokens_of_code(code)) {
+      | [text] when reserved(text) => Some(text)
       | tokens => scan(false, tokens)
       };
     };
@@ -784,8 +832,8 @@ module Local = {
       let rec scan = (binder, pieces: Segment.t) =>
         switch (pieces) {
         | [] => None
-        | [Secondary(_) | Grout(_), ...rest] => scan(binder, rest)
-        | [Projector(_), ...rest] => scan(false, rest)
+        | [Secondary(_), ...rest] => scan(binder, rest)
+        | [Grout(_) | Projector(_), ...rest] => scan(false, rest)
         | [Tile(t), ...rest] =>
           switch (t.shards) {
           | [index] =>
@@ -947,6 +995,7 @@ module Local = {
             ++ " bytes, limit "
             ++ string_of_int(max_chunk_chars)
             ++ "). Recovering chunks this size can stall the editor."
+            ++ reserved_word_note(code)
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
