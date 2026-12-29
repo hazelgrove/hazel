@@ -28,8 +28,8 @@ module ViewCache = {
     model: string,
     view: View.t,
   };
-  let cache: Hashtbl.t(Id.t, entry) =
-    Hashtbl.create(~size=64, (module Id.Key));
+  let cache: MemoUtil.Lru.t(Id.t, entry) =
+    MemoUtil.Lru.create(~bound=512, (module Id.Key));
 
   let lookup =
       (
@@ -43,7 +43,7 @@ module ViewCache = {
         ~model,
       )
       : option(View.t) =>
-    switch (Hashtbl.find(cache, id)) {
+    switch (MemoUtil.Lru.find(cache, id)) {
     | Some(e)
         when
           phys_equal(e.statics_map, statics_map)
@@ -72,7 +72,7 @@ module ViewCache = {
         ~model,
         ~view,
       ) =>
-    Hashtbl.set(
+    MemoUtil.Lru.set(
       cache,
       ~key=id,
       ~data={
@@ -90,7 +90,7 @@ module ViewCache = {
       },
     );
 
-  let clear = () => Hashtbl.clear(cache);
+  let clear = () => MemoUtil.Lru.clear(cache);
 
   let hits = ref(0);
   let misses = ref(0);
