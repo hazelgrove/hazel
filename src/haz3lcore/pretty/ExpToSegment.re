@@ -1486,7 +1486,12 @@ let rec parenthesize =
     |> rewrap
   | Theorem(name, thm, e) =>
     Theorem(
-      name,
+      parenthesize_hyp(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        name,
+      ),
       parenthesize(thm) |> paren_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
@@ -2328,6 +2333,28 @@ and parenthesize_sig_item =
   | EmptyHole => item
   }
 
+and parenthesize_hyp =
+    (~parenthesization, ~show_filters, ~show_ascriptions, name: Hyp.t): Hyp.t =>
+  switch (name.term) {
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole => name
+  | MultiHole(kids) => {
+      ...name,
+      term:
+        MultiHole(
+          List.map(
+            kids,
+            ~f=
+              parenthesize_any(
+                ~parenthesization,
+                ~show_filters,
+                ~show_ascriptions,
+              ),
+          ),
+        ),
+    }
+  }
 and parenthesize_mpat =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2618,7 +2645,15 @@ and parenthesize_any =
         l,
       ),
     )
-  | Hyp(_) => any
+  | Hyp(h) =>
+    Hyp(
+      parenthesize_hyp(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        h,
+      ),
+    )
   | Any(_) => any
   }
 /* A label's own parts are only a malformed one's kids. They are an operand of

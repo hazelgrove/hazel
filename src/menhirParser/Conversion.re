@@ -1399,6 +1399,7 @@ and Hyp: {
     | Var(x) => VarPat(x)
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)
+    | MultiHole([Pat(p)]) => Pat.of_core(p)
     | MultiHole(items) =>
       BinHoleChain.of_items(
         ~project=BinHoleChain.pat_item,
