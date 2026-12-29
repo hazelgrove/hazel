@@ -120,7 +120,7 @@ let gen_constructor_ident: QCheck.Gen.t(string) =
       "Keyword";
     } else {
       ident;
-    };
+    }
   );
 
 /**

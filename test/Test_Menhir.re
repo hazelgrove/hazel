@@ -238,68 +238,7 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
 /* [e] without what Menhir leaves to the editor's parser (see GIVING UP in
    Parser.mly): a hole stands for each token of no sort, which the editor reads
    by where it is, and for each `test` inside a hint. */
-let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
-  let no_test =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Test(_)
-          | HintedTest(_) => {
-              ...e,
-              term: EmptyHole,
-            }
-          /* no other form has the keyword */
-          | _ => continue(e)
-          },
-      _,
-    );
-  /* Below, no other form is one Menhir leaves. */
-  Exp.map_term(
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Invalid(_) => {
-            ...e,
-            term: EmptyHole,
-          }
-        | HintedTest(body, hint) =>
-          continue({
-            ...e,
-            term: HintedTest(body, no_test(hint)),
-          })
-        | _ => continue(e)
-        },
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Invalid(_) => {
-            ...p,
-            term: EmptyHole,
-          }
-        | _ => continue(p)
-        },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Unknown(Hole(Invalid(_))) => {
-            ...t,
-            term: Unknown(Hole(EmptyHole)),
-          }
-        | _ => continue(t)
-        },
-    ~f_label=
-      (continue, l) =>
-        switch (l.term) {
-        | Invalid(_) => {
-            ...l,
-            term: EmptyHole,
-          }
-        | _ => continue(l)
-        },
-    e,
-  );
-};
+let without_reasons_to_give_up = QCheck_Util.without_reasons_to_give_up;
 
 /* What Menhir reads in a text, or None if it gives up */
 let menhir_read = (text: string): option(Exp.t) =>

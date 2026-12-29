@@ -31,6 +31,72 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
+/* Strip forms that Menhir intentionally leaves to the editor's parser
+   (Invalid tokens in any sort, and `test`/`hint` inside a `hint`), replacing
+   them with empty holes. Shared by Test_Menhir and Test_MenhirFuzz. */
+let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
+  let no_test =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Test(_)
+          | HintedTest(_) => {
+              ...e,
+              term: EmptyHole,
+            }
+          /* no other form has the keyword */
+          | _ => continue(e)
+          },
+      _,
+    );
+  /* Below, no other form is one Menhir leaves. */
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Invalid(_) => {
+            ...e,
+            term: EmptyHole,
+          }
+        | HintedTest(body, hint) =>
+          continue({
+            ...e,
+            term: HintedTest(body, no_test(hint)),
+          })
+        | _ => continue(e)
+        },
+    ~f_pat=
+      (continue, p) =>
+        switch (p.term) {
+        | Invalid(_) => {
+            ...p,
+            term: EmptyHole,
+          }
+        | _ => continue(p)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Unknown(Hole(Invalid(_))) => {
+            ...t,
+            term: Unknown(Hole(EmptyHole)),
+          }
+        | _ => continue(t)
+        },
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | Invalid(_) => {
+            ...l,
+            term: EmptyHole,
+          }
+        | _ => continue(l)
+        },
+    e,
+  );
+};
+
 let print_generated = (~settings, e: AST.exp): string =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())

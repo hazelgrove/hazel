@@ -488,7 +488,8 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name, ~quick=0, ~count, ~parts=?, ~slow_cases=?, exps) =>
+  let does_not_crash =
+      (~name, ~quick=0, ~count, ~parts=?, ~slow_cases=?, exps) =>
     QuickAndSlow.law(
       ~quick,
       ~count,
