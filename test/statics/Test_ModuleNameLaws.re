@@ -952,6 +952,25 @@ let signature_projection = d => {
     "[]",
     value(clean(source)),
   );
+  /* Here the entry itself is recursive and its owner is an ordinary
+     alias. Selecting the entry and leaving that alias must terminate. */
+  let (entry, selected, example) =
+    d.other_first
+      ? (
+        "type T(a)=+ Leaf + Node(T(a),a)",
+        "T(" ++ ground(d) ++ ")",
+        "Leaf",
+      )
+      : ("type T=[T]", "T", "[]");
+  let view = subviews(d, "{" ++ entry ++ "}");
+  let t = from_type(d, "S") ++ selected;
+  let source = fmt("type S=%s in (%s:%s)", view, example, t);
+  expect(
+    source,
+    "recursive member after its owner leaves",
+    example,
+    value(clean(source)),
+  );
 };
 
 /* The last link of Q.M is a type in Q.M..T and a module in Q.M.T.

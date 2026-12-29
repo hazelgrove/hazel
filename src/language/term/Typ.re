@@ -699,10 +699,12 @@ let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
 /* A substitution visits arguments, not the spelling of an alias. When
    crossing a signature boundary also rebase the paths themselves. A
    reference resolved to its definition may no longer be a path. */
-let map_names = (~paths=false, ~f: t => t, ty: t): t => {
+let map_names = (~paths=false, ~keep=_ => true, ~f: t => t, ty: t): t => {
   let path = name =>
     if (!paths) {
       Some(name);
+    } else if (!keep(name)) {
+      None;
     } else {
       let mapped = f(name);
       switch (term_of(mapped)) {
@@ -7018,7 +7020,16 @@ let close_paths =
               () => {
                 let visit = go(~site?);
                 let below = visit(scope);
-                let ty = map_names(~paths=true, ~f=below, ty);
+                /* Only a surviving spelling needs rebasing. Expanding a
+                   departing name here would ask a recursive entry for
+                   its own name again, as in S..T where type T = [T]. */
+                let ty =
+                  map_names(
+                    ~paths=true,
+                    ~keep=name => !leaves(name),
+                    ~f=below,
+                    ty,
+                  );
                 let site = Option.value(site, ~default=ty.annotation);
                 switch (term_of(ty)) {
                 | Sig(Closed(items)) =>
