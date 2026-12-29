@@ -146,6 +146,19 @@ and related uids:{{}}
 
 
 class Suppressions(unittest.TestCase):
+    def test_local_binding_cannot_keep_a_missing_api_on_the_list(self):
+        path = "src/util/Aba.re"
+        analyzer = dead.Analyzer({
+            "Aba.1": {dead.Occurrence(path, 2, 6, 2, 10, "cons")},
+        }, {"Aba": [path]})
+        analyzer._src = {path + "i": None, path: [
+            "let f = () => {", "  let cons = 1;", "  ();", "};",
+        ]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertEqual([r["sup"] for r in rows], [["scope:expression"]])
+        self.assertIn((path, "cons"), dead.stale_entries(rows))
+
     def test_named_exclusions_require_the_right_file_and_binding(self):
         for path, name, expected in [
             ("src/web/exercises/Tutorial.re", "transition", ["generated-source"]),

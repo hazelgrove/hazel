@@ -579,8 +579,6 @@ class Analyzer:
             scope, mods = self.scope_of(path, d.line, defindent)
             qual = ".".join(mods + [name])
             sup = []
-            if kind == "DEAD" and qual in KEPT_ON_PURPOSE.get(path, ()):
-                sup.append("kept-on-purpose")
             if path in ENTRY_FILES or ENTRY_GLOB.match(path):
                 sup.append("entry-point")
             if path in EXERCISE_TEMPLATES and name == "exercise":
@@ -604,6 +602,10 @@ class Analyzer:
                 sup.append("gensym")
             if scope in ("sig-module", "functor-or-call", "expression"):
                 sup.append("scope:" + scope)
+
+            # A local or private namesake cannot stand in for a missing API.
+            if not sup and kind == "DEAD" and qual in KEPT_ON_PURPOSE.get(path, ()):
+                sup.append("kept-on-purpose")
 
             rows.append(
                 dict(
@@ -704,7 +706,7 @@ def key(r):
 
 def stale_entries(rows):
     expected = {(path, name) for path, names in KEPT_ON_PURPOSE.items() for name in names}
-    unused = {(r["file"], r["qual"]) for r in rows if r["kind"] == "DEAD"}
+    unused = {(r["file"], r["qual"]) for r in rows if "kept-on-purpose" in r["sup"]}
     return sorted(expected - unused)
 
 
