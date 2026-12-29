@@ -402,26 +402,41 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
           }),
         )
       | _ when can_read(ctx, name) =>
+        /* After omitting an implicit poly, its parameters are free
+           in the displayed body. Reading it binds them in order of
+           first use. A recovered alias must keep that order, including
+           when it ignores or permutes some of its arguments. */
+        let unbound = t =>
+          Typ.free_vars(~types_only=true, t)
+          |> List.filter(~f=x => !Typ.is_bound(ctx, x));
+        let needed = unbound(ty);
+        let can_stay = x =>
+          is_free_var_readable(ctx, x)
+          || List.mem(needed, x, ~equal=TyVar.equal);
         let by = {
           ...called,
           args:
             List.map(args, ~f=arg =>
               nameable_arg(
-                ~can_stay=is_free_var_readable(ctx),
+                ~can_stay,
                 ctx,
                 ~of_=ty,
                 Typ.apply_written_abs(arg),
               )
             ),
         };
-        same_type(ctx, applied(by), ty)
-          ? Some(
-              applied({
-                name,
-                args: List.map(by.args, ~f=go),
-              }),
-            )
-          : None;
+        let named = applied(by);
+        if (same_type(ctx, named, ty)
+            && List.equal(TyVar.equal, needed, unbound(named))) {
+          Some(
+            applied({
+              name,
+              args: List.map(by.args, ~f=go),
+            }),
+          );
+        } else {
+          None;
+        };
       | _ => None
       }
     );
