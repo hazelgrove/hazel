@@ -580,7 +580,7 @@ let in_literal = {
         |> Option.value_exn;
       let at_once =
         Parser.to_zipper(~zipper_init=z, clip, ~root=Exp) |> Option.value_exn;
-      check(string, "text", source(one_by_one), source(at_once));
+      check(Alcotest.string, "text", source(one_by_one), source(at_once));
       check(
         EditingPrelude.segment,
         "pieces",
@@ -634,13 +634,13 @@ let parts_of_probed = {
       let (a, b) = backwards ? (j, i) : (i, j);
       let z = select(text, (0, a), (0, b));
       check(
-        string,
+        Alcotest.string,
         "copied",
         part,
         without_probes(Test_Editing.copy_selection(z)),
       );
       check(
-        string,
+        Alcotest.string,
         "made a comment",
         String.prefix(code, i)
         ++ "#"
@@ -916,7 +916,8 @@ let tests = (
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
     run("comment work in 100 lines", () => cost(100)),
-    run("comment work in 1000 lines", () => cost(1000)),
+    /* The same counts as in 100 lines, but loading this takes ten seconds. */
+    test_case("comment work in 1000 lines", `Slow, () => cost(1000)),
     run("expose a fold again", () =>
       List.iter(
         [
