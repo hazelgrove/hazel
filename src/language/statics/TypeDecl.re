@@ -448,12 +448,12 @@ and sig_item_scopes_in =
             )
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
+            /* Inputs captured by a hole can themselves be preceding
+               abstract members. Close those names with the rest. */
             Item(
-              close_hole(
-                ~values=scope.values,
-                ~own,
-                ctx,
-                Sig.map_typ(refer, read),
+              Sig.map_typ(
+                refer,
+                close_hole(~values=scope.values, ~own, ctx, read),
               ),
             )
           };

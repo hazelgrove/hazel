@@ -92,6 +92,15 @@ let programs: list((string, list(row))) = [
         int("4"),
       ),
       row(
+        "a signature hole after an abstract type keeps a call's identity",
+        {|type S = { type T; let v : T } in
+let f : poly a -> Int -> S = fun _ -> { type T = Bool; let v = true } in
+f@<{ type T; ? }>(1).v + 1|},
+        Errors([
+          "f @< { type T; } > (1).v: Expecting type Int but got inconsistent type f@<{ type T; ? }>(1).T",
+        ]),
+      ),
+      row(
         "a hidden type as the argument",
         firsts ++ "A.read(first@<A.T>(A))",
         int("0"),
@@ -1097,6 +1106,11 @@ let call_paths = {
       "different instantiations",
       "let x : f@<Int>(A).T = f@<Bool>(A).v in 0",
       false,
+    ),
+    check(
+      "the hidden result stays usable through the call",
+      "let m = f@<{type T; ?}>(A) in m.read(m.v)",
+      true,
     ),
     check("holes agree", "let x : f@<?>(A).T = f@<?>(A).v in 0", true),
     check(

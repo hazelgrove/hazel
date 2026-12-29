@@ -1617,6 +1617,25 @@ let quoted_filling = d =>
   };
 
 let instantiated_hole = d => {
+  /* A declaration before the hole is captured in its own signature.
+     Neither that name nor its family can make the result of an
+     application at the signature unknown. */
+  let member = d.other_first ? "type T(a)" : "type T";
+  let arg = subviews(d, fmt("{%s; ?}", member));
+  let start =
+    fmt(
+      "let f:poly a -> Int -> {type T;let v:T}=fun _ -> {type T=Bool;let v=true} in let it=f@<%s>(1).v in it",
+      arg,
+    );
+  expect(
+    start,
+    "a value through a signature argument",
+    "true",
+    value(clean(start)),
+  );
+  if (List.is_empty(check(start ++ " + 1").errors)) {
+    fail(start, "the result lost its hidden type");
+  };
   let test = (second, item) => {
     let sig_ = subviews(d, "{" ++ item ++ "}");
     let arg = t => Poly.(d.head == Member) ? "[" ++ t ++ "]" : t;
