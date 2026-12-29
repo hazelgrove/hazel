@@ -39,12 +39,7 @@ let check_current = (source, id) => {
 
 let saved_copy = () => {
   let source = parse("module M={1;(} in 0");
-  let one =
-    EditingPrelude.find_tiles(
-      t => List.equal(String.equal, Tile.label(t), ["1"]),
-      source,
-    )
-    |> List.hd_exn;
+  let one = Test_Editing.find_tiles_by_label(["1"], source) |> List.hd_exn;
   let copy = Segment.t_of_sexp(Segment.sexp_of_t(source));
   check(
     bool,
@@ -75,27 +70,27 @@ let retained_tail = () => {
   List.iter(tail, ~f=p => check_current(source, Piece.id(p)));
 };
 
-let changed_item = () => {
+let counted = (~sort) => {
   let reads = ref(0);
   let read = make_completer(~on_read=() => incr(reads), ());
-  let check_one = (source, want) => {
+  source => {
     reads := 0;
-    let whole = complete_segment_deep(~sort=Exp, source);
-    let result = read(~sort=Exp, source);
+    let whole = Test_CompletionLaw.whole_read(~sort, source);
+    let result = read(~sort, source);
+    Test_CompletionLaw.check_result(~sort, source, "counted", whole, result);
+    reads^;
+  };
+};
+
+let changed_item = () => {
+  let read = counted(~sort=Exp);
+  let check_one = (source, want) =>
     check(
       int,
       "items recomputed in " ++ Test_CanonicalCompletion.print_seg(source),
       want,
-      reads^,
+      read(source),
     );
-    Test_CompletionLaw.check_result(
-      ~sort=Exp,
-      source,
-      "counted",
-      whole,
-      result,
-    );
-  };
   let source = parse("1;2;3");
   check_one(source, 3);
   check_one(List.rev(List.rev(source)), 0);
@@ -124,6 +119,46 @@ let changed_item = () => {
   check_one(same_head, 3);
   check_one(List.map(same_head, ~f=change), 1);
   check_one(same_head, 1);
+};
+
+/* Adding a sibling costs work on the first reading, but no work on
+   the next key in the original member, even with rebuilt parents. */
+let edit_cost = (~root, text, token, sibling) => {
+  open Test_CompletionLaw;
+  let run = text => {
+    let initial = loaded(~root, text);
+    let point = before_token(initial, token);
+    let at = perform(~root, initial, Move(Point(point, None)));
+    let read = counted(~sort=root);
+    let first = read(MakeTerm.semantic_source(at));
+    let changed =
+      perform(~root, at, Insert("x")) |> MakeTerm.semantic_source;
+    check(
+      string,
+      "the key reached the member",
+      String.substr_replace_first(text, ~pattern=token, ~with_="x" ++ token),
+      Test_TypingOrder.print(changed),
+    );
+    (first, read(changed));
+  };
+  let (cold, next) =
+    run(String.substr_replace_first(text, ~pattern=sibling, ~with_=""));
+  let (longer, again) = run(text);
+  check(bool, "the new sibling was read", true, longer > cold);
+  check(bool, "the edit needed new work", true, next > 0);
+  check(int, "the sibling added no work in " ++ text, next, again);
+};
+
+let siblings = () => {
+  edit_cost(~root=Mod, "let a={1;2}", "1", ";2");
+  edit_cost(~root=Mod, "let a={1; 2;\n 3; 4}", "1", "; 2;\n 3; 4");
+  edit_cost(~root=Exp, "module M={let a=1;let b=2} in M.a", "a", ";let b=2");
+  edit_cost(
+    ~root=Sig,
+    "module M : {let a : Int;let b : Int}",
+    "a",
+    ";let b : Int",
+  );
 };
 
 /* The very same two pieces need a hole at end of file, and none at
@@ -169,6 +204,7 @@ let tests = (
       `Quick,
       changed_item,
     ),
+    test_case("a key leaves other members alone", `Quick, siblings),
     test_case("a separator gains and loses its operand", `Quick, changed_end),
     test_case(
       "same pieces used as rules and as an expression",

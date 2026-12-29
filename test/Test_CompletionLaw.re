@@ -57,11 +57,13 @@ let check_result = (~sort, source, who, whole, actual) => {
   check("same_insertions", same_insertions(whole, actual));
 };
 
+let whole_read = (~sort, source) =>
+  complete_segment_deep(~sort, Segment.without_owed_spaces(source));
+
 /* A new reader and the one kept from previous edits both agree with
    the whole recursive pass, even when the caller gives them a new list. */
 let at_sort = (~sort, source) => {
-  let whole =
-    complete_segment_deep(~sort, Segment.without_owed_spaces(source));
+  let whole = whole_read(~sort, source);
   let check = check_result(~sort, source);
   check("new", whole, make_completer((), ~sort, source));
   check("kept", whole, complete_items(~sort, source));
@@ -94,6 +96,9 @@ let after_key = (~root, z) => {
 let loaded = (~root, text) =>
   Parser.to_zipper(~root, text) |> Option.value_exn;
 
+let perform = (~root, z, a) =>
+  Order.perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
+
 let keys = QuickAndSlow.aim("states compared");
 let changes = QuickAndSlow.aim(~minimum=200, "keys changing source");
 let repairs = QuickAndSlow.aim(~minimum=100, "states needing delimiters");
@@ -114,7 +119,7 @@ let edit_sequence = ((root, text, actions)) => {
   let first = String.is_empty(text) ? Zipper.init() : loaded(~root, text);
   observe(~root, first);
   let step = (z, a) => {
-    let next = Order.perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
+    let next = perform(~root, z, a);
     if (!
           Poly.equal(
             MakeTerm.semantic_source(z),
@@ -225,21 +230,17 @@ let require = (claim, holds) =>
     QCheck.Test.fail_report(claim);
   };
 
+let before_token = (z, token) => {
+  let tile =
+    Test_Editing.find_tiles_by_label([token], MakeTerm.semantic_source(z))
+    |> List.hd_exn;
+  Measured.find_p(Tile(tile), CachedSyntax.init(z).measured).origin;
+};
+
 let select_across = (model: Web.History.Model.t) => {
   let pattern = "1; let b";
   let editor = Web.Page.Update.get_editor(model.current).editor;
-  let first =
-    EditingPrelude.find_tiles(
-      t => List.equal(String.equal, Tile.label(t), ["1"]),
-      MakeTerm.semantic_source(editor.state.zipper),
-    )
-    |> List.hd_exn;
-  let point =
-    Measured.find_p(
-      Tile(first),
-      CachedSyntax.init(editor.state.zipper).measured,
-    ).
-      origin;
+  let point = before_token(editor.state.zipper, "1");
   let start = history_step(model, edit(Move(Point(point, None))));
   let steps =
     List.init(String.length(pattern), ~f=_ =>
@@ -346,7 +347,7 @@ let delete_delimiter = ((root, text, index, side)) => {
     | Right => (m.origin, forward)
     };
   let step = (z, a) => {
-    let next = Order.perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
+    let next = perform(~root, z, a);
     after_key(~root, next);
     next;
   };
@@ -406,12 +407,7 @@ let rename = ((literal, suffix, count)) => {
   let z = loaded(~root=Exp, code("x"));
   after_key(~root=Exp, z);
   let changed =
-    Order.perform_at(
-      ~root=Exp,
-      ~syntax=CachedSyntax.init(z),
-      z,
-      Structural(Update(Pattern, "M/x", name)),
-    );
+    perform(~root=Exp, z, Structural(Update(Pattern, "M/x", name)));
   let output = Order.print(MakeTerm.semantic_source(changed));
   require(
     "rename changed the member and every use: " ++ output,

@@ -128,7 +128,12 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
         };
       };
     };
-    (pre @ trim_l, trim_r @ suf);
+    /* As in Segment.regrout, keep the input pieces when only the
+       wrappers around spaces and line breaks were rebuilt. */
+    (
+      Segment.shared(fst(siblings), pre @ trim_l),
+      Segment.shared(snd(siblings), trim_r @ suf),
+    );
   };
   {
     siblings,

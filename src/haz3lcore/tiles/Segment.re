@@ -2262,7 +2262,11 @@ let settle_reading =
         List.map2_exn(seg, remold_after(pre, seg, s), ~f=(p, q) =>
           switch (p, q) {
           | (Tile(t), Tile(u))
-              when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+              when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) =>
+            /* Remolding changes only form, sort and the children whose
+               expected sort changed. Keep the original piece when it did
+               none of the three, including beyond a written separator. */
+            List.equal(phys_equal, t.children, u.children) ? p : q
           /* Its children can have other sorts now. */
           | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
             inside(q)
