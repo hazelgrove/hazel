@@ -1645,6 +1645,25 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   && Form.is_compound(Tile.label(t), place.local);
 };
 
+/* Whether a form that has all its delimiters is cut if it comes to stand at
+   `place`, because one that ends earlier opens there. In a module the `=` of
+   `let x =` is its last delimiter, and so takes the first half of the `==` in
+   `let x == y = 1 in x`. */
+let is_cut_at = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  let last = List.length(label) - 1;
+  last > 0
+  && Tile.is_complete(t)
+  && List.length(label) < Tile.arity(t)
+  && List.is_prefix(Tile.label(t), ~prefix=label, ~equal=String.equal)
+  && List.exists(List.nth_exn(t.children, last - 1), ~f=p =>
+       Option.exists(
+         Piece.token_of(p),
+         ~f=Token.operator_extends(~delimiter=List.nth_exn(label, last)),
+       )
+     );
+};
+
 /* A module definition can still acquire an `in` after its right hand side. */
 let can_take_in = (t: Tile.t) =>
   Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t);

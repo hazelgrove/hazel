@@ -668,6 +668,16 @@ let opener_schedule =
         };
       go(0, subseg, true, []);
     };
+    /* The first content from j on, or idx */
+    let rec skip_space = (idx, j) =>
+      j < idx
+        ? switch (pieces[j]) {
+          | Secondary(_) => skip_space(idx, j + 1)
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => j
+          }
+        : j;
     let lb_between = (a, b) => {
       let rec go = j =>
         j < b
@@ -690,18 +700,45 @@ let opener_schedule =
       | [] => at
       | walls =>
         /* land at the first content after the last wall tile */
-        let w = List.fold_left(~f=max, ~init=at, walls) + 1;
-        let rec skip = j =>
-          j < idx
-            ? switch (pieces[j]) {
-              | Secondary(_) => skip(j + 1)
-              | Grout(_)
-              | Tile(_)
-              | Projector(_) => j
-              }
-            : j;
-        skip(w);
+        skip_space(idx, List.fold_left(~f=max, ~init=at, walls) + 1)
       };
+    /* A definition in a module ends at its first `=`, also that of an
+       `==`. So a brace may not come to stand before `let x == y = 1 in x`,
+       which would be read otherwise than it was typed: the brace opens
+       after the `in`. */
+    let clamp_definitions = (t: Tile.t, at, idx) => {
+      let inside =
+        Segment.place_inside(~in_case=lazy(false), t, Tile.l_shard(t) - 1);
+      let rec go = (at, place: Form.Expansion.place, j) =>
+        if (j >= idx) {
+          at;
+        } else {
+          switch (pieces[j]) {
+          | Tile(t) when Segment.is_cut_at(place, t) =>
+            let next = skip_space(idx, j + 1);
+            /* Around nothing, the two braces stay as far apart as the
+               `in` is from the closing one. */
+            let at =
+              next < idx && Piece.is_grout(pieces[next]) ? j + 1 : next;
+            go(at, inside, at);
+          | Tile(t) when Tile.has_label(t, [";"]) => go(at, inside, j + 1)
+          | Tile(t) =>
+            let local = Segment.next_sort(place.local, t);
+            go(
+              at,
+              {
+                ...place,
+                local,
+              },
+              j + 1,
+            );
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => go(at, place, j + 1)
+          };
+        };
+      go(at, inside, at);
+    };
     /* Sort clamp: a convex-left opener whose interior slot is a
        clippable sort can't absorb left material that won't inhabit
        it — the head restored to `... in b = 2 in b` lands at b (Pat
@@ -720,17 +757,8 @@ let opener_schedule =
           let rec fit = j =>
             j >= idx || span_fits_sort(slice(j, idx), slot_r.sort)
               ? j : fit(j + 1);
-          let rec skip = j =>
-            j < idx
-              ? switch (pieces[j]) {
-                | Secondary(_) => skip(j + 1)
-                | Grout(_)
-                | Tile(_)
-                | Projector(_) => j
-                }
-              : j;
           let j = fit(at);
-          j == at ? at : skip(j);
+          j == at ? at : skip_space(idx, j);
         } else {
           at;
         }
@@ -884,10 +912,14 @@ let opener_schedule =
          index_of(t)
          |> Option.map(~f=idx => {
               let at =
-                clamp_sort(
+                clamp_definitions(
                   t,
-                  clamp(
-                    clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                  clamp_sort(
+                    t,
+                    clamp(
+                      clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                      idx,
+                    ),
                     idx,
                   ),
                   idx,
