@@ -294,41 +294,54 @@ let fold_program = (~body_of, ~find=?, ~enter, ~leaf, ~finish, root) => {
     | [] => answer
     | [frame, ...rest] => unwind(rest, finish(frame, answer))
     };
-  let rec go = (pending, e) => {
-    let found =
-      switch (find) {
-      | Some(find) => find(e)
-      | None => None
-      };
-    switch (found) {
-    | Some(answer) => unwind(pending, answer)
-    | None =>
+  switch (find) {
+  | None =>
+    let rec go = (pending, e) =>
       switch (body_of(e)) {
       | Some(body) => go([enter(e), ...pending], body)
       | None => unwind(pending, leaf(e))
-      }
-    };
+      };
+    go([], root);
+  | Some(find) =>
+    let rec go = (pending, e) =>
+      switch (find(e)) {
+      | Some(answer) => unwind(pending, answer)
+      | None =>
+        switch (body_of(e)) {
+        | Some(body) => go([enter(e), ...pending], body)
+        | None => unwind(pending, leaf(e))
+        }
+      };
+    go([], root);
   };
-  go([], root);
 };
 
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         (f, e) =>
   switch (e.term) {
-  | Let(_)
-  | Theorem(_)
-  | TyAlias(_)
-  | Use(_)
-  | ModuleExp(_)
-  | Filter(Filter(_), _)
-  | Seq(_) =>
-    fold_program(
-      ~body_of=program_body,
-      ~enter=e => (e.term, f(e.annotation)),
-      ~leaf=map_exp_annotation(f),
-      ~finish=map_exp_chain(f),
-      e,
-    )
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Use(_, body)
+  | ModuleExp(_, _, body)
+  | Filter(Filter(_), body)
+  | Seq(_, body) =>
+    switch (program_body(body)) {
+    | None =>
+      map_exp_chain(
+        f,
+        (e.term, f(e.annotation)),
+        map_exp_annotation(f, body),
+      )
+    | Some(_) =>
+      fold_program(
+        ~body_of=program_body,
+        ~enter=e => (e.term, f(e.annotation)),
+        ~leaf=map_exp_annotation(f),
+        ~finish=map_exp_chain(f),
+        e,
+      )
+    }
   | Invalid(s) => {
       annotation: f(e.annotation),
       term: Invalid(s),

@@ -390,20 +390,24 @@ module rec Exp: {
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | Use(_)
-    | Seq(_)
-    | Filter(_)
-    | ModuleExp(_) =>
-      Language.Grammar.fold_program(
-        ~body_of=body_of_ast,
-        ~enter=Fn.id,
-        ~leaf=of_menhir_ast,
-        ~finish=of_chain,
-        exp,
-      )
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | Use(_, body)
+    | Seq(_, body)
+    | Filter(_, _, body)
+    | ModuleExp(_, _, body) =>
+      switch (body_of_ast(body)) {
+      | None => of_chain(exp, of_menhir_ast(body))
+      | Some(_) =>
+        Language.Grammar.fold_program(
+          ~body_of=body_of_ast,
+          ~enter=Fn.id,
+          ~leaf=of_menhir_ast,
+          ~finish=of_chain,
+          exp,
+        )
+      }
     | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
@@ -781,20 +785,24 @@ module rec Exp: {
     | ListLit((l, _)) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | Use(_)
-    | Seq(_)
-    | Filter(Filter(_), _)
-    | ModuleExp(_) =>
-      Language.Grammar.fold_program(
-        ~body_of=Language.Grammar.program_body,
-        ~enter=Fn.id,
-        ~leaf=of_core,
-        ~finish=to_chain,
-        exp,
-      )
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | Use(_, body)
+    | Seq(_, body)
+    | Filter(Filter(_), body)
+    | ModuleExp(_, _, body) =>
+      switch (Language.Grammar.program_body(body)) {
+      | None => to_chain(exp, of_core(body))
+      | Some(_) =>
+        Language.Grammar.fold_program(
+          ~body_of=Language.Grammar.program_body,
+          ~enter=Fn.id,
+          ~leaf=of_core,
+          ~finish=to_chain,
+          exp,
+        )
+      }
     | ProofObject(t) => ProofObject(Exp.of_core(t))
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
