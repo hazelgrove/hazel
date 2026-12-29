@@ -35,8 +35,9 @@ let kids_namespace:
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
    does an element whose tag the DOM refuses. An
    attribute that is not a value of type Attr (a hole, say), or names one
-   the DOM refuses, is left off its element, and logged to the console. */
-let render: (t, DHExp.t) => Node.t;
+   the DOM refuses, is left off its element, and logged to the console.
+   ~log is told once if children of a Keyed have equal keys. */
+let render: (~log: string => unit=?, t, DHExp.t) => Node.t;
 
 /* A single attribute. Tests can collect diagnostics in place of stderr. */
 let render_attr:
