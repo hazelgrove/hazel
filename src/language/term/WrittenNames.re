@@ -194,8 +194,10 @@ let apart = (~functions, any: TermBase.Any.t) => {
         |> List.filter(~f=b => String.equal(b.label, label));
       resolve(above, target, label, save(~value=true));
     };
-    let recursive = (p, def) =>
-      switch (Pat.get_num_of_vars(p), functions(def)) {
+    /* A tuple, even a single labeled entry, can be the function
+       definition that makes a member recursive when read again. */
+    let recursive = (vars, def) =>
+      switch (vars, functions(def)) {
       | (Some(n), Some(m)) => n != 0 && n == m
       | _ => false
       };
@@ -426,7 +428,11 @@ let apart = (~functions, any: TermBase.Any.t) => {
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
       let (below, p) = pattern(~item?, ~member?, scope, p);
-      (below, p, expr(recursive(p, d) ? below : scope, d));
+      (
+        below,
+        p,
+        expr(recursive(Pat.get_num_of_vars(p), d) ? below : scope, d),
+      );
     }
     and exp = (scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
@@ -493,8 +499,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
       | ModVal(x, d) =>
         let name = TyVar.at(x, PathRoot(Mod.rep_id(item)));
         let below = add_value(scope, bind(~member, ~label=x, name));
-        let inside =
-          Option.exists(functions(d), ~f=Int.equal(1)) ? below : scope;
+        let inside = recursive(Some(1), d) ? below : scope;
         (below, Mod.with_def(item, expr(inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>

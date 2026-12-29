@@ -518,6 +518,13 @@ let examples = [
       "let f = fun (x : Int) -> string_of_int(x) in { let string_of_int = 1; let g = f }",
     )
   ),
+  test_case(
+    "A member's own function may be in a labeled singleton", `Quick, () =>
+    check_result(
+      ~use=client("Q.string_length.a(\"abc\")"),
+      "let f = fun (s : String) -> string_length(s) in { let string_length = (a=f) }",
+    )
+  ),
   test_case("A member keeps its name next to an outer binder", `Quick, () =>
     List.iter(
       [
