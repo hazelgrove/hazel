@@ -9,8 +9,8 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Both constructor tables are the sum bodies before binding m. */
 let variant_names = (ty: Typ.t): list(string) =>
-  switch (Typ.term_of(ty)) {
-  | Sum(sm) =>
+  switch (Typ.get_sum_constructors(Ctx.empty, ty)) {
+  | Some(sm) =>
     List.filter_map(
       sm,
       ~f=
@@ -19,7 +19,7 @@ let variant_names = (ty: Typ.t): list(string) =>
         | BadEntry(_) => None,
     )
   /* A different type shape would make the comparison meaningless. */
-  | _ => fail("expected a sum of constructors")
+  | None => fail("expected a sum of constructors")
   };
 
 let sorted = l => List.sort(l, ~compare=String.compare);
@@ -204,7 +204,11 @@ let render_table: list((string, string)) = [
   ),
   (
     {|Div([TabIndex(0)], [Label([For("p")], []), Progress([Id("p"), Max("10"), Value("3")], [])])|},
-    "div[tabindex=0](label[for=p] progress[id=p,max=10]{value=3})",
+    "div[tabindex=0](label[for=p] progress[id=p,max=10,value=3])",
+  ),
+  (
+    {|Meter([Value("bad")], [Node("PROGRESS", [Value("Infinity")], [])])|},
+    "meter[value=bad](PROGRESS[value=Infinity])",
   ),
   (
     {|Video([BoolAttr("controls", true), Create("poster", "frame.png")], [Source([Src("movie")]), Track([Create("label", "CC")])])|},
@@ -2063,9 +2067,7 @@ let span = attr => {
 
 /* Whether an attribute put anything on a span. A listener receives a
    bubbled event, even if the span isn't a form control. */
-let leaves_a_trace = attr => {
-  let (node, deliveries) = observe(span(attr));
-  List.iter(deliveries, ~f=d => check(list(int), d.name, [1], d.messages));
+let changed = (node: H.t) =>
   switch (node) {
   | Element({
       attributes,
@@ -2087,6 +2089,68 @@ let leaves_a_trace = attr => {
   | Text(_)
   | Widget => false
   };
+
+let leaves_a_trace = attr => {
+  let (node, deliveries) = observe(span(attr));
+  List.iter(deliveries, ~f=d => check(list(int), d.name, [1], d.messages));
+  changed(node);
+};
+
+/* Try every attribute with the same argument. Malformed parts include a
+   hole or an error where the argument itself, a tuple entry or a list
+   member should be. A listener may still be installed and check the
+   handler when the event arrives. */
+let attribute_laws = {
+  open IdTagged.FreshGrammar;
+  let try_each = (~may_be_empty, arg) =>
+    List.for_all(
+      variant_names(BuiltinsADT.HTML.attr),
+      ~f=name => {
+        let d = Exp.ap(Forward, Exp.constructor(name, None), arg);
+        let refused = ref(false);
+        let log = msg => refused := !String.is_empty(msg);
+        let attr = HazelDOM.render_attr(~log, ignore_msgs, d);
+        let on_page =
+          Virtual_dom.Vdom.Node.span(~attrs=[attr], [])
+          |> H.unsafe_convert_exn
+          |> changed;
+        if (refused^) {
+          !on_page;
+        } else {
+          may_be_empty || on_page;
+        };
+      },
+    );
+  [
+    test_case("every Attr with a hole or error is drawn or logged", `Quick, () =>
+      List.iter(
+        ["?", "1 / 0", {|("x" : ?) : Int|}],
+        ~f=src => {
+          let bad = Test_Evaluator_Prelude.parse_and_evaluate(src);
+          let s = Exp.string("x");
+          List.iter(
+            [
+              bad,
+              Exp.tuple([bad, s]),
+              Exp.tuple([s, bad]),
+              Exp.list_lit(~ty=Typ.unknown(Internal), [bad]),
+            ],
+            ~f=arg =>
+            check(bool, src, true, try_each(~may_be_empty=false, arg))
+          );
+        },
+      )
+    ),
+  ]
+  /* Arbitrary syntax also includes false flags and empty lists which
+     rightly do nothing. Drawing them must still be total. */
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=300,
+      "no Attr raises on arbitrary arguments",
+      QCheck_Util.arb_exp_full(~size=6, ~fuel=2, ()),
+      try_each(~may_be_empty=true),
+    );
 };
 
 /* The types and the renderer agree on what each constructor takes, where
@@ -2135,4 +2199,4 @@ let type_laws =
       well_typed("Attr"),
     );
 
-let tests = (fst(tests), snd(tests) @ type_laws);
+let tests = (fst(tests), snd(tests) @ type_laws @ attribute_laws);

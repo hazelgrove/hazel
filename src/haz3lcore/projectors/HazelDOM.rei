@@ -37,6 +37,10 @@ let kids_namespace: (namespace, string) => namespace;
    the DOM refuses, is left off its element, and logged to the console. */
 let render: (t, DHExp.t) => Node.t;
 
+/* A single attribute. Tests can collect diagnostics in place of stderr. */
+let render_attr:
+  (~log: string => unit=?, ~tag: string=?, t, DHExp.t) => Attr.t;
+
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
    a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A

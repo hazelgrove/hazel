@@ -17,28 +17,8 @@ type t = {inject: DHExp.t => Ui_effect.t(unit)};
 
 /* A value's parts, read with Unboxing. An indet part (a hole, say) is no
    more drawable than a part of the wrong form. */
-/* A failed cast is evidence that the enclosed data cannot be used here.
-   Do not erase it just because a constructor has a familiar spelling. */
-let readable = (d: DHExp.t) => {
-  let value = DHExp.strip_value_layers(~casts=false, d);
-  switch (value.term) {
-  | Asc(_, _) when Ascriptions.is_finished(value) =>
-    Some(DHExp.strip_value_wrappers(value))
-  | Asc(_, _) => None
-  /* Only casts can hide a failed check here. The reader checks the shape
-     of every remaining term against the requested data constructor. */
-  | _ => Some(value)
-  };
-};
-
-let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) => {
-  let* data = readable(d);
-  switch (Unboxing.unbox(request, data)) {
-  | Matches(x) => Some(x)
-  | IndetMatch
-  | DoesNotMatch => None
-  };
-};
+let unbox = Unboxing.read_data;
+let constructor_of = d => unbox(Variant, d);
 
 let str = d => unbox(Atom(String), d);
 /* A list literal's items; its type is not drawn. */
@@ -57,26 +37,6 @@ let pair = d => {
 let each = (read, d) => {
   let* items = items(d);
   Option.all(List.map(items, ~f=read));
-};
-
-/* Which constructor a value is, and its argument. Unboxing can only be
-   asked whether a value is a constructor already named; drawing has to
-   learn the name, to look it up in the tables below. */
-let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) => {
-  let* value = readable(d);
-  switch (value.term) {
-  | Constructor(name, _) => Some((name, None))
-  | Ap(_, fn, arg) =>
-    let* fn = readable(fn);
-    switch (fn.term) {
-    | Constructor(name, _) => Some((name, Some(arg)))
-    /* Any other function applied is not a constructor value. */
-    | _ => None
-    };
-  /* Only a constructor, alone or applied, is a constructor value; every
-     other form of term, including any added later, is not one. */
-  | _ => None
-  };
 };
 
 /* A handler runs inside the browser's event, so past this it is dropped. */
@@ -278,6 +238,7 @@ let named_event =
 /* How an attribute's argument is read and drawn. */
 type attr =
   | Str(string => Attr.t)
+  | Value
   /* present when true, absent when false */
   | Flag(Attr.t)
   /* a bool property, set both ways: once the user has changed the field,
@@ -304,10 +265,7 @@ let attrs: list((string, attr)) =
     ("Classes", Strs(ss => Attr.classes(ss))),
     ("Disabled", Flag(Attr.disabled)),
     ("Placeholder", Str(s => Attr.placeholder(s))),
-    /* The property, not the attribute: once someone has typed into an
-       input, the browser stops showing the attribute, so an update made by
-       the attribute cannot reset the field. */
-    ("Value", Str(s => Attr.string_property("value", s))),
+    ("Value", Value),
     ("Checked", BoolProp("checked")),
     ("Selected", BoolProp("selected")),
     ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
@@ -390,12 +348,20 @@ let named_flag = arg => {
   };
 };
 
-let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
+let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
   switch (kind) {
   | Str(mk) => Option.map(str(arg), ~f=mk)
+  | Value =>
+    /* An input needs the property once someone has typed in it. On
+       progress and meter that property takes only finite numbers. Let
+       the browser parse their attributes, even for an invalid string. */
+    let+ s = str(arg);
+    String.Caseless.equal(tag, "progress")
+    || String.Caseless.equal(tag, "meter")
+      ? Attr.create("value", s) : Attr.string_property("value", s);
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
@@ -442,11 +408,11 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let render_attr = (dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(dom, d)) {
+let render_attr = (~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(~tag, dom, d)) {
   | Some(attr) => attr
   | None =>
-    prerr_endline(
+    log(
       "HazelDOM: not an attribute: "
       ++ Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
     );
@@ -676,15 +642,17 @@ let rec read_elem =
           d: DHExp.t,
         )
         : option(Node.t) => {
-  let attrs_of = (~without_value=false, ~input=false, d) =>
+  let attrs_of = (~without_value=false, ~tag="", d) =>
     Option.map(
       items(d),
       ~f=items => {
         let (values, others) = List.partition_tf(items, ~f=is_value_attr);
         List.map(
-          without_value || input && List.exists(others, ~f=file_type)
+          without_value
+          || String.Caseless.equal(tag, "input")
+          && List.exists(others, ~f=file_type)
             ? others : others @ values,
-          ~f=render_attr(dom),
+          ~f=render_attr(~tag, dom),
         );
       },
     );
@@ -702,14 +670,14 @@ let rec read_elem =
     Node.text(text);
   | (Break, None) => Some(Node.br())
   | (Leaf(tag), Some(arg)) =>
-    let+ attrs = attrs_of(~input=String.equal(tag, "input"), arg);
+    let+ attrs = attrs_of(~tag, arg);
     Node.create(tag, ~attrs, []);
   | (Parent(tag), Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
       let math = String.equal(tag, "math");
-      let+ a = attrs_of(a)
+      let+ a = attrs_of(~tag, a)
       and+ k = kids_of(~parent=math ? MathML : Html, ~chosen, k);
       math ? math_element(tag, a, k) : html_element(tag, a, k);
     /* Tuple(2) unboxes only to two parts. */
@@ -764,11 +732,7 @@ let rec read_elem =
         Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
       let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
       let* attrs =
-        attrs_of(
-          ~without_value=select && Option.is_some(chosen),
-          ~input=String.Caseless.equal(tag, "input"),
-          a,
-        );
+        attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
       let kids = kids_of(~parent=kids_namespace(ns, tag), ~chosen);
       switch (ns, chosen) {
       | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
