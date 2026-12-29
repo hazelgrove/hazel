@@ -2033,11 +2033,18 @@ let observe = (~holes=false, html) => {
                 ("stopPropagation", set(stop)),
               ],
             );
-            /* Every form also prevents navigation without sending a message. */
+            /* Every form also prevents navigation without sending a message,
+               and an element that listens to drop prevents dragover. */
             if (!holes
                 && !(
                      String.Caseless.equal(el.tag_name, "form")
                      && String.equal(name, "submit")
+                     || String.equal(name, "dragover")
+                     && List.mem(
+                          event_names(el),
+                          "drop",
+                          ~equal=String.equal,
+                        )
                    )) {
               check(bool, name, false, List.is_empty(sent^));
             };
@@ -2100,7 +2107,11 @@ let changed = (node: H.t) =>
 
 let leaves_a_trace = attr => {
   let (node, deliveries) = observe(span(attr));
-  List.iter(deliveries, ~f=d => check(list(int), d.name, [1], d.messages));
+  List.iter(deliveries, ~f=d =>
+    if (!String.equal(d.name, "dragover")) {
+      check(list(int), d.name, [1], d.messages);
+    }
+  );
   changed(node);
 };
 
@@ -2358,6 +2369,48 @@ let mapping_laws = {
   @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span)
   @ around_holes;
 };
+
+/* Whether a drag over an element with these attributes may drop there. */
+let drop_tests =
+  List.map(
+    [
+      ({|OnDrop(fun d -> d.text)|}, true, []),
+      ({|On("drop", fun e -> e.drag.text)|}, true, []),
+      (
+        {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
+        true,
+        ["over"],
+      ),
+      ({|OnDragOver(fun d -> "over")|}, false, ["over"]),
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="no", preventDefault=false, stopPropagation=false))|},
+        false,
+        ["no"],
+      ),
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="yes", preventDefault=true, stopPropagation=false))|},
+        true,
+        ["yes"],
+      ),
+    ],
+    ~f=((attrs, prevents, messages)) =>
+    test_case(
+      "dragover with " ++ attrs,
+      `Quick,
+      () => {
+        let (sent, prevented, stopped) =
+          dispatch(view_with(attrs), "dragover", sample());
+        check(bool, "prevented", prevents, prevented);
+        check(bool, "stopped", false, stopped);
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "messages",
+          List.map(messages, ~f=s => IdTagged.FreshGrammar.Exp.string(s)),
+          sent,
+        );
+      },
+    )
+  );
 
 let map_examples = {
   let eval = Test_Evaluator_Prelude.parse_and_evaluate;
@@ -2654,6 +2707,7 @@ let tests = (
   @ payload_tests
   @ type_laws
   @ attribute_laws
+  @ drop_tests
   @ map_examples
   @ mapping_laws
   @ keyed_laws

@@ -348,6 +348,54 @@ let named_flag = arg => {
   };
 };
 
+/* The argument of On and OnCustom: an event's name and its handler. */
+let named_handler = arg => {
+  let* parts = unbox(Tuple(2), arg);
+  switch (parts) {
+  | [event, handler] =>
+    let* event = str(event);
+    String.is_empty(event) ? None : Some((event, handler));
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+
+/* The event an attribute listens to, and whether it decides about the
+   browser's own reaction. */
+let event_of = (d: DHExp.t): option((string, bool)) => {
+  let* (name, arg) = constructor_of(d);
+  let* arg = arg;
+  let* kind = lookup(attrs, name);
+  switch (kind) {
+  | Handler(event, _) => Some((event, false))
+  | General(custom) =>
+    let+ (event, _) = named_handler(arg);
+    (event, custom);
+  | Str(_)
+  | Value
+  | Flag(_)
+  | BoolProp(_)
+  | Num(_)
+  | Strs(_)
+  | Pair(_)
+  | Pairs(_)
+  | NamedFlag => None
+  };
+};
+
+/* The browser drops only on an element that prevents dragover, so one that
+   listens to drop does, unless the program decides about dragover itself. */
+let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
+  let events = List.filter_map(attrs, ~f=event_of);
+  let drops =
+    List.exists(events, ~f=((event, _)) => String.equal(event, "drop"));
+  let decides =
+    List.exists(events, ~f=((event, custom)) =>
+      custom && String.equal(event, "dragover")
+    );
+  drops && !decides ? [listen("dragover", _ => Effect.Prevent_default)] : [];
+};
+
 let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
@@ -383,27 +431,10 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     b ? Attr.create(k, k) : Attr.empty;
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
   | General(custom) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [event, handler] =>
-      let* name = str(event);
-      if (String.is_empty(name)) {
-        None;
-      } else {
-        Some(
-          listen(name, evt =>
-            send(
-              ~custom,
-              dom,
-              name,
-              handler,
-              HazelDOMEvent.general(name, evt),
-            )
-          ),
-        );
-      };
-    | _ => None
-    };
+    let+ (name, handler) = named_handler(arg);
+    listen(name, evt =>
+      send(~custom, dom, name, handler, HazelDOMEvent.general(name, evt))
+    );
   };
 };
 
@@ -732,7 +763,8 @@ let rec read_elem =
           && List.exists(others, ~f=file_type)
             ? others : others @ values,
           ~f=render_attr(~tag, dom),
-        );
+        )
+        @ drop_target(items);
       },
     );
   let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
