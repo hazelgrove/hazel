@@ -134,6 +134,57 @@ module Rules = {
         }
       );
     };
+    let rec unasc = (e: Language.Exp.t): Language.Exp.t =>
+      switch (e.term) {
+      | Asc(e, _)
+      | Parens(e)
+      | Projector(_, e) => unasc(e)
+      /* Any other form is its own head for function-shape detection. */
+      | _ => e
+      };
+    let with_rec_def =
+        (
+          inserts,
+          p: Language.Pat.t,
+          def: Language.Exp.t,
+          def': Language.Exp.t,
+          beneath: FreeVars.t,
+        )
+        : FreeVars.t =>
+      switch (
+        Language.Pat.get_num_of_vars(p),
+        Language.Exp.get_num_of_functions(unasc(def')),
+      ) {
+      | (Some(nv), Some(nf)) when nv != 0 && nv == nf =>
+        let def_names = FreeVars.exp(def);
+        let inserted_roots =
+          Names.fold(
+            (y, acc) =>
+              switch (StringMap.find_opt(y, inserts)) {
+              | Some((_, Some(z))) => Names.add(z, acc)
+              | Some((_, None))
+              | None => acc
+              },
+            def_names.roots,
+            def_names.sealed,
+          );
+        let inserted_in_def =
+          Names.fold(
+            (y, acc) =>
+              switch (StringMap.find_opt(y, inserts)) {
+              | Some((names, _)) => Names.union(names, acc)
+              | None => acc
+              },
+            def_names.vars,
+            inserted_roots,
+          );
+        {
+          ...beneath,
+          sealed: Names.union(beneath.sealed, inserted_in_def),
+        };
+      | (Some(_), Some(_) | None)
+      | (None, Some(_) | None) => beneath
+      };
     let rec walk = (inserts, e: Language.Exp.t, r: Language.Exp.t) =>
       switch (e.term, r.term) {
       | (Closure(env, body), _) => walk(inserts_of(env), body, r)
@@ -147,7 +198,14 @@ module Rules = {
         let (p, def) = SugaredLet.desugar(p, def);
         let (p', def') = SugaredLet.desugar(p', def');
         walk(inserts, def, def');
-        binder(inserts, p, body, p', body');
+        let b = Language.Pat.bound_vars(p);
+        let b' = Language.Pat.bound_vars(p');
+        if (List.length(b) == List.length(b')) {
+          let beneath =
+            with_rec_def(inserts, p, def, def', FreeVars.exp(body));
+          let inserts' = record_binders(inserts, b, b', beneath);
+          walk(inserts', body, body');
+        };
       | (Theorem(p, def, body), Theorem(p', def', body')) =>
         walk(inserts, def, def');
         binder(inserts, p, body, p', body');
@@ -190,7 +248,13 @@ module Rules = {
                 let b = Language.Pat.bound_vars(p);
                 let b' = Language.Pat.bound_vars(p');
                 List.length(b) == List.length(b')
-                  ? record_binders(inserts, b, b', after) : inserts;
+                  ? record_binders(
+                      inserts,
+                      b,
+                      b',
+                      with_rec_def(inserts, p, def, def', after),
+                    )
+                  : inserts;
               | (ModuleMod(mp, def), ModuleMod(mp', def')) =>
                 walk(inserts, def, def');
                 switch (Language.MPat.name(mp), Language.MPat.name(mp')) {
@@ -2225,6 +2289,81 @@ let tests = (
           fail(
             "expected fun abs' -> abs(abs'), got "
             ++ Language.Exp.show(result),
+          )
+        };
+      },
+    ),
+    /* A closure in the environment wrapping a derivation quotation must apply
+       its own environment when inlined into an outer quotation; discarding the
+       closure environment would leave inner quoted names free, contradicting
+       FreeVars. */
+    test_case(
+      "DrvQuote inside a closure in env expands its inner bindings",
+      `Quick,
+      () => {
+        let concrete =
+          Language.Exp.fresh(
+            DrvQuote(Exp(Test_Derivation.parse_drv_exp("[] |- A")), Jdmt),
+          );
+        let inner_quote =
+          Language.Exp.fresh(
+            DrvQuote(Exp(Test_Derivation.parse_drv_exp("[] |- $a")), Jdmt),
+          );
+        let outer_quote =
+          Language.Exp.fresh(
+            DrvQuote(Exp(Test_Derivation.parse_drv_exp("[] |- $b")), Jdmt),
+          );
+        let closed_b =
+          Exp.closure(Environment.of_list([("$a", concrete)]), inner_quote);
+        let env = Environment.of_list([("$b", closed_b)]);
+        let result = Substitution.in_exp(env, outer_quote);
+        let fv = FreeVars.all(FreeVars.exp(result));
+        check(
+          list(string),
+          "no unexpanded $a or $b remains free",
+          [],
+          FreeVars.Names.elements(fv),
+        );
+      },
+    ),
+    /* Function-shaped `let` and `ModLet` bindings read back as recursive in
+       Hazel's surface syntax, so inserting `x` into `fun () -> z` under
+       `let x = ...` must rename `x` to avoid capturing the inserted `x` on
+       read-back (while keeping the module member's label `x`). */
+    test_case(
+      "function-shaped Let and ModLet rename binder to avoid read-back capture",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("z", Exp.var("x"))]);
+        let fn_z = Exp.fn(Pat.tuple([]), Exp.var("z"), None, None);
+        let let_expr = Exp.let_(Pat.var("x"), fn_z, Exp.int(0));
+        switch (Substitution.in_exp(env, let_expr).term) {
+        | Let({ term: Var(binder), _ }, _, _) =>
+          check(
+            bool,
+            "Let binder renamed away from x",
+            false,
+            String.equal(binder, "x"),
+          )
+        | _ => fail("expected Let with renamed binder")
+        };
+        let mod_expr =
+          Language.Exp.fresh(
+            Module([Language.Mod.fresh(ModLet(Pat.var("x"), fn_z))]),
+          );
+        switch (Substitution.in_exp(env, mod_expr).term) {
+        | Module([{ term: ModRenamed([(binder, label)], _, _), _ }]) =>
+          check(
+            bool,
+            "ModLet binder renamed away from x",
+            false,
+            String.equal(binder, "x"),
+          );
+          check(string, "ModLet keeps original label x", "x", label);
+        | _ =>
+          fail(
+            "expected ModRenamed keeping label x, got "
+            ++ Language.Exp.show(Substitution.in_exp(env, mod_expr)),
           )
         };
       },

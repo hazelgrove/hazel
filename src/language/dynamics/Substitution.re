@@ -132,18 +132,25 @@ let has_closure = (exp: Exp.t): bool => {
  * then is what is not found. One that stands for any other variable is not
  * found: that has no definition, and its name would look like a variable of the
  * derivation, or keep the quoted one, which the stepper may have renamed. */
-let in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
-  let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
+let in_drv_with =
+    (~normalize: Exp.t => Exp.t, env: Environment.t(Exp.t), drv: Drv.Any.t)
+    : Drv.Any.t => {
+  let rec unquoted = (~expanded=false, d: Exp.t): DrvTermBase.unquoted =>
     switch (d.term) {
     | DrvQuote(drv, _) => Term(drv)
     | Var(y) =>
       String.is_prefix(y, ~prefix="$") ? Name(y) : NoTerm(AbbrNotFound)
-    /* The evaluator has one around a variable without a definition. */
-    | Closure(_, d) => unquoted(d)
+    /* The evaluator wraps undefined variables in a closure, and a closure
+       may also bind names quoted inside another derivation quotation. Expand
+       its environment once so those bindings apply. */
+    | Closure(_, inner) =>
+      expanded
+        ? unquoted(~expanded=true, inner)
+        : unquoted(~expanded=true, normalize(d))
     /* Such a variable keeps the annotation of the name. A derivation term does
        so only where it is not of that type. */
     | Asc(d, _) =>
-      switch (unquoted(d)) {
+      switch (unquoted(~expanded, d)) {
       | Term(_) => NoTerm(AbbrNotDrvTerm)
       | (Name(_) | NoTerm(_)) as variable => variable
       }
@@ -203,6 +210,58 @@ let with_renamer =
       };
     let result = f(rename);
     (result, widened^);
+  };
+
+/* Whether `let p = def` reads back as recursive in Hazel's surface syntax
+   (mirroring `Statics.re`'s `fn_vars` check, looking through casts/wrappers
+   that printing can hide). When so, `p` must also avoid names free in `def`
+   so printing and re-parsing cannot capture a free variable inside `def`. */
+let rec unasc = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Asc(e, _)
+  | Parens(e)
+  | Projector(_, e) => unasc(e)
+  /* Any other form is its own head for function-shape detection. */
+  | _ => e
+  };
+
+let may_recurse = (p: Pat.t, def: Exp.t): bool =>
+  switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(unasc(def))) {
+  | (Some(nv), Some(nf)) => nv != 0 && nv == nf
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => false
+  };
+
+/* Names inserted or unsealed into `def'` that `p` must avoid when
+   `let p = def'` reads back as recursive: `inserted_in_def` goes into
+   `sealed` (forces renaming `p` without renaming inside `def'`), and every
+   name free in `def'` goes into `fixed` (so a fresh name for `p` avoids
+   colliding with existing names in `def'`). */
+let with_rec_def =
+    (
+      memo: FreeVars.Memo.t(FreeVars.t),
+      env: Environment.t(Exp.t),
+      p: Pat.t,
+      def: Exp.t,
+      def': Exp.t,
+      beneath: FreeVars.t,
+    )
+    : FreeVars.t =>
+  if (may_recurse(p, def')) {
+    let def_names = FreeVars.exp(~memo, def);
+    let inserted_in_def = brought_in(~memo, env, def_names, def_names.sealed);
+    {
+      ...beneath,
+      fixed:
+        FreeVars.Names.union(
+          beneath.fixed,
+          FreeVars.all(FreeVars.exp(~memo, def')),
+        ),
+      sealed: FreeVars.Names.union(beneath.sealed, inserted_in_def),
+    };
+  } else {
+    beneath;
   };
 
 /* `danger` holds every name a binder in `exp` could capture: the names sealed
@@ -277,7 +336,16 @@ let rec go =
           | _ => closed
           };
 
-        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+        | DrvQuote(drv, sort) =>
+          DrvQuote(
+            in_drv_with(
+              ~normalize=normalize_value(memo, normalized),
+              env,
+              drv,
+            ),
+            sort,
+          )
+          |> rewrap
 
         /* A closure is a scope barrier: only its own environment applies.
            Each expansion gets its own ids so binders stay distinct
@@ -304,13 +372,12 @@ let rec go =
            name itself. */
         | Let(p, e1, e2) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
+          let e1' = go(memo, normalized, ~danger, env, e1);
+          let beneath =
+            with_rec_def(memo, env, p, e1, e1', FreeVars.exp(~memo, e2));
           let (env', p', danger') =
-            bind_pat(memo, normalized, ~danger, env, p, e2);
-          Let(
-            p',
-            go(memo, normalized, ~danger, env, e1),
-            go(memo, normalized, ~danger=danger', env', e2),
-          )
+            bind_pat_with(memo, normalized, ~danger, env, p, beneath);
+          Let(p', e1', go(memo, normalized, ~danger=danger', env', e2))
           |> rewrap;
         /* A proof can still contain an unelaborated module binding.
            Its pattern and definition are outside the name's scope. */
@@ -447,6 +514,7 @@ and go_mod_items =
   let (_, suffixes) = FreeVars.mod_items_suffixes(~memo, items);
   let binding =
       (
+        ~may_rec,
         env,
         danger,
         item: Mod.t,
@@ -455,9 +523,11 @@ and go_mod_items =
         after: FreeVars.t,
         unrenamed: (Pat.t, Exp.t) => Mod.term,
       ) => {
-    let e = go(memo, normalized, ~danger, env, e);
+    let e' = go(memo, normalized, ~danger, env, e);
+    let beneath = may_rec ? with_rec_def(memo, env, p, e, e', after) : after;
     let (env', p', danger') =
-      bind_pat_with(memo, normalized, ~danger, env, p, after);
+      bind_pat_with(memo, normalized, ~danger, env, p, beneath);
+    let e = e';
     let renamed =
       List.map2_exn(Pat.bound_vars(p), Pat.bound_vars(p'), ~f=(x, x') =>
         (x', Mod.label(item, x))
@@ -484,13 +554,25 @@ and go_mod_items =
         switch (item.term) {
         | ModLet(p, e) =>
           let (p, e) = SugaredLet.desugar(p, e);
-          binding(env, danger, item, p, e, after, (p, e) => ModLet(p, e));
+          binding(~may_rec=true, env, danger, item, p, e, after, (p, e) =>
+            ModLet(p, e)
+          );
         | ModRenamed(_, p, e) =>
-          binding(env, danger, item, p, e, after, (p, e) => ModLet(p, e))
+          binding(~may_rec=true, env, danger, item, p, e, after, (p, e) =>
+            ModLet(p, e)
+          )
         | ModuleMod(mp, e) =>
           let (_, mp') =
             in_mpat(memo, normalized, ~danger, ~rename=x => x, env, mp);
-          binding(env, danger, item, MPat.to_pat(mp), e, after, (_, e) =>
+          binding(
+            ~may_rec=false,
+            env,
+            danger,
+            item,
+            MPat.to_pat(mp),
+            e,
+            after,
+            (_, e) =>
             ModuleMod(mp', e)
           );
         | ModVal(x, e) => (
@@ -824,6 +906,9 @@ and start =
 
 let in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t =>
   start(FreeVars.Memo.create(16), FreeVars.Memo.create(16), env, exp);
+
+let in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t =>
+  in_drv_with(~normalize=in_exp(Environment.empty), env, drv);
 
 /* As [in_exp], on the items of a module: the items after a binding that
    its value is substituted into. */
