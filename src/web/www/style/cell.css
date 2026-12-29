@@ -429,6 +429,11 @@
   text-transform: uppercase;
 }
 
+.cell-error {
+  color: var(--ci-status-error-text);
+  font-size: 0.8em;
+}
+
 .cell.unlocked {
   border-left: 1px solid var(--cell-exercises-border);
 }
