@@ -939,10 +939,7 @@ let rec read_elem =
           option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
           nodes,
         );
-      | (Html, _) =>
-        let+ nodes = kids(k);
-        element(~keyed, ns, tag, attrs, nodes);
-      | (MathML | Svg, _) =>
+      | (Html | MathML | Svg, _) =>
         let+ nodes = kids(k);
         element(~keyed, ns, tag, attrs, nodes);
       };
