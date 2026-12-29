@@ -993,6 +993,26 @@ let test_casts_through_unknown =
         ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
         (
           "1",
+          {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in (m:{let x:Int}).x|},
+        ),
+        (
+          "1",
+          {|let m:{let x:Int;let y:Int}={let x=1;module ?={}} in let n:{let x:Int}=m in n.x|},
+        ),
+        (
+          "(a=1)",
+          {|let m:{let x:?;let y:Int}={let x=1;let ?=0} in (m:{let x:(a=Int)}).x|},
+        ),
+        (
+          "({ let x = 1; let ? = 0 }:{ let x:Int; let y:Int }:{ ? }:{ let x:Int }).x",
+          {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in ((m:?):{let x:Int}).x|},
+        ),
+        (
+          "({ type T = Bool; let x = 1; let ? = 0 }:{ let x:Int; type T = Int }:{ let x:Int }).x",
+          {|let m:{let x:Int;type T=Int}={type T=Bool;let x=1;let ?=0} in (m:{let x:Int}).x|},
+        ),
+        (
+          "1",
           {|let m : { let x : Int } = { let x = 1; module ? = {} } in m.x|},
         ),
         (

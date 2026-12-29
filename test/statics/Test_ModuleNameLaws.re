@@ -1513,6 +1513,11 @@ let pending_selection = d => {
     };
     verify(prefix ++ select("A"));
     verify(same);
+    /* Dropping T at a further view cannot stop or unblock x. */
+    let view = fmt("{let x:%s}", ground(d));
+    let at = path(d, name);
+    verify(prefix ++ alias ++ fmt("(%s:%s).x", at, view));
+    verify(prefix ++ alias ++ fmt("let n:%s=%s in n.x", view, at));
   };
   run(~ready=true, earlier);
   run(~ready=false, later);
