@@ -177,7 +177,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
       /* It can hold a module, whose name types can read. */
       List.concat_map(Pat.bound_vars(SugaredLet.binder(p)), ~f=x =>
         List.mem(in_types, x, ~equal=String.equal)
-          ? [`Value(x), `Type(x)] : [`Value(x)]
+          ? [`Value(x)] : [`Value(x)]
       )
     | ModuleExp(mp, _, _) =>
       switch (MPat.name(mp)) {
