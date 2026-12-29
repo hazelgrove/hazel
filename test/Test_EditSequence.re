@@ -390,17 +390,29 @@ let location = exn => {
   };
 };
 
+/* A crash in the editor and a mismatch observed after a key are
+   different failures. Never run another key after either one. */
+exception Mismatch(string, string, string);
+let wrong = (kind, what, details) => raise(Mismatch(kind, what, details));
+
 /* Stop a history on its first exception. Keep drawing independent histories
    so a common failure does not hide a second one in the same seed. */
-let check = (~attempt, keys) => {
+let check = (~start, ~attempt, keys) => {
   let prefix = ref([]);
   let record = key => {
     attempt();
     prefix := [key, ...prefix^];
   };
-  switch (run(~observe=(_, _, _, _) => (), ~attempt=record, keys)) {
+  switch (run(~observe=start(), ~attempt=record, keys)) {
   | () => None
-  | exception e => Some((location(e), List.rev(prefix^), e))
+  | exception (Mismatch(kind, what, details)) =>
+    Some(((kind, what), List.rev(prefix^), details))
+  | exception e =>
+    Some((
+      ("crashes", location(e)),
+      List.rev(prefix^),
+      Exn.to_string(e) ++ "\n" ++ stack(e),
+    ))
   };
 };
 
@@ -434,10 +446,10 @@ let shrink = (keys, yield) => {
   QCheck.Shrink.list_elems(pasted, keys, yield);
 };
 
-let rec shorten = ((where, keys, _) as fault) => {
+let rec shorten = (~start, (where, keys, _) as fault) => {
   let same = smaller =>
-    check(~attempt=() => (), smaller)
-    |> Option.filter(~f=((line, _, _)) => String.equal(where, line));
+    check(~start, ~attempt=() => (), smaller)
+    |> Option.filter(~f=((line, _, _)) => Poly.equal(where, line));
   switch (
     shrink(keys)
     |> QCheck.Iter.map(same)
@@ -445,28 +457,39 @@ let rec shorten = ((where, keys, _) as fault) => {
     |> Option.join
   ) {
   | None => fault
-  | Some(found) => shorten(found)
+  | Some(found) => shorten(~start, found)
   };
 };
 
-let law = {
+let law =
+    (
+      ~quick=5,
+      ~count=500,
+      ~cases=histories,
+      ~kinds=[],
+      ~start=((), _, _, _, _) => (),
+      name,
+    ) => {
   let actions = QuickAndSlow.aim("actions tried");
-  let crashes = QuickAndSlow.aim("crashes");
+  let counts =
+    List.map(["crashes", ...kinds], ~f=k => (k, QuickAndSlow.aim(k)));
+  let aims = [actions, ...List.map(counts, ~f=snd)];
   let faults = ref([]);
   let trial = keys => {
-    switch (check(~attempt=() => QuickAndSlow.reach(actions), keys)) {
+    switch (check(~start, ~attempt=() => QuickAndSlow.reach(actions), keys)) {
     | None => ()
     | Some((where, prefix, _) as found) =>
-      QuickAndSlow.reach(crashes);
+      QuickAndSlow.reach(
+        List.Assoc.find_exn(counts, fst(where), ~equal=String.equal),
+      );
       let is_shorter = ((line, keys, _)) =>
-        String.equal(line, where)
-        && List.length(keys) <= List.length(prefix);
+        Poly.equal(line, where) && List.length(keys) <= List.length(prefix);
       if (!List.exists(faults^, ~f=is_shorter)) {
         faults :=
           [
             found,
             ...List.filter(faults^, ~f=((line, _, _)) =>
-                 !String.equal(line, where)
+                 !Poly.equal(line, where)
                ),
           ];
       };
@@ -474,11 +497,11 @@ let law = {
     true;
   };
   QuickAndSlow.law(
-    ~quick=5,
-    ~count=500,
-    ~aims=[actions, crashes],
-    "No sequence of edits raises",
-    QCheck.make(~print=show, histories),
+    ~quick,
+    ~count,
+    ~aims,
+    name,
+    QCheck.make(~print=show, cases),
     trial,
   )
   |> List.map(~f=((name, speed, draw)) => {
@@ -487,23 +510,27 @@ let law = {
          draw();
          if (!List.is_empty(faults^)) {
            let example = fault => {
-             let (line, keys, e) = shorten(fault);
-             Printf.sprintf(
-               "CRASH %s\n%s\n%s\n%s",
-               line,
-               show(keys),
-               Exn.to_string(e),
-               stack(e),
-             );
+             let ((kind, what), keys, details) = shorten(~start, fault);
+             let label = String.equal(kind, "crashes") ? "CRASH" : kind;
+             let summary =
+               Printf.sprintf("%s %s\n%s", label, what, show(keys));
+             (summary, summary ++ "\n" ++ details);
            };
-           let by_line = ((a, _, _), (b, _, _)) => String.compare(a, b);
-           let examples =
-             List.sort(faults^, ~compare=by_line) |> List.map(~f=example);
-           Alcotest.failf(
-             "%d actions tried, %d crashes\n%s",
-             actions.reached,
-             crashes.reached,
-             String.concat(~sep="\n\n", examples),
+           let by_line = ((a, _, _), (b, _, _)) => Poly.compare(a, b);
+           let (summaries, examples) =
+             List.sort(faults^, ~compare=by_line)
+             |> List.map(~f=example)
+             |> List.unzip;
+           let counts =
+             List.map(aims, ~f=(aim: QuickAndSlow.aim) =>
+               Printf.sprintf("%d %s", aim.reached, aim.what)
+             )
+             |> String.concat(~sep=", ");
+           raise(
+             QuickAndSlow.Counterexample(
+               String.concat(~sep="\n", summaries),
+               counts ++ "\n" ++ String.concat(~sep="\n\n", examples),
+             ),
            );
          };
        };
@@ -654,7 +681,86 @@ let split_comment =
     },
   );
 
+/* After accepting a case around a bare rule, break the new end.
+   Pretty puts the remaining case on a line of its own. The rule
+   needs another wrapper while the first case still owns its ID. */
+let wrap_again =
+  Alcotest.test_case(
+    "a rule separated from its accepted case",
+    `Quick,
+    () => {
+      let check_wrap = z => {
+        let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+        let wrapper = () =>
+          switch (
+            CanonicalCompletion.for_make_term(seg).shard_records
+            |> List.filter(~f=(r: CanonicalCompletion.shard_record) =>
+                 List.is_empty(r.original_shards)
+               )
+          ) {
+          | [r] => r.tile_id
+          | _ => Alcotest.fail("expected a new case around the rules")
+          };
+        let id = wrapper();
+        Alcotest.(check(bool))(
+          "wrapper is fresh",
+          false,
+          List.mem(Segment.IDs.all(seg), id, ~equal=Util.Id.equal),
+        );
+        Alcotest.(check(bool))(
+          "wrapper is stable",
+          true,
+          Util.Id.equal(id, wrapper()),
+        );
+      };
+      let delete = Edit(Destruct(Local(Right, ByChar)));
+      let play = (start, opener, closer) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              switch (key) {
+              | Edit(Move(Line(Left))) => check_wrap(zipper(m))
+              | _ => ()
+              },
+          start
+          @ [
+            click(at(4)),
+            opener,
+            Edit(ApplyCompletion(All)),
+            Edit(Move(Line(Right))),
+            closer,
+            /* A line break after the `case`, and no indentation */
+            click(at(4)),
+            Edit(Insert("\n")),
+            click(Util.Point.mk(~row=1, ~col=0)),
+            delete,
+            delete,
+            delete,
+            Edit(Move(Line(Left))),
+            Edit(ApplyCompletion(All)),
+            Undo,
+            Redo,
+          ],
+        );
+      play(type_keys("case|(="), Edit(Insert("x")), Edit(Paste("f")));
+      play([Edit(Paste("case|x=>"))], backspace, backspace);
+      play(
+        [Edit(Paste("case|1=>0|2=>1"))],
+        backspace,
+        Edit(Insert("f")),
+      );
+    },
+  );
+
 let tests = (
   "Edit Sequence",
-  [no_rules, across_forms, multiline, split_comment, ...law],
+  [
+    no_rules,
+    across_forms,
+    multiline,
+    split_comment,
+    wrap_again,
+    ...law("No sequence of edits raises"),
+  ],
 );

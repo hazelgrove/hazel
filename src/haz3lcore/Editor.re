@@ -19,6 +19,7 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    pending_suggestion: bool,
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -29,6 +30,7 @@ module Model = {
       zipper,
       col_target: None,
     },
+    pending_suggestion: false,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -159,7 +161,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root }: Model.t,
+        { state, syntax, root, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -190,6 +192,7 @@ module Update = {
         zipper,
       },
       syntax,
+      pending_suggestion: Action.is_edit(a),
     };
   };
 
@@ -200,16 +203,18 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root }: Model.t,
+        { syntax, state, root, pending_suggestion }: Model.t,
       )
       : Model.t => {
-    /* 1. Recalculate the autocomplete buffer if necessary.
-     * Uses ci_for_completion (which prefers the left-neighbor tile,
-     * falling back to ci_of) so that the automatic post-edit buffer
-     * recompute is consistent with Perform.go's explicit
-     * Buffer(Set(TyDi)) path. */
+    /* 1. Ask for a suggestion once per edit in this editor. Undo and
+       redo recalculate the page with the saved buffer, including its
+       absence when dismissed. Use the same ci_for_completion as an
+       explicit Buffer(Set(TyDi)). */
     let zipper =
-      if (settings.assist && settings.statics && is_edited) {
+      if (pending_suggestion
+          && settings.assist
+          && settings.statics
+          && is_edited) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
@@ -280,6 +285,7 @@ module Update = {
         zipper,
       },
       syntax,
+      pending_suggestion: false,
     };
   };
 };

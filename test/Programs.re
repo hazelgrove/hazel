@@ -5,7 +5,6 @@ type options = {
   shadows: bool,
   stuck: bool,
   quotations: bool,
-  own_label: bool,
   module_types: bool,
   quantifiers: bool,
   unknowns: bool,
@@ -15,7 +14,6 @@ let running = {
   shadows: false,
   stuck: false,
   quotations: true,
-  own_label: true,
   module_types: true,
   quantifiers: true,
   unknowns: true,
@@ -310,12 +308,9 @@ let new_name = (scope: scope, prefix, few, st): string =>
   scope.options.shadows && !List.is_empty(few) && percent(50, st)
     ? pick(few, st) : prefix ++ Int.to_string(scope.count);
 let module_name = scope => {
-  let is_kept = m =>
-    scope.options.own_label
-    || !Option.equal(String.equal, scope.within, Some(m));
   /* A module that hides a constructor leaves some types without a value. */
   let few = scope.options.unknowns ? ["M", "N"] : ["O", "W"];
-  new_name(scope, "M", List.filter(few, ~f=is_kept));
+  new_name(scope, "M", few);
 };
 let alias_name = scope => new_name(scope, "T", ["T", "U"]);
 
@@ -709,14 +704,8 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Labeled(fields)
       when
         percent(25, st)
-        && List.for_all(fields, ~f=((label, t)) =>
-             switch (label, t) {
-             | ("_" | "?", _) => false
-             | (_, Labeled([(own, _)])) =>
-               scope.options.own_label || String.(own != label)
-             /* Only a value with a single field can be taken for the field. */
-             | _ => true
-             }
+        && List.for_all(fields, ~f=((label, _)) =>
+             !String.equal(label, "_") && !String.equal(label, "?")
            ) =>
     let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
     "{ " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " }";
@@ -794,10 +783,14 @@ and gen_stuck = (t: ty, st): string => {
       let value = Poly.equal(target, Int) ? "true" : "1";
       Printf.sprintf("((%s : ?) : %s)", value, show(t));
     };
-  pick(
-    ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
-    st,
-  );
+  let partial =
+    switch (t) {
+    | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
+    | Bool => "(forall x -> true)"
+    /* For other types use the failing cast or the parameter hole above. */
+    | _ => miscast
+    };
+  pick(["?", "nope", partial, miscast], st);
 }
 /* An operator, which may leave out one of its parts. Division and powers have no
    value for some numbers on the right, so those are written here. Not Nat and
@@ -1425,7 +1418,18 @@ and gen_thrown_away = (scope, st): string => {
 }
 /* A test that runs once, or once for each of two numbers */
 and gen_tested = (scope, st): string =>
-  if (percent(50, st)) {
+  if (scope.options.stuck && percent(25, st)) {
+    /* A blocked guard leaves the branches closed over the argument. */
+    let x = name(scope, Int, st);
+    let condition =
+      Printf.sprintf("if %s / 0 == 0 then %s == 0 else %s == 1", x, x, x);
+    Printf.sprintf(
+      "let _ = (fun (%s : Int) -> %s)(%s)",
+      x,
+      gen_test(condition, st),
+      digit(st),
+    );
+  } else if (percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1460,12 +1464,7 @@ and gen_module_definition = (scope, fuel, st) => {
     };
   };
   let t = gen_ty(scope, 1, st);
-  let member =
-    switch (t) {
-    | Labeled([("a", _)]) when !scope.options.own_label => "m"
-    /* Only the single field of a value can have the member's name. */
-    | _ => "a"
-    };
+  let member = "a";
   switch (pick([`Type, `Thrown_away, `Definitions], st)) {
   | `Type =>
     let value = gen_exp(scope, t, 1, st);
@@ -1710,7 +1709,7 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
-let gen = (options: options, st): string => {
+let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
@@ -1735,12 +1734,10 @@ let gen = (options: options, st): string => {
       | _ => []
       }
     );
-  /* The result shows an expression, and all that was defined. */
-  let program =
-    written_out(types @ definitions)
-    ++ "("
-    ++ String.concat(~sep=", ", shown)
-    ++ ")";
+  /* Showing one result avoids unrolling every recursive call at once. */
+  let result =
+    one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
+  let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
   let (prefix, aliases) = quantified_aliases(options);
   String.is_substring(program, ~substring=prefix)
     ? written_out(aliases) ++ program : program;

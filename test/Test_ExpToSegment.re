@@ -532,13 +532,13 @@ let tests = (
       },
     ),
     test_case(
-      "Known failing: an unfinished module shows lets, without types",
+      "Known failing: an unfinished module shows lets, without its type",
       `Quick,
       () =>
       check(
         string,
-        "no `type T`, no `: T`, no braces",
-        "fun y:? -> (let x = y in (x=x))",
+        "no `type T`, no braces",
+        "fun y:? -> (let x:Int = y in (x=x))",
         shown_result("fun y -> { type T = Int; let x : T = y }"),
       )
     ),

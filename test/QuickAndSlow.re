@@ -57,6 +57,8 @@ type totals = {
    A counterexample belongs to one case. A missed aim belongs to them all. */
 let here = ref(("", 0));
 exception Missed_aim(string, string);
+/* Short replay for the terminal, full diagnostics for the case log. */
+exception Counterexample(string, string);
 
 let start = (~name, ~case_name, ~count, ~parts, ~aims, i) => {
   let (title, index) = here^;

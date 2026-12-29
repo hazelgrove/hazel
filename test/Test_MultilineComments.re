@@ -506,6 +506,16 @@ let tests = (
         |> perform(_, [Destruct(Line(Left))]);
       check(string, "caret after closing #", "# first\n#", printed(z));
     }),
+    run(
+      "Cmd+Backspace after an empty final comment row keeps the deletion", () => {
+      let z =
+        perform(
+          parse("# first\n# + 2"),
+          [Move(End), Destruct(Line(Left))],
+        );
+      check(string, "only the comment remains", "# first\n#", printed(z));
+      check_point(1, 1, z);
+    }),
     run("Cmd+Backspace on a continuation row stops at the row start", () => {
       let z =
         at("# first\n  second third # 1", 1, 10)

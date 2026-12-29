@@ -1197,7 +1197,9 @@ let text_linebreak_on = (d: Direction.t, z: t): bool =>
     | Left => String.is_suffix(before, ~suffix="\n")
     | Right => String.is_prefix(after, ~prefix="\n")
     };
-  | _ => linebreak_on(d, generalized_neighbors(z))
+  /* A linebreak beside this token is still beyond its edge. */
+  | (Inner(_), _) => false
+  | (Outer, _) => linebreak_on(d, generalized_neighbors(z))
   };
 
 /* Token-wise Home/End remains cheap on code; within multiline tokens

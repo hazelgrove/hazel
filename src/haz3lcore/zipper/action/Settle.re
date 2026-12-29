@@ -417,6 +417,7 @@ let type_text =
       ~was: option(Zipper.t)=?,
       ~auto_indent=true,
       ~apart=false,
+      ~defer_triggers=false,
       cs,
       z: Zipper.t,
       ~root,
@@ -426,9 +427,10 @@ let type_text =
     OptUtil.fold_left_opt(
       (z, c) =>
         Insert.go(~auto_indent, ~apart, c, z, ~root)
-        |> Option.map(~f=z' =>
-             trigger(~loading, step(~was=z, z', ~root), ~root)
-           ),
+        |> Option.map(~f=z' => {
+             let z' = step(~was=z, z', ~root);
+             defer_triggers ? z' : trigger(~loading, z', ~root);
+           }),
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
     );

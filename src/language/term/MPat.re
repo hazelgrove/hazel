@@ -67,9 +67,28 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* A second id on a pattern's name says how a module binds it. It is made from
+   the name's own id, and is nowhere in the program. */
+let module_name_id = Id.derive_implicit(~salt="module-name");
+let member_id = Id.derive_implicit(~salt="module-member");
+let has_mark = (mark_of: Id.t => Id.t, ids: list(Id.t)): bool =>
+  switch (ids) {
+  | [id, mark, ..._] => Id.equal(mark, mark_of(id))
+  | [_]
+  | [] => false
+  };
+let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
+  switch (
+    List.find([module_name_id, member_id], ~f=mark_of =>
+      has_mark(mark_of, ids)
+    )
+  ) {
+  | Some(mark_of) => [id, mark_of(id)]
+  | None => [id]
+  };
+
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
-let module_name_id = Id.derive_implicit(~salt="module-name");
 let rec to_pat = (mp: t): TermBase.Pat.t => {
   let at = (term: TermBase.Pat.term) =>
     IdTagged.fast_copy(rep_id(mp), IdTagged.fresh(term));
@@ -87,12 +106,30 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   };
 };
 
-let is_marked = (ids: list(Id.t)): bool =>
-  switch (ids) {
-  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
-  | [_]
-  | [] => false
+let names_module = (p: TermBase.Pat.t): bool =>
+  has_mark(module_name_id, IdTagged.ids(p));
+
+/* A let member can quantify its own type variables, unlike a module name.
+   Both name the whole value even when its only field has that name. */
+let rec mark_member = (p: TermBase.Pat.t): TermBase.Pat.t => {
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term) {
+  | Var(_) =>
+    let id = IdTagged.rep_id(p);
+    {
+      ...p,
+      annotation: {
+        ...p.annotation,
+        ids: [id, member_id(id), ...List.tl_exn(p.annotation.ids)],
+      },
+    };
+  | Parens(inner) => Parens(mark_member(inner)) |> rewrap
+  | Projector(data, inner) => Projector(data, mark_member(inner)) |> rewrap
+  | Asc(inner, ty) => Asc(mark_member(inner), ty) |> rewrap
+  /* A destructuring pattern still takes its value apart. */
+  | _ => p
   };
-let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
-let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
-  is_marked(ids) ? [id, module_name_id(id)] : [id];
+};
+
+let binds_whole = p =>
+  names_module(p) || has_mark(member_id, IdTagged.ids(p));
