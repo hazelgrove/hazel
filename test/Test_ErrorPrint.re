@@ -1086,12 +1086,19 @@ let tests = [
     "ErrorPrint.Modules",
     [
       test_case(
-        "Comparison names the offending function inside a member", `Quick, () => {
-        check_has(
-          "let m={let f=fun x:Int -> x} in m == m",
-          "member f includes the function type Int -> Int",
-        )
-      }),
+        "Comparison names the offending function inside a member",
+        `Quick,
+        () => {
+          check_has(
+            "let m={let f=fun x:Int -> x} in m == m",
+            "member f includes the function type Int -> Int",
+          );
+          check_has(
+            "let m={module N={let fs=[fun x:Int -> x]}} in m == m",
+            "member N.fs includes the function type Int -> Int",
+          );
+        },
+      ),
       test_case(
         "members inside a compound expression survive in its diagnostic",
         `Quick,
