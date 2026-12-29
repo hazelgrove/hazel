@@ -1641,13 +1641,16 @@ let tests = (
       ~require_complete=true,
       "{ let (a=a) = (a=(a=1)) }",
     ),
+    /* A binding in a module keeps the whole field, including a
+       singleton whose own label happens to be its new name. */
+    holds_of("module M = { let (a=x) = (a=(x=1)) } in M.x+1"),
     holds_of(
       ~require_complete=true,
-      "module M = { let (a=x) = (a=(x=1)) } in M.x+1",
+      "module M = { let (a=x) = (a=(x=1)) } in M.x.x+1",
     ),
     holds_of(
       ~require_complete=true,
-      "module M = { type T = Int; let (x=x,z) = (x=(x=(2:T)),true) } in M.x+1",
+      "module M = { type T = Int; let (x=x,z) = (x=(x=(2:T)),true) } in M.x.x+1",
     ),
     holds_of(~speed=`Quick, "test true end : (a=())"),
     holds_of(

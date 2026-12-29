@@ -505,9 +505,8 @@ let rec type_of =
         when is_library_definition(name, e) =>
       builtin_type(name)
     | Constructor(_, Some(Some(ty))) => Some(ty)
-    | Asc(e, ty) =>
-      let from = go(e);
-      Option.iter(from, ~f=from => at(e, Cast(from, ty)));
+    | Asc(operand, ty) =>
+      Option.iter(go(operand), ~f=from => at(e, Cast(from, ty)));
       Some(ty);
     | Parens(e)
     | Projector(_, e) => go(e)
