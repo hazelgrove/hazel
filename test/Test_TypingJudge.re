@@ -1257,8 +1257,7 @@ type gesture =
 let accept = (gesture, z) =>
   switch (gesture) {
   | All_at_once => accept_all(z)
-  /* `tab_over_a_selection` is why nothing is selected. */
-  | Tab => accept_by_tab(Zipper.unselect(z))
+  | Tab => accept_by_tab(z)
   };
 
 /* Where accepting still gives another program: whether an offer is of the kind,
@@ -1725,12 +1724,9 @@ let tab_after_gap =
     )
   );
 
-/* After a wrap what was wrapped stays selected, and Tab types what is offered
-   over it: `if a` in brackets becomes `(then )`. To be repaired; then this
-   fails, and `accept` need not unselect. */
 let tab_over_a_selection =
   Alcotest.test_case(
-    "Tab after a wrap replaces the code",
+    "Tab after a wrap keeps the selected code",
     `Quick,
     () => {
       let history = {
@@ -1746,8 +1742,13 @@ let tab_over_a_selection =
       let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
       Alcotest.(check(string))("wrapped", "(if a)", text_in(z));
       Alcotest.(check(string))(
-        "after Tab",
-        "(then )",
+        "after one Tab",
+        "(if a then )",
+        text_in(accept_by_tab(~tries=1, z)),
+      );
+      Alcotest.(check(string))(
+        "after both Tabs",
+        "(if a then  else )",
         text_in(accept_by_tab(z)),
       );
     },

@@ -46,6 +46,8 @@ let type_text:
     ~auto_indent: bool=?,
     /* Keep the preceding token separate. */
     ~apart: bool=?,
+    /* Leave expansion to Perform while holes are temporarily marked. */
+    ~defer_triggers: bool=?,
     list(string),
     Zipper.t,
     ~root: Sort.t

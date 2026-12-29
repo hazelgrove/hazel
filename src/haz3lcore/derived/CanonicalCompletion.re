@@ -1344,7 +1344,7 @@ let rec skel_rightmost = (sk: Skel.t): int =>
   };
 
 let rule_chain_spans =
-    (subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+    (~case_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
   let pieces = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
     switch (Aba.get_as(r) |> List.map(~f=i => pieces[i])) {
@@ -1360,7 +1360,7 @@ let rule_chain_spans =
            );
       all_rules
         ? switch (List.hd_exn(ps)) {
-          | Piece.Tile(t) => Some(Id.next(t.id))
+          | Piece.Tile(t) => Some(case_id(t.id))
           | _ => None
           }
         : None;
@@ -2018,8 +2018,9 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
    `completed` are the tiles in `seg` that have added delimiters already. */
 let rec complete_segment =
         (
-          ~use_indent_heuristic=true,
-          ~only_tile: option(Id.t)=None,
+          ~case_id,
+          ~use_indent_heuristic,
+          ~only_tile,
           ~completed: Id.Set.t,
           sort: Sort.t,
           seg: Segment.t,
@@ -2046,7 +2047,7 @@ let rec complete_segment =
       if (List.exists(subseg, ~f=Piece.is_case_rule)) {
         switch (Segment.skel(subseg)) {
         | exception _ => []
-        | skel => rule_chain_spans(subseg, skel)
+        | skel => rule_chain_spans(~case_id, subseg, skel)
         };
       } else {
         [];
@@ -2407,8 +2408,10 @@ let rec complete_segment =
     switch (retry) {
     | Some((was_incomplete, completed)) =>
       let rest =
-        complete_segment_deep(
+        complete_deep(
+          ~case_id,
           ~use_indent_heuristic,
+          ~only_tile,
           ~completed,
           ~sort,
           completed_seg,
@@ -2538,11 +2541,12 @@ let rec complete_segment =
 
 /* Complete a segment recursively (descends into tile children).
  * Collects insertions from all levels for visualization. */
-and complete_segment_deep =
+and complete_deep =
     (
-      ~use_indent_heuristic=true,
-      ~only_tile: option(Id.t)=None,
-      ~completed: Id.Set.t,
+      ~case_id,
+      ~use_indent_heuristic,
+      ~only_tile,
+      ~completed,
       ~sort,
       seg: Segment.t,
     )
@@ -2554,7 +2558,8 @@ and complete_segment_deep =
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         complete_segment_deep(
+         complete_deep(
+           ~case_id,
            ~use_indent_heuristic,
            ~only_tile,
            ~completed,
@@ -2592,6 +2597,7 @@ and complete_segment_deep =
 
   let top_result =
     complete_segment(
+      ~case_id,
       ~use_indent_heuristic,
       ~only_tile,
       ~completed,
@@ -2610,8 +2616,33 @@ and complete_segment_deep =
   };
 };
 
-/* In code as it was written, no delimiter has been added yet. */
-let complete_segment_deep = complete_segment_deep(~completed=Id.Set.empty);
+let complete_segment_deep =
+    (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
+  /* Accept-all can make a synthesized case permanent. If its rules
+     become orphaned again, the old case can survive in another
+     partition or child. Reserve IDs across the whole input and all
+     passes, but only scan it if a rule chain needs a wrapper. */
+  let used = lazy(Hash_set.of_list((module Id.Key), Segment.IDs.all(seg)));
+  let rec case_id = base => {
+    let id = Id.next(base);
+    let ids = Lazy.force(used);
+    if (Hash_set.mem(ids, id)) {
+      case_id(id);
+    } else {
+      Hash_set.add(ids, id);
+      id;
+    };
+  };
+  complete_deep(
+    ~case_id,
+    ~use_indent_heuristic,
+    ~only_tile,
+    /* In code as it was written, no delimiter has been added yet. */
+    ~completed=Id.Set.empty,
+    ~sort,
+    seg,
+  );
+};
 
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
@@ -2909,9 +2940,4 @@ let for_editor = (seg: Segment.t): completion_result => {
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch — memoized on the
    segment so one edit-state completes once. */
-let for_editor =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=64,
-    for_editor,
-  );
+let for_editor = BoundedMemo.general(~bound=64, for_editor);
