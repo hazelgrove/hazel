@@ -226,5 +226,54 @@ let tests = (
         );
       },
     ),
+    /* Evaluation gives copies new ids. */
+    test_case(
+      "A copy keeps what marks a module's name and a member",
+      `Quick,
+      () => {
+        open Language;
+        let marks = p => (MPat.names_module(p), MPat.binds_whole(p));
+        let copied = (p: Pat.t) =>
+          switch (
+            Exp.replace_all_ids(
+              Exp.fresh(
+                Let(p, Exp.fresh(EmptyHole), Exp.fresh(EmptyHole)),
+              ),
+            ).
+              term
+          ) {
+          | Let(copy, _, _) =>
+            check(
+              bool,
+              "another id",
+              false,
+              Id.equal(Pat.rep_id(p), Pat.rep_id(copy)),
+            );
+            copy;
+          | _ => fail("no let")
+          };
+        let name = Pat.fresh(Var("x"));
+        List.iter(
+          [
+            (
+              "a module's name",
+              (true, true),
+              MPat.to_pat(MPat.temp(Var("x"))),
+            ),
+            ("a member", (false, true), MPat.mark_member(name)),
+            ("any other name", (false, false), name),
+          ],
+          ~f=((what, expected, p)) => {
+            check(pair(bool, bool), what, expected, marks(p));
+            check(
+              pair(bool, bool),
+              what ++ ", copied twice",
+              expected,
+              marks(copied(copied(p))),
+            );
+          },
+        );
+      },
+    ),
   ],
 );

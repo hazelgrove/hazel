@@ -64,12 +64,15 @@ let elab_type_of =
    compare. */
 let check_elaboration_preserves_type =
     (~exactly=false, exp: Language.Exp.t): bool => {
-  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
-  let (m_user, elab) = mk(exp);
+  /* An elaboration is read as evaluation reads it, with no kind of number
+     around it: that would decide the kind of each operator anew, and the
+     operand of `use Float in - ?` does not say Float. */
+  let mk = kind => Statics.mk(CoreSettings.on, Builtins.ctx_init(kind));
+  let (m_user, elab) = mk(Some(Int), exp);
   switch (elab_type_of(m_user, exp)) {
   | None => false
   | Some(user_ty) =>
-    let (m_elab, _) = mk(elab);
+    let (m_elab, _) = mk(None, elab);
     switch (elab_type_of(m_elab, elab)) {
     | None => false
     | Some(elab_ty) =>
@@ -352,7 +355,9 @@ let has_module = (exp: Language.Exp.t): bool => {
 let subexp_synthesis_laws = {
   let compared = QuickAndSlow.aim(~minimum=1500, "compared");
   let left_out_modules = QuickAndSlow.aim("left out for modules");
-  let closed_hole = QuickAndSlow.aim("with an open tuple hole closed");
+  /* About 19 of 3000 programs have one. */
+  let closed_hole =
+    QuickAndSlow.aim(~maximum=75, "with an open tuple hole closed");
   let implicit_poly = QuickAndSlow.aim("with an implicit poly");
   let erased_proof = QuickAndSlow.aim("with a proof_of erased");
   QuickAndSlow.law(
@@ -520,7 +525,8 @@ let qcheck_types_resolved = (~name, ~count) =>
   );
 
 /* Property: a constructor that nothing declares is marked where it stands,
-   whatever is expected there. Declared are the constructors of the sums written
+   whatever is expected there. Its one mark is another in `{ let A }`, a
+   signature that needs a name there. Declared are the constructors of the sums written
    anywhere in the program, and what the context has at the place itself: the
    builtins' constructors, and variables such as modules. Returns the names of
    the constructors that are neither declared nor marked. */
@@ -556,8 +562,12 @@ let unmarked_undeclared =
         || Option.is_some(Ctx.lookup_ctr(ctx, name))
         || may_be_variable
         && Option.is_some(Ctx.lookup_var(ctx, name));
-      if (!is_declared
-          && !List.mem(marks, Mark.FreeConstructor(name), ~equal=equal_mark)) {
+      let is_marked =
+        List.exists(
+          [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
+          List.mem(marks, mark, ~equal=equal_mark)
+        );
+      if (!is_declared && !is_marked) {
         unmarked := [name, ...unmarked^];
       };
     };
@@ -623,6 +633,24 @@ let tests = (
         ~name="Statics resolves every type to the bindings it names, more",
         ~count=3000,
       ),
+    ),
+    Alcotest.test_case(
+      "A negation keeps the kind that `use` gave it when elaborated",
+      `Quick,
+      () =>
+      List.iter(["use Float in - ^y", "use Float in - ?"], ~f=program =>
+        Alcotest.(
+          check(
+            bool,
+            program,
+            true,
+            check_elaboration_preserves_type(
+              ~exactly=true,
+              parse_exp(program),
+            ),
+          )
+        )
+      )
     ),
     /* `fix` types itself from its binder, so the fixpoint a recursive
        `let` elaborates to must carry the function's type there. */
