@@ -5576,6 +5576,35 @@ let closed_output_test = (name, source) =>
   );
 
 let closed_output_tests = [
+  Alcotest.test_case(
+    "A quoted signature binds its own types even at an item hole", `Quick, () =>
+    List.iter(
+      [
+        "theorem x = type x = { ? } in () in []",
+        "theorem p = type A(t) = { type B = t; ? } in true in p",
+        "theorem p = type A=Bool in let m:{ let x:A } = {let x=true} in m.x in p",
+        "proof_object let m = {type T=Int; type U={type V=T; ?}} in true end",
+        "proof_object (typfun t -> fun (m : {type U=t; ?}) -> true)@<Int>({type U=Int}) end",
+        "proof_object let x=1 in let m:{?} = {} in true end",
+      ],
+      ~f=source => {
+        ignore(statics(parse_exp(source)));
+        Alcotest.(check(list(string), source, [], open_signatures(source)));
+      },
+    )
+  ),
+  closed_output_test(
+    "Checking the statement of a theorem closes its signature",
+    {|theorem _ = () : {} in ()|},
+  ),
+  closed_output_test(
+    "Checking a quoted type argument closes its signature",
+    {|theorem [] = [() @< {} >] in ()|},
+  ),
+  closed_output_test(
+    "Checking a quoted function closes its parameter signature",
+    {|proof_object (fun (m : { type T = Bool; let x : T }) -> m.x)({type T = Bool; let x = true}) end|},
+  ),
   closed_output_test(
     "An annotated module's signature is closed",
     {|module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M.x|},
@@ -5994,6 +6023,22 @@ let tests = (
     no_marks_test(
       "An inner declaration in a proposition has its own parameter",
       {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "A quoted signature can use a local type parameter",
+      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end)|},
+    ),
+    inconsistent_typecheck(
+      "The argument of a local alias in a quoted signature matters",
+      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Bool)})->m.x) in true end)|},
+    ),
+    inconsistent_typecheck(
+      "The argument of a module path inside a quoted signature matters",
+      {|module M={type F(a)=a} in let p=proof_object let _=(fun (m:{let x:M.F(Int)})->m.x) in true end in (p:proof_of let _=(fun (m:{let x:M.F(Bool)})->m.x) in true end)|},
+    ),
+    no_marks_test(
+      "A statement and its proof type read the same quoted signature",
+      {|let p=proof_object ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end in (p:proof_of ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end)|},
     ),
     no_marks_test(
       "Two names of the same type agree inside a proposition",
