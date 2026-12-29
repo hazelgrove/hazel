@@ -8439,23 +8439,12 @@ let has_fold = (z: Zipper.t): bool =>
   );
 
 let fold_tests = [
-  /* A projector stands for a whole term, and a header has no body for
-     the `in` to take. */
   test_case(
-    "A let header without its body doesn't fold",
+    "A let header folds without its body",
     `Quick,
     () => {
       let z = parse_zipper("let x = 1 in\n§let y = 2 in¦\nx + y");
-      check(
-        bool,
-        "fold refused",
-        true,
-        switch (perform_one(fold, z)) {
-        | Error(Cant_project) => true
-        | Ok(_)
-        | Error(_) => false
-        },
-      );
+      check(bool, "folded", true, has_fold(perform(z, [fold])));
     },
   ),
   test_case(

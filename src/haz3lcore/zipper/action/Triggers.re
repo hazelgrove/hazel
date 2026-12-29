@@ -229,7 +229,9 @@ let refractor_to_invoke_text =
   };
 
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
-  refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
+  FoldRegion.is_open(pr)
+    ? Piece.unparenthesize(pr.syntax)
+    : refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
@@ -318,10 +320,10 @@ let destruct = (z: t): option(t) =>
       | (Color, _) => Piece.unparenthesize(syntax)
       };
     /* A probe on the projector is one on its code now. */
-    replace_left(~l, last, z)
-    |> ProjectorPerform.migrate_refractor(
-         id,
-         Segment.root_id(Segment.skel(last), last),
+    let z = replace_left(~l, last, z);
+    Segment.root_id_opt(last)
+    |> Option.value_map(~default=z, ~f=term =>
+         ProjectorPerform.migrate_refractor(id, term, z)
        )
     |> Option.some;
   | _ => None

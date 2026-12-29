@@ -542,6 +542,9 @@ let term_of_piece =
   | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     tile(Piece.id(p), z)
+  | Projector(pr)
+      when Piece.is_region(pr) && (defs_exclude_bodies || case_rules) =>
+    tile(pr.id, z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
   | Tile(_)

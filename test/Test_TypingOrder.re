@@ -1356,6 +1356,17 @@ let any_order = {
 let with_fold_as_operand = (~root: Sort.t=Exp, text, z) =>
   switch (fold_of(z)) {
   | None => (text, read_whole(~root, text), z)
+  | Some(pr) when Piece.is_region(pr) =>
+    let edge = () => Piece.Secondary(Haz3lcore.Secondary.mk_space(Id.mk()));
+    let opened = (
+      fun
+      | Piece.Projector(pr) =>
+        [edge(), ...Piece.unparenthesize(pr.syntax)] @ [edge()]
+      | (Tile(_) | Secondary(_) | Grout(_)) as p => [p]
+    );
+    let z = Zipper.MapPiece.go(opened, z);
+    let text = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+    (text, read_whole(~root, text), z);
   | Some(pr) =>
     let word = {|"fold"|};
     let operand = Piece.mk_tile(Form.classify_label(Exp, [word]), []);

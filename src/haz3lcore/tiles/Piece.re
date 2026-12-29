@@ -35,6 +35,40 @@ let sort =
     _ => (Sort.Any, []),
   );
 
+let rec shapes = (p: t): option(Nibs.shapes) =>
+  switch (p) {
+  | Secondary(_) => None
+  | Grout(g) => Some(Grout.shapes(g))
+  | Tile(t) => Some(Tile.shapes(t))
+  | Projector(pr) => Some(projector_shapes(pr))
+  }
+and projector_shapes = (pr: projector): Nibs.shapes =>
+  switch (pr.kind) {
+  | Fold =>
+    let ends = List.filter_map(unparenthesize(pr.syntax), ~f=shapes);
+    switch (ends, List.last(ends)) {
+    | ([(l, _), ..._], Some((_, r))) => (l, r)
+    | _ => ProjectorCore.shapes(pr)
+    };
+  | _ => ProjectorCore.shapes(pr)
+  };
+
+let is_region = (pr: projector): bool =>
+  switch (projector_shapes(pr)) {
+  | (Convex, Convex) => false
+  | _ => true
+  };
+
+let region_head = (pr: projector): option(Id.t) =>
+  is_region(pr)
+    ? List.find_map(unparenthesize(pr.syntax), ~f=p =>
+        switch (p) {
+        | Tile(t) => Some(t.id)
+        | _ => None
+        }
+      )
+    : None;
+
 let nibs =
   get(
     _ => None,
@@ -55,7 +89,7 @@ let nibs =
     },
     t => Some(Tile.nibs(t)),
     p => {
-      let (l, r) = ProjectorCore.shapes(p);
+      let (l, r) = projector_shapes(p);
       Some(
         Nib.(
           {
@@ -104,14 +138,6 @@ let disassemble = (p: t): segment =>
   | Projector(_) => [p]
   | Tile(t) => Tile.disassemble(t)
   };
-
-let shapes =
-  get(
-    _ => None,
-    g => Some(Grout.shapes(g)),
-    t => Some(Tile.shapes(t)),
-    p => Some(ProjectorCore.shapes(p)),
-  );
 
 let is_convex = (p: t): bool =>
   switch (shapes(p)) {

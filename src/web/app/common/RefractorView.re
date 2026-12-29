@@ -10,18 +10,20 @@ open Util.WebUtil;
 
 /* Refractor positioning: place at the right edge of the underlying term */
 let measurement_of_term =
-    (id: Id.t, term_data: TermData.t, measured: Measured.t)
-    : option(Measured.measurement) =>
-  switch (TermData.extreme_measures(id, term_data, measured)) {
-  | None => None
-  | Some((_l, r)) =>
-    Some(
-      Measured.{
-        origin: r,
-        last: r,
-      },
-    )
+    (id: Id.t, syntax: CachedSyntax.t): option(Measured.measurement) => {
+  let at_end = (r: Util.Point.t) =>
+    Measured.{
+      origin: r,
+      last: r,
+    };
+  switch (TermData.extreme_measures(id, syntax.term_data, syntax.measured)) {
+  | Some((_, r)) => Some(at_end(r))
+  | None =>
+    CachedSyntax.fold_of_term(id, syntax)
+    |> Option.bind(~f=Measured.find_pr_opt(_, syntax.measured))
+    |> Option.map(~f=(m: Measured.measurement) => at_end(m.last))
   };
+};
 
 /* Build refractor data from editor state.
  * This is analogous to ProjectorView.Model.mk but specialized for refractors.
@@ -59,7 +61,7 @@ let mk_data =
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
   |> List.filter_map(~f=((id, entry)) =>
-       measurement_of_term(id, term_data, measured)
+       measurement_of_term(id, syntax)
        |> Option.map(~f=measurement => (id, entry, measurement))
      )
   |> Globals.VisibleRows.filter(visible, _, ((id, _, measurement)) =>

@@ -24,10 +24,7 @@ open OptUtil.Syntax;
  * this is the same as would happen if unparenthesizing a subterm. */
 
 /* Get the root term ID from a segment, if it's a well-formed term */
-let seg_root_id = (seg: Base.segment): option(Id.t) =>
-  try(Some(Segment.root_id(Segment.skel(seg), seg))) {
-  | _ => None
-  };
+let seg_root_id = Segment.root_id_opt;
 
 /* Initialize a projector on a segment. For projectors with
  * elaborate_syntax=true, if the raw syntax doesn't pass init,
@@ -69,6 +66,11 @@ let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
     |> ZipperBase.add_manual(~model=entry.model, to_id, entry.kind)
   };
 
+let migrate_refractors = (moved: list((Id.t, Id.t)), z: Zipper.t): Zipper.t =>
+  List.fold(moved, ~init=z, ~f=(z, (from_id, to_id)) =>
+    migrate_refractor(from_id, to_id, z)
+  );
+
 /* A projector stands for the same code, but it is an operand, whatever it
  * shows: what follows the `x : Int` of `x : Int -> Bool` is no type's any
  * more, nor what follows one again after an `x : Int` that is no longer
@@ -76,6 +78,11 @@ let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
 let replace_with =
     (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t =>
   Zipper.replace_selected(focus, [piece], z);
+
+let open_fold = (pr: Base.projector, focus: Direction.t, z: Zipper.t) => {
+  let (seg, opened) = FoldSpan.unfold_all([Projector(pr)]);
+  z |> migrate_refractors(opened) |> Zipper.replace_and_select(focus, seg);
+};
 
 let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
   let seg = Piece.unparenthesize(piece);
@@ -282,20 +289,34 @@ let go =
       ~case_rules=false,
     );
 
+  let select_projectable = (z: Zipper.t): option(Zipper.t) =>
+    switch (Indicated.for_decoration(z)) {
+    | Some({ piece: Projector({ kind: Fold, id, _ }), _ }) =>
+      Select.tile(id, z)
+    | _ => select_term(z)
+    };
+
   let setup_selection = (z: Zipper.t): option((Direction.t, Zipper.t)) =>
     Selection.is_empty(z.selection)
-      ? switch (select_term(z), Indicated.direction(z)) {
+      ? switch (select_projectable(z), Indicated.direction(z)) {
         | (Some(z), Some(d)) => Some((Direction.toggle(d), z))
         | _ => None
         }
       : Some((z.selection.focus, z));
 
-  let set_indicated =
-      (z: Zipper.t, kind: ProjectorCore.Kind.t): option(Zipper.t) => {
+  let fold_selection = (z: Zipper.t): option(Zipper.t) => {
+    let+ { zipper, moved, _ } = FoldSpan.fold_selection(z);
+    migrate_refractors(moved, zipper);
+  };
+
+  let set_term = (z: Zipper.t, kind: ProjectorCore.Kind.t): option(Zipper.t) => {
     /* If not projected, project. If already same kind, remove. If other kind, change.
      * Also migrate any refractor on the term to/from the projector. */
     let* (focus, z) = setup_selection(z);
     switch (z.selection.content) {
+    | [Projector({ kind: Fold, _ } as pr)]
+        when ProjectorCore.Kind.equal(kind, Fold) =>
+      Some(open_fold(pr, focus, z))
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       /* Remove projector: restore original syntax */
       let restore_syntax = pr.syntax;
@@ -320,6 +341,10 @@ let go =
          projector stands for a whole term, so a selection that isn't one,
          like a `let ... in` header without its body, doesn't project:
          the code around it would expect the missing part. */
+      let (seg, opened) =
+        ProjectorCore.Kind.equal(kind, Fold)
+          ? FoldSpan.unfold_all(seg) : (seg, []);
+      let z = migrate_refractors(opened, z);
       let* term_id = seg_root_id(seg);
       let+ piece = init(kind, seg, ~elaborated);
       let z =
@@ -331,9 +356,18 @@ let go =
     };
   };
 
+  let set_indicated =
+      (z: Zipper.t, kind: ProjectorCore.Kind.t): option(Zipper.t) =>
+    switch (ProjectorCore.Kind.equal(kind, Fold) ? fold_selection(z) : None) {
+    | Some(z) => Some(z)
+    | None => set_term(z, kind)
+    };
+
   let remove_indicated = (z: Zipper.t): option(Zipper.t) => {
     let* (focus, z) = setup_selection(z);
     switch (z.selection.content) {
+    | [Projector({ kind: Fold, _ } as pr)] =>
+      Some(open_fold(pr, focus, z))
     | [Projector(pr)] =>
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
@@ -716,6 +750,7 @@ let revalidate_projectors_in_segment =
       );
     | Grout(_)
     | Secondary(_) => (z, [piece], false)
+    | Projector(pr) when FoldRegion.is_open(pr) => (z, [piece], false)
     | Projector(pr) =>
       let inner0 = Piece.unparenthesize(pr.syntax);
       let (z1, inner_seg, inner_ch) = go_seg(z, inner0);

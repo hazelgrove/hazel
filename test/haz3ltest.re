@@ -126,6 +126,7 @@ let suites =
     @ Test_ProblemCollection.tests
     @ Test_LabelMarks.tests
     @ [Test_TermData.tests]
+    @ [Test_FoldSpan.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
     @ [Test_HazelDOM.tests]

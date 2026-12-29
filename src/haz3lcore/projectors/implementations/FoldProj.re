@@ -60,7 +60,11 @@ module M: Projector = {
 
   let hover_view = (view_seg: View.seg, m, info: info) => {
     let seg = Segment.unparenthesize(info.syntax);
-    let sort = Segment.sort_of(Segment.skel(seg), seg);
+    let sort =
+      switch (Segment.skel(seg)) {
+      | skel => Segment.sort_of(skel, seg)
+      | exception _ => Sort.Exp
+      };
     div(
       ~attrs=[
         Attr.classes(

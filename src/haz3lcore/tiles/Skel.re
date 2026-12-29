@@ -103,7 +103,7 @@ module Stacks = {
       (Concave(prec), Concave(prec));
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
     | Tile(t) => Tile.shapes(t)
-    | Projector(pr) => ProjectorCore.shapes(pr)
+    | Projector(pr) => Piece.projector_shapes(pr)
     | Secondary(_) => raise(Input_contains_secondary)
     };
 

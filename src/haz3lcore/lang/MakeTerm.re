@@ -2874,12 +2874,55 @@ let reset = (~masks=Id.Map.empty, ()) => {
   pending_lexeme := None;
 };
 
+let show_regions = (flat: FoldRegion.flat): unit => {
+  let as_shown = FoldRegion.as_shown(flat);
+  term_data :=
+    Id.Map.mapi(term_data^, ~f=(~key, ~data as d: TermData.data) =>
+      {
+        ...d,
+        base_seg: as_shown(d.base_seg),
+        root_piece:
+          Id.Map.find(flat.owner, key) |> Option.value(~default=d.root_piece),
+      }
+    );
+  Id.Map.iter(flat.hosts, ~f=pr =>
+    projectors := Id.Map.set(projectors^, ~key=pr.id, ~data=pr)
+  );
+  List.iter(
+    flat.regions,
+    ~f=pr => {
+      log_projector(pr);
+      Option.iter(
+        FoldRegion.head(pr),
+        ~f=head => {
+          Option.iter(Id.Map.find(map^, head), ~f=term =>
+            map := Id.Map.set(map^, ~key=pr.id, ~data=term)
+          );
+          Option.iter(Id.Map.find(term_data^, head), ~f=d =>
+            term_data :=
+              Id.Map.set(
+                term_data^,
+                ~key=pr.id,
+                ~data={
+                  ...d,
+                  root_piece: Projector(pr),
+                },
+              )
+          );
+        },
+      );
+    },
+  );
+};
+
 /* Unmemoized parse. ~masks carries shard provenance from canonical
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
 let go_impl =
     (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+  let flat = FoldRegion.flatten(seg);
+  let seg = flat.seg;
   reset(~masks, ());
   Fun.protect(
     ~finally=() => reset(),
@@ -2889,6 +2932,9 @@ let go_impl =
       let term =
         exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg));
       consolidate_adopted();
+      if (!List.is_empty(flat.regions)) {
+        show_regions(flat);
+      };
       {
         term,
         term_data: term_data^,
@@ -2926,67 +2972,69 @@ let for_projection =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    (seg: Segment.t) =>
-    if (!Segment.deep_tile_complete(seg)) {
-      None; /* Returns None if any subsegment contains incomplete tiles */
-    } else if (Segment.is_padded(seg)) {
-      None; /* Returns None if the segment has secondary around it */
-    } else {
-      switch (Segment.skel(seg)) {
-      | exception _ => None /* Returns None if any subsegment is non-convex */
-      | skel =>
-        let sort = Segment.sort_of(skel, seg);
-        Fun.protect(
-          ~finally=() => reset(),
-          () => {
-            let unsorted = unsorted(sort, skel, seg);
-            /* A bare tuple is no term in isolation, as its commas belong to
-             * the brackets around it. That is so of no other form, whatever
-             * it is: hence the second arm of each match on a term below. */
-            switch (sort) {
-            | Drv(_) =>
-              switch (drv_exp(unsorted)) {
-              | { term: Tuple(_), _ } => None
-              | e => Some(Grammar.Drv(Exp(e)))
-              }
-            | Exp =>
-              switch (exp(unsorted)) {
-              | { term: Tuple(_), _ } => None
-              | e => Some(Grammar.Exp(e))
-              }
-            | Pat =>
-              switch (pat(unsorted)) {
-              | { term: Tuple(_), _ } => None
-              | p => Some(Pat(p))
-              }
-            | Typ =>
-              switch (typ(unsorted)) {
-              | { term: Prod(_), _ } => None
-              | t => Some(Typ(t))
-              }
-            | TPat => Some(TPat(tpat(unsorted)))
-            /* Rul case below prevents returning pseudo-terms
-             * consisting of case scrutinee + rule(s) */
-            | Rul => None
-            | Mod => Some(Mod(mod_(unsorted)))
-            | Sig => Some(Sig(sig_(unsorted)))
-            | MPat => Some(MPat(mpat(unsorted)))
-            | Hyp => Some(Hyp(hyp(unsorted)))
-            | Label => Some(Label(label(sort, unsorted)))
-            /* Default unresolved sort to Exp, matching go_s above.
-             * Reject bare Tuple(_) for the same reason as the Exp
-             * branch: at top level it isn't well-structured in
-             * isolation. */
-            | Any =>
-              switch (exp(unsorted)) {
-              | { term: Tuple(_), _ } => None
-              | e => Some(Grammar.Exp(e))
-              }
-            };
-          },
-        );
+    (seg: Segment.t) => {
+      let seg = FoldRegion.plain(seg);
+      if (!Segment.deep_tile_complete(seg)) {
+        None; /* Returns None if any subsegment contains incomplete tiles */
+      } else if (Segment.is_padded(seg)) {
+        None; /* Returns None if the segment has secondary around it */
+      } else {
+        switch (Segment.skel(seg)) {
+        | exception _ => None /* Returns None if any subsegment is non-convex */
+        | skel =>
+          let sort = Segment.sort_of(skel, seg);
+          Fun.protect(
+            ~finally=() => reset(),
+            () => {
+              let unsorted = unsorted(sort, skel, seg);
+              /* A bare tuple is no term in isolation, as its commas belong to
+               * the brackets around it. That is so of no other form, whatever
+               * it is: hence the second arm of each match on a term below. */
+              switch (sort) {
+              | Drv(_) =>
+                switch (drv_exp(unsorted)) {
+                | { term: Tuple(_), _ } => None
+                | e => Some(Grammar.Drv(Exp(e)))
+                }
+              | Exp =>
+                switch (exp(unsorted)) {
+                | { term: Tuple(_), _ } => None
+                | e => Some(Grammar.Exp(e))
+                }
+              | Pat =>
+                switch (pat(unsorted)) {
+                | { term: Tuple(_), _ } => None
+                | p => Some(Pat(p))
+                }
+              | Typ =>
+                switch (typ(unsorted)) {
+                | { term: Prod(_), _ } => None
+                | t => Some(Typ(t))
+                }
+              | TPat => Some(TPat(tpat(unsorted)))
+              /* Rul case below prevents returning pseudo-terms
+               * consisting of case scrutinee + rule(s) */
+              | Rul => None
+              | Mod => Some(Mod(mod_(unsorted)))
+              | Sig => Some(Sig(sig_(unsorted)))
+              | MPat => Some(MPat(mpat(unsorted)))
+               | Hyp => Some(Hyp(hyp(unsorted)))
+              | Label => Some(Label(label(sort, unsorted)))
+              /* Default unresolved sort to Exp, matching go_s above.
+               * Reject bare Tuple(_) for the same reason as the Exp
+               * branch: at top level it isn't well-structured in
+               * isolation. */
+              | Any =>
+                switch (exp(unsorted)) {
+                | { term: Tuple(_), _ } => None
+                | e => Some(Grammar.Exp(e))
+                }
+              };
+            },
+          );
+        };
       };
-    }
+    },
   );
 
 /* Retain the exact completion that supplied semantic hole IDs. A separate

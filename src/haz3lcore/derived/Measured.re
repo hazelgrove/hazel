@@ -77,6 +77,7 @@ type t = {
   grout: Id.Map.t(measurement),
   secondary: Id.Map.t(measurement),
   projectors: Id.Map.t(measurement),
+  folded: Id.Map.t(Id.t),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
@@ -86,6 +87,7 @@ let empty = {
   grout: Id.Map.empty,
   secondary: Id.Map.empty,
   projectors: Id.Map.empty,
+  folded: Id.Map.empty,
   rows: Rows.empty,
   piece_rows: [],
 };
@@ -116,9 +118,26 @@ let add_w = (w: Secondary.t, m, map) => {
   ...map,
   secondary: map.secondary |> Id.Map.set(~key=w.id, ~data=m),
 };
+let rec hide_in = (fold: Id.t, seg: Segment.t, folded) =>
+  List.fold(seg, ~init=folded, ~f=(folded, p: Piece.t) =>
+    switch (p) {
+    | Secondary(_) => folded
+    | Projector(pr) when FoldRegion.is_open(pr) =>
+      hide_in(fold, Piece.unparenthesize(pr.syntax), folded)
+    | Projector(_)
+    | Tile(_)
+    | Grout(_) => Id.Map.set(folded, ~key=Piece.id(p), ~data=fold)
+    }
+  );
+
 let add_pr = (p: Base.projector, m, map) => {
   ...map,
   projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
+  folded:
+    switch (p.kind) {
+    | Fold => hide_in(p.id, Piece.unparenthesize(p.syntax), map.folded)
+    | _ => map.folded
+    },
 };
 
 let add_row = (row: int, shape: Rows.shape, map) => {
@@ -215,6 +234,15 @@ let is_laid_out = (p: Piece.t, map: t): bool =>
     p => Id.Map.mem(map.projectors, p.id),
     p,
   );
+
+let has_id = (id: Id.t, map: t): bool =>
+  Id.Map.mem(map.tiles, id)
+  || Id.Map.mem(map.projectors, id)
+  || Id.Map.mem(map.grout, id)
+  || Id.Map.mem(map.secondary, id);
+
+let shown_id = (id: Id.t, map: t): option(Id.t) =>
+  has_id(id, map) ? Some(id) : Id.Map.find(map.folded, id);
 
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {

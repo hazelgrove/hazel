@@ -421,8 +421,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
 
 /* The error ids of [src], split by whether they are measured, with the
    nodes Arms.Errors draws for an id under the given settings. */
-let error_arms = (src: string) => {
-  let editor = editor_of_src(src);
+let error_arms_of = (editor: Haz3lcore.Editor.Model.t) => {
   let statics = statics_of_editor(editor);
   let (measured_ids, unmeasured_ids) =
     List.partition_tf(statics.error_ids, ~f=id =>
@@ -439,6 +438,8 @@ let error_arms = (src: string) => {
     );
   (measured_ids, unmeasured_ids, nodes);
 };
+
+let error_arms = (src: string) => error_arms_of(editor_of_src(src));
 
 /* Check [f] under every error colour and indication style. */
 let each_error_style = f =>
@@ -460,6 +461,43 @@ let error_arms_measured = () => {
         true,
         nodes(~is_warning, ~simple_indication, id) != [],
       )
+    )
+  );
+};
+
+let error_arms_around_folds = () => {
+  let selected =
+    Test_Editing.parse_zipper(
+      "let [p] = [3] in §let c = 2 in let d = 3 in¦ p",
+    );
+  let folded =
+    Haz3lcore.FoldSpan.fold_selection(selected) |> Option.value_exn;
+  let editor = Haz3lcore.Editor.Model.mk(folded.zipper, ~root=Exp);
+  let (measured_ids, _, nodes) = error_arms_of(editor);
+  check(
+    bool,
+    "the let around the folds has an error",
+    true,
+    measured_ids != [],
+  );
+  each_error_style((~is_warning, ~simple_indication) =>
+    List.iter(measured_ids, ~f=id =>
+      check(
+        bool,
+        "it draws nodes",
+        true,
+        nodes(~is_warning, ~simple_indication, id) != [],
+      )
+    )
+  );
+  Haz3lcore.Id.Map.iter_keys(editor.syntax.terms, ~f=id =>
+    ignore(
+      Web.Highlight.color(
+        ~syntax=editor.syntax,
+        ~font_metrics=Web.FontMetrics.init,
+        [],
+        id,
+      ),
     )
   );
 };
@@ -1025,6 +1063,11 @@ let nearest_measured_id_cases = [
     "a measured error draws an arm, with or without Simple Indication",
     `Quick,
     error_arms_measured,
+  ),
+  test_case(
+    "an error around folded lines draws, and so does every term",
+    `Quick,
+    error_arms_around_folds,
   ),
   test_case(
     "an error inside a fold draws no arm, with or without Simple Indication",

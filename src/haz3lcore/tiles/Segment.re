@@ -247,8 +247,59 @@ let pieces_searched = ref(0);
    a segment can have tens of thousands of pieces, and a browser's stack does
    not take that many frames. A [_uni] function stops at the first tile that
    another sort's run has, and also returns the shape there and the rest. */
+let as_region = (p: Piece.t): option((t, t => Piece.t)) =>
+  switch (p) {
+  | Projector({ syntax: Tile({ children: [child], _ } as t), _ } as pr)
+      when Piece.is_region(pr) =>
+    Some((
+      child,
+      (
+        child =>
+          Projector({
+            ...pr,
+            syntax:
+              Tile({
+                ...t,
+                children: [child],
+              }),
+          })
+      ),
+    ))
+  | Projector(_)
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_) => None
+  };
+
+let through_regions = (f: t => t, seg: t): t => {
+  let regions = List.map(seg, ~f=as_region);
+  if (List.exists(regions, ~f=Option.is_some)) {
+    let opened =
+      List.map2_exn(seg, regions, ~f=(p, region) =>
+        Option.value_map(region, ~default=[p], ~f=fst)
+      );
+    let (_, closed) =
+      List.fold_map(
+        List.zip_exn(opened, regions),
+        ~init=f(List.concat(opened)),
+        ~f=(rest, (contents, region)) => {
+          let (own, rest) = List.split_n(rest, List.length(contents));
+          (
+            rest,
+            Option.value_map(region, ~default=own, ~f=((_, close)) =>
+              [close(own)]
+            ),
+          );
+        },
+      );
+    List.concat(closed);
+  } else {
+    f(seg);
+  };
+};
+
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t): t =>
-  List.rev(remold_onto([], shape, seg, s))
+  through_regions(seg => List.rev(remold_onto([], shape, seg, s)), seg)
 and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   switch (s) {
   | Drv(_) => remold_template(s, acc, shape, seg)
@@ -508,7 +559,12 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
     | Secondary(_)
     | Grout(_) => remold_template(sort, [hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_template(sort, [hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_template(
+        sort,
+        [hd, ...acc],
+        snd(Piece.projector_shapes(p)),
+        tl,
+      )
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       /* Such as a `let` typed after a derivation whose `end` is missing. */
@@ -560,7 +616,7 @@ and remold_template_uni =
       remold_template_uni(
         sort,
         [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
+        snd(Piece.projector_shapes(p)),
         tl,
         parent_sorts,
       )
@@ -616,7 +672,7 @@ and remold_typ = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_typ([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_typ([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_typ([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_operand(Typ, shape, t, tl)) {
       | None => remold_after_tile(Typ, acc, remold_stray(shape, t), tl)
@@ -640,7 +696,7 @@ and remold_typ_uni =
     | Projector(p) =>
       remold_typ_uni(
         [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
+        snd(Piece.projector_shapes(p)),
         tl,
         parent_sorts,
       )
@@ -699,7 +755,7 @@ and remold_pat_uni =
     | Projector(p) =>
       remold_pat_uni(
         [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
+        snd(Piece.projector_shapes(p)),
         tl,
         parent_sorts,
       )
@@ -744,7 +800,7 @@ and remold_pat = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_pat([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_pat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_pat([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
       | None => remold_after_tile(Pat, acc, remold_stray(shape, t), tl)
@@ -769,7 +825,7 @@ and remold_tpat = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_tpat([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_tpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_tpat([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
       | None => remold_after_tile(TPat, acc, remold_stray(shape, t), tl)
@@ -797,7 +853,7 @@ and remold_exp_uni =
     | Projector(p) =>
       remold_exp_uni(
         [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
+        snd(Piece.projector_shapes(p)),
         tl,
         parent_sorts,
       )
@@ -882,7 +938,7 @@ and remold_rul = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_rul([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_rul([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_rul([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(Rul, shape, t)) {
       | Some(t) when !Tile.has_end(Right, t) =>
@@ -921,7 +977,7 @@ and remold_exp = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_exp([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_exp([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_exp([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_operand(Exp, shape, t, tl)) {
       | None => remold_after_tile(Exp, acc, remold_stray(shape, t), tl)
@@ -962,7 +1018,7 @@ and remold_mod = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_mod([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_mod([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_mod([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
@@ -1015,7 +1071,7 @@ and remold_sig = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_sig([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_sig([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_sig([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
       | None =>
@@ -1061,7 +1117,7 @@ and remold_mpat_uni =
     | Projector(p) =>
       remold_mpat_uni(
         [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
+        snd(Piece.projector_shapes(p)),
         tl,
         parent_sorts,
       )
@@ -1117,7 +1173,7 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => remold_mpat([hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_mpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_mpat([hd, ...acc], snd(Piece.projector_shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None =>
@@ -1365,7 +1421,7 @@ and regrout_affix =
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
-            ProjectorCore.shapes(pr) |> (d == Left ? Tuple2.swap : Fn.id);
+            Piece.projector_shapes(pr) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
@@ -2536,6 +2592,11 @@ let sort_of = (skel: Skel.t, seg: t): Sort.t =>
 let root_id = (skel: Skel.t, seg: t): Id.t =>
   skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
 
+let root_id_opt = (seg: t): option(Id.t) =>
+  try(Some(root_id(skel(seg), seg))) {
+  | _ => None
+  };
+
 /* Whether `f` holds of a piece, in the tiles' children too. */
 let exists_deep = (~f: Piece.t => bool) => {
   let rec search = (pieces: t) =>
@@ -2568,7 +2629,11 @@ let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
 let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   /* If piece is anything other than a Tile, and override sort is not
    * specified, sort will be Any (see Piece.Sort) */
-  let sort = Option.value(sort, ~default=sort_of(skel(seg), seg));
+  let sort =
+    switch (sort) {
+    | Some(sort) => sort
+    | None => sort_of(skel(seg), seg)
+    };
   mk_duo(sort, seg);
 };
 

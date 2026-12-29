@@ -291,17 +291,6 @@ module Cook = (C: Projector) : Cooked => {
   let init = any => C.init(any) |> Option.map(~f=serialize_m);
   let focusable = C.focusable;
   let elaborate_syntax = C.elaborate_syntax;
-  let view = (args: View.args(model, action)) =>
-    C.view({
-      model: deserialize_m(args.model),
-      info: args.info,
-      local: a => args.local(serialize_a(a)),
-      parent: args.parent,
-      view_seg: args.view_seg,
-      view_typ: args.view_typ,
-      status: args.status,
-      core_settings: args.core_settings,
-    });
   /* Memoize the per-refractor sexp parse by exact model string (called on
    * every shape refresh, mostly with unchanged strings). Bounded cache. */
   let placeholder_models: Hashtbl.t(string, C.model) =
@@ -317,8 +306,19 @@ module Cook = (C: Projector) : Cooked => {
       Hashtbl.set(placeholder_models, ~key=s, ~data=m);
       m;
     };
+  let view = (args: View.args(model, action)) =>
+    C.view({
+      model: parse_model_memo(args.model),
+      info: args.info,
+      local: a => args.local(serialize_a(a)),
+      parent: args.parent,
+      view_seg: args.view_seg,
+      view_typ: args.view_typ,
+      status: args.status,
+      core_settings: args.core_settings,
+    });
   let placeholder = m => m |> parse_model_memo |> C.placeholder;
   let update = (m, i, a) =>
-    C.update(m |> deserialize_m, i, a |> deserialize_a) |> serialize_m;
-  let error = (m, i) => C.error(m |> deserialize_m, i);
+    C.update(m |> parse_model_memo, i, a |> deserialize_a) |> serialize_m;
+  let error = (m, i) => C.error(m |> parse_model_memo, i);
 };

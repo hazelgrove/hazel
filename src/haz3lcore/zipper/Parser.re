@@ -339,7 +339,7 @@ let cut_at_blank =
     | [Grout(_) as p, ...rest] =>
       go(~cut, ~next, ~at_root, ~due=false, ~shape, [p, ...before], rest)
     | [Projector(pr) as p, ...rest] =>
-      let (l, r) = ProjectorCore.shapes(pr);
+      let (l, r) = Piece.projector_shapes(pr);
       let is_operand =
         Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
       let next = at_root && is_operand ? Some((before, seg)) : next;

@@ -36,6 +36,7 @@ let mk:
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
+let fold_of_term: (Id.t, t) => option(Base.projector);
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:

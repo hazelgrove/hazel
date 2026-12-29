@@ -25,7 +25,7 @@ let shard_svg =
       ),
       None,
     )
-  | Projector(p) => p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes
+  | Projector(p) => p |> Piece.projector_shapes |> ShardDec.tips_of_shapes
   },
 );
 
@@ -110,6 +110,8 @@ let segment_rows =
     let tag = item => Option.map(~f=x => (x, item));
     let shard_data =
       switch (p) {
+      | _ when !Measured.is_laid_out(p, measured) =>
+        of_hidden(~start_shape, p)
       | Tile(t) => of_tile(~start_shape, t)
       | Projector(p) => of_projector(~start_shape, p)
       | Grout(g) => [
@@ -204,8 +206,17 @@ let segment_rows =
       };
     (next_start_shape, shard_data);
   }
-  and of_tile = (~start_shape, t: Tile.t): list(option(_)) => {
-    let shards = Measured.find_shards(~msg="sel_of_tile", t, measured);
+  and of_hidden = (~start_shape, p: Piece.t): list(option(_)) =>
+    Measured.shown_id(Piece.id(p), measured)
+    |> Option.bind(~f=Id.Map.find(measured.projectors))
+    |> Option.map(~f=m => Some((shard_svg(~start_shape, m, p), Content)))
+    |> Option.to_list
+  and of_tile = (~start_shape, t: Tile.t): list(option(_)) =>
+    switch (Id.Map.find(measured.tiles, t.id)) {
+    | None => []
+    | Some(shards) => of_measured_tile(~start_shape, t, shards)
+    }
+  and of_measured_tile = (~start_shape, t: Tile.t, shards): list(option(_)) => {
     let tile_shards =
       shards
       |> List.filter_map(~f=((i, m)) =>

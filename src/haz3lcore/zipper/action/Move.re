@@ -233,13 +233,16 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
  * left, or else the right. None if it is indicated at neither. */
 let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
-  let* indicated_id = Indicated.index(z_l);
-  if (id == indicated_id) {
+  let indicates = z =>
+    Option.equal(Id.equal, Indicated.index(z), Some(id))
+    || Option.exists(Indicated.for_index(z), ~f=({ piece, _ }) =>
+         Id.equal(Piece.id(piece), id)
+       );
+  if (indicates(z_l)) {
     Some(z_l);
   } else {
     let* z_r = jump_to_side_of_id(Right, z, id);
-    let* indicated_id = Indicated.index(z_r);
-    id == indicated_id ? Some(z_r) : None;
+    indicates(z_r) ? Some(z_r) : None;
   };
 };
 

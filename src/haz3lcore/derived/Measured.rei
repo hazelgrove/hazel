@@ -28,6 +28,7 @@ type t = {
   grout: Util.Id.Map.t(measurement),
   secondary: Util.Id.Map.t(measurement),
   projectors: Util.Id.Map.t(measurement),
+  folded: Util.Id.Map.t(Util.Id.t),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)),
 };
@@ -45,6 +46,7 @@ let find_p: (~msg: string=?, Piece.t, t) => measurement;
 /* Whether the piece has a place on screen. The syntax inside a projector has
    none, and then `find_p` and the like raise. */
 let is_laid_out: (Piece.t, t) => bool;
+let shown_id: (Util.Id.t, t) => option(Util.Id.t);
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
 type row_content_ = {
