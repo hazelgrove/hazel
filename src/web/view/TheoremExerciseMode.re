@@ -379,7 +379,7 @@ module Update = {
       },
     };
     let theorem =
-      switch (Model.redefinitions(model)) {
+      switch (Option.filter(Model.redefinitions(model), ~f=_ => false)) {
       | None =>
         model.cells.theorem
         |> CellEditor.Update.calculate(
