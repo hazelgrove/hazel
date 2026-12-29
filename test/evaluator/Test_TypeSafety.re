@@ -1196,6 +1196,36 @@ let operations = () => {
     );
   let wrap = (c, v) => Exp.temp(Ap(Forward, tag(c), v));
   let eq = (x, y) => Exp.temp(BinOp(Poly(Equals), x, y));
+  let values = (x, y) =>
+    Exp.fresh(
+      Module([Mod.fresh(ModVal(x, n(1))), Mod.fresh(ModVal(y, n(2)))]),
+    );
+  expect_stop(
+    "module members compare by name",
+    false,
+    eq(values("x", "y"), values("y", "x")),
+  );
+  let evidence = ty =>
+    Exp.fresh(
+      Module([
+        Mod.fresh(
+          ModType(
+            TPat.fresh(Var(TyVar.of_written("T"))),
+            Typ.temp(Atom(ty)),
+          ),
+        ),
+      ]),
+    );
+  expect_stop(
+    "matching manifest types",
+    false,
+    eq(evidence(Int), evidence(Int)),
+  );
+  expect_stop(
+    "incompatible manifest types",
+    true,
+    eq(evidence(Int), evidence(Bool)),
+  );
   let left = wrap("A", n(0));
   let right = wrap("A", Exp.temp(Atom(Bool(true))));
   let pair = (k, v) => Exp.temp(Tuple([Unlabeled(n(k)), Unlabeled(v)]));
@@ -1698,6 +1728,13 @@ let tests = (
     ),
     holds_of("({ let x = 1; ? } : ?).x"),
     holds_of("({ ?; let x = 1 } : ?).x"),
+    holds_of(
+      ~speed=`Quick,
+      "type S=+A(?) + B in [A({type T=Int}), B] == [B, A({type T=Bool})]",
+    ),
+    holds_of(
+      "type S=+A(?) + B in [(A({type T=Int}),3),(B,2)] == [(B,3),(A({type T=Bool}),2)]",
+    ),
     holds_of("{ let a = (a=false) }"),
     holds_of("{ let a = case ? | x => (a=x) end }"),
     /* 2955 */
