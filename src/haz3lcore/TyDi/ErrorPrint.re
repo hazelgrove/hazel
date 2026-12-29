@@ -343,27 +343,35 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
-let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
+let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) => {
+  /* fun_in reports the offending type, even through an alias, tuple,
+     sum or list. A member may contain it several levels down. */
+  let kind =
+    switch (Typ.term_of(found.ty)) {
+    | ProofOf(_) => "proof"
+    | _ => "function"
+    };
   [Text("Values of type "), Typ(ty), Text(" cannot be compared: ")]
   @ (
     switch (found.members) {
     | [] when Typ.fast_equal(ty, found.ty) => [
-        Text("functions have no equality"),
+        Text(kind ++ "s have no equality"),
       ]
     | [] => [
-        Text("the function type "),
+        Text("the " ++ kind ++ " type "),
         Typ(found.ty),
         Text(" has no equality"),
       ]
     | members => [
-        Text("member "),
+        Text("the type of member "),
         Code(String.concat(~sep=".", members)),
-        Text(" has the function type "),
+        Text(" includes the " ++ kind ++ " type "),
         Typ(found.ty),
         Text(", which has no equality"),
       ]
     }
   );
+};
 
 let member_not_found_string = (~ctx, what, not_found) =>
   string_of_parts(ctx, member_not_found_parts(what, not_found));
