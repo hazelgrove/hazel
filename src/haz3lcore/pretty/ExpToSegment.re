@@ -4020,6 +4020,8 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
    subterms). The printer is not the place to enforce evaluator invariants:
    after printing, freshen every piece whose id was already emitted, keeping
    the FIRST occurrence's id so sample→source linking and marks still work.
+   But a grout gives way to a tile that comes later: a printed grout can have
+   the id of the unfinished form beside it, and it is the form that is meant.
 
    Two things may share an id. The shards of one tile can be split across
    pieces: only a repeated (id, shard) is a repeat. And a function's fold has
@@ -4028,9 +4030,22 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
 let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
   /* The shards of a tile that an id stands on; none for any other piece */
   let seen: Hashtbl.t(Id.t, list(int)) = Hashtbl.create((module Id.Key));
+  let on_tiles: Hash_set.t(Id.t) = Hash_set.create((module Id.Key));
+  let rec collect = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Hash_set.add(on_tiles, t.id);
+      List.iter(t.children, ~f=List.iter(~f=collect));
+    | Projector(pr) => collect(pr.syntax)
+    | Grout(_)
+    | Secondary(_) => ()
+    };
+  List.iter(seg, ~f=collect);
   let fresh = id => Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
-  let renew = id => {
-    let id = Hashtbl.mem(seen, id) ? fresh(id) : id;
+  let renew = (~yields=false, id) => {
+    let id =
+      Hashtbl.mem(seen, id) || yields && Hash_set.mem(on_tiles, id)
+        ? fresh(id) : id;
     Hashtbl.set(seen, ~key=id, ~data=[]);
     id;
   };
@@ -4075,7 +4090,7 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
     | Grout(g) =>
       Grout({
         ...g,
-        id: renew(g.id),
+        id: renew(~yields=true, g.id),
       })
     | Secondary(w) =>
       Secondary({
