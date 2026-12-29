@@ -1177,6 +1177,15 @@ let gen_module =
       : outside;
   let aliases = env.aliases;
   let members = String.is_empty(aliases) ? [same(alias_items)] : [];
+  /* The bound a belongs to a type equation. A value line can still
+     quantify its own variables beside these parameterized members. */
+  let group =
+    Gen.bool(rs)
+      ? [
+        same("type Branch(a) = (a, Leaves(a)); type Leaves(a) = [Branch(a)]"),
+      ]
+      : [];
+  let members = group @ members;
   let names = rs =>
     List.init(1 + Gen.int_bound(1, rs), ~f=_ => fresh(counter, "v"));
   let fields =
