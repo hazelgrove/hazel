@@ -79,7 +79,7 @@ let temp: term => t = term => {
 
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
-let module_name_id = Id.derive_implicit(~salt="module-name");
+let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
 /* In a module parameter slot a name like X in (X : S) binds a module.
    The same token inside a value pattern such as Some(x) is a constructor. */
 let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
@@ -110,13 +110,13 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
 
 let is_marked = (ids: list(Id.t)): bool =>
   switch (ids) {
-  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
+  | [_, mark, ..._] => Id.equal(mark, module_name_id)
   | [_]
   | [] => false
   };
 let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
 let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
-  is_marked(ids) ? [id, module_name_id(id)] : [id];
+  is_marked(ids) ? [id, module_name_id] : [id];
 
 /* The value pattern that a module's name is elaborated to, as that name. None
    for any other pattern: a `let` binds no capitalized name. */
@@ -171,7 +171,7 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
       term: Var(name),
       annotation: {
         ...mp.annotation,
-        ids: [id, module_name_id(id)],
+        ids: [id, module_name_id],
       },
     };
   | Arguments(inner, p) => at(Ap(to_pat(inner), parameter(p)))

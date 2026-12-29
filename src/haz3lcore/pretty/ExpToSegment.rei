@@ -117,6 +117,9 @@ let finish:
   ) =>
   Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
+/* As an editor needs it, with a hole for every missing operand */
+let with_operand_holes: Segment.t => Segment.t;
+
 /* The builtins: what a result can be read with, or anything else shown away
    from the program. */
 let in_scope_everywhere: Language.Ctx.t;

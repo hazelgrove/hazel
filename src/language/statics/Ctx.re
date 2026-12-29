@@ -240,7 +240,7 @@ let add_name = (entry: entry, names: names): names => {
       tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
       tvars_in_term:
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
-    }
+    };
   | TheoremEntry(_) => names
   | LivelitEntry(l) => {
       ...names,
@@ -759,7 +759,7 @@ let filter_shadowed = (ctx: t): t =>
                  Set.add(term_set, name),
                  typ_set,
                  thm_set,
-               )
+               );
            | TVarEntry({ name, in_term, _ }) =>
              let written = TyVar.written(name);
              Option.is_none(TyVar.as_written(in_term))

@@ -1697,7 +1697,7 @@ module Transition = (EV: EV_MODE) => {
           })
         | None => Constructor
         };
-      };
+      }
     | Undefined =>
       let. _ = otherwise(env, d);
       Indet;
@@ -1973,28 +1973,28 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
 
 type justification = {
   label: string,
-  popup: list(string),
+  names: list(string),
+  names_fit: bool,
 };
 
 let plain = label => {
   label,
-  popup: [],
+  names: [],
+  names_fit: true,
 };
 
 /* Measure the names together, including the separators. A few long names
    can fill the line, while many short ones can still fit. */
-let naming = (label, link, vars) =>
-  if (List.is_empty(vars)) {
+let naming = (label, link, names) =>
+  if (List.is_empty(names)) {
     plain(label);
   } else {
-    let names = String.concat(~sep=", ", vars);
-    if (Unicode.Width.columns_of_string(names) <= 20) {
-      plain(label ++ link ++ names);
-    } else {
-      {
-        label: label ++ link ++ "...",
-        popup: vars,
-      };
+    {
+      label: label ++ link,
+      names,
+      names_fit:
+        Unicode.Width.columns_of_string(String.concat(~sep=", ", names))
+        <= 20,
     };
   };
 

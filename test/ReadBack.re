@@ -286,77 +286,52 @@ let prints = (term: Exp.t): prints => {
   };
 };
 
-/* The characters of a program that a print has to keep. It sets its own
-   whitespace, parentheses, marks of holes, `;` between items and backquotes of
-   labels, and a term holds no comments (`#c#` is the one that Mistyped
-   draws). Inside a string literal, every character — including blanks,
-   parentheses, `?`, `;` and `#c#` — is part of the literal and kept verbatim.
-   Inside a quoted label, outer backquotes are dropped while a double quote
-   inside the label does not start a string literal. */
-let characters = (text: string): string => {
-  let strip_outside = s =>
-    List.fold(
-      ["#c#", "?", "¿", "⧖", "(", ")", ";", "`", " ", "\n", "\t", "\r"],
-      ~init=s,
-      ~f=(text, mark) =>
-      String.substr_replace_all(text, ~pattern=mark, ~with_="")
-    );
-  let n = String.length(text);
-  let rec find_char = (ch, i) =>
-    if (i >= n) {
-      n;
-    } else if (Char.equal(text.[i], ch)) {
-      i;
-    } else {
-      find_char(ch, i + 1);
-    };
-  let rec next_delim = i =>
-    if (i >= n) {
-      n;
-    } else {
-      let c = text.[i];
-      if (Char.equal(c, '"') || Char.equal(c, '`')) {
-        i;
-      } else {
-        next_delim(i + 1);
-      };
-    };
-  let rec go = (i, acc) =>
-    if (i >= n) {
-      String.concat(List.rev(acc));
-    } else {
-      let open_d = next_delim(i);
-      let acc =
-        open_d > i
-          ? [
-            strip_outside(String.sub(text, ~pos=i, ~len=open_d - i)),
-            ...acc,
-          ]
-          : acc;
-      if (open_d >= n) {
-        String.concat(List.rev(acc));
-      } else {
-        let delim = text.[open_d];
-        let close_d = find_char(delim, open_d + 1);
-        if (close_d >= n) {
-          String.concat(
-            List.rev([
-              strip_outside(String.sub(text, ~pos=open_d, ~len=n - open_d)),
-              ...acc,
-            ]),
-          );
-        } else if (Char.equal(delim, '"')) {
-          let lit = String.sub(text, ~pos=open_d, ~len=close_d - open_d + 1);
-          go(close_d + 1, [lit, ...acc]);
-        } else {
-          let label =
-            String.sub(text, ~pos=open_d + 1, ~len=close_d - open_d - 1);
-          go(close_d + 1, [label, ...acc]);
-        };
-      };
-    };
-  go(0, []);
-};
+/* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
+let whole_symbols = text =>
+  tokens_at(text)
+  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
+       switch (tokens) {
+       | [(prev_start, prev), ...rest]
+           when
+             prev_start
+             + String.length(prev) == start
+             && Token.is_potential_operator(prev)
+             && Token.is_potential_operator(prev ++ token) => [
+           (prev_start, prev ++ token),
+           ...rest,
+         ]
+       | _ => [(start, token), ...tokens]
+       }
+     )
+  |> List.rev_map(~f=snd);
+
+/* The lexer skips comments and whitespace. Ignore grouping and hole
+   markers only as tokens, keeping everything inside a string or label. */
+let ungrouped_tokens = text =>
+  whole_symbols(text)
+  |> List.concat_map(~f=token =>
+       switch (token) {
+       | "?"
+       | "¿"
+       | "⧖"
+       | "("
+       | ")"
+       | "()" => []
+       /* A run such as `===;` or a name containing a nonbreaking space
+          is several tokens to the editor. */
+       | _ =>
+         Form.is_potential_token(token)
+           ? [token] : Form.tokens_of_run(token)
+       }
+     );
+
+/* Printing can also add separators between items and quote labels. */
+let unquote_label = Token.strip_quotes(~quote=Token.label_delim);
+let characters = (text: string): string =>
+  ungrouped_tokens(text)
+  |> List.filter(~f=token => !String.equal(token, ";"))
+  |> List.map(~f=unquote_label)
+  |> String.concat;
 
 /* The print has the characters that were typed, all of them and no others, in
    the same order. */
@@ -386,9 +361,7 @@ let holes_as_text = (e: Exp.t): Exp.t => {
         hole,
       ),
     )
-    |> String.filter(~f=c => !Char.equal(c, '(') && !Char.equal(c, ')'))
-    |> String.split_on_chars(~on=[' ', '\n', '\r', '\t'])
-    |> List.filter(~f=w => !String.is_empty(w) && !String.equal(w, "?"))
+    |> ungrouped_tokens
     |> String.concat(~sep=" ");
   /* An item's hole may get parentheses (`{ x y }` prints as `{ (x y) }`). */
   let rec is_hole = (e: Exp.t): bool =>

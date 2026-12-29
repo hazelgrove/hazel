@@ -8,47 +8,8 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-/* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
-let whole_symbols = text =>
-  Test_ParserAgreement.tokens_at(text)
-  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
-       switch (tokens) {
-       | [(prev_start, prev), ...rest]
-           when
-             prev_start
-             + String.length(prev) == start
-             && Token.is_potential_operator(prev)
-             && Token.is_potential_operator(prev ++ token) => [
-           (prev_start, prev ++ token),
-           ...rest,
-         ]
-       | _ => [(start, token), ...tokens]
-       }
-     )
-  |> List.rev_map(~f=snd);
-
-/* The lexer skips comments and whitespace. Printing chooses parentheses,
-   hole markers and the quoting of labels. Keep quoted contents intact. */
-let words = text =>
-  whole_symbols(text)
-  |> List.concat_map(~f=token =>
-       switch (token) {
-       | "?"
-       | "¿"
-       | "⧖"
-       | "("
-       | ")"
-       | "()" => []
-       | _ when Token.is_quoted_label(token) => [
-           Token.strip_quotes(~quote=Token.label_delim, token),
-         ]
-       /* Menhir rejects a whole word containing e.g. a nonbreaking space.
-          The editor reads several tokens there. */
-       | _ =>
-         Form.is_potential_token(token)
-           ? [token] : Form.tokens_of_run(token)
-       }
-     );
+/* The printer chooses whether to quote a label. */
+let words = text => List.map(ungrouped_tokens(text), ~f=unquote_label);
 
 /* Printing can insert separators between items, but must keep those typed. */
 let rec same_words = (typed, printed) =>
@@ -638,6 +599,31 @@ let invalid_input_tests = (
         )
       )
     }),
+    test_case(
+      "A hole keeps what is inside quotes",
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Typed.read(text));
+        List.iter(
+          [
+            ({|1 "a(b"|}, {|1 "ab"|}),
+            ({|1 "a  b"|}, {|1 "a b"|}),
+            ({|1 "a ? b"|}, {|1 "a b"|}),
+            ({|1 "a;#c#b"|}, {|1 "ab"|}),
+            ("1 `a(b`", "1 `ab`"),
+          ],
+          ~f=((a, b)) => {
+            check(
+              bool,
+              "same reading: " ++ a,
+              false,
+              same_reading(read(a), read(b)),
+            );
+            check(bool, "same text: " ++ a, false, keeps_the_text(a, b));
+          },
+        );
+      },
+    ),
     test_case("An implicit operand reads like a written hole", `Slow, () =>
       List.iter(
         [
@@ -1369,29 +1355,23 @@ let invalid_input_tests = (
         reprint("type T { let x; let y } in 1"),
       )
     ),
-    /* The print leaves out a space. */
     test_case(
-      "Known to fail: grouped otherwise without a delimiter", `Quick, () =>
+      "A missing opener keeps the form word apart from its child", `Quick, () =>
       List.iter(
-        [("theorem x ) = 1 in 2", "theoremx) = 1 in\n2")],
-        ~f=((typed, printed)) => {
-          let term = Option.value_exn(Typed.read(typed));
-          check(
-            string,
-            "the print of " ++ typed,
-            printed,
-            ExpToSegment.exp_to_segment(
-              ~ctx=ExpToSegment.in_scope_everywhere,
-              ~settings=ExpToSegment.Settings.editable(~inline=false),
-              term,
-            )
-            |> EditingPrelude.print_seg,
-          );
+        [
+          "theorem x ) = 1 in 2",
+          "theorem w _ )(x):Int = (_ @ ^_^) @< Nat > in\n_\n+\n( ===h)",
+          "let x ) = 1 in 2",
+          "proof_object x ) end",
+          "x : proof_of y ) end",
+        ],
+        ~f=typed => {
+          check(bool, typed, true, check_words(typed));
           check(
             bool,
             "the same term over lines: " ++ typed,
-            false,
-            same_term_over_lines(term),
+            true,
+            same_term_over_lines(Option.value_exn(Typed.read(typed))),
           );
         },
       )

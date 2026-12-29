@@ -52,7 +52,8 @@ let init = (~exp: option(Exp.t)=?, ()) => {
               ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               e,
-            ),
+            )
+            |> ExpToSegment.with_operand_holes,
           ),
           ~root=Exp,
         ),
