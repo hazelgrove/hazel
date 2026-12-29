@@ -397,6 +397,78 @@ let trigger_caret = () =>
     )
   );
 
+/* The code without the invocations around its terms. A part of an
+   invocation is no invocation, and stays. */
+let without_probes = text => {
+  let rec go = (closes, s) =>
+    switch (String.chop_prefix(s, ~prefix="^^probe(")) {
+    | Some(rest) => go([`Probe, ...closes], rest)
+    | None when String.is_empty(s) => ""
+    | None =>
+      let rest = String.drop_prefix(s, 1);
+      switch (s.[0], closes) {
+      | ('(', _) => "(" ++ go([`Bracket, ...closes], rest)
+      | (')', [`Probe, ...closes]) => go(closes, rest)
+      | (')', [`Bracket, ...closes]) => ")" ++ go(closes, rest)
+      | (c, _) => String.of_char(c) ++ go(closes, rest)
+      };
+    };
+  go([], text);
+};
+
+/* The new hash closes the comment above, which takes in the probed code
+   between. The caret stays after that hash. */
+let caret_past_probes = () => {
+  let check_caret = (left, hashes, right, action) => {
+    let above = "#a\n";
+    let steps = Token.length(without_probes(right));
+    let z =
+      perform(
+        load(above ++ left ++ right),
+        [Move(End)]
+        @ List.init(steps, ~f=_ => Move(Local(Left, ByChar)))
+        @ [action],
+      );
+    check(
+      string,
+      "caret after the hash",
+      above ++ left ++ hashes ++ right,
+      Printer.of_zipper(~holes="", ~concave_holes="", ~caret="|", z),
+    );
+  };
+  List.iter(
+    ["\"\"", "\"ab\"", "`ab`"],
+    ~f=quoted => {
+      let (start, rest) = Token.split_nth(quoted, 1);
+      check_caret("^^probe(2) + " ++ start, "#|", rest, Paste("#"));
+      check_caret(
+        "\"\000\" ++ ^^probe(2) + " ++ start,
+        "#|",
+        rest,
+        Paste("#"),
+      );
+      check_caret(
+        "^^probe(2) + ^^fold(1) + " ++ start,
+        "#|",
+        rest,
+        Paste("#"),
+      );
+    },
+  );
+  List.iter(
+    [
+      ("^^probe(1)", ""),
+      ("2 + ^^probe(1) ", " + 3"),
+      ("(^^probe(1) + ^^fold(2))", ""),
+      ("^^probe(^^probe(é) * 2)", ""),
+      ("", " ^^probe(1)"),
+      ("^^probe(1) + ", "^^probe(2)"),
+    ],
+    ~f=((left, right)) =>
+    check_caret(left, "#|#", right, Insert("#"))
+  );
+};
+
 let after_delete = () => {
   let text = "1 #abc#";
   let z = perform(at(text, 0, 2), [del]);
@@ -493,7 +565,8 @@ let releases = {
 let at_open_comment = {
   open QCheck.Gen;
   let* left = oneof_list(["#", "# left ", "1 + #a", "let x = 1 in #note"]);
-  let* body = oneof_list(["", "123 ", "a\n  b", " ^^probe(1) ", "` \""]);
+  let* body =
+    oneof_list(["", "123 ", "a\n  b", "\t", "a\t", " ^^probe(1) ", "` \""]);
   let* code =
     oneof_list([
       "\"#\"",
@@ -503,7 +576,7 @@ let at_open_comment = {
       "\" #\n+ 2 # \"",
     ]);
   let* tail = oneof_list(["", " + 4", "\n+ 5"]);
-  let+ typing = bool;
+  let+ how = oneof_list([`Read, `Pasted, `Body_by_character]);
   let clip = body ++ "# " ++ code;
   let text = left ++ tail;
   (
@@ -513,11 +586,19 @@ let at_open_comment = {
         String.is_empty(tail)
           ? perform(load(text), [Move(End)])
           : at(text, 0, String.length(left));
+      let paste = (z, text) =>
+        perform(z, [Paste(Parser.prepare_clipboard(z, text))]);
       let after =
-        typing
-          ? Parser.to_zipper(~loading=true, ~root=Exp, ~zipper_init=z, clip)
-            |> Option.value_exn
-          : perform(z, [Paste(Parser.prepare_clipboard(z, clip))]);
+        switch (how) {
+        | `Read =>
+          Parser.to_zipper(~loading=true, ~root=Exp, ~zipper_init=z, clip)
+          |> Option.value_exn
+        | `Body_by_character when !String.contains(body, '\n') =>
+          let z = List.fold(Token.to_list(body), ~init=z, ~f=paste);
+          paste(z, "# " ++ code);
+        | `Pasted
+        | `Body_by_character => paste(z, clip)
+        };
       same(left ++ clip ++ tail, after);
     },
   );
@@ -540,6 +621,87 @@ let after_open_comment = {
           ? at(text ++ quote ++ quote, 1, 3)
           : perform(load(text), [Move(End)]);
       same(text ++ quoted, perform(z, [Paste(inside ? body : quoted)]));
+    },
+  );
+};
+
+/* In a string or a quoted label a # is text, until the quote comes that
+   closes it. Read all at once, the clipboard gives what its characters give one
+   by one. */
+let in_literal = {
+  open QCheck.Gen;
+  let* q = oneof_list(["\"", "`"]);
+  let+ parts =
+    list_size(
+      int_range(1, 5),
+      oneof_list(["#", q, "#" ++ q, q ++ "#", "x", " ", " + ", "#x#"]),
+    );
+  let text = q ++ "ac" ++ q;
+  let clip = String.concat(parts);
+  (
+    Printf.sprintf("%S into %S", clip, text),
+    () => {
+      let z = at(text, 0, 2);
+      let one_by_one =
+        Test_TypingOrder.typed_zipper(
+          ~keys_at=(z, text) => (z, Token.to_list(text)),
+          ~zipper_init=z,
+          clip,
+          ~root=Exp,
+        )
+        |> Option.value_exn;
+      let at_once =
+        Parser.to_zipper(~zipper_init=z, clip, ~root=Exp) |> Option.value_exn;
+      check(Alcotest.string, "text", source(one_by_one), source(at_once));
+      check(
+        EditingPrelude.segment,
+        "pieces",
+        reading(one_by_one),
+        reading(at_once),
+      );
+    },
+  );
+};
+
+/* A selection can start and end inside the tokens of a probed term. */
+let parts_of_probed = {
+  open QCheck.Gen;
+  let* text =
+    oneof_list([
+      "^^probe(hello) + 12",
+      "^^probe(hello + 12) * abc",
+      "12 + ^^probe((hello + 3) * abc)",
+      "let abc = ^^probe(hello) in abc",
+      "f(^^probe(hello), ^^probe(123))",
+      "^^probe(^^probe(hello) + 123)",
+    ]);
+  let code = without_probes(text);
+  let length = String.length(code);
+  let* i = int_range(0, length - 1);
+  let* j = int_range(i + 1, length);
+  let+ backwards = bool;
+  let part = String.slice(code, i, j);
+  (
+    Printf.sprintf("%S of %S, backwards %b", part, text, backwards),
+    () => {
+      let (a, b) = backwards ? (j, i) : (i, j);
+      let z = select(text, (0, a), (0, b));
+      check(
+        Alcotest.string,
+        "copied",
+        part,
+        without_probes(Test_Editing.copy_selection(z)),
+      );
+      check(
+        Alcotest.string,
+        "made a comment",
+        String.prefix(code, i)
+        ++ "#"
+        ++ part
+        ++ "#"
+        ++ String.drop_prefix(code, j),
+        without_probes(source(perform(z, [Insert("#")]))),
+      );
     },
   );
 };
@@ -807,7 +969,8 @@ let tests = (
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
     run("comment work in 100 lines", () => cost(100)),
-    run("comment work in 1000 lines", () => cost(1000)),
+    /* The same bounds as in 100 lines, in ten seconds */
+    test_case("comment work in 1000 lines", `Slow, () => cost(1000)),
     run("expose a fold again", () =>
       List.iter(
         [
@@ -816,6 +979,8 @@ let tests = (
           "1 + ^^fold(2)",
           "(^^fold(1))",
           "^^fold(1) + ^^fold(2)",
+          "^^fold(^^fold(1))",
+          "^^fold([^^fold(1) + 2, ^^fold(3)])",
         ],
         ~f=across,
       )
@@ -828,6 +993,8 @@ let tests = (
           "1 + ^^probe(2)",
           "(^^probe(1))",
           "^^probe(1) + ^^fold(2)",
+          "^^probe(^^fold(1))",
+          "^^probe(^^probe(1) + 2)",
         ],
         ~f=across,
       )
@@ -835,10 +1002,13 @@ let tests = (
     run("ordinary keys and closing a comment at End", open_keys),
     run("a hash pasted in a literal closes an earlier comment", later_close),
     run("a paste ending in a newly exposed trigger name", trigger_caret),
+    run("typing a hash below an open comment", caret_past_probes),
     run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
   ]
   @ law("Loading and paste continue an open comment", pastes)
+  @ law("A paste into a string is what its characters give", in_literal)
+  @ law("A probe is copied or quoted whole or not at all", parts_of_probed)
   @ law("Cmd+/ chooses only these rows and reverses itself", toggles)
   @ law("Brackets close outside the selected comment", wraps)
   @ law(

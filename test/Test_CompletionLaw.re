@@ -417,7 +417,8 @@ let probe =
       close(call_before(~paste=true, "", "^^probe(1", "=> 2"));
       close(call_before(~paste=true, "if ", "^^probe(1 ", "then 2 else 3"));
       close([Edit(Paste("^^probe_table(dx"))]);
-      /* Cutting a probed fragment puts its invocation on the clipboard. */
+      /* An invocation without its end, pasted where a part of a probed word
+         was cut out. The probe of that word is still on the list. */
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       close([
         Edit(Paste("^^fold")),
@@ -428,7 +429,7 @@ let probe =
         select(7, 3),
         Edit(Cut),
         Edit(Move(Vertical(Down, ByChar))),
-        PasteClipboard,
+        Edit(Paste("o=>^^probe(dx")),
       ]);
     },
   );

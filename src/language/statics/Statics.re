@@ -9414,11 +9414,11 @@ and hyp_to_info_map =
     : (CoCtx.t, Hyp.t, Map.t) => {
   /* A misplaced pattern can carry an annotation. Keep its spelling for
      the editor and its resolved type in the elaboration. */
-  let (co_ctx, elab, m) =
+  let (co_ctx, elab, marks, m): (CoCtx.t, Hyp.t, list(Mark.t), Map.t) =
     switch (h.term) {
-    | Invalid(_)
     | EmptyHole
-    | Var(_) => (CoCtx.empty, h, m)
+    | Var(_) => (CoCtx.empty, h, [], m)
+    | Invalid(token) => (CoCtx.empty, h, [BadToken(token)], m)
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
@@ -9435,6 +9435,10 @@ and hyp_to_info_map =
           ...h,
           term: MultiHole(tms_elab),
         },
+        /* The info below takes the place of the pattern's own, as the two
+           share their ids. */
+        Map.lookup(Hyp.rep_id(h), m)
+        |> Option.value_map(~default=[], ~f=Info.marks_of),
         m,
       );
     };
@@ -9445,6 +9449,7 @@ and hyp_to_info_map =
       cls: Hyp(Hyp.cls_of_term(h.term)),
       ctx,
       ancestors,
+      marks,
     });
   (co_ctx, elab, add_info(IdTagged.ids(h), info, m));
 };

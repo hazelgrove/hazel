@@ -1933,6 +1933,14 @@ let view_of_info =
   | InfoSig(info) => wrapper(sig_view(~globals, info))
   | InfoMPat({ cls, user_term, marks, _ }) =>
     wrapper(mpat_view(cls, user_term, marks))
+  | InfoHyp({ cls, marks, _ }) =>
+    wrapper(
+      switch (Mark.highest(marks)) {
+      | None => div_ok([text(Cls.show(cls))])
+      | Some(mark) =>
+        div_err([text(Haz3lcore.ErrorPrint.string_of_marks(ci, [mark]))])
+      },
+    )
   | InfoLabel(info) =>
     wrapper(
       Option.bind(entry_value, ~f=entry_view(~globals, info))
@@ -1943,7 +1951,6 @@ let view_of_info =
   | InfoTyp(info) => wrapper(typ_view(~globals, info))
   | InfoTPat({ cls, marks, message, ctx, _ }) =>
     wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
-  | InfoHyp({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };

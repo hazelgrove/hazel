@@ -202,6 +202,103 @@ let tests = (
       },
     ),
     test_case(
+      "Semantic: the holes that name a fact are all equal",
+      `Quick,
+      () => {
+        let hole: Language.Hyp.term = MultiHole([Pat(Pat.var("x"))]);
+        let holes: list(Language.Hyp.term) = [
+          EmptyHole,
+          Invalid("1x"),
+          Invalid("2y"),
+          hole,
+          MultiHole([Pat(Pat.var("x")), Pat(Pat.var("y"))]),
+        ];
+        let theorem = h =>
+          Language.Exp.fresh(
+            Theorem(Language.Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
+          );
+        List.iteri(holes, ~f=(i, h1) =>
+          List.iteri(
+            holes,
+            ~f=(j, h2) => {
+              let equal = (eq, h1, h2) => eq(theorem(h1), theorem(h2));
+              check(
+                bool,
+                "semantic",
+                true,
+                equal(Equality.semantic.exp, h1, h2),
+              );
+              check(
+                bool,
+                "syntactic",
+                i == j,
+                equal(Equality.syntactic.exp, h1, h2),
+              );
+            },
+          )
+        );
+        check(
+          bool,
+          "a hole and a name",
+          false,
+          Equality.semantic.exp(theorem(EmptyHole), theorem(Var("x"))),
+        );
+      },
+    ),
+    test_case(
+      "The provenance of a module hole matters only to syntactic equality",
+      `Quick,
+      () => {
+        let pieces: list(TermBase.Any.t) = [
+          Hyp(Language.Hyp.fresh(Var("t"))),
+        ];
+        let item = (x): TermBase.Any.t => Mod(Language.Mod.fresh(x));
+        let member = (x): TermBase.Any.t => Sig(Language.Sig.fresh(x));
+        let name = (x): TermBase.Any.t => MPat(Language.MPat.fresh(x));
+        let check_holes = (full, holes) =>
+          List.iteri(
+            holes,
+            ~f=(i, a) => {
+              check(
+                bool,
+                "not a hole",
+                false,
+                Equality.semantic.any(a, full),
+              );
+              List.iteri(
+                holes,
+                ~f=(j, b) => {
+                  check(bool, "semantic", true, Equality.semantic.any(a, b));
+                  check(
+                    bool,
+                    "syntactic",
+                    i == j,
+                    Equality.syntactic.any(a, b),
+                  );
+                },
+              );
+            },
+          );
+        check_holes(
+          item(ModExp(Exp.int(1))),
+          [item(EmptyHole), item(Invalid("!")), item(MultiHole(pieces))],
+        );
+        check_holes(
+          member(SigLet(Pat.var("x"))),
+          [
+            member(EmptyHole),
+            member(Invalid("!")),
+            member(MultiHole(pieces)),
+            member(SigHole(pieces, Typ.int())),
+          ],
+        );
+        check_holes(
+          name(Var("M")),
+          [name(EmptyHole), name(Invalid("!")), name(MultiHole(pieces))],
+        );
+      },
+    ),
+    test_case(
       "A module let binder's projectors",
       `Quick,
       () => {

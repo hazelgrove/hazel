@@ -301,6 +301,39 @@ let neighbours_test =
 
 let ty_subst_tests = [
   neighbours_test,
+  test_case(
+    "Sealing a closure substitutes in the facts of the same run",
+    `Quick,
+    () => {
+      let name = Util.Id.mk();
+      let statement = t => Exp.asc(Exp.int(1), t);
+      let env =
+        Environment.extend(Environment.empty, ("v", statement(ty_a())));
+      let env = Environment.extend_fact(env, (name, statement(ty_a())));
+      let closure = Language.Exp.fresh(Closure(env, Exp.var("v")));
+      List.iter([true, false], ~f=into_closures =>
+        switch (
+          DHExp.ty_subst(~into_closures, Typ.int(), tp_a(), closure).term
+        ) {
+        | Closure(env, _) =>
+          let expected = Some(statement(into_closures ? Typ.int() : ty_a()));
+          check(
+            option(exp),
+            "fact",
+            expected,
+            Environment.lookup_fact(env, name),
+          );
+          check(
+            option(exp),
+            "value",
+            expected,
+            Environment.lookup(env, "v"),
+          );
+        | _ => fail("lost the closure")
+        }
+      );
+    },
+  ),
   test_case("ty_subst replaces the type variable in ascriptions", `Quick, () =>
     check(
       exp,

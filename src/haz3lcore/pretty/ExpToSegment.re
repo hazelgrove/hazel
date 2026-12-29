@@ -5564,19 +5564,35 @@ and label_to_seg =
 }
 and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
   let id = Hyp.rep_id(h);
-  let content =
-    switch (h.term) {
-    | Var(v) => text_to_pretty(id, Sort.Hyp, v)
-    | Invalid(t) => invalid_to_pretty(id, Sort.Hyp, t)
-    | EmptyHole =>
+  let wrap = wrap_with_secondary(~secondary=settings.secondary, h);
+  switch (h.term) {
+  | Var(v) => wrap(text_to_pretty(id, Sort.Hyp, v))
+  | Invalid(t) => wrap(invalid_to_pretty(id, Sort.Hyp, t))
+  | EmptyHole =>
+    wrap(
       switch (hole_lexeme(h.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.Hyp, tok)
       | None =>
         settings.hole_tiles
           ? text_to_pretty(id, Sort.Hyp, "?")
           : p_just([Grout(Grout.mk(~id, Convex))])
-      }
-    | MultiHole(pieces) =>
+      },
+    )
+  /* The name shares a misplaced pattern's ids and holds its whitespace, by
+     which a negative number finds its digits (negative_pat). */
+  | MultiHole([Pat(p)]) when Id.equal(Pat.rep_id(p), id) =>
+    pat_to_pretty(
+      ~settings,
+      {
+        ...p,
+        annotation: {
+          ...p.annotation,
+          secondary: h.annotation.secondary,
+        },
+      },
+    )
+  | MultiHole(pieces) =>
+    wrap(
       hole_pieces(
         ~secondary=settings.secondary,
         Sort.Hyp,
@@ -5584,9 +5600,9 @@ and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
         h.annotation,
         pieces,
         List.map(~f=any_to_pretty(~settings), pieces),
-      )
-    };
-  wrap_with_secondary(~secondary=settings.secondary, h, content);
+      ),
+    )
+  };
 }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {

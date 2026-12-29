@@ -31,7 +31,7 @@ let suggestible = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
          | ConstructorEntry({ name, _ })
          | TVarEntry({ name, _ }) =>
            could_start(~prefix, TyVar.written(name))
-         | TheoremEntry(_) => false
+         | TheoremEntry({ name, _ }) => could_start(~prefix, name)
          | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name),
      )
   |> Ctx.of_entries(~use_mode=ctx.use_mode);

@@ -902,10 +902,36 @@ let walks = [
       | _ => fail("lost the theorem")
       };
       let ty = Typ.fresh(Unknown(Hole(MultiHole([Hyp(name)]))));
-      switch (Exp.replace_all_ids_typ(ty).term) {
-      | Unknown(Hole(MultiHole([Hyp(h)]))) => check_copy(h)
-      | _ => fail("lost the type hole")
-      };
+      let name_in = (ty: Typ.t) =>
+        switch (ty.term) {
+        | Unknown(Hole(MultiHole([Hyp(h)]))) => h
+        | _ => fail("lost the type hole")
+        };
+      check_copy(name_in(Exp.replace_all_ids_typ(ty)));
+      let temp = Typ.all_ids_temp(ty);
+      check(
+        bool,
+        "temporary ids",
+        true,
+        List.for_all(ids(name_in(temp)), ~f=Id.equal(Id.invalid)),
+      );
+      check(
+        bool,
+        "repeated fact ids in a type get distinct names too",
+        false,
+        List.contains_dup(
+          ids(name_in(fst(Typ.uniquify_ids(temp)))),
+          ~compare=Id.compare,
+        ),
+      );
+      let fresh = ids(name_in(Typ.replace_temp(temp)));
+      check(
+        bool,
+        "ids again",
+        false,
+        List.mem(fresh, Id.invalid, ~equal=Id.equal)
+        || List.contains_dup(fresh, ~compare=Id.compare),
+      );
     },
   ),
   /* So statics keeping the info of an object says nothing new of a program. */

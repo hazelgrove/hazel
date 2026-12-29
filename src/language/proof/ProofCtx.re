@@ -45,7 +45,7 @@ let of_ctx = (~builtins: t, ~env: Environment.t(Exp.t), ctx: Ctx.t): t => {
           shadowed,
           rules,
         )
-      | TheoremEntry({ name, prop, _ }) =>
+      | TheoremEntry({ name, id, prop }) =>
         let coctx =
           ProofRule.get_coctx(
             ctx,
@@ -53,8 +53,16 @@ let of_ctx = (~builtins: t, ~env: Environment.t(Exp.t), ctx: Ctx.t): t => {
             ProofRule.exp_to_rule(prop),
           );
         let is_captured = CoCtx.has_any(coctx, rebound);
-        /* Stopgap until the old stepper goes: its goals have `env` substituted. */
-        let exp = is_captured ? prop : Substitution.in_exp(env, prop);
+        /* Stopgap until the old stepper goes: its goals have `env` substituted,
+           and the types that functions were applied to. A hypothesis of the
+           proof has no statement in `env`. */
+        let exp =
+          is_captured
+            ? prop
+            : Environment.lookup_fact(env, id)
+              |> Option.value_or_thunk(~default=() =>
+                   Substitution.in_exp(env, prop)
+                 );
         let entry = {
           name,
           rule: ProofRule.exp_to_rule(exp),

@@ -2162,9 +2162,9 @@ let joint_tests = [
 ];
 
 /* === Clippable-sort guard ===
- * clip_position clips only Pat/TPat/Typ slots; the justification is
- * statistical: an Exp frontier is vacuous (nearly every label has an
- * Exp mold) while Pat/TPat/Typ frontiers are real signal, and Rul
+ * clip_position clips only Pat/TPat/Typ/MPat/Hyp slots; the justification
+ * is statistical: an Exp frontier is vacuous (nearly every label has an
+ * Exp mold) while the others' frontiers are real signal, and Rul
  * defers to the case-wrap machinery. This pins the form-table
  * coverage those decisions rest on — if the table drifts, re-decide
  * clippable_sort rather than repinning blindly. */
@@ -2182,7 +2182,7 @@ let clippable_guard_tests = {
        )
     |> List.length;
   let table =
-    [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul]
+    [Sort.Exp, Pat, Typ, TPat, Rul, MPat, Hyp]
     |> List.map(~f=s =>
          Printf.sprintf("%s %d/%d", Sort.to_string(s), covered(s), n)
        )
@@ -2207,8 +2207,10 @@ let clippable_guard_tests = {
            Typ 18 -> 19 adds `@<...>` in a module path.
            Pat 11 -> 12 adds type parameters in a definition.
            Pat 12 -> 13 adds `.` for a qualified constructor. With 77
-           families still missing, patterns remain clippable. */
-        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90",
+           families still missing, patterns remain clippable. Module names
+           take parameter groups and fact names take identifiers. Neither
+           accepts anything close to the expression frontier. */
+        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90 | MPat 7/90 | Hyp 3/90",
         table,
       )
     ),
@@ -2216,10 +2218,10 @@ let clippable_guard_tests = {
       "clippable = the meaningfully partial sorts", `Quick, () =>
       Alcotest.(check(list(bool)))(
         "clippable",
-        [false, true, true, true, false],
+        [false, true, true, true, false, true, true],
         List.map(
           ~f=CanonicalCompletion.clippable_sort,
-          [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul],
+          [Sort.Exp, Pat, Typ, TPat, Rul, MPat, Hyp],
         ),
       )
     ),

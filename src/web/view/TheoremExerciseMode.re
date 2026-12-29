@@ -125,6 +125,40 @@ module Model = {
    scopes through which the next cell is appended. */
 let stitch = (~prelude, ~lemmas, ~theorem) => {
   open Language;
+  /* A type declaration binds its constructors too. Those of a type declared
+     as another one are not written there. */
+  let rec constructors = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Sum(entries) =>
+      List.filter_map(
+        entries,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, _) => Some(`Constructor(c))
+          | BadEntry(_) => None,
+      )
+    | Parens(ty)
+    | Projector(_, ty)
+    | Rec(_, ty)
+    | TypAbs(_, ty) => constructors(ty)
+    | Var(_)
+    | TypParamAp(_)
+    | Path(_)
+    | TypeMember(_)
+    | ProdProjection(_) => [`Some_constructors]
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | ProdExtension(_)
+    | Label(_)
+    | TypTuple(_)
+    | Deferral
+    | Poly(_)
+    | Sig(_) => []
+    };
   let names = (e: Exp.t) =>
     switch (e.term) {
     | Let(p, _, _) =>
@@ -134,37 +168,55 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
       | None => []
       | Some(x) => [`Value(x), `Type(x)]
       }
-    | TyAlias(tp, _, _) =>
-      TPat.head_name_of(tp)
-      |> Option.to_list
-      |> List.map(~f=x => `Type(TyVar.written(x)))
+    | TyAlias(tp, def, _) =>
+      (
+        TPat.head_name_of(tp)
+        |> Option.to_list
+        |> List.map(~f=x => `Type(TyVar.written(x)))
+      )
+      @ constructors(def)
     | Use(_) => [`Mode]
     /* Facts have their own scope. A sequence or filter binds no name. */
     | _ => []
     };
-  let shadowed =
+  let bound =
     EditorUtil.fold_cell(
       ~modules=true,
-      ~last=_ => Set.Poly.empty,
-      ~f=(e, _, found) => List.fold(names(e), ~init=found, ~f=Set.add),
-      lemmas,
+      ~last=_ => [],
+      ~f=(e, _, found) => names(e) @ found,
     );
+  let same = (x, y) =>
+    switch (x, y) {
+    | (`Some_constructors, `Constructor(_) | `Some_constructors)
+    | (`Constructor(_), `Some_constructors) => true
+    /* Any other two are the same only if they are equal. */
+    | _ => Poly.equal(x, y)
+    };
+  let among = (names, x) => List.exists(names, ~f=same(x));
+  let rec repeats =
+    fun
+    | [] => false
+    | [x, ...rest] => among(rest, x) || repeats(rest);
+  let written = bound(prelude);
+  let shadowed = List.filter(bound(lemmas), ~f=among(written));
   let append = EditorUtil.append_exp(~modules=true);
   let scratch = append(prelude, lemmas);
   let goal =
-    if (Set.is_empty(shadowed)) {
+    if (List.is_empty(shadowed)) {
       theorem;
     } else {
+      /* A definition put back by itself sees the last definition of each name.
+         That is the one it was written under only if there is just one. */
+      let restores =
+        repeats(written)
+          ? _ => true : (e => List.exists(names(e), ~f=among(shadowed)));
       prelude
       |> ProofHacks.strip_theorems
       |> Exp.replace_all_ids
       |> EditorUtil.fold_cell(
            ~modules=true,
            ~last=_ => theorem,
-           ~f=
-             (e, put, body) =>
-               List.exists(names(e), ~f=Set.mem(shadowed))
-                 ? put(body) : body,
+           ~f=(e, put, body) => restores(e) ? put(body) : body,
          );
     };
   (scratch, append(scratch, goal));

@@ -129,7 +129,8 @@ and label = (acc, l: TermBase.label_t) =>
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
   switch (env) {
   | Empty => acc
-  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ }) =>
+  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ })
+  | Fact({ id, fact: (_, e), prev_env, cached_search_tree: _ }) =>
     switch (
       List.find(Id.Map.find_multi(acc.seen, id), ~f=((walked, _)) =>
         phys_equal(walked, env)

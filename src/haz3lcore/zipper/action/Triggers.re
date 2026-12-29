@@ -519,6 +519,20 @@ let refractor_seg_to_seg_recording =
 
 let refractor_seg_to_seg = refractor_seg_to_seg_recording(~on_entry=_ => ());
 
+/* For a selection that starts or ends inside the pieces [cut]: an invocation
+   is of a whole term, so a term with a part of one of them has none. */
+let refractor_seg_to_seg_uncut = (~cut, refractors, seg) =>
+  refractor_seg_to_seg_with(
+    ~wrapper=
+      (entry: Refractor.entry, body) =>
+        List.exists(body, ~f=p =>
+          List.mem(cut, Piece.id(p), ~equal=Id.equal)
+        )
+          ? body : refractor_to_invoke(~model=entry.model, entry.kind, body),
+    refractors,
+    seg,
+  );
+
 /* Text-only version using Unicode brackets for CLI output */
 let refractor_seg_to_seg_text =
     (refractors: Refractor.RefractorList.t, seg: Segment.t)

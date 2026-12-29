@@ -612,6 +612,7 @@ let hyp_view = (~globals, ~raw, h: Info.hyp): list(Node.t) =>
     [
       field_str("id", id_str(h.id)),
       field_str("cls", Cls.show(h.cls)),
+      field_str("marks", marks_str(h.marks)),
       field_str("ancestors", ancestors_str(h.ancestors)),
       field_ctx(~globals, ~raw, "ctx", h.ctx),
     ]

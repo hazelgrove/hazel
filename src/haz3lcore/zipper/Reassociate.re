@@ -869,8 +869,43 @@ let comment_text = p =>
     Printer.of_segment(~holes="", ~concave_holes="", [p])
   );
 
-/* Keep the caret on the same character when a run changes its cut. */
-let recut_caret = (caret: place, start, stop, run, news) =>
+/* The text of a run written out with its probes, and how much of it comes
+   before the token at [index]. At the start of a token the caret is before its
+   invocation too, inside it after. */
+let written_run = (~refractors, { index, into }: place, run) => {
+  let (before, after) = List.split_n(run, index);
+  /* A fresh id is in no program's text. */
+  let id = Id.mk();
+  let mark = Id.to_string(id);
+  let marked =
+    Segment.reassemble(
+      before
+      @ [
+        Piece.Secondary({
+          id,
+          content: Whitespace(mark),
+        }),
+        ...after,
+      ],
+    )
+    |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors);
+  let at = String.substr_index_exn(marked, ~pattern=mark);
+  let left = String.prefix(marked, at);
+  let right = String.drop_prefix(marked, at + String.length(mark));
+  let opening =
+    switch (after) {
+    | [p, ..._] when into > 0 =>
+      String.substr_index(right, ~pattern=comment_text(p))
+      |> Option.value_map(~default="", ~f=String.prefix(right))
+    | [_, ..._]
+    | [] => ""
+    };
+  (left ++ right, Token.length(left ++ opening));
+};
+
+/* Keep the caret on the same character when a run changes its cut. [before] is
+   how much of the run was before its token, if not the text of the pieces. */
+let recut_caret = (~before=?, caret: place, start, stop, run, news) =>
   if (caret.index < start) {
     caret;
   } else if (caret.index >= stop) {
@@ -881,11 +916,11 @@ let recut_caret = (caret: place, start, stop, run, news) =>
   } else {
     let width = p => Token.length(comment_text(p));
     let left = List.take(run, caret.index - start);
-    place_in(
-      start,
-      List.sum((module Int), left, ~f=width) + caret.into,
-      news,
-    );
+    let before =
+      Option.value_or_thunk(before, ~default=() =>
+        List.sum((module Int), left, ~f=width)
+      );
+    place_in(start, before + caret.into, news);
   };
 
 let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
@@ -1375,19 +1410,20 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
     } else {
       let covered = List.take(rest, n);
       let (refractors, z) = Zipper.take_manuals(covered, z);
-      let parts =
-        List.is_empty(refractors)
-          ? parts
-          : Printer.of_segment(
-              ~holes="",
-              ~concave_holes="",
-              ~refractors,
-              Segment.reassemble(covered),
-            )
-            |> Language.QuotedText.split;
+      let caret = place_of(~index, z);
+      let (parts, before) =
+        if (List.is_empty(refractors)) {
+          (parts, None);
+        } else {
+          let in_run = {
+            ...caret,
+            index: caret.index - start,
+          };
+          let (text, before) = written_run(~refractors, in_run, covered);
+          (Language.QuotedText.split(text), Some(before));
+        };
       let words = Form.exposed_tokens(parts);
-      let caret =
-        recut_caret(place_of(~index, z), start, start + n, rest, words);
+      let caret = recut_caret(~before?, caret, start, start + n, rest, words);
       let fresh = Zipper.exposed_pieces(words, z, ~root);
       let seg = Segment.reassemble(List.take(apart, start) @ fresh @ old);
       let (left, right) = Segment.split_tokens(caret.index, seg);
@@ -1723,7 +1759,7 @@ let expand_released = ((_, (old, now), _), z: t) => {
     z;
   } else {
     let pins = ref(z.refractors);
-    let rec expand = (rev, seg: Segment.t) =>
+    let rec pairs = (rev, seg: Segment.t) =>
       switch (seg) {
       | [Tile(t) as name, arg, ...tail]
           when List.mem(ids, t.id, ~equal=Id.equal) =>
@@ -1734,14 +1770,31 @@ let expand_released = ((_, (old, now), _), z: t) => {
             refractors: pins^,
           })
         ) {
-        | None => expand([name, ...rev], [arg, ...tail])
+        | None => pairs([name, ...rev], [arg, ...tail])
         | Some(pair) =>
           pins := pair.refractors;
-          expand(List.rev_append(Zipper.zip(pair), rev), tail);
+          pairs(List.rev_append(Zipper.zip(pair), rev), tail);
         };
-      | [p, ...tail] => expand([p, ...rev], tail)
+      | [p, ...tail] => pairs([p, ...rev], tail)
       | [] => List.rev(rev)
       };
+    /* The arguments first, as their own closing parentheses are typed before:
+       a fold takes its argument in as it is. */
+    let rec expand = (seg: Segment.t) => {
+      let expanded =
+        List.map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            let inside = Tile.map_children(expand, t);
+            phys_equal(inside, t) ? p : Tile(inside);
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => p
+          }
+        )
+        |> pairs([]);
+      Segment.ptr_eq(expanded, seg) ? seg : expanded;
+    };
     /* A paste can end inside the name of a newly revealed trigger.
        When the name disappears, the caret is before its replacement. */
     let focus = (z: t) =>
@@ -1749,7 +1802,7 @@ let expand_released = ((_, (old, now), _), z: t) => {
         Siblings.neighbor(Right, z.relatives.siblings),
         ~f=Piece.id,
       );
-    let expanded = Zipper.MapSegment.go(expand([]), z);
+    let expanded = Zipper.map_segments(expand, z);
     {
       ...expanded,
       caret:

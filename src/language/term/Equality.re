@@ -791,6 +791,12 @@ let equality_with =
       (exp_alpha ? SugaredLet.desugar_item(m) : m).term;
     switch (term(m1), term(m2)) {
     | _ when differs(m1, m2) => None
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_),
+        EmptyHole | MultiHole(_) | Invalid(_),
+      )
+        when ignore_unknown_provenance =>
+      binds_nothing(true)
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
@@ -1277,6 +1283,12 @@ let equality_with =
     let binds_nothing = equal => equal ? Some(Alphas.empty) : None;
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
     | _ when differs(s1, s2) => None
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_) | SigHole(_),
+        EmptyHole | MultiHole(_) | Invalid(_) | SigHole(_),
+      )
+        when ignore_unknown_provenance =>
+      binds_nothing(true)
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
@@ -1327,6 +1339,12 @@ let equality_with =
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
     | _ when differs(mp1, mp2) => None
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_),
+        EmptyHole | MultiHole(_) | Invalid(_),
+      )
+        when ignore_unknown_provenance =>
+      Some(Alphas.empty)
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) =>
@@ -1437,6 +1455,13 @@ let equality_with =
       : bool =>
     switch (h1 |> Annotated.term_of, h2 |> Annotated.term_of) {
     | _ when differs(h1, h2) => false
+    // Holes: equal if provenance is ignored
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_),
+        EmptyHole | MultiHole(_) | Invalid(_),
+      )
+        when ignore_unknown_provenance =>
+      true
     | (Invalid(i), Invalid(j)) => String.equal(i, j)
     | (Invalid(_), _) => false
     | (EmptyHole, EmptyHole) => true

@@ -1060,7 +1060,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
-  /* So has a module's name. */
+  /* A module item and the name of a module or fact. */
+  | InfoHyp({ ctx, cls, _ })
   | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
@@ -1073,7 +1074,6 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(m) => sig_mark_string(m)
     | None => "(static error)"
     }
-  | InfoHyp(_)
   | Secondary(_) => "(static error)"
   };
 

@@ -102,18 +102,34 @@ let keys_of = text => {
   go([], Language.QuotedText.split(Util.StringUtil.unix_linebreaks(text)));
 };
 
-/* Until the first close, a paste continues the comment at the caret.
-   Starting the lexer in code would treat that close as an opener
-   and could split a following string. */
-let keys_at = (z, text) =>
-  switch (Zipper.in_comment(z)) {
-  | None => (z, keys_of(text))
-  | Some(z) =>
-    let text = Util.StringUtil.unix_linebreaks(text);
+/* Whether the key ends the string or quoted label [t]. A grapheme cluster
+   can hold the quote with combining marks. */
+let ends_quoted = (t, key) =>
+  String.contains(key, Token.is_string(t) ? '"' : '`');
+
+/* Until the first close, a paste continues the comment, string or quoted
+   label at the caret. Starting the lexer in code would treat that close as an
+   opener, and take a # in a string for a comment. */
+let keys_at = (z, text) => {
+  let text = Util.StringUtil.unix_linebreaks(text);
+  switch (Zipper.in_comment(z), Zipper.caret_token(z)) {
+  | (Some(z), _) =>
     let body = Language.QuotedText.after_hash(Lexing.from_string(text));
     let rest = keys_of(String.drop_prefix(text, String.length(body)));
     (z, String.is_empty(body) ? rest : [body, ...rest]);
+  | (None, Some(t)) when Zipper.within_string_or_label(z) =>
+    let (body, rest) =
+      List.split_while(Token.to_list(text), ~f=c => !ends_quoted(t, c));
+    switch (rest) {
+    | [] => (z, body)
+    | [close, ...code] => (
+        z,
+        body @ [close, ...keys_of(String.concat(code))],
+      )
+    };
+  | (None, _) => (z, keys_of(text))
   };
+};
 
 /* Read a run of characters together when it can only lengthen a token.
    In a string or quoted label this also avoids walking the
@@ -121,10 +137,9 @@ let keys_at = (z, text) =>
 let next_keys = (z: Zipper.t, cs: list(string)) => {
   let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
-    | (Inner(_), [], Some(t)) when Token.is_quoted(t) =>
-      /* A grapheme cluster can hold a quote with combining marks. */
-      let delim = Token.is_string(t) ? '"' : '`';
-      (c => !String.contains(c, delim));
+    | (Inner(_), [], Some(t)) when Token.is_quoted(t) => (
+        c => !ends_quoted(t, c)
+      )
     /* Before existing code, a prefix of a pasted name must not claim a
        delimiter to its right (`forall2` before `->`). Where a character
        can join the right token, insertion must still place the caret
