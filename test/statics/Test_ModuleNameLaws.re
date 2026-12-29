@@ -1796,16 +1796,24 @@ module Abstract = {
   let dependent = e => {
     let (t, x, _, _) = encoding(e.repr);
     let wrap = s => e.d.int_ ? s : "[" ++ s ++ "]";
-    let view = fmt("{type T; type V=%s; let x:T}", wrap("T"));
+    let view = fmt("{type T; type V=%s; let x:T; let n:Int}", wrap("T"));
     let program = (v, body) => {
       let (tdef, vdef) = ("type T=" ++ t, "type V=" ++ wrap(v));
       let defs = e.d.other_first ? vdef ++ "; " ++ tdef : tdef ++ "; " ++ vdef;
-      fmt("module A:%s={%s;let x:T=%s} in %s", view, defs, x, body);
+      let m = fmt("{%s;let x:T=%s;let n=1}", defs, x);
+      switch (e.d.alias) {
+      | Direct
+      | Parens => fmt("module A:%s=%s in %s", view, m, body)
+      | Block
+      | Pair => fmt("module M=%s in module A:%s=M in %s", m, view, body)
+      | Match
+      | Lift => fmt("module M=%s in module A=(M:%s) in %s", m, view, body)
+      };
     };
     /* A forward reference in the implementation would be unbound. */
     let rhs = e.d.shadow || e.d.other_first ? t : "T";
     let see =
-      fmt("let v:A.V=%s in let _=(v:%s) in 1", wrap("A.x"), wrap("A.T"));
+      fmt("let v:A.V=%s in let _=(v:%s) in A.n", wrap("A.x"), wrap("A.T"));
     public_result(program(rhs, see), "1");
     ignore(reject(program(rhs, fmt("let v:A.V=%s in 1", wrap(x)))));
     let wrong = Poly.(e.repr == Ints) ? "Bool" : "Int";
@@ -2164,6 +2172,15 @@ module Abstract = {
       ~aims=[
         representation,
         ("reordered implementations", e => e.d.other_first),
+        (
+          "named implementations",
+          e =>
+            switch (e.d.alias) {
+            | Direct
+            | Parens => false
+            | _ => true
+            },
+        ),
         ("lists", e => !e.d.int_),
       ],
       "manifest siblings use the realized type inside and its owner outside",
