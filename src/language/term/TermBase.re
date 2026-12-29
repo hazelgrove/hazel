@@ -1186,6 +1186,7 @@ and Typ: {
               ~f_mod,
               ~f_sig,
               ~f_mpat,
+              ~f_hyp,
               ~f_label,
               ~f_eq,
               ~f_any,
