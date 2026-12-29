@@ -145,9 +145,10 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
    number is written (`1.2…e19`), which the number tests of Test_Abbreviate
    have. The number's digits do count. */
 let comparable = (text: string): string => {
-  /* `1.2…e19` is two tokens, and `…e19` is no name there. */
+  /* `1.2…e19` is two tokens and `4e-20` four: `…e19` and `e` are no names
+     there. */
   let is_exponent = token =>
-    Str.string_match(Str.regexp({|^\(…\)?e[0-9]+$|}), token, 0);
+    Str.string_match(Str.regexp({|^\(…\)?e[0-9]*$|}), token, 0);
   let is_spelled_out = token =>
     String.is_prefix(token, ~prefix="\"")
     || Token.is_var(token)
