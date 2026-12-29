@@ -36,8 +36,10 @@ const STAND_IN = `
     fs.writeSync(ready, i + ' ' + process.pid + '\\n');
     fs.closeSync(ready);
     const gate = fs.openSync(i === 0 ? 'go' : 'hang', 'r');
-    fs.readSync(gate, Buffer.alloc(1), 0, 1, null);
+    const why = Buffer.alloc(1);
+    fs.readSync(gate, why, 0, 1, null);
     fs.closeSync(gate);
+    if (String(why) === 'o') fs.writeFileSync('outlived' + i, '');
   }
   if (env.HAZEL_LAW_REPORT && env.MISS_LAWS !== String(i))
     fs.writeFileSync(env.HAZEL_LAW_REPORT, '[]');
@@ -279,8 +281,10 @@ test('the finished shards of a run that was stopped are merged', () => {
 
 // Runs run_node.sh in the background of a script that waits on the "ready" FIFO
 // until all three shards report their pids, runs ACTION on $pid (whose output
-// is the pipe "out"), waits for run_node.sh to exit, and then waits on the
-// inherited "done" FIFO until every shard has exited.
+// is the pipe "out") and waits for run_node.sh to exit. Then it opens the gates
+// that the shards wait at: one that run_node.sh has not stopped writes down that
+// it outlived it. A stopped one cannot, as its signal comes before the gate. The
+// inherited "done" FIFO ends when every shard has exited.
 // Without set -m, bash would have the script ignore INT, as it does for what it
 // starts in the background, and what is ignored from the start can't be trapped.
 function interrupt(action) {
@@ -306,20 +310,15 @@ function interrupt(action) {
       ${action}
       wait "$pid"
       echo "exit $?"
+      printf o >&5
+      printf oo >&6
       IFS= read -r _ <&8 || true`, RUN_NODE],
   });
   const read = (file) => fs.readFileSync(path.join(cwd, file), 'utf8');
   const pids = [0, 1, 2].map((i) => read(`pid${i}`));
   const [kill] = read('trace').match(/^\++ kill .*$/m) || [''];
   const signalled = [0, 1, 2].filter((i) => kill.split(' ').includes(pids[i]));
-  const left = pids.filter((pid) => {
-    try {
-      return process.kill(Number(pid), 'SIGKILL');
-    } catch (error) {
-      assert.equal(error.code, 'ESRCH');
-      return false;
-    }
-  });
+  const left = [0, 1, 2].filter((i) => fs.existsSync(path.join(cwd, `outlived${i}`)));
   return { stdout, signalled, left: left.length };
 }
 
