@@ -106,15 +106,6 @@ let binding_of =
   };
 };
 
-/* Whether a variable is bound by the builtins (Builtins.ctx_entries name
-   them by the builtin site), which the closed term runs under. */
-let is_builtin = (entry: Ctx.var_entry): bool =>
-  switch (TyVar.site(entry.name)) {
-  | Some(TyVar.Builtin) => true
-  | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
-  | None => false
-  };
-
 /* The lets def depends on, added to found. A name is looked up in the ctx
    def was checked in, so it finds the binding where it stands, not a later
    one of the same spelling: in `let k = 1 in let j = k in let k = 2 in ...`
@@ -128,7 +119,7 @@ let rec dependencies =
   List.fold(Exp.free_vars(def), ~init=Ok(found), ~f=(found, x) =>
     Result.bind(found, ~f=found =>
       switch (Ctx.lookup_var(ctx, x)) {
-      | Some({ id: site, _ } as entry) when !is_builtin(entry) =>
+      | Some({ id: site, _ } as entry) when !Ctx.is_builtin(entry) =>
         Result.bind(binding_of(~statics_at, x, site), ~f=b =>
           List.exists(found, ~f=(d: binding) => Id.equal(d.let_id, b.let_id))
             ? Ok(found)

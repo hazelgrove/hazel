@@ -401,6 +401,30 @@ let message_tests = [
 
 let program_name_tests = [
   test_case(
+    "an identity message cannot evaluate a label under a different binding",
+    `Quick,
+    () => {
+      let src = {|Div([], [Text(string_of_int(1)), Button([OnClick(fun h -> h)], [Text("go")])])|};
+      let run = prefix => {
+        let (_, info) =
+          Test_LivelitProj.info_of_first_projector(
+            prefix ++ "^^html(" ++ src ++ ")",
+          );
+        fire_in(
+          ~info,
+          ~selector="button",
+          node => H.User_actions.click_on(node),
+          src,
+        );
+      };
+      let (writes, held) = run({|let string_of_int = fun n -> "mine" in |});
+      check(list(string), "no substituted builtin", [], writes);
+      check(bool, "refusal", true, snd(message_in(~holding=held, src)));
+      let (ok, _) = run("");
+      check(int, "ordinary computed label", 1, List.length(ok));
+    },
+  ),
+  test_case(
     "events refuse a program binding that shadows a builtin",
     `Quick,
     () => {

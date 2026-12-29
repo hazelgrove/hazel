@@ -73,7 +73,7 @@ let check_handler = (info: info, handler: Exp.t) =>
           Ctx.lookup_var(Info.ctx_of(ci), name)
         )
       ) {
-      | Some({ id, _ }) when Id.equal(id, Id.invalid) => None
+      | Some(entry) when Ctx.is_builtin(entry) => None
       | Some(_) =>
         Some(
           "this handler cannot use the program's definition of "
@@ -200,8 +200,17 @@ module M: Projector = {
     | Some(html) =>
       let refuse = why =>
         local(Refused("The handler put nothing in the program: " ++ why));
-      let inject = msg =>
-        switch (commit(msg, html)) {
+      let inject = msg => {
+        /* Applying the message also evaluates the page argument. A page
+           already made of values needs no evaluation of its other handlers. */
+        let issue =
+          ValueChecker.is_value(html) ? None : check_handler(info, html);
+        let result =
+          switch (issue) {
+          | Some(reason) => Error(reason)
+          | None => commit(msg, html)
+          };
+        switch (result) {
         | Ok(new_html) =>
           let write =
             parent(
@@ -214,6 +223,7 @@ module M: Projector = {
           };
         | Error(why) => refuse(why)
         };
+      };
       /* A payload handler is applied before its msg is: one that fails
          there says why in the box too. */
       let dom = {
