@@ -5836,6 +5836,18 @@ let tests = (
       {|type F(a)={type P=proof_of let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
     ),
     inconsistent_typecheck(
+      "Folding preserves equality of arguments used by a proposition",
+      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
+    ),
+    no_marks_test(
+      "An argument used only as an ordinary type can still meet a hole",
+      {|type F(a)={type P=a;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
+    ),
+    inconsistent_typecheck(
+      "A quotation can observe the argument of the next recursive call",
+      {|type F(a,b)={type P=proof_of let _=([]:[a]) in true end;type K=[F(b,a)]} in fun (m:F(Int,Int)) -> (m:F(Int,?))|},
+    ),
+    inconsistent_typecheck(
       "A recursive signature sees an argument of a quoted signature",
       {|type F(a)={type P=proof_of let _:{let x:[a]}={let x=[]} in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
     ),

@@ -736,6 +736,12 @@ let test_manifest_holes =
             ~expected=waits,
             scope ++ project("S(Int)", "S(Bool)"),
           );
+          /* A whole item can be filled by a proposition. Its two
+             annotations must agree even where the arguments meet. */
+          check_results(
+            ~expected=waits,
+            scope ++ project("S([Int])", "S([?])"),
+          );
           check_results(
             ~expected="1",
             scope ++ "type I=Int in " ++ project("S(Int)", "S(I)"),
