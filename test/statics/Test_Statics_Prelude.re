@@ -291,6 +291,19 @@ let has_names: Typ.t => bool =
     }
   );
 
+/* A path can depend on a maker bound after its argument, or the
+   other way around. Check the declaration at the maker's site.
+   Only value roots covered by that very path may have departed. */
+let declared_hidden = (map: Statics.Map.t, t) =>
+  switch (Option.bind(Typ.long_path_root(t), ~f=TyVar.site)) {
+  | Some(Binder(id)) =>
+    switch (Id.Map.find(map, id)) {
+    | Some(InfoPat(p)) => Option.is_some(Typ.hidden_path(p.ctx, t))
+    | _ => false
+    }
+  | _ => false
+  };
+
 /* The types statics gives a term that name a type variable its context does
    not bind. Statics resolves every name in a type that enters it to the binding
    it means, and calls one that nothing binds unknown: a name left over is read
@@ -326,27 +339,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
      owner's abstract type. Check every such path against the exact
      binder and declaration. The arguments still need checking. */
   let needs_binding = (ty, x) => {
-    /* A path can depend on a maker bound after its argument, or the
-       other way around. Check the declaration at the maker's site.
-       Only value roots covered by that very path may have departed. */
-    let declared = t =>
-      switch (Option.bind(Typ.long_path_root(t), ~f=TyVar.site)) {
-      | Some(Binder(id)) =>
-        switch (Id.Map.find(map, id)) {
-        | Some(InfoPat(p)) => Option.is_some(Typ.hidden_path(p.ctx, t))
-        | _ => false
-        }
-      | _ => false
-      };
     let checked =
       Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
             switch (t.term) {
-            | Path(Select(owner, TypeStep, _)) when declared(t) =>
-              Typ.temp(
-                TypTuple(List.map(TypWalk.path_types(owner), ~f=go)),
-              )
+            | Path(Select(owner, TypeStep, _)) when declared_hidden(map, t) =>
+              /* Visit the root of each type argument too. It can
+                 be a selection with its own departing binder. */
+              go(Typ.temp(TypTuple(TypWalk.path_types(owner))))
             | _ => go(t)
             }
           ),

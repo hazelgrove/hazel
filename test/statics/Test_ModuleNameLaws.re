@@ -3992,18 +3992,22 @@ module Abstract = {
       e.d.shadow
         ? ("module Inner={module P=B}", "r.Inner.P.T")
         : ("module P=B", "r.P.T");
-    let call = "module R=f@<B.T>(A)";
-    let members =
-      e.d.other_first ? owner ++ ";" ++ call : call ++ ";" ++ owner;
-    let pair =
+    let export = item => {
+      let members =
+        e.d.other_first ? owner ++ ";" ++ item : item ++ ";" ++ owner;
       pre
       ++ fmt(
            "let r=(module B:Id=%s in {%s}) in ",
            implementation(e, e.repr, true),
            members,
          );
+    };
+    let pair = export("module R=f@<B.T>(A)");
     public_result(pair ++ fmt("r.R.read(%s@<%s>(A).x)", make, via), "0");
     ignore(reject(pair ++ fmt("r.R.read(%s.x)", path)));
+    let value = export("let v=f@<B.T>(A).x");
+    public_result(value ++ fmt("%s@<%s>(A).read(r.v)", make, via), "0");
+    ignore(reject(value ++ fmt("%s.read(r.v)", path)));
     let different =
       e.d.shadow
         ? maker ++ fmt("let z=%s@<Int>(A) in z.read(m.x)", make)

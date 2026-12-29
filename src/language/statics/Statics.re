@@ -1458,10 +1458,17 @@ and uexp_to_info_map_core =
       };
     (ty, m);
   };
+  /* All recorded types cross the same boundary. A sibling that
+     supplies an owner for the elaboration supplies it for the
+     independently synthesized type and its disputed parts too. */
+  let outside = (~inner, body: Info.exp, m, ty) =>
+    fst(
+      ModuleNames.leaving(~inner, ~outer=ctx, ~body=body.user_term, m, ty),
+    );
   /* A local binding can be a root of a path even when it
      binds a non-module argument to a maker. */
   let leaving_body = (~inner, body: Info.exp, m) => {
-    let leave = Typ.leave_scope(~inner, ~outer=ctx);
+    let leave = outside(~inner, body, m);
     let (elab_syn_ty, m) =
       leaving(
         ~inner,
@@ -4276,7 +4283,7 @@ and uexp_to_info_map_core =
           p,
           m,
         );
-      let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
+      let leave = outside(~inner=p.ctx, e, m);
       let (p_ty, returned, m) =
         leaving_binder(~inner=p.ctx, ~pat=p.user_term, p.ty, e, m);
       let elab_syn_ty_fun = Arrow(p_ty, returned) |> Typ.temp;
@@ -4664,7 +4671,7 @@ and uexp_to_info_map_core =
               List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
                 ModuleHelpers.map_dispute(
                   e.disputed,
-                  ~f=Typ.leave_scope(~inner, ~outer=ctx),
+                  ~f=outside(~inner, e, m),
                 )
               ),
               ty,
@@ -4674,7 +4681,7 @@ and uexp_to_info_map_core =
             ctx,
             ~settled=syn_ty_match,
             List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-              Typ.leave_scope(~inner, ~outer=ctx, e.syn_ty)
+              outside(~inner, e, m, e.syn_ty)
             ),
           ),
         ~marks=marks_match',
@@ -5930,10 +5937,12 @@ and uexp_to_info_map_core =
           ]
         | None => marks
         };
+      let elab_syn_ty = full(have_items);
       add(
         ~elab_term=Module(checked) |> rewrap,
-        ~elab_syn_ty=full(have_items),
-        ~syn_ty=full(syn_items),
+        ~elab_syn_ty,
+        ~syn_ty=
+          phys_equal(syn_items, have_items) ? elab_syn_ty : full(syn_items),
         ~disputed=
           ty =>
             switch (c.disputes) {

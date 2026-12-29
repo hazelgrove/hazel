@@ -605,6 +605,9 @@ let checked_exports = (~ctx, ~body, m, closed, items) => {
     List.filter_map(
       Mod.exported(item),
       ~f=((x, ty)) => {
+        /* The maker can still be in scope when the elaboration
+           is checked by itself. Read back its hidden selections. */
+        let ty = Typ.resolve_vars(ctx, ty);
         let entry =
           Option.is_some(Mod.type_name(item))
             ? Sig.TypeManifest(x, ty) : Sig.Val(x, ty);

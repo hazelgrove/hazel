@@ -14,9 +14,11 @@ let path_of = (ctx, m, e) => {
   /* The checker has closed the written type argument. The elaboration
      can already have erased some of its hidden members. */
   let read = t =>
+    /* Elaborated arguments share a temporary id. An entry under it
+       can belong to some other argument or even the implementation. */
     switch (StaticsBase.Map.lookup_typ(Typ.rep_id(t), m)) {
-    | Some(info) => info.ty
-    | None => TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
+    | Some(info) when !IdTagged.is_temp(t) => info.ty
+    | _ => TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
     };
   Typ.value_path(
     ~root=
