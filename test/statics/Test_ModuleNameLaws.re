@@ -397,10 +397,12 @@ let rename = d => {
       fmt("module A=%s in type %s=%s in ", literal(d), name, other);
     let rhs =
       fmt("(%s.x:%s.%s)", path(d, "A"), path(d, "A"), snd(leaf(d)));
-    ignore(use(d, prefix, rhs));
+    let shown = use(d, prefix, rhs);
+    (client(prefix, rhs, "it"), shown);
   };
-  run("C");
-  run("A");
+  let (_, reference) = run("C");
+  let (source, shown) = run("A");
+  expect(source, "the same readable module path", reference, shown);
 };
 
 /* D. The value and type paths can use different names. Once the second
