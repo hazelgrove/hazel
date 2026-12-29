@@ -666,18 +666,18 @@ let insertion_tests = [
     ~goal={|if?+¦if?|},
   ),
   test_case(
-    "Putting down a missing bracket makes the same empty pair as typing",
+    "Putting down a missing bracket at the caret keeps selected code",
     `Quick,
     () =>
     List.iter(
       [
         ("1 + ¦)", "1 + ()"),
         ("f ¦)", "f ()"),
-        ("(§1¦", "()"),
-        ("§1¦)", "()"),
-        ("f(§1¦", "f()"),
-        ("[§1¦", "[]"),
-        ("{§1¦", "{}"),
+        ("(§1¦", "(1)"),
+        ("§1¦)", "1()"),
+        ("f(§1¦", "f(1)"),
+        ("[§1¦", "[1]"),
+        ("{§1¦", "{1}"),
       ],
       ~f=((input, expected)) => {
         let z = perform(mk_zipper(input), [Put_down]);
@@ -2179,6 +2179,25 @@ else f|});
     ~goal={|let x = 1 in (x, ¦12345§, ?)|},
   ),
   /* --- Double-click (Smart(2)) and triple-click (Smart(3)) tests --- */
+  test_case("Double-click inside a token selects it from the edge", `Quick, () =>
+    List.iter(
+      [
+        ("a¦bc", "§abc¦"),
+        ("true &¦& false", "true §&&¦ false"),
+        ("if true th¦en a else b", "if true §then¦ a else b"),
+        ("type t = I¦nt in 1", "type t = §Int¦ in 1"),
+        ("#a¦bc#1", "§#abc#¦1"),
+      ],
+      ~f=((input, expected)) =>
+      List.iter(
+        Direction.[Left, Right],
+        ~f=side => {
+          let z = perform(mk_zipper(input), [Select(Smart(2, side))]);
+          check(string, input, expected, printer(z));
+        },
+      )
+    )
+  ),
   test(
     ~name="Double-click on multi-char infix: select &&",
     ~acts=mk({|true ¦&& false|}) @ [Action.Select(Smart(2, Right))],
@@ -2650,6 +2669,36 @@ else f|});
         Select(Term(Current)),
       ],
     ~goal={|§((c))¦|},
+  ),
+  test(
+    ~name="Cmd+D keeps the projection when expanding to its module binding",
+    ~acts=
+      mk({|module M = { let x = 1 } in M.x¦|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§module M = { let x = 1 } in M.x¦|},
+  ),
+  test(
+    ~name="Cmd+D expands from a module body through the surrounding let",
+    ~acts=
+      mk({|let y = 1 in module M = { let x = y } in M.x¦|})
+      @ [
+        Select(Term(Current)),
+        Select(Term(Current)),
+        Select(Term(Current)),
+      ],
+    ~goal={|§let y = 1 in module M = { let x = y } in M.x¦|},
+  ),
+  test(
+    ~name="Triple-click on a module body selects the whole binding",
+    ~acts=
+      mk({|module M = {} in ¦0|})
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal={|§module M = {} in 0¦|},
+  ),
+  test(
+    ~name="Selecting the module keyword leaves the body out",
+    ~acts=mk({|¦module M = {} in 0|}) @ [Select(Term(Current))],
+    ~goal={|§module M = {} in¦ 0|},
   ),
   test(
     ~name="Cmd+D on let body: select body",
@@ -3432,6 +3481,81 @@ let module_tests = [
   ),
 ];
 
+/* A signature's `type` starts a declaration. A following `=` makes
+   it a definition. In a module body every `type` needs a definition. */
+let sig_abstract_tests = [
+  Alcotest.test_case(
+    "A displayed pattern or cast reads the checked signature", `Quick, () =>
+    List.iter(
+      [
+        "let m : {type T} = {type T=Int} in 1",
+        "let m : {type T = {type U}} = {type T = {type U}} in 1",
+        "({type T=Int} : {type T})",
+        "({type T = {type U}} : {type T = {type U}})",
+        "case {type T=Bool} | (m : {type T=Bool}) => 0 end",
+        "case ({type T=Bool}:{type T}) | (m : {type T}) => 0 end",
+        "(fun (m : {type T}) -> 1)({type T=Int})",
+      ],
+      ~f=src => {
+        let e = Test_Evaluator_Prelude.parse_exp(src);
+        let checked =
+          CachedStatics.init_from_term(
+            ~settings=default_settings,
+            ~is_dynamic_term=true,
+            e,
+          );
+        check(bool, src, true, List.is_empty(checked.error_ids));
+      },
+    )
+  ),
+  test_complete(
+    ~name="Sig abstract: bare type member typed left-to-right",
+    ~acts=
+      mk(
+        {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+      ),
+    ~goal=
+      {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades a bare member to a manifest one",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦ } = 1 in m|},
+  ),
+  /* The hole lands before the space, as it does when `=` is put down after
+     `type ` in a module body or an expression. */
+  test_complete(
+    ~name="Sig abstract: = after a hole type pattern",
+    ~acts=
+      mk({|let m : { type ¦ } = 1 in m|}) @ string_to_ltr_actions("= Int"),
+    ~goal={|let m : { type? = Int¦ } = 1 in m|},
+  ),
+  test(
+    ~name="Sig abstract: = typed before the closing brace",
+    ~acts=mk({|let m : { type T¦|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦|},
+  ),
+  test(
+    ~name="Sig abstract: no upgrade across a semicolon",
+    ~acts=mk({|let m : { type T; ¦} = 1 in m|}) @ [Insert("=")],
+    ~goal={|let m : { type T;? =¦?} = 1 in m|},
+  ),
+  /* The declaration between the pattern and the signature is a term. */
+  test(
+    ~name="Sig abstract Cmd+D: type pattern, then the declaration",
+    ~acts=
+      mk({|let m : { type ¦T; let x : T } = 1 in m|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|let m : { §type T¦; let x : T } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Mod: type in a module body still expands to a definition",
+    ~acts=mk({|{ type T = Int; let x = 1 }¦|}),
+    ~goal={|{ type T = Int; let x = 1 }¦|},
+  ),
+];
+
 /* ===== SHARD THEFT / PREPEND EDITING TESTS =====
    These test scenarios where typing new code directly before existing
    multi-delimiter forms (let/=/in, fun/->, if/then/else) causes delimiter
@@ -4037,10 +4161,10 @@ let module_obligation_tests = [
     ~owed=[["}"], ["="], ["in"]],
   ),
   test_owed(
-    ~name="Signature: type owes its =",
+    ~name="Signature: type is complete alone",
     ~acts=string_to_ltr_actions("let m : { type"),
     ~goal={|let m : { type¦?|},
-    ~owed=[["="], ["}"], ["="], ["in"]],
+    ~owed=[["}"], ["="], ["in"]],
   ),
   test_owed(
     ~name="Signature: module is complete alone",
@@ -5186,6 +5310,32 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  test_case(
+    "Word, line and document selection start inside a token",
+    `Quick,
+    () => {
+      let z = mk_zipper("a¦bc");
+      let check_range = (m, expected) =>
+        check(
+          string,
+          expected,
+          expected,
+          printer(perform(z, [Select(Resize(m))])),
+        );
+      List.iter(Action.[Start, Line(Left), Local(Left, ByToken)], ~f=m =>
+        check_range(m, "¦a§bc")
+      );
+      List.iter(Action.[End, Line(Right), Local(Right, ByToken)], ~f=m =>
+        check_range(m, "a§bc¦")
+      );
+      check(
+        string,
+        "select all",
+        "§abc¦",
+        printer(perform(z, [Select(Resize(Start)), Select(All)])),
+      );
+    },
+  ),
   test_case(
     "a new point range starts afresh, even from inside another token",
     `Quick,
@@ -7231,8 +7381,48 @@ let inner_destruct_tests = [
     ~acts=mk({|1 + "aa"¦|}) @ mv_l(2) @ [Destruct(Local(Right, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
-  /* Quote-wrapping wraps exactly the selected characters, not the whole
-   * boundary tokens, and the selection's Inner caret must not survive it. */
+  /* When the result is still a literal, the caret stays inside it,
+     just past the wrapped text. */
+  test_insert_char(
+    ~name="Wrap part of a string in hashes without splitting the string",
+    ~init={|"a§b¦c"|},
+    ~insert="#",
+    ~goal={|"a#b#¦c"|},
+  ),
+  test_insert_char(
+    ~name="Wrap a backwards selection inside a quoted label",
+    ~init={|type t = `a¦b§c` in 1|},
+    ~insert="\"",
+    ~goal={|type t = `a"b"¦c` in 1|},
+  ),
+  test(
+    ~name="Keep typing inside a pasted comment after wrapping in backticks",
+    ~acts=
+      [Paste("1 #abc#")]
+      @ mv_l(2)
+      @ sel_l(1)
+      @ [Insert("`"), Insert("!")],
+    ~goal={|1 #a`b`!¦c#|},
+  ),
+  test_case(
+    "Splitting a literal leaves each outside quote in place exactly once",
+    `Quick,
+    () => {
+      let wrap = (input, quote, expected) => {
+        let z = perform(mk_zipper(input), [Insert(quote)]);
+        check(
+          string,
+          input,
+          expected,
+          Printer.of_zipper(~holes="", ~concave_holes="", z),
+        );
+      };
+      wrap({|"a§b¦c"|}, "\"", {|"a"b"c"|});
+      wrap({|`a¦b§c`|}, "`", {|`a`b`c`|});
+    },
+  ),
+  /* A split across tokens wraps just the selected characters and leaves
+     the caret outside the new literal. */
   test(
     ~name="Wrap char-level selection in quotes",
     ~acts=
@@ -7355,9 +7545,10 @@ let inner_destruct_tests = [
   /* Whole-piece selections are untouched by the split. */
   test(
     ~name="Wrap whole-token selection in parens beside an operand",
+    /* Move past the extra caret stop between ab and cd. */
     ~acts=
-      mk({|¦ab cd|})
-      @ [Select(Resize(Local(Right, ByToken)))]
+      mk({|ab cd¦|})
+      @ [Move(Start), Select(Resize(Local(Right, ByToken)))]
       @ [Insert("(")],
     ~goal={|(§ab¦) ~cd|},
   ),
@@ -8839,6 +9030,7 @@ let tests = [
   ("Editing.Rescan", rescan_tests),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
+  ("Editing.SigAbstract", sig_abstract_tests),
   ("Editing.ShardTheft", shard_theft_tests),
   ("Editing.UnfinishedForm", unfinished_form_tests),
   ("Editing.SegmentCache", segment_cache_tests),

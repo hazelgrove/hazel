@@ -1,11 +1,12 @@
 let transition:
   (~recursive: bool=?, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
 let transition_multiple: DHExp.t => DHExp.t;
-/* A declared or guarded member of an ascribed module. */
-let ascribed_member:
-  (DHExp.t, list(Mod.t), Typ.t, string) => option(DHExp.t);
+/* A member visible through all the signatures on this module. */
+let module_member: (DHExp.t, string) => option(DHExp.t);
 let cast: (DHExp.t, Typ.t) => DHExp.t;
 let cast_elements: (list(DHExp.t), ~from: Typ.t, Typ.t) => list(DHExp.t);
+/* Finished data and functions, without going into their bodies. */
+let is_finished: DHExp.t => bool;
 /* The argument of a call of `fn` that is stuck, cast to the type that `fn` takes
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);

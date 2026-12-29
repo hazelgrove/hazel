@@ -2171,7 +2171,11 @@ let y : O.I.T = ? in y|},
             used(
               "let m : { type T = a; let x : Int } = { type T = a; let x = 1 }",
             ),
-            used("type T = proof_of ([] : [a]) == [] end"),
+            /* Only scope is at issue. Inspect the list shape without
+               asking whether its elements support equality. */
+            used(
+              "type T = proof_of case ([] : [a]) | [] => true | _ :: _ => false end end",
+            ),
             id
             ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
             /* A `poly` further inside gets its `typfun`, if it is not named. */

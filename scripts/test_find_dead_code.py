@@ -146,14 +146,31 @@ and related uids:{{}}
 
 
 class Suppressions(unittest.TestCase):
-    def test_only_the_emitted_tutorial_entry_point_is_suppressed(self):
-        for module, name, expected in [
-            ("Tutorial", "transition", ["generated-source"]),
-            ("Tutorial", "other", []),
-            ("Other", "transition", []),
+    def test_local_binding_cannot_keep_a_missing_api_on_the_list(self):
+        path = "src/util/Aba.re"
+        analyzer = dead.Analyzer({
+            "Aba.1": {dead.Occurrence(path, 2, 6, 2, 10, "cons")},
+        }, {"Aba": [path]})
+        analyzer._src = {path + "i": None, path: [
+            "let f = () => {", "  let cons = 1;", "  ();", "};",
+        ]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertEqual([r["sup"] for r in rows], [["scope:expression"]])
+        self.assertIn((path, "cons"), dead.stale_entries(rows))
+
+    def test_named_exclusions_require_the_right_file_and_binding(self):
+        for path, name, expected in [
+            ("src/web/exercises/Tutorial.re", "transition", ["generated-source"]),
+            ("src/web/exercises/Tutorial.re", "other", []),
+            ("src/web/exercises/Other.re", "transition", []),
+            ("src/util/Aba.re", "cons", ["kept-on-purpose"]),
+            ("src/util/Aba.re", "other", []),
+            ("src/other/Aba.re", "cons", []),
+            ("src/haz3lcore/projectors/implementations/ProbeProj.re", "str", []),
         ]:
-            with self.subTest(module=module, name=name):
-                path = f"src/web/exercises/{module}.re"
+            with self.subTest(path=path, name=name):
+                module = os.path.basename(path)[:-3]
                 occ = {module + ".0": {
                     dead.Occurrence(file, 1, 4, 1, 4 + len(name), name)
                     for file in (path, path + "i")
@@ -166,6 +183,64 @@ class Suppressions(unittest.TestCase):
                 analyzer._contracted = set()
                 rows, _ = analyzer.run()
                 self.assertEqual([r["sup"] for r in rows], [expected])
+
+    def test_nested_bindings(self):
+        path = "src/haz3lcore/projectors/implementations/ProbeProj.re"
+        analyzer = dead.Analyzer({
+            "ProbeProj.1": {dead.Occurrence(path, 2, 6, 2, 9, "str")},
+            "ProbeProj.2": {dead.Occurrence(path, 4, 8, 4, 11, "str")},
+        }, {"ProbeProj": [path]})
+        analyzer._src = {path + "i": None, path: [
+            "module Debug = {", "  let str = 1;", "  module Inner = {",
+            "    let str = 2;", "  };", "};",
+        ]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertEqual({r["qual"]: r["sup"] for r in rows}, {
+            "Debug.str": ["kept-on-purpose"], "Debug.Inner.str": [],
+        })
+
+    def test_kept_on_purpose_does_not_suppress_test_only_binding(self):
+        path = "src/util/Aba.re"
+        test_path = "test/Test_Aba.re"
+        occ = {
+            dead.Occurrence(path, 1, 4, 1, 8, "cons"),
+            dead.Occurrence(test_path, 1, 8, 1, 16, "Aba.cons"),
+        }
+        analyzer = dead.Analyzer({"Aba.1": occ}, {"Aba": [path]})
+        analyzer._src = {path: ["let cons = 1;"], path + "i": None, test_path: ["let y = Aba.cons;"]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertEqual([(r["kind"], r["sup"]) for r in rows], [("TEST-ONLY", [])])
+
+    def test_check_rejects_used_and_missing_entries_even_with_baseline(self):
+        path = "src/A.re"
+        for client in (None, "test/B.re", "src/B.re", "missing"):
+            with self.subTest(client=client), contextlib.ExitStack() as stack:
+                occ = {dead.Occurrence(path, 1, 4, 1, 5, "x")}
+                if client == "missing":
+                    occ.clear()
+                elif client:
+                    occ.add(dead.Occurrence(client, 1, 8, 1, 11, "A.x"))
+                analyzer = dead.Analyzer({"A.1": occ}, {"A": [path]})
+                analyzer._src = {path: ["let x = 1"], client: ["let y = A.x"]}
+                analyzer._contracted = set()
+                stack.enter_context(mock.patch.object(dead, "KEPT_ON_PURPOSE", {path: {"x"}}))
+                for name in ("find_indexes", "check_freshness", "load_occurrences", "build_module_map"):
+                    stack.enter_context(mock.patch.object(dead, name))
+                stack.enter_context(mock.patch.object(dead, "Analyzer", return_value=analyzer))
+                stack.enter_context(mock.patch.object(sys, "argv", [
+                    "dead", "--no-build", "--check", "--baseline", os.devnull,
+                ]))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                err = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                if client is None:
+                    dead.main()
+                else:
+                    with self.assertRaises(SystemExit) as ex:
+                        dead.main()
+                    self.assertEqual(ex.exception.code, 1)
+                    self.assertIn("src/A.re::x", err.getvalue())
 
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [

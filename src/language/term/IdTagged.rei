@@ -27,11 +27,17 @@ module IdTag: {
        module aliases in scope here. Constructors keep their name. */
     [@default None]
     quoted: option(quoted),
+    /* On an elaborated selection, the receiver checked as a path.
+       Substitution can replace any part of it with a value. */
+    [@default false]
+    checked_selection: bool,
     called: names,
   }
   and quoted =
     | FreeName(TyVar.t)
-    | ModulePath(Grammar.typ_t(t))
+    /* The binder of the spelling in the quotation, for substitution,
+       and its canonical path, for comparison across second names. */
+    | ModulePath(Id.t, Grammar.typ_t(t))
     /* The variable a signature hole can quote. Once supplied, its
        value is shared, like a closure's environment. It is never
        displayed, renamed, or evaluated as part of this syntax. */

@@ -118,8 +118,8 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     };
   switch (item.term) {
   | SigLet(p) => of_pat(p)
+  | SigType(_, ty) => ty
   | SigHole(_, ty)
-  | SigType(_, ty)
   | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
   | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
   | Invalid(_)
@@ -154,7 +154,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
   | Path(Literal(_)) => []
-  | Path(Instantiate(t1, t2) | Narrow(t1, t2))
+  | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -218,7 +218,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
          )
     /* Even a hole holding just Typ(t) has an Any wrapper to visit. */
     | Unknown(Hole(MultiHole(_))) => true
-    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+    | Unknown(
+        Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Internal,
+      )
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
@@ -230,6 +232,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Projector(_, ty) => go(ty)
     | Path(Select(ty, _, label))
     | ProdProjection(ty, label) => in_label(label) || go(ty)
+    /* A literal in an expression in a type has a value, even
+       though its representation has no separate Exp node. */
+    | Path(Literal(_)) => !through_signatures
     | Path(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Rec(tp, ty)
     | Poly(tp, ty)
@@ -258,7 +263,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | EmptyHole => false
     | SigHole(xs, args) => !List.is_empty(xs) || go(args)
     | SigLet(p) => in_pat(p)
-    | SigType(tp, ty) => in_tpat(tp) || go(ty)
+    | SigType(tp, ty) => in_tpat(tp) || Option.exists(ty, ~f=go)
     | SigModule(mp) => in_mpat(mp)
     }
   and in_mpat = (mp: mpat_t) =>
@@ -1048,7 +1053,7 @@ and Typ: {
         | Unknown(Hole(EmptyHole))
         | Unknown(Hole(Invalid(_)))
         | Unknown(SynSwitch)
-        | Unknown(Internal)
+        | Unknown(Erased(_) | Internal)
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)
@@ -1109,6 +1114,8 @@ and Typ: {
         | Path(Select(t, kind, l)) =>
           Path(Select(typ_map_term(t), kind, label_map_term(l)))
         | Path(Literal(a)) => Path(Literal(a))
+        | Path(Call(l, r)) =>
+          Path(Call(typ_map_term(l), typ_map_term(r)))
         | Path(Instantiate(l, r)) =>
           Path(Instantiate(typ_map_term(l), typ_map_term(r)))
         | Path(Narrow(l, r)) =>
@@ -1736,7 +1743,8 @@ and Sig: {
         | SigHole(xs, args) =>
           SigHole(List.map(~f=any_map_term, xs), typ_map_term(args))
         | SigLet(p) => SigLet(pat_map_term(p))
-        | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
+        | SigType(tp, t) =>
+          SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
         | SigModule(mp) => SigModule(mpat_map_term(mp))
         },
     };

@@ -421,8 +421,10 @@ let core_mark_err_view =
     | TypParamApplyArityMismatch(_)
     | TypFunApplyArityMismatch(_)
     | TypDuplicateConstructor(_)
+    | TypWantPath
     | TypWantTypeFoundAp
     | TypWantProduct(_)
+    | HiddenType(_)
     | ModuleTypeMemberNotFound(_)
     | TypDotOnType(_)
     | TypWantModule(_)
@@ -808,6 +810,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     ]
   | TypWantConstructorFoundAp
   | TypWantConstructorFoundType(_) => [text("Expected a constructor")]
+  | TypWantPath => [text(Haz3lcore.ErrorPrint.want_path)]
   | TypWantTypeFoundAp => [text("Must be part of a sum type")]
   | TypDuplicateConstructor(name) => [
       view_typ_name(~globals, name),
@@ -821,6 +824,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
       ~view_type,
       Haz3lcore.ErrorPrint.want_product_parts(~projection, ty),
     )
+  | HiddenType(name) => [text(Haz3lcore.ErrorPrint.hidden_type(name))]
   | ModuleTypeMemberNotFound(member, not_found) =>
     parts_view(
       ~view_type,
@@ -898,10 +902,14 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   };
 };
 
-let inexhaustive_view = (~globals, what: string, example): list(Node.t) => [
-  text(what ++ " is inexhaustive. An example of a missing pattern is "),
-  view_any(~globals, example),
-];
+let inexhaustive_view = (~globals, what: string, example): list(Node.t) => {
+  let message =
+    switch (example) {
+    | Grammar.Exp(_) => "No pattern matches the value "
+    | _ => what ++ " is inexhaustive. An example of a missing pattern is "
+    };
+  [text(message), view_any(~globals, example)];
+};
 
 let exp_mark_err_view =
     (
@@ -976,8 +984,10 @@ let exp_mark_err_view =
           TypParamApplyArityMismatch(_) |
           TypFunApplyArityMismatch(_) |
           TypDuplicateConstructor(_) |
+          TypWantPath |
           TypWantTypeFoundAp |
           TypWantProduct(_) |
+          HiddenType(_) |
           ModuleTypeMemberNotFound(_) |
           TypDotOnType(_) |
           TypWantModule(_) |
@@ -1011,11 +1021,8 @@ let exp_mark_err_view =
              @ hidden_label_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
-        ...inexhaustive_view(
-             ~globals,
-             "; " ++ String.uncapitalize(cls_str),
-             example,
-           ),
+        text(". "),
+        ...inexhaustive_view(~globals, cls_str, example),
       ])
     };
   | IsDeferral(InAp | InApNth(_)) =>
@@ -1110,6 +1117,8 @@ let exp_mark_err_view =
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
+  | HiddenType(error) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_type(error))])
   | ProofEscapes(name) =>
     div_err([text(Haz3lcore.ErrorPrint.proof_escapes(name))])
   | ModuleMissingMembers(names) =>
@@ -1156,6 +1165,7 @@ let exp_mark_err_view =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -1402,9 +1412,11 @@ let mod_view =
       TypFreeTypeVariable(_) |
       TypVariableCalled(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
@@ -1557,6 +1569,7 @@ let tpat_view =
       | TypParamApplyArityMismatch(_)
       | TypFunApplyArityMismatch(_)
       | TypDuplicateConstructor(_)
+      | TypWantPath
       | TypWantTypeFoundAp
       | TypWantProduct(_)
       | TypEntryDependsOnItself(_)
@@ -1578,6 +1591,7 @@ let tpat_view =
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
+      | HiddenType(_)
       | ModuleTypeMemberNotFound(_)
       | TypDotOnType(_)
       | TypWantModule(_)
@@ -1658,6 +1672,8 @@ let label_info_view =
     div_err(
       parts_view(Haz3lcore.ErrorPrint.module_member_is_type_parts(name)),
     )
+  | Some(HiddenType(name)) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_type(name))])
   | Some(ModuleTypeMemberNotFound(member, not_found)) =>
     div_err(
       parts_view(
@@ -1693,6 +1709,7 @@ let label_info_view =
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypDotOnType(_) |
@@ -1723,19 +1740,19 @@ let label_info_view =
 /* A signature item: the member it declares, as a module item shows its
    own, or the error the signature attributes to it. */
 let sig_view =
-    (
-      ~globals,
-      ~ctx: Ctx.t,
-      cls: Cls.t,
-      ~marks: list(Mark.t),
-      ~member: option(Sig.member),
-    )
-    : Node.t =>
+    (~globals, { cls, marks, member, ctx, user_term, _ }: Info.sig_): Node.t =>
   switch (Mark.highest(marks)) {
   | None =>
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
+    | Some(TypeAbstract(name, _)) =>
+      let head =
+        switch (user_term.term) {
+        | SigType(tp, _) => Typ.pretty_print_tvar(tp)
+        | _ => name
+        };
+      div_ok([text("Hidden type "), code(head)]);
     | Some(TypeManifest(name, ty)) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
     | None =>
@@ -1748,6 +1765,7 @@ let sig_view =
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
+      | TypeAbstract(name, _)
       | TypeManifest(name, _) => ("Type member ", name)
       };
     div_err([
@@ -1788,9 +1806,11 @@ let sig_view =
       TypFreeTypeVariable(_) |
       TypVariableCalled(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
@@ -1855,9 +1875,11 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
@@ -1924,8 +1946,7 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
-  | InfoSig({ cls, marks, member, ctx, _ }) =>
-    wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
+  | InfoSig(info) => wrapper(sig_view(~globals, info))
   | InfoMPat({ cls, user_term, marks, _ }) =>
     wrapper(mpat_view(cls, user_term, marks))
   | InfoLabel(info) =>

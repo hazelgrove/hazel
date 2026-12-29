@@ -205,8 +205,9 @@ and typ_term('a) =
   | Path(path_step('a))
 and path_step('a) =
   | Select(typ_t('a), selection, label_t('a))
-  /* The other operands of applicative paths. Application itself is
-     TypParamAp, shared with type functions. */
+  /* The parser reads f(x) as TypParamAp. Before a module dot it is
+     a value call. Record that once, like the namespace of each dot. */
+  | Call(typ_t('a), typ_t('a))
   | Literal(Atom.t)
   | Instantiate(typ_t('a), typ_t('a))
   | Narrow(typ_t('a), typ_t('a))
@@ -255,7 +256,7 @@ and sig_term('a) =
      arguments and quoted values a filling could mention. */
   | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
-  | SigType(tpat_t('a), typ_t('a))
+  | SigType(tpat_t('a), option(typ_t('a)))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))
@@ -277,6 +278,10 @@ and type_hole('a) =
 and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
+  /* A hidden type makes no runtime demand. Retain its checked
+     path, or at its declaration the public signature of the seal,
+     to typecheck an elaborated part or a displayed step. */
+  | Erased(typ_t('a))
   | Internal
 and filter('a) = {
   pat: exp_t('a),
@@ -529,6 +534,8 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
           ),
         )
       | Path(Literal(a)) => Path(Literal(a))
+      | Path(Call(f', x)) =>
+        Path(Call(map_typ_annotation(f, f'), map_typ_annotation(f, x)))
       | Path(Instantiate(p, t)) =>
         Path(
           Instantiate(map_typ_annotation(f, p), map_typ_annotation(f, t)),
@@ -630,7 +637,10 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
         )
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
-        SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+        SigType(
+          map_tpat_annotation(f, tp),
+          Option.map(t, ~f=map_typ_annotation(f)),
+        )
       | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,
@@ -701,6 +711,7 @@ and map_type_provenance_annotation
   switch (e) {
   | SynSwitch => SynSwitch
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
+  | Erased(t) => Erased(map_typ_annotation(f, t))
   | Internal => Internal
   };
 }
@@ -1345,7 +1356,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let sig_type = (~ann=?, tp, t): sig_t(DefaultAnnotation.t) => {
-      term: SigType(tp, t),
+      term: SigType(tp, Some(t)),
       annotation: default_annotation(ann),
     };
     let sig_module = (~ann=?, mp): sig_t(DefaultAnnotation.t) => {

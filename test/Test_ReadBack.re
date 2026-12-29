@@ -115,7 +115,8 @@ let typed_invalid_forms = {
     QuickAndSlow.aim(~minimum=196, "hold still from the second print on");
   let over_lines =
     QuickAndSlow.aim(~minimum=190, "finished or the same term over lines");
-  let argument = QuickAndSlow.aim("excused, a paren after a hole's piece");
+  let argument =
+    QuickAndSlow.aim(~maximum=6, "excused, a paren after a hole's piece");
   let count = (aim, holds) =>
     if (holds) {
       QuickAndSlow.reach(aim);
@@ -1453,6 +1454,9 @@ let invalid_input_tests = (
           "x:{proof_of 1 end; let y : Int}",
           "x:{rec a -> {let a = 1}}",
           "x:{let x poly; let y : Int}",
+          "x:{type ^_^; let y : Bool}",
+          "x:{type 1; type T = Int}",
+          "{type ^_^; let x = 0}",
           "x:{module _ : Int ()}",
           "x:{module $_$ : Int () ()}",
           "x:{module M : Int () ()}",
@@ -1572,6 +1576,28 @@ let semicolon_cases = {
 
 let missing_semicolon =
   [
+    test_case(
+      "A declaration begins a signature item on the same line", `Quick, () =>
+      List.iter(
+        [
+          "let x : Int",
+          "type T = Int",
+          "module M : {}",
+          "let z:Int; let x:Int",
+          "type T",
+          "type T\nlet x:Int",
+        ],
+        ~f=before =>
+        List.iter(
+          ["let y : Bool", "type U = Bool", "module N : {}", "type U"],
+          ~f=after => {
+            let left = "type S = { " ++ before;
+            let right = " " ++ after ++ " } in 1";
+            check(bool, left ++ right, true, same_items((left, right)));
+          },
+        )
+      )
+    ),
     test_case(
       "A fresh line has the same forms as after a semicolon", `Quick, () =>
       List.iter(

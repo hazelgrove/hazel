@@ -140,6 +140,9 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  /* Form.Expansion takes the first family that matches. A signature's
+     `type` starts bare and Segment.reopen_forms reads a following `=`. */
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
@@ -260,6 +263,7 @@ let label_of_family: family => FormLabel.t =
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
+  | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]

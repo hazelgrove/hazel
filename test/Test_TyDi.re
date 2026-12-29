@@ -433,6 +433,31 @@ let operator_tests = (
       ~code={|let x : String = "a" ++¦|},
       ~expect=None,
     ),
+    test_case(
+      "A comma can introduce fields with labels",
+      `Quick,
+      () => {
+        let offered = (src, expected) => {
+          let ci =
+            ci_at_caret(Test_Editing.parse_zipper(src)) |> Option.value_exn;
+          check(
+            bool,
+            src,
+            expected,
+            List.exists(
+              TyDiForms.suggest_operator(ci), ~f=(s: TyDiSuggestion.t) =>
+              String.equal(s.content, ",")
+            ),
+          );
+        };
+        offered("let t : (a=Int, b=Bool) = v¦", true);
+        offered("let t : (Int, b=Bool) = v¦", true);
+        offered("let t : (Int, Bool) = v¦", true);
+        offered("let t : Int = v¦", false);
+        offered("let v¦ : (a=Int, b=Bool) = ? in v", true);
+        offered("let v¦ : Int = ? in v", false);
+      },
+    ),
   ],
 );
 
@@ -695,6 +720,22 @@ let type_tests = (
   "TyDi.Types",
   [
     tydi_test(
+      ~name="A hidden type of the result of a call",
+      ~code="let make : Int -> { type Ticket } = ? in let t : make(1).Ti¦",
+      ~expect=Some("cket"),
+    ),
+    tydi_test(
+      ~name="A type in a submodule of an instantiated module",
+      ~code=
+        "let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="A value of an instantiated module",
+      ~code="let m : poly a -> { let push : a -> a } = ? in m@<Int>.pu¦",
+      ~expect=Some("sh"),
+    ),
+    tydi_test(
       ~name="Type variable completion: Int",
       ~code="let x : In¦",
       ~expect=Some("t"),
@@ -723,6 +764,31 @@ let type_tests = (
       ~name="Signature item: module",
       ~code="module M : { mod¦ } = ? in M",
       ~expect=Some("ule "),
+    ),
+    tydi_test(
+      ~name="A module offers its hidden type",
+      ~code="module M : { type MyType } = ? in let x : M.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
+      ~name="A second name offers the hidden type function",
+      ~code="module M : { type MyType(a) } = ? in module N=M in let x : N.My¦",
+      ~expect=Some("Type("),
+    ),
+    tydi_test(
+      ~name="A signature alone cannot supply its hidden type",
+      ~code="type S = { type MyType } in let x : S..My¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A signature alone cannot supply a dependent equation",
+      ~code="type S = { type T; type MyType=[T] } in let x : S..My¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A signature still offers an independent definition",
+      ~code="type S = { type T; type MyType=Int } in let x : S..My¦",
+      ~expect=Some("Type"),
     ),
     tydi_test(
       ~name="Qualified type: dot label prefix match",

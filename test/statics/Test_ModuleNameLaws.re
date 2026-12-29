@@ -379,6 +379,40 @@ let escape = d => {
       by(d, path(d, "A"), b => b ++ ".x"),
     );
   ignore(use(d, prefix, rhs));
+  /* A join can leave an argument only in the spelling of an alias.
+     Moving the same definition out of a module must preserve it. */
+  let (decl, arg, want) =
+    d.shadow
+      ? (
+        "type T(a)=[a]",
+        "T(" ++ ground(d) ++ ")",
+        "[" ++ ground(d) ++ "]",
+      )
+      : ("type T=" ++ ground(d), "T", ground(d));
+  let see = (local, arg) => {
+    let result =
+      d.other_first ? "if true then y else 1" : "if false then 1 else y";
+    let pre =
+      fmt(
+        "type Box(a)=Int in let it=%s in let y:Box(%s)=1 in %s in ",
+        local,
+        arg,
+        result,
+      );
+    let source = pre ++ "it";
+    let (ctx, ty) = at_it(clean(source));
+    let text = inspect(ctx, ty);
+    reads(source, ctx, ty, text);
+    let shown = "Box(" ++ want ++ ")";
+    expect(source, "argument of the surviving alias", shown, text);
+    let at = pre ++ "(it:String)";
+    let errors = String.concat(~sep="\n", check(at).errors);
+    if (!String.is_substring(errors, ~substring=shown)) {
+      fail(at, errors);
+    };
+  };
+  see(decl, arg);
+  see("module M={" ++ decl ++ "}", "M." ++ arg);
 };
 
 /* C. Consistently rename a binder over a shadowed name, never over a
@@ -778,6 +812,18 @@ let proof_value = d => {
   marked(escaped, "missing diagnostic for escaping " ++ name, text =>
     word(text, name)
   );
+  let sig_ = fmt("{let %s:Bool;type P=proof_of %s end}", name, name);
+  let body = fmt("{let %s=true;type P=proof_of %s end}", name, name);
+  let prog = fmt("module M:%s=%s in M.%s", sig_, body, name);
+  let result = source =>
+    Eval.printed_with_ascriptions(Eval.parse_and_evaluate(source));
+  let shadow = fmt("let %s=false in ", name) ++ pre;
+  expect(
+    prog,
+    "a signature's proof cannot capture a surrounding value",
+    result(prog),
+    result(shadow ++ prog),
+  );
 };
 
 /* A visible annotation in the expression of a proposition still has a
@@ -835,6 +881,18 @@ let lowercase = d =>
 /* The owner of a value used in a proposition is in scope here.
    The same module under another name gives the same proposition.
    Replacing it by a different module may change the proposition. */
+/* Both a checked guard and a view waiting on another item can
+   surround the same available binding. */
+let partial = (d, name, declaration, definition) =>
+  fmt(
+    "module %s:{%s%s}={%s;%s} in ",
+    name,
+    declaration,
+    d.other_first ? ";?" : "",
+    definition,
+    d.other_first ? "?" : "let ?=0",
+  );
+
 let proof_alias = d => {
   let module_ = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
   let x = witness(d);
@@ -864,6 +922,22 @@ let proof_alias = d => {
     };
   };
   let pre = fmt("module %s=%s in ", root, module_(x));
+  /* Take the second name out of scope before the cast. A proposition
+     still needs to name the original owner, even when it shares its
+     contents with every other module here. */
+  let view = fmt("{type P=proof_of %s end; let y:Int}", proposition(owner));
+  let via =
+    by(d, owner, b =>
+      fmt("{type P=proof_of %s end;let y=1}", proposition(b))
+    );
+  let source = client(pre, via, fmt("(it:%s).y", view));
+  let c = clean(source);
+  let (ctx, ty) = at_it(c);
+  reads(source, ctx, ty, inspect(ctx, ty));
+  if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, view))) {
+    fail(source, "a local second name changed the proposition");
+  };
+  expect(source, "cast back to the owner's proposition", "1", value(c));
   List.iter(
     [false, true],
     ~f=force => {
@@ -887,6 +961,87 @@ let proof_alias = d => {
   let independent =
     pre ++ fmt("module %s=%s in ", copy, module_(d.shadow ? other : x));
   let target = path(d, copy);
+  /* The proof value must close over the same owner as the type
+     witnessing it, even when the type was forgotten through ?. */
+  let cast = (~proposition=proposition, name) => {
+    let (a, b) = d.other_first ? (owner, name) : (name, owner);
+    let bind =
+      d.shadow
+        ? fmt("let t=proof_object %s end in ", proposition(a))
+        : fmt("theorem t=%s in ", proposition(a));
+    bind ++ fmt("(((t:?):proof_of %s end):?)", proposition(b));
+  };
+  let verify = (source, same) => {
+    let c = clean(source);
+    let check = (v: Exp.t) =>
+      switch (v.term) {
+      | ProofObject(_) when same => ()
+      | Asc(_) when !same => ()
+      | _ =>
+        fail(source, "proof cast gave " ++ Eval.printed_with_ascriptions(v))
+      };
+    check(Eval.evaluate(c.elab));
+    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+    | StepLimitExceeded => fail(source, "proof cast did not settle")
+    | LimitedCompleted((v, _)) => check(v)
+    };
+  };
+  verify(pre ++ by(d, owner, name => cast(name)), true);
+  verify(independent ++ cast(target), false);
+  let guarded =
+    partial(
+      d,
+      "W",
+      "module I:" ++ wrap(d, ~declared=true, fmt("{let x:%s}", ground(d))),
+      "module I=" ++ module_(x),
+    );
+  let projected = path(d, "W.I");
+  verify(
+    guarded ++ fmt("module %s=W.I in ", root) ++ cast(projected),
+    true,
+  );
+  verify(guarded ++ pre ++ cast(projected), false);
+  /* A later annotation in the same pattern sees the second name.
+     The right side of a let is outside the scope of that name. */
+  let pair = name => {
+    let pat = "p:proof_of " ++ proposition("n") ++ " end";
+    let (lhs, rhs) =
+      d.other_first
+        ? ("(a=n,b=" ++ pat ++ ")", "(b=t,a=" ++ name ++ ")")
+        : ("(n," ++ pat ++ ")", "(" ++ name ++ ",t)");
+    let shadow = d.shadow ? fmt("let n=%s in ", target) : "";
+    independent
+    ++ fmt("theorem t=%s in ", proposition(owner))
+    ++ shadow
+    ++ fmt("let %s=%s in 1", lhs, rhs);
+  };
+  let same = pair(owner);
+  expect(
+    same,
+    "the earlier binder is a second name",
+    "1",
+    value(clean(same)),
+  );
+  marked(pair(target), "the proof is about a different module", text =>
+    word(text, "proof_of")
+  );
+  /* The same quotation can itself bind a module. Checking such
+     a binding may drop a member or rewrite the binding as a let. */
+  let local = name => {
+    let rhs = fmt("{let x=%s.x;let h=0}", name);
+    let view = fmt("{let x:%s}", ground(d));
+    let test = proposition("J");
+    switch (d.head) {
+    | Simple
+    | Member => fmt("(module J=%s in %s)", rhs, test)
+    | Apply
+    | Both => fmt("({module J=%s;let ok=%s}.ok)", rhs, test)
+    | Field
+    | Family => fmt("(let j:%s=%s in %s)", view, rhs, proposition("j"))
+    };
+  };
+  verify(pre ++ by(d, owner, cast(~proposition=local)), true);
+  verify(independent ++ cast(~proposition=local, target), false);
   marked(independent ++ compare(target), "expected two distinct owners", text =>
     word(text, "P")
   );
@@ -952,6 +1107,31 @@ let proof_shadow = d => {
   readable(
     pre ++ fmt("type S=%s in module A={} in let it=saved in ", proof("A")),
     "{type P=S;let y:Int}",
+  );
+  /* A signature member can hide a value used by a proposition.
+     The shown type may name either the value or the proposition. */
+  let through_item = (outer, member, claim, surviving) => {
+    let shape = p => fmt("{%s;let p:%s}", member, p);
+    let prefix =
+      outer ++ fmt("let it=type P=%s in fun(m:%s)->m in ", claim, shape("P"));
+    let source = prefix ++ "let _=it in 0";
+    let (ctx, ty) = at_it(clean(source));
+    reads(source, ctx, ty, inspect(ctx, ty));
+    let view = shape(surviving);
+    read_mismatch(fmt("%s -> %s", view, view), prefix ++ "(it:Int)");
+  };
+  through_item(
+    fmt("module A=%s in module B=A in ", module_(x)),
+    "module A:" ++ wrap(d, ~declared=true, fmt("{let x:%s}", ground(d))),
+    proof("A"),
+    proof("B"),
+  );
+  let claim = d.int_ ? "proof_of x==1 end" : "proof_of x end";
+  through_item(
+    fmt("let x=%s in type Q=%s in ", x, claim),
+    "let x:" ++ ground(d),
+    claim,
+    "Q",
   );
 };
 
@@ -1513,6 +1693,11 @@ let pending_selection = d => {
     };
     verify(prefix ++ select("A"));
     verify(same);
+    /* Dropping T at a further view cannot stop or unblock x. */
+    let view = fmt("{let x:%s}", ground(d));
+    let at = path(d, name);
+    verify(prefix ++ alias ++ fmt("(%s:%s).x", at, view));
+    verify(prefix ++ alias ++ fmt("let n:%s=%s in n.x", view, at));
   };
   run(~ready=true, earlier);
   run(~ready=false, later);
@@ -1612,6 +1797,55 @@ let printed_capture = d => {
     original,
     apply(printed),
   );
+  let held = name =>
+    partial(d, name, "let x:" ++ ground(d), "let x=" ++ witness(d));
+  let claim = name => fmt("proof_of %s.x%s end", name, d.int_ ? "==1" : "");
+  let held =
+    held("A")
+    ++ (d.shadow ? "module C=A in " : held("C"))
+    ++ fmt(
+         "fun(n:Int)->(({type P=%s;let y=n}:?):{type P=%s;let y:Int}).y",
+         claim(a),
+         claim(b),
+       );
+  let printed = read_result(held);
+  expect(
+    held,
+    "applying a function with a pending view\n" ++ printed,
+    apply(held),
+    apply(printed),
+  );
+  /* A fresh name for a captured owner must also be fresh for
+     another function or an evaluated member in the answer. */
+  let (root, use) =
+    d.int_ ? ("None", "None") : ("string_of_int", "string_of_int(n)");
+  let bind = d.int_ ? "module" : "let";
+  let close =
+    fmt(
+      "%s %s={let x=1} in let f=fun (n:Int) -> (({type P=proof_of %s.x==1 end;let y=n}:?):{type P=proof_of %s.x==1 end;let y:Int}).y in ",
+      bind,
+      root,
+      root,
+      root,
+    );
+  let source = fmt("let g=fun (n:Int) -> %s in ", use) ++ close ++ "(g,f)";
+  let observe = pair =>
+    value(clean(fmt("let (g,f)=(%s) in (g(1),f(1))", pair)));
+  expect(
+    source,
+    "reading under a fresh name for a captured module",
+    observe(source),
+    observe(read_result(source)),
+  );
+  let answer = close ++ fmt("{%s %s=99; let g=f}", bind, root);
+  let observe = m =>
+    value(clean(fmt("let m=(%s) in (m.%s,m.g(1))", m, root)));
+  expect(
+    answer,
+    "preserving a member with the owner's name",
+    observe(answer),
+    observe(read_result(answer)),
+  );
 };
 
 /* The comparison used at a parameter depends on how its argument
@@ -1692,6 +1926,34 @@ let hole_environment = d => {
    type path. Make two corresponding paths look different, or two
    different paths look alike. Keep the two module types distinct. */
 let quoted_binders = d => {
+  /* A capital letter is no reason to compare a local module use as
+     a constructor. Exercise both type comparisons and proof values. */
+  let claim = name =>
+    fmt(
+      "(module %s=%s in %s.x%s)",
+      name,
+      wrap(d, ~declared=false, fmt("{let x=%s}", witness(d))),
+      path(d, name),
+      d.int_ ? "==1" : "",
+    );
+  let a = claim(d.shadow ? "M" : "m");
+  let b = claim(d.other_first ? "N" : "n");
+  let start = fmt("theorem t=%s in ", a);
+  let goal = fmt("proof_of %s end", b);
+  let source = start ++ fmt("let p:%s=t in 0", goal);
+  expect(source, "renamed module in proof", "0", value(clean(source)));
+  let source = start ++ fmt("(((t:?):%s):?)", goal);
+  let c = clean(source);
+  let ready = (v: Exp.t) =>
+    switch (v.term) {
+    | ProofObject(_) => ()
+    | _ => fail(source, Eval.printed_with_ascriptions(v))
+    };
+  ready(Eval.evaluate(c.elab));
+  switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+  | StepLimitExceeded => fail(source, "the proof cast did not settle")
+  | LimitedCompleted((v, _)) => ready(v)
+  };
   let parameter =
     switch (d.alias) {
     | Pair
@@ -2281,10 +2543,11 @@ let entries = [
   ),
 ];
 
-/* Two implementations of a two-element interface. Nothing in a client
-   uses an unknown type. The representation may be printed for the person
-   running the program. Only an observation made by the *program* is
-   required to agree. Run the round trip through ? separately. */
+/* Two implementations of a two-element interface. Clients in the
+   representation law use neither unknown types nor comparison through
+   type variables (including library functions that compare). Both can
+   expose the representation, as can printing a private value. Compare
+   public observations and test the round trip through ? separately. */
 module Abstract = {
   type representation =
     | Ints
@@ -2401,13 +2664,13 @@ module Abstract = {
        and conjugate the transition table by the same permutation. */
     let (ty, a, b, inspect) = encoding(repr);
     let (x, y) = swap ? (b, a) : (a, b);
+    let read = swap ? "1-" ++ inspect : inspect;
     fmt(
-      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=if %s==%s then 0 else 1; let step(z:T)=if read(z)==0 then %s else %s}",
+      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=%s; let step(z:T)=if read(z)<1 then %s else %s}",
       ty,
       x,
       y,
-      inspect,
-      number(swap),
+      read,
       named(fst(e.table)),
       named(snd(e.table)),
     );
@@ -2425,7 +2688,7 @@ module Abstract = {
       fail(source, "the hiding law excludes unknowns");
     };
     let c = clean(source);
-    /* Even with no written ?, fun y -> y==1 can have an unknown
+    /* Even with no written ?, fun y -> y can have an unknown
        domain. Inspect the inferred types before runtime erasure. */
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
@@ -2438,8 +2701,19 @@ module Abstract = {
     c;
   };
 
-  let public_result = (source, expected) => {
-    let c = closed(source);
+  let page = v =>
+    Haz3lcore.ExpToSegment.(
+      exp_to_segment(
+        ~ctx=in_scope_everywhere,
+        ~settings=Settings.of_core(~inline=true, CoreSettings.on),
+        v,
+      )
+    )
+    |> Haz3lcore.Printer.of_segment(~holes="?")
+    |> Test_ModuleDesign.on_one_line;
+
+  let public_observation = (c: checked, expected) => {
+    let source = c.source;
     let ty = Eval.elaborated_type(c.infos, c.exp);
     if (!
           Typ.equal_up_to_aliases(
@@ -2449,8 +2723,17 @@ module Abstract = {
           )) {
       fail(source, "public observation has type " ++ Typ.pretty_print(ty));
     };
-    expect(source, "public observation", expected, value(c));
+    let result = Eval.evaluate(c.elab);
+    expect(
+      source,
+      "public observation",
+      expected,
+      Eval.printed_with_ascriptions(result) |> Test_ModuleDesign.on_one_line,
+    );
+    expect(source, "page", expected, page(result));
   };
+  let public_result = (source, expected) =>
+    public_observation(closed(source), expected);
 
   let reject = source => {
     let c = check(source);
@@ -2460,19 +2743,94 @@ module Abstract = {
     c;
   };
 
+  /* Read every member selected by this client at its own use site.
+     An inaccessible name, or only a concrete name, cannot stand for
+     the member. Compare the spellings across implementations too. */
+  let client_types = c => {
+    let names =
+      Id.Map.data(c.infos)
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoExp({
+               user_term:
+                 {
+                   term:
+                     Dot(
+                       _,
+                       {
+                         term: Label(("x" | "y" | "read" | "step") as l),
+                         _,
+                       },
+                     ),
+                   _,
+                 },
+               ctx,
+               syn_ty,
+               _,
+             }) =>
+             let text = inspect(ctx, syn_ty);
+             reads(c.source, ctx, syn_ty, text);
+             if (!word(text, "T")) {
+               fail(
+                 c.source,
+                 "the inspector hid the name of " ++ l ++ " in " ++ text,
+               );
+             };
+             Some(l ++ " " ++ text);
+           | _ => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=String.compare);
+    if (List.length(names) != 4) {
+      fail(
+        c.source,
+        "missing member inspections: " ++ String.concat(~sep=", ", names),
+      );
+    };
+    String.concat(~sep="\n", names);
+  };
+
   let observed = (e, repr, swap) => {
     let (body, i) = client(e);
     let selected =
       by(e.d, "A", b => fmt("%s.read(p@<%s.T>(A.x,%s.y,A.step))", b, b, b));
-    public_result(
-      scope(e, repr, swap) ++ fmt("let p=%s in %s", body, selected),
-      number(i),
-    );
+    let pre = scope(e, repr, swap);
+    let c = closed(pre ++ fmt("let p=%s in %s", body, selected));
+    public_observation(c, number(i));
+    read_mismatch("A.T", pre ++ "(A.x:String)");
+    client_types(c);
   };
 
   let equivalent = e => {
-    observed(e, Ints, false);
-    observed(e, e.repr, true);
+    let before = observed(e, Ints, false);
+    let after = observed(e, e.repr, true);
+    expect(print(e.d), "client types", before, after);
+  };
+
+  /* Raw values are allowed to differ. A module returning only type
+     declarations has none, so no part of its page may give away
+     the private instance of the equation. */
+  let published = e => {
+    let show = repr => {
+      let (ty, _, _, _) = encoding(repr);
+      let outer = fmt("type T=%s", ty);
+      let equation = fmt("type V=[%s]", ty);
+      let select = body => e.d.int_ ? "module B={" ++ body ++ "}" : body;
+      let source =
+        fmt(
+          "module A:{type T;%s}={%s;%s} in A",
+          e.d.int_ ? "module B:{type V=[T]}" : "type V=[T]",
+          outer,
+          select(equation),
+        );
+      let c = closed(source);
+      page(Eval.evaluate(c.elab));
+    };
+    let expected =
+      e.d.int_
+        ? "{ type T = ?; module B = { type V = [?] } }"
+        : "{ type T = ?; type V = [T] }";
+    expect(print(e.d), "manifest equation", expected, show(e.repr));
   };
 
   /* For a map h of the two indices, transport both the arguments and
@@ -2485,7 +2843,7 @@ module Abstract = {
       let n = b => number(h(b));
       let f =
         fmt(
-          "fun (z:Int) -> if z==%s then %s else %s",
+          "fun (z:Int) -> case z | %s => %s | _ => %s end",
           n(false),
           n(fst(e.table)),
           n(snd(e.table)),
@@ -2633,6 +2991,54 @@ module Abstract = {
     );
   };
 
+  /* Both directions of dependency across a submodule. A manifest
+     sibling can name a hidden type in the submodule, or a member
+     in the submodule can depend on the enclosing hidden type. */
+  let nested = e => {
+    let (t, x, _, _) = encoding(e.repr);
+    let b = e.d.int_ ? "Id" : hidden;
+    let pre =
+      fmt(
+        "type Id=%s in type R={module B:%s;type V=B.T;let start:V;let f:V -> Int} in ",
+        hidden,
+        b,
+      );
+    let inner =
+      fmt(
+        "module B%s=%s",
+        e.d.shadow ? ":Id" : "",
+        implementation(e, e.repr, false),
+      );
+    let source = (v, body) => {
+      let m =
+        fmt("{%s;type V=%s;let start=B.x;let f(z:V)=B.read(z)}", inner, v);
+      pre
+      ++ (
+        e.d.other_first
+          ? fmt("module P=%s in module A:R=P in ", m)
+          : fmt("module A:R=%s in ", m)
+      )
+      ++ body;
+    };
+    let v = e.d.shadow || e.d.int_ ? "B.T" : t;
+    public_result(source(v, "A.f((A.B.x:A.V))"), "0");
+    public_result(source(v, "A.B.read((A.start:A.B.T))"), "0");
+    ignore(reject(source(v, fmt("A.f(%s)", x))));
+    marked(pre ++ "fun(x:R..V) -> x", "a hidden type in a sibling", text =>
+      String.is_substring(text, ~substring="B.T")
+    );
+    let other = "type R={type T;module B:{type U=T;type W=Int}} in ";
+    public_result(other ++ "(1:R..B..W)", "1");
+    List.iter(["R..B..U", "R..B"], ~f=ty =>
+      marked(
+        other ++ fmt("fun(x:%s) -> x", ty),
+        "a hidden type in an enclosing module",
+        text =>
+        word(text, "T")
+      )
+    );
+  };
+
   /* Equality is forbidden by the type, including under a constructor.
      The concrete control rules out a parser or shape error. */
   let compare = (d, ty, x, y) => {
@@ -2648,34 +3054,47 @@ module Abstract = {
     fmt("%s %s %s", wrap(x), d.other_first ? "==" : "!=", wrap(y));
   };
   let with_box = "type Box(t)= + Pack(t) in ";
-  let forbidden = (~variable, source) =>
+  let forbidden = source =>
     equality_error(
       source,
       text => {
         let t = String.lowercase(text);
         let says = sub => String.is_substring(t, ~substring=sub);
         (says("compar") || says("equal"))
-        && (
-          variable
-          || (says("function") || says("operation"))
-          && (says("module") || word(text, "A"))
-        );
+        && (says("function") || says("operation"))
+        && (says("module") || word(text, "A"));
       },
     );
 
-  let equality = (~variable, e) => {
+  let equality = e => {
     let test = (ty, v) => compare(e.d, ty, v, v);
     ignore(closed(with_box ++ test("Int", "1")));
-    let bad =
-      variable
-        ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
-        : scope(e, e.repr, false) ++ test("A.T", "A.x");
-    forbidden(~variable, with_box ++ bad);
+    let pre = scope(e, e.repr, false);
+    forbidden(with_box ++ pre ++ test("A.T", "A.x"));
+    /* A module comparison can inspect a manifest equation even if it
+       has no value members. A.T is hidden even under a binder. */
+    let equation = t =>
+      switch (e.d.alias) {
+      | Direct => "type U=" ++ t
+      | Block => fmt("type U=[%s]", t)
+      | Pair => fmt("type U(b)=(b,%s)", t)
+      | Match => fmt("type U={type V=%s}", t)
+      | Lift => fmt("type U=poly b -> b -> %s", t)
+      | Parens => fmt("type U=(%s,Int)", t)
+      };
+    let at = t =>
+      fmt(
+        "let v={%s} in v %s v",
+        equation(t),
+        e.d.other_first ? "==" : "!=",
+      );
+    ignore(closed(at("Int")));
+    forbidden(pre ++ at("A.T"));
   };
 
   /* Check depth separately. A bad message for a shallow carrier must
      not hide a missing check for one behind type abbreviations. */
-  let deep_equality = (~variable, e) => {
+  let deep_equality = e => {
     let width = e.d.int_ ? 16 : 17;
     let layers = String.make(width, '[') ++ "a" ++ String.make(width, ']');
     let depth = 17 + List.length(e.d.inside);
@@ -2692,11 +3111,7 @@ module Abstract = {
         op,
       );
     ignore(closed(source("", "Int")));
-    let bad =
-      variable
-        ? source("typfun t -> ", "t")
-        : source("module A:{type T}={type T=Int} in ", "A.T");
-    forbidden(~variable, bad);
+    forbidden(source("module A:{type T}={type T=Int} in ", "A.T"));
   };
 
   /* The member's owner is also an operand. Opening {type T;let x:T}
@@ -2712,16 +3127,14 @@ module Abstract = {
          )
       ++ compare(e.d, "S", "A", "B");
     ignore(closed(source("=Int", "1")));
-    List.iter(["0", "1"], ~f=v =>
-      forbidden(~variable=false, source("", v))
-    );
+    List.iter(["0", "1"], ~f=v => forbidden(source("", v)));
     /* Even when no value mentions T, comparing run-time manifest
        evidence could distinguish an Int seal from a Bool seal. */
     let no_value =
       with_box
       ++ "type S={type T} in module A:S={type T=Int} in module B:S={type T=Bool} in "
       ++ compare(e.d, "S", "A", "B");
-    forbidden(~variable=false, no_value);
+    forbidden(no_value);
   };
 
   /* Only the selected definition and its dependencies need to be
@@ -2753,15 +3166,19 @@ module Abstract = {
     );
   };
 
-  /* This is a progress test, *outside* the representation law. judge
-     skips terms containing ?. Ask the progress predicate directly at
-     the public result, both after evaluation and at the end of stepping. */
-  let round_trip = e => {
-    let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
-    let c = clean(scope(e, e.repr, e.d.shadow) ++ rhs);
+  /* Even though this program passes through ?, the round trip must
+     succeed. Demand the same progress as for a complete program,
+     both after evaluation and at the end of stepping. */
+  let progress = source => {
+    let c = clean(source);
     let ty = Typ.fresh_atom(Int);
     let finished = (where, result) => {
-      switch (Test_TypeSafety.progress(result, ~next=None, ty)) {
+      switch (
+        Test_TypeSafety.(
+          final(~complete=true, c.infos, result)
+          &&& has_type(~complete=true, result, ty)
+        )
+      ) {
       | Holds => ()
       | Fails({ why, _ }) => fail(c.source, where ++ " " ++ why)
       };
@@ -2781,7 +3198,9 @@ module Abstract = {
         ~env=Builtins.env_init,
         c.elab,
       );
-    switch (Test_TypeSafety.nothing_stuck_inside(state)) {
+    switch (
+      Test_TypeSafety.nothing_stuck_inside(~complete=true, c.infos, state)
+    ) {
     | Holds => ()
     | Fails({ why, _ }) => fail(c.source, why)
     };
@@ -2796,6 +3215,18 @@ module Abstract = {
       };
     };
     steps(300, c.elab);
+  };
+
+  let round_trip = e => {
+    let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
+    let pre = scope(e, e.repr, e.d.shadow);
+    progress(pre ++ rhs);
+    progress(
+      pre
+      ++ "type R={module B:Id;type V=B.T;let f:V -> Int} in "
+      ++ "module P:R={module B=A;type V=B.T;let f(z:V)=B.read(z)} in "
+      ++ "module Q:R=(P:?) in Q.f(((Q.B.x:?):Q.V))",
+    );
   };
 
   /* The surface form introduces exactly the same binders as an explicit
@@ -2884,6 +3315,31 @@ module Abstract = {
       );
     let path = make ++ "@<Int>(A)";
     let declarations = pre ++ "let m=" ++ path ++ " in ";
+    /* A view that actually drops a member is needed again when its
+       local name disappears. Its printed type must still check. */
+    let wide = pre ++ "module W={let tag=1;let more=true} in ";
+    let call = maker => maker ++ "@<Int>((W:Key))";
+    let through =
+      e.d.other_first
+        ? fmt("module B:Key=W in %s@<Int>(B).x", make)
+        : fmt("let b=(W:Key) in %s@<Int>(b).x", make);
+    let observe = rhs => {
+      let source =
+        wide ++ fmt("let it=(%s) in %s.read(it)", rhs, call(make));
+      let c = closed(source);
+      let (ctx, ty) = at_it(c);
+      let text = inspect(ctx, ty);
+      reads(source, ctx, ty, text);
+      public_observation(c, "0");
+      text;
+    };
+    expect(
+      wide,
+      "a signature view survives its temporary name",
+      observe(call(make) ++ ".x"),
+      observe(through),
+    );
+    ignore(reject(wide ++ make ++ "@<Int>(W).x"));
     let arg = e.d.other_first ? "N" : "Int";
     let same =
       by(
@@ -2913,6 +3369,65 @@ module Abstract = {
       pre ++ "let one=" ++ unstable ++ " in one.read(one.x)",
       "0",
     );
+  };
+
+  /* A hidden input whose representation is also used for a fresh
+     result. The parameter can be shadowed before the module is built.
+     A temporary name at any call may disappear before the type is
+     inspected. Check both the printed path and the type it denotes. */
+  let nested_calls = e => {
+    let pre =
+      scope(e, e.repr, false)
+      ++ fmt("module Rival:Id=%s in ", implementation(e, e.repr, true))
+      ++ "let make:Id -> Id=fun m -> let k=m in "
+      ++ (e.d.shadow ? "let m=Rival in " : "")
+      ++ "{type T=k.T; let x=k.x; let y=k.y; let step=k.step; let read=k.read} in let g=make in ";
+    let depth = 2 + List.length(e.d.inside);
+    let rec nest = (maker, n, root) =>
+      n == 0 ? root : fmt("%s(%s)", maker, nest(maker, n - 1, root));
+    let path = nest("make", depth, "A");
+    let index = e.d.int_;
+    let observe = rhs => {
+      let source =
+        pre
+        ++ by(
+             e.d,
+             "A",
+             b => {
+               let at = nest("g", depth, b);
+
+               fmt(
+                 "let it=(%s) in %s.read((it:%s.T))",
+                 rhs(b, at),
+                 path,
+                 at,
+               );
+             },
+           );
+      let c = closed(source);
+      let (ctx, ty) = at_it(c);
+      let shown = inspect(ctx, ty);
+      reads(source, ctx, ty, shown);
+      reads(source, ctx, ty, path ++ ".T");
+      public_observation(c, number(index));
+      shown;
+    };
+    let field = "." ++ named(index);
+    let direct = observe((_, at) => at ++ field);
+    let cut = e.d.other_first ? 1 : depth;
+    let via =
+      observe((b, _) =>
+        fmt(
+          "let tmp=%s in %s%s",
+          nest("g", cut, b),
+          nest("g", depth - cut, "tmp"),
+          field,
+        )
+      );
+    expect(pre, "inspected after the second name leaves", direct, via);
+    let bad =
+      pre ++ fmt("%s.read(%s%s)", nest("make", depth, "Rival"), path, field);
+    ignore(reject(bad));
   };
 
   let law = (~aims=[], ~quick=3, ~count=72, name, holds) => {
@@ -2961,24 +3476,19 @@ module Abstract = {
   let reynolds =
     law(
       ~aims=transitions,
-      "changing the encoding commutes with a polymorphic client",
+      "changing the encoding commutes with a polymorphic client without equality",
       parametric,
-    );
-  let below_aliases = variable =>
-    law(
-      ~quick=1,
-      ~count=24,
-      ~aims=[("inequalities", e => !e.d.other_first)],
-      variable
-        ? "abbreviations cannot enable comparison at a type variable"
-        : "abbreviations cannot enable comparison at a hidden type",
-      deep_equality(~variable),
     );
   let hidden_laws = [
     law(
       ~aims=[representation, ...transitions],
-      "without unknowns a hidden representation cannot be distinguished",
+      "without unknowns or polymorphic comparison a hidden representation cannot be distinguished",
       equivalent,
+    ),
+    law(
+      ~aims=[representation, ("nested equation", e => e.d.int_)],
+      "the page keeps a manifest equation's representation private",
+      published,
     ),
     law(
       ~aims=[
@@ -3000,9 +3510,15 @@ module Abstract = {
     law(
       ~aims=operators,
       "hidden components have no public equality",
-      equality(~variable=false),
+      equality,
     ),
-    below_aliases(false),
+    law(
+      ~quick=1,
+      ~count=24,
+      ~aims=[("inequalities", e => !e.d.other_first)],
+      "abbreviations cannot enable comparison at a hidden type",
+      deep_equality,
+    ),
     law(
       ~aims=operators,
       "a module cannot expose a hidden value through equality",
@@ -3014,6 +3530,15 @@ module Abstract = {
       ~count=32,
       "a hidden value cast back through unknown makes progress",
       round_trip,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("sealed submodule", e => e.d.shadow),
+        ("named submodule signature", e => e.d.int_),
+      ],
+      "a hidden member shared across a submodule has one owner",
+      nested,
     ),
     law(
       ~aims=[("nested signatures", e => !List.is_empty(e.d.inside))],
@@ -3048,12 +3573,6 @@ module Abstract = {
       survivor,
     ),
   ];
-  let variable_law =
-    law(
-      ~aims=operators,
-      "polymorphic components have no equality",
-      equality(~variable=true),
-    );
   let calls =
     law(
       ~aims=[
@@ -3063,6 +3582,17 @@ module Abstract = {
       ],
       "the same function on the same path denotes one type",
       applicative(~short=false),
+    );
+  let nested_law =
+    law(
+      ~aims=[
+        representation,
+        ("shadowed maker parameter", e => e.d.shadow),
+        ("names for inner calls", e => e.d.other_first),
+        ("four calls", e => List.length(e.d.inside) == 2),
+      ],
+      "naming a nested call preserves the displayed type and the result",
+      nested_calls,
     );
   let constant_law =
     law(
@@ -3094,26 +3624,17 @@ type stage =
   | Hidden
   | Calls
   | Short;
-let stage = Visible;
-let variable_equality = false;
+let stage = Calls;
 let tests = {
   open Abstract;
   let extra =
     switch (stage) {
     | Visible => []
     | Hidden => hidden_laws
-    | Calls => hidden_laws @ [calls, constant_law]
+    | Calls => hidden_laws @ [calls, nested_law, constant_law]
     | Short =>
-      hidden_laws @ [calls, constant_law, short_visible_law, short_calls]
+      hidden_laws
+      @ [calls, nested_law, constant_law, short_visible_law, short_calls]
     };
-  (
-    "Module name laws",
-    List.concat(
-      visible
-      @ [reynolds]
-      @ entries
-      @ extra
-      @ (variable_equality ? [variable_law, below_aliases(true)] : []),
-    ),
-  );
+  ("Module name laws", List.concat(visible @ [reynolds] @ entries @ extra));
 };

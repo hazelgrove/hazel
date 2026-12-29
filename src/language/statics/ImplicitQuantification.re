@@ -621,9 +621,8 @@ and compute_names_in = (part: Any.t): Names.t => {
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
     | Var(x) => add(Names.singleton(x))
-    | Path(Select(base, _, _))
-        when Option.is_some(Typ.var_of(Typ.strip_wrappers(base))) =>
-      ()
+    | Path(Select(base, _, _)) =>
+      List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))))
     | Path(_)
     | ProdProjection(_) => ignore(continue(t): Typ.t)
     | Poly(tp, body)
@@ -638,7 +637,8 @@ and compute_names_in = (part: Any.t): Names.t => {
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
         | SigHole(_) => after
-        | SigType(tp, def) => names_from_type(tp, def, after)
+        | SigType(_, None) => after
+        | SigType(tp, Some(def)) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole

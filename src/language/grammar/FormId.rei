@@ -118,6 +118,7 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod

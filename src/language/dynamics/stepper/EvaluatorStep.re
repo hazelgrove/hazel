@@ -460,7 +460,7 @@ module TakeStep = {
       switch (rl(rq)) {
       | Step({ expr, _ }) => Some(expr)
       | ModuleStep({ items, rest, _ }) =>
-        Some(DHExp.with_items_in_front(items, rest))
+        Some(Substitution.with_items_in_front(items, rest))
       | Constructor
       | Value
       | Indet => None

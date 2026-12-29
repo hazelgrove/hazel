@@ -4925,6 +4925,59 @@ let five : Hand = ^^card([(Clubs, Jack), (Hearts, Ace), (Spades, Three), (Diamon
 quicksort(five);
 
 test sort(five) == quicksort(five) end
+=== hidden-types.hz
+# HIDDEN TYPES #
+
+# A signature can leave out a type's definition. The operations below #
+# work for any representation that implements Counter. #
+# Use A.T to name the type. Counter..T has no definition to select. #
+
+type Counter = {
+  type T;
+  let start : T;
+  let next : T -> T;
+  let read : T -> Int
+} in
+
+module A
+  : Counter = {
+  type T = Int;
+  let start = 0;
+  let next(n) = n + 1;
+  let read(n) = n
+} in
+
+# A.start has type A.T. Try replacing A.next(A.start) with 1. #
+# B is another name for A, so the two names share the same type. #
+
+module B = A in
+let one : B.T = A.next(A.start) in
+test B.read(one) == 1 end;
+
+# Giving a module a signature hides the representation afresh. #
+# Try passing one to Other.read. #
+
+module Other : Counter = A in
+
+# A choice of modules gets its own name. Use that name for both #
+# the operation and the value. #
+
+let chosen = if true then A else Other in
+let n : chosen.T = chosen.start in
+
+# To share a type between two views, give each view the same type #
+# as a parameter. Both can use A.T without knowing its definition. #
+
+type Reader(t) = {let read : t -> Int} in
+type Stepper(t) = {let next : t -> t} in
+module Read : Reader(A.T) = A in
+module Step : Stepper(A.T) = A in
+
+# Hiding is a static guarantee for programs without unknown types, #
+# including inferred ones. Results and probes show ordinary values. #
+# A cast through ? can reveal the representation. #
+
+(Read.read(Step.next(one)), chosen.read(n))
 === livelits-builtins.hz
 # LIVELITS #
 # A livelit is a live GUI widget which can be inserted into expressions. #
@@ -4957,6 +5010,35 @@ let slider_val = ^^livelit(^slider(85)) in
 # Internal Model: Int                                           #
 let current_mood = ^^livelit(^emotion(0)) in
 
+=== module-calls.hz
+# CALLS IN TYPE PATHS #
+
+# A ticket belongs to the counter that issued it. #
+type Counter = {let start : Int} in
+module Red = {let start = 1} in
+module Blue = {let start = 1} in
+
+type Tickets(
+  a
+) = {
+  type T;
+  let issue : a -> T;
+  let number : T -> Int
+} in
+let tickets : poly a -> Counter -> Tickets(a) = typfun a ->
+  fun c -> {
+    type T = (Int, a);
+    let issue = fun x -> (c.start, x);
+    let number = fun (n, _) -> n
+  } in
+
+# Two names for the same counter give the same ticket type. #
+module Desk : Counter = Red in
+let r = tickets@<String>(Red) in
+let t : tickets@<String>(Desk).T = r.issue("Ada") in
+
+# Try Blue here. Its start is 1 too, but its tickets are different. #
+tickets@<String>(Red).number(t)
 === module-signatures.hz
 # MODULE SIGNATURES #
 
@@ -4964,8 +5046,12 @@ let current_mood = ^^livelit(^emotion(0)) in
 
 # C. MODULE SIGNATURES #
 
-# Signatures use curly-brace syntax in type position: #
-# { let name : Type; type T = Type; module Name : Signature } #
+# Write a signature in curly braces in type position. #
+# { let name : Type; type T = Type; module Name : Type } #
+# Name can have any type, including another signature. #
+# A signature can also hide a definition. See Hidden Types. #
+# A final `;` leaves a hole that can declare more members. #
+# To keep only x, write { let x : Int } with no final `;`. #
 
 # 12. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in
@@ -5140,8 +5226,10 @@ let e = Bob.email in
 === modules.hz
 # MODULES #
 
-# Modules use curly-brace syntax with semicolon-separated items. #
-# The `module` keyword supports capitalized module names. #
+# Separate items inside braces with semicolons. A final `;` #
+# leaves a hole for another item, as in { let x = 1; }. #
+# Use `module` for capitalized names. In ordinary patterns, #
+# including function parameters, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
 
 # A. MODULE CONSTRUCTION AND ACCESS #
@@ -6064,9 +6152,9 @@ people.age;
 people.name;
 # --- Type-level operators for projection and extension --- #
 
-# Type-level projection mirrors expression-level projection #
-let name_only : Person.favorite_color = "Red" in
-let age_only : Person.age = 30 in
+# Use two dots to select a type from Person, and one to select a value from alice #
+let name_only : Person..favorite_color = "Red" in
+let age_only : Person..age = 30 in
 
 # Type-level extension mirrors expression-level extension #
 type Base = (a = Int, b = Int, Int) in

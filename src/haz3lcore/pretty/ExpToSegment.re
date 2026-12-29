@@ -431,7 +431,7 @@ let rec stays_type = (typ: Typ.t): bool =>
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t) => stays_type(t)
-  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | SynSwitch)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -562,7 +562,7 @@ let rec sides = (piece: Any.t): sides => {
   | Typ(t) =>
     switch (t.term) {
     | Path(Literal(_)) => closed
-    | Path(Instantiate(_)) => postfix(Precedence.type_dot)
+    | Path(Call(_) | Instantiate(_)) => postfix(Precedence.type_dot)
     | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
     | Path(Select(_, _, l))
     | ProdProjection(_, l) => before_field(Precedence.type_dot, l)
@@ -582,7 +582,9 @@ let rec sides = (piece: Any.t): sides => {
     | Rec(_)
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
-    | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+    | Unknown(
+        Hole(Invalid(_) | EmptyHole) | Erased(_) | Internal | SynSwitch,
+      )
     | Deferral
     | TypeMember(_)
     | Var(_)
@@ -716,7 +718,8 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | Prod(entries) =>
     List.exists(entries, ~f=entry => holds(TupleEntry.value(entry)))
   | Path(Literal(_)) => false
-  | Path(Instantiate(t1, t2) | Narrow(t1, t2)) => holds(t1) || holds(t2)
+  | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2)) =>
+    holds(t1) || holds(t2)
   | Path(Select(t, _, _))
   | ProdProjection(t, _)
   | TypParamAp(t, _) => holds(t)
@@ -731,7 +734,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
         | Variant(_) => false,
     )
   /* Atomic, or in brackets of its own, which the outer ones don't change */
-  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | SynSwitch)
   | Deferral
   | Var(_)
   | Atom(_)
@@ -2014,7 +2017,7 @@ and parenthesize_typ =
   | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
+  | Unknown(Erased(_) | Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
@@ -2078,10 +2081,14 @@ and parenthesize_typ =
     enclosed(inner);
   | Label(_) => typ
   | Path(Literal(_)) => typ
+  | Path(Call(f, x)) =>
+    Path(Call(parenthesize_typ(f), parenthesize_typ(x))) |> rewrap
   | Path(Instantiate(p, t)) =>
     Path(Instantiate(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>
-    Path(Narrow(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
+    Path(Narrow(parenthesize_typ(p), parenthesize_typ(t)))
+    |> rewrap
+    |> enclosed
   | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
     let t =
@@ -2346,8 +2353,18 @@ and parenthesize_sig_item =
     )
   | SigType(tp, t) =>
     let t =
-      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
-      |> paren_item_typ(~parenthesization, ~lacks_equals=lacks_equals(item));
+      Option.map(t, ~f=t =>
+        parenthesize_typ(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          t,
+        )
+        |> paren_item_typ(
+             ~parenthesization,
+             ~lacks_equals=lacks_equals(item),
+           )
+      );
     {
       ...item,
       term: (
@@ -2984,6 +3001,7 @@ let mk_form =
     | PreserveExact =>
       /* In PreserveExact mode, children already have stored secondary wrapped */
       children
+    | AutoFormat when sort == Typ && fam == ApExpTyp => children
     | AutoFormat =>
       Aba.map_abas(
         ((l, child, r)) => pad_child(~left_sort=sort, l, child, r),
@@ -3127,7 +3145,16 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         always_render: true,
       })
       |> Sexplib.Sexp.to_string;
-    [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];
+    /* Draw the function’s marks on the fold while its syntax is hidden. */
+    [
+      ProjectorInit.init_or_noop_from_str(
+        ~id=Exp.rep_id(exp),
+        Fold,
+        syntax,
+        Exp(exp),
+        str,
+      ),
+    ];
   | `Text =>
     let name =
       if (String.length(f_name) >= 2) {
@@ -4760,8 +4787,14 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
 and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
-  /* Use settings-aware concatenation and form building */
   let (@) = concat_segment(~secondary=settings.secondary);
+  /* The delimiter closing a type argument cannot join the next
+     token in M@<A>.T or f@<A>(x). */
+  let postfix = (t: Typ.t, left, right) =>
+    switch (t.term) {
+    | Path(Instantiate(_)) => list_append(left, right)
+    | _ => left @ right
+    };
   let mk_form = (~sort=Sort.Typ, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   /* Wrap a segment with secondary from a variant annotation */
@@ -4811,7 +4844,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
-  | Unknown(Internal)
+  | Unknown(Erased(_) | Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
     wrap(
@@ -4890,12 +4923,16 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Literal(a)) =>
     wrap(
       typ,
-      text_to_pretty(Typ.rep_id(typ), Sort.Typ, Atom.to_literal(a)),
+      text_to_pretty(
+        Typ.rep_id(typ),
+        Sort.Typ,
+        atom_lexeme(~settings, typ.annotation, a),
+      ),
     )
   | Path(Instantiate(p, t)) =>
     let+ p = go(p)
     and+ t = go(t);
-    wrap(typ, p @ [mk_form(ApExpTyp, Typ.rep_id(typ), [t])]);
+    wrap(typ, list_append(p, [mk_form(ApExpTyp, Typ.rep_id(typ), [t])]));
   | Path(Narrow(p, t)) =>
     let+ p = go(p)
     and+ t = go(t);
@@ -4907,11 +4944,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       | ProdProjection(_) => DoubleDot
       | _ => Dot
       };
-    let+ t = go(t);
+    let+ prefix = go(t);
     wrap(
       typ,
-      t
-      @ [mk_form(form, typ |> Typ.rep_id, [])]
+      postfix(t, prefix, [mk_form(form, typ |> Typ.rep_id, [])])
       @ label_to_seg(~settings, ~around=Sort.Typ, l),
     );
   | ProdExtension(t1, t2) =>
@@ -4958,11 +4994,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(TypAbs, id, [tp])] @ t);
+  | Path(Call(t1, t2))
   | TypParamAp(t1, t2) =>
     let id = typ |> Typ.rep_id;
-    let+ t1 = go(t1)
+    let+ prefix = go(t1)
     and+ t2 = go(t2);
-    wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
+    wrap(typ, postfix(t1, prefix, [mk_form(Ap, id, [t2])]));
   | TypTuple([]) => wrap(typ, [])
   | TypTuple([t, ...ts]) =>
     /* The bare argument list of `T(a, b)`: its parens are the enclosing
@@ -5233,7 +5270,7 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
   | SigLet(p) =>
     let+ p = pat_to_pretty(~settings, p);
     wrap_item(item, [mk_form(SigLet, item |> Sig.rep_id, [])] @ p);
-  | SigType(tp, t) =>
+  | SigType(tp, Some(t)) =>
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
     wrap_item(item, [mk_form(ModType, item |> Sig.rep_id, [tp])] @ t);
@@ -5253,6 +5290,12 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         term: Sig.hole(xs),
       },
     )
+  | SigType(tp, None) =>
+    let+ tp = tpat_to_pretty(~settings, tp);
+    wrap_item(
+      item,
+      [mk_form(SigTypeAbstract, item |> Sig.rep_id, [])] @ tp,
+    );
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(
@@ -5645,7 +5688,7 @@ let drop_crossed_parens =
 let heeding_grout =
     (~added=?, remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
   let grout = ref(Id.Map.empty);
-  let stand_in = (p: Piece.t): Piece.t =>
+  let stand_in = (p: Piece.t, rest: Segment.t): Piece.t =>
     switch (p) {
     | Grout(g) =>
       /* Elaboration may give several pieces the same id (including
@@ -5654,6 +5697,16 @@ let heeding_grout =
       grout := Id.Map.set(grout^, ~key=id, ~data=g);
       switch (g.shape) {
       | Convex => Projector(ProjectorCore.mk(~id, Fold, p, ""))
+      /* A declaration after a gap belongs to the signature. A
+         generic operator would make its keyword part of the
+         preceding type or pattern. */
+      | Concave
+          when
+            Option.exists(
+              List.find(rest, ~f=p => !Piece.is_secondary(p)),
+              ~f=Segment.starts_declaration,
+            ) =>
+        op_tile_of(id, (Form.Compound(CellJoin), Sort.Sig))
       | Concave => op_tile_of(id, (Form.Tok("==="), Sort.Any))
       };
     | Tile(_)
@@ -5698,7 +5751,16 @@ let heeding_grout =
   /* Most texts have no grout, and nothing to stand in for. */
   let has_grout = Segment.exists_deep(~f=Piece.is_grout, seg);
   let seg =
-    remold(has_grout ? Segment.map_deep(List.map(~f=stand_in), seg) : seg);
+    remold(
+      has_grout
+        ? Segment.map_deep(
+            List.fold_right(~init=[], ~f=(p, rest) =>
+              [stand_in(p, rest), ...rest]
+            ),
+            seg,
+          )
+        : seg,
+    );
   has_grout || Option.is_some(added)
     ? Segment.map_deep(restore_level, seg) : seg;
 };

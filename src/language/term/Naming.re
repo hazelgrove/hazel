@@ -28,6 +28,14 @@ let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
   | Parens(t)
   | Projector(_, t) => can_read(~as_root, ctx, t)
   | Path(Select(t, _, _)) => can_read(~as_root=true, ctx, t)
+  | Path(Literal(_)) => true
+  | Path(Call(_) | Instantiate(_) | Narrow(_)) =>
+    Option.is_none(
+      TypWalk.find_root(~f=Fn.non(is_readable(~as_root=true, ctx)), name),
+    )
+    && List.for_all(TypWalk.path_types(name), ~f=t =>
+         List.for_all(Typ.free_vars(t), ~f=is_free_var_readable(ctx))
+       )
   | ProdProjection(t, _) => can_read(ctx, t)
   | TypParamAp(fn, arg) =>
     can_read(ctx, fn)
@@ -93,13 +101,18 @@ let definitions_in =
         let parents = Option.to_list(head) @ parents;
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
-          List.partition_map(
+          List.fold_right(
             Typ.sig_members(~self=path, s),
-            ~f=
-              fun
-              | TypeManifest(label, def) =>
-                First((Typ.project(path, [label]), def))
-              | Val(label, typ) => Second((label, typ)),
+            ~init=([], []),
+            ~f=(member: Sig.member, (own, children) as both) =>
+            switch (member) {
+            | TypeManifest(label, def) => (
+                [(Typ.project(path, [label]), def), ...own],
+                children,
+              )
+            | Val(label, typ) => (own, [(label, typ), ...children])
+            | TypeAbstract(_) => both
+            }
           );
         repeated
           ? own
@@ -154,7 +167,7 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
   let via = (from, to_) => {
     let (head, args) = Typ.head_and_args(from);
     let matches = name =>
-      Typ.fast_equal(from, name)
+      Typ.same_path(~same_type=same_type(ctx), from, name)
       || !List.is_empty(args)
       && {
         let (fn, given) = Typ.head_and_args(name);
@@ -228,6 +241,48 @@ let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
 /* A free module in a proposition may need another name in the
    display scope. Its second names are exactly the module edges
    above. A type alias can never name a value. */
+let module_spelling = (~fuel=1000, ~preferred=?, ctx, path) => {
+  let reads_as = exp =>
+    Typ.value_path(
+      ~root=
+        e =>
+          Option.map(Typ.value_binding(ctx, e), ~f=v =>
+            Typ.temp(Var(v.name))
+          ),
+      ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
+      exp,
+    )
+    |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
+  let rec as_exp = ty =>
+    switch (Typ.term_of(ty)) {
+    | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
+    | Path(Select(prefix, ModuleStep, label)) =>
+      Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
+    | _ => None
+    };
+  switch (preferred) {
+  | Some(e) when reads_as(e) => Some(e)
+  | _ =>
+    choose_name(
+      ~fuel,
+      ~more=other_names(lazy([]), ctx),
+      ~by_name=
+        names =>
+          List.find_map(names, ~f=called =>
+            Option.filter(as_exp(applied(called)), ~f=reads_as)
+          )
+          |> Option.map(~f=exp => Some(exp)),
+      ~written_out=() => None,
+      [
+        {
+          IdTagged.IdTag.name: path,
+          args: [],
+        },
+      ],
+    )
+  };
+};
+
 let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
   switch (e.annotation.quoted) {
   | Some(HoleInput(_))
@@ -238,55 +293,16 @@ let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
     | _ => missing := true
     };
     e;
-  | Some(ModulePath(path)) =>
-    let reads_as = exp =>
-      Typ.value_path(
-        ~root=
-          e =>
-            Option.map(Typ.value_binding(ctx, e), ~f=v =>
-              Typ.temp(Var(v.name))
-            ),
-        ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
-        exp,
-      )
-      |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
-    let rec as_exp = ty =>
-      switch (Typ.term_of(ty)) {
-      | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
-      | Path(Select(prefix, ModuleStep, label)) =>
-        Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
-      | _ => None
-      };
-    reads_as(e)
-      ? e
-      : choose_name(
-          ~fuel,
-          ~more=other_names(lazy([]), ctx),
-          ~by_name=
-            names =>
-              List.find_map(names, ~f=called =>
-                Option.bind(as_exp(applied(called)), ~f=exp =>
-                  Option.some_if(
-                    reads_as(exp),
-                    {
-                      ...exp,
-                      annotation: e.annotation,
-                    },
-                  )
-                )
-              ),
-          ~written_out=
-            () => {
-              missing := true;
-              e;
-            },
-          [
-            {
-              IdTagged.IdTag.name: path,
-              args: [],
-            },
-          ],
-        );
+  | Some(ModulePath(_, path)) =>
+    switch (module_spelling(~fuel, ~preferred=e, ctx, path)) {
+    | Some(shown) => {
+        ...shown,
+        annotation: e.annotation,
+      }
+    | None =>
+      missing := true;
+      e;
+    }
   };
 
 /* [arg] without the variables that cannot be read here and stand for no type,
@@ -358,7 +374,11 @@ let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
           List.exists(names, ~f=name =>
             String.equal(TyVar.written(name), TyVar.written(x))
           );
-        List.exists(Typ.free_vars(outside), ~f=hidden) ? here() : outside;
+        /* A proposition also names values. They need their own scope
+           check in show_quoted, even if no type name was shadowed. */
+        Typ.has_proof(outside)
+        || List.exists(Typ.free_vars(outside), ~f=hidden)
+          ? here() : outside;
       | Some(_)
       | None => here()
       };
@@ -380,29 +400,55 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   /* By one of [names], if one can be read here and is this type. */
   let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
     List.find_map(names, ~f=({ name, args } as called) =>
-      if (can_read(ctx, name)) {
+      switch (name.term) {
+      /* A failed cast can name an abstract member after its enclosing
+         module has disappeared. Its bound label needs no outer name. */
+      | TypeMember(_)
+      | Path(Select(_, TypeStep, _))
+          when Option.is_some(Typ.dependency(name)) =>
+        Some(
+          applied({
+            ...called,
+            args: List.map(args, ~f=go),
+          }),
+        )
+      | _ when can_read(ctx, name) =>
+        /* After omitting an implicit poly, its parameters are free
+           in the displayed body. Reading it binds them in order of
+           first use. A recovered alias must keep that order, including
+           when it ignores or permutes some of its arguments. */
+        let unbound = t =>
+          Typ.free_vars(~types_only=true, t)
+          |> List.filter(~f=x => !Typ.is_bound(ctx, x));
+        let needed = unbound(ty);
+        let can_stay = x =>
+          is_free_var_readable(ctx, x)
+          || List.mem(needed, x, ~equal=TyVar.equal);
         let by = {
           ...called,
           args:
             List.map(args, ~f=arg =>
               nameable_arg(
-                ~can_stay=is_free_var_readable(ctx),
+                ~can_stay,
                 ctx,
                 ~of_=ty,
                 Typ.apply_written_abs(arg),
               )
             ),
         };
-        same_type(ctx, applied(by), ty)
-          ? Some(
-              applied({
-                name,
-                args: List.map(by.args, ~f=go),
-              }),
-            )
-          : None;
-      } else {
-        None;
+        let named = applied(by);
+        if (same_type(ctx, named, ty)
+            && List.equal(TyVar.equal, needed, unbound(named))) {
+          Some(
+            applied({
+              name,
+              args: List.map(by.args, ~f=go),
+            }),
+          );
+        } else {
+          None;
+        };
+      | _ => None
       }
     );
   /* A variable that is no alias is its own definition, and what nothing binds
@@ -674,7 +720,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
-          Typ.bind_sig_value(ctx, item),
+          Typ.bind_sig_item(ctx, item),
           Sig.map_typ(shown(ctx), item),
         )
       };
@@ -765,13 +811,31 @@ let captured_modules = exp => {
   let bindings = ref([]);
   let taken =
     lazy({
-      let names = ref(Exp.free_vars(exp));
+      let names = ref([]);
       let add = x => names := [x, ...names^];
       ignore(
         TermBase.Exp.map_term(
+          ~f_exp=
+            (go, e) => {
+              switch (e.term) {
+              | Var(x)
+              | Constructor(x, _)
+              | BuiltinFun(x) => add(x)
+              | DrvQuote(d, _) =>
+                List.iter(DrvTermBase.Any.quoted_names(d), ~f=add)
+              | _ => ()
+              };
+              go(e);
+            },
+          ~f_mod=
+            (go, item) => {
+              List.iter(Mod.labels(item), ~f=add);
+              go(item);
+            },
           ~f_pat=
             (go, p) => {
               switch (p.term) {
+              | Constructor(x, _)
               | Var(x) => add(x)
               | _ => ()
               };
@@ -788,9 +852,20 @@ let captured_modules = exp => {
       );
       names;
     });
+  /* The fresh binder surrounds the whole printed answer. Keep
+     every name it could hide or be hidden by on reading, including
+     constructors, builtins, and already evaluated module members. */
+  /* A guard on a hole, or a cast waiting on another item, is
+     part of the captured value. Keep it on the lifted binding. */
+  let rec module_value = (e: TermBase.Exp.t) =>
+    switch (e.term) {
+    | Module(_) => true
+    | Asc(v, _) => module_value(v)
+    | _ => false
+    };
   let capture = (continue, value: TermBase.Exp.t) =>
-    switch (value.annotation.quoted, value.term) {
-    | (Some(ModulePath(path)), Module(_)) =>
+    switch (value.annotation.quoted) {
+    | Some(ModulePath(_, path)) when module_value(value) =>
       let name =
         switch (
           List.find(bindings^, ~f=((v, _, _)) =>

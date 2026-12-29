@@ -1097,6 +1097,13 @@ let tests = [
     "ErrorPrint.Modules",
     [
       test_case(
+        "Identical propositions can refer to different bindings", `Quick, () =>
+        check_has(
+          "module M : { let x : Bool; type T = proof_of x end } = { let x = true; type T = proof_of x end } in 1",
+          "refer to different bindings in proof_of x end",
+        )
+      ),
+      test_case(
         "Comparison names the offending proof or function, also inside a member",
         `Quick,
         () => {

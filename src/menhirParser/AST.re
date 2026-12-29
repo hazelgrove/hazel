@@ -452,6 +452,10 @@ type typ =
     )
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  /* These occur inside paths, never as standalone types. */
+  | [@weight 0] PathLiteral([@gen not_generated] Language.Atom.t)
+  | [@weight 0] PathInst([@gen not_generated] typ, [@gen not_generated] typ)
+  | [@weight 0] PathAsc([@gen not_generated] typ, [@gen not_generated] typ)
   /* An argument can be deferred, `T(String, _)`. */
   | TypParamAp(
       typ,
@@ -664,6 +668,7 @@ and sig_item =
   | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
@@ -985,6 +990,37 @@ let gen_typ_application = (n, gen_fn, gen_typ) =>
     | [_, _, ..._] => (fn, TypTuple(args))
     }
   );
+
+let gen_module_path = {
+  open QCheck.Gen;
+  let* head = oneof_list(["make", "M", "Make"]);
+  let* ty =
+    oneof_list([
+      IntType,
+      BoolType,
+      UnknownType(EmptyHole),
+      ArrayType(IntType),
+    ]);
+  let* n = int_bound(10);
+  let* arg =
+    oneof_list([
+      PathLiteral(Int(Bigint.of_int(n))),
+      PathLiteral(Bool(n > 4)),
+      PathLiteral(String("abc")),
+      PathLiteral(Float(1.5)),
+      TypVar("A"),
+      PathAsc(TypVar("N"), TypVar("Ord")),
+    ]);
+  let f = PathInst(TypVar(head), ty);
+  let+ p =
+    oneof_list([
+      f,
+      ModuleProjection(f, LabelType("Inner")),
+      TypParamAp(f, arg),
+      TypParamAp(TypVar(head), arg),
+    ]);
+  ModuleProjection(p, LabelType("T"));
+};
 
 /**
  * Generates an expression of a given size.
@@ -1439,6 +1475,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                 ? ModuleProjection(t1, LabelType(l))
                 : ProdProjection(t1, LabelType(l));
             },
+            gen_module_path,
             {
               let* t1 = self((n - 1) / 2);
               let+ t2 = self((n - 1) / 2);
@@ -1461,6 +1498,10 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                             let* tp = gen_tpat_alias;
                             let+ t = self(size);
                             SigItemType(tp, t);
+                          },
+                          {
+                            let+ tp = gen_tpat_alias;
+                            SigItemTypeAbstract(tp);
                           },
                           {
                             let+ m = gen_constructor_ident;
@@ -1594,6 +1635,9 @@ let rec standalone_typs = (t: typ): list(typ) =>
   switch (t) {
   | TupLabelType(_, inner) => standalone_typs(inner)
   | TypTuple(args) => List.concat_map(args, ~f=standalone_typs)
+  | PathLiteral(_)
+  | PathAsc(_) => []
+  | PathInst(_)
   | ExplicitNonlabelType => []
   | ParenTyp(_)
   | IntType
@@ -2324,6 +2368,9 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
+        | PathLiteral(_)
+        | PathAsc(_)
+        | PathInst(_) => Iter.empty
         | TypParamAp(t1, t2) =>
           of_list([t1, ...standalone_typs(t2)])
           <+> {
@@ -2428,6 +2475,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         switch (item) {
         | SigItemHole => Iter.empty
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemTypeAbstract(_) => Iter.empty
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
         | SigItemModule(mp) =>
