@@ -1726,6 +1726,15 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    /* The constructor keeps its sum but now holds a guarded argument. */
+    holds_of(
+      ~speed=`Quick,
+      "type Box = + B({let x:Int}) in (B({let x=2; ?}) : ?)",
+    ),
+    holds_of("type Box = + B([{let x:Int; ?}]) in (B([{let x=2; ?}]) : ?)"),
+    holds_of(
+      "type Box = + B({let x:Int; ?}) in let b : {let x:Int; ?} -> ? = B in case (b({let x=2; ?}) : Box) | B(p) => (p : {let x:Int}).x end",
+    ),
     holds_of("({ let x = 1; ? } : ?).x"),
     holds_of("({ ?; let x = 1 } : ?).x"),
     holds_of(

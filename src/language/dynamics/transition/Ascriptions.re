@@ -116,8 +116,8 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
    So the two have to meet for good, also in a part that the constructor does not
    use: `None` has the labels of its type, as `Some` has. An argument is cast to
-   what the constructor then takes. Where that is the same there is nothing to
-   cast: the argument is of that type already (Grammar's Constructor). */
+   what the constructor then takes. Even at the same sum a module may
+   have to pass through a guard. */
 type refinement =
   | Same
   | To(Typ.t);
@@ -1329,7 +1329,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Ap(
           dir,
           {
-            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            term:
+              Constructor(c, Some(Some({ term: Arrow(input, sumt), _ }))),
             _,
           } as con,
           payload,
@@ -1345,21 +1346,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Same
       | To(_) =>
         let* ascribed = Typ.get_sum_constructors(Ctx.empty, t);
-        let* m =
+        let* (result, m) =
           switch (refinement) {
-          | Same => Some(ascribed)
-          | To(ty) => Typ.get_sum_constructors(Ctx.empty, ty)
+          | Same => Some((sumt, ascribed))
+          | To(ty) =>
+            let+ constructors = Typ.get_sum_constructors(Ctx.empty, ty);
+            (ty, constructors);
           };
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let con' =
-            switch (refinement) {
-            | Same => con
-            | To(ty) =>
-              let (_, rewrap) = DHExp.unwrap(con);
-              Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp)))
-              |> rewrap;
-            };
           /* A module that goes through a signature with a hole item is cast to
              that one: what it says together with the constructor's no longer has
              the hole. */
@@ -1368,6 +1363,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | Some(Some(ty)) when Typ.has_hole_item(ty) => ty
             | Some(_)
             | None => t'
+            };
+          /* The result keeps all the evidence from the two sums.
+             The input records the cast the stored argument actually
+             went through, including a guard that forgot a member. */
+          let con' =
+            if (phys_equal(result, sumt) && Typ.fast_equal(input, ty_payload)) {
+              con;
+            } else {
+              let (_, rewrap) = DHExp.unwrap(con);
+              Constructor(
+                c,
+                Some(Some(Arrow(ty_payload, result) |> Typ.temp)),
+              )
+              |> rewrap;
             };
           let payload' = cast_part(payload, ty_payload);
           phys_equal(payload', payload) && phys_equal(con', con)
