@@ -101,8 +101,8 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  /* A step that substitutes into a body carries the names it substitutes, in
-     pattern order; see stepper_justification. */
+  /* In substitution mode these steps carry the names they substitute,
+     in pattern order. See stepper_justification. */
   | LetBind(list(string))
   | TheoremBind(list(string))
   | RecordTheorem
@@ -634,6 +634,14 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
+    /* Only the stepper displays names. Avoid walking patterns again on
+       every call in the live evaluator. */
+    let step_vars =
+      switch (mode) {
+      | `Environment => (_ => [])
+      | `Substitution => Pat.bound_vars
+      };
+
     // Transition rules
     switch (term) {
     | Var(x) =>
@@ -692,7 +700,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: LetBind(Pat.bound_vars(dp)),
+          kind: LetBind(step_vars(dp)),
           is_value: false,
         });
       };
@@ -711,7 +719,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: TheoremBind([n]),
+        kind: TheoremBind(step_vars(dp)),
         is_value: false,
       });
     | Theorem(_) =>
@@ -792,7 +800,7 @@ module Transition = (EV: EV_MODE) => {
             samples: [],
           }),
         ],
-        kind: FixUnwrap(Pat.bound_vars(dp)),
+        kind: FixUnwrap(step_vars(dp)),
         is_value: false,
       });
     | Test(d'') =>
@@ -847,7 +855,18 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
       let typ_fun_ap = tpat =>
-        TypFunAp(List.map(TPat.tyvars_of(tpat), ~f=TyVar.written));
+        switch (mode) {
+        | `Environment => TypFunAp([])
+        | `Substitution =>
+          /* A cast can name a hole like another parameter. Use the binders
+             as printed for a type function, or its scheme for a constructor. */
+          let shown =
+            Any.written_apart(Exp(d'))
+            |> Any.is_exp
+            |> Option.bind(~f=Exp.tpat_binder)
+            |> Option.value(~default=tpat);
+          TypFunAp(List.map(TPat.tyvars_of(shown), ~f=TyVar.written));
+        };
       let instantiate = (tpat, body) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(args, binders, body);
@@ -905,17 +924,6 @@ module Transition = (EV: EV_MODE) => {
         let-unbox typfun = (TypFun, d');
         switch (typfun) {
         | TypFun(utpat, tfbody, name) =>
-          /* A cast can name a hole like another parameter. Show the binders
-             apart as the stepper prints them, but instantiate the originals. */
-          let shown =
-            switch (mode) {
-            | `Environment => utpat
-            | `Substitution =>
-              Any.written_apart(Exp(d'))
-              |> Any.is_exp
-              |> Option.bind(~f=Exp.tpat_binder)
-              |> Option.value(~default=utpat)
-            };
           /* Rule ITTLam. */
           Step({
             expr:
@@ -931,9 +939,9 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [
               RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
             ],
-            kind: typ_fun_ap(shown),
+            kind: typ_fun_ap(utpat),
             is_value: false,
-          });
+          })
         };
       };
     | DeferredAp(d1, ds) =>
@@ -1092,7 +1100,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp(Pat.bound_vars(dp)),
+              kind: FunAp(step_vars(dp)),
               is_value: false,
             });
           };
@@ -1116,7 +1124,7 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp(Pat.bound_vars(dp)),
+              kind: FunAp(step_vars(dp)),
               is_value: false,
             })
           };
@@ -1518,7 +1526,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-          kind: CaseApply(Pat.bound_vars(dp)),
+          kind: CaseApply(step_vars(dp)),
           is_value: false,
         })
       | None =>
