@@ -3524,14 +3524,24 @@ and uexp_to_info_map_core =
           };
         let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
         let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
-        let application: Exp.term = Ap(dir, fn_elab, arg_elab);
-        let (term, marks) =
+        let application = (arg): Exp.term => Ap(dir, fn_elab, arg);
+        let (term, marks, m) =
           switch (livelit) {
-          | None => (application, [])
+          | None => (application(arg_elab), [], m)
           | Some({ expand, _ }) =>
             switch (expand(arg.user_term)) {
-            | Some(expanded) => (expanded.term, [])
-            | None => (application, [Mark.BadLivelitModel(expansion_t)])
+            | Some(expanded) => (expanded.term, [], m)
+            | None =>
+              /* A model that cannot expand stays an application.
+                 Its argument still needs the declared input type. */
+              let (model, m) =
+                cast_in_program(
+                  ascribe_argument(ctx, model_t),
+                  arg_elab,
+                  arg.elab_syn_ty,
+                  m,
+                );
+              (application(model), [Mark.BadLivelitModel(expansion_t)], m);
             }
           };
         /* The expansion takes the application's id. Only the model

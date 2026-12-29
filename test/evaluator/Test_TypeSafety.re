@@ -2024,6 +2024,8 @@ let tests = (
       },
     ),
     holds_of(~speed=`Quick, {|(a= ^js(42, "1"))|}),
+    holds_of(~speed=`Quick, "fun n -> ^slider(n)"),
+    holds_of(~speed=`Quick, "fun (n : ?) -> ^slider(n)"),
     holds_of({|let n = 1 in {let t = (^slider(n), 1)}|}),
     holds_of(
       {|let (f,g):(Int -> Float, Int -> (Int, Int)) = (fun n -> 0.5, fun n -> (^slider(n), 1)) in g(2)|},
