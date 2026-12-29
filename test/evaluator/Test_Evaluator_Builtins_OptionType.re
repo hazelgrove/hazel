@@ -65,5 +65,48 @@ let tests = (
     test_case("option_to_list with None", `Quick, () => {
       parse_and_evaluate_test({|[]|}, {|option_to_list(None)|})
     }),
+    /* A value of type `?` meeting a builtin alias (`Option`, `Ord`, `JSON`)
+       gets a cast elaboration inserts. The runtime reads its type with no
+       context, so the builtin alias must be expanded (#2913). */
+    test_case("A ? value cast to Option in a branch matches Some", `Quick, () => {
+      parse_and_evaluate_test(
+        {|1|},
+        {|let x : ? = Some(1) in
+          case (if true then x else None) | Some(y) => y | _ => 0 end|},
+      )
+    }),
+    test_case(
+      "A ? value cast to Option in a list literal matches Some", `Quick, () => {
+      parse_and_evaluate_test(
+        {|1|},
+        {|let x : ? = Some(1) in
+          case [x, None] | [Some(y), _] => y | _ => 0 end|},
+      )
+    }),
+    test_case(
+      "A ? value cast to Option by a type application matches Some", `Quick, () => {
+      parse_and_evaluate_test(
+        {|2|},
+        {|let id = typfun A -> fun (a : A) -> a in
+          let x : ? = Some(2) in
+          case id@<Option(Int)>(x) | Some(y) => y | _ => 0 end|},
+      )
+    }),
+    test_case(
+      "A ? value cast to Ord or JSON in a branch matches its constructor",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          {|1|},
+          {|let x : ? = Lt in
+            case (if true then x else Eq) | Lt => 1 | _ => 0 end|},
+        );
+        parse_and_evaluate_test(
+          {|3|},
+          {|let x : ? = Float(3.0) in
+            case (if true then x else Null) | Float(_) => 3 | _ => 0 end|},
+        );
+      },
+    ),
   ],
 );
