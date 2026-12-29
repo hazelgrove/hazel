@@ -687,6 +687,11 @@ let weak_head_normalize:
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
 
+/* The same declarations read with the siblings supplied by an implementation. */
+let supplied_members:
+  (~by: list(Sig.member), Grammar.signature(IdTagged.IdTag.t)) =>
+  list(Sig.member);
+
 /* [ty], the type of an item of a signature, with [f] of each reference to another
    member of that signature in its place, given the reference itself as a type. */
 let map_member_refs: (~f: (Grammar.member_ref, t) => t, t) => t;
@@ -728,7 +733,9 @@ let signature_member: (Ctx.t, t) => t;
 let map_dependencies:
   (~f: (~out: int, ~call: bool, list(string), t) => t, t) => t;
 let dependency: t => option(string);
-let hidden_dependency: (list(Sig.member), string) => option(string);
+let projection_dependency:
+  (~through: bool=?, option(Grammar.selection), list(Sig.member), string) =>
+  option(string);
 let erase_hidden: (Ctx.t, t) => t;
 let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
 
