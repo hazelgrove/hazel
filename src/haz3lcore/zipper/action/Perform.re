@@ -405,8 +405,10 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
+  /* Count the same automatic spaces that Enter put before a closing brace. */
+  let new_member = settings.auto_reindent;
   let destruct = d =>
-    Destruct.go(d, z, ~root)
+    Destruct.go(~new_member, d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -667,6 +669,7 @@ let act =
           let level =
             Indentation.level_of(
               ~root,
+              ~new_member,
               ~target_id=lb_id,
               Zipper.unselect_and_zip(z),
             );
@@ -688,7 +691,8 @@ let act =
             ? `Space : Secondary.is_linebreak(w) ? `Linebreak : `Other
         | _ => `Other
         };
-      let delete_space = z => Destruct.go(d, z, ~root) |> Option.map(~f=fst);
+      let delete_space = z =>
+        Destruct.go(~new_member, d, z, ~root) |> Option.map(~f=fst);
       let rec del_run = (~fuel=10000, z) =>
         fuel <= 0
           ? Some(z)

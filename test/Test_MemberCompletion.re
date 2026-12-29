@@ -54,18 +54,21 @@ let specs = [
   ("let a:Int ->", "let a:Int -> ?"),
 ];
 
+let definition =
+  QCheck.Gen.(
+    map(
+      Test_ReadBack.module_definition(1),
+      pair(int_bound(7), int_bound(99)),
+    )
+  );
+let specification =
+  QCheck.Gen.oneof_list(["let b:Int", "type B=Int", "module B:{}"]);
+
 let member_cases = {
   open QCheck.Gen;
   let* (prefix, first, next) =
     oneof([
-      map2(
-        (l, r) => ("", l, r),
-        oneof_list(unfinished),
-        map(
-          Test_ReadBack.module_definition(1),
-          pair(int_bound(7), int_bound(99)),
-        ),
-      ),
+      map2((l, r) => ("", l, r), oneof_list(unfinished), definition),
       map2(
         (l, r) => ("1:", l, r),
         oneof_list(specs),
@@ -234,15 +237,12 @@ let layouts = {
           "let f=fun x ->\n  x",
           "type T=Int",
         ]),
-        map(
-          Test_ReadBack.module_definition(1),
-          pair(int_bound(7), int_bound(99)),
-        ),
+        definition,
       ),
       map2(
         (a, b) => (Sort.Sig, a, b),
         oneof_list(["let a:Int", "type T=Int", "module N:{}"]),
-        oneof_list(["let b:Int", "type B=Int", "module B:{}"]),
+        specification,
       ),
     ]);
   let* n = int_bound(6);
@@ -324,6 +324,42 @@ let enter_inside = (~width=4, left) =>
     },
   );
 
+let before_brace = {
+  open QCheck.Gen;
+  let* left =
+    oneof([
+      map(s => "{" ++ s, definition),
+      map(s => "1:{" ++ s, specification),
+    ]);
+  let* semi = bool;
+  let+ extra = bool;
+  (left ++ (semi ? ";" : ""), extra);
+};
+
+/* Backspace removes one extra space and joins a fresh member line in one press. */
+let join_member = ((left, extra)) => {
+  /* A gap can have a visible column of its own, as in {let x=1 2}.
+     Move from the closing brace, independently of the input width. */
+  let z = Test_ItemCompletionLaw.loaded(~root=Exp, left ++ "}");
+  let at = key(key(z, Move(End)), Move(Local(Left, ByChar)));
+  let before = String.chop_suffix_exn(editor_text(at), ~suffix="}");
+  let show = Test_TabDispatch.state_string;
+  let back = z => key(z, Destruct(Local(Left, ByChar)));
+  let fresh = key(at, Insert("\n"));
+  let once = extra ? back(key(fresh, Insert(" "))) : fresh;
+  let joined = back(once);
+  String.equal(editor_text(fresh), before ++ "\n  }")
+  && String.equal(show(once), show(fresh))
+  && String.equal(show(joined), show(at))
+  || QCheck.Test.fail_reportf(
+       "join_member %S gave %S, %S, %S",
+       show(at),
+       show(fresh),
+       show(once),
+       show(joined),
+     );
+};
+
 let tests = (
   "MemberCompletion",
   [
@@ -340,6 +376,43 @@ let tests = (
           "indent",
           source,
           indented(~root=Exp, source),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Enter and Backspace before }",
+      `Quick,
+      () => {
+        ignore(join_member(("{let a=1", false)));
+        ignore(join_member(("{let x=1 2;", false)));
+        ignore(join_member(("1:{let a:Int", true)));
+      },
+    ),
+    Alcotest.test_case(
+      "An indent unit before } depends on auto-reindent",
+      `Quick,
+      () => {
+        let line = Test_TabDispatch.padding_zipper("{let a=1\n  ¦}");
+        let back = auto_reindent =>
+          Test_Editing.perform(
+            ~settings={
+              ...CoreSettings.on,
+              indentation_ux: false,
+              auto_reindent,
+            },
+            line,
+            [Destruct(Local(Left, ByChar))],
+          )
+          |> editor_text;
+        Alcotest.(check(string))(
+          "one automatic indent",
+          "{let a=1\n}",
+          back(true),
+        );
+        Alcotest.(check(string))(
+          "one typed space",
+          "{let a=1\n }",
+          back(false),
         );
       },
     ),
@@ -398,6 +471,13 @@ let tests = (
       ignore(add_above(("let tax=", "let tax=?")))
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=40,
+      "Backspace joins a fresh member line",
+      QCheck.make(before_brace),
+      join_member,
+    )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=200,
