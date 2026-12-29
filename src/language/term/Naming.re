@@ -363,7 +363,11 @@ let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
           List.exists(names, ~f=name =>
             String.equal(TyVar.written(name), TyVar.written(x))
           );
-        List.exists(Typ.free_vars(outside), ~f=hidden) ? here() : outside;
+        /* A proposition also names values. They need their own scope
+           check in show_quoted, even if no type name was shadowed. */
+        Typ.has_proof(outside)
+        || List.exists(Typ.free_vars(outside), ~f=hidden)
+          ? here() : outside;
       | Some(_)
       | None => here()
       };

@@ -1033,6 +1033,31 @@ let proof_shadow = d => {
     pre ++ fmt("type S=%s in module A={} in let it=saved in ", proof("A")),
     "{type P=S;let y:Int}",
   );
+  /* A signature member can hide a value used by a proposition.
+     The shown type may name either the value or the proposition. */
+  let through_item = (outer, member, claim, surviving) => {
+    let shape = p => fmt("{%s;let p:%s}", member, p);
+    let prefix =
+      outer ++ fmt("let it=type P=%s in fun(m:%s)->m in ", claim, shape("P"));
+    let source = prefix ++ "let _=it in 0";
+    let (ctx, ty) = at_it(clean(source));
+    reads(source, ctx, ty, inspect(ctx, ty));
+    let view = shape(surviving);
+    read_mismatch(fmt("%s -> %s", view, view), prefix ++ "(it:Int)");
+  };
+  through_item(
+    fmt("module A=%s in module B=A in ", module_(x)),
+    "module A:" ++ wrap(d, ~declared=true, fmt("{let x:%s}", ground(d))),
+    proof("A"),
+    proof("B"),
+  );
+  let claim = d.int_ ? "proof_of x==1 end" : "proof_of x end";
+  through_item(
+    fmt("let x=%s in type Q=%s in ", x, claim),
+    "let x:" ++ ground(d),
+    claim,
+    "Q",
+  );
 };
 
 /* Shadowing changes what can be written, never the binding meant by a
