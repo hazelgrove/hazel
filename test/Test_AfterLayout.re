@@ -799,14 +799,10 @@ let display_size = (el, first, targeted, h, width) => {
   (rows, width, height);
 };
 
-/* Change line ends, origins and display sizes across frames. Compare
-   every mounted display to a fresh twin. Also check the geometry itself,
-   so an error shared by both solves cannot hide behind cache parity. */
-let display_law =
-  QuickAndSlow.law(
-    ~quick=12,
-    ~count=300,
-    "cached and new displays clear the code and one another",
+/* A mounted grid and a new grid receive the same boxes and line ends.
+   The page supplies raw sizes. Only the mounted grid can reuse old ones. */
+module Display = {
+  let histories =
     QCheck.(
       pair(
         list_size(
@@ -823,150 +819,184 @@ let display_law =
           ),
         ),
       )
-    ),
-    ((displays, frames)) => {
-      let grid =
-        Js.Unsafe.eval_string(
-          {|(n => {
-            const els = Array.from({length:n}, () => ({
-              isConnected:true, style:{}, reads:0,
-              getAttribute(k) {return String(k==='data-row'?this.row:this.origin)},
-              getBoundingClientRect() {++this.reads;return {width:this.w,height:this.h}}
-            }));
-            return {els, getAttribute(){return this.ends},
-              getElementsByClassName:()=>({length:els.length,item:i=>els[i]})};
-          })|},
-        );
-      let create = () =>
-        Js.Unsafe.fun_call(
-          grid,
-          [|Js.Unsafe.inject(List.length(displays))|],
-        );
-      let elements = c =>
-        Js.to_array(Js.Unsafe.get(c, "els")) |> Array.to_list;
-      let disconnect = c =>
-        List.iter(elements(c), ~f=e =>
-          Js.Unsafe.set(e, "isConnected", Js._false)
-        );
-      let mounted = create();
-      let kept = elements(mounted);
-      let containers = ref([]);
-      let frames_ok = () =>
-        List.for_all(
-          frames,
-          ~f=((choice, height, width, ends)) => {
-            let changed = choice mod List.length(kept);
-            let next = create();
-            let fresh = elements(next);
-            containers := [mounted, next];
-            let rows =
-              String.concat(~sep=",", List.map(ends, ~f=string_of_int));
-            List.iter(containers^, ~f=c =>
-              Js.Unsafe.set(c, "ends", Js.string(rows))
-            );
-            let reports = ref([]);
-            let boxes =
-              List.mapi(
-                displays,
-                ~f=(i, (row, origin, initial_width, h)) => {
-                  let a = List.nth_exn(kept, i);
-                  let b = List.nth_exn(fresh, i);
-                  let reads: int = Js.Unsafe.get(a, "reads");
-                  let target = i == changed;
-                  let origin = target ? 0 : origin;
-                  let (n, w, height_px) =
-                    display_size(
-                      a,
-                      reads == 0,
-                      target,
-                      target ? height : h,
-                      target ? width : initial_width,
-                    );
-                  let changed =
-                    reads == 0
-                    || !Float.equal(Js.Unsafe.get(a, "h"), height_px)
-                    || !Int.equal(Js.Unsafe.get(a, "w"), w);
-                  if (target && !changed) {
-                    QCheck.Test.fail_report("no resize in this frame");
-                  };
-                  if (changed && (n > 0 || reads > 0)) {
-                    reports := [a, ...reports^];
-                  };
-                  if (n > 0) {
-                    reports := [b, ...reports^];
-                  };
-                  List.iter(
-                    [a, b],
-                    ~f=el => {
-                      Js.Unsafe.set(el, "row", row);
-                      Js.Unsafe.set(el, "origin", origin);
-                      Js.Unsafe.set(el, "w", w);
-                      Js.Unsafe.set(el, "h", height_px);
-                    },
-                  );
-                  () => {
-                    let left = el =>
-                      Js.to_string(
-                        Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"),
-                      );
-                    let px = left(a);
-                    if (!String.equal(px, left(b))
-                        || !
-                             Int.equal(
-                               Js.Unsafe.get(a, "reads"),
-                               reads + (changed ? 1 : 0),
-                             )) {
-                      QCheck.Test.fail_report(
-                        "fresh and cached placements or size reads differ",
-                      );
-                    };
-                    let x =
-                      origin
-                      * 10
-                      + (
-                        String.chop_suffix_exn(px, ~suffix="px")
-                        |> Float.of_string
-                        |> int_of_float
-                      );
-                    (row, row + max(1, n), x, x + w);
-                  };
-                },
-              );
-            update_probes();
-            layout(~resized=reports^, ());
-            disconnect(next);
-            let boxes = List.map(boxes, ~f=f => f());
-            let rec clear =
-              fun
-              | [] => true
-              | [(row, stop, x, right), ...others] =>
-                List.for_all(
-                  List.take(List.drop(ends, row), stop - row), ~f=last =>
-                  x > 10 * last
-                )
-                && List.for_all(others, ~f=((row2, stop2, x2, right2)) =>
-                     stop <= row2 || stop2 <= row || right <= x2 || right2 <= x
-                   )
-                && clear(others);
-            clear(boxes);
-          },
-        );
-      with_elements(
-        cls =>
-          switch (cls) {
-          | "code-container" => containers^
-          | "offside-wrapper" => List.concat_map(containers^, ~f=elements)
-          | _ => []
-          },
-        () => {
-          let ok = frames_ok();
-          disconnect(mounted);
-          containers := [];
-          update_probes();
-          ok;
+    );
+
+  let grid: Js.Unsafe.any =
+    Js.Unsafe.eval_string(
+      {|(n => {
+        const els = Array.from({length:n}, () => ({
+          isConnected:true, style:{}, reads:0,
+          getAttribute(k) {return String(k==='data-row'?this.row:this.origin)},
+          getBoundingClientRect() {++this.reads;return {width:this.w,height:this.h}}
+        }));
+        return {els, getAttribute(){return this.ends},
+          getElementsByClassName:()=>({length:els.length,item:i=>els[i]})};
+      })|},
+    );
+  let elements = c => Js.to_array(Js.Unsafe.get(c, "els")) |> Array.to_list;
+  let disconnect = c =>
+    List.iter(elements(c), ~f=e =>
+      Js.Unsafe.set(e, "isConnected", Js._false)
+    );
+
+  /* Read each new or resized display once. Reuse all other sizes.
+     Mounted and fresh displays must finish at the same position. */
+  let placed = (a, b, expected, row, origin, rows, width, ()) => {
+    let left = el =>
+      Js.to_string(Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"));
+    let reads = el => Js.Unsafe.get(el, "reads");
+    if (reads(a) != expected || reads(b) != 1) {
+      QCheck.Test.fail_reportf(
+        "row %d expected %d mounted reads and 1 fresh, got %d and %d",
+        row,
+        expected,
+        reads(a),
+        reads(b),
+      );
+    };
+    let px = left(a);
+    if (!String.equal(px, left(b))) {
+      QCheck.Test.fail_reportf(
+        "row %d moved to %s, a new display to %s",
+        row,
+        px,
+        left(b),
+      );
+    };
+    let offset =
+      String.chop_suffix_exn(px, ~suffix="px")
+      |> Float.of_string
+      |> int_of_float;
+    let x = origin * 10 + offset;
+    (row, row + max(1, rows), x, x + width);
+  };
+
+  /* The observer need not issue a first report for a 0 by 0 display. */
+  let pair = (~first, ~target, ~reports, a, b, (row, origin, w, h)) => {
+    let (origin, h, w) =
+      switch (target) {
+      | Some((h, w)) => (0, h, w)
+      | None => (origin, h, w)
+      };
+    let (rows, width, height) =
+      display_size(a, first, Option.is_some(target), h, w);
+    let changed =
+      first
+      || !Float.equal(Js.Unsafe.get(a, "h"), height)
+      || !Int.equal(Js.Unsafe.get(a, "w"), width);
+    if (Option.is_some(target) && !changed) {
+      QCheck.Test.fail_report("no resize in this frame");
+    };
+    if (changed && (rows > 0 || !first)) {
+      reports := [a, ...reports^];
+    };
+    if (rows > 0) {
+      reports := [b, ...reports^];
+    };
+    List.iter(
+      [a, b],
+      ~f=el => {
+        Js.Unsafe.set(el, "row", row);
+        Js.Unsafe.set(el, "origin", origin);
+        Js.Unsafe.set(el, "w", width);
+        Js.Unsafe.set(el, "h", height);
+      },
+    );
+    let expected = Js.Unsafe.get(a, "reads") + (changed ? 1 : 0);
+    placed(a, b, expected, row, origin, rows, width);
+  };
+
+  /* Check the resulting rectangles against the page, independently
+     of the placement algorithm, including errors shared by both grids. */
+  let rec clear = (ends, boxes) =>
+    switch (boxes) {
+    | [] => true
+    | [(row, stop, x, right), ...others] =>
+      List.for_all(List.take(List.drop(ends, row), stop - row), ~f=last =>
+        x > 10 * last
+      )
+      && List.for_all(others, ~f=((row2, stop2, x2, right2)) =>
+           stop <= row2 || stop2 <= row || right <= x2 || right2 <= x
+         )
+      && clear(ends, others)
+    };
+
+  let frame = (containers, displays, ~first, (choice, height, width, ends)) => {
+    let rows = String.concat(~sep=",", List.map(ends, ~f=string_of_int));
+    let (mounted, fresh) = containers;
+    List.iter([mounted, fresh], ~f=c =>
+      Js.Unsafe.set(c, "ends", Js.string(rows))
+    );
+    let kept = elements(mounted);
+    let twins = elements(fresh);
+    let changed = choice mod List.length(kept);
+    let reports = ref([]);
+    let boxes =
+      List.mapi(
+        displays,
+        ~f=(i, d) => {
+          let target = i == changed ? Some((height, width)) : None;
+          pair(
+            ~first,
+            ~target,
+            ~reports,
+            List.nth_exn(kept, i),
+            List.nth_exn(twins, i),
+            d,
+          );
         },
       );
-    },
+    update_probes();
+    layout(~resized=reports^, ());
+    clear(ends, List.map(boxes, ~f=f => f()))
+    || QCheck.Test.fail_report("a display overlaps code or another display");
+  };
+
+  let history = ((displays, frames)) => {
+    let create = () =>
+      Js.Unsafe.fun_call(
+        grid,
+        [|Js.Unsafe.inject(List.length(displays))|],
+      );
+    let mounted = create();
+    let containers = ref([]);
+    let run = (i, change) => {
+      let fresh = create();
+      containers := [mounted, fresh];
+      let ok = frame((mounted, fresh), displays, ~first=i == 0, change);
+      disconnect(fresh);
+      ok;
+    };
+    with_elements(
+      cls =>
+        switch (cls) {
+        | "code-container" => containers^
+        | "offside-wrapper" => List.concat_map(containers^, ~f=elements)
+        | _ => []
+        },
+      () =>
+        Exn.protect(
+          ~f=() => List.for_alli(frames, ~f=run),
+          ~finally=
+            () => {
+              List.iter(containers^, ~f=disconnect);
+              containers := [];
+              update_probes();
+            },
+        ),
+    );
+  };
+};
+
+/* After every change the mounted displays match a fresh layout, clear
+   the code and each other, and read exactly the newly sized boxes. */
+let display_law =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "cached and new displays clear the code and one another",
+    Display.histories,
+    Display.history,
   );
 
 let tests = (
