@@ -165,7 +165,11 @@ let rec expected_pat_type =
                   /* The signature fixes the member's type, but a variable
                      without a label can still take the definition's. */
                   | Unlabeled(p) when Option.is_some(Pat.is_var(p)) =>
-                    Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), ty)
+                    let id =
+                      Id.derive_implicit(~salt="open-label", Pat.rep_id(p));
+                    let label =
+                      IdTagged.mk_internal([id], EmptyHole: Label.term);
+                    Labeled(IdTagged.IdTag.temp(), label, ty);
                   | Unlabeled(_) => Unlabeled(ty)
                   };
                 },

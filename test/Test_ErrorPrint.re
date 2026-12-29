@@ -955,6 +955,32 @@ let tests = [
   (
     "ErrorPrint module in a signature",
     [
+      test_case(
+        "a tuple expected through its pattern reports only written labels",
+        `Quick,
+        () => {
+          says(
+            "module P : {let a : Int; let b : Int} = {let (a, b) = 1} in P",
+            "Expecting type (Int, Int) but got inconsistent type Int",
+          );
+          says(
+            "module P : {let a : Int; let b : Int} = {let (?=a,b)=1} in P",
+            "Expecting type (?=Int, Int) but got inconsistent type Int",
+          );
+          says(
+            "module P : {let a : Int; let b : Int} = {let (_=a,b)=1} in P",
+            "Expecting type (_=Int, Int) but got inconsistent type Int",
+          );
+          says(
+            "module P : {let a : Int; let b : Int} = {let (a,(b,c))=1} in P",
+            "Expecting type (Int, (Int, ?)) but got inconsistent type Int",
+          );
+          says(
+            "module M : {let a : (?=Int, ?=Int); let b:Int}={let (a,b)=1} in M",
+            "Expecting type ((?=Int, ?=Int), Int) but got inconsistent type Int",
+          );
+        },
+      ),
       test_case("a wildcard declares no field", `Quick, () =>
         check_has(
           "type S = { let _ : Int } in 1",
