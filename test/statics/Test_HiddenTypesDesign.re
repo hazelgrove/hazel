@@ -478,6 +478,73 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
     "a hidden type that leaves its scope",
     [
       row(
+        "a projected recursive member discards a local type argument",
+        {|type F(a) = { type T = [T] } in
+fun (m : { type U }) -> ([] : F(m.U)..T)|},
+        Gives({
+          ty: "{ type U } -> rec T -> [T]",
+          value: "fun (m:{ type U }):{ type U } -> ([]:(rec T -> [T]))",
+        }),
+      ),
+      row(
+        "a projected recursive member below a submodule",
+        {|type F(a) = { module I : {type T = [T]} } in
+fun (m : { type U }) -> ([] : F(m.U)..I..T)|},
+        Gives({
+          ty: "{ type U } -> rec T -> [T]",
+          value: "fun (m:{ type U }):{ type U } -> ([]:(rec T -> [T]))",
+        }),
+      ),
+      row(
+        "an applied recursive member discards a local type argument",
+        {|type F(a)={type T(b)=+ Leaf+Node(T(b),b)} in fun (m:{type U}) -> (Leaf:F(m.U)..T(Int))|},
+        Gives({
+          ty: "{ type U } -> (rec T -> abs b -> Leaf + Node((T(b), b)))(Int)",
+          value: "fun (m:{ type U }):{ type U } -> (Leaf:(rec T -> abs b -> (Leaf + Node(T(b), b)))(Int))",
+        }),
+      ),
+      row(
+        "a recursive projection at the end of a block",
+        {|type F(a)={type T=[T]} in module M:{type U}={type U=Int} in ([]: F(M.U)..T)|},
+        Gives({
+          ty: "rec T -> [T]",
+          value: "[]",
+        }),
+      ),
+      row(
+        "a recursive member really uses the hidden argument",
+        {|type F(a) = { type T = [(T,a)] } in
+fun (m : { type U }) -> ([] : F(m.U)..T)|},
+        Errors([
+          "([]:F(m.U)..T): Type m.U is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
+      ),
+      row(
+        "a hidden argument occurs only in the name of a list element",
+        {|type Tag(a) = Int in
+fun (m : { type T }) -> [(1 : Tag(m.T)), 2]|},
+        Gives({
+          ty: "{ type T } -> [Int]",
+          value: "fun (m:{ type T }):{ type T } -> [(1:Int), 2]",
+        }),
+      ),
+      row(
+        "a hidden argument occurs only in one name at a branch join",
+        {|type Tag(a) = Int in
+fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
+        Gives({
+          ty: "{ type T } -> Int",
+          value: "fun (m:{ type T }):{ type T } -> if true then (1:Int) else 2",
+        }),
+      ),
+      row(
+        "a list element still needs its owner when the argument matters",
+        {|type Tag(a)=[a] in fun (m:{type T}) -> [([]:Tag(m.T)),[]]|},
+        Errors([
+          "[([]:Tag(m.T)), []]: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
+      ),
+      row(
         ~instead=
           Gives({
             ty: "Int",

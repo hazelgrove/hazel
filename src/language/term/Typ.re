@@ -704,11 +704,11 @@ let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
 /* A substitution visits arguments, not the spelling of an alias. When
    crossing a signature boundary also rebase the paths themselves. A
    reference resolved to its definition may no longer be a path. */
-let map_names = (~paths=false, ~keep=_ => true, ~f: t => t, ty: t): t => {
-  let path = name =>
+let map_names = (~paths=false, ~keep=(_, _) => true, ~f: t => t, ty: t): t => {
+  let path = (name, args) =>
     if (!paths) {
       Some(name);
-    } else if (!keep(name)) {
+    } else if (!keep(name, args)) {
       None;
     } else {
       let mapped = f(name);
@@ -725,7 +725,7 @@ let map_names = (~paths=false, ~keep=_ => true, ~f: t => t, ty: t): t => {
   | Names(names) =>
     IdTagged.with_called(
       List.filter_map(names, ~f=({ name, args }) =>
-        Option.map(path(name), ~f=(name): IdTagged.IdTag.called =>
+        Option.map(path(name, args), ~f=(name): IdTagged.IdTag.called =>
           {
             name,
             args: List.map(args, ~f),
@@ -735,7 +735,10 @@ let map_names = (~paths=false, ~keep=_ => true, ~f: t => t, ty: t): t => {
       ty,
     )
   | Disagree(names) when paths =>
-    IdTagged.with_names(Disagree(List.filter_map(names, ~f=path)), ty)
+    IdTagged.with_names(
+      Disagree(List.filter_map(names, ~f=name => path(name, []))),
+      ty,
+    )
   | Disagree(_) => ty
   };
 };
@@ -7083,13 +7086,19 @@ let close_paths =
               () => {
                 let visit = go(~site?);
                 let below = visit(scope);
-                /* Only a surviving spelling needs rebasing. Expanding a
-                   departing name here would ask a recursive entry for
-                   its own name again, as in S..T where type T = [T]. */
+                /* A spelling must survive as a whole. The owner can
+                   occur in the path (F(m.U)..T) or only in an argument
+                   (Tag(m.U)). Reading a lost spelling here can expand
+                   a recursive entry back to itself, or report an
+                   escape even when the definition ignores its argument. */
                 let ty =
                   map_names(
                     ~paths=true,
-                    ~keep=name => !leaves(name),
+                    ~keep=
+                      (name, args) =>
+                        !leaves(name)
+                        && !loses(name)
+                        && !List.exists(args, ~f=loses),
                     ~f=below,
                     ty,
                   );
