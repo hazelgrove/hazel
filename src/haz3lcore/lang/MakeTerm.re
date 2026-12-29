@@ -2225,9 +2225,6 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
          })
     };
 
-  /* Capture term ranges */
-  record_term_data(sort, level, skel);
-
   let root: Aba.t(Piece.t, Skel.t) =
     Skel.root(skel) |> Aba.map_a(i => level.pieces[i]);
 
@@ -2244,6 +2241,12 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     |> Aba.map_a(p
          // TODO throw proper exception
          => (Piece.id(p), (head(p), tile_kids(p))));
+
+  /* Capture term ranges. After the parse of what is inside the projectors:
+     the fold that a result shows for a function has the id of the hidden
+     `fun` (ExpToSegment.fold_fun_if), and the piece on screen is the one to
+     look up. */
+  record_term_data(sort, level, skel);
 
   let (l_sort, r_sort) = {
     let p_l = Aba.first_a(root);
