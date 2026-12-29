@@ -254,7 +254,8 @@ let sibling_appendability = (char: string, z: t): appendability =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
-        Form.is_potential_token(Token.append(char, t))
+        !Token.is_comment(char)
+        && Form.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -292,7 +293,7 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
          Token.is_potential_operator(char)
          || Option.is_some(Zipper.find_missing_shard(char, z))
        );
-  if (Token.is_comment_delim(char) || Token.is_secondary(char)) {
+  if (Token.is_secondary(char)) {
     (Id.mk(), z);
   } else {
     take_grout(~accept, z)
@@ -306,10 +307,10 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
 let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
   /* Pair an opening quote only when inserting it. Rereading the pieces
      left by a split must not supply partners for existing delimiters. */
-  let token = Token.is_string_or_comment_delim(char) ? char ++ char : char;
+  let token = Token.is_quote_delim(char) ? char ++ char : char;
   let put = insert_shard(~auto_indent, ~id, ~d=Left, token, _, ~root);
   let gap =
-    char == Token.linebreak || Token.is_comment_delim(char)
+    char == Token.linebreak || Token.is_comment(char)
       ? Siblings.neighbor(Left, z.relatives.siblings) : None;
   switch (gap) {
   | Some(Grout({ shape: Concave, _ })) =>
@@ -329,8 +330,8 @@ let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
 /* This is special-case logic for advancing the caret to between
  * the quotes in newly-created stringlits. This should be done
  * before regrouting to avoid annoying edge cases. */
-let move_into_string_or_comment = (char: string, z: t): t =>
-  Token.is_string_or_comment_delim(char)
+let move_into_quote = (char: string, z: t): t =>
+  Token.is_quote_delim(char)
     ? switch (move(Left, z)) {
       | None => z
       | Some(z) => z |> Caret.set(Inner(0))
@@ -496,7 +497,7 @@ let split =
   | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_)) =>
     z
     |> insert_at_caret(~auto_indent, ~id=Id.mk(), char, ~root)
-    |> move_into_string_or_comment(char)
+    |> move_into_quote(char)
   };
 };
 
@@ -592,7 +593,8 @@ let insert_or_append =
         );
       | Some((d, t)) => replace_shard(~auto_indent, d, t, z, ~root)
       };
-    z |> move_into_string_or_comment(char) |> merge_or_noop(~root);
+    let z = Option.is_none(appendability) ? move_into_quote(char, z) : z;
+    merge_or_noop(z, ~root);
   };
 };
 
@@ -742,8 +744,9 @@ let selected_text = (delim: string, z: t): string =>
 /* Check if text is valid for wrapping in the given delimiter.
  * Comments allow linebreaks; strings and labels remain single-line. */
 let is_valid_quote_content = (delim: string, text: string): bool =>
-  (Token.is_comment_delim(delim) || !String.contains(text, '\n'))
-  && !String.contains(text, delim.[0]);
+  Token.is_comment_delim(delim)
+    ? Token.is_comment(delim ++ text ++ delim)
+    : !String.contains(text, '\n') && !String.contains(text, delim.[0]);
 
 /* Inserting a wrapped selection follows the same rule as typing at an
    inner caret. In particular, #b# inside "ac" is still one string. */
@@ -756,6 +759,15 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
     |> replace_shard_inplace(Right, new_token, ~root);
+  } else if (Token.is_comment(t)) {
+    let+ z = Zipper.replace_comment(Right, prefix, after, z, ~root);
+    switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+    | Some(p)
+        when auto_indent && text == Token.linebreak && Piece.is_linebreak(p) =>
+      insert_indentation_spaces(~linebreak_id=Piece.id(p), z)
+    | None
+    | Some(_) => z /* Other cuts keep the literal text on both sides. */
+    };
   } else {
     split(~auto_indent, z, text, idx, t, ~root);
   };
@@ -829,18 +841,23 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     switch (z.caret, neighbor_tokens(z)) {
-    /* If we try to insert a quote inside an existing string, or a #
-     * in a comment, we are instead moved to the righthand side of
-     * the operand. Note that this behavior is load-bearing for the
-     * current parsing approach including Paste */
-    | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
+    /* A paired quote steps over its partner. Each hash is typed. */
+    | (_, (_, Some(t))) when Token.closing_quote(char, t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
-    | (Outer, (Some(t), _)) when Token.closing_stringlit_or_comment(char, t) =>
-      Some(z)
+    | (Outer, (Some(t), _)) when Token.closing_quote(char, t) => Some(z)
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =
-        if (auto_indent && char == "\n" && Token.is_comment(t)) {
+        /* Only continuation rows take the comment's indentation.
+           Enter ends an unfinished comment and returns to code. */
+        if (auto_indent
+            && char == "\n"
+            && Token.is_comment(t)
+            && !
+                 Option.exists(
+                   Siblings.neighbor(Right, z.relatives.siblings),
+                   ~f=Piece.is_unclosed_comment,
+                 )) {
           let (prefix, _) = Token.split_nth(t, idx);
           let lines = String.split(prefix, ~on='\n');
           let indent =

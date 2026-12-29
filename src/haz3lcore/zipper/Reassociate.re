@@ -842,14 +842,15 @@ let recut = (tiles: list(Tile.t), words) => {
   );
 };
 
-/* A hole contributes just the spaces it stands for. A projector has
-   no text that can join the surrounding tokens. */
+/* The source of a piece after taking forms apart. Holes contribute
+   just their spaces. If a comment reaches a projector, it contains
+   the invocation one would get on copying it. */
 let run_text = (p: Piece.t) =>
   switch (p) {
-  | Grout(g) => Some(String.make(g.spaces, ' '))
-  | Tile(_)
-  | Secondary(_)
-  | Projector(_) => Piece.token_of(p)
+  | Grout(g) => String.make(g.spaces, ' ')
+  | Projector(_) => Printer.of_segment(~holes="", ~concave_holes="", [p])
+  | Tile(t) => Tile.token(t, Tile.l_shard(t))
+  | Secondary(w) => Secondary.get_string(w.content)
   };
 
 /* Keep the caret on the same character when a run changes its cut. */
@@ -862,8 +863,7 @@ let recut_caret = (caret: place, start, stop, run, news) =>
       index: caret.index - (stop - start) + List.length(news),
     };
   } else {
-    let width = p =>
-      Option.value_map(run_text(p), ~default=0, ~f=Token.length);
+    let width = p => Token.length(run_text(p));
     let left = List.take(run, caret.index - start);
     place_in(
       start,
@@ -962,37 +962,6 @@ let past_a_type =
   };
 };
 
-let loose_hash: Piece.t => bool =
-  fun
-  | Tile({ form: Tok("#") | TokInfix("#"), _ }) => true
-  | Tile(_)
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false;
-
-/* A cut through a comment can leave a # at either end of ordinary
-   code. Read from one loose # to the next, across spaces and holes.
-   An empty pair closes one comment and opens the next, as in #x###.
-   Never open a quoted token to expose its contents as code. */
-let comments = (~is_probed, tl) => {
-  let close = body => "#" ++ String.concat(List.rev(body)) ++ "#";
-  let rec scan = (acc, body, n, seg: Segment.t) =>
-    switch (seg) {
-    | [] => None
-    | [p, ..._] when is_probed(Piece.id(p)) => None
-    | [p, ...rest] =>
-      switch (run_text(p)) {
-      | Some("#") => Some((List.rev([close(body), ...acc]), n + 1, rest))
-      | Some("##") => scan([close(body), ...acc], [], n + 1, rest)
-      | Some(s) when !String.contains(s, '#') =>
-        scan(acc, [s, ...body], n + 1, rest)
-      | Some(_)
-      | None => None
-      }
-    };
-  scan([], [], 1, tl);
-};
-
 /* The code that typing these tokens from left to right makes, or None if that
    leaves something unfinished. Each opens what it opens in its place, or is a
    delimiter of the form that takes it, by the rule of typing (Expansion.is_taken).
@@ -1041,26 +1010,6 @@ let read_finished =
           | Projector(_) => p
           }
         );
-  let next = (seg: Segment.t) =>
-    switch (seg) {
-    | [p, ...tl] when loose_hash(p) && !is_probed(Piece.id(p)) =>
-      switch (comments(~is_probed, tl)) {
-      | None => seg
-      | Some((news, n, rest)) =>
-        let start = index^ + 1;
-        caret := recut_caret(caret^, start, start + n, seg, news);
-        /* The original tiles swallowed by a comment cannot supply ids
-           for the code after it. */
-        if (!List.is_empty(source)) {
-          List.iter(Segment.tiles(List.take(seg, n)), ~f=t =>
-            ignore(original(Tile.token(t, Tile.l_shard(t))))
-          );
-        };
-        List.map(news, ~f=s => Piece.mk_secondary(Id.mk(), s)) @ rest;
-      }
-    | []
-    | [_, ..._] => seg
-    };
   /* `waiting` holds the missing delimiters of the forms before, innermost first. */
   let rec go =
           (
@@ -1071,7 +1020,7 @@ let read_finished =
             acc: Segment.t,
             seg: Segment.t,
           ) =>
-    switch (next(seg)) {
+    switch (seg) {
     | [] => List.is_empty(waiting) ? Some(finish(acc)) : None
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
       incr(index);
@@ -1291,6 +1240,67 @@ let place_of = (~index, z: t): place => {
     },
 };
 
+/* Start at the first unfinished comment. Its next delimiter may be the
+   opener of a previously closed comment, exposing that comment's body
+   as code. Read until the new and old token boundaries coincide again.
+   Keep the pieces (including ids and probes) outside that range. This
+   is lexical, even when a surrounding form is unfinished. */
+let comments = (~root, ~d, z: t) => {
+  let rec has_open = (seg: Segment.t) =>
+    List.exists(seg, ~f=p =>
+      switch (p) {
+      | Tile(t) => List.exists(t.children, ~f=has_open)
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => Piece.is_unclosed_comment(p)
+      }
+    );
+  let code = Zipper.zip(z);
+  if (!has_open(code)) {
+    z;
+  } else {
+    let (before, rest) =
+      taken_apart(code)
+      |> List.split_while(~f=p => !Piece.is_unclosed_comment(p));
+    let parts =
+      Language.QuotedText.split(String.concat(List.map(rest, ~f=run_text)));
+    /* How many more bytes the new cut covers than the old one. */
+    let rec meet = (delta, n, rev, old, parts) =>
+      switch (delta, old, parts) {
+      | (0, _, _) when n > 0 => (n, List.rev(rev), old)
+      | (_, [p, ...old], _) when delta > 0 =>
+        meet(delta - String.length(run_text(p)), n + 1, rev, old, parts)
+      | (_, _, [part, ...parts]) =>
+        meet(delta + String.length(part), n, [part, ...rev], old, parts)
+      | (_, _, []) => (n, List.rev(rev), old)
+      };
+    let (n, parts, rest') = meet(0, 0, [], rest, parts);
+    if (n <= 1) {
+      z;
+    } else {
+      let start = List.length(before);
+      let words = Form.exposed_tokens(parts);
+      let caret = place_of(~index=Relatives.tokens_before(z.relatives), z);
+      let caret = recut_caret(caret, start, start + n, rest, words);
+      let fresh =
+        List.map(words, ~f=t => Zipper.typed_piece(~id=Id.mk(), t, z, ~root));
+      let seg = Segment.reassemble(before @ fresh @ rest');
+      let siblings = Segment.split_tokens(caret.index, seg);
+      {
+        ...z,
+        caret: caret_at(caret),
+        relatives:
+          Relatives.reassemble({
+            siblings,
+            ancestors: [],
+          }),
+      }
+      |> Zipper.rescan
+      |> Zipper.settle(~was=code, ~root, ~d);
+    };
+  };
+};
+
 /* What is finished holds together as its text is read, not as its forms were
    before: of `(a, c)` with a pair of brackets around its `(a`, the first `)` is
    the inner one's. So the whole text is read, and if that finishes it, the code is
@@ -1411,8 +1421,6 @@ let differences = (a: Segment.t, b: Segment.t) => {
     switch (a, b) {
     | ([Whole(Grout(_)), ...a], b)
     | (a, [Whole(Grout(_)), ...b]) => skip_common(~last, d, a, b)
-    /* The same loose # on both sides may now delimit a comment. */
-    | ([Whole(p), ..._], _) when loose_hash(p) => (last, a, b)
     | ([Whole(p) as item, ...a], [Whole(p'), ...b]) when phys_equal(p, p') =>
       skip_common(~last=Some(item), d, a, b)
     | ([Whole(Secondary(s)) as item, ...a], [Whole(Secondary(s')), ...b])
@@ -1509,7 +1517,19 @@ let edit_of = (~was: Segment.t, z: t): edit => {
    An edit can change which delimiters belong together: Backspace over the `x` of
    `{x let y = 1}`, or over the end of a string, whose text becomes code. While the
    text is unfinished, delimiters that lost their partners look for others. */
-let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
+let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t => {
+  /* An isolated word edit cannot change a comment boundary. Keep the
+     fast path for it, which need not traverse the rest of the file. */
+  let edit = edit_of(~was, z);
+  let (edit, z) =
+    switch (edit) {
+    | Of_no_form => (edit, z)
+    | Of_no_delimiter
+    | Of_one_token
+    | Of_several =>
+      let read = comments(~root, ~d, z);
+      (phys_equal(read, z) ? edit : edit_of(~was, read), read);
+    };
   let repair = (needs_repair, ()) => {
     let repaired = go_request(~root, z);
     phys_equal(repaired, z) && needs_repair()
@@ -1525,7 +1545,7 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
         Option.value_or_thunk(Lazy.force(original), ~default=repair);
       join ? join_loose(~root, ~deep, repaired) : repaired;
     };
-  switch (edit_of(~was, z)) {
+  switch (edit) {
   | Of_no_form => z
   | Of_no_delimiter => read_or_repair(() => z)
   | Of_one_token =>

@@ -283,13 +283,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
               };
             },
           );
-        [
-          Piece.Secondary({
-            ...w,
-            content: Comment(text),
-          }),
-          ...level(rest),
-        ];
+        [Piece.Secondary(Secondary.mk(w.id, text)), ...level(rest)];
       | [p, ...rest] => [p, ...level(rest)]
       };
     let segment = Zipper.unselect_and_zip(z);
@@ -837,8 +831,7 @@ let reformat =
     let comment_pieces =
       LocalReformat.snapshot_pieces(
         ~enabled=
-          String.contains(clipboard, '#')
-          && String.contains(clipboard, '\n')
+          String.contains(clipboard, '\n')
           && Zipper.equal_caret(z.caret, Outer),
         z,
       );

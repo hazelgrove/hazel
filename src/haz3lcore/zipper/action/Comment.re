@@ -53,6 +53,10 @@ let uncommented_text = (seg: Segment.t): string => {
             String.sub(text, ~pos=1, ~len=String.length(text) - 2),
           ),
         )
+      | Secondary({ content: UnclosedComment(text), _ }) => (
+          false,
+          String.drop_prefix(text, 1),
+        )
       | Secondary({ content: Whitespace(ws), _ })
           when String.equal(ws, Token.linebreak) => (
           true,
@@ -112,7 +116,7 @@ let toggle_single = (z: t, ~root): option(t) => {
   } else {
     switch (classify(z.selection.content)) {
     | Code =>
-      Insert.try_wrap_selection("#", z, ~root)
+      Insert.try_wrap_selection(Token.comment_delim, z, ~root)
       |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
     | Comment => uncomment(z, ~root)
     | Empty
@@ -211,12 +215,16 @@ let toggle_multi = (z: t, ~root): option(t) => {
         ~projector_to_segment=Triggers.projector_to_invoke,
         content,
       );
-    let* () = Insert.is_valid_quote_content("#", text) ? Some() : None;
+    let* () =
+      Insert.is_valid_quote_content(Token.comment_delim, text)
+        ? Some() : None;
     let lines = String.split(text, ~on='\n');
     let num_newlines = List.length(lines) - 1;
     let commented =
       lines
-      |> List.map(~f=line => "#" ++ line ++ "#")
+      |> List.map(~f=line =>
+           Token.comment_delim ++ line ++ Token.comment_delim
+         )
       |> String.concat(~sep="\n");
     let+ z = retype(z, commented, ~root);
     reselect_lines(z, num_newlines);

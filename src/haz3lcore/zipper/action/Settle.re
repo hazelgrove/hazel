@@ -377,7 +377,7 @@ let settle =
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     let reassociate = z =>
-      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
+      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, ~d, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -428,6 +428,11 @@ let type_text =
         Insert.go(~auto_indent, c, z, ~root)
         |> Option.map(~f=z' => {
              let z' = step(~was=z, z', ~root);
+             /* A hash on a later line can close an earlier comment.
+                The next key must already see the new boundary. */
+             let z' =
+               Token.is_comment(c)
+                 ? Reassociate.comments(~root, ~d=Right, z') : z';
              defer_triggers ? z' : trigger(~loading, z', ~root);
            }),
       cs,

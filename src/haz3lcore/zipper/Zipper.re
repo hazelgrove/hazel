@@ -366,6 +366,39 @@ let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
     Tile(shard);
   };
 
+/* What remains on either side of a cut through a comment. The caret
+   stays at the cut. Reassociate joins any comments extending beyond it. */
+let exposed = (text, z, ~root) =>
+  Language.QuotedText.split(text)
+  |> Form.exposed_tokens
+  |> List.map(~f=t => typed_piece(~id=Id.mk(), t, z, ~root));
+
+let replace_comment = (d, left, right, z: t, ~root) => {
+  let+ (_, relatives) = Relatives.pop(d, z.relatives);
+  let insert = (d, text, relatives) =>
+    Relatives.prepend(
+      d,
+      exposed(
+        text,
+        {
+          ...z,
+          relatives,
+        },
+        ~root,
+      ),
+      relatives,
+    );
+  {
+    ...z,
+    caret: Outer,
+    relatives:
+      relatives
+      |> insert(Left, left)
+      |> insert(Right, right)
+      |> Relatives.reassemble,
+  };
+};
+
 let destroy_selection = (z: t): t =>
   unselect({
     ...z,
@@ -526,7 +559,7 @@ let normalize_char_selection = (z: t, ~root): t =>
     let left_remainder = outside(List.hd(content), left_offset, fst);
     let right_remainder = outside(List.last(content), right_offset, snd);
 
-    /* A string or comment cut by a selection boundary must stay closed:
+    /* A string or quoted label cut by a selection boundary must stay closed:
      * add back each of its delimiters that falls inside the selection.
      * Within one piece, the opening delimiter is selected iff the
      * selection starts at the piece's edge, and likewise the closing one.
@@ -534,8 +567,7 @@ let normalize_char_selection = (z: t, ~root): t =>
      * delimiter and a last piece cut partway loses its opening one. */
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
-      | Some(tok) when Token.is_string_or_comment(tok) =>
-        Some(Token.delims(tok))
+      | Some(tok) when Token.is_quoted(tok) => Some(Token.delims(tok))
       | Some(_)
       | None => None
       };
@@ -574,7 +606,17 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
+    /* A comment can lose either delimiter. Its unselected text can
+       now be any number of tokens. */
+    let remainder = (edge: option(Piece.t), tok, z) =>
+      switch (edge) {
+      | Some(Secondary(w)) when Secondary.is_comment(w) =>
+        exposed(tok, z, ~root)
+      | None
+      | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_)) => [
+          typed_piece(~id=Id.mk(), tok, z, ~root),
+        ]
+      };
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
@@ -594,13 +636,13 @@ let normalize_char_selection = (z: t, ~root): t =>
           (
             /* No left remainder: piece on right, caret before it */
             [],
-            [mk_remainder_piece(combined)],
+            remainder(List.hd(content), combined, z),
             Outer,
           );
         } else if (seam_pos >= combined_len) {
           (
             /* No right remainder: piece on left, caret after it */
-            [mk_remainder_piece(combined)],
+            remainder(List.hd(content), combined, z),
             [],
             Outer,
           );
@@ -608,7 +650,7 @@ let normalize_char_selection = (z: t, ~root): t =>
           (
             /* Seam in middle: piece on right, Inner caret at seam */
             [],
-            [mk_remainder_piece(combined)],
+            [typed_piece(~id=Id.mk(), combined, z, ~root)],
             Inner(min(seam_pos - 1, combined_len - 2)),
           );
         };
@@ -616,20 +658,20 @@ let normalize_char_selection = (z: t, ~root): t =>
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
         let left =
-          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
+          Option.to_list(left_remainder)
+          |> List.concat_map(~f=tok => remainder(List.hd(content), tok, z));
         /* The left fragment can open a form for the right one, as
            when deleting the x and first bar in casex ||. */
         let right =
           Option.to_list(right_remainder)
-          |> List.map(~f=tok =>
-               typed_piece(
-                 ~id=Id.mk(),
+          |> List.concat_map(~f=tok =>
+               remainder(
+                 List.last(content),
                  tok,
                  {
                    ...z,
                    relatives: Relatives.prepend(Left, left, z.relatives),
                  },
-                 ~root,
                )
              );
         (left, right, Outer);

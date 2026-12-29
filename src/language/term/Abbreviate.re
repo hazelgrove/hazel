@@ -342,25 +342,7 @@ module AbbrevSequence = {
    display characters, not bytes. */
 let ellipsis_cost = 1;
 
-let is_comment_token = (s: string): bool => {
-  let len: int = String.length(s);
-  if (len == 1) {
-    String.equal(s, "#");
-  } else if (len >= 2
-             && Char.equal(s.[0], '#')
-             && Char.equal(s.[len - 1], '#')) {
-    let rec loop = (idx: int): bool =>
-      if (idx >= len - 1) {
-        true;
-      } else {
-        let ch: char = s.[idx];
-        Char.equal(ch, '#') || Char.equal(ch, '\n') ? false : loop(idx + 1);
-      };
-    loop(1);
-  } else {
-    false;
-  };
-};
+let is_comment_token = Token.is_comment;
 
 let take_grapheme_prefix =
     (budget: int, clusters: list(string)): list(string) => {

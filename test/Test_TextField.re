@@ -216,10 +216,6 @@ module Field = {
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
-      | Edit(Insert("#")) =>
-        /* The first hash supplies the pair. The second steps past it. */
-        let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
-        edit(at(s, f.focus + 1));
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -518,6 +514,75 @@ let comment_lines = {
   enter @ move @ [Edit(Destruct(Line(Left))), Undo, Redo];
 };
 
+/* No automatic indentation in these fragments. Keep the caret in the
+   source, so the field need not navigate through implicit holes. */
+let erase_hashes = {
+  open QCheck.Gen;
+  /* A space always has text before it on its line, so clipboard
+     dedent and indentation backspace do not change the keystrokes. */
+  let* text = CommentExamples.fragments_with(["a ", "\n"]);
+  let* prefix = oneof_list([type_keys(text), [Edit(Paste(text))]]);
+  let* n = int_range(1, String.length(text));
+  let+ side = bool;
+  let enter = List.init(n, ~f=_ => backspace);
+  side
+    ? prefix @ enter @ [Undo, Redo]
+    : prefix
+      @ [Edit(Move(Start))]
+      @ List.init(n, ~f=_ => Edit(Destruct(Local(Right, ByChar))));
+};
+
+/* Enter an issue number inside an existing comment, then take its
+   characters back out. The original close can become the next opening. */
+let inside = {
+  open QCheck.Gen;
+  let* a = oneof_list(["", "see ", "1 + ", "a"]);
+  let* b = oneof_list(["", " b", "x", "123"]);
+  let* tail = oneof_list(["", " x", " #c# #d", "\ny", "##2#3#"]);
+  let text = "#" ++ a ++ b ++ "#" ++ tail;
+  let* enter = oneof_list([type_keys(text), [Edit(Paste(text))]]);
+  let+ issue = oneof_list(["#", "#3", "#123"]);
+  enter
+  @ [click(at(1 + String.length(a)))]
+  @ type_keys(issue)
+  @ List.init(String.length(issue), ~f=_ => backspace)
+  @ [Undo, Redo];
+};
+
+let hashes = QCheck.Gen.oneof([erase_hashes, inside]);
+
+let repair =
+  Alcotest.test_case(
+    "Delete just the hash under the caret",
+    `Quick,
+    () => {
+      let replay = (text, col, key) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          [Edit(Paste(text)), click(at(col)), key, Undo, Redo],
+        );
+      run(
+        ~observe=start(),
+        ~attempt=_ => (),
+        [
+          Edit(Insert("#")),
+          Edit(Paste(" see issue 123")),
+          Edit(Insert("#")),
+          backspace,
+        ],
+      );
+      let del = Edit(Destruct(Local(Right, ByChar)));
+      List.iter(
+        ["# a #3 b #\ny", "# a #3 b #", "# a #3#b#c#d#"],
+        ~f=text => {
+          replay(text, 5, backspace);
+          replay(text, 4, del);
+        },
+      );
+    },
+  );
+
 let complete_condition = {
   open QCheck.Gen;
   let* name = oneof_list(["a", "true", "value", "1 + 2"]);
@@ -553,11 +618,19 @@ let tests = (
     examples,
     at_boundary,
     empty_delete,
+    repair,
     ...law(
          ~cases,
          ~start,
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=hashes,
+      ~start,
+      ~count=120,
+      ~kinds=["text", "selection"],
+      "Each hash key and deletion agrees with a text field",
+    ),
 );

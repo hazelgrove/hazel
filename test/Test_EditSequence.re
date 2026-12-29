@@ -115,6 +115,9 @@ let starts = [
   "([1], [2])",
   "{a = 1, b = 2}",
   "1 #note# + 2",
+  "let y = 1 in # a #3 b #\ny",
+  "#\nx",
+  "# a\nb# + # c",
   "\"hello world\"",
   "fun x ->\n  (x, x)",
   "",
@@ -171,7 +174,12 @@ let source = {
   let pieces =
     list_size(int_range(1, 10), oneof_list(fragments))
     >|= String.concat(~sep="");
-  oneof_weighted([(5, intact), (3, damaged), (2, pieces)]);
+  oneof_weighted([
+    (5, intact),
+    (3, damaged),
+    (2, pieces),
+    (2, CommentExamples.fragments),
+  ]);
 };
 
 /* A point anywhere in a row, including inside a token. It can also
@@ -333,6 +341,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    [Edit(Insert("#")), backspace, Undo, Redo],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
@@ -347,6 +356,25 @@ let gestures = {
   ]);
 };
 
+let hashes = {
+  open QCheck.Gen;
+  let* s = CommentExamples.fragments;
+  let* p = point(s);
+  let* at_end = bool;
+  let* insert = oneof_list([Edit(Insert("#")), Edit(Paste("#"))]);
+  let* step =
+    oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
+  let+ more = block(s);
+  [Edit(Paste(s)), click(p), insert, step, ...more]
+  @ [
+    Edit(Move(at_end ? End : Start)),
+    Edit(Insert("#")),
+    backspace,
+    Undo,
+    Redo,
+  ];
+};
+
 let histories = {
   open QCheck.Gen;
   let* s = source;
@@ -355,6 +383,7 @@ let histories = {
       (9, return(type_keys(s))),
       (9, return([Edit(Paste(s))])),
       (1, gestures),
+      (3, hashes),
     ]);
   let* p = point(s);
   let+ steps = list_size(int_range(6, 21), block(s));

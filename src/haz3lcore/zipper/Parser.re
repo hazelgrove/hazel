@@ -8,12 +8,18 @@ open Poly;
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
 /* Clipboard preprocessing must retain indentation in text bodies,
-   including fragments pasted at an existing comment's inner caret. */
+   including at the end of an unfinished comment. */
 let prepare_clipboard = (z: Zipper.t, text: string): string =>
   switch (z.caret, Zipper.caret_token(z)) {
   | (Inner(_), Some(token))
       when Token.is_comment(token) || Token.is_string(token) => text
-  | _ => Token.trim_leading_code_whitespace(text)
+  | (Outer, _)
+      when
+        Option.exists(
+          Siblings.neighbor(Left, z.relatives.siblings),
+          ~f=Piece.is_unclosed_comment,
+        ) => text
+  | (Inner(_) | Outer, _) => Token.trim_leading_code_whitespace(text)
   };
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
@@ -85,26 +91,37 @@ let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   Zipper.insert_segment(Option.value(filled, ~default=z), seg);
 };
 
+/* Look ahead before typing a comment. A later # can close it even
+   across a cut in read_in_pieces. With no partner only its opening
+   line belongs to it. Keep the usual key stream for everything else. */
+let keys_of = text => {
+  /* Preserve graphemes across every other boundary. A combining mark
+     just after a quote, for instance, belongs to that key. */
+  let rec go = (rev, parts) => {
+    let (plain, rest) =
+      List.split_while(parts, ~f=s => !Token.is_comment(s));
+    let rev = List.rev_append(Token.to_list(String.concat(plain)), rev);
+    switch (rest) {
+    | [] => List.rev(rev)
+    | [comment, ...rest] => go([comment, ...rev], rest)
+    };
+  };
+  go([], Language.QuotedText.split(Util.StringUtil.unix_linebreaks(text)));
+};
+
 /* Read a run of characters together when it can only lengthen a token.
    In a string, comment or quoted label this also avoids walking the
    whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
   let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
-    | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
-      /* A grapheme cluster can hold the closing delimiter with combining marks
-         (e.g. `#️⃣`), which also breaks the token's regexp if batched. */
-      let delim =
-        if (Token.is_comment(t)) {
-          '#';
-        } else if (Token.is_string(t)) {
-          '"';
-        } else {
-          '`';
-        };
-      (
-        c => !String.contains(c, delim) && !String.is_prefix(c, ~prefix="\r")
-      );
+    | (Inner(_), [], Some(t)) when Token.is_comment(t) =>
+      /* An inserted comment can end this one. */
+      (c => !Token.is_comment(c))
+    | (Inner(_), [], Some(t)) when Token.is_quoted(t) =>
+      /* A grapheme cluster can hold a quote with combining marks. */
+      let delim = Token.is_string(t) ? '"' : '`';
+      (c => !String.contains(c, delim));
     /* Before existing code, a prefix of a pasted name must not claim a
        delimiter to its right (`forall2` before `->`). Where a character
        can join the right token, insertion must still place the caret
@@ -151,15 +168,13 @@ let type_keys =
   let (keys, rest) = next_keys(z, cs);
   let z =
     try(
-      keys == ["\r"]
-        ? Some(z)
-        : Settle.type_text(
-            ~loading,
-            ~auto_indent=false,
-            [String.concat(keys)],
-            z,
-            ~root,
-          )
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        [String.concat(keys)],
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
@@ -194,7 +209,7 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
     ),
-    Token.to_list(str),
+    keys_of(str),
   );
 };
 
@@ -381,9 +396,8 @@ let split_settled =
 let read_in_pieces =
     (~min_segment_size=100, ~loading=false, str: string, ~root)
     : option((list(Segment.t), Refractors.t)) => {
-  /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
-    List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
+    String.equal(c, Token.space) || String.equal(c, Token.linebreak);
   let rec go = (settled, chars_since_split, z: Zipper.t, cs) =>
     switch (cs) {
     | [] =>
@@ -393,7 +407,8 @@ let read_in_pieces =
       switch (type_keys(~loading, ~name="to_segment", ~root, z, cs)) {
       | None => None
       | Some((z, keys, cs)) =>
-        let chars = chars_since_split + List.length(keys);
+        let chars =
+          chars_since_split + List.sum((module Int), keys, ~f=Token.length);
         switch (
           chars >= min_segment_size
           && Option.exists(List.last(keys), ~f=is_blank)
@@ -404,7 +419,7 @@ let read_in_pieces =
         };
       }
     };
-  go([], 0, Zipper.init(), Token.to_list(str));
+  go([], 0, Zipper.init(), keys_of(str));
 };
 
 let to_pieces = (~min_segment_size=?, str, ~root) =>
@@ -427,33 +442,33 @@ let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote. */
 let has_balanced_delimiters = (s: string): bool => {
-  let chars = Token.to_list(s);
   let stack = ref([]);
   let ok = ref(true);
-  /* What closes the text that the character is in */
-  let quote = ref(None);
-  List.iter(
-    ~f=
-      c =>
-        switch (c) {
-        | _ when quote^ == Some(c) => quote := None
-        | _ when Option.is_some(quote^) => ()
-        | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
-        | "(" => stack := [")", ...stack^]
-        | "[" => stack := ["]", ...stack^]
-        | "{" => stack := ["}", ...stack^]
-        | ")"
-        | "]"
-        | "}" =>
-          switch (stack^) {
-          | [top, ...rest] when String.equal(top, c) => stack := rest
-          | _ => ok := false
-          }
-        | _ => ()
-        },
-    chars,
+  let bracket = c =>
+    switch (c) {
+    | '(' => stack := [')', ...stack^]
+    | '[' => stack := [']', ...stack^]
+    | '{' => stack := ['}', ...stack^]
+    | ')'
+    | ']'
+    | '}' =>
+      switch (stack^) {
+      | [top, ...rest] when Char.equal(top, c) => stack := rest
+      | []
+      | [_, ..._] => ok := false
+      }
+    | _ => () /* Only brackets must balance here. */
+    };
+  List.iter(Language.QuotedText.split(s), ~f=part =>
+    if (!Token.is_string_or_comment(part)) {
+      if (Token.is_quote_delim(String.prefix(part, 1))) {
+        ok := false;
+      } else {
+        String.iter(part, ~f=bracket);
+      };
+    }
   );
-  ok^ && List.is_empty(stack^) && Option.is_none(quote^);
+  ok^ && List.is_empty(stack^);
 };
 
 /* Gate for the FastParse paste attempt (segment splice at the caret).

@@ -125,13 +125,12 @@ let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
 let livelit_ident = '^' name_start name_rest*
-let comment = '#' [^ '#']* '#'
 
 rule token = 
     parse 
     | "undefined" { UNDEF }
     | whitespace {token lexbuf }
-    | comment as text { advance_lines lexbuf text; token lexbuf }
+    | '#' { advance_lines lexbuf (Language.QuotedText.after_hash lexbuf); token lexbuf }
     | newline { advance_line lexbuf; token lexbuf}
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}

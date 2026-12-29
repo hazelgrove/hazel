@@ -1,6 +1,6 @@
 let segment_cache: ref(option((string, Segment.t)));
 /* Clipboard preprocessing must retain indentation in text bodies,
-   including fragments pasted at an existing comment's inner caret. */
+   including at the end of an unfinished comment. */
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t) => bool;

@@ -475,6 +475,13 @@ let tokens_of_run = (run: string): list(Token.t) =>
      )
   |> List.rev;
 
+/* Text exposed by cutting a comment can contain any number of tokens.
+   Keep the same quoted texts whole as the file reader does. */
+let exposed_tokens = parts =>
+  List.concat_map(parts, ~f=part =>
+    Token.is_string_or_comment(part) ? [part] : tokens_of_run(part)
+  );
+
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
  * to derive automatically; typically these are annoying bacause
