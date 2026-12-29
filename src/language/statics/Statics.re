@@ -6941,7 +6941,14 @@ and upat_to_info_map =
       let ctr = Pat.ctr_name(fn);
       let (fn_ana, lookup) =
         switch (ctr) {
-        | Some(name) => constructor_head(ctx, ana, name)
+        | Some(name) =>
+          /* The elaborated head already has its payload type. Looking the
+             constructor up again can select a different declaration, e.g.
+             the public sum in place of a disputed implementation's. */
+          switch (Pat.strip_wrappers(fn).term) {
+          | Constructor(_, Some(Some(_))) => (any_fn, any_fn)
+          | _ => constructor_head(ctx, ana, name)
+          }
         | None when not_a_name => (ana, ana)
         | None =>
           let ty = Arrow(syn, ana) |> Typ.temp;

@@ -703,32 +703,50 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
   and parts = (visits, expected, ty) =>
     switch (Typ.term_of(expected), Typ.term_of(ty)) {
     | (Sig(declared), Sig(provided)) =>
-      let want = Typ.resolved_items(declared);
+      let want = Sig.items(declared);
       let own = Typ.resolved_items(provided);
       let have = Sig.members(own);
+      let required = Typ.sig_members(declared);
+      let local = lazy(Typ.supplied_members(~by=have, declared));
       /* The binding can have a wider signature inside the literal.
          A mismatch on one of its other members does not hide those. */
       let items =
         at_binding ? want @ missing_items(~ana_items=own, want) : want;
       let unknown = Typ.temp(Unknown(Internal));
       Some(
-        at_members(items, ~below=(~is_value, expected, find) =>
-          switch (find(have)) {
-          | None => (expected, unknown)
-          | Some(ty) when Typ.is_consistent(ctx, expected, ty) => (
-              expected,
-              expected,
-            )
-          | Some(ty) when !is_value => (
-              ty,
-              disputed_type(ctx, ~declared=expected, ty),
-            )
-          | Some(ty) =>
-            Option.value(
-              compare(visits, expected, ty),
-              ~default=(ty, unknown),
-            )
-          }
+        at_members(
+          items,
+          ~below=(~is_value, written, find) => {
+            let expected = Option.value(find(required), ~default=written);
+            switch (find(have)) {
+            | None => (expected, unknown)
+            | Some(ty) when Typ.is_consistent(ctx, expected, ty) => (
+                expected,
+                expected,
+              )
+            /* A value at the implementation's T still refers to T.
+               Resolving x : T to its public sum here would lose the
+               constructors retained at the disputed member. */
+            | Some(ty)
+                when
+                  Option.is_some(Typ.dependency(written))
+                  && Option.exists(find(Lazy.force(local)), ~f=t =>
+                       Typ.is_consistent(ctx, t, ty)
+                     ) => (
+                written,
+                written,
+              )
+            | Some(ty) when !is_value => (
+                ty,
+                disputed_type(ctx, ~declared=expected, ty),
+              )
+            | Some(ty) =>
+              Option.value(
+                compare(visits, expected, ty),
+                ~default=(ty, unknown),
+              )
+            };
+          },
         ),
       );
     /* Recover at the places of the binding pattern, even if the

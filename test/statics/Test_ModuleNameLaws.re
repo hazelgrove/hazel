@@ -787,6 +787,46 @@ let dispute_result = d => {
       2,
     )
   };
+
+  /* In the disputed sum, A still binds the payload it was given
+     locally, even after the outer expectation has been elaborated. */
+  let (alias, t) = d.shadow ? ("type U=T;", "U") : ("", "T");
+  let (t, x, arm) =
+    d.other_first
+      ? (
+        "[" ++ t ++ "]",
+        "[A(" ++ witness(d) ++ ")]",
+        "[A(s)] => s | _ => " ++ witness(d),
+      )
+      : (t, "A(" ++ witness(d) ++ ")", "A(s) => s");
+  let bad = fmt("{type T= + A(%s);%slet x=%s}", ground(d), alias, x);
+  let rhs =
+    switch (d.alias) {
+    | Direct => bad
+    | Block
+    | Lift => "(fun () -> bad)()"
+    | Pair
+    | Match
+    | Parens => "bad"
+    };
+  let source =
+    fmt(
+      "type S={type T= + A(%s);%slet x:%s} in let bad=%s in let o:{module M:S;let z:%s}={module M=%s;let z=case M.x | %s end} in o.z",
+      opposite(d),
+      alias,
+      t,
+      bad,
+      ground(d),
+      rhs,
+      arm,
+    );
+  let c = check(source);
+  if (List.length(c.errors) != 1) {
+    fail(source, String.concat(~sep="\n", c.errors));
+  };
+  if (!List.is_empty(Test_Statics_Properties.differing_subs(c.infos, c.exp))) {
+    fail(source, "rechecking changed the payload type");
+  };
 };
 
 /* A local value, unlike a visible type, has no definition the checker
