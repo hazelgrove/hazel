@@ -431,16 +431,30 @@ async function breadcrumbs(page) {
   const path = async width => {
     await page.setViewportSize({width, height: 600});
     await settle(page);
-    return page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => ({
-      fits: bar.scrollWidth <= bar.clientWidth,
-      names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText)
-    }));
+    return page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => {
+      const focus = bar.querySelector(".breadcrumb-entry.focused");
+      const name = focus.querySelector(".breadcrumb-name") ?? focus;
+      return {
+        fits: bar.scrollWidth <= bar.clientWidth,
+        names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText),
+        focused: focus.innerText,
+        inView: name.clientWidth > 0 && focus.getBoundingClientRect().right <= bar.getBoundingClientRect().right,
+        readable: name.scrollWidth <= name.clientWidth,
+        tooltip: focus.title
+      };
+    });
   };
   const wide = await path(900);
   assert(wide.fits && wide.names.length >= 4, "all calls visible");
   const small = await path(540);
   assert(small.fits && small.names.length < wide.names.length, "collapse calls when the bar narrows");
   assert.deepEqual(await path(900), wide, "recover the call path without a key");
+  const narrow = await path(400);
+  assert.equal(narrow.focused, "function0", "keep the selected call");
+  assert(narrow.fits && narrow.inView && narrow.readable, "the entire focused name fits without outer calls");
+  const tiny = await path(300);
+  assert(tiny.fits && tiny.inView && tiny.tooltip.includes("function0"), "one long call stays accessible");
+  assert.deepEqual(await path(900), wide, "recover from a single call");
   // A menu needs its sample's final position. Its non-clipping display
   // must not be measured a second time in the same frame.
   await display.locator(".sample").first().click({button: "right"});

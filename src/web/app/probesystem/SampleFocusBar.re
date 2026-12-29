@@ -164,6 +164,7 @@ let get_param_target =
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
  * window around the focused entry, and ellipsis markers for collapsed ranges.
+ * If even that is too wide, keep the focused call alone.
  *
  * The window slides as the user navigates with arrow keys or clicks. */
 type visible_item =
@@ -198,20 +199,13 @@ let visible_char_cost =
 let bar_overhead_chars = 20;
 
 let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
-  if (n == 0) {
-    [];
-  } else if (n <= cap) {
+  if (n <= cap) {
     List.init(n, ~f=i => Entry(i));
-  } else if (cap <= 0) {
-    [];
-  } else if (cap == 1) {
-    [Entry(0)];
-  } else if (cap == 2) {
-    [Entry(0), Ellipsis];
   } else {
-    /* cap >= 3, n > cap */
-    let effective_focus = max(focus, 0);
-    if (effective_focus <= cap - 2) {
+    let effective_focus = min(n - 1, max(focus, 0));
+    if (cap < 3) {
+      [Entry(effective_focus)];
+    } else if (effective_focus <= cap - 2) {
       /* Case A: Focus near start — right ellipsis only */
       List.init(cap - 1, ~f=i => Entry(i)) @ [Ellipsis];
     } else if (effective_focus >= n - (cap - 2)) {
@@ -249,24 +243,20 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
     };
   };
 
-/* Find the largest cap where the selected entries fit within the budget.
- * Searches from n down to 3 — since higher cap always means more characters,
- * the first cap that fits is optimal. */
-let compute_dynamic_cap =
-    (~names: array(string), ~focus: int, ~budget: int): int => {
+/* Try the whole stack, then shorter windows. A partial path needs at
+   least three slots for the outer call, an ellipsis and the focus.
+   At top level (focus -1) the outer call is the first jump target. */
+let fit_calls = (~names, ~focus, ~budget) => {
   let n = Array.length(names);
-  let rec find = (cap: int): int =>
-    if (cap <= 2) {
-      max(1, min(3, n));
+  let rec fit = cap => {
+    let items = compute_visible(~n, ~focus, ~cap);
+    if (cap <= 1 || visible_char_cost(items, names) <= budget) {
+      items;
     } else {
-      let items = compute_visible(~n, ~focus, ~cap);
-      if (visible_char_cost(items, names) <= budget) {
-        cap;
-      } else {
-        find(cap - 1);
-      };
+      fit(cap - 1);
     };
-  find(n);
+  };
+  fit(n);
 };
 
 /* Keyboard handler for navigation */
@@ -452,10 +442,16 @@ let view =
         div(
           ~attrs=[
             Attr.classes(entry_classes),
-            Attr.title(entry_tooltip),
+            Attr.title(display_text ++ " — " ++ entry_tooltip),
             Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
-          pin_icon @ [text(display_text)],
+          pin_icon
+          @ [
+            span(
+              ~attrs=[Attr.class_("breadcrumb-name")],
+              [text(display_text)],
+            ),
+          ],
         );
 
       let sep_ghost = i > index + 1;
@@ -491,10 +487,8 @@ let view =
           ),
         ];
       } else {
-        let n = List.length(call_stack);
         fitted_at := Some(bar_width_px);
-        let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
-        let visible = compute_visible(~n, ~focus=index, ~cap);
+        let visible = fit_calls(~names, ~focus=index, ~budget);
         List.concat_map(
           ~f=
             item =>

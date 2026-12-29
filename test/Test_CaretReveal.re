@@ -560,7 +560,7 @@ let law =
    must be quiet, even if the focus bar is still opening. */
 let breadcrumbs = () => {
   let page = Test_Undo.mk_model().current;
-  let show = call_stack => {
+  let show = (~index=(-1), call_stack) => {
     let r = Haz3lcore.Refractors.init;
     Web.SampleFocusBar.view(
       ~globals={
@@ -572,12 +572,12 @@ let breadcrumbs = () => {
         sample_focus: {
           ...r.sample_focus,
           call_stack,
+          index,
         },
       },
       ~info_map=Haz3lcore.Id.Map.empty,
       ~indicated_id=None,
-    )
-    |> ignore;
+    );
   };
   let bar =
     Js.Unsafe.eval_string(
@@ -590,14 +590,14 @@ let breadcrumbs = () => {
     () => {
       JsUtil.setup_focus_bar_scroll_compensation();
       FakePage.layout(~resized=[bar], ());
-      show(calls);
+      show(calls) |> ignore;
       Js.Unsafe.set(bar, "clientWidth", 540);
       FakePage.layout(~resized=[bar], ());
       switch (Web.Page.View.follow_rows(page)) {
       | Some(Globals(Redraw)) => ()
       | _ => fail("a changed width must redraw the call path")
       };
-      show(calls);
+      show(calls) |> ignore;
       FakePage.layout(~resized=[bar], ());
       check(
         bool,
@@ -605,7 +605,37 @@ let breadcrumbs = () => {
         true,
         Option.is_none(Web.Page.View.follow_rows(page)),
       );
-      show([]);
+      /* Even the smallest call path must keep the selected frame. */
+      Js.Unsafe.set(bar, "clientWidth", 200);
+      FakePage.layout(~resized=[bar], ());
+      let frame = List.hd_exn(Test_Undo.call_stack);
+      let name = i => "function" ++ Int.to_string(i);
+      for (n in 1 to 5) {
+        let stack =
+          List.init(n, ~f=i =>
+            {
+              ...frame,
+              name: Some(name(i)),
+            }
+          );
+        for (i in 0 to n - 1) {
+          let bar = show(~index=i, List.rev(stack));
+          let entries =
+            Virtual_dom_test_helpers.Node_helpers.(
+              bar
+              |> unsafe_convert_exn
+              |> select(~selector=".breadcrumb-entry")
+              |> List.map(~f=inner_text)
+            );
+          check(
+            list(string),
+            "sole call in a narrow bar",
+            [name(i)],
+            entries,
+          );
+        };
+      };
+      show([]) |> ignore;
     },
   );
   JsUtil.setup_focus_bar_scroll_compensation();
