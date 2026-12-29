@@ -8286,23 +8286,34 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
-/* Text with a caret, ignoring grout. A projector's spelling can be
-   wider than it is on screen, so mark the gap before printing. */
-let text_at_caret = (z: Zipper.t) => {
+/* Keep the byte offset separate. A literal ¦ can occur anywhere, and
+   the printed spelling of a projector can exceed its display width. */
+let text_and_caret = (z: Zipper.t) => {
   if (!Selection.is_empty(z.selection)) {
     fail("unexpected selection");
   };
-  let sel = [Piece.mk_secondary(Id.mk(), caret_char)];
-  let marked =
-    Relatives.zip(~sel, z.relatives)
-    |> Printer.of_segment(~holes="", ~concave_holes="");
-  switch (z.caret, StringUtil.plain_split(marked, caret_char)) {
-  | (Inner(i), [left, right]) =>
-    let (pre, post) = Token.split_nth(right, i + 1);
-    left ++ pre ++ caret_char ++ post;
-  | _ => marked
-  };
+  let (left, right) =
+    Segment.split_tokens(
+      Relatives.tokens_before(z.relatives),
+      Zipper.zip(z),
+    );
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let (l, r) = (print(left), print(right));
+  let inner =
+    switch (z.caret) {
+    | Outer => 0
+    | Inner(i) =>
+      let token = Option.value_exn(Zipper.caret_token(z));
+      String.length(fst(Unicode.split_nth(token, i + 1)));
+    };
+  (l ++ r, String.length(l) + inner);
 };
+
+let marked = ((text, offset)) =>
+  String.prefix(text, offset)
+  ++ caret_char
+  ++ String.drop_prefix(text, offset);
+let text_at_caret = z => marked(text_and_caret(z));
 
 let word_deletion_tests = {
   /* Walk past any implicit holes without counting them as text. */

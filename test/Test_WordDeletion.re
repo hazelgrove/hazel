@@ -99,23 +99,25 @@ let pieces = z => {
 let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
   let (start, stop) = d == Left ? (lo, pos) : (pos, hi);
   let n = stop - start;
-  let before = Test_Editing.text_at_caret(z);
-  let (l, r) =
-    switch (StringUtil.plain_split(before, "¦")) {
-    | [l, r] => (l, r)
-    | _ => failwith(before)
-    };
+  let (text, offset) as before = Test_Editing.text_and_caret(z);
+  let (l, r) = (
+    String.prefix(text, offset),
+    String.drop_prefix(text, offset),
+  );
   let expected =
     d == Left
-      ? fst(Unicode.split_nth(l, Unicode.length(l) - n)) ++ "¦" ++ r
-      : l ++ "¦" ++ snd(Unicode.split_nth(r, n));
+      ? {
+        let l = fst(Unicode.split_nth(l, Unicode.length(l) - n));
+        (l ++ r, String.length(l));
+      }
+      : (l ++ snd(Unicode.split_nth(r, n)), offset);
   let a = Action.Destruct(Local(d, ByToken));
   let fail = msg =>
     QCheck.Test.fail_reportf(
       "%s in %s, expected %s, %s",
       Action.show(a),
-      before,
-      expected,
+      Test_Editing.marked(before),
+      Test_Editing.marked(expected),
       msg,
     );
   let after =
@@ -126,9 +128,9 @@ let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
   if (!Test_SelectionEdits.caret_is_in_a_token(after)) {
     fail("caret is outside its token");
   };
-  let actual = Test_Editing.text_at_caret(after);
+  let actual = Test_Editing.text_and_caret(after);
   if (actual != expected) {
-    fail("got " ++ actual);
+    fail("got " ++ Test_Editing.marked(actual));
   };
 
   let token = Zipper.caret_token(z) |> Option.value_exn;
@@ -143,7 +145,7 @@ let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
   let split =
     Token.is_potential_operator(remainder)
     && !Form.is_potential_token(remainder);
-  if (!split && Test_Editing.text_at_caret(by_char) != actual) {
+  if (!split && Test_Editing.text_and_caret(by_char) != actual) {
     fail("by character gave " ++ Test_Editing.text_at_caret(by_char));
   };
   if (by_char.refractors.manuals != after.refractors.manuals) {
@@ -376,7 +378,31 @@ let unicode_cases = {
   ];
 };
 
+let literal_bar =
+  Alcotest.test_case(
+    "a literal broken bar is text at every caret position",
+    `Quick,
+    () => {
+      let text = {|"a¦b"|};
+      let positions = interiors(Test_Editing.parse_text(text)) |> List.rev;
+      Alcotest.(check(list(int)))(
+        "byte offsets",
+        [1, 2, 4, 5],
+        List.map(positions, ~f=((z, _, _, _)) =>
+          snd(Test_Editing.text_and_caret(z))
+        ),
+      );
+      List.iter(
+        positions,
+        ~f=pick => {
+          check(pick, Left);
+          check(pick, Right);
+        },
+      );
+    },
+  );
+
 let tests = (
   "Editing.DeleteWord",
-  [wrapped_name, nested_end, ...unicode_cases] @ law,
+  [literal_bar, wrapped_name, nested_end, ...unicode_cases] @ law,
 );
