@@ -46,7 +46,7 @@ let tests = (
       s(z) ++ "   " ++ EditingPrelude.print_seg(Zipper.unselect_and_zip(z));
     }),
     try_("p26", () =>
-      Printer.of_zipper(
+      Printf.sprintf("%S", Printer.of_zipper(
         ~holes="",
         ~concave_holes="",
         ~caret="|",
@@ -54,7 +54,7 @@ let tests = (
           PersistentZipper.from_backup_text("#a\n^^probe(1)\n", ~root=Exp),
           [Move(End), Insert("#")],
         ),
-      )
+      ))
     ),
   ],
 );
