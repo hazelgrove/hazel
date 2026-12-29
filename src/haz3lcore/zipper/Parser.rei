@@ -4,8 +4,10 @@ let segment_cache: ref(option((string, Segment.t)));
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t) => bool;
+/* Lexical input at this caret. A comment or its continuation is one key. */
+let keys_at: (Zipper.t, string) => (Zipper.t, list(string));
 /* The keys to type at once, and those after them: a pasted name before existing
-   code is typed whole, as is more of a string, a comment or a quoted label. */
+   code is typed whole, as is more of a string or a quoted label. */
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
 /* Whether the next of these keys is to be typed apart from what is before it. It
    is after the end of an operand that it would go on with: a quote after a closed

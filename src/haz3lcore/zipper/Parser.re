@@ -102,15 +102,25 @@ let keys_of = text => {
   go([], Language.QuotedText.split(Util.StringUtil.unix_linebreaks(text)));
 };
 
+/* Until the first close, a paste continues the comment at the caret.
+   Starting the lexer in code would treat that close as an opener
+   and could split a following string. */
+let keys_at = (z, text) =>
+  switch (Zipper.in_comment(z)) {
+  | None => (z, keys_of(text))
+  | Some(z) =>
+    let text = Util.StringUtil.unix_linebreaks(text);
+    let body = Language.QuotedText.after_hash(Lexing.from_string(text));
+    let rest = keys_of(String.drop_prefix(text, String.length(body)));
+    (z, String.is_empty(body) ? rest : [body, ...rest]);
+  };
+
 /* Read a run of characters together when it can only lengthen a token.
-   In a string, comment or quoted label this also avoids walking the
+   In a string or quoted label this also avoids walking the
    whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
   let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
-    | (Inner(_), [], Some(t)) when Token.is_comment(t) =>
-      /* An inserted comment can end this one. */
-      (c => !Token.is_comment(c))
     | (Inner(_), [], Some(t)) when Token.is_quoted(t) =>
       /* A grapheme cluster can hold a quote with combining marks. */
       let delim = Token.is_string(t) ? '"' : '`';
@@ -674,24 +684,8 @@ let read =
         };
       }
     };
-  let start = (z, text) => go(~last="", [], [], 0, z, keys_of(text));
-  switch (Zipper.in_comment(z)) {
-  | None => start(z, str)
-  | Some(z) =>
-    /* Read to the first close in the caller's context. Starting
-       keys_of at the beginning of the clipboard would interpret
-       that close as an opener and could split a following string. */
-    let text = Util.StringUtil.unix_linebreaks(str);
-    let body = Language.QuotedText.after_hash(Lexing.from_string(text));
-    switch (
-      String.is_empty(body)
-        ? Some(z)
-        : Settle.type_text(~loading, ~auto_indent=false, [body], z, ~root)
-    ) {
-    | None => Error(Typing_failed)
-    | Some(z) => start(z, String.drop_prefix(text, String.length(body)))
-    };
-  };
+  let (z, keys) = keys_at(z, str);
+  go(~last="", [], [], 0, z, keys);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -812,33 +806,35 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote. */
 let has_balanced_delimiters = (s: string): bool => {
+  /* Each comment is already one key, including a lone opener. */
+  let chars = keys_of(s);
   let stack = ref([]);
   let ok = ref(true);
-  let bracket = c =>
-    switch (c) {
-    | '(' => stack := [')', ...stack^]
-    | '[' => stack := [']', ...stack^]
-    | '{' => stack := ['}', ...stack^]
-    | ')'
-    | ']'
-    | '}' =>
-      switch (stack^) {
-      | [top, ...rest] when Char.equal(top, c) => stack := rest
-      | []
-      | [_, ..._] => ok := false
-      }
-    | _ => () /* Only brackets must balance here. */
-    };
-  List.iter(Language.QuotedText.split(s), ~f=part =>
-    if (!Token.is_string_or_comment(part)) {
-      if (Token.is_quote_delim(String.prefix(part, 1))) {
-        ok := false;
-      } else {
-        String.iter(part, ~f=bracket);
-      };
-    }
+  /* What closes the text that the character is in */
+  let quote = ref(None);
+  List.iter(
+    ~f=
+      c =>
+        switch (c) {
+        | c when quote^ == Some(c) => quote := None
+        | _ when Option.is_some(quote^) => () /* Inside a quote. */
+        | c when Token.is_quote_delim(c) => quote := Some(c)
+        | "(" => stack := [")", ...stack^]
+        | "[" => stack := ["]", ...stack^]
+        | "{" => stack := ["}", ...stack^]
+        | ")"
+        | "]"
+        | "}" =>
+          switch (stack^) {
+          | [top, ...rest] when String.equal(top, c) => stack := rest
+          | []
+          | [_, ..._] => ok := false
+          }
+        | _ => () /* Other keys have no closing delimiter. */
+        },
+    chars,
   );
-  ok^ && List.is_empty(stack^);
+  ok^ && List.is_empty(stack^) && Option.is_none(quote^);
 };
 
 /* Gate for the FastParse paste attempt (segment splice at the caret).
