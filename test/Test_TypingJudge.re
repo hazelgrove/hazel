@@ -1537,6 +1537,48 @@ let offer_around_middle =
     },
   );
 
+/* Before an enclosing brace is supplied the inner brace can be
+   read temporarily as a module. Its written equals sign belongs to
+   the final signature, also in the preview. */
+let implied_brace =
+  Alcotest.test_case(
+    "a signature stays a signature inside an offered brace",
+    `Quick,
+    () => {
+      let check = (accept, z) =>
+        switch (accepted_is_running(~accept, z)) {
+        | Same => ()
+        | Not_finished =>
+          Alcotest.fail("nothing completed in " ++ text_in(z))
+        | Another(msg) => Alcotest.fail(msg)
+        };
+      List.iter(
+        [
+          "m:{let x=1}}",
+          "m:{module I=B}}",
+          "m:{let x#c#=1}}",
+          "m:{let x=1}\n}",
+          "m:{let x}}",
+          "m:{type T=I}}",
+        ],
+        ~f=text =>
+        List.iter(
+          [Order.Typed, Pasted],
+          ~f=entry => {
+            check(accept_all, Order.enter(entry, Zipper.init(), text));
+            let z = Order.enter(entry, Zipper.init(), "{" ++ text);
+            let missing =
+              Order.perform(
+                Order.move_to(~side=Right, 0, z),
+                Destruct(Local(Right, ByChar)),
+              );
+            check(z => accept_by_tab(z), missing);
+          },
+        )
+      );
+    },
+  );
+
 let separate_lines =
   Alcotest.test_case(
     "a new line between items keeps its place after an edit",
@@ -1976,6 +2018,7 @@ let tests = [
     @ [
       member_with_in,
       separate_lines,
+      implied_brace,
       paste_before_form,
       rule_in_definition,
       member_offered,

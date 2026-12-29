@@ -2319,17 +2319,24 @@ let settle_reading =
         };
       let n_same = same_end(0, List.rev(seg), List.rev(before));
       let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
-      let seg = label @ List.map(changed, ~f=inside) @ same;
-      let seg =
-        List.map2_exn(seg, remold_after(pre, seg, s), ~f=(p, q) =>
-          switch (p, q) {
-          | (Tile(t), Tile(u))
-              when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
-          /* Its children can have other sorts now. */
-          | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
-            inside(q)
-          }
+      /* An enclosing delimiter can change what its children open.
+         Settle the children at the sort of the remolded parent, so
+         that a temporary sort cannot take their delimiters first. */
+      let prefix = label @ changed;
+      let (prefix, tail) =
+        List.split_n(
+          remold_after(pre, prefix @ same, s),
+          List.length(prefix),
         );
+      let seg =
+        List.map(prefix, ~f=inside)
+        @ List.map2_exn(same, tail, ~f=(p, q) =>
+            switch (p, q) {
+            | (Tile(t), Tile(u))
+                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+            | _ => inside(q)
+            }
+          );
       /* Completion can move signature items into a module body. A
          single-token `let` or `module` then opens a definition, even
          if another item already has a supplied delimiter. */
