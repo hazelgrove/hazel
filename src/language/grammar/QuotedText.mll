@@ -17,7 +17,12 @@ and next = parse
   | eof { "" }
 
 {
+let has_hash text = String.contains text '#'
+
+(* A one-byte gap between tokens is already one piece, even a lone
+   opening hash. No need to start a lexer for each space. *)
 let split text =
+  if String.length text = 1 then [text] else
   let lexbuf = Lexing.from_string text in
   let rec go rev =
     match next lexbuf with

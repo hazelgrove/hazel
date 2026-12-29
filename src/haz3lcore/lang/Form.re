@@ -443,9 +443,7 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
-    || Token.is_string(t)
-    || Token.is_comment(t)
-    || Token.is_quoted_label(t);
+    || Token.is_string_or_comment(t);
   };
 
 /* What symbols and words that touch come apart into, typed from left to right:

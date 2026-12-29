@@ -805,9 +805,10 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
 
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote. */
-let has_balanced_delimiters = (s: string): bool => {
-  /* Each comment is already one key, including a lone opener. */
-  let chars = keys_of(s);
+let has_balanced_delimiters = (~has_hash, s: string): bool => {
+  /* Only comments need grouping into a single key. Without a hash,
+     keep the ordinary graphemes without lexing and rejoining them. */
+  let chars = has_hash ? keys_of(s) : Token.to_list(s);
   let stack = ref([]);
   let ok = ref(true);
   /* What closes the text that the character is in */
@@ -846,7 +847,7 @@ let has_balanced_delimiters = (s: string): bool => {
    Returns the first failing condition (console telemetry), or None when
    the splice is safe. */
 let fast_paste_blocker =
-    (clipboard: string, z: Zipper.t, ~root): option(string) =>
+    (~has_hash, clipboard: string, z: Zipper.t, ~root): option(string) =>
   if (String.length(clipboard) == 0) {
     Some("empty clipboard");
   } else if (z.caret != Outer || Option.is_some(Zipper.in_comment(z))) {
@@ -855,7 +856,7 @@ let fast_paste_blocker =
     Some("incomplete tiles (missing shards) at the caret");
   } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
     Some("caret sort is not Exp");
-  } else if (!has_balanced_delimiters(clipboard)) {
+  } else if (!has_balanced_delimiters(~has_hash, clipboard)) {
     Some("clipboard delimiters unbalanced");
   } else if (boundary_merges(clipboard, z)) {
     Some("clipboard would merge with a token at the caret boundary");
@@ -870,8 +871,9 @@ let fast_paste_blocker =
    parser's bail note — so the call site can report it; the failure POLICY
    (falling back to the slower typing parser) lives there too. */
 let fast_paste =
-    (clipboard: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
-  switch (fast_paste_blocker(clipboard, z, ~root)) {
+    (~has_hash, clipboard: string, z: Zipper.t, ~root)
+    : result(Zipper.t, string) =>
+  switch (fast_paste_blocker(~has_hash, clipboard, z, ~root)) {
   | Some(why) => Error("gate refused — " ++ why)
   | None =>
     /* untrimmed: an edge linebreak is pasted text, and the gate's
@@ -901,16 +903,17 @@ let fast_paste =
    splice-shaped grout layout the partition-aware auto-indent reads as
    evidence (Test_Indentation flush pins). Sits between fast_paste and
    the char-by-char to_zipper fallback. */
-let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
+let can_splice_paste =
+    (~has_hash, clipboard: string, z: Zipper.t, ~root): bool => {
   List.is_empty(z.relatives.ancestors)
-  && Option.is_none(fast_paste_blocker(clipboard, z, ~root));
+  && Option.is_none(fast_paste_blocker(~has_hash, clipboard, z, ~root));
 };
 
 /* Reuse a copy only where its text would be spliced even if the file
    parser refused it. Otherwise the intermediate keys matter: the `-`
    of `->` can end a type and change the forms to its right. */
 let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (~has_hash=true, clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let* (cached, seg) = segment_cache^;
   /* Paste reindents the lines after each new line break. The first
      line goes at the caret, so its leading spaces must match exactly. */
@@ -920,7 +923,7 @@ let try_segment_paste =
          String.is_prefix(clipboard, ~prefix=String.prefix(cached, n))
          && String.equal(prepare_clipboard(z, cached), clipboard)
        );
-  if (!matches || !can_splice_paste(clipboard, z, ~root)) {
+  if (!matches || !can_splice_paste(~has_hash, clipboard, z, ~root)) {
     None;
   } else {
     let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);

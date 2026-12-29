@@ -14,7 +14,8 @@ let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
    string opens the next one. And in a file, so is a trigger after a name. */
 let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
 /* What the pastes below leave is not settled: see Settle. */
-let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+let try_segment_paste:
+  (~has_hash: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
    that `zipper_init` was made of. */
 let to_zipper:
@@ -52,7 +53,9 @@ let recover:
   (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
   Core.result((Segment.t, Refractors.RefractorList.t), read_error);
 let fast_paste:
-  (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
-let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;
+  (~has_hash: bool, string, Zipper.t, ~root: Sort.t) =>
+  Core.result(Zipper.t, string);
+let can_splice_paste:
+  (~has_hash: bool, string, Zipper.t, ~root: Sort.t) => bool;
 let splice_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_term: (string, ~root: Sort.t) => option(Language.Exp.t);
