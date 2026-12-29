@@ -4927,24 +4927,26 @@ and uexp_to_info_map_core =
                   /* Where a use could mean either definition, leave it
                      unknown. At different kinds the two cannot stand in
                      the same place, so a use still means the local one. */
+                  let recovery =
+                    ModuleHelpers.disputed_type(
+                      ctx,
+                      ~declared=expected,
+                      decl.typ,
+                    );
                   let ctx_rest =
                     if (TypKind.consistent(
                           decl.kind,
                           Kinding.kind_of_typ(ctx, expected),
                         )) {
                       let alias =
-                        TypeDecl.bind(
-                          ~kind=Singleton(Unknown(Internal) |> Typ.temp),
-                          ctx,
-                          decl,
-                        );
+                        TypeDecl.bind(~kind=Singleton(recovery), ctx, decl);
                       TypeDecl.bind_constructors(alias, decl);
                     } else {
                       d.ctx_scope;
                     };
                   let change = (
                     Grammar.TypeRoot(label),
-                    (decl.typ, Unknown(Internal) |> Typ.temp),
+                    (decl.typ, recovery),
                   );
                   ([change], ctx_rest);
                 };
@@ -7347,6 +7349,17 @@ and resolved_utyp_to_info_map_once =
     add_with_status(
       ~co_ctx=CoCtx.empty,
       ~ty=TypeDecl.close(ctx, utyp),
+      ~marks=[],
+      ~message=None,
+      m,
+    )
+  /* The elaboration can hold a type solely for constructor lookup.
+     A stranded prefix of the same shape has an operator lexeme. */
+  | Unknown(Hole(MultiHole([Typ(_)])))
+      when Option.is_none(utyp.annotation.lexeme) =>
+    add_with_status(
+      ~co_ctx=CoCtx.empty,
+      ~ty=utyp,
       ~marks=[],
       ~message=None,
       m,
