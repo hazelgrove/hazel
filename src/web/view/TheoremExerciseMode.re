@@ -157,28 +157,10 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
     | Poly(_)
     | Sig(_) => []
     };
-  let see_types = (see, continue, t: Typ.t) => {
-    switch (t.term) {
-    | Var(x) => see(TyVar.written(x))
-    /* No other type is a name. */
-    | _ => ()
-    };
-    continue(t);
-  };
-  let in_types = {
-    let written = ref([]);
-    let f_typ = see_types(x => written := [x, ...written^]);
-    List.iter([prelude, theorem], ~f=e => ignore(Exp.map_term(~f_typ, e)));
-    written^;
-  };
   let names = (e: Exp.t) =>
     switch (e.term) {
     | Let(p, _, _) =>
-      /* It can hold a module, whose name types can read. */
-      List.concat_map(Pat.bound_vars(SugaredLet.binder(p)), ~f=x =>
-        List.mem(in_types, x, ~equal=String.equal)
-          ? [`Value(x), `Type(x)] : [`Value(x)]
-      )
+      List.map(Pat.bound_vars(SugaredLet.binder(p)), ~f=x => `Value(x))
     | ModuleExp(mp, _, _) =>
       switch (MPat.name(mp)) {
       | None => []
@@ -214,18 +196,19 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
     | _ => Poly.equal(x, y)
     };
   let among = (names, x) => List.exists(names, ~f=same(x));
-  /* What a definition reads. A name is taken for all that it can be where it is
-     written: a constructor or a module, a type or the module of a path. Labels
-     and binders read none, facts are gone, and no program declares a livelit. */
+  /* What a definition reads, or may read: a capital letter can be a
+     constructor's or a module's. */
   let uses = (def: Exp.t) => {
-    let written = ref(Exp.free_vars(def));
-    let see = x => written := [x, ...written^];
+    let found =
+      ref([`Mode, ...List.map(Exp.free_vars(def), ~f=x => `Value(x))]);
+    let see = names => found := names @ found^;
+    let constructor = c => see([`Constructor(c), `Value(c), `Type(c)]);
     let _: Exp.t =
       Exp.map_term(
         ~f_exp=
           (continue, e) => {
             switch (e.term) {
-            | Constructor(c, _) => see(c)
+            | Constructor(c, _) => constructor(c)
             /* free_vars has the variables. */
             | _ => ()
             };
@@ -234,21 +217,24 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
         ~f_pat=
           (continue, p) => {
             switch (p.term) {
-            | Constructor(c, _) => see(c)
+            | Constructor(c, _) => constructor(c)
             /* No other pattern reads a name. */
             | _ => ()
             };
             continue(p);
           },
-        ~f_typ=see_types(see),
+        ~f_typ=
+          (continue, t) => {
+            switch (t.term) {
+            | Var(x) => see([`Type(TyVar.written(x))])
+            /* No other type is a name. */
+            | _ => ()
+            };
+            continue(t);
+          },
         def,
       );
-    [
-      `Mode,
-      ...List.concat_map(written^, ~f=x =>
-           [`Value(x), `Constructor(x), `Type(x)]
-         ),
-    ];
+    found^;
   };
   let shadowed = List.filter(bound(lemmas), ~f=among(bound(prelude)));
   let append = EditorUtil.append_exp(~modules=true);
