@@ -174,10 +174,12 @@ type step =
   | Beside_in_branch(typ)
   /* `f@<T>(x)`, f the identity and cast through `?`. */
   | Applied(typ)
-  /* The same, f of two types, or of types it does not name, `typfun ? -> …`, and
-     cast through a type that does not say how many, `poly ? -> …`. */
+  /* The same, f of two types, or of types it does not name, `typfun ? -> …` or
+     `typfun ?, a -> …` (whose unnamed first slot would capture `a` if not
+     renamed), cast through a `poly`. */
   | Applied_to_two(typ)
   | Applied_unnamed(typ)
+  | Applied_unnamed_clash(typ)
   /* The same, f of one type cast to a type function of two. */
   | Misapplied(typ)
   /* The constructor of the value, cast to a function to the type, and applied
@@ -265,6 +267,7 @@ let type_of_step =
   | Applied(ty)
   | Applied_to_two(ty)
   | Applied_unnamed(ty)
+  | Applied_unnamed_clash(ty)
   | Misapplied(ty)
   | Rebuilt(ty)
   | Rebuilt_from_unknown(ty) => ty;
@@ -281,6 +284,7 @@ let given_types = (p: program): list(typ) => {
       | Applied(ty)
       | Applied_to_two(ty)
       | Applied_unnamed(ty)
+      | Applied_unnamed_clash(ty)
       | Misapplied(ty) => ([ty, ...given], [ty])
       | Merged(ty) => ([ty, ...given], [ty, ...known])
       | Beside_in_list(ty)
@@ -354,6 +358,13 @@ let print_program = ({ defs, start, value, steps }) => {
         y,
         print(ty),
         x,
+      )
+    | Applied_unnamed_clash(ty) =>
+      Printf.sprintf(
+        "let h : ? = typfun ?, a -> fun (w : a) -> w in let f : poly a, b -> b -> a = h in let h : ? = %s in let %s = f@<%s, ?>(h) in ",
+        x,
+        y,
+        print(ty),
       )
     | Misapplied(ty) =>
       Printf.sprintf(
@@ -444,6 +455,7 @@ let print_program = ({ defs, start, value, steps }) => {
           | Applied(_)
           | Applied_to_two(_)
           | Applied_unnamed(_)
+          | Applied_unnamed_clash(_)
           | Misapplied(_)
           | Rebuilt(_)
           | Rebuilt_from_unknown(_) => "",
@@ -601,6 +613,7 @@ let holds = (p: program): bool => {
         | Applied(_)
         | Applied_to_two(_)
         | Applied_unnamed(_)
+        | Applied_unnamed_clash(_)
         | Rebuilt(_)
         | Rebuilt_from_unknown(_) => false,
     );
@@ -655,7 +668,7 @@ let program = (rs): option(program) => {
     };
   let step = _ => {
     let ty = near();
-    switch (below(12, rs)) {
+    switch (below(13, rs)) {
     | 0 => Annotated(ty)
     | 1 => Through_hole(ty)
     | 2 => Merged(ty)
@@ -666,12 +679,23 @@ let program = (rs): option(program) => {
     | 6 when below(3, rs) == 0 => Misapplied(ty)
     | 7 => Applied_to_two(ty)
     | 8 => Applied_unnamed(ty)
-    | 9
-    | 10 => Rebuilt_from_unknown(ty)
+    | 9 => Applied_unnamed_clash(ty)
+    | 10
+    | 11 => Rebuilt_from_unknown(ty)
     | _ => Rebuilt(ty)
     };
   };
-  let start = below(2, rs) == 0 ? near() : pick([left, right], rs);
+  let start =
+    switch (below(5, rs)) {
+    | 0 =>
+      Arrow(
+        pick([Int, Bool, Hole]: list(typ), rs),
+        pick([left, right], rs),
+      )
+    | 1
+    | 2 => near()
+    | _ => pick([left, right], rs)
+    };
   value_of(~defs, start, rs)
   |> Option.map(~f=value =>
        {

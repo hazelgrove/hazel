@@ -771,9 +771,10 @@ let gives_the_same =
      );
 };
 /* A value sent through types that agree with it, and some that lift a part of it
-   into a tuple of one label or give its lists less: in a row, as ascriptions or as
-   the parameter and result types of a function that is cast; and by one `let`
-   after the other, so that each cast is of a value that has taken those before it. */
+   into a tuple of one label or give its lists less: in a row, as ascriptions, as
+   the parameter and result types of a function (symmetric, result-only, or
+   higher-order contravariant), and by one `let` after the other, so that each
+   cast is of a value that has taken those before it. */
 let in_a_row = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
@@ -803,9 +804,75 @@ let in_a_row = (rs): (string, string) => {
     f("let x : ? = %s in\n", value)
     ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
     ++ "x";
-  below(3, rs) == 0
-    ? (casts(row, ~init=value), one_by_one(row))
-    : (
+  switch (below(5, rs)) {
+  | 0 => (casts(row, ~init=value), one_by_one(row))
+  | 1 =>
+    /* Asymmetric result-only casts on a function: body casts run directly on
+       the uncast argument, without parameter casts masking middle drops. */
+    let non_hole =
+      switch (base) {
+      | Hole => Int
+      | ty => ty
+      };
+    let asym_turns = List.map([print_ty(non_hole), "(a=?)"], ~f=at(hold));
+    let asym_row =
+      List.init(3 + below(3, rs), ~f=i =>
+        List.nth_exn(
+          asym_turns,
+          (i + below(2, rs)) % List.length(asym_turns),
+        )
+      );
+    let asym_value = at(value, exp(~size=0, non_hole, rs));
+    let asym_one_by_one =
+      f("let x : ? = %s in\n", asym_value)
+      ++ String.concat(
+           List.map(asym_row, ~f=f("let x : ? = (x : %s) in\n")),
+         )
+      ++ "x";
+    (
+      f(
+        "(%s)(%s)",
+        casts(
+          List.map(asym_row, ~f=ty => f("(? -> %s)", ty)),
+          ~init="(fun x -> x)",
+        ),
+        asym_value,
+      ),
+      asym_one_by_one,
+    );
+  | 2 =>
+    /* Higher-order contravariant list casts: casting `h` from `([Int] -> ?) -> ?`
+       to `([?] -> ?) -> ?` passes its argument's list through `[?]` then `[Int]`
+       in reverse order, testing contravariant list-element overrides. */
+    let arg_ty = List(random_ty(~depth=1, rs));
+    let less_ty = List(less(random_ty(~depth=1, rs), rs));
+    let ho_row =
+      below(2, rs) == 0
+        ? [print_ty(arg_ty), print_ty(less_ty)]
+        : [print_ty(less_ty), print_ty(arg_ty)];
+    let list_val = exp(~size=1, arg_ty, rs);
+    let probe = {|(fun (xs : ?) -> ("a" : ?) :: xs)|};
+    (
+      f(
+        "(%s)(%s)",
+        casts(
+          List.map(ho_row, ~f=ty => f("((%s -> ?) -> ?)", ty)),
+          ~init=f("(fun (g : ?) -> g(%s))", list_val),
+        ),
+        probe,
+      ),
+      f(
+        "let g : ? = %s in\n%sg(%s)",
+        probe,
+        String.concat(
+          List.map(List.rev(ho_row), ~f=ty =>
+            f("let g : ? = (g : %s -> ?) in\n", ty)
+          ),
+        ),
+        list_val,
+      ),
+    );
+  | _ => (
       f(
         "(%s)(%s)",
         casts(
@@ -815,7 +882,8 @@ let in_a_row = (rs): (string, string) => {
         value,
       ),
       one_by_one(List.rev(row) @ row),
-    );
+    )
+  };
 };
 /* The same as shown, a recursive type and its unrolling counted as one, which
    they are: a value keeps the first that it was cast to. A list in a constructor

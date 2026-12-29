@@ -715,6 +715,183 @@ let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
   ),
 ];
 
+/* ---- Properties ---- */
+
+/* A plain data value that already has type [t] is returned as the very same
+   object (phys_equal), not copied: tuples, lists, constructors, atoms and
+   labels. */
+let same_object_when_already_typed = {
+  let gen_plain_value_and_type = {
+    open QCheck.Gen;
+    let rec go = depth =>
+      if (depth <= 0) {
+        oneof_list([
+          ("1", "Int"),
+          ("true", "Bool"),
+          ("\"hi\"", "String"),
+          ("1.5", "Float"),
+        ]);
+      } else {
+        oneof([
+          go(0),
+          map(
+            ((v, t)) =>
+              (Printf.sprintf("[%s]", v), Printf.sprintf("[%s]", t)),
+            go(depth - 1),
+          ),
+          map2(
+            ((v1, t1), (v2, t2)) =>
+              (
+                Printf.sprintf("(%s, %s)", v1, v2),
+                Printf.sprintf("(%s, %s)", t1, t2),
+              ),
+            go(depth - 1),
+            go(depth - 1),
+          ),
+          map2(
+            ((v1, t1), (v2, t2)) =>
+              (
+                Printf.sprintf("(a=%s, b=%s)", v1, v2),
+                Printf.sprintf("(a=%s, b=%s)", t1, t2),
+              ),
+            go(depth - 1),
+            go(depth - 1),
+          ),
+          map(
+            ((v, t)) =>
+              (Printf.sprintf("(a=%s)", v), Printf.sprintf("(a=%s)", t)),
+            go(depth - 1),
+          ),
+          map(
+            ((v, t)) =>
+              (
+                Printf.sprintf("(type S = + N + C(%s) in C(%s))", t, v),
+                Printf.sprintf("+ N + C(%s)", t),
+              ),
+            go(depth - 1),
+          ),
+          return(("(type S = + N + C(Int) in N)", "+ N + C(Int)")),
+        ]);
+      };
+    go(2);
+  };
+  let holds = ((v_src, t_src)) => {
+    let v = parse_and_evaluate(v_src);
+    let t = typ(t_src);
+    phys_equal(push(v, t), v)
+    || QCheck.Test.fail_reportf("copied `%s` when cast to `%s`", v_src, t_src);
+  };
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=400,
+    "a plain value that already has its type is returned as the same object",
+    QCheck.make(
+      ~print=((v, t)) => v ++ " : " ++ t,
+      gen_plain_value_and_type,
+    ),
+    holds,
+  );
+};
+
+/* A cast stuck on a label hole is waiting, not failed: sandwiching an
+   incompatible cast [mid] between two `(?=Int)` casts keeps [mid], so filling
+   the label hole with the tuple's actual label still fails at [mid]. */
+let label_hole_cast_keeps_later_conflict = {
+  let gen_conflict =
+    QCheck.Gen.(
+      pair(
+        oneof_list(["(a=1)", "(a=1, b=2)"]),
+        oneof_list(["[Int]", "String", "Bool", "(c=Int)", "Int -> Int"]),
+      )
+    );
+  let holds = ((v_src, mid)) => {
+    let hole_ty =
+      String.is_substring(v_src, ~substring="b=2")
+        ? "(?=Int, b=Int)" : "(?=Int)";
+    let filled_ty =
+      String.substr_replace_all(hole_ty, ~pattern="?", ~with_="a");
+    let prog = ty =>
+      Printf.sprintf(
+        "let x : ? = ((%s : ?) : %s) in (((x : %s) : ?) : %s)",
+        v_src,
+        ty,
+        mid,
+        ty,
+      );
+    let unfilled = parse_and_evaluate(prog(hole_ty));
+    let filled = parse_and_evaluate(prog(filled_ty));
+    let mid_ty = typ(mid);
+    let rec has_cast_to = (e: Exp.t) =>
+      switch (e.term) {
+      | Asc(inner, t) => Typ.fast_equal(t, mid_ty) || has_cast_to(inner)
+      /* Only an ascription carries a cast type. */
+      | _ => false
+      };
+    let is_stuck_cast = (e: Exp.t) =>
+      switch (e.term) {
+      | Asc(_) => true
+      /* Only a stuck ascription leaves an outer Asc. */
+      | _ => false
+      };
+    has_cast_to(unfilled)
+    && is_stuck_cast(filled)
+    || QCheck.Test.fail_reportf(
+         "lost %s cast: unfilled=%s, filled=%s",
+         mid,
+         Exp.show(unfilled),
+         Exp.show(filled),
+       );
+  };
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "a cast waiting on a label hole never drops a later conflicting cast",
+    QCheck.make(~print=((v, m)) => v ++ " via " ++ m, gen_conflict),
+    holds,
+  );
+};
+
+/* An operator expression cast to a type inconsistent with its result type
+   keeps the failed cast rather than dropping it before evaluation. */
+let operator_cast_preserves_failure = {
+  let gen_case =
+    QCheck.Gen.(
+      oneof_list([
+        ("1 == 2", "Int"),
+        ("1 == 2", "String"),
+        ("1 != 2", "Int"),
+        ("true == false", "(Int, Int)"),
+        ("1 + 2", "Bool"),
+        ("1 + 2", "String"),
+        ("1 < 2", "Int"),
+        ("-(1)", "Bool"),
+        ("!true", "Int"),
+        ("true && false", "Int"),
+      ])
+    );
+  let holds = ((expr, target)) => {
+    let v = parse_and_evaluate(Printf.sprintf("((%s) : %s)", expr, target));
+    switch (v.term) {
+    | Asc(_, t) when Typ.fast_equal(t, typ(target)) => true
+    /* Any other form dropped the expected failed cast. */
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "((%s) : %s) dropped its cast and gave %s",
+        expr,
+        target,
+        Exp.show(v),
+      )
+    };
+  };
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "an operator expression cast to an inconsistent type keeps the failed cast",
+    QCheck.make(~print=((e, t)) => e ++ " : " ++ t, gen_case),
+    holds,
+  );
+};
+
 let tests = (
   "Ascriptions",
   memo_tests
@@ -722,7 +899,22 @@ let tests = (
   @ label_value_tests
   @ row_tests
   @ kept_type_tests
+  @ same_object_when_already_typed
+  @ label_hole_cast_keeps_later_conflict
+  @ operator_cast_preserves_failure
   @ [
+    cast_case(
+      "a partial application under an arrow cast casts its argument",
+      ~expect={|1 + "hi":Int|},
+      {|let f : ? = (fun (x : Int, y : Int) -> x + y)(1, _) in (f : String -> Int)("hi")|},
+    ),
+    cast_case(
+      "a type function with an unnamed binder avoids capturing a later binder",
+      ~expect={|"hi":Int|},
+      {|let h : ? = typfun ?, a -> fun (x : a) -> x in
+let f : poly a, b -> b -> a = h in
+f@<Int, String>("hi")|},
+    ),
     test_case(
       "a value that already has the type is given back, not copied",
       `Quick,
