@@ -838,10 +838,6 @@ let ctr_at_type_without_ctrs_tests =
         "Function type, tuple",
         "case ((fun x -> x), true) | (((1, 2) : ?), true) => () end",
       ),
-      (
-        "Unknown type, tuple",
-        "case ((1 : ?), true) | ((1, 2), true) => () end",
-      ),
     ]
     |> List.map(~f=((name, src)) =>
          inexhaustive_witnesses(
@@ -849,6 +845,13 @@ let ctr_at_type_without_ctrs_tests =
            src,
            [tuple([wild(), bool(false)])],
          )
+       )
+    |> List.cons(
+         inexhaustive_witnesses(
+           "An unknown type is that of a tuple beside it",
+           "case ((1 : ?), true) | ((1, 2), true) => () end",
+           [tuple([tuple([int(1), int(2)]), bool(false)])],
+         ),
        )
   );
 
@@ -1603,116 +1606,219 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
+/* A `?` in the type of the value matched is what the patterns say of it. */
 let unknown_scrutinee_tests = {
-  let missing = (name, src) =>
-    has_errors(
-      "Unknown scrutinee: " ++ name,
-      src,
-      [
-        Marks([
-          InexhaustiveMatch(
-            FTemp.Typ.unknown(Internal),
-            [],
-            Grammar.Pat(IdTagged.FreshGrammar.Pat.wild()),
-          ),
-        ]),
-      ],
-    );
+  open IdTagged.FreshGrammar.Pat;
+  let ctr = c => constructor(c, None);
+  let missing = (name, src, example) =>
+    inexhaustive_witnesses("Unknown scrutinee: " ++ name, src, [example]);
+  let complete = (name, src) =>
+    no_errors("Unknown scrutinee: " ++ name, src);
+  let two = "type T = +A +B in ";
+  let two_with_a = two ++ "type U = +A +C in ";
+  let recursive = "type L = +Nil +Cons(Int, L) in ";
+  let flip = "type Flip(a,b) = +A(a) +B(Flip(b,a)) in ";
   [
-    missing("a literal", "let f = fun x -> {{{case x | 3 => 3 end}}} in f(2)"),
-    missing("a let pattern", "{{{let (3 : ?) = (2 : ?) in ()}}}"),
-    missing("a function parameter", "{{{fun (3 : ?) -> ()}}}"),
-    missing("no arms", "fun (x : ?) -> {{{case x end}}}"),
     missing(
-      "a constructor with an incomplete argument",
-      {|
-type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : ?) ->
-  {{{case x
-    | Node([]) => Empty
-  end}}}
-in ?|},
+      "the other constructor of the sum",
+      two ++ "let f = fun x -> case x | A => 3 end in f(2)",
+      ctr("B"),
+    ),
+    complete(
+      "both constructors of the sum",
+      two ++ "let f = fun x -> case x | A => 3 | B => 4 end in f(2)",
     ),
     missing(
-      "list lengths zero and one",
-      "fun x -> {{{case x | [] => 0 | [_] => 1 end}}}",
+      "an ascribed constructor",
+      two ++ "fun x -> case x | (A : T) => 3 end",
+      ctr("B"),
     ),
-    no_errors(
-      "A field can be unit in one branch and a pair in the other",
-      "fun v : (Bool, ?) -> case v | (true, ()) => 0 | (false, (_, _)) => 1 end",
+    missing(
+      "a constructor ascribed ?",
+      two ++ "fun x -> case x | (A : ?) => 3 end",
+      ctr("B"),
     ),
-    no_errors(
-      "The second recursive argument can be a pair when the first is unit",
-      {|
-type Flip(a,b) = +A(a) +B(Flip(b,a)) in
-fun x : Flip(?,?) -> case x
-| A(()) => 0
-| B(A((_,_))) => 1
-| B(B(_)) => 2
-end|},
+    missing(
+      "a constructor in a pair",
+      two ++ "fun x -> case x | (A, _) => 3 end",
+      tuple([ctr("B"), wild()]),
     ),
-    no_errors(
-      "The same Flip match at a concrete type",
-      {|
-type Flip(a,b) = +A(a) +B(Flip(b,a)) in
-fun x : Flip((),(Bool,Bool)) -> case x
-| A(()) => 0
-| B(A((_,_))) => 1
-| B(B(_)) => 2
-end|},
+    complete("a sum of one", "type T = +A in fun x -> case x | A => 3 end"),
+    missing(
+      "the sum that a name of two is of",
+      two_with_a ++ "fun x -> case x | A => 0 end",
+      ctr("C"),
     ),
-    no_errors(
-      "Each branch checks its own unrolling, even when an argument stays fixed",
-      {|
-type T(a,b) = +A(a) +B(T(a,[b])) in
-fun x : T(?,Bool) -> case x
-| A(()) => 0
-| B(A((_,_))) => 1
-| B(B(_)) => 2
-end|},
+    missing(
+      "the sum that such a name is ascribed",
+      two_with_a ++ "fun x -> case x | (A : T) => 0 end",
+      ctr("B"),
     ),
-    no_errors(
-      "A nested recursive argument can cover the element of a list",
-      {|
-type Grow(a) = +A(a) +B(Grow([a])) in
-fun x : Grow(?) -> case x
-| A(()) => 0
-| B(A([])) => 1
-| B(A((_,_)::_)) => 2
-| B(B(_)) => 3
-end|},
+    missing(
+      "constructors of two sums",
+      two_with_a ++ "fun x -> case x | B => 0 | C => 1 end",
+      wild(),
     ),
-    no_errors(
-      "A repeated argument can be checked separately in each field",
-      "type D(a) = (a,a) in fun x : D(?) -> case x | ((),(_,_)) => 0 end",
+    /* `A` is of `U` here, as statics resolves it without a type. */
+    missing(
+      "a name of two sums beside one of the other",
+      two_with_a ++ "fun x -> case x | A => 0 | B => 1 end",
+      wild(),
     ),
-    inexhaustive_witnesses(
-      "Prefer the missing Boolean to a branch covered at unit",
-      "fun x : (Bool, ?) -> case x | (true, ()) => 0 end",
-      IdTagged.FreshGrammar.Pat.[tuple([bool(false), wild()])],
+    /* At `?` a later arm can run after all cases of what the patterns say. */
+    complete(
+      "an arm after both Booleans is not redundant",
+      "let f = fun x -> case x | true => 1 | false => 2 | _ => 3 end in f(5)",
     ),
-    no_errors("The empty match on Void", "fun v : Void -> case v end"),
-    no_errors(
-      "A pair can cover an unknown",
-      "fun x -> case x | (a, b) => a end",
+    complete(
+      "nor one after a pair",
+      "fun x -> case x | (a, b) => 1 | _ => 2 end",
     ),
-    no_errors("A pair in a let", "let ((a,b) : ?) = ? in a"),
-    no_errors("A pair as a parameter", "fun ((a,b) : ?) -> a"),
-    no_errors(
-      "Both Booleans cover Bool, even when given an integer",
+    missing(
+      "a literal",
+      "let f = fun x -> case x | 3 => 3 end in f(2)",
+      int(0),
+    ),
+    missing("one Boolean", "fun x -> case x | true => 1 end", bool(false)),
+    complete(
+      "both Booleans, even when given an integer",
       "let f = fun x -> case x | true => 1 | false => 2 end in f(5)",
     ),
-    no_errors(
-      "An incomplete alternative beside a complete sum",
+    missing(
+      "the empty list",
+      "fun x -> case x | [] => 0 end",
+      cons(wild(), wild()),
+    ),
+    complete("both lists", "fun x -> case x | [] => 0 | _::_ => 1 end"),
+    missing(
+      "lists of none and one",
+      "fun x -> case x | [] => 0 | [_] => 1 end",
+      cons(wild(), cons(wild(), wild())),
+    ),
+    complete(
+      "elements that only a tail tells",
+      "fun x -> case x | [] => 0 | [_] => 1 | _::true::_ => 2 | _::false::_ => 3 end",
+    ),
+    complete("a pair", "fun x -> case x | (a, b) => a end"),
+    complete("a pair in a let", "let ((a,b) : ?) = ? in a"),
+    complete("a pair as a parameter", "fun ((a,b) : ?) -> a"),
+    missing(
+      "a part of a pair in a pair",
+      "fun x -> case x | ((true, _), _) => 0 end",
+      tuple([tuple([bool(false), wild()]), wild()]),
+    ),
+    complete(
+      "all parts of a pair in a pair",
+      "fun x -> case x | ((true, _), []) => 0 | ((false, _), []) => 1 | (_, _::_) => 2 end",
+    ),
+    missing("no arms", "fun (x : ?) -> case x end", wild()),
+    complete("no arms at Void", "fun v : Void -> case v end"),
+    complete("a hole", "fun x -> case x | ? => 0 end"),
+    missing(
+      "a hole in a pair",
+      "fun x -> case x | (?, true) => 0 end",
+      tuple([wild(), bool(false)]),
+    ),
+    missing("a let", "let (3 : ?) = (2 : ?) in ()", int(0)),
+    missing("a parameter", "fun (3 : ?) -> ()", int(0)),
+    missing(
+      "an argument of a constructor",
       "type T = +A +B(Int) in fun x -> case x | A => 0 | B(3) => 1 end",
+      ap(ctr("B"), int(0)),
     ),
-    no_errors(
-      "A constructor with a wildcard covers a one-variant sum",
-      "type T = +A +B(Int) in fun x -> case x | B(_) => 1 end",
+    missing(
+      "the argument of a parameterized sum",
+      "type P(a) = +N +S(a) in fun x -> case x | N => 0 | S(true) => 1 end",
+      ap(ctr("S"), bool(false)),
     ),
-    no_errors(
-      "A list has just nil and cons",
-      "fun x -> case x | [] => 0 | _::_ => 1 end",
+    complete(
+      "all of a parameterized sum",
+      "type P(a) = +N +S(a) in fun x -> case x | N => 0 | S(true) => 1 | S(false) => 2 end",
+    ),
+    complete(
+      "all of a parameterized sum at ?",
+      "type P(a) = +N +S(a) in fun x : P(?) -> case x | N => 0 | S(true) => 1 | S(false) => 2 end",
+    ),
+    missing(
+      "None of Option",
+      "fun x -> case x | Some(_) => 0 end",
+      ctr("None"),
+    ),
+    complete(
+      "all of Option",
+      "fun x -> case x | None => 0 | Some(_) => 1 end",
+    ),
+    missing(
+      "a recursive sum",
+      recursive ++ "fun x -> case x | Nil => 0 | Cons(_, Nil) => 1 end",
+      ap(ctr("Cons"), tuple([wild(), ap(ctr("Cons"), wild())])),
+    ),
+    complete(
+      "all of a recursive sum",
+      recursive
+      ++ "fun x -> case x | Nil => 0 | Cons(_, Nil) => 1 | Cons(_, Cons(_)) => 2 end",
+    ),
+    missing(
+      "a recursive sum through a list",
+      "type Tree = +Empty +Leaf(Int) +Node([Tree]) in fun x -> case x | Node([]) => Empty | Leaf(_) => Empty end",
+      ap(ctr("Node"), cons(wild(), wild())),
+    ),
+    missing(
+      "labels",
+      "fun x -> case x | (a=true, b=_) => 0 end",
+      tuple_entries([labeled("a", bool(false)), labeled("b", wild())]),
+    ),
+    complete(
+      "labels in another order",
+      "fun x -> case x | (a=true, b=_) => 0 | (b=_, a=false) => 1 end",
+    ),
+    /* Only the place of a contradiction stays unknown. */
+    missing(
+      "two types that contradict",
+      "fun x -> case x | 3 => 0 | true => 1 | false => 2 end",
+      wild(),
+    ),
+    missing(
+      "two in a pair",
+      "fun x -> case x | (3, _) => 0 | (true, _) => 1 end",
+      tuple([wild(), wild()]),
+    ),
+    complete(
+      "beside a contradiction",
+      "fun x -> case x | (3, true) => 0 | (true, _) => 1 | (_, true) => 2 | (_, false) => 3 end",
+    ),
+    missing(
+      "a pair and no pair in the two branches of a Bool",
+      "fun v : (Bool, ?) -> case v | (true, ()) => 0 | (false, (_, _)) => 1 end",
+      tuple([bool(true), wild()]),
+    ),
+    missing(
+      "a Bool beside an unknown",
+      "fun x : (Bool, ?) -> case x | (true, ()) => 0 end",
+      tuple([bool(false), tuple([])]),
+    ),
+    /* Each place that a recursive type unrolls to is one of its own. */
+    complete(
+      "arguments that change places",
+      flip
+      ++ "fun x : Flip(?,?) -> case x | A(()) => 0 | B(A((_,_))) => 1 | B(B(_)) => 2 end",
+    ),
+    complete(
+      "arguments that change places, at types",
+      flip
+      ++ "fun x : Flip((),(Bool,Bool)) -> case x | A(()) => 0 | B(A((_,_))) => 1 | B(B(_)) => 2 end",
+    ),
+    complete(
+      "an argument that stays",
+      "type T(a,b) = +A(a) +B(T(a,[b])) in fun x : T(?,Bool) -> case x | A(()) => 0 | B(A((_,_))) => 1 | B(B(_)) => 2 end",
+    ),
+    complete(
+      "an argument that grows",
+      "type Grow(a) = +A(a) +B(Grow([a])) in fun x : Grow(?) -> case x | A(()) => 0 | B(A([])) => 1 | B(A((_,_)::_)) => 2 | B(B(_)) => 3 end",
+    ),
+    complete(
+      "an argument used twice",
+      "type D(a) = (a,a) in fun x : D(?) -> case x | ((),(_,_)) => 0 end",
     ),
   ];
 };
@@ -1742,6 +1848,7 @@ let unknown_scrutinee_tuples_of_many_lengths =
     | (x, y, z) => 2
     | {{{(x, y, z)}}} => 3
     | {{{(a, b)}}} => 4
+    | _ => 5
     end|},
     [Marks([Redundant]), Marks([Redundant])],
   );
@@ -2063,7 +2170,7 @@ let label_type_in_entry =
 let labeled_pattern_irredundant =
   no_errors_editor_parse(
     "A label against an unknown value: another label is not redundant",
-    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 end",
+    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 | _ => 3 end",
   );
 
 let labeled_entry_irredundant =
