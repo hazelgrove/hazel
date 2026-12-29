@@ -43,9 +43,143 @@ let rewrites = (program, ~theorem, ~rule, exp_of_goal) => {
   };
 };
 
+/* The variable can stand before, between or after the facts, or be
+   absent. Rename the inner fact only. That brings the outer fact back
+   into view without changing what the last expression means. */
+let fact_names = {
+  let cases = {
+    open QCheck.Gen;
+    let* x = oneof_list(["x", "t", "lemma", "t'"]);
+    let* n = int_range(1, 100);
+    let* pos = oneof_list([None, Some(0), Some(1), Some(2)]);
+    let+ wrap = oneof_list([`Here, `Function, `Module]);
+    let value = Int.to_string(n + 2);
+    let bind = i =>
+      Option.equal(Int.equal, pos, Some(i))
+        ? Printf.sprintf("let %s = %s in ", x, value) : "";
+    let prop = n => Printf.sprintf("%d == %d", n, n);
+    let outer = (x, prop(n));
+    let program = name => {
+      let inner = (name, prop(n + 1));
+      let fact = ((h, p)) => Printf.sprintf("theorem %s = %s in ", h, p);
+      let e =
+        bind(0) ++ fact(outer) ++ bind(1) ++ fact(inner) ++ bind(2) ++ x;
+      let source =
+        switch (wrap) {
+        | `Here => e
+        | `Function => "(fun (u : Int) -> " ++ e ++ ")(0)"
+        | `Module => "module M = { let v = " ++ e ++ " } in M.v"
+        };
+      (source, String.equal(name, x) ? [inner] : [inner, outer]);
+    };
+    (
+      wrap,
+      x,
+      Option.map(pos, ~f=_ => value),
+      [program(x), program(x ++ "1")],
+    );
+  };
+  let print = ((_, _, _, programs)) =>
+    String.concat(~sep="\n", List.map(programs, ~f=fst));
+  let aim = QuickAndSlow.aim(~minimum=1);
+  let here = aim("at top level");
+  let fn = aim("inside a function");
+  let mod_ = aim("inside a module");
+  let free = aim("unbound as an expression");
+  let shared = aim("also a variable");
+  QuickAndSlow.law(
+    ~aims=[here, fn, mod_, free, shared],
+    ~quick=12,
+    ~count=120,
+    "A fact hides only facts, and renaming it leaves expression bindings alone",
+    QCheck.make(~print, cases),
+    ((wrap, x, value, programs)) => {
+      let bound = Option.is_some(value);
+      QuickAndSlow.reach(bound ? shared : free);
+      QuickAndSlow.reach(
+        switch (wrap) {
+        | `Here => here
+        | `Function => fn
+        | `Module => mod_
+        },
+      );
+      List.iter(
+        programs,
+        ~f=((source, expected)) => {
+          let exp = AtOnce.exp(source);
+          let (statics, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          let (ctx, marks) =
+            Id.Map.data(statics)
+            |> List.find_map(
+                 ~f=
+                   fun
+                   | Info.InfoExp({
+                       user_term: { term: Var(y), _ },
+                       ctx,
+                       marks,
+                       _,
+                     })
+                       when String.equal(x, y) =>
+                     Some((ctx, marks))
+                   /* This is the only variable use of x in the program. */
+                   | _ => None,
+               )
+            |> Option.value_exn(~message=source);
+          let require = (message, holds) =>
+            if (!holds) {
+              QCheck.Test.fail_reportf("%s in %s", message, source);
+            };
+          require(
+            "wrong free variables",
+            Bool.equal(
+              !bound,
+              List.mem(Exp.free_vars(exp), x, ~equal=String.equal),
+            ),
+          );
+          require(
+            "wrong marks",
+            List.equal(Poly.equal, marks, bound ? [] : [Mark.Free(x)]),
+          );
+          let visible = Ctx.filter_shadowed(ctx);
+          require(
+            "wrong variable binding",
+            Bool.equal(bound, Option.is_some(Ctx.lookup_var(visible, x))),
+          );
+          let show = QCheck_Util.show_core_exp;
+          let facts =
+            Ctx.get_theorem_entries(visible)
+            |> List.map(~f=(h: Ctx.theorem_entry) => (h.name, show(h.prop)));
+          let rules =
+            ProofCtx.of_ctx(~builtins=[], ~env=Builtins.env_init, ctx)
+            |> List.filter_map(~f=(r: ProofCtx.entry) =>
+                 r.is_captured ? None : Some((r.name, show(r.exp)))
+               );
+          require(
+            "wrong facts in statics",
+            List.equal(Poly.equal, facts, expected),
+          );
+          require(
+            "wrong rules in the stepper",
+            List.equal(Poly.equal, rules, expected),
+          );
+          Option.iter(value, ~f=v =>
+            require(
+              "wrong value",
+              String.equal(v, show(Test_Evaluator_Prelude.evaluate(elab))),
+            )
+          );
+        },
+      );
+      true;
+    },
+  );
+};
+
 let tests = (
   "ProofCtx",
-  [
+  fact_names
+  @ [
     test_case(
       "a lemma about a let-bound function rewrites a goal that uses it",
       `Quick,
