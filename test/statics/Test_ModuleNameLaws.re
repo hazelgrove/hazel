@@ -1686,6 +1686,58 @@ let hole_environment = d => {
   test(~same=false, ~ready=false, "?");
 };
 
+/* Inside a quotation a local term binder also binds the root of a
+   type path. Make two corresponding paths look different, or two
+   different paths look alike. Keep the two module types distinct. */
+let quoted_binders = d => {
+  let parameter =
+    switch (d.alias) {
+    | Pair
+    | Lift => true
+    | _ => false
+    };
+  let (m, n) = d.shadow && !parameter ? ("M", "N") : ("m", "n");
+  let bind = (name, t, body) => {
+    let item = fmt("{type T=%s}", t);
+    let rhs = wrap(d, ~declared=false, item);
+    if (parameter) {
+      fmt(
+        "(fun (%s:%s) -> %s)(%s)",
+        name,
+        wrap(d, ~declared=true, item),
+        body,
+        rhs,
+      );
+    } else {
+      fmt("%s %s=%s in %s", d.shadow ? "module" : "let", name, rhs, body);
+    };
+  };
+  let same = !d.other_first;
+  let quote = (first, second) => {
+    let p = path(d, same ? first : m);
+    let body =
+      same
+        ? fmt("(%s:%s.T)==%s", witness(d), p, witness(d))
+        : bind(second, opposite(d), fmt("let _=([]:[%s.T]) in true", p));
+    "proof_of " ++ bind(first, ground(d), body) ++ " end";
+  };
+  let actual = fmt("{type P=%s;let y=1}", quote(m, n));
+  let check_at = v => fmt("(%s:{type P=%s;let y:Int}).y", v, quote(n, m));
+  let direct = check_at(actual);
+  if (same) {
+    observes_cast(~ready=true, ~comparison=false, direct);
+  } else {
+    marked(direct, "the two annotations refer to different binders", text =>
+      word(text, "P")
+    );
+  };
+  observes_cast(
+    ~ready=same,
+    ~comparison=false,
+    check_at("(" ++ actual ++ ":?)"),
+  );
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -2088,6 +2140,28 @@ let entries = [
     ],
     "a shared signature hole remembers the values in scope",
     hole_environment,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested modules", d => !List.is_empty(d.inside)),
+      ("paths with one spelling", d => d.other_first),
+      ("renamed roots", d => !d.other_first),
+      (
+        "parameters",
+        d =>
+          switch (d.alias) {
+          | Pair
+          | Lift => true
+          | _ => false
+          },
+      ),
+    ],
+    "alpha equivalence in a proposition extends to roots of type paths",
+    quoted_binders,
   ),
 ];
 
