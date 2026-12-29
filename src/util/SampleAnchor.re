@@ -30,7 +30,12 @@ type anchor = {
   fallback: string,
 };
 
-let pending: ref(option(anchor)) = ref(None);
+type request =
+  | Navigate(anchor)
+  | RestoreFocus;
+let pending: ref(option(request)) = ref(None);
+
+let restore_focus = () => pending := Some(RestoreFocus);
 
 let find = (sel: string): option(Js.t(Dom_html.element)) =>
   Js.Opt.to_option(Dom_html.document##querySelector(Js.string(sel)));
@@ -44,10 +49,12 @@ let find_anchor = (a: anchor): option(Js.t(Dom_html.element)) =>
 let capture =
     (~scope: option(string)=?, ~sample_id: option(int)=?, ()): unit =>
   pending :=
-    Some({
-      primary: selector_for(~scope, ~sample_id),
-      fallback: selector_for(~scope, ~sample_id=None),
-    });
+    Some(
+      Navigate({
+        primary: selector_for(~scope, ~sample_id),
+        fallback: selector_for(~scope, ~sample_id=None),
+      }),
+    );
 
 /* How far to scroll sideways to bring a sample into a comfort band of the
  * viewport, with minimal motion. Margin adapts to width: small samples get a
@@ -100,7 +107,7 @@ let take = (~focused) => {
   let target = pending^;
   pending := None;
   switch (target) {
-  | Some(a) =>
+  | Some(Navigate(a)) =>
     Some(
       () =>
         Option.iter(
@@ -108,7 +115,9 @@ let take = (~focused) => {
           ~f=scroll_horizontally(~only_if_clipped=false),
         ),
     )
-  | None when focused =>
+  | None when !focused => None
+  | Some(RestoreFocus)
+  | None =>
     Some(
       () =>
         Option.iter(
@@ -116,6 +125,5 @@ let take = (~focused) => {
           ~f=scroll_horizontally(~only_if_clipped=true),
         ),
     )
-  | None => None
   };
 };

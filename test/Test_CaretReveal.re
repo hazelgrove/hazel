@@ -247,6 +247,36 @@ let focus_in_drawer = () =>
     close("only when focus moved", 100., scroll());
   });
 
+/* Undo and redo can move the sample without giving focus to a new node. */
+let undo_drawer = () => {
+  open Test_Undo;
+  let inline = with_probe();
+  let drawer = apply(inline, probe_local(inline, ToggleDrawerMode));
+  on_page((_, box, _) => {
+    Js.Unsafe.set(box, "focused", Js._true);
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    let scroll = (): float => Js.Unsafe.get(box, "scrollLeft");
+    let follow = (state, action, x, expected) => {
+      let m = apply(state, action);
+      let before = scroll();
+      render("drawer");
+      Js.Unsafe.set(box, "sampleX", x);
+      close("wait for layout", before, scroll());
+      FakePage.layout();
+      close("restored sample visible", expected, scroll());
+      m;
+    };
+    let undone = follow(drawer, undo, 800., 320.);
+    check(string, "inline", probe_model(inline), probe_model(undone));
+    let redone = follow(undone, redo, 76., 0.);
+    check(string, "drawer", probe_model(drawer), probe_model(redone));
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    render("drawer");
+    FakePage.layout();
+    close("leave a later manual scroll alone", 100., scroll());
+  });
+};
+
 let switch_glide = () =>
   on_page(
     ~glide=true,
@@ -583,6 +613,11 @@ let tests = (
       "focus follows 1 into and out of its drawer",
       `Quick,
       focus_in_drawer,
+    ),
+    test_case(
+      "follow a focused sample through undo and redo",
+      `Quick,
+      undo_drawer,
     ),
     test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),

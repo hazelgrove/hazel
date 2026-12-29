@@ -432,6 +432,20 @@ async function cells({page, scrolls}) {
   }
 }
 
+async function undoDrawer({page, check}) {
+  // The hand is open. Closing it and undoing retains keyboard focus.
+  for (const key of ["ArrowRight", "ArrowLeft", "Control+ArrowUp", "Control+z", "Control+Shift+z"]) {
+    await page.keyboard.press(key);
+    await settle(page);
+    if (key.endsWith("+z")) {
+      const state = await position(page);
+      assert.equal(!!state.drawer, key === "Control+z", key + " changes the drawer");
+      assert(await page.locator(".live-offside:focus").count(), key + " keeps focus");
+      if (check) assert(state.sample, key + " keeps the focused sample visible");
+    }
+  }
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -444,6 +458,7 @@ async function run(url, check) {
     await rows(h);
     await cells(h);
     await firstFit(h);
+    await undoDrawer(h);
     if (check) {
       await breadcrumbs(h.page);
       await firstFit(h, true);
