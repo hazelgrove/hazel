@@ -94,13 +94,13 @@ let ground = d => d.int_ ? "Int" : "Bool";
 let opposite = d => d.int_ ? "Bool" : "Int";
 let witness = d => d.int_ ? "1" : "true";
 
-/* The sign for a projection from a tuple type changes to ".." when
+/* Projection from a type (tuple or signature) changes to ".." when
    the readers and printer switch. Value tuple projection always uses ".". */
-let tuple_dot = ".";
+let type_dot = ".";
 let leaf = d => {
   let t = ground(d);
   let applied = "T(" ++ t ++ ")";
-  let field = tuple_dot ++ "key";
+  let field = type_dot ++ "key";
   switch (d.head) {
   | Simple => ("type T = " ++ t, "T")
   | Apply => ("type T(a) = a", applied)
@@ -108,7 +108,7 @@ let leaf = d => {
   | Family => ("type T(a) = (key=a,tail=[T(a)])", applied ++ field)
   | Both => (
       "type T(a) = (slot=(key=a,extra=Bool),tail=[T(a)])",
-      applied ++ tuple_dot ++ "slot" ++ field,
+      applied ++ type_dot ++ "slot" ++ field,
     )
   };
 };
@@ -208,16 +208,21 @@ let at_it = c =>
      )
   |> Option.value_exn(~message=c.source);
 
-let inspect = (ctx, ty) =>
+let inspect = (ctx, ty) => {
+  let settings =
+    Haz3lcore.ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on);
   Haz3lcore.TypToSegment.typ_to_segment_shown(
-    ~settings=
-      Haz3lcore.ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+    ~settings={
+      ...settings,
+      show_ascriptions: true,
+    },
     ~show=Naming.show(~ctx, [ty]),
     ty,
   )
   |> fst
   |> Haz3lcore.Printer.of_segment(~holes="?")
   |> Test_ModuleDesign.on_one_line;
+};
 
 let reads = (source, ctx, actual, text) =>
   if (!List.is_empty(Show.tagged(text))
@@ -476,24 +481,66 @@ let rebase = d => {
   );
 };
 
-/* A type stored in a result must also close the types in a proposition,
-   including annotations in its expression. Check its spelling in situ.
-   Simply asking free_vars about the outer type misses term dependencies. */
+let word = (text, name) =>
+  String.map(text, ~f=ch =>
+    Char.is_alphanum(ch) || Char.equal(ch, '_') ? ch : ' '
+  )
+  |> String.split(~on=' ')
+  |> List.exists(~f=String.equal(name));
+
+let marked = (source, why, accepts) => {
+  let c = check(source);
+  if (!
+        Id.Map.exists(c.infos, ~f=info =>
+          Info.is_error(info)
+          && accepts(
+               Haz3lcore.ErrorPrint.string_of_marks(
+                 info,
+                 Info.marks_of(info),
+               ),
+             )
+        )) {
+    fail(source, why ++ "\n" ++ String.concat(~sep="\n", c.errors));
+  };
+};
+
+/* A local value, unlike a visible type, has no definition the checker
+   can substitute in a proposition. Closing its scope must name it in a
+   diagnostic, even with a different x available outside that scope. */
+let proof_value = d => {
+  let name = d.int_ ? "x" : "local";
+  let pre = d.shadow ? fmt("let %s=false in ", name) : "";
+  let dependent = fmt("{type P=proof_of %s end}", name);
+  let local = body =>
+    switch (d.alias) {
+    | Pair
+    | Lift => fmt("let (%s,_)=(true,1) in %s", name, body)
+    | Match => fmt("case true | %s => %s end", name, body)
+    | Direct
+    | Parens => fmt("let %s=true in %s", name, body)
+    | Block => fmt("fun (%s:Bool) -> %s", name, body)
+    };
+  let inside = fmt("let v=%s in let _=(v:%s) in 1", dependent, dependent);
+  ignore(clean(pre ++ local(inside)));
+  let rhs = local(dependent);
+  let escaped = d.other_first ? client(pre, rhs, "1") : pre ++ rhs;
+  marked(escaped, "missing diagnostic for escaping " ++ name, text =>
+    word(text, name)
+  );
+};
+
+/* A visible annotation in the expression of a proposition still has a
+   definition. Check the name as printed, including its ascriptions. */
 let quoted = d => {
-  let local =
-    d.shadow
-      ? fmt("let x=%s in ", d.int_ ? "true" : "false")
-      : fmt("module A=%s in ", literal(d));
+  let local = fmt("module A=%s in ", literal(d));
   let proposition =
-    d.shadow
-      ? "x"
-      : fmt(
-          "(%s:%s.%s)==%s",
-          witness(d),
-          path(d, "A"),
-          snd(leaf(d)),
-          witness(d),
-        );
+    fmt(
+      "(%s:%s.%s)==%s",
+      witness(d),
+      path(d, "A"),
+      snd(leaf(d)),
+      witness(d),
+    );
   let rhs = local ++ "{type P=proof_of " ++ proposition ++ " end}";
   let c = clean(client("", rhs, "it"));
   let (ctx, ty) = at_it(c);
@@ -572,20 +619,83 @@ let tuple_receivers = d => {
   let t = fmt("(key=%s,extra=Bool)", ground(d));
   let prefix = fmt("type Shape=%s in ", t);
   let at = sign => fmt("%s(%s:Shape%skey)", prefix, witness(d), sign);
-  let read = clean(at(tuple_dot));
+  let read = clean(at(type_dot));
   expect(read.source, "tuple projection", witness(d), value(read));
   let ordinary =
     fmt("%slet p:Shape=(key=%s,extra=true) in p.key", prefix, witness(d));
   expect(ordinary, "value projection", witness(d), value(clean(ordinary)));
-  if (!String.equal(tuple_dot, ".")) {
-    let c = check(at("."));
-    if (!
-          List.exists(c.errors, ~f=text =>
-            String.is_substring(text, ~substring=tuple_dot)
-          )) {
-      fail(c.source, "the diagnostic should explain the tuple projection");
-    };
+  if (!String.equal(type_dot, ".")) {
+    marked(at("."), "suggest .. for the tuple", text =>
+      String.is_substring(text, ~substring=type_dot)
+    );
   };
+};
+
+/* A signature is a type. Each .. step opens its concrete prefix,
+   including definitions of earlier members. A nested signature may be
+   the definition of a type or the declared view of a submodule. */
+let subviews = (d, inner) =>
+  List.fold_right(d.inside, ~init=inner, ~f=(name, s) =>
+    d.shadow
+      ? fmt("{type %s=%s }", name, s) : fmt("{module %s:%s }", name, s)
+  );
+
+let from_type = (d, root) =>
+  String.concat(~sep=type_dot, [root, ...d.inside]) ++ type_dot;
+
+let signature_projection = d => {
+  let (decl, root, elem) =
+    d.other_first
+      ? ("S(a)", "S(" ++ ground(d) ++ ")", "a") : ("S", "S", ground(d));
+  let (member, at) =
+    switch (d.head) {
+    | Simple
+    | Field => ("type T=A", "T")
+    | Apply => ("type T(b)=b", "T(" ++ ground(d) ++ ")")
+    | Family
+    | Both => ("type T(b)=(key=A,other=b)", "T(Bool)" ++ type_dot ++ "key")
+    };
+  let view = subviews(d, fmt("{type A=%s;%s}", elem, member));
+  let prefix = fmt("type %s=%s in ", decl, view);
+  let selected = from_type(d, root) ++ at;
+  ignore(use(d, prefix, fmt("(%s:%s)", witness(d), selected)));
+  let self = from_type(d, "R") ++ "A";
+  let recursive = subviews(d, fmt("{type A=[%s]}", self));
+  let source = fmt("type R=%s in ([]:%s)", recursive, self);
+  expect(
+    source,
+    "recursive signature projection",
+    "[]",
+    value(clean(source)),
+  );
+};
+
+/* The last link of Q.M is a type in Q.M..T and a module in Q.M.T.
+   A declaration order must not decide which namespace M belongs to. */
+let dots = d => {
+  let typ = fmt("type M={type T=%s}", ground(d));
+  let mod_ = fmt("module M={type T=%s}", opposite(d));
+  let items = d.other_first ? typ ++ "; " ++ mod_ : mod_ ++ "; " ++ typ;
+  let typed = d.shadow ? "Q.M" : "M";
+  let prefix =
+    d.shadow
+      ? "module Q={" ++ items ++ " } in "
+      : d.other_first
+          ? typ ++ " in " ++ mod_ ++ " in " : mod_ ++ " in " ++ typ ++ " in ";
+  let t = typed ++ type_dot ++ "T";
+  let m = typed ++ ".T";
+  ignore(use(d, prefix, fmt("(%s:%s)", witness(d), t)));
+  let other = {
+    ...d,
+    int_: !d.int_,
+  };
+  ignore(use(other, prefix, fmt("(%s:%s)", witness(other), m)));
+  marked(
+    fmt("%s in (%s:M.T)", typ, witness(d)),
+    "suggest .. for the signature",
+    text =>
+    String.is_substring(text, ~substring=type_dot)
+  );
 };
 
 /* Reuse the *same* syntax node under a different value binder. A fresh
@@ -790,97 +900,118 @@ let aliases_used = [
   ),
 ];
 
-let visible = [
-  law(~more=[shadow], "a printed path reads as its type", printed),
-  law(
-    ~more=[shadow, ...aliases_used],
-    "leaving a scope preserves the selected type",
-    escape,
-  ),
-  law(
-    ~more=[("shadowing", _ => true)],
-    "renaming a binder can introduce shadowing",
-    rename,
-  ),
-  law(~more=aliases_used, "second names are interchangeable", aliases),
-  law(
-    ~more=[("different names", d => d.other_first)],
-    "branch and entry order preserve the name of each field",
-    order,
-  ),
-  law(
-    ~more=[("named signatures", d => d.other_first)],
-    "all signature positions publish the same view",
-    sealed,
-  ),
-  law(
-    ~more=[
-      shadow,
-      (
-        "fixpoints",
-        d =>
-          switch (d.alias) {
-          | Direct
-          | Parens => true
-          | _ => false
-          },
-      ),
-    ],
-    "sibling paths close with their patterns",
-    siblings,
-  ),
-  law(
-    ~more=aliases_used,
-    "prefixing a path preserves the namespace of the selected sibling",
-    rebase,
-  ),
-  law(
-    ~more=[shadow],
-    "the types of saved values survive a change of binder",
-    shadowing,
-  ),
-  law(
-    ~more=[shadow],
-    "reusing a type after shadowing is the same as reading it afresh",
-    history,
-  ),
-  law("disagreeing names are ordered by full path", disagreement),
-  law(
-    ~more=[
-      (
-        "pattern",
-        d =>
-          switch (d.alias) {
-          | Pair
-          | Lift => true
-          | _ => false
-          },
-      ),
-      ("call", d => d.other_first),
-    ],
-    "the outer seal alone determines the public members",
-    wider,
-  ),
-  law(
-    ~more=[("Shape.Shape", d => d.other_first), ...aliases_used],
-    "Shape.T and Shape.Shape survive a type called Shape",
-    shape,
-  ),
-  law(
-    ~paths=false,
-    "value and type projections select the same tuple field",
-    tuple_receivers,
-  ),
-  law(
-    ~paths=false,
-    ~more=[
-      ("term occurrence", d => d.shadow),
-      ("type occurrence", d => !d.shadow),
-    ],
-    "the displayed type of a proposition is closed",
-    quoted,
-  ),
-];
+let visible =
+  [
+    law(~more=[shadow], "a printed path reads as its type", printed),
+    law(
+      ~more=[shadow, ...aliases_used],
+      "leaving a scope preserves the selected type",
+      escape,
+    ),
+    law(
+      ~more=[("shadowing", _ => true)],
+      "renaming a binder can introduce shadowing",
+      rename,
+    ),
+    law(~more=aliases_used, "second names are interchangeable", aliases),
+    law(
+      ~more=[("different names", d => d.other_first)],
+      "branch and entry order preserve the name of each field",
+      order,
+    ),
+    law(
+      ~more=[("named signatures", d => d.other_first)],
+      "all signature positions publish the same view",
+      sealed,
+    ),
+    law(
+      ~more=[
+        shadow,
+        (
+          "fixpoints",
+          d =>
+            switch (d.alias) {
+            | Direct
+            | Parens => true
+            | _ => false
+            },
+        ),
+      ],
+      "sibling paths close with their patterns",
+      siblings,
+    ),
+    law(
+      ~more=aliases_used,
+      "prefixing a path preserves the namespace of the selected sibling",
+      rebase,
+    ),
+    law(
+      ~more=[shadow],
+      "the types of saved values survive a change of binder",
+      shadowing,
+    ),
+    law(
+      ~more=[shadow],
+      "reusing a type after shadowing is the same as reading it afresh",
+      history,
+    ),
+    law("disagreeing names are ordered by full path", disagreement),
+    law(
+      ~more=[
+        (
+          "pattern",
+          d =>
+            switch (d.alias) {
+            | Pair
+            | Lift => true
+            | _ => false
+            },
+        ),
+        ("call", d => d.other_first),
+      ],
+      "the outer seal alone determines the public members",
+      wider,
+    ),
+    law(
+      ~more=[("Shape.Shape", d => d.other_first), ...aliases_used],
+      "Shape.T and Shape.Shape survive a type called Shape",
+      shape,
+    ),
+    law(
+      ~paths=false,
+      "value and type projections select the same tuple field",
+      tuple_receivers,
+    ),
+    law("the displayed type of a proposition is closed", quoted),
+    law(
+      ~paths=false,
+      ~more=[shadow, ("unused result", d => d.other_first)],
+      "a proposition cannot outlive a value it names",
+      proof_value,
+    ),
+    law(
+      ~paths=false,
+      ~more=[
+        ("nested signatures", d => !List.is_empty(d.inside)),
+        ("type functions", d => d.other_first),
+        ("recursive definitions", _ => true),
+      ],
+      "a concrete type can be read from its signature",
+      signature_projection,
+    ),
+  ]
+  @ (
+    String.equal(type_dot, ".")
+      ? []
+      : [
+        law(
+          ~paths=false,
+          ~more=[("sibling namespaces", d => d.shadow)],
+          "each dot chooses its own namespace",
+          dots,
+        ),
+      ]
+  );
 
 /* Two implementations of a two-element interface. Nothing in a client
    uses an unknown type. The representation may be printed for the person
@@ -1024,7 +1155,18 @@ module Abstract = {
     if (String.contains(source, '?')) {
       fail(source, "the hiding law excludes unknowns");
     };
-    clean(source);
+    let c = clean(source);
+    /* Even with no written ?, fun y -> y==1 can have an unknown
+       domain. Inspect the inferred types before runtime erasure. */
+    Id.Map.iter(c.infos, ~f=(info: Info.t) =>
+      switch (info) {
+      | InfoExp({ elab_syn_ty: ty, _ })
+      | InfoPat({ ty, _ }) when Typ.has_unknown(ty) =>
+        fail(source, "unknown in the inferred type " ++ Typ.pretty_print(ty))
+      | _ => ()
+      }
+    );
+    c;
   };
 
   let public_result = (source, expected) => {
@@ -1121,7 +1263,15 @@ module Abstract = {
     reads(c.source, ctx, ty, text);
     if (Typ.has_unknown(ty)
         || !Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, sel))) {
-      fail(c.source, "lost the hidden owner of " ++ text);
+      fail(
+        c.source,
+        fmt(
+          "lost the hidden owner of %s, expected %s, got %s",
+          text,
+          sel,
+          Typ.pretty_print(ty),
+        ),
+      );
     };
     expect(c.source, "read through a second name", "0", value(c));
   };
@@ -1174,6 +1324,35 @@ module Abstract = {
         ++ String.concat(~sep="\n", c.errors),
       );
     };
+  };
+
+  /* Only the selected definition and its dependencies need to be
+     concrete. An unrelated abstract member does not close the view. */
+  let abstract_projection = e => {
+    let d = e.d;
+    let sig_ =
+      subviews(d, fmt("{type A;type T=[A];type U=%s;type V=U}", ground(d)));
+    let pre = fmt("type S=%s in ", sig_);
+    let at = from_type(d, "S");
+    let good = pre ++ fmt("(%s:%sV)", witness(d), at);
+    expect(
+      good,
+      "independent visible member",
+      witness(d),
+      value(closed(good)),
+    );
+    List.iter(
+      ["A", "T"],
+      ~f=name => {
+        let source = pre ++ fmt("fun (x:%s%s) -> 1", at, name);
+        marked(source, "expected a diagnostic naming the hidden A", text =>
+          word(text, "A")
+          && List.exists(["hid", "abstract"], ~f=sub =>
+               String.is_substring(String.lowercase(text), ~substring=sub)
+             )
+        );
+      },
+    );
   };
 
   /* This is a progress test, *outside* the representation law. judge
@@ -1345,6 +1524,11 @@ module Abstract = {
       ~count=32,
       "a hidden value cast back through unknown makes progress",
       round_trip,
+    ),
+    law(
+      ~aims=[("nested signatures", e => !List.is_empty(e.d.inside))],
+      "a signature hides exactly the definitions that depend on abstract members",
+      abstract_projection,
     ),
   ];
   let variable_law =
