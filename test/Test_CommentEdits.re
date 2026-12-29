@@ -196,11 +196,15 @@ let cost = rows => {
     String.concat(List.init(n, ~f=_ => line)) ++ "12";
   let z = load(program("1 + #memo#\n", rows - 1));
   none("number", at_point(z, rows - 1, 1), "3");
-  none("closed body", at_point(z, 0, 6), "x");
+  let body = (label, z) =>
+    List.iter([Insert("x"), back, del], ~f=key =>
+      check(pair(int, int), label, (0, 0), count(z, key))
+    );
+  body("closed body", at_point(z, 0, 6));
   none("ordinary space", z, " ");
   none("opening pair before code", z, "#");
   let z = load("#memo\n" ++ program("1 +\n", rows - 2));
-  none("open body", at_point(z, 0, 2), "x");
+  body("open body", at_point(z, 0, 2));
   none("after unrelated code", at_point(z, rows - 1, 2), " ");
   none("closing the body at its end", at_point(z, 0, 5), "#");
   none("closing the body mid-line", at_point(z, 0, 2), "#");
