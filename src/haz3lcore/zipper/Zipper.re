@@ -1235,6 +1235,26 @@ let caret_token = (z: t): option(Token.t) =>
   | None => neighbor_token(Right, z)
   };
 
+/* At the end of an unfinished comment the caret is Outer. A hole
+   at the same column contributes no text to the next insertion. */
+let in_comment = (z: t) =>
+  switch (z.caret) {
+  | Inner(_) =>
+    Option.filter(Some(z), ~f=z =>
+      Option.exists(caret_token(z), ~f=Token.is_comment)
+    )
+  | Outer =>
+    let rec at_end = z =>
+      switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+      | Some(p) when Piece.is_unclosed_comment(p) => Some(z)
+      | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
+        Option.bind(move(Left, z), ~f=at_end)
+      | Some(_) /* An actual character intervenes. */
+      | None => None
+      };
+    at_end(z);
+  };
+
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label = (z: t): bool =>

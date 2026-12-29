@@ -44,6 +44,23 @@ let typed_pair = () => {
   );
 };
 
+let paste = () =>
+  List.iter(
+    [
+      "1 # \" # + 2 # \" # + 3",
+      "1 # \" #\n+ 2 # \" # + 3",
+      "a # `#` # ; # + 1",
+    ],
+    ~f=clip =>
+    List.iter(
+      ["#", "# left "],
+      ~f=left => {
+        let z = perform(load(left), [Move(End), Paste(clip)]);
+        same(left ++ clip, z);
+      },
+    )
+  );
+
 let wrap = () =>
   List.iter([("(", ")"), ("[", "]"), ("{", "}")], ~f=((l, r)) =>
     List.iter(
@@ -96,6 +113,7 @@ let tests = (
   "Comment Edits",
   [
     run("typing pairs, continues a line and steps over the close", typed_pair),
+    run("paste starts in the unfinished comment", paste),
     run("wrap just the selected part of an open comment", wrap),
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),

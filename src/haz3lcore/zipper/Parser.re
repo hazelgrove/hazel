@@ -10,17 +10,10 @@ let segment_cache: ref(option((string, Segment.t))) = ref(None);
 /* Clipboard preprocessing must retain indentation in text bodies,
    including at the end of an unfinished comment. */
 let prepare_clipboard = (z: Zipper.t, text: string): string =>
-  switch (z.caret, Zipper.caret_token(z)) {
-  | (Inner(_), Some(token))
-      when Token.is_comment(token) || Token.is_string(token) => text
-  | (Outer, _)
-      when
-        Option.exists(
-          Siblings.neighbor(Left, z.relatives.siblings),
-          ~f=Piece.is_unclosed_comment,
-        ) => text
-  | (Inner(_) | Outer, _) => Token.trim_leading_code_whitespace(text)
-  };
+  Option.is_some(Zipper.in_comment(z))
+  || z.caret != Outer
+  && Option.exists(Zipper.caret_token(z), ~f=Token.is_string)
+    ? text : Token.trim_leading_code_whitespace(text);
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
@@ -205,12 +198,24 @@ let to_zipper =
       | Some((z, _, cs)) => go(z, cs)
       }
     };
-  go(
+  let z =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
-    ),
-    keys_of(str),
-  );
+    );
+  switch (Zipper.in_comment(z)) {
+  | Some(z) =>
+    /* Read to the first close in the caller's context. Starting
+       keys_of at the beginning of the clipboard would interpret
+       that close as an opener and could split a following string. */
+    let text = Util.StringUtil.unix_linebreaks(str);
+    let body = Language.QuotedText.after_hash(Lexing.from_string(text));
+    let* z =
+      String.is_empty(body)
+        ? Some(z)
+        : Settle.type_text(~loading, ~auto_indent=false, [body], z, ~root);
+    go(z, keys_of(String.drop_prefix(text, String.length(body))));
+  | None => go(z, keys_of(str))
+  };
 };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
@@ -483,7 +488,7 @@ let fast_paste_blocker =
     (clipboard: string, z: Zipper.t, ~root): option(string) =>
   if (String.length(clipboard) == 0) {
     Some("empty clipboard");
-  } else if (z.caret != Outer) {
+  } else if (z.caret != Outer || Option.is_some(Zipper.in_comment(z))) {
     Some("caret is inside a token");
   } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
     Some("incomplete tiles (missing shards) at the caret");

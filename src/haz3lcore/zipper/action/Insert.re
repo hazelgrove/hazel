@@ -950,16 +950,16 @@ let key = (~retype_hash, char, z: t, ~root) => {
       || !Selection.is_empty(z.selection)) {
     literal();
   } else {
-    switch (z.caret, Siblings.neighbors(z.relatives.siblings)) {
-    | (Inner(_), (_, Some(Secondary({ content: Comment(_), _ })))) =>
+    switch (Zipper.in_comment(z)) {
+    | Some({ caret: Inner(_), _ } as z)
+        when
+          Option.exists(Siblings.neighbor(Right, z.relatives.siblings), ~f=p =>
+            !Piece.is_unclosed_comment(p)
+          ) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
-    | (Inner(_), (_, Some(Secondary({ content: UnclosedComment(_), _ }))))
-    | (Outer, (Some(Secondary({ content: UnclosedComment(_), _ })), _)) =>
-      literal()
-    | (Inner(_), (_, Some(Tile(t))))
-        when Option.exists(Piece.token_of(Tile(t)), ~f=Token.is_quoted) =>
-      literal()
-    | (Outer | Inner(_), _) =>
+    | Some(z) => go(char, z, ~root)
+    | None when Zipper.within_string_or_label(z) => literal()
+    | None =>
       let* z = go(char ++ char, z, ~root);
       let+ z = Zipper.move(Left, z);
       Caret.set(Inner(0), z);

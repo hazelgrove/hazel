@@ -81,6 +81,8 @@ let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
+/* The same text position inside a comment, including its unfinished end. */
+let in_comment: t => option(t);
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
