@@ -460,19 +460,6 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-let rec ids_deep = (sg: Segment.t): list(Id.t) =>
-  List.concat_map(
-    ~f=
-      (p: Piece.t) =>
-        switch (p) {
-        | Tile(t) => [t.id, ...List.concat_map(~f=ids_deep, t.children)]
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => [Piece.id(p)]
-        },
-    sg,
-  );
-
 /* Derive a deterministic ID from [seed] that does not collide with any
    piece already in [used] (e.g. a previously materialized wrap whose closer
    was later deleted across a blank line). */
@@ -1955,10 +1942,17 @@ let rec complete_segment =
         )
         : completion_result => {
   let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
-  let used_ids = ref(Id.Set.of_list(ids_deep(seg)));
+  /* Build the used-ID set lazily so complete segments and passes that
+     allocate no synthetic wrap/slot IDs pay zero traversal overhead. */
+  let used_ids = ref(None);
   let alloc_id = (seed: Id.t): Id.t => {
-    let id = next_fresh_id(used_ids^, seed);
-    used_ids := Id.Set.add(used_ids^, id);
+    let used =
+      switch (used_ids^) {
+      | Some(s) => s
+      | None => Id.Set.of_list(Segment.IDs.all(seg))
+      };
+    let id = next_fresh_id(used, seed);
+    used_ids := Some(Id.Set.add(used, id));
     id;
   };
   let partitioned = partition_segment(~use_indent_heuristic, seg);
@@ -2286,6 +2280,19 @@ let rec complete_segment =
          can't measure: project onto the nearest measurable piece
          (post-order backward for Right, pre-order forward for Left) */
       let rest_insertions = {
+        let rec ids_deep = (sg: Segment.t) =>
+          List.concat_map(
+            ~f=
+              (p: Piece.t) =>
+                switch (p) {
+                | Tile(t) => [
+                    t.id,
+                    ...List.concat_map(~f=ids_deep, t.children),
+                  ]
+                | p => [Piece.id(p)]
+                },
+            sg,
+          );
         /* a completed tile measures as its visible remnant: anchor
            from it only on the side where its visible shard sits */
         let was_incomplete = Segment.incomplete_tiles_deep(seg);
