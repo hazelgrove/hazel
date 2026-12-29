@@ -2,4 +2,7 @@
    worker (test/dune). Not part of haz3ltest, whose stack is sixteen times
    that. */
 
-Alcotest.run("Small stack", [Test_SmallStack.tests, Test_LongSegments.tests]);
+Alcotest.run(
+  "Small stack",
+  [Test_SmallStack.tests, Test_LongSegments.tests],
+);

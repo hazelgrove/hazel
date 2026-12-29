@@ -146,7 +146,10 @@ let read_after_an_edit = count => {
   List.iter(
     [
       names(half),
-      [tile(["-"]), ...repeat(~count=half, () => [tile([","]), tile(["-"])])],
+      [
+        tile(["-"]),
+        ...repeat(~count=half, () => [tile([","]), tile(["-"])]),
+      ],
       repeat(~count=half, a_let) @ [tile(["a"])],
       open_definitions(count),
     ],
