@@ -149,6 +149,16 @@ let rec is_name = (ty: t): bool =>
   | TypeMember(_) => false
   };
 
+/* A term binder can affect the meaning of a type through a module
+   path even when there are no expressions in the type. */
+let has_module_path =
+  somewhere((ty: t) =>
+    switch (ty.term) {
+    | Path(Select(_, _, _)) => true
+    | _ => false
+    }
+  );
+
 /* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
    of `m.t`, nor what an unknown type was made of. */
 let types_in = (ty: t): list(t) =>

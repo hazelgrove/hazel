@@ -1025,7 +1025,13 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
     | ModuleExp(mp, def, body) =>
-      ignore(TermBase.MPat.map_term(~f_exp=f_exp(bound), mp));
+      ignore(
+        TermBase.MPat.map_term(
+          ~f_exp=f_exp(bound),
+          ~f_typ=f_typ(bound),
+          mp,
+        ),
+      );
       go(bound, def);
       under(Option.to_list(MPat.name(mp)) @ bound, [body]);
     | Theorem(p, stmt, body) =>
@@ -1051,7 +1057,13 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
         ~init=bound,
         ~f=(bound, item: Mod.t) => {
           let item = SugaredLet.desugar_item(item);
-          ignore(TermBase.Mod.map_term(~f_exp=f_exp(bound), item));
+          ignore(
+            TermBase.Mod.map_term(
+              ~f_exp=f_exp(bound),
+              ~f_typ=f_typ(bound),
+              item,
+            ),
+          );
           switch (item.term) {
           | ModVal(_, _) => bound
           | ModLet(_)
@@ -1104,9 +1116,27 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     };
     e;
   }
-  and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
-  and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
-  and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
+  and go = (bound, e) =>
+    ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
+  and go_pat = (bound, p) =>
+    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
+  and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
+  and f_typ = (bound, _, t) =>
+    Typ.map_values(
+      ~bind=(bound, x) => [x, ...bound],
+      ~root=
+        (bound, x) => {
+          find(bound, x);
+          x;
+        },
+      ~expression=
+        (bound, e) => {
+          go(bound, e);
+          e;
+        },
+      bound,
+      t,
+    );
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };

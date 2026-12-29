@@ -320,26 +320,23 @@ let bound_types =
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (
-              TypeExpected | ProductExpected | ProjectionExpected |
-              EntryExpected,
-              Unknown | Type,
-            ) =>
+          | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
             suggest(name)
-          | (
-              TypeExpected | ProductExpected | ProjectionExpected |
-              EntryExpected,
-              Arrow(_),
-            ) =>
+          | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
             suggest(name ++ "(")
           /* A constructor goes here, and not a type. */
           | (
-              ConstructorExpected(_) | VariantExpected(_),
+              ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
               Unknown | Type | Arrow(_),
             ) =>
             None
           };
         }
+      | VarEntry({ name, typ, _ })
+          when
+            TypExpectation.equal(expects, ProjectionExpected)
+            && Typ.is_module(ctx, typ) =>
+        suggest(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,

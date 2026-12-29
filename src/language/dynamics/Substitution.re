@@ -473,8 +473,18 @@ and in_pat =
   };
 }
 
-/* Elaboration wrote each type out (Statics.embedded_typ), so a type mentions no
-   value, but for a proof's expression. The only patterns outside one are those
-   of a signature's items, which name its members and bind nothing here. */
+/* An expression in a proof can still bind the root of a written
+   module path. Only a renaming can go in a name position. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(~f_exp=_ => go(avoid, env), typ);
+  Typ.map_values(
+    ~bind=(env, x) => Environment.extend(env, (x, Exp.fresh(Var(x)))),
+    ~root=
+      (env, x) =>
+        switch (Environment.lookup(env, x)) {
+        | Some({ term: Var(y), _ }) => y
+        | _ => x
+        },
+    ~expression=(env, e) => go(avoid, env, e),
+    env,
+    typ,
+  );

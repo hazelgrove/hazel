@@ -20,12 +20,20 @@ let is_free_var_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
     x,
   );
 
-/* Whether the path [name] (`T`, `M.T`) can be read where ctx is in scope. */
-let can_read = (ctx: Ctx.t, name: Typ.t): bool =>
-  Option.exists(
-    Typ.long_path_root(name),
-    ~f=is_readable(~as_root=Option.is_none(Typ.var_of(name)), ctx),
-  );
+/* Read each root in the namespace chosen at its first selection.
+   Arguments of a projected type function must also be readable. */
+let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
+  switch (Typ.term_of(name)) {
+  | Var(x) => is_readable(~as_root, ctx, x)
+  | Parens(t)
+  | Projector(_, t) => can_read(~as_root, ctx, t)
+  | Path(Select(t, _, _)) => can_read(~as_root=true, ctx, t)
+  | ProdProjection(t, _) => can_read(ctx, t)
+  | TypParamAp(fn, arg) =>
+    can_read(ctx, fn)
+    && List.for_all(Typ.free_vars(arg), ~f=is_free_var_readable(ctx))
+  | _ => false
+  };
 
 /* Whether [name] is a variable no binding was found for. */
 let is_as_written = (name: Typ.t): bool =>
@@ -465,7 +473,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
                 Typ.bind_binders(ctx, TPat.binders_of(tp)),
               f_decl: (ctx, tp, def) => {
                 let (head, params) = Typ.head_and_params(tp);
-                let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+                let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
                 (ctx, tp, called_in(inside, def));
               },
             },
@@ -647,9 +655,9 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(tp, def) =>
+      | SigType(tp, _) =>
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
@@ -757,7 +765,7 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
       f_decl: (ctx, tp, def) => {
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
         (ctx, tp, called_here(inside, def));
       },
     },

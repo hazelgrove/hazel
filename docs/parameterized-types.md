@@ -654,7 +654,7 @@ results, and two casts can be one to the meet of their types. Nothing is lifted
 into a type that is nothing but labels, such as `type R = (x = R)`: that would
 have no end, and the type has no values.
 
-Taking an entry commutes with unrolling once. For
+Taking an entry of a tuple type with `..` commutes with unrolling once. For
 `type A(t) = (a=A(t)..b, b=t)`, the entry `A(Int)..a` is `A(Int)..b`, hence
 `Int`. Finding the head of an alias or an entry must succeed without first
 knowing that same head. So `type A = A..b` fails at the definition and
@@ -790,7 +790,7 @@ signatures; the parameterized-types specifics:
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
-- `Kinding.judge` for `ProdProjection(_)` resolves the projection
+- `Kinding.judge` for `Path(Select(_))` and `ProdProjection(_)` resolves the projection
   through `weak_head_normalize` and recurses on the member's definition, so a
   parameterized member has its full `(Type, …) -> Type` kind.
 - Constructors declared inside a module are *not* added to the outer ctx. `ctr_ana_typ` already routes constructor

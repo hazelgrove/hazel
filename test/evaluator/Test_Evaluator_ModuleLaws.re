@@ -66,14 +66,6 @@ let type_named = (scope, name) =>
       | Value(_)
       | Type(_) => None,
   );
-let newest_named = (scope, name) =>
-  List.find(
-    scope,
-    ~f=
-      fun
-      | Value(x, _)
-      | Type(x, _) => String.equal(x, name),
-  );
 
 /* Each expression in scope that is a leaf, as written, with what it is. */
 let leaves_in = (scope): list((string, leaf)) => {
@@ -111,8 +103,8 @@ let leaves_in = (scope): list((string, leaf)) => {
 
 let type_names = ["T", "M", "U"];
 
-/* Each type in scope, by its name or a path. Of a module and a type of one name,
-   the later is where a path starts. */
+/* Either namespace can supply a path. Generate both spellings when
+   a module and a signature share a name. */
 let types_in = (scope): list((string, ty)) => {
   let named = (~prefix, entries) =>
     List.filter_map(type_names, ~f=t =>
@@ -123,14 +115,22 @@ let types_in = (scope): list((string, ty)) => {
       }
     );
   named(~prefix="", scope)
-  @ List.concat_map(type_names, ~f=name =>
-      switch (newest_named(scope, name)) {
-      | Some(Value(_, Module(entries))) =>
-        named(~prefix=name ++ ".", entries)
-      | Some(Type(_, Has_T(ty))) => [(name ++ "..T", ty)]
-      | Some(Value(_, Leaf(_)) | Type(_, Is(_)))
-      | None => []
-      }
+  @ List.concat_map(
+      type_names,
+      ~f=name => {
+        let projected =
+          switch (type_named(scope, name)) {
+          | Some(Has_T(ty)) => [(name ++ "..T", ty)]
+          | Some(Is(_))
+          | None => []
+          };
+        switch (value_named(scope, name)) {
+        | Some(Module(entries)) =>
+          named(~prefix=name ++ ".", entries) @ projected
+        | Some(Leaf(_))
+        | None => projected
+        };
+      },
     );
 };
 
@@ -1342,25 +1342,34 @@ let declarations_reported =
     )
   );
 
-/* Both Bs name the same M, so rechecking alone cannot tell whether
-   the printer confused them. Naming writes out the hidden B..T. */
+/* Both Bs name the same M. Rechecking alone cannot tell whether
+   the printer confused them. The type M is still in scope beside
+   module M. Only a second type M hides the last name. */
 let same_definition =
   test_case(
     "A shadowed alias of the same type is written out",
     `Quick,
     () => {
-      let program = around =>
+      let with_member = (extra, around) =>
         "type M = { type T = Float } in type B = M in "
         ++ "module M = { type T = Int } in module M = { type T = Bool } in "
         ++ "let v : B..T = 1.5 in "
-        ++ "let bad = { type B = M; module M = { type T = [Bool] }; let r = v } in "
+        ++ "let bad = { type B = M; module M = { type T = [Bool] }; "
+        ++ extra
+        ++ "let r = v } in "
         ++ around("bad");
-      let shown = Option.value_exn(shown_type(program));
+      let program = with_member("");
       check(
         string,
-        "The hidden B..T is written out",
-        "{ type B = M; module M:{ type T = [Bool] }; let r:Float }",
-        shown,
+        "The type M is available beside the module M",
+        "{ type B = M; module M:{ type T = [Bool] }; let r:M..T }",
+        Option.value_exn(shown_type(program)),
+      );
+      check(
+        string,
+        "When B and M are both hidden, the type is written out",
+        "{ type B = { type T = Float }; module M:{ type T = [Bool] }; type M = Bool; let r:Float }",
+        Option.value_exn(shown_type(with_member("type M=Bool; "))),
       );
       check(
         list(string),

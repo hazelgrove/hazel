@@ -154,10 +154,20 @@ fun (c : { type T = Int; let start : T }) -> (c.start : c.T)
 type S = { type T = Int } in let x : S..T = 1 in x
 ```
 
-A type and a value of one name do not hide each other. A path starts at the later
-of the two that has members, which is decided where the names are bound and not
-again where the type is shown. After its first name a path takes the module of a
-name, and the type if there is none.
+In a type, `.` takes a member of a module. `..` takes an entry of a type.
+For example, `alice.age` is a value and `Person..age` is its type.
+Use `m.T` for the type member of a module `m` with signature `S`. If `S` gives
+a concrete definition for `T`, `S..T` also gives that definition. A module
+member in a signature has its signature as its type, so `S..P..T` reads the
+definition in the signature of `P`.
+
+A module and a type can have the same name. Each dot decides which to take,
+even if their order changes. Here `M.T` is the tuple type and `M.T.a` is `Bool`.
+
+```
+module M = { type T = (a = Int); module T = { type a = Bool } } in
+let x : M.T..a = 1 in let y : M.T.a = true in (x, y)
+```
 
 A member's type is shown by the path: after
 `module M = { type T = Bool; let x : T = true }`, `M.x` has type `M.T`. Where the

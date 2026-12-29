@@ -1787,6 +1787,12 @@ let check_module_steps = code => {
 let retained_module_interfaces =
   List.map(
     [
+      "let m=1 in {type P=proof_of let m={type T=Bool} in (true:m.T) end}",
+      "let m=1 in {type P=proof_of (fun (m:{type T=Bool}) -> (true:m.T))({type T=Bool}) end}",
+      "let x=1 in {type P=proof_of let n:{type T=Bool;let y:T}=? in n.y end}",
+      "let m=1 in {type P=proof_of let m={type T=Bool} in let n:{let y:m.T;module m:{type T=Int};let z:m.T}=? in n.y end}",
+      "({type P=proof_of let m={module A={type T=Bool}} in (true:(m).A.T) end;let y=1}:{type P=proof_of let k={module A={type T=Bool}} in (true:(k).A.T) end;let y:Int}).y",
+      "({type P=proof_of let m={type T=Bool} in (true:m.T) end;let y=1}:?:{type P=proof_of let n={type T=Bool} in (true:n.T) end;let y:Int}).y",
       "({?;type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int)..slot..key=1}:{type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int)..slot..key;?})",
       "({ type T(a)=(x=a);let x=1 }:{type T(a)=(x=a);let x:T(Int)..x})",
       "({module I={type T(a)=(x=a)};let x=1 }:{module I:{type T(a)=(x=a)};let x:I.T(Int)..x})",

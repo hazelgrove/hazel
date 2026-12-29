@@ -736,7 +736,7 @@ let test_qualified_type_label_highlight_parameterized =
    inside the module. The `T` is a label (it isn't a tvar reference in
    the outer ctx — the binding lives inside the module). The module's
    signature keeps the id of the alias's binder, and `var_highlight_ids`
-   walks up to the parent `ProdProjection` to find it. */
+   walks up to the parent `Path` to find it. */
 let test_qualified_type_label_highlight =
   test_case(
     "Type: qualified-access label highlights inside-module definition",
