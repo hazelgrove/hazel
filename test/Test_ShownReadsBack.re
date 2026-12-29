@@ -628,6 +628,28 @@ let examples = [
   test_case("A projection from a number keeps its dot apart", `Quick, () =>
     ignore(reads_back(~well_typed=false, shown_with(), AtOnce.exp("(1).b")))
   ),
+  test_case(
+    "A label named `end` stays quoted inside a test or case", `Quick, () =>
+    List.iter(
+      [
+        "test (`end`=true).`end` end",
+        "case 1 | _ => (`end`=true) end",
+        "case (`end`=1) | (`end`=x) => x end",
+      ],
+      ~f=source =>
+      List.iter(
+        [true, false],
+        ~f=inline => {
+          let display = {
+            ...shown_with(),
+            inline,
+          };
+          ignore(reads_back(display, AtOnce.exp(source)));
+          ignore(reads_back(display, elaborated(source)));
+        },
+      )
+    )
+  ),
   /* TODO: ExpToSegment.parenthesize does not go into derivation terms. It
      needs a case for each of their forms, with the precedences of Form.re. */
   test_case(
