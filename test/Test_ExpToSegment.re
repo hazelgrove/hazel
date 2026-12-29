@@ -2581,6 +2581,24 @@ let pad_ids_tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "ids differ between derivation terms printed apart", `Quick, () =>
+      List.iter(
+        ["x.fst", "L(x)", "roll(x)", "(x, y)"],
+        ~f=text => {
+          let ids = () =>
+            Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)))
+            |> exp_to_segment
+            |> tile_ids;
+          let ids = ids() @ ids();
+          Alcotest.(check(bool))(
+            text,
+            false,
+            List.contains_dup(ids, ~compare=String.compare),
+          );
+        },
+      )
+    ),
   ],
 );
 
