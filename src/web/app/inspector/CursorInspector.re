@@ -413,6 +413,7 @@ let core_mark_err_view =
     | ExpectedSignatureName => [
         text("Expected a variable name in a signature"),
       ]
+    | ExpectedTheoremName => [text("Not a valid theorem name")]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -831,6 +832,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
@@ -932,6 +934,7 @@ let exp_mark_err_view =
           Redundant |
           ExpectedConstructor |
           ExpectedSignatureName |
+          ExpectedTheoremName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1070,6 +1073,7 @@ let exp_mark_err_view =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1324,6 +1328,7 @@ let tpat_view =
       | Redundant
       | ExpectedConstructor
       | ExpectedSignatureName
+      | ExpectedTheoremName
       | ExpectedStringLiteral
       | IsMulti
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1398,6 +1403,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       Redundant |
       ExpectedConstructor |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>

@@ -142,6 +142,7 @@ type t =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
@@ -216,6 +217,7 @@ let syntax_mark: t => option(syntax_mark) =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
