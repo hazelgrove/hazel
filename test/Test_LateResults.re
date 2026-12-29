@@ -576,8 +576,7 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
                 failwith(key ++ " lost its check");
               };
               if (Option.is_some(c.result.asked)
-                  || settings().dynamics
-                  && EvalResult.Model.eval_is_pending(c.result)) {
+                  || EvalResult.Model.eval_is_pending(c.result)) {
                 failwith(key ++ " still Running after all replies");
               };
             },
@@ -586,26 +585,24 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
       };
       let finish = () => {
         drain(4 * (List.length(jobs^) + List.length(waiting^)) + 20);
-        if (settings().dynamics) {
-          let errors =
-            List.filter_map(
-              cells(page),
-              ~f=((key, c)) => {
-                let result = Util.Calc.get_value(c.result.result);
-                List.find_map(injected^, ~f=((r, err)) =>
-                  phys_equal(result, r) ? Some((key, err)) : None
-                );
-              },
-            );
-          FreshPage.compare(~errors, page);
-          if (!List.is_empty(errors)) {
-            /* Also compare with a successful run after a played outage.
-               The preceding checks come first, before retrying anything. */
-            apply(Globals(Set(Dynamics)));
-            apply(Globals(Set(Dynamics)));
-            drain(20);
-            FreshPage.compare(~errors=[], page);
-          };
+        let errors =
+          List.filter_map(
+            cells(page),
+            ~f=((key, c)) => {
+              let result = Util.Calc.get_value(c.result.result);
+              List.find_map(injected^, ~f=((r, err)) =>
+                phys_equal(result, r) ? Some((key, err)) : None
+              );
+            },
+          );
+        FreshPage.compare(~errors, page);
+        if (!List.is_empty(errors)) {
+          /* Also compare with a successful run after a played outage.
+             The preceding checks come first, before retrying anything. */
+          apply(Globals(Set(Dynamics)));
+          apply(Globals(Set(Dynamics)));
+          drain(20);
+          FreshPage.compare(~errors=[], page);
         };
       };
       let clipboard = ref("");
@@ -831,6 +828,10 @@ let regressions = [
       Hear(Ack, 0),
       Apply(0),
     ],
+  ),
+  example(
+    "Turning evaluation off clears probes and test reports",
+    [paste("test ^^probe(1) == 1 end"), Drain, Dynamics],
   ),
 ];
 

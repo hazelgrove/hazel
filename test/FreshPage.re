@@ -127,6 +127,7 @@ let run = (m: EvalResult.Model.t, value): SameResults.run => {
 
 let check_cell =
     (
+      ~dynamics,
       (key, expected: CellEditor.Model.t),
       (name, actual: CellEditor.Model.t),
     ) => {
@@ -143,33 +144,44 @@ let check_cell =
         )) {
     fail("different sample targets");
   };
-  switch (Util.Calc.get_value(a.result), Util.Calc.get_value(b.result)) {
-  | (ResultOk({ result, _ }), ResultOk({ result: other, _ })) =>
-    let same = Test_Evaluator_Incremental.same_value;
-    switch (
-      SameResults.difference(~same, ~scratch=run(a, result), run(b, other))
-    ) {
-    | Some({ what, detail }) => fail(what ++ " " ++ detail)
-    | None => ()
+  if (!dynamics) {
+    if (Option.is_some(EvalResult.Model.probe_results(b))
+        || Option.is_some(EvalResult.Model.test_results(b))) {
+      fail("samples or tests while evaluation is off");
     };
-    let (value, text) = printed(a);
-    let (shown, rendered) = printed(b);
-    if (!same(value, shown) || !String.equal(text, rendered)) {
-      let (expected, shown) = SameResults.excerpts(text, rendered);
-      fail("expected " ++ expected ++ ", shown " ++ shown);
+  } else {
+    switch (Util.Calc.get_value(a.result), Util.Calc.get_value(b.result)) {
+    | (ResultOk({ result, _ }), ResultOk({ result: other, _ })) =>
+      let same = Test_Evaluator_Incremental.same_value;
+      switch (
+        SameResults.difference(
+          ~same,
+          ~scratch=run(a, result),
+          run(b, other),
+        )
+      ) {
+      | Some({ what, detail }) => fail(what ++ " " ++ detail)
+      | None => ()
+      };
+      let (value, text) = printed(a);
+      let (shown, rendered) = printed(b);
+      if (!same(value, shown) || !String.equal(text, rendered)) {
+        let (expected, shown) = SameResults.excerpts(text, rendered);
+        fail("expected " ++ expected ++ ", shown " ++ shown);
+      };
+      let probes = r => EvalResult.Model.probe_results(r) |> Option.value_exn;
+      Test_Evaluator_Prelude.check_same_samples(
+        key,
+        Test_Evaluator_Prelude.written_ids(actual.editor.statics.elaborated),
+        probes(a),
+        probes(b),
+      );
+    | (ResultFail(expected), ResultFail(actual))
+        when Poly.equal(expected, actual) =>
+      ()
+    | (_, ResultPending(_)) => fail("still running")
+    | _ => fail("different outcomes on a fresh page")
     };
-    let probes = r => EvalResult.Model.probe_results(r) |> Option.value_exn;
-    Test_Evaluator_Prelude.check_same_samples(
-      key,
-      Test_Evaluator_Prelude.written_ids(actual.editor.statics.elaborated),
-      probes(a),
-      probes(b),
-    );
-  | (ResultFail(expected), ResultFail(actual))
-      when Poly.equal(expected, actual) =>
-    ()
-  | (_, ResultPending(_)) => fail("still running")
-  | _ => fail("different outcomes on a fresh page")
   };
 };
 
@@ -206,5 +218,9 @@ let compare = (~errors, page) => {
     };
   deliver(10);
   Test_EditSequence.view_page(history(fresh));
-  List.iter2_exn(cells(fresh), cells(page), ~f=check_cell);
+  List.iter2_exn(
+    cells(fresh),
+    cells(page),
+    ~f=check_cell(~dynamics=current.globals.settings.core.dynamics),
+  );
 };

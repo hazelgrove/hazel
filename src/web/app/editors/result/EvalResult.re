@@ -111,11 +111,21 @@ module Model = {
     | ResultOk(_) => Editor(None)
     };
 
+  let current = (model: t) => {
+    let dynamics =
+      switch (model.cached_settings) {
+      | Calculated(settings) => settings.dynamics
+      | Pending => true
+      };
+    shown(~dynamics, Calc.get_value(model.result));
+  };
+
   let eval_is_pending = (model: t): bool =>
-    switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultPending(_) => true
-    | ProgramResult.ResultOk(_)
-    | ProgramResult.ResultFail(_) => false
+    switch (current(model)) {
+    | Editor(Some(_)) => true
+    | Editor(None)
+    | Nothing
+    | Message(_) => false
     };
 
   /* The entries of the current evaluation so far, or of the last one if it
@@ -441,7 +451,9 @@ module Update = {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
         | (ProgramResult.ResultPending(_), None) =>
-          dynamics |> Calc.get_saved(None)
+          /* Only keep the last samples while waiting for a new run. */
+          Calc.get_value(settings).dynamics
+            ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultFail(_), _) =>
           /* Before the first acknowledgement, the saved dynamics still
              belong to the previous program. */
@@ -595,13 +607,8 @@ module Selection = {
           );
         Update.TheoremsAction(ci);
       };
-    let dynamics =
-      switch (Calc.get_saved_opt(mr.cached_settings)) {
-      | Some(settings) => settings.dynamics
-      | None => true
-      };
     switch (
-      Model.shown(~dynamics, Calc.get_value(mr.result)),
+      Model.current(mr),
       selection,
       mr.display,
     ) {
