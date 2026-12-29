@@ -1282,6 +1282,73 @@ let type_members_that_differ = {
       ]),
     ),
     (
+      "a constructor pattern declared in the signature",
+      {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun B -> 1 } in M.f|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor in a case on a parameter",
+      {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun x -> case x | B => 1 end } in M.f|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor supplied by the signature",
+      {|module M : { type T = + B; let x : T } = { type T = Int; let x = B } in M.x|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "an unrelated constructor remains unbound",
+      {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun D -> 1 } in M.f|},
+      Errors(["D: Constructor is not defined", differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor carrying a value in a parameter pattern",
+      {|module M : { type T = + B(Int); let f : T -> Int } = { type T = Int; let f = fun B(x) -> x } in M.f|},
+      Errors([differs(~at="Int", "+ B(Int)")]),
+    ),
+    (
+      "a different item with no expected sum",
+      {|module M : { type T = + B; let x:T } = { type T = Int; let x=B; let y=B } in M.x|},
+      Errors(["B: Constructor is not defined", differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor of a type with parameters",
+      {|module M:{type T(a)= + B(a);let x:T(Int)}={type T(a)=a;let x=B(1)} in M.x|},
+      Errors([
+        "a: Type member T is defined as abs a -> a but its signature declares abs a -> (+ B(a))",
+      ]),
+    ),
+    (
+      "the declared payload checked at the supplied type argument",
+      {|module M:{type T(a)= + B(a);let x:T(Int)}={type T(a)=a;let x=B(true)} in M.x|},
+      Errors([
+        "a: Type member T is defined as abs a -> a but its signature declares abs a -> (+ B(a))",
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
+    ),
+    (
+      "the local constructor in both declarations",
+      {|module M:{type T= + B(Bool);let x:T}={type T= + B(Int);let x=B(1)} in M.x|},
+      Errors([differs(~at="+ B(Int)", "+ B(Bool)")]),
+    ),
+    (
+      "a constructor supplied by a named submodule",
+      {|module J={type T=Int} in module M:{module I:{type T= + B}; let x:I.T}={module I=J;let x=B} in M.x|},
+      Errors([
+        "J: Expecting type { type T = + B } but got inconsistent type { type T = Int }",
+      ]),
+    ),
+    (
+      "a constructor of a submodule returned by two branches",
+      {|module M:{module I:{type T= + B}; let x:I.T}={module I=if true then {type T=Int} else {type T=Int};let x=B} in M.x|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "the declared constructor at the member's own annotation",
+      {|module M:{type T= + B; let x:T}={type T=Int;let x=B; let y:T=B} in M.x|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
       "a value of the module's type",
       m("let y = true"),
       Errors([differs("Int")]),

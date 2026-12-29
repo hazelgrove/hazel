@@ -484,6 +484,52 @@ let at_members = (items, ~below) => {
   );
 };
 
+/* A disputed type is unknown, but a constructor that belongs to it
+   still has a declaration. Keep its payload type for checking a use
+   or a pattern. A constructor defined locally keeps its meaning. */
+let disputed_type = (ctx, ~declared, actual) => {
+  let rec recover = (ctx, declared: Typ.t, actual: Typ.t) => {
+    Util.OptUtil.Syntax.(
+      switch (declared.term, actual.term) {
+      | (TypAbs(p, t), TypAbs(q, u)) =>
+        let* (p, t, u) = Typ.shared_binders(ctx, p, t, q, u);
+        /* As in narrowed, never unroll a recursive type again inside. */
+        let ctx = Typ.bind_apart(ctx, p);
+        let+ body =
+          recover(
+            ctx,
+            Typ.weak_head_normalize(ctx, t),
+            Typ.weak_head_normalize(ctx, u),
+          );
+        Typ.temp(TypAbs(p, body));
+      | _ =>
+        let variants = t =>
+          Typ.get_sum_constructors(ctx, t) |> Option.value(~default=[]);
+        let local = variants(actual);
+        let (_, others, _) =
+          ConstructorMap.venn_regions(
+            ConstructorMap.same_constructor(Typ.fast_equal),
+            variants(declared),
+            local,
+          );
+        switch (local @ others) {
+        | [] => None
+        | variants =>
+          Some(Typ.unknown_with_constructors(Typ.temp(Sum(variants))))
+        };
+      }
+    );
+  };
+  Option.value(
+    recover(
+      ctx,
+      MatchedTyp.head(ctx, declared),
+      MatchedTyp.head(ctx, actual),
+    ),
+    ~default=Typ.temp(Unknown(Internal)),
+  );
+};
+
 /* A nonliteral, such as an application or a name, can fail at the
    whole signature. Recover each member just as for a literal. Read
    both signatures on their own, while their siblings are in scope.
@@ -516,9 +562,15 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
               expected,
               expected,
             )
+          | Some(ty) when !is_value => (
+              ty,
+              disputed_type(ctx, ~declared=expected, ty),
+            )
           | Some(ty) =>
-            let nested = is_value ? compare(visits, expected, ty) : None;
-            Option.value(nested, ~default=(ty, unknown));
+            Option.value(
+              compare(visits, expected, ty),
+              ~default=(ty, unknown),
+            )
           }
         ),
       );
@@ -553,33 +605,38 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
    a disagreement in another. If even the local definitions disagree
    there is no common alternative to the declared type. */
 let join_disputes = (ctx, ds, ty) => {
-  let rec join = (ty, pairs) =>
+  let rec join = (~is_value=true, ty, pairs) =>
     switch (List.filter(pairs, ~f=((a, b)) => !Typ.fast_equal(a, b))) {
     | [] => (ty, ty)
     | [d] => d
     | pairs =>
-      let below = (declared, project) =>
+      let below = (~is_value=true, declared, project) =>
         join(
+          ~is_value,
           declared,
           List.filter_map(pairs, ~f=((a, b)) =>
             Option.both(project(a), project(b))
           ),
         );
-      if (List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
-        (
+      if (!is_value || List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
+        let actual =
           Typ.meet_all(
             ~empty=Typ.temp(Unknown(Internal)),
             ctx,
             List.map(pairs, ~f=fst),
           )
-          |> Option.value(~default=ty),
-          Typ.temp(Unknown(Internal)),
+          |> Option.value(~default=ty);
+        (
+          actual,
+          is_value
+            ? Typ.temp(Unknown(Internal))
+            : disputed_type(ctx, ~declared=ty, actual),
         );
       } else {
         switch (MatchedTyp.head(ctx, ty).term) {
         | Sig(s) =>
-          at_members(Sig.items(s), ~below=(~is_value as _, declared, find) =>
-            below(declared, t =>
+          at_members(Sig.items(s), ~below=(~is_value, declared, find) =>
+            below(~is_value, declared, t =>
               switch (Typ.term_of(t)) {
               | Sig(s) => find(Sig.members(Sig.items(s)))
               | _ => None

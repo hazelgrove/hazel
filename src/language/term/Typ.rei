@@ -251,6 +251,11 @@ let subst: (t, TPat.t, t) => t;
    callers check the arity first. */
 let subst_many: (list(t), list(TPat.t), t) => t;
 
+/* An unknown that can still tell a constructor where it was declared.
+   Its declaration supplies the payload type without constraining the
+   type of the whole expression. */
+let unknown_with_constructors: t => t;
+
 /* The `?` that statics checks against in place of an ill-kinded type
    (Kinding.erase_kind_errors). It holds the type function that was written,
    at unknown arguments: any type is consistent with it, but the function
