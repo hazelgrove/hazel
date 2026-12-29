@@ -78,9 +78,28 @@ let in_names_of = (ty: t): list(t) =>
   | Disagree(paths) => paths
   };
 
+/* A proposition keeps its expression, including the types written in it.
+   The general parts of a type exclude those annotations. Scope operations
+   need to visit them, stopping at each outermost annotation. */
+let annotations = e => {
+  let types = ref([]);
+  ignore(
+    TermBase.Exp.map_term(
+      ~f_typ=
+        (_, ty) => {
+          types := [ty, ...types^];
+          ty;
+        },
+      e,
+    ): TermBase.Exp.t,
+  );
+  List.rev(types^);
+};
+
 /* Whether [holds] of [ty] or of a type in it, found once for each type object;
    with [in_names], or in the names and arguments a type was written by. */
-let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
+let somewhere =
+    (~in_names=false, ~in_proofs=false, holds: t => bool): (t => bool) => {
   /* VALID for good: [holds] is asked of the type alone. */
   let table = ObjectTable.create();
   let rec go = ty =>
@@ -89,6 +108,13 @@ let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
       || List.exists(parts(ty), ~f=go)
       || in_names
       && List.exists(in_names_of(ty), ~f=go)
+      || in_proofs
+      && (
+        switch (ty.term) {
+        | ProofOf(e) => List.exists(annotations(e), ~f=go)
+        | _ => false
+        }
+      )
     );
   go;
 };
@@ -210,6 +236,14 @@ let free_vars_by =
       ObjectTable.find_or_add(table, ty, () => of_parts(ty))
     | Sig(Open(items)) when !types_only =>
       ObjectTable.find_or_add(table, ty, () => of_items(items))
+    | ProofOf(e) when !types_only =>
+      /* resolve_vars_in_exp gives outer references binding sites. A name
+         bound by the quoted expression itself is still as written. */
+      ObjectTable.find_or_add(table, ty, () =>
+        List.filter(of_types(annotations(e)), ~f=x =>
+          Option.is_none(TyVar.as_written(var_of(x)))
+        )
+      )
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

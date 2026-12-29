@@ -552,21 +552,19 @@ let tests = (
         );
       },
     ),
-    /* The signature's T is Int, but it is not put into the proposition: this
-       comes with the new prover (2950). */
+    /* The outer and sibling names both stand for Int in these propositions. */
     test_case(
-      "KNOWN: a proof_of below a signature's type does not have the type's definition",
+      "A proof_of below a signature's type has the type's definition",
       `Quick,
       () =>
       check(
         list(string),
-        "a false error",
-        ["ExpectationMismatch"],
+        "transparent names in a proposition",
+        [],
         parse_exp(
           "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
         )
-        /* [statics] fails on the T that is left. */
-        |> statics_unchecked
+        |> statics
         |> Test_Statics_Prelude.errors
         |> List.concat_map(~f=snd)
         |> List.map(~f=Mark.Variants.to_name),

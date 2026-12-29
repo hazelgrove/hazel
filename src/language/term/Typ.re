@@ -816,7 +816,7 @@ let rec avoid_capture
 };
 
 let has_member_ref: t => bool =
-  somewhere(~in_names=true, ty =>
+  TypWalk.somewhere(~in_names=true, ~in_proofs=true, ty =>
     switch (term_of(ty)) {
     | TypeMember(_) => true
     /* Only that leaf refers to a member. */
@@ -870,7 +870,7 @@ let map_refs_out =
                      closed when replacing the reference by the definition. */
                   | Prod(entries) =>
                     Prod(map_entries(go, entries)) |> rewrap
-                  | ProofOf(_) => ty
+                  | ProofOf(_)
                   | Sig(Open(_))
                   | Unknown(_)
                   | Atom(_)
@@ -1004,13 +1004,24 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
       | Path(_) => TypWalk.map_parts(go, ty)
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
-      | ProofOf(e) => ProofOf(e) |> rewrap
+      | ProofOf(e) =>
+        /* Local binders of e are left as written. Only a reference
+           resolved to an enclosing site can be substituted here. */
+        if (Option.is_some(TyVar.as_written(str))) {
+          ty;
+        } else {
+          ProofOf(TermBase.Exp.map_term(~f_typ=(_, t) => go(t), e))
+          |> rewrap;
+        }
+      /* An annotation in a quoted expression can still be open. Outer
+         references already have sites, and no member depth is crossed. */
+      | Sig(Open(items)) =>
+        Sig(Open(List.map(items, ~f=Sig.map_typ(go)))) |> rewrap
       /* The items bind nothing by name, but a member can be referred to in
          [s], by where it is, which is further out from in here. */
-      | Sig(items) =>
+      | Sig(Closed(items)) =>
         let go = has_member_ref(s) ? subst(further_in(~by=1, s), x) : go;
-        Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(items))))
-        |> rewrap;
+        Sig(Closed(ClosedSig.map(Sig.map_typ(go), items))) |> rewrap;
       | DrvQuoteTy(_) => ty
       };
     };
@@ -1148,7 +1159,7 @@ let to_member_refs =
                    one. */
                 | Sum(sm) =>
                   Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-                | ProofOf(_) => ty
+                | ProofOf(_)
                 | Path(_)
                 | ProdProjection(_)
                 | Sig(Open(_))
@@ -2689,7 +2700,7 @@ let members_as_vars =
                       ),
                     )
                     |> rewrap;
-                  | ProofOf(_) => ty
+                  | ProofOf(_)
                   | Sig(Open(_))
                   | Unknown(_)
                   | Atom(_)
@@ -6580,7 +6591,7 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
    contexts, which showed in the scaling check. */
 let has_projection: t => bool = {
   let anywhere =
-    somewhere(~in_names=true, ty =>
+    TypWalk.somewhere(~in_names=true, ~in_proofs=true, ty =>
       switch (term_of(ty)) {
       | Path(_)
       | ProdProjection(_) => true
@@ -8913,7 +8924,19 @@ and meet_terms =
       whole(List(ty) |> temp);
     | (List(_), _) => None
     | (ProofOf(e1), ProofOf(e2)) =>
-      Equality.semantic.exp(e1, e2) ? first : None
+      /* The expression's own binders are compared by alpha equivalence.
+         Resolved annotations can also be equal by transparent definitions.
+         Consistency alone (in particular with a hole) does not suffice. */
+      let resolved = t =>
+        !has_open_sig(t)
+        && List.for_all(free_vars(t), ~f=x =>
+             Option.is_none(TyVar.as_written(x))
+           );
+      let same_type = (t1, t2) =>
+        resolved(t1)
+        && resolved(t2)
+        && Option.exists(meet(ctx, t1, t2), ~f=is_both);
+      Equality.same_proposition(~same_type, e1, e2) ? first : None;
     | (ProofOf(_), _) => None
     /* An application with a deferred slot is met as the type function it is
        (TypDeferral.expand), so no slot comes here. */

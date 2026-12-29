@@ -62,17 +62,17 @@
 type t = TermBase.Typ.t;
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part, and neither are the types in a proof's expression, which
-   substitution leaves alone. */
+   is no such part. A proof's annotations are inside the expression it quotes. */
 let parts: t => list(t);
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts: (t => t, t) => t;
 
 /* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
-   names and arguments these were written by (IdTagged.names). Kept for
+   names and arguments these were written by (IdTagged.names). With
+   [in_proofs], check the annotations in quoted expressions too. Kept for
    good: apply it to [holds] once, and not at each use. */
-let somewhere: (~in_names: bool=?, t => bool, t) => bool;
+let somewhere: (~in_names: bool=?, ~in_proofs: bool=?, t => bool, t) => bool;
 
 /* The free variables of [ty], each once, in the order in which they first occur:
    type variables, and the values that root its paths (`m` in `m.T`). A binding is

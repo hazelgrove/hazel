@@ -204,6 +204,7 @@ let has_leading_plus = (t: Typ.t): bool =>
 /* With `memory`, each two expressions or types are compared once. */
 let equality_with =
     (
+      ~same_type: option((Typ.t, Typ.t) => bool)=?,
       memory: option(memory),
       {
         type_alpha,
@@ -840,7 +841,7 @@ let equality_with =
       )
       : option(Alphas.t(string)) => {
     let pat' = pat_with(~exp_alpha, ~equal_to, alphas_exp, alphas_typ);
-    let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
+    let typ' = annotation(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | _ when differs(p1, p2) => None
@@ -948,7 +949,10 @@ let equality_with =
     };
   }
   and typ = (alphas_exp, alphas_typ, t1, t2): bool =>
-    typ_among(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
+    annotation(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
+  and annotation = (equal_to, alphas_exp, alphas_typ, t1, t2) =>
+    typ_among(equal_to, alphas_exp, alphas_typ, t1, t2)
+    || Option.exists(same_type, ~f=same => same(t1, t2))
   /* [equal_to]: what each object was found to be equal to, by TypWalk.visits. */
   and typ_among =
       (
@@ -1268,7 +1272,8 @@ let equality_with =
     | (Var(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
-      | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
+      | Some(alphas)
+          when annotation(equal_to, alphas_exp, alphas_typ, t1, t2) =>
         Some(alphas)
       | _ => None
       }
@@ -1591,6 +1596,9 @@ let semantic_settings = {
 };
 
 let semantic = equality(semantic_settings);
+
+let same_proposition = (~same_type, e1, e2) =>
+  equality_with(~same_type, None, semantic_settings).exp(e1, e2);
 
 let ignoring_ascriptions =
   equality({

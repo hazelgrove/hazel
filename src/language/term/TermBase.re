@@ -128,8 +128,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
 };
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part, and neither are the types in a proof's expression, which
-   substitution leaves alone. */
+   is no such part. A proof's annotations are inside the expression it quotes. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */

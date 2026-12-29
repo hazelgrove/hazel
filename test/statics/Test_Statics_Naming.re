@@ -308,6 +308,16 @@ let error_says = (source, phrase) => {
 
 let shown_tests = [
   shows(
+    "A sibling type in a proposition gets its module's name",
+    "module M={type T=Bool;let x=proof_object (true:T) end} in let it=M.x in it",
+    "proof_of(true:M.T) end",
+  ),
+  shows(
+    "A local path in a proposition becomes its definition",
+    "let it=(module M={type T=Bool} in proof_object (true:M.T) end) in it",
+    "proof_of(true:Bool) end",
+  ),
+  shows(
     "A second name under a type application can leave a block",
     "module M={type F(a)={type T=a}} in let it=(module N=M in (1:N.F(Int).T)) in it",
     "M.F(Int).T",

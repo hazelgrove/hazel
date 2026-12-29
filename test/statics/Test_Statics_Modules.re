@@ -5748,6 +5748,42 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 let tests = (
   "Statics.Modules",
   [
+    no_marks_test(
+      "Two names of the same type agree inside a proposition",
+      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in module M={} in (p:proof_of (true:N.T) end)|},
+    ),
+    no_marks_test(
+      "A type in a pattern in a proposition has the same aliases",
+      {|module M={type T=Bool} in let p:proof_of (fun (x:M.T)->x)(true) end=? in (p:proof_of (fun (y:Bool)->y)(true) end)|},
+    ),
+    inconsistent_typecheck(
+      "The proposition must agree as well as the types in it",
+      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in (p:proof_of (false:N.T) end)|},
+    ),
+    inconsistent_typecheck(
+      "A hole consistent with an annotation does not make proofs equal",
+      {|module M={type T=Bool} in let p:proof_of (true:M.T) end=? in (p:proof_of (true:?) end)|},
+    ),
+    inconsistent_typecheck(
+      "Different annotations can make different propositions",
+      {|module M={type T=Int} in module N={type T=Bool} in let p:proof_of (?:M.T)==? end=? in (p:proof_of (?:N.T)==? end)|},
+    ),
+    no_marks_test(
+      "The annotation in a proposition can leave its module",
+      {|let it=(module A={type T=Int} in {type P=proof_of (1:A.T)==1 end}) in (it:{type P=proof_of (1:Int)==1 end})|},
+    ),
+    no_marks_test(
+      "A proposition can use the type member of its own signature",
+      {|let m:{type T=Int;type P=proof_of (1:T)==1 end}={type T=Int;type P=proof_of (1:T)==1 end} in m|},
+    ),
+    no_marks_test(
+      "A local type in a proposition is closed on export",
+      {|let m=type T=Int in {type P=proof_of (1:T)==1 end} in (m:{type P=proof_of (1:Int)==1 end})|},
+    ),
+    no_marks_test(
+      "An inner binder keeps its type when a proof is exported",
+      {|let m=type T=Int in {type P=proof_of type T=Bool in (true:T) end} in (m:{type P=proof_of type T=Bool in (true:T) end})|},
+    ),
     inconsistent_typecheck(
       "Following a type alias still selects from the type",
       {|module M = { type T = (a = Int); module T = { type a = Bool } } in if { type P = M.T; let x : P.a = 1 }.x then 1 else 2|},
