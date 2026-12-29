@@ -1195,20 +1195,23 @@ let caret_token = (z: t): option(Token.t) =>
   | None => neighbor_token(Right, z)
   };
 
-/* At the end of an unfinished comment the caret is Outer. A hole
-   at the same column contributes no text to the next insertion. */
-let rec in_comment = (z: t) =>
+/* Holes at the same column contribute no characters. Look across
+   them for a comment edge before deciding what a hash does. */
+let rec beside_comment = (~closed, d, z: t) =>
+  switch (Siblings.neighbor(d, z.relatives.siblings)) {
+  | Some(Secondary({ content: Comment(_), _ })) when closed => Some(z)
+  | Some(p) when !closed && Piece.is_unclosed_comment(p) => Some(z)
+  | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
+    Option.bind(move(d, z), ~f=beside_comment(~closed, d))
+  | Some(_) /* An actual character intervenes. */
+  | None => None
+  };
+
+let in_comment = (z: t) =>
   switch (z.caret) {
   | Inner(_) =>
     Option.exists(caret_token(z), ~f=Token.is_comment) ? Some(z) : None
-  | Outer =>
-    switch (Siblings.neighbor(Left, z.relatives.siblings)) {
-    | Some(p) when Piece.is_unclosed_comment(p) => Some(z)
-    | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
-      Option.bind(move(Left, z), ~f=in_comment)
-    | Some(_) /* An actual character intervenes. */
-    | None => None
-    }
+  | Outer => beside_comment(~closed=false, Left, z)
   };
 
 /* Caret (and any selection) within one string or quoted label, where an

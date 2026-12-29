@@ -903,6 +903,16 @@ let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     let hash = keyboard && Token.is_comment_delim(char);
+    let z =
+      if (hash && z.caret == Outer) {
+        let at_close = d => Zipper.beside_comment(~closed=true, d, z);
+        switch (at_close(Right)) {
+        | Some(z) => z
+        | None => Option.value(at_close(Left), ~default=z)
+        };
+      } else {
+        z;
+      };
     let closes = t =>
       Token.closing_quote(char, t) || hash && closed_comment(t);
     switch (z.caret, neighbor_tokens(z)) {

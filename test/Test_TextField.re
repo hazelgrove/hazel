@@ -652,6 +652,22 @@ let repair =
           backspace,
         ],
       );
+      /* Removing a hash can leave a hole between two comments.
+         The field has the same position as in the pasted spelling. */
+      List.iter([(3, 2, del), (2, 3, backspace)], ~f=((i, j, erase)) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          [
+            Edit(Paste("####3#")),
+            Edit(Select(PointToPoint((at(i), at(j))))),
+            erase,
+            key,
+            Undo,
+            Redo,
+          ],
+        )
+      );
       List.iter(
         ["# a #3 b #\ny", "# a #3 b #", "# a #3#b#c#d#"],
         ~f=text => {

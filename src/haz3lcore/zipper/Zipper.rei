@@ -83,6 +83,8 @@ let representative_piece: t => option((Piece.t, Util.Direction.t));
 let caret_token: t => option(string);
 /* The same text position inside a comment, including its unfinished end. */
 let in_comment: t => option(t);
+/* Reach the given comment edge through zero-width holes. */
+let beside_comment: (~closed: bool, Util.Direction.t, t) => option(t);
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
