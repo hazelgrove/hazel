@@ -525,6 +525,21 @@ let examples = [
     "A constructor applied at a named type",
     "let x : Option(Option(Int)) = Some(Some(1)) in x",
   ),
+  test_case(
+    "A constructor as an argument with a named result",
+    `Quick,
+    () => {
+      let e = elaborated("option_bind(None, Some)");
+      List.iter(
+        [true, false],
+        ~f=quantifiers => {
+          let display = shown_with(~casts=true, ~quantifiers, ());
+          ignore(hides_only_what_is_switched_off(display, e));
+          ignore(reads_back(display, e));
+        },
+      );
+    },
+  ),
   module_elaboration(
     "A module with only a type",
     "module M : { type U = Int } = { type U = Int } in M",

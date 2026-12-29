@@ -852,11 +852,24 @@ let hides_only_what_is_switched_off = (display, program) => {
     ExpToSegment.Settings.cut_types: false,
   };
   let shown = shown_program(display, program);
-  /* An elaborated type may be written out where its name is still
-     readable, e.g. the sum for Option(Int). Naming precedes even the
-     switch for implicit binders, whose names can occur in arguments.
-     Require those exact names and arguments in the display. */
-  let named = Naming.exp(ExpToSegment.in_scope_everywhere, program);
+  /* Judge what the cast adds while the constructor and the cast
+     still carry their full types. Giving just the latter its name
+     (e.g. Option) can make the same type look different. Count only
+     the type arguments of the constructor that will be visible. */
+  let visible = x =>
+    display.show_implicit_quantifiers
+      ? x : ImplicitQuantification.strip_exp_head(x);
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Asc(x, t) when Ascriptions.says_nothing_new(visible(x), t) =>
+      continue(x)
+    | _ => continue(e)
+    };
+  /* Even a hidden binder can name part of a shown type argument. */
+  let named =
+    program
+    |> Exp.map_term(~f_exp)
+    |> Naming.exp(ExpToSegment.in_scope_everywhere);
   Printed.equal.exp(
     without_hidden(display, named),
     without_hidden(display, shown),
