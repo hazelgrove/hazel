@@ -86,6 +86,7 @@ let unbox_constructor_agrees_with_arity = {
           `Arrow_ascribed,
           `Arrow_applied,
           `Poly_ascribed,
+          `Poly_applied,
         ]),
       )
     );
@@ -115,6 +116,14 @@ let unbox_constructor_agrees_with_arity = {
         let a = TPat.var("a");
         let ty = Typ.poly(a, sum_ty(ctor_name, None));
         Exp.asc(Exp.constructor(ctor_name, Some(Some(ty))), ty);
+      | `Poly_applied =>
+        let a = TPat.var("a");
+        let ty = Typ.poly(a, sum_ty(ctor_name, None));
+        Exp.ap(
+          Forward,
+          Exp.constructor(ctor_name, Some(Some(ty))),
+          Exp.int(1),
+        );
       };
     let no_arg = Unboxing.unbox(SumNoArg(pat_name), expr);
     let with_arg = Unboxing.unbox(SumWithArg(pat_name), expr);
@@ -122,7 +131,8 @@ let unbox_constructor_agrees_with_arity = {
     | `Nullary =>
       Poly.equal(no_arg, same ? Unboxing.Matches() : DoesNotMatch)
       && Poly.equal(with_arg, Unboxing.DoesNotMatch)
-    | `Nullary_applied =>
+    | `Nullary_applied
+    | `Poly_applied =>
       Poly.equal(no_arg, Unboxing.IndetMatch)
       && Poly.equal(with_arg, Unboxing.IndetMatch)
     | `Arrow_ascribed

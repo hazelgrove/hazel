@@ -892,6 +892,57 @@ let operator_cast_preserves_failure = {
   );
 };
 
+/* Calling a non-function value cast to an arrow type keeps the failed arrow
+   cast on the callee instead of stripping it onto the argument and result. */
+let non_function_arrow_cast_stays_on_callee = {
+  let gen_callee =
+    QCheck.Gen.(
+      oneof_list([
+        ("", "1"),
+        ("", "true"),
+        ("", {|"hi"|}),
+        ("", "(1, 2)"),
+        ("", "[1, 2]"),
+        ("", "1 :: ?"),
+        ("", "typfun a -> 1"),
+        ("", "(1 : String)"),
+        ("", "(? : String)"),
+        ("type S = + N + C(Int) in ", "N"),
+        ("type S = + N + C(Int) in ", "C(1)"),
+        ("type S(a) = + N + C(a) in ", "N"),
+        ("type S(a) = + N + C(a) in ", "C"),
+      ])
+    );
+  let holds = ((prelude, callee)) => {
+    let src =
+      Printf.sprintf(
+        "%slet f : ? = %s in (f : String -> Bool)(99)",
+        prelude,
+        callee,
+      );
+    let v = parse_and_evaluate(src);
+    switch (v.term) {
+    | Ap(_, { term: Asc(_, { term: Arrow(_, _), _ }), _ } as fn, _)
+        when Option.is_none(Ascriptions.cast_function(fn)) =>
+      true
+    /* Stripping the cast leaves an outer Asc(_, Bool) or bare Ap. */
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "%s\nexpected Ap(Asc(_, Arrow), _), got: %s",
+        src,
+        Exp.show(v),
+      )
+    };
+  };
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=100,
+    "calling a non-function under an arrow cast keeps the failed cast on the callee",
+    QCheck.make(~print=((p, c)) => p ++ c, gen_callee),
+    holds,
+  );
+};
+
 let tests = (
   "Ascriptions",
   memo_tests
@@ -902,6 +953,7 @@ let tests = (
   @ same_object_when_already_typed
   @ label_hole_cast_keeps_later_conflict
   @ operator_cast_preserves_failure
+  @ non_function_arrow_cast_stays_on_callee
   @ [
     cast_case(
       "a partial application under an arrow cast casts its argument",
