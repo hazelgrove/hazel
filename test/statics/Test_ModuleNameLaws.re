@@ -676,6 +676,39 @@ let quoted = d => {
   ignore(clean(again));
 };
 
+/* Evaluation has no lexical typing context. A module retained in the
+   result must be readable on its own, including annotations in a quote.
+   Projecting a known field forces a cast that compares those annotations. */
+let proof_result = d => {
+  let (local, selected) =
+    d.other_first
+      ? (fmt("type U=%s in ", ground(d)), "U")
+      : (
+        fmt("module A=%s in ", literal(d)),
+        path(d, "A") ++ "." ++ snd(leaf(d)),
+      );
+  let proof = t =>
+    fmt("type P=proof_of (%s:%s)==%s end", witness(d), t, witness(d));
+  let rhs = fmt("%s{%s;let y=1}", local, proof(selected));
+  let c = clean(rhs);
+  let printed = value(c);
+  let again = check(printed);
+  if (!List.is_empty(again.errors)) {
+    fail(
+      rhs,
+      "a result mentions a local name\n"
+      ++ printed
+      ++ "\n"
+      ++ String.concat(~sep="\n", again.errors),
+    );
+  };
+  let view = fmt("{%s;let y:Int}", proof(ground(d)));
+  let get = module_ => client("", module_, fmt("(it:%s).y", view));
+  List.iter([get(rhs), get(printed)], ~f=source =>
+    expect(source, "reading the checked module", "1", value(clean(source)))
+  );
+};
+
 /* Shadowing changes what can be written, never the binding meant by a
    reference which was already checked. */
 let shadowing = d => {
@@ -1294,6 +1327,18 @@ let entries = [
     ],
     "equality sees functions in a value through the recursive owner",
     recursive_comparison,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("module annotations", d => !d.other_first),
+      ("type annotations", d => d.other_first),
+    ],
+    "a proof keeps its meaning when printed and when projected",
+    proof_result,
   ),
 ];
 
