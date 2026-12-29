@@ -74,28 +74,54 @@ let add_missing_info = Map.add_missing_info;
    proposition is read back from a value. Keep the constructor the
    checker chose at this occurrence, including its type arguments.
    A second sum can declare the same name and a module can hide it. */
-let checked_constructors = (m, ty) =>
-  if (!Typ.has_proof(ty)) {
+let quoted_constructor = (e: Exp.t) =>
+  switch (e.term, e.annotation.quoted) {
+  | (Constructor(_, None), Some(FreeName(_))) => true
+  | _ => false
+  };
+
+/* Keep a proposition without such a constructor, including all the
+   types it carries. Rebuilding it at every enclosing proof would also
+   make the scope checks walk the same inner types again. Only the
+   presence of a constructor is independent of the checker's map. */
+let has_quoted_constructor =
+  TypWalk.somewhere(~in_proofs=true, ty =>
+    switch (Typ.term_of(ty)) {
+    | ProofOf(e) =>
+      let found = ref(false);
+      let f_exp = (continue, e) => {
+        found := found^ || quoted_constructor(e);
+        found^ ? e : continue(e);
+      };
+      ignore(Exp.map_term(~f_exp, ~f_typ=(_, t) => t, e): Exp.t);
+      found^;
+    | _ => false
+    }
+  );
+
+let checked_constructors = (m, ty) => {
+  let f_exp = (continue, e) =>
+    if (quoted_constructor(e)) {
+      switch (Map.lookup_exp(Exp.rep_id(e), m)) {
+      | Some(info) => info.elab_term
+      | None => e
+      };
+    } else {
+      continue(e);
+    };
+  if (!Typ.has_proof(ty) || !has_quoted_constructor(ty)) {
     ty;
   } else {
-    let f_exp = (continue, e: Exp.t) =>
-      switch (e.term, e.annotation.quoted) {
-      | (Constructor(_, None), Some(FreeName(_))) =>
-        switch (Map.lookup_exp(Exp.rep_id(e), m)) {
-        | Some(info) => info.elab_term
-        | None => e
-        }
-      | _ => continue(e)
-      };
     Typ.map_term(
       ~f_exp,
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          Typ.has_proof(ty) ? continue(ty) : ty
+          has_quoted_constructor(ty) ? continue(ty) : ty
         ),
       ty,
     );
   };
+};
 
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.

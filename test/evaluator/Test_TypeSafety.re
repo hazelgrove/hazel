@@ -1744,6 +1744,12 @@ let tests = (
       ~require_complete=true,
       "module M={let y=true} in type S=+M in {type P=proof_of M==M end}",
     ),
+    /* Only the annotation inside the outer proposition quotes M. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module M={let y=true} in type S=+M in {type P=proof_of let _=([]:[proof_of M==M end]) in true end}",
+    ),
     holds_of(
       ~require_complete=true,
       "module M={let y=true} in type S=+M(Int) in type U=+M(Bool) in let p:proof_of (M(1):S)==(M(1):S) end=proof_object (M(1):S)==(M(1):S) end in 1",
