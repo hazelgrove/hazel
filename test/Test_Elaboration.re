@@ -1974,6 +1974,10 @@ module RuntimeSafeElaboration = {
 
   let alias_tests = [
     erroneous_names_no_alias(
+      "a free type name in a theorem statement",
+      "theorem t = use x in () in ()",
+    ),
+    erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",
     ),
