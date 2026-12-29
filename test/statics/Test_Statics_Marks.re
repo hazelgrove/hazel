@@ -587,7 +587,12 @@ let misfit_case = {
     let sub = shape(~vars, ~binder_idx, fuel - 1);
     let unchanged_leaf = oneof_list(["String", ...vars], rs);
     if (fuel <= 0) {
-      ("Int", "Bool", "leaf");
+      let ana_leaf =
+        switch (vars) {
+        | [] => "Int"
+        | [_, ..._] => bool(rs) ? oneof_list(vars, rs) : "Int"
+        };
+      (ana_leaf, "Bool", "leaf");
     } else {
       switch (int_bound(7, rs)) {
       | 0 =>
@@ -624,7 +629,8 @@ let misfit_case = {
         );
       | 4 =>
         let v_ana = Printf.sprintf("a%d", binder_idx);
-        let v_ann = bool(rs) ? Printf.sprintf("b%d", binder_idx) : v_ana;
+        let v_ann =
+          int_bound(3, rs) > 0 ? Printf.sprintf("b%d", binder_idx) : v_ana;
         let (ana, ann, _) =
           shape(
             ~vars=[v_ana, ...vars],
@@ -641,9 +647,17 @@ let misfit_case = {
         );
       | 5 =>
         let v_ana = Printf.sprintf("r%d", binder_idx);
-        let v_ann = bool(rs) ? Printf.sprintf("s%d", binder_idx) : v_ana;
+        let v_ann =
+          int_bound(3, rs) > 0 ? Printf.sprintf("s%d", binder_idx) : v_ana;
         let (ana, ann, _) =
-          shape(~vars, ~binder_idx=binder_idx + 1, fuel - 1, rs);
+          shape(
+            ~vars=[v_ana, ...vars],
+            ~binder_idx=binder_idx + 1,
+            fuel - 1,
+            rs,
+          );
+        let ann =
+          String.substr_replace_all(ann, ~pattern=v_ana, ~with_=v_ann);
         (
           Printf.sprintf("(rec %s -> (+ N + C(%s, %s)))", v_ana, ana, v_ana),
           Printf.sprintf("(rec %s -> (+ N + C(%s, %s)))", v_ann, ann, v_ann),
@@ -734,10 +748,15 @@ let misfit_marks_the_changed_leaf = ((ana, ann, _kind, in_pat)) => {
       /* Any larger node means localization failed to step down to the leaf. */
       | _ => false
       };
+    let ana_in_scope =
+      List.for_all(Typ.free_vars(exp_ana), ~f=v =>
+        Option.is_some(Ctx.lookup_tvar(ctx, v))
+      );
     is_bool_leaf
+    && ana_in_scope
     && !Typ.is_consistent(ctx, exp_ana, exp_syn)
     || QCheck.Test.fail_reportf(
-         "expected Bool leaf mark, got %s (ana=%s, syn=%s) in: %s",
+         "expected in-scope Bool leaf mark, got %s (ana=%s, syn=%s) in: %s",
          Typ.pretty_print(marked),
          Typ.pretty_print(exp_ana),
          Typ.pretty_print(exp_syn),

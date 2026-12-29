@@ -361,7 +361,7 @@ let print_program = ({ defs, start, value, steps }) => {
       )
     | Applied_unnamed_clash(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun ?, a -> fun (w : a) -> w in let f : poly a, b -> b -> a = h in let h : ? = %s in let %s = f@<%s, ?>(h) in ",
+        "let h0 : ? = typfun ?, ? -> fun w -> w in let h1 : ? = (h0 : poly ?, a -> a -> a) in let f : poly a, b -> b -> b = h1 in let h : ? = %s in let %s = f@<Int, %s>(h) in ",
         x,
         y,
         print(ty),

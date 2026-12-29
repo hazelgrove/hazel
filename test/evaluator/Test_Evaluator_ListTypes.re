@@ -779,7 +779,7 @@ let in_a_row = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
   let base = random_ty(~depth=1, rs);
-  let (hold, value) =
+  let (hold, value_tmpl) =
     one([
       ("%", "%"),
       ("[%]", "[%]"),
@@ -788,7 +788,7 @@ let in_a_row = (rs): (string, string) => {
     ]);
   let at = (hold, part) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=part);
-  let value = at(value, exp(~size=0, base, rs));
+  let value = at(value_tmpl, exp(~size=0, base, rs));
   /* Two or three types by turns, as those that agree are one: what was lifted at
      the one label is lifted again at the other. */
   let turns =
@@ -814,15 +814,13 @@ let in_a_row = (rs): (string, string) => {
       | Hole => Int
       | ty => ty
       };
-    let asym_turns = List.map([print_ty(non_hole), "(a=?)"], ~f=at(hold));
+    let asym_turns = List.map(["(a=?)", print_ty(non_hole)], ~f=at(hold));
+    let off = below(2, rs);
     let asym_row =
       List.init(3 + below(3, rs), ~f=i =>
-        List.nth_exn(
-          asym_turns,
-          (i + below(2, rs)) % List.length(asym_turns),
-        )
+        List.nth_exn(asym_turns, (i + off) % List.length(asym_turns))
       );
-    let asym_value = at(value, exp(~size=0, non_hole, rs));
+    let asym_value = at(value_tmpl, exp(~size=0, non_hole, rs));
     let asym_one_by_one =
       f("let x : ? = %s in\n", asym_value)
       ++ String.concat(
@@ -841,33 +839,36 @@ let in_a_row = (rs): (string, string) => {
       asym_one_by_one,
     );
   | 2 =>
-    /* Higher-order contravariant list casts: casting `h` from `([Int] -> ?) -> ?`
-       to `([?] -> ?) -> ?` passes its argument's list through `[?]` then `[Int]`
-       in reverse order, testing contravariant list-element overrides. */
-    let arg_ty = List(random_ty(~depth=1, rs));
-    let less_ty = List(less(random_ty(~depth=1, rs), rs));
+    /* First-order arrow cast inside a function body: casting `h` from
+       `? -> ([?] -> ?)` to `? -> ([Int] -> ?)` exercises `overrides` on the
+       inner `Arrow`'s contravariant parameter (`[Int]` first, then `[?]`).
+       Under a covariant-parameter bug, the two arrow casts merge into
+       `[Int] -> ?`, leaving the returned list carrying `Int` instead of `?`. */
+    let elem =
+      switch (random_ty(~depth=1, rs)) {
+      | Hole => Int
+      | ty => ty
+      };
+    let arg_ty = List(elem);
+    let less_ty = List(Hole);
     let ho_row =
       below(2, rs) == 0
-        ? [print_ty(arg_ty), print_ty(less_ty)]
-        : [print_ty(less_ty), print_ty(arg_ty)];
+        ? [print_ty(less_ty), print_ty(arg_ty)]
+        : [print_ty(arg_ty), print_ty(less_ty)];
     let list_val = exp(~size=1, arg_ty, rs);
-    let probe = {|(fun (xs : ?) -> ("a" : ?) :: xs)|};
     (
       f(
-        "(%s)(%s)",
+        "(%s)(1)(%s)",
         casts(
-          List.map(ho_row, ~f=ty => f("((%s -> ?) -> ?)", ty)),
-          ~init=f("(fun (g : ?) -> g(%s))", list_val),
+          List.map(ho_row, ~f=ty => f("(? -> (%s -> ?))", ty)),
+          ~init="(fun (_ : ?) -> (fun (xs : ?) -> xs))",
         ),
-        probe,
+        list_val,
       ),
       f(
-        "let g : ? = %s in\n%sg(%s)",
-        probe,
+        "let f : ? = (fun (xs : ?) -> xs) in\n%sf(%s)",
         String.concat(
-          List.map(List.rev(ho_row), ~f=ty =>
-            f("let g : ? = (g : %s -> ?) in\n", ty)
-          ),
+          List.map(ho_row, ~f=f("let f : ? = (f : %s -> ?) in\n")),
         ),
         list_val,
       ),

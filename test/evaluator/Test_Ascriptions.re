@@ -910,9 +910,10 @@ let tests = (
     ),
     cast_case(
       "a type function with an unnamed binder avoids capturing a later binder",
-      ~expect={|"hi":Int|},
-      {|let h : ? = typfun ?, a -> fun (x : a) -> x in
-let f : poly a, b -> b -> a = h in
+      ~expect={|"hi"|},
+      {|let h0 : ? = typfun ?, ? -> fun x -> x in
+let h1 : ? = (h0 : poly ?, a -> a -> a) in
+let f : poly a, b -> b -> b = h1 in
 f@<Int, String>("hi")|},
     ),
     test_case(
