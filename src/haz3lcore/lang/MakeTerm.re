@@ -1408,8 +1408,8 @@ let cached = (memo, sort, t: Tile.t, read) => {
   | Some(old)
       when
         Sort.equal(sort, old.sort)
-        && Poly.equal(secondary, old.secondary)
-        && Poly.equal(masks, old.masks) =>
+        && IdTagged.IdTag.equal_secondary_runs(secondary, old.secondary)
+        && IdTagged.IdTag.equal_incomplete_tiles(masks, old.masks) =>
     Writes.put(old.replay);
     old.value;
   | _ =>
