@@ -5,6 +5,8 @@ let comment_pieces: ref(int);
 let comment_bytes: ref(int);
 type t = ZipperBase.t;
 
+/* Read a literal opener without reassociating a partial program. */
+let comments: (~root: Sort.t, t) => t;
 let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;
 /* The settled code that typing its tokens from left to right makes,
    or None if that leaves something unfinished */

@@ -1374,6 +1374,11 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
   find(0, apart);
 };
 
+/* Between keys of one paste, the reader may have set aside part of
+   a form. Only the comment boundary is available to repair here. */
+let comments = (~root, z) =>
+  recut_comments(~root, ~d=Right, `Pair, Zipper.zip(z), z);
+
 /* What is finished holds together as its text is read, not as its forms were
    before: of `(a, c)` with a pair of brackets around its `(a`, the first `)` is
    the inner one's. So the whole text is read, and if that finishes it, the code is

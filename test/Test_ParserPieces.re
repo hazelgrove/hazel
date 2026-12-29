@@ -1441,5 +1441,32 @@ let tests = (
       arb_exp_text(~fuel=2, ()),
       x =>
       lengthen(exp_text(x))
+    )
+  @ [
+    Alcotest.test_case(
+      "an unfinished comment cannot rejoin words across a cut",
+      `Quick,
+      () => {
+        List.iter([Sort.Exp, Drv(Exp), Mod], ~f=root =>
+          Alcotest.(check(bool))(
+            "same words",
+            true,
+            reads_as_whole(~min_segment_size=1, "let x rec; #", ~root),
+          )
+        );
+        let was = with_caret("a", 1);
+        Alcotest.(check(bool))(
+          "a paste after a word",
+          true,
+          reads_as_typed(
+            ~loading=true,
+            ~was,
+            ~zipper_init=was,
+            "^^probe(a + b) ; #",
+            ~root=Exp,
+          ),
+        );
+      },
     ),
+  ],
 );

@@ -408,13 +408,14 @@ let type_text =
       (z, c) =>
         Insert.go(~auto_indent, ~apart, c, z, ~root)
         |> Option.map(~f=z' => {
-             /* A literal opener can meet a later close. Settle its
-                boundary before deciding where the next key belongs. */
+             let z' = step(~was=z, z', ~root);
              let z' =
                switch (Token.comment(c)) {
-               | Some(UnclosedComment(_)) => go(~was=z, z', ~root)
-               | Some(Comment(_) | Whitespace(_))
-               | None => step(~was=z, z', ~root)
+               | Some(UnclosedComment(_))
+                   when Option.is_some(Zipper.in_comment(z')) =>
+                 Reassociate.comments(~root, z')
+               | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+               | None => z'
                };
              defer_triggers ? z' : trigger(~loading, z', ~root);
            }),
