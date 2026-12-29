@@ -733,49 +733,41 @@ let set_focus = (z: t, d: Direction.t): t => {
   };
 };
 
+/* An Inner offset belongs to the shard immediately to the right of
+   the caret. At the left end the selection already starts there. At
+   the right end put its last shard on the right before reassembling.
+   That shard may become an enclosing delimiter, with no right sibling. */
 let directional_unselect = (d: Direction.t, z: t): t => {
-  let landing_at_anchor = d != z.selection.focus;
-  /* Determine the target caret after unselect.
-   * Both caret and anchor_caret are CaretBase.t so no conversion needed. */
-  let target_caret =
-    if (landing_at_anchor) {
-      z.selection.anchor_caret;
-    } else {
-      z.caret;
+  let caret = d == z.selection.focus ? z.caret : z.selection.anchor_caret;
+  let (selection, relatives) =
+    switch (d, caret) {
+    | (Right, Inner(_)) =>
+      switch (
+        Selection.pop({
+          ...z.selection,
+          focus: Right,
+        })
+      ) {
+      | Some((last, rest)) => (
+          rest,
+          Relatives.push(Right, last, z.relatives),
+        )
+      | None => (z.selection, z.relatives)
+      }
+    | (Left, _)
+    | (Right, Outer) => (z.selection, z.relatives)
     };
-  let selection = {
-    ...z.selection,
-    focus: Direction.toggle(d),
-  };
-  let z =
-    unselect({
-      ...z,
-      selection,
-    });
-  let z = {
+  unselect({
     ...z,
-    caret: target_caret,
-  };
-  /* Inner(n) references the right neighbor. After unselect, if the
-   * referenced piece ended up in left siblings instead, move it right. */
-  switch (target_caret) {
-  | Inner(_)
-      when Option.is_none(Siblings.neighbor(Right, z.relatives.siblings)) =>
-    switch (Relatives.pop(Left, z.relatives)) {
-    | Some((p, relatives)) =>
-      let relatives = Relatives.push(Right, p, relatives);
-      {
-        ...z,
-        relatives,
-      };
-    | None => z
-    }
-  | _ => z
-  };
+    caret,
+    relatives,
+    selection: {
+      ...selection,
+      focus: Direction.toggle(d),
+    },
+  });
 };
 
-/* Leaves an Inner caret uncorrected: for callers that set the caret next, as a
-   jump does. Otherwise use Move.unselect_at_focus. */
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);
@@ -1158,6 +1150,27 @@ module Caret = {
   type t = ZipperBase.caret;
 };
 
+/* Move the caret over `n` characters of the tokens that touch it, to between
+ * two tokens or into one. */
+let rec move_over = (d: Direction.t, n: int, z: t): option(t) =>
+  if (n < 0) {
+    move_over(Direction.toggle(d), - n, z);
+  } else if (n == 0) {
+    Some(z);
+  } else {
+    let length =
+      neighbor_token(d, z) |> Option.value_map(~default=0, ~f=Token.length);
+    if (length <= n) {
+      Option.bind(move(d, z), ~f=move_over(d, n - length));
+    } else {
+      switch (d) {
+      | Right => Some(Caret.set(Inner(n - 1), z))
+      | Left =>
+        move(Left, z) |> Option.map(~f=Caret.set(Inner(length - n - 1)))
+      };
+    };
+  };
+
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
@@ -1182,7 +1195,9 @@ let text_linebreak_on = (d: Direction.t, z: t): bool =>
     | Left => String.is_suffix(before, ~suffix="\n")
     | Right => String.is_prefix(after, ~prefix="\n")
     };
-  | _ => linebreak_on(d, generalized_neighbors(z))
+  /* A linebreak beside this token is still beyond its edge. */
+  | (Inner(_), _) => false
+  | (Outer, _) => linebreak_on(d, generalized_neighbors(z))
   };
 
 /* Token-wise Home/End remains cheap on code; within multiline tokens
