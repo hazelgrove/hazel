@@ -216,16 +216,6 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   | _ => Some(z)
   };
 
-let is_multiline_comment: option(Piece.t) => bool =
-  fun
-  | Some(Secondary(w))
-      when
-        Secondary.is_comment(w)
-        && String.contains(Secondary.get_string(w.content), '\n') =>
-    true
-  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
-  | None => false;
-
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
  * comment, Select.to_linebreak steps by character and stops at the
  * comment's internal linebreak; normalizing keeps the rest of the comment.
@@ -241,7 +231,8 @@ let delete_to_line_start = (z: t, ~root) => {
     | (Inner(_) | Outer, _) => None
     };
   let row_start = ((left, _) as neighbors) =>
-    Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
+    Zipper.linebreak_on(Left, neighbors)
+    || Option.exists(left, ~f=Piece.is_multiline_comment);
   let rec select_chars = (n, z) =>
     n <= 0
       ? Some(z)
@@ -263,7 +254,7 @@ let delete_to_line_start = (z: t, ~root) => {
   let z = Option.value_map(removed, ~default=z, ~f=fst);
   let removed_in_comment =
     switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
-    | (Outer, left) when is_multiline_comment(left) =>
+    | (Outer, left) when Option.exists(left, ~f=Piece.is_multiline_comment) =>
       let* z = Move.by_char(Left, z);
       let* z = Select.to_linebreak(Left, z);
       delete_selection(z, ~root);

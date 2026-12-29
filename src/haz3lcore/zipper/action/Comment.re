@@ -36,18 +36,7 @@ let classify = (seg: Segment.t): line_class => {
    per line already carries the exact spaces of the original lines,
    either side of the opening delimiter. */
 let uncommented_text = (seg: Segment.t) => {
-  let auto_indent =
-    List.exists(
-      seg,
-      ~f=
-        fun
-        | Piece.Secondary({ content: Comment(text), _ }) =>
-          String.contains(text, '\n')
-        | Secondary({ content: Whitespace(_) | UnclosedComment(_), _ })
-        | Grout(_)
-        | Tile(_)
-        | Projector(_) => false,
-    );
+  let auto_indent = List.exists(seg, ~f=Piece.is_multiline_comment);
   let dedent_rows = text =>
     String.split(text, ~on='\n')
     |> List.mapi(~f=(i, line) =>
