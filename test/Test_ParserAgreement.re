@@ -573,6 +573,8 @@ let found = [
       "theorem (t) = true in 0",
       "theorem t : Bool = true in 0",
       "theorem t@<a> = true in 0",
+      "theorem M.C = true in 0",
+      "theorem M.N.C(x) = true in 0",
       "theorem ^^fold(x) = 1 in x",
       "( A :: theorem ^^fold(x) = 1 in x )",
       "{let x=1 ; theorem ^^fold(x) = 1 in x }",

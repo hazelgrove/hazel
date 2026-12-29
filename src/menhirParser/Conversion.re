@@ -1481,6 +1481,7 @@ and Hyp: {
     | ListPat(_)
     | ApPat(_)
     | TypeParamsPat(_)
+    | QualifiedPat(_)
     | TupLabelPat(_)
     | LabelPat(_)
     | ExplicitNonlabelPat => multi_hole([Pat(Pat.of_menhir_ast(pat))])
