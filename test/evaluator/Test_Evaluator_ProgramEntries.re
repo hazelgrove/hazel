@@ -36,11 +36,9 @@ let random_laws =
     ~quick=3,
     ~count=500,
     "random programs",
-    /* Without the fault below */
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      module_types: false,
       size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
     }),
   )
@@ -55,19 +53,12 @@ let random_laws =
       ),
     );
 
-/* The module is elaborated with an ascription around it, which its entry has
-   and the program does not. Repaired by the new modules. */
-let tuple_type_of_module = () =>
-  Test_Evaluator_Prelude.parse_exp(
-    "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
-  )
-  |> ProgramEntries.differences
-  |> List.is_empty;
-
 /* Forms that the others seldom or never have */
 let forms = () =>
   List.iter(
     [
+      /* The tuple type crosses the module boundary inside an ascription. */
+      "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "1 2 3",
       "hint \"a\" ++ \"b\" test true end",
       "let y = 1 in proof_object y == 3 end",
@@ -81,6 +72,11 @@ let forms = () =>
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
       "let p : (a=(y=Int)) = { let y = 1 } in p",
       "let p : (a=(b=Int), c=Int) = (1, 2) in p",
+      /* A cast inside an inserted tuple, and a fixpoint around one */
+      "type T = + C((a=?)) in C(1)",
+      "type T = + C((a=(b=?)), Int) in C(1, 2)",
+      "let f : (a=?) = fun n -> f in f",
+      "let f : (a=(b=?)) = typfun t -> f in f",
       /* Arguments that are cast inside a tuple or parentheses */
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f(v, 2)",
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
@@ -156,10 +152,6 @@ let tests = (
   [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
-    Test_Evaluator_Prelude.known_fault(
-      "a tuple type out of a module, inside an ascribed tuple",
-      tuple_type_of_module,
-    ),
   ]
   @ random_laws
   @ quick_programs,

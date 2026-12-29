@@ -29,3 +29,8 @@ let temp: term => t;
    a second id, which is nowhere in the program: [names_module]. */
 let to_pat: t => TermBase.Pat.t;
 let names_module: TermBase.Pat.t => bool;
+
+/* Mark a module's let name and distinguish both kinds of module binding
+   from an ordinary let that can take a field of its own name. */
+let mark_member: TermBase.Pat.t => TermBase.Pat.t;
+let binds_whole: TermBase.Pat.t => bool;
