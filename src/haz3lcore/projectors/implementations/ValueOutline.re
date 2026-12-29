@@ -1023,9 +1023,10 @@ let no_folds = {
   shown: [],
 };
 
-/* What is known about one value. The printer is no part of the key: it is
-   the one constant ProjectorInfo.utility, with fixed settings. */
+/* What is known about one value. The printer varies only in
+   `show_implicit_quantifiers`, so that flag is part of the key. */
 type seen = {
+  show_implicit_quantifiers: bool,
   fingerprint: int,
   root: node,
   mutable fits: list(((int, int), base)),
@@ -1177,19 +1178,27 @@ let fingerprint = (exp: Exp.t): int => {
 
 /* An edit re-runs the program and makes every value afresh, most of them
    the same as before: those keep what is known about them. */
-let seen = (u, exp: Exp.t): seen =>
-  switch (List.find(values^, ~f=((e, _)) => phys_equal(e, exp))) {
+let seen = (u: ProjectorBase.utility, exp: Exp.t): seen => {
+  let show_iq = u.show_implicit_quantifiers;
+  switch (
+    List.find(values^, ~f=((e, s)) =>
+      s.show_implicit_quantifiers == show_iq && phys_equal(e, exp)
+    )
+  ) {
   | Some((_, s)) => s
   | None =>
     let fingerprint = fingerprint(exp);
     let s =
       switch (
         List.find(values^, ~f=((e, s)) =>
-          s.fingerprint == fingerprint && prints_same(e, exp)
+          s.show_implicit_quantifiers == show_iq
+          && s.fingerprint == fingerprint
+          && prints_same(e, exp)
         )
       ) {
       | Some((_, s)) => s
       | None => {
+          show_implicit_quantifiers: show_iq,
           fingerprint,
           root: build(u, exp),
           fits: [],
@@ -1199,6 +1208,7 @@ let seen = (u, exp: Exp.t): seen =>
     values := [(exp, s), ...List.take(values^, max_values - 1)];
     s;
   };
+};
 
 let tree = (u, exp: Exp.t): node => seen(u, exp).root;
 
