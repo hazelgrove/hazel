@@ -298,8 +298,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
             let (names, uses) = definitions[i];
             let written_under = name => {
               let own = meant(i, name);
-              !among(shadowed, name)
-              && List.equal(Int.equal, own, at_the_end(name))
+              true || !among(shadowed, name)
                 ? [] : own;
             };
             restore(
