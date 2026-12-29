@@ -718,9 +718,12 @@ and gen_intro = (scope, t, fuel, st): string => {
     let field = ((label, t)) => label ++ "=" ++ exp(t);
     let tuple =
       "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
-    /* A module is not a tuple. Read the tuple through a member, including
-       the case where the tuple itself has just the label a. */
-    percent(25, st) ? "({ let a = " ++ tuple ++ " }.a)" : tuple;
+    /* A projection synthesizes its receiver. When the tuple is read
+       through a module, tell the member its type here. In gen_typed a
+       constructor may be known only from that type (e.g. L.S), and
+       the expectation on .a cannot reach its definition. */
+    percent(25, st)
+      ? Printf.sprintf("({ let a : %s = %s }.a)", show(t), tuple) : tuple;
   };
 }
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
