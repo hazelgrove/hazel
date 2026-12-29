@@ -28,7 +28,7 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
-    /* The request for this result, if one was sent. */
+    /* The request still able to change this result, until its first final answer. */
     asked: option(int),
     display,
     theorems: Theorems.Model.t,
@@ -232,15 +232,18 @@ module Update = {
       Model.takes_answer(request_id, model)
         ? update(~settings, action, model) : Updated.return_quiet(model)
     | (UpdateResult(result), _) =>
+      let (asked, pending_eval_ids) =
+        switch (result) {
+        | ProgramResult.ResultPending(_) =>
+          (model.asked, model.pending_eval_ids)
+        | ProgramResult.ResultOk(_)
+        | ProgramResult.ResultFail(_) => (None, Id.Map.empty)
+        };
       {
         ...model,
         result: Calc.NewValue(result),
-        pending_eval_ids:
-          switch (result) {
-          | ProgramResult.ResultPending(_) => model.pending_eval_ids
-          | ProgramResult.ResultOk(_)
-          | ProgramResult.ResultFail(_) => Id.Map.empty
-          },
+        asked,
+        pending_eval_ids,
       }
       |> Updated.return_quiet
     | (StartStreamingEval, _) =>
