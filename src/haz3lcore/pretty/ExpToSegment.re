@@ -6387,9 +6387,39 @@ let finish =
 };
 
 /* Printed as text, an unfinished term has no holes that nobody wrote (finish).
-   An editor needs one wherever an operand is missing: Skel.mk fails without. */
-let with_operand_holes: Segment.t => Segment.t =
-  heeding_grout(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())));
+   An editor needs one wherever an operand is missing: Skel.mk fails without.
+   That includes what a projector stands for, such as the folded body of a
+   function, which regrouting leaves alone. */
+let rec with_operand_holes = (seg: Segment.t): Segment.t =>
+  seg
+  |> heeding_grout(
+       Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+     )
+  |> Segment.map_deep(
+       List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Projector(pr) =>
+           Piece.Projector({
+             ...pr,
+             syntax: piece_with_operand_holes(pr.syntax),
+           })
+         | Grout(_)
+         | Secondary(_)
+         | Tile(_) => p
+         }
+       ),
+     )
+and piece_with_operand_holes = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile(t) => Tile(Tile.map_children(with_operand_holes, t))
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: piece_with_operand_holes(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
 
 /* Display segments must never contain two tile pieces claiming the same
    (id, shard): Segment.reassemble (run by PrettySegment.format during
