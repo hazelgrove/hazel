@@ -497,10 +497,10 @@ let after_delete = () => {
 
 /* Generate the text on each side of the cut along with its expected
    reading, without asking the editor where the clipboard starts. */
-let law = (name, cases) =>
+let law = (~count=60, name, cases) =>
   QuickAndSlow.law(
     ~quick=4,
-    ~count=60,
+    ~count,
     name,
     QCheck.make(~print=fst, cases),
     ((_, exercise)) => {
@@ -643,15 +643,16 @@ let hash_and_back = {
   let* head = oneof_list(["", "#\n", "#a\n", "1 #b\n+ ", "#x#\n"]);
   let* code =
     oneof_list([
-      "^^probe(1+2)",
-      "^^probe(1 + 2) * 3",
+      /* The parentheses of an invocation do not group. */
+      "(^^probe(1+2))",
+      "(^^probe(1 + 2)) * 3",
       "f(^^probe(1 + 2))",
-      "^^probe(^^probe(1) + 2)",
-      "^^fold(1) + ^^probe(2 * 3)",
-      "^^probe(^^fold(1) + 2)",
+      "(^^probe(^^probe(1) + 2))",
+      "^^fold(1) + (^^probe(2 * 3))",
+      "(^^probe(^^fold(1) + 2))",
       "^^probe(\"\")",
-      "^^probe(1 #y# + 2)",
-      "^^probe(let x = 1 in x)",
+      "(^^probe(1 #y# + 2))",
+      "(^^probe(let x = 1 in x))",
       "#^^probe(1)#",
       "#(1)#",
     ]);
@@ -1218,6 +1219,7 @@ let tests = (
       releases,
     )
   @ law(
+      ~count=3000,
       "A hash and its inverse leave probes, folds and their text",
       hash_and_back,
     ),

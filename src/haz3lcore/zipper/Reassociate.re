@@ -1735,16 +1735,15 @@ let edit_of = (changes): edit => {
   };
 };
 
-/* An invocation released from a comment can be anywhere in the new
-   code, not just immediately before the caret. Wait for its argument
+/* An invocation released from a comment, or written out where a comment now
+   begins, can be anywhere in the code. Wait for its argument
    to assemble, then do exactly what typing its final parenthesis
    would have done. The change must have touched the name or the argument. */
 let expand_released = ((_, (old, now), _), z: t) => {
   let closes =
     List.exists(old, ~f=unfinished) && !List.exists(now, ~f=unfinished);
-  if (!List.exists(old, ~f=comment)
-      || !closes
-      && !cut_comment(comment, old, now)) {
+  let cut = cut_comment(comment);
+  if (!(closes || cut(old, now) || cut(now, old))) {
     z;
   } else {
     let changed =
