@@ -4310,9 +4310,19 @@ let at_args = (fn, args) =>
 let sibling_names = (ctx, selection, owner, signature, label) => {
   let through =
     Option.is_some(selection) ? `Module(owner) : `Signature(owner);
-  let members = Sig.members(read_items(~owner=through, signature));
+  /* The normal form of an external definition already carries its
+     name. Only a reference to a sibling has a different name through
+     this owner. Open the signature that way only at such a reference. */
+  let members = Sig.members(ClosedSig.items(Sig.closed(signature)));
+  let through_owner =
+    lazy(Sig.members(read_items(~owner=through, signature)));
+  let sibling = label => {
+    let* raw = Sig.find_type_def(members, label);
+    has_member_ref(raw)
+      ? Sig.find_type_def(Lazy.force(through_owner), label) : None;
+  };
   let rec follow = (seen, label, args) =>
-    switch (Sig.find_type_def(members, label)) {
+    switch (sibling(label)) {
     | Some(def) when !Set.mem(seen, label) =>
       let (head, given) = head_and_args(def);
       let args = given @ args;
@@ -5445,6 +5455,11 @@ and module_head = (~rec_counter, ~forms=?, ctx, head) => {
       | Own(_)
       | Recursive =>
         let* found = Result.ok(find_entry(forms, ctx, head));
+        /* An entry's head is known before applying its arguments.
+           In particular a tuple stays a tuple. Instantiating all its
+           fields to ask this at every projection repeats the whole
+           definition at each step of a recursive family. */
+        let* () = Option.some_if(Ctx.may_be_module(found.head), ());
         let next =
           weak_head_normalize(
             ~rec_counter=rec_counter + 1,
@@ -6285,73 +6300,118 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
   };
 };
 
-/* A value binder can be the root of a path, so even an ordinary
-   parameter can change type scope. An expression in a proof or type hole
-   that uses and binds no names needs no resolution in any scope.
-   Remember this for its inner expressions too, which will in turn be
-   checked in their own scopes. VALID for good, by syntax alone. */
-let needs_resolution = (~paths_only) => {
-  let table = ObjectTable.create();
-  (exp: TermBase.Exp.t) => {
-    let found = ref(false);
-    let f_exp = (continue, e) => {
-      found :=
-        found^
-        || ObjectTable.find_or_add(table, e, () =>
-             switch ((e: TermBase.Exp.t).term) {
-             | Var(_)
-             | Constructor(_, None) => true
-             | _ =>
-               ignore(continue(e));
-               found^;
-             }
-           );
-      e;
-    };
-    let found_name = node => {
-      found := true;
-      node;
-    };
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (term_of(ty)) {
-        | Path(_) => found_name(ty)
-        | Var(_) when !paths_only => found_name(ty)
-        /* All other names occur in a part or a type pattern. */
-        | _ => found^ ? ty : continue(ty)
-        }
-      );
-    ignore(
-      TermBase.Exp.map_term(
-        ~f_exp,
-        ~f_typ,
-        ~f_tpat=
-          (continue, tp) => paths_only ? continue(tp) : found_name(tp),
-        exp,
-      ),
-    );
-    found^;
-  };
+/* Names read by a quotation. A variable bound inside the quotation
+   stays as written, even when used in another proof or type hole.
+   Remember each inner quotation's needs separately. When checked on
+   its own, it can use names local to the outer one. */
+type reads = {
+  types: bool,
+  paths: bool,
+  values: String.Set.t,
 };
 
-let reads_names = needs_resolution(~paths_only=false);
-let reads_paths = needs_resolution(~paths_only=true);
+let reads = {
+  let table = ObjectTable.create();
+  let rec read = exp =>
+    ObjectTable.find_or_add(
+      table,
+      exp,
+      () => {
+        let types = ref(false);
+        let paths = ref(false);
+        let values = ref(String.Set.empty);
+        let free = (ctx, x) =>
+          if (Option.is_none(Ctx.lookup_var(ctx, x))) {
+            values := Set.add(values^, x);
+          };
+        let value = (ctx, e: TermBase.Exp.t) => {
+          switch (e.term) {
+          | Var(x)
+          | Constructor(x, None) => free(ctx, x)
+          | Dot(_) => paths := true
+          | _ => ()
+          };
+          e;
+        };
+        let f_typ = (ctx, ty) => {
+          let f_exp = (_, inner) => {
+            let r: reads = read(inner);
+            types := types^ || r.types;
+            paths := paths^ || r.paths;
+            Set.iter(r.values, ~f=free(ctx));
+            inner;
+          };
+          let f_typ =
+            TypWalk.once((continue, ty) =>
+              switch (term_of(ty)) {
+              | Path(_) =>
+                paths := true;
+                ty;
+              | Var(_) =>
+                types := true;
+                ty;
+              | _ => continue(ty)
+              }
+            );
+          let f_tpat = (continue, tp) => {
+            types := true;
+            continue(tp);
+          };
+          ignore(map_term(~f_exp, ~f_typ, ~f_tpat, ty));
+          ty;
+        };
+        let f_binder = (ctx, _) => {
+          types := true;
+          ctx;
+        };
+        let f_decl = (ctx, tp, def) => (
+          f_binder(ctx, tp),
+          tp,
+          f_typ(ctx, def),
+        );
+        ignore(
+          map_types_in_exp(
+            ~value,
+            {
+              f_typ,
+              f_binder,
+              f_decl,
+            },
+            Ctx.empty,
+            exp,
+          ),
+        );
+        {
+          types: types^,
+          paths: paths^,
+          values: values^,
+        };
+      },
+    );
+  read;
+};
 
 /* A fresh value or constructor can hide a name in a proposition.
    With only type variables, only type bindings matter. */
-let resolution_scope = (ctx, exp) => {
-  let scope = Ctx.type_scope(ctx);
-  reads_paths(exp)
-    ? ctx.entries
-    : List.drop_while(
-        scope,
+let resolution_scope = (ctx: Ctx.t, exp) => {
+  let { types, paths, values } = reads(exp);
+  if (paths || !Set.is_empty(values)) {
+    Some(ctx.entries);
+  } else if (types) {
+    Some(
+      List.drop_while(
+        Ctx.type_scope(ctx),
         ~f=
           fun
           | Ctx.TVarEntry(_) => false
           | VarEntry(_)
           | LivelitEntry(_)
           | ConstructorEntry(_) => true,
-      );
+      ),
+    );
+  } else {
+    None;
+  };
 };
 
 /* Expressions as resolve_vars left them. VALID in the scope used to
@@ -6579,10 +6639,9 @@ and resolve_vars_in_items =
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  if (!reads_names(exp)) {
-    exp;
-  } else {
-    let scope = resolution_scope(ctx, exp);
+  switch (resolution_scope(ctx, exp)) {
+  | None => exp
+  | Some(scope) =>
     switch (ObjectTable.find(resolved_exps, exp)) {
     | Some((known, resolved)) when phys_equal(known, scope) => resolved
     | Some(_)
@@ -6601,7 +6660,7 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
       ObjectTable.set(resolved_exps, exp, (scope, resolved));
       ObjectTable.set(resolved_exps, resolved, (scope, resolved));
       resolved;
-    };
+    }
   };
 
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
