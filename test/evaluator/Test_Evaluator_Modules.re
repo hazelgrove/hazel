@@ -1059,6 +1059,58 @@ let test_nested_modules_through_unknown =
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
       );
+      /* A missing T is assumed from the signature. Test the assumption
+         and both of its fillings, including a later cast through ?. */
+      List.iter(
+        [
+          (
+            "({ type T = ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
+            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          ),
+          (
+            "({ ?; let x = 1; type T = ? }:{ ? }:{ type T = Int; let x:Int }).x",
+            {|let m : { type T = ?; let x : Int; ? } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          ),
+          (
+            "1",
+            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in m.x|},
+          ),
+          (
+            "1",
+            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = ?; let x : Int }).x|},
+          ),
+          (
+            "1",
+            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { let x : Int }).x|},
+          ),
+          (
+            "1",
+            {|let m : { type T = Int; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          ),
+          (
+            "({ type T = Bool; let x = 1 }:{ type T = Int; let x:Int }).x",
+            {|let m : { type T = ?; let x : Int } = { type T=Bool; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          ),
+          (
+            "({ type T = (Int, ?); let x = 1 }:{ ? }:{ type T = (Int, Bool); let x:Int }).x",
+            {|let m : { type T = (Int, ?); let x : Int } = { type ? = Bool; let x = 1 } in ((m : ?) : { type T = (Int, Bool); let x : Int }).x|},
+          ),
+          (
+            "1",
+            {|let m : { type T = (Int, ?); let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = (?, ?); let x : Int }).x|},
+          ),
+          (
+            "({ type T = ?; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
+            {|let m : { type T = ?; let x : Int } = { ?; let x=1 } in let n : {type T=?;let x:Int} = m in ((n:?) : {type T=Bool;let x:Int}).x|},
+          ),
+          (
+            "1",
+            {|let m : { type T = ?; let x : Int } = { type T=Int; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          ),
+        ],
+        ~f=((expected, program)) =>
+        check_results(~expected, program)
+      );
       /* A function's argument travels through the written types in the
          opposite direction. Only an actual ? on the way forgets x. */
       List.iter(

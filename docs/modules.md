@@ -159,6 +159,12 @@ A `let` or `module` item that binds a hole does not run, as its value may not ma
 and the items after it wait for it, as after `let ? = 0 in`. So the second program
 above waits with `let ? = 0` in the place of its `?`, but not with `type ? = Int`.
 
+A hole can supply a missing type member. If the signature gives only part of
+its definition, a cast that asks for more has to wait. For example, in
+`let m : { type T = ?; let x : Int } = { ?; let x = 1 } in m.x` the answer
+is 1. Replacing `m.x` with `((m : ?) : { type T = Int; let x : Int }).x` waits
+because the missing definition could be `type T = Bool`.
+
 A module without a hole never waits, and neither does one that goes where the type
 has no `?`, whatever else in it is `?`.
 

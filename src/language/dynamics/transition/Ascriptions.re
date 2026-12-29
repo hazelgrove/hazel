@@ -396,29 +396,33 @@ let rec is_finished = (d: DHExp.t): bool =>
    replace. A cast to { ? } tells us nothing about the members. One
    left by [seal] still states their full types, even for members after
    the last hole, and does not cast them a second time. */
-let is_guard = (ty: Typ.t) =>
-  Typ.is_any_module(ty)
-  || (
-    switch (ty.term) {
-    | Sig(Closed(s)) => ClosedSig.is_sealed(s)
-    | _ => false
+let guard = (ty: Typ.t) =>
+  switch (ty.term) {
+  | Sig(Closed(s)) =>
+    switch (ClosedSig.guard(s)) {
+    | Some(_) as guard => guard
+    | None => Typ.is_any_module(ty) ? Some([]) : None
     }
-  );
+  | _ => None
+  };
+
+let guard_type = (~assumed, s) =>
+  Sig(Closed(ClosedSig.sealed(~assumed, Sig.closed(s)))) |> Typ.temp;
 
 let guarded = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Asc(
       { term: Module(items) | Closure(_, { term: Module(items), _ }), _ } as e,
       { term: Sig(s), _ } as ty,
-    )
-      when Mod.has_hole_item(items) && is_guard(ty) =>
-    Some((e, items, Sig.members(Sig.items(s))))
+    ) =>
+    let+ assumed = guard(ty);
+    (e, items, Sig.members(Sig.items(s)), assumed);
   | _ => None
   };
 
 /* A selection sees a declared value as if it came after all the holes. */
 let through_unknown = (d: DHExp.t): option(list(Mod.t)) => {
-  let+ (_, items, known) = guarded(d);
+  let+ (_, items, known, _) = guarded(d);
   if (List.is_empty(known)) {
     items;
   } else {
@@ -459,6 +463,7 @@ let seal =
     (
       ~recur: DHExp.t => DHExp.t,
       ~known: option(list(Sig.member)),
+      ~assumed=[],
       e: DHExp.t,
       items: list(Mod.t),
       s: TermBase.signature,
@@ -577,8 +582,13 @@ let seal =
     )
     |> fst
     |> List.rev;
+  /* The signature can say what a missing definition has to be,
+     but not what fills the unknowns in it. A later cast demanding
+     more has to wait for the missing definition. */
+  let assumed_type = name => List.mem(assumed, name, ~equal=String.equal);
   let type_member = (name, ty) =>
     switch (Map.find(own_types, name)) {
+    | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
     | Some((_, own)) => meet_for_good(own, ty)
     | None => holes.types ? Some(ty) : None
     };
@@ -702,10 +712,21 @@ let seal =
     ~f=items => {
       let sealed =
         IdTagged.fast_copy(DHExp.rep_id(e), Module(items) |> DHExp.fresh);
-      if (keeps_holes) {
-        let guard =
-          Sig(Closed(ClosedSig.sealed(Sig.closed(s)))) |> Typ.temp;
-        Asc(sealed, guard) |> DHExp.fresh;
+      let assumed =
+        !holes.types && List.is_empty(assumed)
+          ? []
+          : List.filter_map(items, ~f=(item: Mod.t) =>
+              switch (item.term, Mod.type_name(item)) {
+              | (ModType(_, def), Some(name))
+                  when
+                    (assumed_type(name) || !Map.mem(own_types, name))
+                    && Typ.has_unknown(def) =>
+                Some(name)
+              | _ => None
+              }
+            );
+      if (keeps_holes || !List.is_empty(assumed)) {
+        Asc(sealed, guard_type(~assumed, s)) |> DHExp.fresh;
       } else {
         sealed;
       };
@@ -1084,12 +1105,21 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         |> DHExp.fresh,
       )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
-      let* (raw, items, known) = guarded(e);
-      let forget = () => Some(Asc(raw, Typ.any_module) |> DHExp.fresh);
+      let* (raw, items, known, assumed) = guarded(e);
+      let forget = () => {
+        let ty =
+          List.is_empty(assumed)
+            ? Typ.any_module
+            : guard_type(
+                ~assumed,
+                Closed(ClosedSig.of_items([Sig.temp(EmptyHole)])),
+              );
+        Some(Asc(raw, ty) |> DHExp.fresh);
+      };
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => forget()
       | Sig(_) when Typ.is_any_module(t_unrolled) => forget()
-      | Sig(s) => seal(~recur, ~known=Some(known), e, items, s)
+      | Sig(s) => seal(~recur, ~known=Some(known), ~assumed, e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
@@ -1170,9 +1200,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
         when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
       Some(e)
-    | (Module(items), Sig(_)) when is_guard(t_unrolled) =>
-      Mod.has_hole_item(items) ? None : Some(e)
-    | (Module(items), Sig(s)) => seal(~recur, ~known=None, e, items, s)
+    | (Module(items), Sig(s)) =>
+      switch (guard(t_unrolled)) {
+      | Some([]) when !Mod.has_hole_item(items) => Some(e)
+      | Some(_) => None
+      | None => seal(~recur, ~known=None, e, items, s)
+      }
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
