@@ -423,6 +423,22 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
+/* Pushing a cast through parentheses composes with an inner cast in place
+   (Ascriptions.ascribe): editing the outer type must invalidate the inner
+   ascription's cached entry even though its own type did not change. */
+let test_composed_pushed_cast_edit = () => {
+  let program = t =>
+    Test_Evaluator_Prelude.parse_exp(Printf.sprintf("(1 : ?) : (%s)", t));
+  let none = Test_Evaluator_Prelude.no_probes;
+  let exp = program("Float -> Int");
+  let edited = with_types_of(program("Float -> ?"), exp);
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(none, exp), (none, edited)],
+  );
+};
+
 /* A test that a type gives a label, with no parentheses around it, is put into the
    tuple, which takes its id: its report is at another one, new at each
    elaboration, where nothing that looks for the test finds it. */
@@ -523,6 +539,11 @@ let tests = (
       "The samples of a fixpoint when the type around it is edited",
       `Quick,
       test_ascribed_fixpoint,
+    ),
+    Alcotest.test_case(
+      "An outer cast edited after composing with an inner cast through parens",
+      `Quick,
+      test_composed_pushed_cast_edit,
     ),
     Alcotest.test_case(
       "The reports of a test that a type gives a label",

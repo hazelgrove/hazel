@@ -170,6 +170,17 @@ let rec evaluate =
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). */
   let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
+  /* When a pushed cast composed directly with this ascription (Ascriptions.ascribe),
+     its type replaced the source term's type without going through an intermediate
+     Ascription step on this id; record the resulting type in `ascribed` so the
+     incremental cache invalidates whenever the outer cast changes. */
+  let ascribed =
+    switch (exp.term, program) {
+    | (Asc(_, ty), Some({ program_term: { term: Asc(_, t_prog), _ }, _ }))
+        when !phys_equal(ty, t_prog) =>
+      Some(ty)
+    | _ => ascribed
+    };
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
    * collides with StreamCollector's own Exp.temp nodes (truncating the
