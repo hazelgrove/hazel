@@ -1563,11 +1563,16 @@ let without_modules = () => {
    Protect modules inside it first, as that guard says nothing of them.
    The same casts apply at an expression and at a pattern boundary. */
 let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
-  /* No cast for synthesis or a scalar. Do this before building the
-     tables for a walk, since this is asked at every expression. */
-  switch (ana.term, ty.term) {
-  | (Unknown(SynSwitch), _)
-  | (_, Atom(_) | Label(_) | Deferral) => []
+  /* No boundary between identical types. Synthesis also asks for
+     arrows and polymorphic types made solely of synthesis holes,
+     none of which casts a value. Decide these before looking up any
+     names, since this is asked at every expression. */
+  switch (ty.term) {
+  | Atom(_)
+  | Label(_)
+  | Deferral
+  | Unknown(SynSwitch) => []
+  | _ when phys_equal(ana, ty) || Typ.is_syn_plus(ana) => []
   | _
       when
         !(
