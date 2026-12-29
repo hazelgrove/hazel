@@ -1342,14 +1342,14 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | ModuleExp(_) => None
   };
 
-let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
+let strip_layer = (recurse, continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   /* What is bound to `f` is called `f` on the outermost abstraction only. */
   | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
-    let body = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body);
+    let body = recurse(body);
     Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
-    let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
+    let fn = recurse(fn);
     {
       ...fn,
       annotation: e.annotation,
@@ -1399,7 +1399,16 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Projector(_)
   | Module(_)
   | ModuleExp(_) => continue(e)
-  }
+  };
+
+let rec strip_exp_head = e => strip_layer(strip_exp_head, Fun.id, e);
+
+let rec strip_exp_f = (continue, e) =>
+  strip_layer(
+    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f),
+    continue,
+    e,
+  )
 /* At the root of a type in a term: its insides are left alone. */
 and strip_typ_f = (_continue, ty: Typ.t): Typ.t => strip_typ(ty);
 

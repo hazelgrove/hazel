@@ -36,8 +36,8 @@ let test_shadowing =
     Some(prod_entries([labeled("x", string())])),
   );
 
-/* A name is exported once from the last item binding it (its first
-   occurrence when that pattern binds it twice). */
+/* The exported tuple reads each name once, from its last binding.
+   Even in a duplicate pattern the value comes from the last occurrence. */
 let last_bindings = {
   /* Draw each item with the type of every binding, including occurrences
      of the same name with different types. */
@@ -56,7 +56,7 @@ let last_bindings = {
             (
               Printf.sprintf("let (%s: Int, %s: Bool) = (1, true)", x, y),
               String.equal(x, y)
-                ? [(x, integer)] : [(x, integer), (y, boolean)],
+                ? [(x, boolean)] : [(x, integer), (y, boolean)],
             ),
           pair(name, name),
         ),
@@ -109,6 +109,50 @@ let last_bindings = {
     },
   );
 };
+
+let repeated_binding =
+  Alcotest.test_case(
+    "a repeated member reports at the first name but reads the last value",
+    `Quick,
+    () => {
+      let src = "{ let (x: Int, x: Bool) = (1, true) }";
+      let exp = parse_exp(src);
+      let m = statics(exp);
+      Alcotest.check(
+        Alcotest.option(testable_typ),
+        "exported type",
+        Some(prod_entries([labeled("x", bool())])),
+        type_of(~static_map=m, exp),
+      );
+      Alcotest.check(
+        Alcotest.list(testable_issue),
+        "both names marked",
+        List.init(2, ~f=_ => Marks([DuplicateVar("x", unknown(Internal))])),
+        List.map(errors(m), ~f=((_, ms)) => Marks(ms)),
+      );
+      let exports =
+        switch (exp.term) {
+        | Module(items) => Language.ModuleHelpers.value_exports(items)
+        /* This check needs the written module items. */
+        | _ => Alcotest.fail(src)
+        };
+      switch (exports) {
+      | [{ name_pat, _ }] =>
+        let id = Language.Pat.rep_id(name_pat);
+        let info = Option.value_exn(Language.Statics.Map.lookup_pat(id, m));
+        Alcotest.check(testable_typ, "first name", int(), info.ty);
+      | []
+      | [_, _, ..._] => Alcotest.fail(src)
+      };
+      let projection = parse_exp("module M = " ++ src ++ " in M.x");
+      Alcotest.check(
+        Test_Evaluator_Prelude.dhexp_typ,
+        src,
+        parse_exp("true"),
+        Test_Evaluator_Prelude.(evaluate(elaborate(projection))),
+      );
+    },
+  );
 
 /* Test type alias in module */
 let test_type_alias =
@@ -1622,6 +1666,35 @@ let test_invalid_sig_items =
     )
   );
 
+let test_sig_invalid_module_name =
+  Alcotest.test_case(
+    "a module name in a signature that is none is an error",
+    `Quick,
+    () => {
+      let bad_name = (token, src) => {
+        let map = statics(parse_exp(src));
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          [Marks([BadToken(token)])],
+          List.map(errors(map), ~f=((id, ms)) =>
+            switch (Language.Id.Map.find_exn(map, id)) {
+            | InfoMPat({ user_term: { term: Invalid(t), _ }, _ })
+            | InfoPat({ user_term: { term: Invalid(t), _ }, _ })
+                when String.equal(t, token) =>
+              Marks(ms)
+            | _ => Alcotest.fail("BadToken is not on the invalid name")
+            }
+          ),
+        );
+      };
+      bad_name("_", "let x : { module _ : { let a : Int } } = ? in 1");
+      bad_name("$_$", "let x : { module $_$ : { let a : Int } } = ? in 1");
+      /* A definition's name is a pattern too, and has its error once. */
+      bad_name("_", "module _ = { let a = 1 } in 2");
+      bad_name("_", "{ module _ = { let a = 1 } }");
+    },
+  );
+
 /* The errors of a signature's items: a use before the member is declared,
    a definition whose value does not have the member's type, and a type
    function used as a type, marked once, at the use. */
@@ -1732,12 +1805,48 @@ let implicit_field_mismatch = (title, src) =>
       };
     },
   );
+/* Where a module's type member is not what is expected of it, `module` and
+   `let` bindings of the module report the same mistake. */
+let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
+  open Language.IdTagged.FreshGrammar;
+  let module_with = t => Exp.module_([Mod.mod_type(TPat.var("T"), t)]);
+  let def = module_with(Typ.int());
+  /* `(1 : B.T)` checked, where `B.T` is `Int` and the annotation's `T` is a
+     list, which never agrees with it. */
+  let mismatch = binding => {
+    let ascribed =
+      Exp.asc(
+        binding,
+        Typ.prod_projection(Typ.var("B"), Label.label("T")),
+      );
+    let m =
+      statics_unchecked(
+        Exp.module_exp(
+          MPat.var("B"),
+          module_with(Typ.list(expected)),
+          ascribed,
+        ),
+      );
+    Language.Info.marks_of(
+      Language.Id.Map.find_exn(m, Language.Exp.rep_id(binding)),
+    );
+  };
+  let body = Exp.int(1);
+  let as_let = mismatch(Exp.let_(Pat.var("B"), def, body));
+  !List.is_empty(as_let)
+  && Alcotest.equal(
+       testable_issue,
+       Marks(as_let),
+       Marks(mismatch(Exp.module_exp(MPat.var("B"), def, body))),
+     );
+};
 
 let tests = (
   "Statics.Modules",
   last_bindings
   @ [
     /* Well-typed tests (Sections A, B) */
+    repeated_binding,
     test_empty_module,
     test_single_binding,
     test_multiple_bindings,
@@ -1899,8 +2008,21 @@ let tests = (
     ),
     test_invalid_sig_items,
     test_sig_let_name,
+    reports_errors(
+      1,
+      "A lowered module binding retains its type mismatch",
+      "module B = { type T = Bool } in (module B = { type T = Int } in 1) : B.T",
+    ),
+    test_sig_invalid_module_name,
     test_sig_type_member_errors,
     test_definition_type_exports,
     test_sig_line_reaches_item,
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=100,
+      "Module and let bindings report the same mismatch in an expected type",
+      QCheck_Util.arb_typ_full(~size=3, ~fuel=2, ()),
+      module_and_let_report_the_same,
+    ),
 );
