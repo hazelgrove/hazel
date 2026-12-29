@@ -35,12 +35,23 @@ table.table {
     color: var(--text-strong);
 }
 
-/* Typography lives on the label wrapper so it doesn't inherit into
- * nested children (e.g. the column menu sitting inside the <th>). */
+/* A heading is a label drawn as code (TableCore.heading_view), so its font,
+ * color and backticks are the editor's (editor.css). Only its weight, which
+ * tells it from a cell, is set here, on the label and not the <th>, so it
+ * does not inherit into a column menu nested there. As it is a name to copy,
+ * it can be selected, though the editor around it can't. */
 .table th .column-label {
-    font-weight: 600;
-    color: var(--text-strong);
-    font-family: var(--code-font);
+    display: inline-block;
+    vertical-align: top;
+}
+.table th .column-label .code {
+    font-weight: bold;
+}
+/* The name alone: around it are a zero-width space and a box, which would
+ * add a line to the copy */
+.table th .column-label .token {
+    -webkit-user-select: text;
+    user-select: text;
 }
 
 .table th,
@@ -107,23 +118,25 @@ table.table {
   text-align: left;
 }
 
-/* Header: small-caps labels in the UI font, a size down from the cells,
- * over a light rule. The size is set on the <th> so its padding and line
- * box follow the labels; the rest of the type sits on the label (weight
- * and color above), not on the <th>, so it does not leak into a column
- * menu nested there. */
+/* Header: labels as code, over a light rule. Padded as a cell is, in the
+ * cells' font so that `ch` is the same length, and one line of code high: the
+ * label gives the pixel of the rule back. */
 :is(.projector.table, .rich-drawer) .table th {
-  font-size: 0.85em;
-  padding: 3px 1.6ch 1px;
+  padding: 0 1.6ch;
+  font-family: var(--code-font);
   background-color: var(--df-bg);
   border-bottom: 1px solid var(--border-raised);
   text-align: left;
 }
 
 :is(.projector.table, .rich-drawer) .table th .column-label {
+  margin-bottom: -1px;
+}
+
+/* What is beside a label is not code */
+:is(.projector.table, .rich-drawer) .table th.add-column-header,
+:is(.projector.table, .rich-drawer) .table th > :not(.column-label) {
   font-family: var(--ui-font), sans-serif;
-  font-variant-caps: all-small-caps;
-  letter-spacing: 0.06em;
 }
 
 /* Cells padded in code-font units; none vertically (rows stay one line). */

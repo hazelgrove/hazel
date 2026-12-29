@@ -47,6 +47,13 @@ type type_provenance = Grammar.type_provenance(IdTagged.IdTag.t);
 type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
+
+/* The types [ty] is made of: see TypWalk.parts. */
+let typ_parts: typ_t => list(typ_t);
+/* Whether anything but types and the names they bind is in [ty]: an expression, a
+   signature, or terms that did not parse. */
+let holds_other_terms: typ_t => bool;
+
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -162,6 +169,15 @@ and TPat: {
     ) =>
     t;
   let tyvar_of_utpat: t => option(TyVar.t);
+
+  /* The binders of a single or multi-binder pattern, after removing any
+     enclosing parentheses: `(a, b)` gives [a, b]; any other pattern gives
+     itself as a singleton, unwrapped (`(a)` gives the inner `a` node, with
+     its own id, not the `Parens` node). */
+  let binders_of: t => list(t);
+
+  /* The type variables bound by [binders_of]. */
+  let tyvars_of: t => list(TyVar.t);
 }
 
 and Rul: {
@@ -300,28 +316,3 @@ and StepperFilterKind: {
     t;
   let map: (Exp.t => Exp.t, t) => t;
 };
-
-/* Goes through a chain of `let`s in a loop, whatever its length. `enter` and
-   `leave` are for each `let` of it, `last` for the first body that is none,
-   and `after_body` for a pattern and definition, after the body. To be called
-   at a `let` only: at other expressions it takes stack for nothing. */
-let walk_lets:
-  (
-    ~enter: Exp.t => 'entered,
-    ~last: Exp.t => unit,
-    ~after_body: (Pat.t, Exp.t) => unit,
-    ~leave: (Exp.t, 'entered) => unit,
-    Exp.t
-  ) =>
-  unit;
-
-/* As walk_lets, making a new expression. `body` is for what the body of each
-   `let` has become. */
-let map_lets:
-  (
-    ~last: Exp.t => Exp.t,
-    ~after_body: (Pat.t, Exp.t) => (Pat.t, Exp.t),
-    ~body: Exp.t => Exp.t=?,
-    Exp.t
-  ) =>
-  Exp.t;

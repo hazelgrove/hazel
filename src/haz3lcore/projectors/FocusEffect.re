@@ -215,6 +215,18 @@ let pressed_outside = (id: string, target): bool =>
   | None => true
   };
 
+/* A press that selected a table heading (a drag, a double-click) also takes
+   the keyboard from the editor around the table, or its Ctrl/Cmd+C would copy
+   its own selection in place of the heading. */
+let release_for_heading_copy = (target: Js.t(Dom_html.element)): unit => {
+  let selection = Js.Unsafe.meth_call(Dom_html.window, "getSelection", [||]);
+  if (Js.Opt.test(target##closest(Js.string(".table th")))
+      && !Js.to_bool(Js.Unsafe.get(selection, "isCollapsed"))) {
+    expect_blur();
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
+  };
+};
+
 /* Both a vdom drop and a press on plain text leave focus on #page; only the
    press is deliberate (it may be starting a text selection). Capture phase,
    since projectors stop pointerdown propagation. */
@@ -239,6 +251,16 @@ let install_press_tracking = (): unit => {
           };
         | None => ()
         };
+        Js._true;
+      }),
+    );
+  let _: Dom_html.event_listener_id =
+    Dom_html.addEventListenerWithOptions(
+      Dom_html.document,
+      Dom_html.Event.make("pointerup"),
+      ~capture=Js._true,
+      Dom_html.handler((evt: Js.t(Dom_html.event)) => {
+        Js.Opt.iter(evt##.target, release_for_heading_copy);
         Js._true;
       }),
     );

@@ -64,17 +64,15 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -162,15 +160,14 @@ module Update = {
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
-     * ids change: what a probe captures is looked up in the info map
-     * (CachedStatics.compute_targets), which may not have a new probe's term
-     * until the next refresh. */
+     * ids change, else stale info_map probe_targets let IncrEval.reuse_check
+     * reuse old probes and a new probe shows ∅ until the next refresh. */
     let probes_differ = (z, statics: CachedStatics.t) =>
       !
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(statics.targets, ~f=_ => ()),
+          statics.probe_ids,
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -219,6 +216,17 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              catch_up:
+                Some(
+                  zipper =>
+                    do_init({
+                      ...editor,
+                      state: {
+                        ...editor.state,
+                        zipper,
+                      },
+                    }),
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -241,7 +249,7 @@ module Update = {
     PerfMetrics.record_syntax_counts(editor.syntax);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
-     * that the info map has the new set. Compared against the statics computed above, so
+     * probe_targets match. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
     let statics =
       probes_differ(editor.state.zipper, statics)
@@ -250,7 +258,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -304,7 +314,7 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -320,7 +330,7 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -331,7 +341,7 @@ module View = {
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */

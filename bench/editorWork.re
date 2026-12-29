@@ -54,18 +54,13 @@ let zipper_of = (text: string): Zipper.t =>
   | None => failwith("editorWork: cannot parse a generated program")
   };
 
-/* The same program with every id fresh. Every memo table along the
-   pipeline is keyed on syntax that includes ids, so this is a program
-   none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => [Segment.IDs.replace_piece(p)], z);
-
 /* --- The pipeline --- */
 
-let statics = (~settings=settings, z: Zipper.t): CachedStatics.t =>
+let statics =
+    (~settings=settings, ~is_dynamic_term=true, z: Zipper.t): CachedStatics.t =>
   CachedStatics.init(
     ~settings,
-    ~is_dynamic_term=true,
+    ~is_dynamic_term,
     ~stitch=Fun.id,
     ~root=Exp,
     z,
@@ -73,37 +68,14 @@ let statics = (~settings=settings, z: Zipper.t): CachedStatics.t =>
 
 let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
+    ~show_implicit_quantifiers=false,
     ~info_map=st.info_map,
     ~dyn_map=Id.Map.empty,
     ~elaborated=Some(st.elaborated),
     z,
   );
 
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
-
-let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
-  List.fold_left(
-    (z, a) =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      | Error(_) => failwith("editorWork: an editor action failed")
-      },
-    z,
-    actions,
-  );
-
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
+/* Preload scaling/count_work.js before the bundle. Use a JS number here
+   so a long evaluation cannot wrap at the OCaml integer limit. */
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));

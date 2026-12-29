@@ -897,12 +897,6 @@ body.sample-resizing * {
   font-style: italic;
 }
 
-/* The column menu nested in a <th> takes back the size the card's header
- * sets (proj-table.css). */
-.below-wrapper .rich-drawer .table th .column-menu {
-  font-size: 1rem;
-}
-
 /* Column ⋮: one step lighter than the labels, always shown. The padding
  * keeps the button's hit area and hover fill; the negative margins give
  * it the footprint of the bare glyph, 3px after its label. */
