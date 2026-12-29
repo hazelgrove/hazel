@@ -2548,6 +2548,43 @@ let pad_ids_tests = (
         );
       },
     ),
+    /* Parameterized type aliases parsed by Menhir or built with one id have an
+       empty comma-id tail; deriving from ~base=app_id (not Id.invalid) keeps
+       comma tiles distinct across separate type declarations. */
+    Alcotest.test_case(
+      "param comma tile ids differ across single-id type aliases",
+      `Quick,
+      () => {
+        let param_alias = (name, body) =>
+          Exp.fresh(
+            TyAlias(
+              TPat.fresh(
+                Param(
+                  TPat.fresh(Var(TyVar.of_written(name))),
+                  [
+                    TPat.fresh(Var(TyVar.of_written("x"))),
+                    TPat.fresh(Var(TyVar.of_written("y"))),
+                  ],
+                ),
+              ),
+              Typ.fresh(Atom(Int)),
+              body,
+            ),
+          );
+        let ids =
+          param_alias(
+            "A",
+            param_alias("B", Exp.fresh(Atom(Int(Util.Bigint.of_int(0))))),
+          )
+          |> exp_to_segment
+          |> tile_ids;
+        Alcotest.(check(int))(
+          "no duplicate tile ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
   ],
 );
 
