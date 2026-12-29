@@ -205,6 +205,13 @@ let test_unmatched = () => {
   open Language;
   let shown = (src, expected) => {
     let program = Test_Evaluator_Prelude.parse_exp(src);
+    let (info, _) = StandaloneProgram.statics_and_elab(program);
+    check(
+      int,
+      "no source error in " ++ src,
+      0,
+      List.length(Statics.Map.error_ids(info)),
+    );
     let model = calculate(Web.EvalResult.Model.init, program);
     let statics =
       switch (model.display) {
@@ -229,15 +236,17 @@ let test_unmatched = () => {
       List.sort(witnesses, ~compare=String.compare),
     );
   };
+  /* Complete for Bool, so that the source has no error. Patterns that no type
+     completes have their mark there, and keep it in the result. */
+  let bool_case = "case x | true => 3 | false => 4 end";
   let tag = "type T = + C(?) in ";
-  shown("(fun 3 : ? -> 3)(2)", ["2"]);
-  shown("let f = fun 3 : ? -> 3 in (f(2), f(4))", ["2", "4"]);
-  shown(tag ++ "case C(2) | C(1) => 0 end", ["C(2)"]);
-  shown(tag ++ "let C(1) = C(2) in 0", ["C(2)"]);
+  shown("(fun x -> " ++ bool_case ++ ")(2)", ["2"]);
+  shown("let f = fun x -> " ++ bool_case ++ " in (f(2), f(4))", ["2", "4"]);
+  shown(tag ++ "case C(2) | C(true) => 0 | C(false) => 1 end", ["C(2)"]);
   shown(tag ++ "case C(2) | C(1) => 0 | _ => 1 end", []);
   shown(tag ++ "case C(?) | C(1) => 0 | _ => 1 end", []);
-  shown("fun x -> (fun 3 : ? -> 3)(2)", []);
-  shown("if ? then (fun 3 : ? -> 3)(2) else 3", []);
+  shown("fun y -> (fun x -> " ++ bool_case ++ ")(2)", []);
+  shown("if ? then (fun x -> " ++ bool_case ++ ")(2) else 3", []);
 };
 
 let test_after_empty_case = () => {
