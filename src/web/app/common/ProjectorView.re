@@ -11,11 +11,11 @@ let offside_offset = 4; /* Num characters offset to the right of the end of the 
 
 /* Cache projector view results to avoid expensive P.view() calls
  * when statics/dynamics haven't changed (e.g. during debounced typing).
- * Per-projector cache keyed on map identity + status + model. Handles
- * multiple editors calling into the same cache without thrashing. */
+ * Keyed weakly on statics_map (via PhysMemo) so discarded edits, slides, and
+ * editors do not pin old statics_map/dynamics_map/elaborated/view values in
+ * memory; per-projector inner table handles multiple editors without thrashing. */
 module ViewCache = {
   type entry = {
-    statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
     elaborated: option(Language.Exp.t),
@@ -28,8 +28,21 @@ module ViewCache = {
     model: string,
     view: View.t,
   };
-  let cache: Hashtbl.t(Id.t, entry) =
-    Hashtbl.create(~size=64, (module Id.Key));
+  let by_statics: PhysMemo.t(Language.Statics.Map.t, Hashtbl.t(Id.t, entry)) =
+    PhysMemo.create();
+  /* Id.Map.empty is not a JS object so PhysMemo cannot key on it; keep a
+   * bounded fallback table for statics-off / synthetic-empty views. */
+  let empty_statics: Hashtbl.t(Id.t, entry) =
+    Hashtbl.create(~size=16, (module Id.Key));
+
+  let table_for = (statics_map: Language.Statics.Map.t) =>
+    if (Id.Map.is_empty(statics_map)) {
+      empty_statics;
+    } else {
+      PhysMemo.find_or_add(by_statics, statics_map, ~compute=() =>
+        Hashtbl.create(~size=16, (module Id.Key))
+      );
+    };
 
   let lookup =
       (
@@ -43,11 +56,10 @@ module ViewCache = {
         ~model,
       )
       : option(View.t) =>
-    switch (Hashtbl.find(cache, id)) {
+    switch (Hashtbl.find(table_for(statics_map), id)) {
     | Some(e)
         when
-          phys_equal(e.statics_map, statics_map)
-          && phys_equal(e.dynamics_map, dynamics_map)
+          phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, settings.core)
@@ -71,12 +83,15 @@ module ViewCache = {
         ~status,
         ~model,
         ~view,
-      ) =>
+      ) => {
+    let tbl = table_for(statics_map);
+    if (phys_equal(tbl, empty_statics) && Hashtbl.length(tbl) >= 256) {
+      Hashtbl.clear(tbl);
+    };
     Hashtbl.set(
-      cache,
+      tbl,
       ~key=id,
       ~data={
-        statics_map,
         dynamics_map,
         sample_focus,
         elaborated,
@@ -89,8 +104,12 @@ module ViewCache = {
         view,
       },
     );
+  };
 
-  let clear = () => Hashtbl.clear(cache);
+  let clear = () => {
+    PhysMemo.clear(by_statics);
+    Hashtbl.clear(empty_statics);
+  };
 
   let hits = ref(0);
   let misses = ref(0);

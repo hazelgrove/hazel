@@ -4222,6 +4222,57 @@ let pad_ids_tests = (
         );
       },
     ),
+    /* A parsed declaration carries one id, so its commas take theirs from it.
+       Print the two apart, as two pastes do: in one print
+       uniquify_repeated_tiles would give a repeated id anew. */
+    Alcotest.test_case(
+      "comma ids differ between type declarations printed apart",
+      `Quick,
+      () => {
+        let ids = name =>
+          Exp.fresh(
+            TyAlias(
+              TPat.fresh(
+                Param(
+                  TPat.fresh(Var(TyVar.of_written(name))),
+                  [
+                    TPat.fresh(Var(TyVar.of_written("x"))),
+                    TPat.fresh(Var(TyVar.of_written("y"))),
+                  ],
+                ),
+              ),
+              Typ.fresh(Atom(Int)),
+              Exp.fresh(Atom(Int(Util.Bigint.of_int(0)))),
+            ),
+          )
+          |> exp_to_segment
+          |> tile_ids;
+        let ids = ids("A") @ ids("B");
+        Alcotest.(check(int))(
+          "no duplicate tile ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "ids differ between derivation terms printed apart", `Quick, () =>
+      List.iter(
+        ["x.fst", "L(x)", "roll(x)", "(x, y)"],
+        ~f=text => {
+          let ids = () =>
+            Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)))
+            |> exp_to_segment
+            |> tile_ids;
+          let ids = ids() @ ids();
+          Alcotest.(check(bool))(
+            text,
+            false,
+            List.contains_dup(ids, ~compare=String.compare),
+          );
+        },
+      )
+    ),
   ],
 );
 
