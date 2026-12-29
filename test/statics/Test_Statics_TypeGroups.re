@@ -194,7 +194,19 @@ let rings = most =>
 let examples = {
   open Test_Statics_Modules;
   open Test_Statics_Naming;
-  let good = no_marks_test;
+  let good = (name, src) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let map = statics(parse_exp(src));
+        Alcotest.(check(list(string)))(
+          src,
+          [],
+          Haz3lcore.ErrorPrint.all(map),
+        );
+      },
+    );
   let two = "{ type A = + X + Y(B); type B = + Z(A) }";
   let reversed = "{ type B = + Z(A); type A = + X + Y(B) }";
   let loop = (name, src) =>
@@ -292,6 +304,43 @@ let examples = {
     good(
       "A module type is independent of declaration order",
       "if true then " ++ two ++ " else " ++ reversed,
+    ),
+    good(
+      "Two bindings with the same spelling on the cycle",
+      "module M = { type A = + F(C); type B = + N + G(A); type A = + H(B); type C = + I(A) } in (H(G(F(I(H(N))))) : M.A)",
+    ),
+    good(
+      "A hidden member in the group is closed",
+      "module M = { type A = + Z + X(B); type B = + Y(A); type B = Bool } in ((X(Y(Z)) : M.A), (true : M.B))",
+    ),
+    single_mark_test(
+      "An occurrence of self beside a sibling",
+      "module M = { type A = + X + Y(B); type B = + N + S(A, B) } in (Y(S(X, false)) : M.A)",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
+    good(
+      "A family alias within the group",
+      "module M = { type A = B; type B(b) = + Z(b) + Y(A(b)) } in (Y(Z(1)) : M.A(Int))",
+    ),
+    good(
+      "A type family through a curried alias",
+      "module M = { type A(a) = abs b -> + X(a) + Y(B(b)); type B(c) = + Z(c,A(Int)(c)) } in (Y(Z(true,X(1))) : M.A(Int)(Bool))",
+    ),
+    good(
+      "Type definitions in signatures see their surrounding group",
+      "{ type A = { type Field = B }; type B = Int; let x : A = { type Field = Int } }",
+    ),
+    shows(
+      "The signature of a forward definition names its sibling",
+      "let it = { type A = B; type B = Int } in it",
+      "{ type A = B; type B = Int }",
+    ),
+    shows(
+      "The signature of a component is written by name",
+      "let it = " ++ two ++ " in it",
+      "{ type A = + X + Y(B); type B = + Z(A) }",
     ),
     shows(
       "Called Tree inside",

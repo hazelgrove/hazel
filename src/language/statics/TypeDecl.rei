@@ -22,9 +22,19 @@ type t = {
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
-  /* Definitions visible on this type line ahead of their declarations. */
-  peers: list(Ctx.tvar_entry),
+  /* As written in the signature, before tying any forward references. */
+  equation: Typ.t,
+  /* The context in which [typ] is closed, shared by its component, and
+     the scope of its right hand side before binding the parameters. */
+  at: Ctx.t,
+  group: option(Ctx.t),
   circle: bool,
+};
+
+type items = {
+  ctx: Ctx.t,
+  siblings: Ctx.TyVarMap.t(Grammar.member_root),
+  resolve: (Ctx.t, TPat.t, Typ.t) => option(t),
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
@@ -32,8 +42,7 @@ type t = {
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
 /* As [resolve], with the other type definitions of this module. */
-let resolve_items:
-  (Ctx.t, TypeItems.definitions, Ctx.t, TPat.t, Typ.t) => option(t);
+let resolve_items: (Ctx.t, TypeItems.definitions) => items;
 
 /* The name is abstract in ctx while its definition is checked. */
 let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
@@ -45,7 +54,7 @@ let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 /* [ctx] extended with what the declaration's own definition may mention:
    the alias, abstract unless the written definition refers to it, and
    the parameters. */
-let bind_in_def: (Ctx.t, t) => Ctx.t;
+let bind_in_def: t => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to

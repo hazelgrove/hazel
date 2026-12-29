@@ -1078,24 +1078,55 @@ let argument_group = (slots: list(t)): t =>
    uses just its own arguments, so a call at a different type, or even
    a different number of arguments, works as it does in a single family. */
 let tie = (equations: list((TyVar.t, t))): list(t) => {
+  /* A member can also be a family by aliasing one. Stop a circle
+     where there is no head to give it parameters. */
+  let by_name = Hashtbl.create((module TyVar));
+  List.iter(equations, ~f=((key, data)) =>
+    Hashtbl.set(by_name, ~key, ~data)
+  );
+  let known = Hashtbl.create((module TyVar));
   let rec arities = ty =>
     switch (term_of(strip_wrappers(ty))) {
     | TypAbs(tp, body) => [
         List.length(TPat.binders_of(tp)),
         ...arities(body),
       ]
+    | Var(x) => of_name(x)
+    | TypParamAp(fn, arg) =>
+      switch (arities(fn)) {
+      | [] => []
+      | [_, ...rest] =>
+        let missing =
+          List.count(TypDeferral.slots(arg), ~f=TypDeferral.has_deferral);
+        missing == 0 ? rest : [missing, ...rest];
+      }
     | _ => []
+    }
+  and of_name = name =>
+    switch (Hashtbl.find(known, name)) {
+    | Some(groups) => groups
+    | None =>
+      Hashtbl.set(known, ~key=name, ~data=[]);
+      let groups =
+        Option.value_map(
+          Hashtbl.find(by_name, name),
+          ~default=[],
+          ~f=arities,
+        );
+      Hashtbl.set(known, ~key=name, ~data=groups);
+      groups;
     };
   let members =
     List.map(
       equations,
       ~f=((x, rhs)) => {
-        let groups = arities(rhs);
+        let groups = of_name(x);
         (x, rhs, groups, List.sum((module Int), groups, ~f=Fn.id));
       },
     );
   let arity =
     List.fold(members, ~init=0, ~f=(n, (_, _, _, m)) => max(n, m));
+  let label = TyVar.written_apart(List.map(equations, ~f=fst));
   let fresh = x => TyVar.at(x, Binder(Id.mk()));
   let group = fresh("Group");
   let parameters = List.init(arity, ~f=i => fresh("a" ++ Int.to_string(i)));
@@ -1118,7 +1149,7 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
     let rec abs = (groups, params) =>
       switch (groups) {
       | [] => {
-          ...project(at_args, [TyVar.written(x)]),
+          ...project(at_args, [label(x)]),
           annotation: rhs.annotation,
         }
       | [n, ...rest] =>
@@ -1142,7 +1173,14 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
           rest,
           later,
         );
-      | _ => ty
+      | (_, [n, ...rest]) =>
+        let (here, later) = List.split_n(args, n);
+        at_parameters(
+          temp(TypParamAp(ty, argument_group(here))),
+          rest,
+          later,
+        );
+      | (_, []) => ty
       };
     let def = at_parameters(rhs, groups, args);
     let def =
@@ -1154,7 +1192,7 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
       );
     Grammar.Labeled(
       IdTagged.IdTag.temp(),
-      Label.temp(Label(TyVar.written(x))),
+      Label.temp(Label(label(x))),
       def,
     );
   };
@@ -1211,8 +1249,8 @@ let member_as_written =
    reference to the member by where it is: the type `T` is `this.T`, and the
    path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
    [ty] the member is as many signatures further out. */
-let to_member_refs =
-    (~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
+let rec to_member_refs_from =
+        (~start, ~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
   /* The variable a path is projected from, and its labels. */
   let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
     switch (term_of(ty)) {
@@ -1264,6 +1302,22 @@ let to_member_refs =
                   let inside = at_depth(~up=up + 1);
                   Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
                   |> rewrap;
+                /* A recursive alias binds its own site inside its definition.
+                   That site can now also be one of the siblings. */
+                | Rec(tp, body)
+                    when
+                      List.exists(
+                        TPat.tyvars_of(tp),
+                        ~f=Ctx.TyVarMap.mem(siblings),
+                      ) =>
+                  let siblings =
+                    List.fold(
+                      TPat.tyvars_of(tp),
+                      ~init=siblings,
+                      ~f=Ctx.TyVarMap.remove,
+                    );
+                  Rec(tp, to_member_refs_from(~start=up, ~siblings, body))
+                  |> rewrap;
                 /* A constructor is no type variable, though map_term walks it as
                    one. */
                 | Sum(sm) =>
@@ -1294,8 +1348,10 @@ let to_member_refs =
       );
     go;
   };
-  ty => mentions_one(ty) ? at_depth(~up=0, ty) : ty;
+  ty => mentions_one(ty) ? at_depth(~up=start, ty) : ty;
 };
+
+let to_member_refs = to_member_refs_from(~start=0);
 
 let of_member_refs =
     (~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
@@ -1357,47 +1413,102 @@ let resolved_items =
     /* A path from outside finds the later members too, and the one whose type
        it is in. */
     let all = Sig.members(items);
-    let (_, rev) =
-      List.fold_left(
-        ~f=
-          ((members, acc), item: Sig.t) => {
-            let item =
-              Sig.map_typ(
-                map_member_refs(~f=(member, source) =>
-                  switch (self) {
-                  | Some(self) when !hidden_in_path(all, member) =>
-                    let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
-                    project(self, [name, ...path]);
-                  /* A path to nothing is unknown, as any is. */
-                  | Some(_)
-                  | None =>
-                    let resolved =
-                      member_of(members, member)
-                      |> Option.value(~default=Unknown(Internal) |> temp);
-                    /* A reference through a recursive submodule becomes
-                       a projection. Its dot can be on a cycle. */
-                    switch (resolved.term) {
-                    | ProdProjection(_) when IdTagged.is_temp(resolved) => {
-                        ...resolved,
-                        annotation: source.annotation,
-                      }
-                    | _ => resolved
-                    };
-                  }
-                ),
-                item,
-              );
-            let members =
-              switch (Sig.member_of_item(item)) {
-              | Some(member) => [member, ...members]
-              | None => members
+    let definitions = Hashtbl.Poly.create();
+    List.iter(
+      all,
+      ~f=(member: Sig.member) => {
+        let (key, ty) =
+          switch (member) {
+          | TypeManifest(x, ty) => (Grammar.TypeRoot(x), ty)
+          | Val(x, ty) => (Grammar.ValueRoot(x), ty)
+          };
+        Hashtbl.set(definitions, ~key, ~data=ty);
+      },
+    );
+    let read = Hashtbl.Poly.create();
+    let definition = Hashtbl.find_exn(definitions);
+    let edges = (key, follow) =>
+      ignore(
+        map_member_refs(
+          ~f=
+            (member, source) => {
+              if (Hashtbl.mem(definitions, member.root)) {
+                follow(member.root);
               };
-            (members, [item, ...acc]);
-          },
-        ~init=([], []),
-        items,
+              source;
+            },
+          definition(key),
+        ),
       );
-    List.rev(rev);
+    let replace = (member: Grammar.member_ref, source: t) => {
+      let resolved =
+        Hashtbl.find(read, member.root)
+        |> Option.value_map(~default=temp(Unknown(Internal)), ~f=ty =>
+             member_in(ty, member.path)
+           );
+      /* A reference through a recursive submodule becomes a projection.
+         Its dot can be on a cycle. */
+      switch (resolved.term) {
+      | ProdProjection(_) when IdTagged.is_temp(resolved) => {
+          ...resolved,
+          annotation: source.annotation,
+        }
+      | _ => resolved
+      };
+    };
+    let finish = (~recursive, keys) => {
+      /* Open the references within this component as private variables.
+         All references out of it already have their meanings. */
+      let names =
+        recursive
+          ? List.map(
+              keys,
+              ~f=(key: Grammar.member_root) => {
+                let x =
+                  switch (key) {
+                  | TypeRoot(x)
+                  | ValueRoot(x) => TyVar.at(x, Binder(Id.mk()))
+                  };
+                Hashtbl.set(read, ~key, ~data=temp(Var(x)));
+                x;
+              },
+            )
+          : [];
+      let resolve = map_member_refs(~f=replace);
+      let types = List.map(keys, ~f=key => resolve(definition(key)));
+      let types = recursive ? tie(List.zip_exn(names, types)) : types;
+      List.iter2_exn(keys, types, ~f=(key, data) =>
+        Hashtbl.set(read, ~key, ~data)
+      );
+    };
+    let resolve =
+      map_member_refs(~f=(member, source) =>
+        switch (self) {
+        | Some(self) when !hidden_in_path(all, member) =>
+          let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
+          project(self, [name, ...path]);
+        | Some(_)
+        | None =>
+          if (Hashtbl.mem(definitions, member.root)) {
+            Components.visit(
+              ~known=Hashtbl.mem(read),
+              ~edges,
+              ~finish,
+              member.root,
+            );
+          };
+          replace(member, source);
+        }
+      );
+    List.map(items, ~f=item => {
+      switch (self, Sig.member_of_item(item)) {
+      | (None, Some(TypeManifest(x, _))) =>
+        let key = Grammar.TypeRoot(x);
+        Components.visit(~known=Hashtbl.mem(read), ~edges, ~finish, key);
+        Sig.map_typ(_ => Hashtbl.find_exn(read, key), item);
+      | _ => Sig.map_typ(resolve, item)
+      }
+    });
   }
   /* Whether `self.M.T` may lead elsewhere than to the `T` of the type `M`: a
      label on the way is a module's if there is one (project_named). */
@@ -1409,17 +1520,6 @@ let resolved_items =
     | (TypeRoot(_), [])
     | (ValueRoot(_), _) => false
     }
-  /* What a reference leads to among [members], each already read on its own. */
-  and member_of =
-      (members: list(Sig.member), { root, path, _ }: Grammar.member_ref)
-      : option(t) =>
-    (
-      switch (root) {
-      | ValueRoot(name) => Sig.find_value(members, name)
-      | TypeRoot(name) => Sig.find_type_def(members, name)
-      }
-    )
-    |> Option.map(~f=ty => member_in(ty, path))
   /* The type [path] leads to from [ty]. Where it goes on through a label that is
      both a value's and a type's, it is the module's if that is one, as in
      project_named. */
@@ -2990,14 +3090,16 @@ let occurrences_among =
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
-      /* Each item is read below those before it (resolve_vars_in_items). */
+      let items = Sig.items(s);
+      let (_, forward) =
+        TypeItems.heads(ctx, TypeItems.of_signature(items));
       List.folding_map(
-        Sig.items(s),
+        items,
         ~init=ctx,
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(ctx, tp, def)
+          | SigType(tp, def) => in_decl(~forward, ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_value(ctx, item),
@@ -3012,13 +3114,14 @@ let occurrences_among =
           };
         },
       )
-      |> List.concat
+      |> List.concat;
     };
   }
   /* Those of `type tp = def`, and ctx below it. */
-  and in_decl = (~unbound, ctx, tp, def) => {
+  and in_decl = (~unbound, ~forward=Ctx.TyVarMap.empty, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
     let (ctx_def, ctx) = bind_alias(~reduce, ctx, head, ~params, def);
+    let ctx_def = TypeItems.in_def(~by_site=false, ctx_def, forward, tp, def);
     (
       ctx,
       List.concat_map([head, ...params], ~f=binders)

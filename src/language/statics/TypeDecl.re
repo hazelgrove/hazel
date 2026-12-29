@@ -9,9 +9,19 @@ type t = {
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
-  /* Definitions visible on this type line ahead of their declarations. */
-  peers: list(Ctx.tvar_entry),
+  /* As written in the signature, before tying any forward references. */
+  equation: Typ.t,
+  /* The context in which [typ] is closed, shared by its component, and
+     the scope of its right hand side before binding the parameters. */
+  at: Ctx.t,
+  group: option(Ctx.t),
   circle: bool,
+};
+
+type items = {
+  ctx: Ctx.t,
+  siblings: Ctx.TyVarMap.t(Grammar.member_root),
+  resolve: (Ctx.t, TPat.t, Typ.t) => option(t),
 };
 
 let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
@@ -26,18 +36,19 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
-let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t => {
-  let ctx = List.fold(decl.peers, ~init=ctx, ~f=Ctx.extend_tvar);
+let bind_in_def = (decl: t): Ctx.t => {
+  let ctx = decl.at;
   bind_params(
-    switch (decl.meaning) {
+    switch (decl.group, decl.meaning) {
+    | (Some(scope), _) => scope
     /* Erasing a bad application can remove the only reference to self.
        The written callee still needs the alias to explain that error. */
-    | Plain
+    | (None, Plain)
         when
           !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
       bind(~kind=Abstract, ctx, decl)
-    | Plain
-    | Recursive(_) => bind(~kind=Singleton(decl.inside), ctx, decl)
+    | (None, Plain | Recursive(_)) =>
+      bind(~kind=Singleton(decl.inside), ctx, decl)
     },
     decl.params,
   );
@@ -225,7 +236,7 @@ let rec resolve_in =
              lazy(needs_entries_of_itself(ctx_def, name, body)),
            )
          };
-       let typ = Typ.unbound_to_unknown(ctx, typ);
+       let typ = Typ.unbound_to_unknown(together ? ctx_self : ctx, typ);
        {
          written,
          name,
@@ -235,7 +246,9 @@ let rec resolve_in =
          kind,
          meaning,
          needs_entries_of_itself,
-         peers: [],
+         equation: typ,
+         at: ctx,
+         group: None,
          circle: false,
          typ,
          inside:
@@ -253,6 +266,25 @@ let rec resolve_in =
    their meanings there. */
 and resolve_items_in = (~own, outer, defs) => {
   let (items, forward) = TypeItems.heads(outer, defs);
+  let siblings =
+    List.fold_right(
+      items,
+      ~init=(String.Set.empty, Ctx.TyVarMap.empty),
+      ~f=(item, (seen, by_site)) => {
+        let label = TyVar.written(item.written);
+        Set.mem(seen, label)
+          ? (seen, by_site)
+          : (
+            Set.add(seen, label),
+            Ctx.TyVarMap.set(
+              by_site,
+              ~key=item.name,
+              ~data=Grammar.TypeRoot(label),
+            ),
+          );
+      },
+    )
+    |> snd;
   let definitions = Hashtbl.create((module TyVar));
   ignore(
     List.fold(
@@ -312,10 +344,17 @@ and resolve_items_in = (~own, outer, defs) => {
             | Called(_) => ty
             }
           );
+        let typ = close(decl.typ);
         {
           ...decl,
-          peers,
-          typ: close(decl.typ),
+          at: ctx,
+          group: List.is_empty(peers) ? None : Some(bind(inside, decl)),
+          equation:
+            List.for_all(peers, ~f=(e: Ctx.tvar_entry) =>
+              Ctx.TyVarMap.mem(siblings, e.name)
+            )
+              ? decl.typ : typ,
+          typ,
         };
       };
       let decls = List.map(names, ~f=one);
@@ -357,21 +396,37 @@ and resolve_items_in = (~own, outer, defs) => {
             loop^ ? Typ.temp(Unknown(Internal)) : ty;
           };
         let entries = List.map(entries, ~f=checked);
+        /* If a later declaration hides one of the group, keep its
+           meaning in the others instead of exporting a dangling link. */
+        let public = List.for_all(names, ~f=Ctx.TyVarMap.mem(siblings));
         List.iter2_exn(decls, entries, ~f=(decl: t, typ) =>
           save({
             ...decl,
             typ,
             inside: typ,
+            equation: public && !Typ.is_unknown(typ) ? decl.equation : typ,
             circle: Id.Set.mem(circles^, Typ.rep_id(decl.def)),
           })
         );
+        /* Checking each body and reading the constructors can now use
+           one set of reductions of the shared record. */
+        let group =
+          List.fold(names, ~init=ctx, ~f=(scope, name) =>
+            List.fold(
+              [fst(definition(name)), ...needs(name)],
+              ~init=scope,
+              ~f=(scope, item) =>
+              Option.is_some(Ctx.lookup_tvar(scope, item.name))
+                ? scope : Ctx.extend_tvar(scope, binding(item))
+            )
+          );
         List.iter(
           names,
           ~f=name => {
             let decl = Hashtbl.find_exn(read, name);
             save({
               ...decl,
-              peers: List.map(needs(name), ~f=binding),
+              group: Some(group),
             });
           },
         );
@@ -380,13 +435,23 @@ and resolve_items_in = (~own, outer, defs) => {
     Components.visit(~known=Hashtbl.mem(read), ~edges, ~finish, name);
     Hashtbl.find_exn(read, name);
   };
-  (ctx, tp, def) =>
+  let resolve = (ctx, tp, def) =>
     switch (TPat.alias_head(tp)) {
     | Some((x, head, _))
         when Hashtbl.mem(definitions, TyVar.named_at(x, TPat.rep_id(head))) =>
       Some(resolve(ctx, TyVar.named_at(x, TPat.rep_id(head))))
     | _ => resolve_in(~own, ctx, tp, def)
     };
+  let ctx =
+    Ctx.with_type_items(
+      outer,
+      List.map(items, ~f=item => TyVar.written(item.written)),
+    );
+  {
+    ctx,
+    siblings,
+    resolve,
+  };
 }
 and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!Typ.has_open_sig(ty)) {
@@ -457,10 +522,11 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
    them by where they are ([refer]). */
 and sig_item_scopes_in =
     (~own, ~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
-  let resolve = resolve_items_in(~own, ctx, TypeItems.of_signature(items));
+  let { resolve, ctx, siblings } =
+    resolve_items_in(~own, ctx, TypeItems.of_signature(items));
   List.folding_map(
     Sig.declarations(items),
-    ~init=(ctx, Ctx.TyVarMap.empty),
+    ~init=(ctx, siblings),
     ~f=((ctx, siblings), (written, declares)) => {
       let refer = Typ.to_member_refs(~siblings);
       /* The bindings for the items after this one. */
@@ -523,7 +589,7 @@ and sig_item_scopes_in =
           )
         | Some(decl) =>
           let label = TyVar.of_written(TyVar.written(decl.written));
-          let typ = refer(decl.typ);
+          let typ = refer(decl.equation);
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>
@@ -610,7 +676,7 @@ let constructors =
                : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
            );
          });
-    | ProdProjection(_) when !List.is_empty(decl.peers) =>
+    | ProdProjection(_) when Option.is_some(decl.group) =>
       Option.bind(Typ.unfold_recursive(ctx, ty), ~f=ty =>
         switch (Typ.term_of(ty)) {
         | Sum(ctrs) => Some(([], ctrs))
@@ -644,7 +710,7 @@ let constructors =
 };
 
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (constructors(ctx, decl)) {
+  switch (constructors(decl.at, decl)) {
   | Some((param_groups, ctrs)) =>
     Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
   | None => ctx

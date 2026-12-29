@@ -572,17 +572,17 @@ let shown_tests = [
   shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
-    "{ type U = Bool; type T = Int; let y:U; let z:T }",
+    "{ type U = T; type T = Int; let y:U; let z:T }",
   ),
   shows(
     "Two members that are one type, not each by the other",
     "type T = Bool in let it : { type U = T; type V = T; type T = Int; let y : V } = ? in it",
-    "{ type U = Bool; type V = Bool; type T = Int; let y:V }",
+    "{ type U = T; type V = T; type T = Int; let y:V }",
   ),
   shows(
-    "A member by a path of another module, where a member has its name",
+    "A local member before an available outer path",
     "type T = Bool in let m : { type A = T } = ? in let it : { type U = T; type T = Int } = ? in it",
-    "{ type U = m.A; type T = Int }",
+    "{ type U = T; type T = Int }",
   ),
   shows(
     "A signature in one with a member of its name",

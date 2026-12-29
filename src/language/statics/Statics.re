@@ -4449,8 +4449,7 @@ and uexp_to_info_map_core =
           m,
         );
       };
-      let resolve_type =
-        TypeDecl.resolve_items(ctx, TypeItems.of_module(items));
+      let types = TypeDecl.resolve_items(ctx, TypeItems.of_module(items));
       let rec go_items =
               (
                 ~ctx,
@@ -4541,7 +4540,7 @@ and uexp_to_info_map_core =
                 ~only_type,
                 ~ctx,
                 ~ancestors,
-                ~decl=resolve_type(ctx, tpat, def),
+                ~decl=types.resolve(ctx, tpat, def),
                 tpat,
                 def,
                 m,
@@ -4611,20 +4610,7 @@ and uexp_to_info_map_core =
                     };
                   ([label], [(label, decl.typ), ...redefined], ctx_rest);
                 };
-              let (c, m) =
-                go_rest(
-                  ~redefined,
-                  ~ctx=ctx_rest,
-                  ~siblings=
-                    exported
-                      ? Ctx.TyVarMap.set(
-                          siblings,
-                          ~key=decl.name,
-                          ~data=Grammar.TypeRoot(label),
-                        )
-                      : siblings,
-                  m,
-                );
+              let (c, m) = go_rest(~redefined, ~ctx=ctx_rest, ~siblings, m);
               let co_ctx = CoCtx.union([d.co_ctx, c.co_ctx]);
               let m =
                 add_item(
@@ -4646,7 +4632,7 @@ and uexp_to_info_map_core =
                   item,
                   ModType(
                     TPat.to_written(decl.binder),
-                    embedded_typ(ctx, decl.typ),
+                    embedded_typ(decl.at, decl.typ),
                   ),
                 );
               (
@@ -4658,7 +4644,7 @@ and uexp_to_info_map_core =
                         Sig.type_item(
                           ~id=TPat.rep_id(decl.binder),
                           label,
-                          export(~siblings, ctx, decl.typ),
+                          export(~siblings, ctx, decl.equation),
                         ),
                         ...c.members,
                       ]
@@ -4839,21 +4825,8 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let type_names =
-        List.filter_map(items, ~f=(item: Mod.t) =>
-          switch (item.term) {
-          | ModType(tp, _) =>
-            Option.map(TPat.head_name_of(tp), ~f=TyVar.written)
-          | _ => None
-          }
-        );
       let (c, m) =
-        go_items(
-          ~ctx=Ctx.with_type_items(ctx, type_names),
-          ~siblings=Ctx.TyVarMap.empty,
-          items,
-          m,
-        );
+        go_items(~ctx=types.ctx, ~siblings=types.siblings, items, m);
       let have_items = c.members;
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
@@ -7375,16 +7348,7 @@ and resolved_utyp_to_info_map_once =
     let (scoped, ty) =
       switch (s) {
       | Open(items) =>
-        let names =
-          List.filter_map(items, ~f=(item: Sig.t) =>
-            switch (item.term) {
-            | SigType(tp, _) =>
-              Option.map(TPat.head_name_of(tp), ~f=TyVar.written)
-            | _ => None
-            }
-          );
-        let scopes =
-          TypeDecl.sig_item_scopes(Ctx.with_type_items(ctx, names), items);
+        let scopes = TypeDecl.sig_item_scopes(ctx, items);
         (
           List.map(
             ~f=
@@ -7911,7 +7875,7 @@ and type_decl_to_info_map =
     let (head, m) =
       head(
         ~alias_kind=decl.kind,
-        ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
+        ~warnings=Warning.type_binding(decl.at, decl.binder, decl.typ),
         m,
       );
     let ctx_alias = TypeDecl.bind(ctx, decl);
@@ -7920,7 +7884,7 @@ and type_decl_to_info_map =
     let (def_info, m) =
       resolved_utyp_to_info_map(
         ~only_type,
-        ~ctx=TypeDecl.bind_in_def(ctx, decl),
+        ~ctx=TypeDecl.bind_in_def(decl),
         ~ancestors,
         ~expects=TypExpectation.AnyKindExpected,
         decl.def,
