@@ -4316,21 +4316,30 @@ and uexp_to_info_map_core =
           |> List.filter(~f=((_, label)) =>
                List.mem(exported_by(item).values, label, ~equal=String.equal)
              );
-        let expectation_of = expected =>
+        let expectation_of = (~restore=[], expected) =>
           List.concat_map(
             ~f=
               (m: Sig.member) =>
                 switch (m) {
                 | Val(l, ty) =>
+                  let ty =
+                    List.Assoc.find(restore, l, ~equal=String.equal)
+                    |> Option.value(~default=ty);
                   List.filter_map(exported, ~f=((x, label)) =>
                     String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
-                  )
+                  );
                 | TypeManifest(_) => [m]
                 },
             expected,
           )
           |> ModuleHelpers.expected_pat_type(~ctx, _, p);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
+        /* Project a type to the individual variables, ignoring annotations
+           that would replace the types we want to compare. */
+        let bare =
+          lazy(Pat.map_term(~f_pat=(go, p) => go(Pat.unannotated(p)), p));
+        let bindings = ana =>
+          binder_info(~ctx, ~ancestors, ~ana, Lazy.force(bare)).ctx;
         let expectation = expectation_of(expected);
         let bind = (~settling=settling, against) =>
           let_binding(
@@ -4350,21 +4359,53 @@ and uexp_to_info_map_core =
             /* A disputed type is marked at its definition. A value may
                be meant to be of either type, so check it against the
                declared one only if it fits neither. */
-            let as_ = as_ => expectation_of(expected_with(~as_, redefined));
-            let of_either = as_(_ => Unknown(Internal) |> Typ.temp);
+            let either =
+              expected_with(
+                ~as_=_ => Unknown(Internal) |> Typ.temp,
+                redefined,
+              );
+            let of_either = expectation_of(either);
+            let local = lazy(expected_with(~as_=Fn.id, redefined));
             let id = Mod.rep_id(item);
-            let fits_either =
-              Option.for_all(~f=own_ty => {
-                let fits =
-                  Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
-                    Typ.is_consistent(ctx, e.ty, own_ty)
+            /* A pattern can bind several members. For each name, restore
+               the declared expectation only if its own type fits neither
+               definition. Two names in one item may fit different sides. */
+            let against = checked_ty => {
+              let neither =
+                switch (checked_ty) {
+                | None => []
+                | Some(own_ty) =>
+                  let own = bindings(own_ty);
+                  List.filter_map(exported, ~f=((x, label)) =>
+                    switch (
+                      Ctx.lookup_var(own, x),
+                      Sig.find_value(expected, label),
+                    ) {
+                    | (Some({ typ, _ }), Some(declared))
+                        when
+                          !Typ.is_consistent(ctx, declared, typ)
+                          && !
+                               Option.exists(
+                                 Sig.find_value(Lazy.force(local), label),
+                                 ~f=Typ.is_consistent(ctx, typ),
+                               ) =>
+                      Some((label, declared))
+                    | _ => None
+                    }
                   );
-                fits(expectation) || fits(as_(Fn.id));
-              });
+                };
+              switch (neither) {
+              | [] => (true, of_either)
+              | [_, ..._] => (
+                  false,
+                  expectation_of(~restore=neither, either),
+                )
+              };
+            };
             let try_ = found => {
               let (b, m) = bind(~settling=Trying(found), of_either);
               let checked_ty = Option.map(b.checked_at, ~f=_ => b.own_ty);
-              let fits = fits_either(checked_ty);
+              let (fits, target) = against(checked_ty);
               found :=
                 Id.Map.set(
                   found^,
@@ -4376,8 +4417,9 @@ and uexp_to_info_map_core =
                 );
               /* A value of neither type exports the declared one. */
               let ctx_scope =
-                switch (expectation) {
-                | Some({ ty, _ }) when !fits => b.ctx_scope_at(ty)
+                switch (target) {
+                | Some({ ty, _ }) when !fits =>
+                  b.ctx_scope_at(refined_where_consistent(ctx, b.ty_p, ty))
                 | Some(_)
                 | None => b.ctx_scope
                 };
@@ -4392,8 +4434,7 @@ and uexp_to_info_map_core =
             let settle = found =>
               bind(
                 ~settling=Settled(found),
-                fits_either(Id.Map.find_exn(found, id).checked_ty)
-                  ? of_either : expectation,
+                snd(against(Id.Map.find_exn(found, id).checked_ty)),
               );
             switch (settling) {
             | Trying(found) => try_(found)
@@ -4439,15 +4480,11 @@ and uexp_to_info_map_core =
               when
                 !Typ.is_consistent(ctx, ty, b.own_ty)
                 || !Typ.is_consistent(ctx, ty, b.def.syn_ty) =>
-            /* Use the same pattern to pick out each component, without
-               letting its annotations replace the types being compared. */
-            let bare =
-              Pat.map_term(~f_pat=(go, p) => go(Pat.unannotated(p)), b.p);
-            let at = ana => binder_info(~ctx, ~ancestors, ~ana, bare).ctx;
-            let want = at(ty);
-            let own = at(b.own_ty);
+            let want = bindings(ty);
+            let own = bindings(b.own_ty);
             let value =
-              phys_equal(b.own_ty, b.def.syn_ty) ? own : at(b.def.syn_ty);
+              phys_equal(b.own_ty, b.def.syn_ty)
+                ? own : bindings(b.def.syn_ty);
             let differs = name =>
               switch (Ctx.lookup_var_named(want, name)) {
               | None => false

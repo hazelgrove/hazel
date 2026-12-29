@@ -891,6 +891,27 @@ let type_members_that_differ = {
     ++ " } in\nM";
   [
     (
+      "two members of a pattern choosing different definitions",
+      m(~signature="let a:T; let b:T", "let (a,b)=(1,true)"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "an error only at the value of neither type in a pattern",
+      m(~signature="let a:T; let b:T", {|let (a,b)=(true,"s")|}),
+      Errors([
+        {|"s": Expecting type Int but got inconsistent type String|},
+        differs("Int"),
+      ]),
+    ),
+    (
+      "members in nested patterns with permuted labels",
+      m(
+        ~signature="let a:T; let b:T",
+        "let (x=(a,_), y=b)=(y=true, x=(1,0))",
+      ),
+      Errors([differs("Int")]),
+    ),
+    (
       "an annotation in a later item naming the disputed type",
       "module M : { type T = Int } = { type T = Bool; let y : T = 1 } in M",
       Errors([differs("Int")]),
