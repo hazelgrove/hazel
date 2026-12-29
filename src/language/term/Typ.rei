@@ -357,9 +357,9 @@ let bind_value:
   ) =>
   (Ctx.t, TyVar.t);
 
-/* Bind the value that an item of a signature declares, if it does, at the pattern
-   that names it: what the items after it are read under. */
-let bind_sig_value: (Ctx.t, Sig.t) => Ctx.t;
+/* The value or abstract type that a signature item binds in the items
+   after it. A manifest type gets its binding from its definition. */
+let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
 
 /* Bind [name] only as what a type's path starts at: an expression does not find
    it. */
@@ -448,11 +448,16 @@ let map_types_in_exp:
 /* A variable (including a capitalized one parsed as a constructor). */
 let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
 
+/* The written signature hides members, or supplies a transparent view
+   of a value path. The latter can be needed to check its spelling. */
+let hides_members: (Ctx.t, t) => bool;
+let value_view: (Ctx.t, t, t) => t;
 /* Extend a value path only where [select] confirms a module step. */
 let value_path:
   (
     ~root: TermBase.Exp.t => option(t),
     ~select: (TermBase.Exp.t, t) => bool,
+    ~checked: (Ctx.t, t => t)=?,
     TermBase.Exp.t
   ) =>
   option(t);
@@ -466,6 +471,7 @@ let long_path_root: t => option(TyVar.t);
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
    module are one path then. */
 let canonical_path: (Ctx.t, t) => t;
+let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix without changing the interpretation of any later step. */
 let rebase: (~find: t => option(t), t) => option(t);
@@ -723,6 +729,7 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
+let bind_paths: (~on_path: (~up: int, t) => option(t), t) => t;
 let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 /* The inverse: [ty] with each reference to a member of [siblings] as the
    mention of the name it is bound as. */
@@ -732,6 +739,21 @@ let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;
+
+/* A signature that can supply a representation, even through
+   a submodule. Expose its declarations under an alias. */
+let abstract_signature: t => bool;
+
+let signature_member: (Ctx.t, t) => t;
+
+/* What an item still needs from its owner when read on its own.
+   [out] counts the signatures beyond the one that binds the item. */
+let map_dependencies:
+  (~f: (~out: int, ~call: bool, list(string), t) => t, t) => t;
+let dependency: t => option(string);
+let hidden_dependency: (list(Sig.member), string) => option(string);
+let erase_hidden: (Ctx.t, t) => t;
+let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
 
 /* The signature of a module path, its items read on their own. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
@@ -780,7 +802,14 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    is substituted as a whole.
    Those that [keep] holds of may stay named. */
 let leave_scope:
-  (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+  (
+    ~on_hidden: ((t, TyVar.t)) => unit=?,
+    ~keep: TyVar.t => bool=?,
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    t
+  ) =>
+  t;
 
 /* In a signature, a module step selects a value and a type step
    selects a manifest type. A type projection first looks for a
@@ -801,6 +830,14 @@ type fun_in = {
   members: list(Var.t),
   ty: t,
 };
+
+type comparison_error =
+  | FunctionValue(fun_in)
+  | HiddenPath(t)
+  | AbstractMember(string);
+
+/* The first part that cannot be compared by a checked client. */
+let comparison_error: (Ctx.t, t) => option(comparison_error);
 
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
@@ -940,14 +977,6 @@ let tuple_elements: t => option(list(TupleEntry.t(t)));
    which is the tuple of one entry that `(_=Int)` is. */
 let arg_of_entry: TupleEntry.t(t) => t;
 let entry_of_arg: t => TupleEntry.t(t);
-
-/**
- * Converts a list of types (`tys`) into a product type.
- *
- * @param tys - A list of types to be combined into a product type.
- * @return A product type representing the combination of the input types
- */
-let to_product: list(t) => t;
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has
    to be marked to show how [ty'] differs. Ids in either type must be

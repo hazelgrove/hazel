@@ -64,6 +64,16 @@ type t = TermBase.Typ.t;
 /* The types [ty] is made of, those of a signature's items among them. A label
    is no such part. A proof's annotations are inside the expression it quotes. */
 let parts: t => list(t);
+/* A stable expression in a type. The continuation descends through
+   its value positions. [in_type] handles embedded type annotations.
+   [written] reads applications in a receiver before name resolution. */
+let map_value_path:
+  (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
+let find_root: (~f: TyVar.t => bool, t) => option(TyVar.t);
+
+/* Type arguments and signatures written in a module path. */
+let path_types: t => list(t);
+let map_path_types: (t => t, t) => t;
 
 /* The outermost type annotations in a quoted expression. */
 let annotations: TermBase.Exp.t => list(t);
@@ -91,6 +101,10 @@ let has_module_path: t => bool;
    nor any in a type that is displayed as `?` (Typ.ill_kinded). */
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
+
+/* Substitution also reaches the arguments of a name. The path by which
+   a type was called, unlike an argument, is not itself substituted. */
+let substitution_vars: t => list(TyVar.t);
 
 /* The variables free in [ty], or in the paths and arguments of its
    names and those of its parts (IdTagged.names): what a substitution or a

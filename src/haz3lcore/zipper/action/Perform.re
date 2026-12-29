@@ -21,9 +21,9 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
 let put_down = (z: Zipper.t, ~root) => {
   open OptUtil.Syntax;
   let* target = z.caret == Outer ? Zipper.missing_shards_hd(z) : None;
-  let z =
-    Selection.is_empty(z.selection)
-      ? z : Zipper.normalize_and_destroy_selection(z, ~root);
+  /* Keep the target chosen by Tab, and put back the selected text
+     before looking at either side of the insertion. */
+  let z = Move.unselect_at_focus(z);
   let token = t => Tile.token(t, Tile.l_shard(t));
   /* A gap has no text. Relatives.pop also sees a surrounding delimiter. */
   let rec pad = (d, rs) =>
@@ -732,66 +732,68 @@ let act =
     };
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
-    let z = Move.unselect_at_focus(z);
-    switch (CompletionQuery.chip_at_caret(z)) {
+    switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some(ins) =>
-      switch (CompletionQuery.tab_text(z, ins)) {
-      | None => Error(Cant_put_down)
-      | Some(text) =>
-        let protect_holes =
-          switch (ins.delimiters) {
-          | [{ text: delim, typed_len: None, _ }, ..._] =>
-            !CompletionQuery.fuses_empty(fst(z.relatives.siblings), delim)
-          | []
-          | [{ typed_len: Some(_), _ }, ..._] => false
-          };
-        if (!protect_holes) {
-          Parser.to_zipper(~root, ~was=z, ~zipper_init=z, text)
-          |> return(Cant_put_down);
-        } else {
-          /* Parse the short completion with its leading hole as a marker TILE:
-             ordinary regrouting would move an implicit hole ahead of the user's
-             spaces. Restore protected holes and the new marker after all shards
-             have landed, leaving any pre-existing literal marker tiles alone. */
-          let old_markers = ref([]);
-          let _ =
-            ZipperBase.MapPiece.go(
-              p => {
-                switch (p) {
-                | Tile({ id, form: Tok(marker), _ })
-                    when marker == Token.implicit_hole_marker =>
-                  old_markers := [id, ...old_markers^]
-                | _ => ()
-                };
-                [p];
-              },
-              z,
-            );
-          /* Preserve the positions of existing operand holes and their spaces
-             on both sides of the caret while the parser reassembles the tile. */
-          let protect_right = CompletionQuery.accepts_right_hole(z);
-          let (mark, restore) =
-            Zipper.hole_markers(
-              ~protect=_ => true,
-              ~added=id => !List.mem(old_markers^, id, ~equal=Id.equal),
-              (),
-            );
-          let protect = List.map(~f=mark);
-          let (l, r) = z.relatives.siblings;
-          let protected_z = {
-            ...z,
-            relatives: {
-              ...z.relatives,
-              siblings: (protect(l), protect_right ? protect(r) : r),
-            },
-          };
-          Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
-          |> Option.map(~f=restore)
-          |> return(Cant_put_down);
-        };
-      }
-    };
+    | Some((z, `Plain(text))) =>
+      Settle.type_text(Token.to_list(text), z, ~root)
+      |> return(Cant_put_down)
+    | Some((z, `ProtectHoles(text, after))) =>
+      /* Parse the short completion with its leading hole as a marker TILE:
+         ordinary regrouting would move an implicit hole ahead of the user's
+         spaces. Restore protected holes and the new marker after all shards
+         have landed, leaving any pre-existing literal marker tiles alone. */
+      let old_markers = ref([]);
+      let _ =
+        ZipperBase.MapPiece.go(
+          p => {
+            switch (p) {
+            | Tile({ id, form: Tok(marker), _ })
+                when marker == Token.implicit_hole_marker =>
+              old_markers := [id, ...old_markers^]
+            | _ => ()
+            };
+            [p];
+          },
+          z,
+        );
+      /* Preserve the positions of existing operand holes and their spaces
+         on both sides of the caret while the parser reassembles the tile. */
+      let protect_right = CompletionQuery.accepts_right_hole(z);
+      let (mark, restore) =
+        Zipper.hole_markers(
+          ~protect=_ => true,
+          ~added=id => !List.mem(old_markers^, id, ~equal=Id.equal),
+          (),
+        );
+      let protect = List.map(~f=mark);
+      let (l, r) = z.relatives.siblings;
+      let protected_z = {
+        ...z,
+        relatives: {
+          ...z.relatives,
+          siblings: (protect(l), protect_right ? protect(r) : r),
+        },
+      };
+      let type_part = (text, z) =>
+        Settle.type_text(
+          ~auto_indent=false,
+          ~defer_triggers=true,
+          Token.to_list(text),
+          z,
+          ~root,
+        );
+      /* A trigger reads the syntax immediately left of the caret.
+         Restore the holes before it runs, and let it see the delimiter
+         before typing any padding that would hide it. Without padding
+         Perform.settle already runs the trigger at the delimiter. */
+      type_part(text, Settle.step(~was=z, protected_z, ~root))
+      |> Option.bind(~f=z => {
+           let z = restore(z);
+           after == ""
+             ? Some(z) : type_part(after, Settle.trigger(z, ~root));
+         })
+      |> return(Cant_put_down);
+    }
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id) |> return(Cant_put_down)
@@ -973,7 +975,10 @@ let settle =
     | Put_down
     | Destruct(_)
     | Cut
-    | ApplyCompletion(_) => trigger(z)
+    | ApplyCompletion(Next) => trigger(z)
+    /* A plan restores the caret beside an existing piece. Landing
+       after a call there does not mean its close was typed there. */
+    | ApplyCompletion(All | One(_))
     | Reparse
     | Buffer(_)
     | Paste(_)

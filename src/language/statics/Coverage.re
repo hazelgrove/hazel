@@ -359,6 +359,10 @@ module UnseenPatternList: UnseenPatternList = {
     pat: List.drop(unseen_pat.pat, Ctr.num_args_of(ctr)),
   };
 
+  /* An abstract type, including a type selected through a sibling
+     module, is already in normal form. Like a type variable it has
+     no visible constructors. */
+
   /* How a value of [col_type] with the constructor [ctr] is written, given one
      pattern for each of its arguments, or `None` if no value of the type has
      it. Only a type whose constructors are known, or one of literals, can lack
@@ -441,6 +445,7 @@ module UnseenPatternList: UnseenPatternList = {
       | DrvQuoteTy(_)
       | Deferral
       | Sig(_)
+      | Path(Select(_, TypeStep, _))
       | TypeMember(_)
       | Var(_)
       | Label(_) => hidden
@@ -563,6 +568,7 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
+    | Path(Select(_, TypeStep, _))
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
@@ -615,6 +621,7 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
+    | Path(Select(_, TypeStep, _))
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
@@ -947,12 +954,7 @@ module Submatrices = {
       List.fold_right(m, ~f=submatrix, ~init=Ctr.Map.empty);
     };
 
-    let first_col_exhaustive =
-      switch (all_ctrs) {
-      | Unknown => true
-      | Infinite
-      | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
-      };
+    let first_col_exhaustive = seen_truth || seen_hole || seen_all_ctrs;
 
     let (ctrs, foreign_ctrs) =
       Ctr.Map.partitioni_tf(ctrs, ~f=(~key as ctr, ~data as _)
@@ -992,7 +994,7 @@ module type CheckMatrix = {
     redundant_rows,
   };
 
-  let check: (list(Constraint.t), Typ.t) => t;
+  let check: (~on_call: unit => unit=?, list(Constraint.t), Typ.t) => t;
 };
 
 module CheckMatrix: CheckMatrix = {
@@ -1081,10 +1083,26 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
+  /* At ? it suffices to cover the default rows, both constructors
+     of Bool or List, or one tuple or single-variant sum. Each branch
+     chooses independently, even if the same ? occurs in another. */
+  let paired =
+    Ctr.Set.of_list([Ctr.true_ctr, Ctr.false_ctr, Ctr.nil_ctr, Ctr.cons_ctr]);
+  let covers_unknown = covered => {
+    let has = Set.mem(covered);
+    has(Ctr.true_ctr)
+    && has(Ctr.false_ctr)
+    || has(Ctr.nil_ctr)
+    && has(Ctr.cons_ctr)
+    || !Set.is_subset(covered, ~of_=paired);
+  };
+
   // We assume col_tys is already normalized.
   let rec check_matrix =
-          (~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(Typ.t)): result => {
-    let check_matrix = check_matrix(~may_miss);
+          (~may_miss: Int.Set.t, ~on_call, m: Matrix.t, col_tys: list(Typ.t))
+          : result => {
+    on_call();
+    let check_matrix = check_matrix(~may_miss, ~on_call);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1124,11 +1142,24 @@ module CheckMatrix: CheckMatrix = {
             || List.mem(submatrix_redundant_rows, idx, ~equal=Int.equal)
           );
 
-        let (is_exhaustive, unseen_pattern, redundant_rows) =
+        /* Only store complete branches at ?. Literals cannot cover
+           their type. We still visit every branch for redundancy. */
+        let record = (covered, ctr) =>
+          switch (all_ctrs) {
+          | Unknown
+              when
+                Set.mem(seen_data.seen_ctrs, ctr)
+                || Ctr.compare(ctr, Ctr.default_ctr) == 0 =>
+            Set.add(covered, ctr)
+          | _ => covered
+          };
+
+        let (is_exhaustive, covered, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
             ctrs,
             ~init=(
               true, // fold initialized to true regardless of current column so unseen checks work.
+              Ctr.Set.empty,
               // stays if no row has a constructor of the type: any value will do
               UnseenPatternList.wilds(col_tys),
               first_col_redundant_rows,
@@ -1136,7 +1167,7 @@ module CheckMatrix: CheckMatrix = {
             ~f=(
                  ~key as ctr,
                  ~data as submatrix,
-                 (is_exhaustive, unseen_pattern, redundant_rows),
+                 (is_exhaustive, covered, unseen_pattern, redundant_rows),
                ) => {
             // for each submatrix, recursively check_matrix, computing the col_tys based
             // on the first_col_ty and the constructor name.
@@ -1150,7 +1181,12 @@ module CheckMatrix: CheckMatrix = {
                   all_ctrs,
                   seen_data,
                 );
-              (is_exhaustive, unseen_pattern', redundant_rows);
+              (
+                is_exhaustive,
+                record(covered, ctr),
+                unseen_pattern',
+                redundant_rows,
+              );
             | [_, ..._] as col_tys =>
               let {
                 is_exhaustive: is_submatrix_exhaustive,
@@ -1181,7 +1217,9 @@ module CheckMatrix: CheckMatrix = {
                   redundant_rows,
                 );
 
-              (is_still_exhaustive, unseen_pattern', redundant_rows);
+              let covered =
+                is_submatrix_exhaustive ? record(covered, ctr) : covered;
+              (is_still_exhaustive, covered, unseen_pattern', redundant_rows);
             }
           });
 
@@ -1208,7 +1246,12 @@ module CheckMatrix: CheckMatrix = {
           );
 
         {
-          is_exhaustive: is_exhaustive && first_col_exhaustive,
+          is_exhaustive:
+            switch (all_ctrs) {
+            | Unknown => covers_unknown(covered)
+            | Infinite
+            | Finite(_) => is_exhaustive && first_col_exhaustive
+            },
           unseen_pattern,
           redundant_rows,
         };
@@ -1217,14 +1260,14 @@ module CheckMatrix: CheckMatrix = {
   };
 
   // IMPORTANT: ty should already be fully normalized.
-  let check = (xis: list(Constraint.t), ty: Typ.t): t => {
+  let check = (~on_call=ignore, xis: list(Constraint.t), ty: Typ.t): t => {
     let may_miss =
       List.filter_mapi(xis, ~f=(idx, xi) =>
         Constraint.may_miss(xi) ? Some(idx) : None
       )
       |> Int.Set.of_list;
     let { is_exhaustive, unseen_pattern, redundant_rows } =
-      check_matrix(~may_miss, Matrix.of_constraints(xis), [ty]);
+      check_matrix(~may_miss, ~on_call, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
         is_exhaustive

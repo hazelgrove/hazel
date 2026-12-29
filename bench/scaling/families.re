@@ -67,6 +67,26 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.a", n - 1);
 
+let module_of = (n, member) =>
+  "module M = {\n"
+  ++ String.concat(";\n", List.init(n, member))
+  ++ "\n} in M.x0";
+
+let module_patterns = (n: int): string =>
+  module_of(n, i =>
+    switch (i mod 8) {
+    | 0
+    | 2
+    | 4 => Printf.sprintf("let (x%d, y%d) = (%s, 1)", i, i, lit(i))
+    | 1 => "let _ = " ++ lit(i)
+    | 3 => "test " ++ lit(i) ++ " > 0 end"
+    /* The first binding is shadowed before any use. */
+    | 5
+    | 6 => Printf.sprintf("let r%d = %s", i / 8, lit(i))
+    | _ => Printf.sprintf("let x%d = %s", i, lit(i))
+    }
+  );
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -636,6 +656,27 @@ let editor_families: list(t) = [
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Edit a member halfway through a mix of patterns and expressions. */
+    name: "module patterns",
+    text: module_patterns,
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Each item extends the exports but shadows r. */
+    name: "module shadowing",
+    text: n =>
+      module_of(n, i =>
+        Printf.sprintf("let (x%d, y%d, r) = (%s, 1, 2)", i, i, lit(i))
+      ),
+    edit_after: middle_lit,
+    largest: 64,
     by_typing: false,
     probed: false,
   },

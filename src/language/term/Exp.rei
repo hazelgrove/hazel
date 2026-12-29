@@ -100,6 +100,10 @@ let tpat_binder: t => option(TPat.t);
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+
+/* The types stored on constructors, which map_term leaves out. */
+let map_constructor_typ: (Typ.t => Typ.t, t) => t;
+let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
 /* The items of a module as items a program can have: a binder renamed in the
    running program shows the label it keeps, `let (y=y') = e`, and so does an
    evaluated binding whose name a later item uses for something else. */
@@ -108,7 +112,14 @@ let module_items_as_written: list(Mod.t) => list(Mod.t);
    them, and of the `=` of each labeled entry: all that
    Grammar.map_exp_annotation goes through, but those of a type object once, in
    however many places it is. And of each constructor of a sum type. */
-let each_tag: (~on_typ: Typ.t => unit=?, IdTagged.IdTag.t => unit, t) => unit;
+let each_tag:
+  (
+    ~on_typ: Typ.t => unit=?,
+    ~on_proposition: unit => unit=?,
+    IdTagged.IdTag.t => unit,
+    t
+  ) =>
+  unit;
 /* Before evaluation, keep a value quoted by a type referring to its
    definition across the binders introduced by expanding that type.
    [binding] supplies the site a variable used where it was written.

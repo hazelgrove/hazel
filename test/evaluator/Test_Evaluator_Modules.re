@@ -693,6 +693,103 @@ let test_quoted_alias =
     },
   );
 
+let test_quoted_evidence =
+  test_case(
+    "Constructors, list elements and type arguments close proofs where they occur",
+    `Quick,
+    () => {
+      List.iter(
+        ["", "let x=2 in "],
+        ~f=outer => {
+          let local = "let x=1 in theorem t=x==1 in ";
+          let arg = "proof_of x==1 end";
+          let apply = "let f:poly a -> a -> a=typfun a -> fun y -> y in ";
+          check_results(
+            ~expected="proof_object 1 == 1 end",
+            outer ++ apply ++ local ++ "(f@<" ++ arg ++ ">(t):?)",
+          );
+          check_results(
+            ~expected="Empty",
+            outer
+            ++ "type S(a)= + Just(a) + Empty in "
+            ++ local
+            ++ "(((Empty@<"
+            ++ arg
+            ++ ">:?):S("
+            ++ arg
+            ++ ")):?)",
+          );
+          let prefix =
+            outer
+            ++ local
+            ++ "let xs:[proof_of x==1 end]=([t]:[proof_of x==1 end]) in ";
+          List.iter(["t::xs", "xs@xs", "[t,t]"], ~f=list =>
+            check_results(
+              ~expected="[proof_object 1 == 1 end, proof_object 1 == 1 end]",
+              prefix ++ "((" ++ list ++ "):?)",
+            )
+          );
+        },
+      );
+      List.iter(
+        [
+          "let x=1 in type S= + A(proof_of x==1 end) + B in ",
+          "module M={let x=1} in type S= + A(proof_of M.x==1 end) + B in ",
+        ],
+        ~f=outer =>
+        List.iter(["", "let x=2 in module M={let x=2} in "], ~f=inner =>
+          check_results(
+            ~expected="B",
+            outer ++ inner ++ "let b:S=B in (((b:?):S):?)",
+          )
+        )
+      );
+    },
+  );
+
+let test_cast_sequence =
+  test_case(
+    "Casts through signature holes agree in a function and one by one",
+    `Quick,
+    () => {
+      let pre = "type S1={let x:Int;?} in type S2={let x:Int;?} in ";
+      let item = "{ let x = 1; ? }:{ ? }:{ let x:Int; ? }";
+      let both = item ++ ":{ let x:Int; ? }";
+      let run = (expected, program) =>
+        check_results(~expected, pre ++ program);
+      List.iter([("S1", item), ("S2", both)], ~f=((name, view)) =>
+        List.iter(
+          [Fn.id, x => "[" ++ x ++ "]"],
+          ~f=wrap => {
+            let source = wrap("{let x=1;?}");
+            let (first, last) = (wrap("S1"), wrap(name));
+            let check = run(wrap(view));
+            check(
+              Printf.sprintf(
+                "let u:?=%s in ((u:%s):%s)",
+                source,
+                first,
+                last,
+              ),
+            );
+            check(
+              Printf.sprintf(
+                "let f:? -> %s=fun u -> u in let g:? -> %s=f in g(%s)",
+                first,
+                last,
+                source,
+              ),
+            );
+          },
+        )
+      );
+      /* On a parameter the casts run from the outside in. */
+      let check = run(both ++ ":{ ? }");
+      check("let u:?={let x=1;?} in (((u:S2):S1):?)");
+      check("let f:S1->?=fun u->u in let g:S2->?=f in g(({let x=1;?}:?))");
+    },
+  );
+
 let test_manifest_holes =
   test_case(
     "A cast can rely on one signature hole shared by both types",
@@ -1799,6 +1896,10 @@ let proof_casts =
     List.iter(
       [
         {|module M = { let x = 1 } in theorem t = M.x == 1 in (((t : ?) : proof_of M.x == 1 end) : ?)|},
+        {|theorem t = (module M = { let x = 1 } in M.x == 1) in (((t : ?) : proof_of (module M = { let x = 1 } in M.x == 1) end) : ?)|},
+        {|module M={let x=2} in let t=proof_object {module M={let x=1}; let y=M.x}.y==1 end in (((t:?):proof_of {module M={let x=1}; let y=M.x}.y==1 end):?)|},
+        {|let m=1 in theorem t=(let m:{let x:Int}={let h=0;let x=1} in m.x==1) in (((t:?):proof_of (let m:{let x:Int}={let h=0;let x=1} in m.x==1) end):?)|},
+        {|theorem t=(let f=fun (x:Int) -> x in f(1)==1) in (((t:?):proof_of (let g=fun (x:Int) -> x in g(1)==1) end):?)|},
         {|let m = (x=1) in theorem t = m.x == 1 in (((t : ?) : proof_of m.x == 1 end) : ?)|},
         {|module M = { let x = 1 } in module N=M in let t=proof_object M.x == 1 end in (((t : ?) : proof_of N.x == 1 end) : ?)|},
         {|module M = { let x = 1 } in theorem t = M.x == 1 in let a : { let p : proof_of M.x == 1 end } = ({ let p = t } : ?) in (a.p : ?)|},
@@ -2241,6 +2342,8 @@ let tests = (
     test_member_before_stuck_item,
     test_hole_item_stays,
     test_quoted_alias,
+    test_quoted_evidence,
+    test_cast_sequence,
     test_manifest_holes,
     test_casts_through_unknown,
     test_signature_name_holes,
@@ -2286,6 +2389,65 @@ let tests = (
     test_module_keyword_sig_annotated,
     test_module_in_sig,
     test_module_of_one_value,
+    test_case(
+      "A module member names its whole value",
+      `Quick,
+      () => {
+        parse_and_evaluate_test("3", "module M = { let a = (a=3) } in M.a.a");
+        parse_and_evaluate_test(
+          "3",
+          "module M = { let (a) = (a=3) } in M.a.a",
+        );
+        parse_and_evaluate_test(
+          "1",
+          "module M = { module M = { let a = 1 } } in M.M.a",
+        );
+      },
+    ),
+    /* Evaluation gives copies new ids. */
+    test_case(
+      "A copy keeps what marks a module's name",
+      `Quick,
+      () => {
+        open Language;
+        let marks = MPat.names_module;
+        let copied = (p: Pat.t) =>
+          switch (
+            Exp.replace_all_ids(
+              Exp.fresh(
+                Let(p, Exp.fresh(EmptyHole), Exp.fresh(EmptyHole)),
+              ),
+            ).
+              term
+          ) {
+          | Let(copy, _, _) =>
+            check(
+              bool,
+              "another id",
+              false,
+              Id.equal(Pat.rep_id(p), Pat.rep_id(copy)),
+            );
+            copy;
+          | _ => fail("no let")
+          };
+        let name = Pat.fresh(Var("x"));
+        List.iter(
+          [
+            ("a module's name", true, MPat.to_pat(MPat.temp(Var("x")))),
+            ("any other name", false, name),
+          ],
+          ~f=((what, expected, p)) => {
+            check(bool, what, expected, marks(p));
+            check(
+              bool,
+              what ++ ", copied twice",
+              expected,
+              marks(copied(copied(p))),
+            );
+          },
+        );
+      },
+    ),
     test_sig_type_member_retained,
     test_sealing_drops_extras,
     test_sealing_keeps_extras_under_a_signature_hole,

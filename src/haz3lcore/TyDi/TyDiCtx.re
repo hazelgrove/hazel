@@ -208,6 +208,7 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, field_ty) => Some((label, field_ty))
+         | TypeAbstract(_)
          | TypeManifest(_) => None
          }
        )

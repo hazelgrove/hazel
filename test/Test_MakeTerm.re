@@ -202,6 +202,111 @@ let tiles_missed = (seg: Haz3lcore.Segment.t): list(string) => {
   );
 };
 
+/* The memo uses structural comparison (including ids). Replaying one
+   renaming makes equal keys without relying on physical sharing. A single
+   accidental collision is possible, so retry with independent ids. */
+let check_zipper_hash = (z: Haz3lcore.Zipper.t) => {
+  let hash = Haz3lcore.MakeTerm.zipper_hash;
+  let renaming = ref(Util.Id.Map.empty);
+  let copy = EditorWork.fresh_copy(~renaming, z);
+  let replay = EditorWork.fresh_copy(~renaming, z);
+  Poly.equal(copy, replay)
+  && hash(copy) == hash(replay)
+  && (
+    List.is_empty(Haz3lcore.Zipper.zip(z))
+    || hash(z) != hash(copy)
+    || hash(z) != hash(EditorWork.fresh_copy(z))
+  );
+};
+
+/* Compare a single insertion or deletion with its starting state.
+   Require changed text and a different adjacent piece id or token.
+   Caret moves and edits that restore the text are exempt. */
+let edit_changes_hash = (z: Haz3lcore.Zipper.t, action) => {
+  open Haz3lcore;
+  let after = Test_RoundtripFuzz.apply(z, action);
+  let neighbors = (z: Zipper.t) =>
+    Tuple2.map(
+      Siblings.neighbors(z.relatives.siblings),
+      ~f=Option.map(~f=p => (Piece.id(p), Piece.token_of(p))),
+    );
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  Poly.equal(neighbors(z), neighbors(after))
+  || String.equal(
+       Test_SelectionEdits.text(z),
+       Test_SelectionEdits.text(after),
+     )
+  || distinct(z, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(z), copy(after));
+  };
+};
+
+/* Moving the caret between two interior offsets of a multi-character token
+   changes only [caret] while leaving siblings, selection and ancestors equal;
+   the hash must still distinguish the two zippers. */
+let inner_caret_changes_hash = (z: Haz3lcore.Zipper.t) => {
+  open Haz3lcore;
+  let apply = Test_RoundtripFuzz.apply;
+  let token =
+    apply(apply(apply(z, Insert("1")), Insert("2")), Insert("3"));
+  let before = apply(token, Move(Local(Left, ByChar)));
+  let after = apply(before, Move(Local(Left, ByChar)));
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  /* In incomplete code the insertions need not form a single token. */
+  Poly.equal(before.caret, after.caret)
+  || distinct(before, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(before), copy(after));
+  };
+};
+
+let fuzz_zipper_hash = {
+  open Haz3lcore;
+  open Test_RoundtripFuzz;
+  let starts =
+    Array.append([|"1", "()", "[]", "( )"|], Test_SelectionEdits.programs);
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=500,
+    "equal zippers hash alike, fresh programs and local edits separate",
+    edits_of(starts),
+    case => {
+      let (_, z) = edited(starts, ~edit=n => [wide_action_of(n)], case);
+      /* Empty tokens like () need not open a level. Also empty the
+         current level explicitly to exercise a bare enclosing tile. */
+      let empty =
+        ZipperBase.update_siblings(
+          _ => ([], []),
+          {
+            ...z,
+            selection: Selection.empty,
+            caret: Outer,
+          },
+        );
+      /* Leave a prefix before the edit even on a one-token program. */
+      let at_end = Zipper.unzip(Zipper.unselect_and_zip(z));
+      let after_space = apply(at_end, Insert(" "));
+      check_zipper_hash(z)
+      && check_zipper_hash(apply(z, Select(All)))
+      && check_zipper_hash(empty)
+      && inner_caret_changes_hash(after_space)
+      && edit_changes_hash(after_space, Insert("1"))
+      && edit_changes_hash(z, Insert("1"))
+      && edit_changes_hash(z, Destruct(Local(Left, ByChar)))
+      && edit_changes_hash(z, Destruct(Local(Right, ByChar)));
+    },
+  );
+};
+
 let fuzz_parse =
   QuickAndSlow.law(
     ~quick=5,
@@ -556,6 +661,34 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "Two inner offsets in 123 hash differently",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let move = z =>
+            Test_RoundtripFuzz.apply(z, Move(Local(Left, ByChar)));
+          let before = move(EditorWork.zipper_of("123"));
+          let after = move(before);
+          let moved = {
+            ...before,
+            caret: after.caret,
+          };
+          check(
+            Alcotest.bool,
+            "only the caret moved",
+            true,
+            Poly.equal(moved, after),
+          );
+          let hash = MakeTerm.zipper_hash;
+          check(
+            Alcotest.bool,
+            "hash sees the move",
+            false,
+            hash(before) == hash(after),
+          );
+        },
+      ),
       test_case(
         "An unknown operator starts an expression item",
         `Quick,
@@ -1459,7 +1592,36 @@ x",
           )
         }
       ),
-      test_case("A semicolon ends an unfinished signature item", `Quick, () =>
+      test_case("Signature with abstract type member", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+              ]),
+            ),
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_let(Pat.var("x"), int(1)),
+            ]),
+            var("m"),
+          ),
+          {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
+        )
+      ),
+      test_case("Signature with only an abstract type member", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("S"),
+            Typ.sig_([Language.Sig.fresh(SigType(TPat.var("T"), None))]),
+            int(1),
+          ),
+          {|type S = { type T } in 1|},
+        )
+      ),
+      test_case("A semicolon ends a hidden type declaration", `Quick, () =>
         List.iter(
           [
             (
@@ -1478,7 +1640,7 @@ x",
               MPat.asc(
                 MPat.var("M"),
                 Typ.sig_([
-                  Sig.sig_type(TPat.var("T"), Typ.empty_hole()),
+                  Language.Sig.fresh(SigType(TPat.var("T"), None)),
                   item,
                 ]),
               ),
@@ -1852,9 +2014,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* A declaration can only begin another item. Keep the missing
+             separator as a hole between the two declarations. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, SigLet],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -2505,7 +2669,8 @@ x",
            MenhirParser.AST.invalid_token_examples,
          ),
     ]
-    @ fuzz_parse,
+    @ fuzz_parse
+    @ fuzz_zipper_hash,
   );
 
 /* Reading text with errors in it: what the editor and the CLI make of it,
@@ -2564,9 +2729,8 @@ module InvalidText = {
           },
         )
       ),
-      /* Inside the first declaration, the second `let` opens an expression.
-         The operator joins `a` and that unfinished expression in one broken
-         pattern. A space leaves `let a` an item of its own. */
+      /* An operator joins `a` and an unfinished expression in one
+         broken pattern. A space lets the second `let` start an item. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
@@ -2602,8 +2766,8 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), MultiHole([Exp(e)])] =>
-              unfinished_let_b(e)
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
             | _ => false
             },
           );

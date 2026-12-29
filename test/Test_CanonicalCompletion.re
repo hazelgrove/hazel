@@ -8,9 +8,6 @@ open Poly;
    output as-is instead of as one escaped line. */
 let string_testable = testable(Fmt.string, String.equal);
 
-let segment_testable =
-  testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
   /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
@@ -1712,15 +1709,11 @@ let rule_selection_tests = [
   ),
 ];
 
-/* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via ApplyCompletion(One) — no
-   inline buffer needed (buffers only appear on edits; Tab must work
-   after pure movement too). */
+/* The chip stays available after a move, even without an inline buffer. */
 let move_l = Action.Move(Local(Left, ByChar));
 let move_r = Action.Move(Local(Right, ByChar));
-/* mirrors the editor's TAB policy exactly: paste the chip's next
-   chunk through the normal pipeline. Output is the CARET-MARKED
-   printer (¦), so these pin text, spacing, AND caret together. */
+/* Dispatch through the same query as the editor. The printer marks the
+   caret (¦), so these pin text, spacing and caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
@@ -1739,8 +1732,14 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Tab puts then at the focus of the wrapped selection",
+    ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
+    ~expected="(if a then ¦?)",
+    (),
+  ),
+  tab_case(
     /* the left neighbor is a case TILE whose effective last token is
-       `end`: the junction predicate must see it (tab pasted "in " and
+       `end`: the junction predicate must see it (Tab once inserted "in " and
        produced endin) */
     ~name="chip after a multi-token tile spaces the junction",
     ~acts=Test_Editing.mk("let x = case y | _ => 1 end¦"),
@@ -2087,8 +2086,9 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
-           `module M`, whose bare `module` is an identifier's token too. */
-        "Exp 68/91 | Pat 10/91 | Typ 18/91 | TPat 6/91 | Rul 1/91",
+           `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`.
+           Typ 19 -> 20 adds `@<...>` in a module path. */
+        "Exp 69/92 | Pat 11/92 | Typ 20/92 | TPat 7/92 | Rul 1/92",
         table,
       )
     ),

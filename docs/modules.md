@@ -7,11 +7,13 @@ A module is a value, written as items in curly braces. Its type is a
 let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m.x
 ```
 
-A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
+A module supplies a definition for each of its types. A signature can
+publish the definition with `type T = Int` or keep it private with `type T`.
+Writing `type T = ?` leaves the definition unknown.
 
-A signature is not a labeled tuple type: `{ let x : Int }` and `(x=Int)` are
-inconsistent with each other. The reference slides `modules.hz` and
-`module-signatures.hz` in `hazel-programs/docs/reference/` show both to users.
+Signatures and labeled tuple types are distinct. For example, `{ let x : Int }`
+and `(x=Int)` are inconsistent. The slides `modules.hz`, `module-signatures.hz`
+and `hidden-types.hz` in `hazel-programs/docs/reference/` give examples.
 
 ## Modules
 
@@ -76,16 +78,17 @@ let y : M.Box(Int) = Box@<Int>(5) in
 
 ## Signatures
 
-The items of a signature are `let x : typ`, `type T = typ` and
+The items of a signature are `let x : typ`, `type T`, `type T = typ` and
 `module M : typ`. The latter accepts any type, including a signature.
-An item may mention the types and modules before it. A member without a
-type has type `?`. A signature declares a name once. Values and modules
+An item may mention the types and modules before it. A value member without
+an annotation has type `?`. A signature declares a name once. Values and modules
 share their names, and types have names of their own.
 
 A module that is checked against a signature has the members that the signature
 declares:
 
-- Each value has the declared type, and each type member the declared definition.
+- Each value has the declared type. A type member takes the declared number
+  of parameters and agrees with its definition if the signature gives one.
   An error in a member is shown at its definition. Later members see the part
   that disagrees as unknown. If two definitions take different numbers of
   type arguments, Hazel still checks applications inside the module against
@@ -98,6 +101,56 @@ A type such as `proof_of x end` can only be used where the value `x` is in scope
 For example, in `let x = true in { type T = proof_of x end }` the module's type
 would still mention `x` after the `let` ends. Hazel marks the `let`. The same
 rule applies to a value bound inside the module or its signature.
+
+### Hidden types
+
+A declaration `type T` tells clients that the type exists. It gives the
+module implementing the signature the choice of definition.
+
+```
+type Id = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Id = {
+  type T = Int;
+  let make(n) = n;
+  let read(x) = x
+} in
+module B = A in
+let key : B.T = A.make(7) in B.read(key)
+```
+
+This gives `7`. Inside `A` the checker knows the definition of `T` and
+checks `make` and `read` with it. A client can pass `key` to `A.read` or
+`B.read`. Writing `key + 1` is an error. The only name a client needs for
+the type is the path `A.T` or its equivalent `B.T`. Writing `module B : Id = A`
+in place of `module B = A` gives `B` its own hidden type. Then `A.make(7)`
+cannot serve as a `B.T`, even if both implementations chose `Int`.
+
+A signature may declare `type T(a)` and use it as `T(Int)`. Its module must
+define a type taking one argument. If the signature also gives an equation
+such as `type V = [T(Int)]`, clients can use `A.V` as `[A.T(Int)]`.
+The signature alone cannot supply `T`, or any definition that depends on it.
+Use `A.T` through a module instead of `Id..T` through a signature.
+
+The owner must still be available when a client uses its type. If a local
+module and one of its values leave a scope together, the value can use the
+exported name, in either order. If only the value leaves, Hazel can show it
+as the program result, but a later client needs the module too. Name a
+computed module before selecting a member whose type depends on it.
+
+If two implementations agree on the public operations and translate
+hidden values consistently, a checked client gets the same public result
+from either one **without unknown types or comparison through type
+variables**. This excludes inferred unknowns as well as written `?`.
+A cast through `?` can reveal or forge a representation. For example,
+`((key : ?) : Int)` can give `7` in this implementation.
+
+Hazel marks `key == A.make(7)` because the module hides the type of
+`key`. The same rule applies to `!=` and to hidden types inside lists,
+tuples, sums and modules. To compare keys, use an operation that the
+module provides. Comparing through a type variable or `?`, including
+with `mem` or `unique`, can still tell two hidden representations apart
+([#3785](https://github.com/hazelgrove/hazel/issues/3785)).
+Results and probes show the ordinary value of a hidden type.
 
 ### Type variables that a signature's line leaves free
 
@@ -179,12 +232,12 @@ module M = { type T = (a = Int); module T = { type a = Bool } } in
 let x : M.T..a = 1 in let y : M.T.a = true in (x, y)
 ```
 
-A member's type is shown by the path: after
-`module M = { type T = Bool; let x : T = true }`, `M.x` has type `M.T`. Where the
-scope of `M` ends, or of a type alias a path starts at, the path is replaced by
-what it stands for, so a type never names what is not in scope. A name is shown
-only where it can be read as the type: beside `type T = Bool`,
-`{ let x : T; type T = Int }` is shown as `{ let x : Bool; type T = Int }`.
+For `module M = { type T = Bool; let x : T = true }`, Hazel shows `M.x`
+with type `M.T`. When a name goes out of scope, Hazel uses a surviving name
+or expands a visible definition. For example, in a context containing
+`type T = Bool`, Hazel shows `{ let x : T; type T = Int }` as
+`{ let x : Bool; type T = Int }`. Hidden definitions are never expanded
+for a client.
 
 ### Second names
 
@@ -193,22 +246,57 @@ only where it can be read as the type: beside `type T = Bool`,
 of a block, the parts of a tuple, and the pattern of a `case`. A type that leaves the
 scope of `N` is shown by a name of the module that is still there, `M.T`.
 
-An annotation makes a module of its own, as does a signature around the binding that
-declares it, and so does what computes one: a call, an `if`, a `case`, an element of
-a list.
+A signature that hides a type gives its module a fresh identity. A view that
+keeps every type it declares visible can preserve an existing identity.
+Binding the result of a choice such as an `if`, a `case` or a list lookup
+gives that result a name.
+
+### Calls in paths
+
+A function can return a module. When the function and argument both have
+stable names, a call such as `tickets(Red)` is itself a path. You can use
+`tickets(Red).T` in a type without running the function.
+
+```
+type Desk = { let start : Int } in
+module Red = { let start = 1 } in
+module Blue = { let start = 1 } in
+let tickets : Desk -> { type T; let issue : T; let number : T -> Int } =
+  fun d -> { type T = Int; let issue = d.start; let number = fun n -> n } in
+module Alias = Red in
+let r = tickets(Alias) in
+let t : tickets(Red).T = r.issue in
+tickets(Red).number(t)
+```
+
+This gives `1`. Change the last line to `tickets(Blue).number(t)` and the
+checker marks `t`. A ticket from Red belongs to Red even though the desks
+start at the same number. A second name for `tickets` works too. If the
+function has type parameters, the type arguments also count. For instance,
+when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
+
+A path may contain further calls, selections from modules and constants.
+A signature view such as `(Big : Desk)` can explicitly drop extra members.
+A computed argument, including a choice between desks, needs a name first.
+For example, use `let desk = if b then Red else Blue in` and then
+`tickets(desk).T`. You can also name the whole result once and use its
+members through that name.
 
 ## Running
 
 A module runs item by item and stays a module: `{ let x = 1 + 1 }` becomes
 `{ let x = 2 }`. Its type items stay with it. A cast to a signature keeps the
-members the signature declares, each cast to its declared type. A cast makes a
-value forget nothing it knows of its types: `type T = Int` at `type T = ?` stays
-`Int`, and a cast to `type T = Bool` is stuck from then on.
+members the signature declares, each cast to its declared type. A cast to an unknown definition preserves information. For example,
+`type T = Int` at `type T = ?` stays `Int`, and a later cast to `type T = Bool`
+is stuck. At `type T` the module instead publishes `type T = ?` on the page.
+Its values keep their ordinary representations.
 
 `==` and `!=` compare the values of members by name. The modules must have the
 same type members with consistent definitions. If `?` hid a missing member or
-a conflicting definition, the comparison waits. A function in a value member
-makes comparison an error. A type declaration alone can mention a function.
+a conflicting definition, the comparison waits. A hidden type or a function
+in a value member makes comparison an error. A manifest type declaration
+alone can mention a function, but it cannot expose a hidden representation
+to comparison.
 
 ### Modules with holes
 
@@ -265,8 +353,6 @@ change the result.
 - **Implicit recursion for modules.** Only functions recur automatically, so
   use an explicit `fix (m : S) -> ...` for a recursive module or
   `fix (a : A, b : B) -> (..., ...)` for a pair that call each other.
-- **Hidden types.** `type T;` in a signature is an item that is not finished: `T` is
-  unknown, not hidden.
 - `open` and `include` (issues #2260, #2261).
 
 ## For developers
@@ -299,3 +385,16 @@ module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 What a type is called where it is shown is `Naming.called_here`. Which module a
 variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
 `stands_for`), and `Typ.canonical_path` reads a path through it.
+`Typ.resolve_vars` records a value application in a module path as
+`Path(Call(...))`. Type functions still use `TypParamAp`.
+`ModuleHelpers.as_expression` passes the call to ordinary expression
+checking with its original occurrence IDs. Reduction follows the declared
+arrow and any explicit type arguments. `Typ.same_path` compares the binding
+sites of the values and checks type arguments for equality.
+
+`Sig.TypeAbstract` records a label and its parameters. `Typ.read_items`
+keeps references to hidden members relative until it can open them at a
+module path. `ModuleHelpers.realized` checks equations at the implementation's
+definitions. `Typ.erase_hidden` removes selections from executable types.
+`Ascriptions.seal` checks private definitions and publishes the visible
+equations. `Test_ModuleNameLaws.Abstract` exercises all four stages.

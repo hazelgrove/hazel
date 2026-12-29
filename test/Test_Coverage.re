@@ -1012,8 +1012,41 @@ let literal_named_ctr_with_arg_tests =
   );
 
 /* An exhaustive column still has its part in the witness. */
-let exhaustive_column_tests =
+let exhaustive_column_tests = {
+  let abstract =
+    Typ.project(
+      Typ.temp(
+        TypeMember({
+          up: 0,
+          root: ValueRoot("B"),
+        }),
+      ),
+      ["T"],
+    );
   IdTagged.FreshGrammar.Pat.[
+    test_case(
+      "An abstract type in a sibling module",
+      `Quick,
+      () => {
+        let column = IdTagged.FreshGrammar.Typ.(prod([abstract, bool()]));
+        let witness =
+          Coverage.check(
+            Coverage.Constraint.[Tuple([Truth, true_])],
+            column,
+          ).
+            exhaustiveness;
+        switch (witness) {
+        | Inexhaustive(Pat(p)) =>
+          check(
+            Alcotest.bool,
+            "no constructor of B.T",
+            true,
+            Any.fast_equal(Pat(p), Pat(tuple([wild(), bool(false)]))),
+          )
+        | _ => fail("Missing a pair with false")
+        };
+      },
+    ),
     inexhaustive_witnesses(
       "Exhaustive column of unknown type",
       "case (true, (1 : ?)) | (true, _) => () end",
@@ -1025,6 +1058,7 @@ let exhaustive_column_tests =
       [tuple([bool(false), wild()])],
     ),
   ];
+};
 
 /* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
    make the later 1 redundant. */
@@ -1578,17 +1612,130 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
-let unknown_scrutinee_exhaustive =
-  no_errors(
-    "Unknown Scrutinee is Exhaustive",
-    {|
+let unknown_scrutinee_tests = {
+  let missing = (name, src) =>
+    has_errors(
+      "Unknown scrutinee: " ++ name,
+      src,
+      [
+        Marks([
+          InexhaustiveMatch(
+            [],
+            Grammar.Pat(IdTagged.FreshGrammar.Pat.wild()),
+          ),
+        ]),
+      ],
+    );
+  [
+    missing("a literal", "let f = fun x -> {{{case x | 3 => 3 end}}} in f(2)"),
+    missing("a let pattern", "{{{let (3 : ?) = (2 : ?) in ()}}}"),
+    missing("a function parameter", "{{{fun (3 : ?) -> ()}}}"),
+    missing("no arms", "fun (x : ?) -> {{{case x end}}}"),
+    missing(
+      "an unknown value member",
+      "module M : { let x : ? } = { let x = 1 } in {{{case M.x | 3 => 0 end}}}",
+    ),
+    missing(
+      "a type member used through a second name",
+      "fun (m : { type T = ?; let x : T }) -> module N = m in {{{case N.x | [] => 0 end}}}",
+    ),
+    no_errors(
+      "Both list constructors cover an unknown type in a signature",
+      "type S = { type T = ?; let x : T } in fun (m : S) -> case m.x | [] => 0 | _::_ => 1 end",
+    ),
+    missing(
+      "a constructor with an incomplete argument",
+      {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
 let f = fun (x : ?) ->
-  case x
+  {{{case x
     | Node([]) => Empty
-  end
+  end}}}
 in ?|},
-  );
+    ),
+    missing(
+      "list lengths zero and one",
+      "fun x -> {{{case x | [] => 0 | [_] => 1 end}}}",
+    ),
+    no_errors(
+      "A field can be unit in one branch and a pair in the other",
+      "fun v : (Bool, ?) -> case v | (true, ()) => 0 | (false, (_, _)) => 1 end",
+    ),
+    no_errors(
+      "The second recursive argument can be a pair when the first is unit",
+      {|
+type Flip(a,b) = +A(a) +B(Flip(b,a)) in
+fun x : Flip(?,?) -> case x
+| A(()) => 0
+| B(A((_,_))) => 1
+| B(B(_)) => 2
+end|},
+    ),
+    no_errors(
+      "The same Flip match at a concrete type",
+      {|
+type Flip(a,b) = +A(a) +B(Flip(b,a)) in
+fun x : Flip((),(Bool,Bool)) -> case x
+| A(()) => 0
+| B(A((_,_))) => 1
+| B(B(_)) => 2
+end|},
+    ),
+    no_errors(
+      "Each branch checks its own unrolling, even when an argument stays fixed",
+      {|
+type T(a,b) = +A(a) +B(T(a,[b])) in
+fun x : T(?,Bool) -> case x
+| A(()) => 0
+| B(A((_,_))) => 1
+| B(B(_)) => 2
+end|},
+    ),
+    no_errors(
+      "A nested recursive argument can cover the element of a list",
+      {|
+type Grow(a) = +A(a) +B(Grow([a])) in
+fun x : Grow(?) -> case x
+| A(()) => 0
+| B(A([])) => 1
+| B(A((_,_)::_)) => 2
+| B(B(_)) => 3
+end|},
+    ),
+    no_errors(
+      "A repeated argument can be checked separately in each field",
+      "type D(a) = (a,a) in fun x : D(?) -> case x | ((),(_,_)) => 0 end",
+    ),
+    inexhaustive_witnesses(
+      "Prefer the missing Boolean to a branch covered at unit",
+      "fun x : (Bool, ?) -> case x | (true, ()) => 0 end",
+      IdTagged.FreshGrammar.Pat.[tuple([bool(false), wild()])],
+    ),
+    no_errors("The empty match on Void", "fun v : Void -> case v end"),
+    no_errors(
+      "A pair can cover an unknown",
+      "fun x -> case x | (a, b) => a end",
+    ),
+    no_errors("A pair in a let", "let ((a,b) : ?) = ? in a"),
+    no_errors("A pair as a parameter", "fun ((a,b) : ?) -> a"),
+    no_errors(
+      "Both Booleans cover Bool, even when given an integer",
+      "let f = fun x -> case x | true => 1 | false => 2 end in f(5)",
+    ),
+    no_errors(
+      "An incomplete alternative beside a complete sum",
+      "type T = +A +B(Int) in fun x -> case x | A => 0 | B(3) => 1 end",
+    ),
+    no_errors(
+      "A constructor with a wildcard covers a one-variant sum",
+      "type T = +A +B(Int) in fun x -> case x | B(_) => 1 end",
+    ),
+    no_errors(
+      "A list has just nil and cons",
+      "fun x -> case x | [] => 0 | _::_ => 1 end",
+    ),
+  ];
+};
 
 let unknown_scrutinee_redundant_vars =
   has_errors(
@@ -2167,7 +2314,6 @@ let tests = (
         IdTagged.FreshGrammar.Pat.(ap(constructor("A", None), bool(false))),
       ],
     ),
-    unknown_scrutinee_exhaustive,
     no_errors(
       "One constructor cannot exhaust an unknown type",
       "fun x : ? -> case x | true => 1 | _ => 2 end",
@@ -2205,6 +2351,7 @@ let tests = (
     missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
   ]
+  @ unknown_scrutinee_tests
   @ float_ctr_decoding_tests
   @ label_typed_tests
   @ labels_in_example_tests
