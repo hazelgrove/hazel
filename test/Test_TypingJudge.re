@@ -1753,6 +1753,8 @@ let forms_inside_brackets =
                  )
                ),
           );
+          check(enter("module:a:{let==}"), "module : a : {let ==} = in");
+          check(enter("module:a:{let=="), "module : a : {let ==} = in");
           check(enter("type{let"), "type {let = } = in");
           check(enter("type{module M"), "type {module M = } = in");
           check(

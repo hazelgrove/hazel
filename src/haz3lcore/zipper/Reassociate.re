@@ -959,8 +959,8 @@ let past_a_type =
   let local: Sort.t =
     switch (place.local, place.parent) {
     | (Typ, Exp | Mod | Rul) => ends_it(~in_exp=true) ? Exp : Typ
-    | (Typ, Pat) => ends_it(~in_exp=false) ? Pat : Typ
-    | (Typ, Typ | TPat | MPat | Sig | Label | Drv(_) | Any) => Typ
+    | (Typ, Pat | MPat) => ends_it(~in_exp=false) ? place.parent : Typ
+    | (Typ, Typ | TPat | Sig | Label | Drv(_) | Any) => Typ
     | (Exp | Mod | Rul | Pat | TPat | MPat | Sig | Label | Drv(_) | Any, _) =>
       place.local
     };
