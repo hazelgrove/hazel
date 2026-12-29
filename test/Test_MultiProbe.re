@@ -590,6 +590,48 @@ m.x # no probe #|},
 /* MODULE KEYWORD WITH SIGNATURE - probes should only appear on
  * the definition expression, not the signature or the body. */
 let module_sig_tests = [
+  test_case(
+    "Signature patterns have no sample, including under an ascription",
+    `Quick,
+    () => {
+      let source = "type S = { let empty : Int; module N : { let f : Bool } } in { let value = 0 }";
+      let (info, _) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+      let places =
+        Id.Map.to_alist(info)
+        |> List.filter_map(~f=((id, i: Info.t)) =>
+             switch (i) {
+             | InfoPat({ user_term: { term: Var(x), _ }, _ }) =>
+               Some((x, ProbePerform.can_probe(id, info)))
+             | InfoPat({ user_term: { term: Asc(_), _ }, _ }) =>
+               Some(("ascription", ProbePerform.can_probe(id, info)))
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=Poly.compare);
+      check(
+        list(pair(string, bool)),
+        source,
+        [
+          ("ascription", false),
+          ("empty", false),
+          ("f", false),
+          ("value", true),
+        ],
+        places,
+      );
+    },
+  ),
+  test_probe_placement(
+    ~name="Type members do not supply value probes",
+    ~code=
+      {|{
+  type S = {
+    let x : Int # no probe #
+  };
+  let x = 1 # 1 #
+} # { type S = { let x : Int }; let x = 1 } #|},
+  ),
   test_probe_placement(
     ~name="Module keyword with sig - no probe on sig items or body",
     ~code=
