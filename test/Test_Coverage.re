@@ -1657,13 +1657,13 @@ let unknown_scrutinee_tests = {
     missing(
       "constructors of two sums",
       two_with_a ++ "fun x -> case x | B => 0 | C => 1 end",
-      wild(),
+      ctr("A"),
     ),
     /* `A` is of `U` here, as statics resolves it without a type. */
     missing(
       "a name of two sums beside one of the other",
       two_with_a ++ "fun x -> case x | A => 0 | B => 1 end",
-      wild(),
+      ctr("C"),
     ),
     /* At `?` a later arm can run after all cases of what the patterns say. */
     complete(
@@ -1776,12 +1776,37 @@ let unknown_scrutinee_tests = {
     missing(
       "two types that contradict",
       "fun x -> case x | 3 => 0 | true => 1 | false => 2 end",
+      int(0),
+    ),
+    missing(
+      "a list and a number",
+      "fun x -> case x | [] => 0 | 3 => 1 end",
+      cons(wild(), wild()),
+    ),
+    missing(
+      "the first type is complete",
+      "fun x -> case x | true => 0 | false => 1 | 3 => 2 end",
+      int(0),
+    ),
+    missing(
+      "all types are complete",
+      "fun x -> case x | true => 0 | [] => 1 | false => 2 | _::_ => 3 end",
       wild(),
+    ),
+    missing(
+      "both parts of a pair",
+      "fun x -> case x | (3, true) => 0 | (true, 3) => 1 end",
+      tuple([int(3), bool(false)]),
+    ),
+    missing(
+      "labels beside a complete type",
+      "fun x -> case x | true => 0 | false => 1 | (a=3, b=_) => 2 end",
+      tuple_entries([labeled("a", int(0)), labeled("b", wild())]),
     ),
     missing(
       "two in a pair",
       "fun x -> case x | (3, _) => 0 | (true, _) => 1 end",
-      tuple([wild(), wild()]),
+      tuple([int(0), wild()]),
     ),
     complete(
       "beside a contradiction",
@@ -1790,7 +1815,7 @@ let unknown_scrutinee_tests = {
     missing(
       "a pair and no pair in the two branches of a Bool",
       "fun v : (Bool, ?) -> case v | (true, ()) => 0 | (false, (_, _)) => 1 end",
-      tuple([bool(true), wild()]),
+      tuple([bool(false), tuple([])]),
     ),
     missing(
       "a Bool beside an unknown",

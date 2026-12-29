@@ -2,18 +2,23 @@ open StaticsBase;
 
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 
+/* What [tys] say, the first of them where two contradict each other */
+let first_wins = (ctx, tys) =>
+  List.fold_left(tys, ~init=unknown, ~f=(acc, ty) =>
+    refined_where_consistent(ctx, ty, acc)
+  );
+
+let without_conflicts = refined_where_consistent(~only_conflicts=true);
+
 /* What all of [tys] say, in any order: their meet, with `?` where two of them
    contradict each other, whatever a third says there. */
 let common = (ctx, tys) =>
   switch (Typ.meet_all(~empty=unknown, ctx, tys)) {
   | Some(ty) => ty
   | None =>
-    let fold = (~only_conflicts, init) =>
-      List.fold_left(tys, ~init, ~f=(acc, ty) =>
-        refined_where_consistent(~only_conflicts, ctx, ty, acc)
-      );
-    /* The first of two wins, and is then taken out. */
-    fold(~only_conflicts=false, unknown) |> fold(~only_conflicts=true);
+    List.fold_left(tys, ~init=first_wins(ctx, tys), ~f=(acc, ty) =>
+      without_conflicts(ctx, ty, acc)
+    )
   };
 
 /* The type of the values that an elaborated pattern is for, as far as it says.
@@ -82,3 +87,24 @@ let of_patterns = (ctx, ty, pats) =>
       )
       |> Typ.normalize(ctx)
     : ty;
+
+let at_each_arm = (ctx, known, pats) =>
+  if (Typ.has_unknown(known)) {
+    let tys = List.map(pats, ~f=of_pattern(ctx));
+    Sequence.of_list(tys)
+    |> Sequence.filter_map(~f=own => {
+         let ty =
+           refined_where_consistent(
+             ctx,
+             first_wins(ctx, [own, ...tys]),
+             known,
+           )
+           |> Typ.normalize(ctx);
+         let fits = own =>
+           Typ.fast_equal(without_conflicts(ctx, ty, own), own);
+         Typ.fast_equal(ty, known)
+           ? None : Some((ty, List.map(tys, ~f=fits)));
+       });
+  } else {
+    Sequence.empty;
+  };
