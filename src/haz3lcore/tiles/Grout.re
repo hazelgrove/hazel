@@ -16,8 +16,32 @@ type t = {
   shape,
   spaces: int,
 };
+/* Semantic completion reads a piece without editing it. The holes a
+   regrout adds there belong to that piece, even in a different worker.
+   Keep the supply local to one uncached pass so hits on other items
+   never shift the sequence. */
+let deriving = ref(None);
+let with_derived_ids = (~salt, owner, f) => {
+  let outer = deriving^;
+  let n = ref(0);
+  deriving :=
+    Some(
+      () => {
+        incr(n);
+        Id.derive(~salt=salt ++ Int.to_string(n^), owner);
+      },
+    );
+  Fun.protect(~finally=() => deriving := outer, f);
+};
+
+let fresh_id = () =>
+  switch (deriving^) {
+  | Some(next) => next()
+  | None => Id.mk()
+  };
+
 let mk = (~id=?, ~spaces=0, shape: shape): t => {
-  id: Option.value_or_thunk(id, ~default=Id.mk),
+  id: Option.value_or_thunk(id, ~default=fresh_id),
   shape,
   spaces,
 };

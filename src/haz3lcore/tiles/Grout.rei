@@ -17,3 +17,4 @@ let mk_fits_shape: (~id: Util.Id.t=?, Nib.Shape.t) => t;
 let fits_shape: (t, Nib.Shape.t) => bool;
 let owed_spaces: t => list(Secondary.t);
 let merge: list(t) => option(t);
+let with_derived_ids: (~salt: string, Util.Id.t, unit => 'a) => 'a;

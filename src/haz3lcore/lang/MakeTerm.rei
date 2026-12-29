@@ -60,6 +60,7 @@ type completion_snapshot = {
   completed: Segment.t,
 };
 let semantic_source: Zipper.t => Segment.t;
+let from_source: Segment.t => (t, completion_snapshot);
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;

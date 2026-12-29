@@ -3053,6 +3053,9 @@ let of_semantic_source =
     },
   );
 
+let from_source = (seg: Segment.t): (t, completion_snapshot) =>
+  snd(of_semantic_source(seg));
+
 /* Keyed on the zipper. Memoizing the curried function on the zipper alone
    cached only its partial application, so every call reran completion and
    MakeTerm (Tutorial's stitch does, on every calculate). This outer memo

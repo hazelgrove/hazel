@@ -15,6 +15,9 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_EditReplay.tests,
+      /* #3592 standalone prep tests; full WorkerServer/WorkerClient wire laws
+         join once #3592 wires WorkerServer and WorkerClient. */
+      Test_WorkerProgram.tests,
       Test_EditSequence.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,

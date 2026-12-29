@@ -1860,7 +1860,12 @@ and uexp_to_info_map_core =
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
     /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
-    let original = Exp.fresh(Exp.term_of(uexp));
+    let original =
+      IdTagged.derived(
+        ~salt="lifted-entry",
+        Exp.rep_id(uexp),
+        Exp.term_of(uexp),
+      );
     let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
     /* The cursor is on [e] as written, whose marks are those of the entry.
        They are recorded on [ids] below, and not also on the synthetic copy. */
@@ -1880,7 +1885,8 @@ and uexp_to_info_map_core =
     };
     let value =
       List.fold_right(inner_labels, ~init=entry_elab, ~f=(l, value) =>
-        Tuple([TupleEntry.labeled(l, value)]) |> Exp.fresh
+        (Tuple([TupleEntry.inferred(l, value)]): Exp.term)
+        |> IdTagged.derived(~salt="lifted-tuple", Exp.rep_id(value))
       );
     let singleton_type = value_ty =>
       List.fold_right([l, ...inner_labels], ~init=value_ty, ~f=(l, ty) =>
@@ -1888,7 +1894,7 @@ and uexp_to_info_map_core =
       );
     let (info, elab, m) =
       add(
-        ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
+        ~elab_term=Tuple([TupleEntry.inferred(l, value)]) |> rewrap,
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~disputed=
@@ -2829,7 +2835,7 @@ and uexp_to_info_map_core =
                 | Some(name) => (
                     with_label(Some(Label.temp(Label(name)))),
                     labels_known
-                      ? TupleEntry.labeled(name, value_elab)
+                      ? TupleEntry.inferred(name, value_elab)
                       : Unlabeled(value_elab),
                     taken_co_ctx,
                     m,
@@ -5758,10 +5764,11 @@ and upat_to_info_map =
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>
       Tuple([
-        TupleEntry.labeled(
+        TupleEntry.inferred(
           l,
           within(p, ~f=(l, p) =>
-            Tuple([TupleEntry.labeled(l, p)]) |> Pat.fresh
+            (Tuple([TupleEntry.inferred(l, p)]): Pat.term)
+            |> IdTagged.derived(~salt="lifted-tuple", Pat.rep_id(p))
           ),
         ),
       ])
@@ -6297,7 +6304,7 @@ and upat_to_info_map =
                 | Some(name) => (
                     Some(Label.temp(Label(name))),
                     labels_known
-                      ? TupleEntry.labeled(name, value_elab)
+                      ? TupleEntry.inferred(name, value_elab)
                       : Unlabeled(value_elab),
                     CoCtx.empty,
                     m,

@@ -2923,8 +2923,28 @@ let derive_insertions =
    owe (Grout.t) are not in it yet, so a hole that the completion does without
    does not give them back here, as it does when the completion is committed
    (materialize_all, materialize_one). */
+let deriving_grout = (phase, seg, f) =>
+  switch (seg) {
+  | [] => f()
+  | [piece, ..._] =>
+    let shard =
+      switch ((piece: Piece.t)) {
+      | Tile(t) => Tile.l_shard(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => 0
+      };
+    Grout.with_derived_ids(
+      ~salt=phase ++ Int.to_string(shard) ++ "/",
+      Piece.id(piece),
+      f,
+    );
+  };
+
 let complete_virtually = (seg: Segment.t): completion_result =>
-  complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
+  deriving_grout("complete", seg, () =>
+    complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg))
+  );
 
 let for_make_term = complete_virtually;
 
