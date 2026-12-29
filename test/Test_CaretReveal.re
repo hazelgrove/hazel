@@ -590,6 +590,9 @@ let breadcrumbs = () => {
     show(calls) |> ignore;
     Js.Unsafe.set(bar, "clientWidth", 540);
     FakePage.layout(~resized=[bar], ());
+    /* This page has no change of visible rows. Only the narrower
+       call bar needs a render. Any other action would either change
+       unrelated state or leave the old path on screen. */
     switch (Web.Page.View.follow_rows(page)) {
     | Some(Globals(Redraw)) => ()
     | _ => fail("a changed width must redraw the call path")
