@@ -373,7 +373,13 @@ and project = (scope, ctx, ty) => {
               ctx,
               fn,
             );
-      | _ => TypKind.Type
+      | _ =>
+        Option.value_map(
+          Typ.hidden_path(ctx, resolved),
+          ~default=TypKind.Type,
+          ~f=((_, _, params)) =>
+          Sig.hidden_kind(params)
+        )
       }
     /* Any other entry has the kind of its head. */
     | _ => kind_of_judged(scope, ctx, resolved)

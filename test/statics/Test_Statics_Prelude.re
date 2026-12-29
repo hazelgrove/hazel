@@ -111,6 +111,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     Mark.equal_member_not_found(nf1, nf2)
   | (ModuleMemberIsType(n1), ModuleMemberIsType(n2)) => String.equal(n1, n2)
   | (SigDuplicateMember(m1), SigDuplicateMember(m2)) => Sig.same_kind(m1, m2)
+  | (HiddenType(a), HiddenType(b)) => Mark.equal_hidden_error(a, b)
   | (ModuleTypeMemberNotFound(mm1, nf1), ModuleTypeMemberNotFound(mm2, nf2)) =>
     TypExpectation.equal_module_member(mm1, mm2)
     && Mark.equal_member_not_found(nf1, nf2)
@@ -220,6 +221,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypDuplicateConstructor(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
@@ -331,6 +333,40 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
     ignore(Typ.map_term(~f_typ, ty));
     found^;
   };
+  /* A final result and a diagnosed escape can have a local
+     owner's abstract type. Check every such path against the exact
+     binder and declaration. The arguments still need checking. */
+  let needs_binding = (ty, x) => {
+    let original =
+      switch (TyVar.site(x)) {
+      | Some(Binder(id)) =>
+        switch (Id.Map.find(map, id)) {
+        | Some(InfoPat(p)) => Some(p.ctx)
+        | _ => None
+        }
+      | _ => None
+      };
+    switch (original) {
+    | None => true
+    | Some(ctx) =>
+      let checked =
+        Typ.map_term(
+          ~f_typ=
+            TypWalk.once((go, t) =>
+              switch (t.term) {
+              | Path(Select(_, TypeStep, _))
+                  when
+                    Option.exists(Typ.long_path_root(t), ~f=TyVar.equal(x))
+                    && Option.is_some(Typ.hidden_path(ctx, t)) =>
+                Typ.temp(Atom(Int))
+              | _ => go(t)
+              }
+            ),
+          ty,
+        );
+      List.mem(Typ.free_vars(checked), x, ~equal=TyVar.equal);
+    };
+  };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();
   let unresolved = (ctx: Ctx.t, ty) =>
@@ -344,6 +380,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
            List.exists(free, ~f=x =>
              Option.is_none(Ctx.lookup_tvar(ctx, x))
              && Option.is_none(Ctx.lookup_var_named(ctx, x))
+             && needs_binding(ty, x)
            )
            || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
            && !has_unbound(ty);
@@ -809,6 +846,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       switch (member) {
       | Some(Val(_, ty) | TypeManifest(_, ty)) =>
         check("signature member", ty)
+      | Some(TypeAbstract(_))
       | None => ()
       };
       check_ctx("signature item", ctx);

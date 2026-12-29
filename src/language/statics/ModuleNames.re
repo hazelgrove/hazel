@@ -28,6 +28,22 @@ let as_matched =
   };
 
 /* [m] has what the parts of [e] were found to be. */
+let rec result_of = (e: Exp.t) =>
+  switch (e.term) {
+  | Parens(inner) =>
+    let result = result_of(inner);
+    phys_equal(result, inner) ? e : result;
+  | Projector(_, e)
+  | Let(_, _, e)
+  | TyAlias(_, _, e)
+  | ModuleExp(_, _, e)
+  | Theorem(_, _, e)
+  | Use(_, e)
+  | Filter(_, e)
+  | Seq(_, e) => result_of(e)
+  | _ => e
+  };
+
 let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
   named_at(m, e, StaticsBase.Map.lookup_exp(Exp.rep_id(e), m));
 }
@@ -131,6 +147,55 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
     ) =>
     Nothing
   };
+
+/* A module literal may export the owner of a value in any
+   member position. The module aliases have already been checked
+   when matching its patterns. Use exactly those identities. */
+let bind_owners = (~inner, m, e, ty, paths) => {
+  let available =
+    switch (named_by(m, e)) {
+    | Members(members) => members
+    | _ => []
+    };
+  let remaining = ref(None);
+  let on_path = (~up, path) =>
+    if (!List.mem(paths, path, ~equal=Typ.fast_equal)) {
+      None;
+    } else {
+      let find = owner =>
+        List.find_map(
+          available,
+          ~f=((label, exported, aliases, _)) => {
+            let root =
+              Typ.temp(
+                TypeMember({
+                  up,
+                  root: ValueRoot(label),
+                }),
+              );
+            let bind = p =>
+              Option.some_if(Typ.fast_equal(p, exported), root);
+            Typ.fast_equal(exported, owner)
+              ? Some(root)
+              : List.find_map(aliases, ~f=((from, to_)) =>
+                  Typ.fast_equal(to_, owner)
+                    ? Typ.rebase(~find=bind, from) : None
+                );
+          },
+        );
+      let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
+      if (Option.is_none(alias)) {
+        remaining := Some(path);
+      };
+      alias;
+    };
+  switch ((ty: Typ.t).term) {
+  | Sig(Closed(_)) =>
+    let ty = Typ.bind_paths(~on_path, ty);
+    (ty, remaining^);
+  | _ => (ty, List.hd(paths))
+  };
+};
 
 /* The path each variable of [pat] is bound to, in the order they are bound. By
    its place, as a pattern can have two of one name. [m] has what the parts of

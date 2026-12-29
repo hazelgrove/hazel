@@ -1327,7 +1327,9 @@ let prepend_pat_mark =
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
 let embedded_typ = (ctx, ty) => {
-  let normal = Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+  let normal =
+    Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty)
+    |> Typ.erase_hidden(ctx);
   /* Normalization keeps a quoted expression as written. Its external
      type annotations must be readable after evaluation too. */
   Typ.has_proof(normal)
@@ -1375,6 +1377,7 @@ let module_depth = {
               List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
                 switch (m) {
                 | Val(_, ty) => Some(ty)
+                | TypeAbstract(_)
                 | TypeManifest(_) => None
                 }
               ),

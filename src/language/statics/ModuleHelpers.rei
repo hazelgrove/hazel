@@ -44,6 +44,7 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
+let realized: (Ctx.t, list(Sig.t), ~by: list(Sig.member)) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
    cases, and the others are then left out, values and types alike: one that is
@@ -56,10 +57,25 @@ let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
    that it lacks. [~is_inside]: as a module in another is asked about, whose
    recursive type is not unfolded. */
 let narrowed:
-  (~is_inside: bool=?, ~holes: Sig.holes=?, Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t;
+  (
+    ~self: Typ.t=?,
+    ~is_inside: bool=?,
+    ~holes: Sig.holes=?,
+    Ctx.t,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
+  Typ.t;
 /* The same if it then fits the signature. */
 let at_written_signature:
-  (~is_inside: bool=?, ~holes: Sig.holes=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  (
+    ~self: Typ.t=?,
+    ~is_inside: bool=?,
+    ~holes: Sig.holes=?,
+    Ctx.t,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
   option(Typ.t);
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.

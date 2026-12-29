@@ -39,6 +39,14 @@ type compare_fun = {
   found: Typ.fun_in,
 };
 
+/* An abstract declaration needs the module that gives it identity. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type hidden_error =
+  | Unnamed(string)
+  | SignatureOnly(string)
+  | Escapes(string, string)
+  | Dependent(string, string);
+
 /* A member a module path names that the module lacks, and the members of
    that sort it has. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -61,6 +69,7 @@ type t =
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | ProofEscapes(Var.t)
+  | HiddenType(hidden_error)
   | ModuleMissingMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
      dot carries a message. */

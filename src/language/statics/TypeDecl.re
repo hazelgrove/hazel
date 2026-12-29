@@ -454,7 +454,7 @@ and sig_item_scopes_in =
             )
           };
         let ctx_after =
-          Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
+          Option.is_some(declares) ? Typ.bind_sig_item(ctx, read) : ctx;
         (
           after(ctx_after),
           {
@@ -473,6 +473,20 @@ and sig_item_scopes_in =
         );
       };
       switch (written.term) {
+      | SigType(tp, None)
+          when
+            Option.exists(TPat.alias_head(tp), ~f=((name, _, _)) =>
+              Ctx.is_base_typ(name)
+            ) => (
+          (ctx, siblings),
+          {
+            written,
+            closed: BaseType,
+            member: None,
+            decl: None,
+            ctx,
+          },
+        )
       | SigType(_, None) => value()
       | SigType(tp, Some(def)) =>
         switch (resolve_in(~scope, ~own, ctx, tp, def)) {

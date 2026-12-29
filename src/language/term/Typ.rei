@@ -357,9 +357,9 @@ let bind_value:
   ) =>
   (Ctx.t, TyVar.t);
 
-/* Bind the value that an item of a signature declares, if it does, at the pattern
-   that names it: what the items after it are read under. */
-let bind_sig_value: (Ctx.t, Sig.t) => Ctx.t;
+/* The value or abstract type that a signature item binds in the items
+   after it. A manifest type gets its binding from its definition. */
+let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
 
 /* Bind [name] only as what a type's path starts at: an expression does not find
    it. */
@@ -723,6 +723,7 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
+let bind_paths: (~on_path: (~up: int, t) => option(t), t) => t;
 let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 /* The inverse: [ty] with each reference to a member of [siblings] as the
    mention of the name it is bound as. */
@@ -732,6 +733,12 @@ let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;
+
+/* What an item still needs from its owner when read on its own. */
+let dependency: t => option(string);
+let hidden_dependency: (list(Sig.member), string) => option(string);
+let erase_hidden: (Ctx.t, t) => t;
+let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
 
 /* The signature of a module path, its items read on their own. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
@@ -780,7 +787,14 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    is substituted as a whole.
    Those that [keep] holds of may stay named. */
 let leave_scope:
-  (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+  (
+    ~on_hidden: t => unit=?,
+    ~keep: TyVar.t => bool=?,
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    t
+  ) =>
+  t;
 
 /* In a signature, a module step selects a value and a type step
    selects a manifest type. A type projection first looks for a

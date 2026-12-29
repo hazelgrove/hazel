@@ -423,6 +423,7 @@ let core_mark_err_view =
     | TypDuplicateConstructor(_)
     | TypWantTypeFoundAp
     | TypWantProduct(_)
+    | HiddenType(_)
     | ModuleTypeMemberNotFound(_)
     | TypDotOnType(_)
     | TypWantModule(_)
@@ -821,6 +822,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
       ~view_type,
       Haz3lcore.ErrorPrint.want_product_parts(~projection, ty),
     )
+  | HiddenType(name) => [text(Haz3lcore.ErrorPrint.hidden_type(name))]
   | ModuleTypeMemberNotFound(member, not_found) =>
     parts_view(
       ~view_type,
@@ -978,6 +980,7 @@ let exp_mark_err_view =
           TypDuplicateConstructor(_) |
           TypWantTypeFoundAp |
           TypWantProduct(_) |
+          HiddenType(_) |
           ModuleTypeMemberNotFound(_) |
           TypDotOnType(_) |
           TypWantModule(_) |
@@ -1110,6 +1113,8 @@ let exp_mark_err_view =
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
+  | HiddenType(error) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_type(error))])
   | ProofEscapes(name) =>
     div_err([text(Haz3lcore.ErrorPrint.proof_escapes(name))])
   | ModuleMissingMembers(names) =>
@@ -1405,6 +1410,7 @@ let mod_view =
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
@@ -1578,6 +1584,7 @@ let tpat_view =
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
+      | HiddenType(_)
       | ModuleTypeMemberNotFound(_)
       | TypDotOnType(_)
       | TypWantModule(_)
@@ -1658,6 +1665,8 @@ let label_info_view =
     div_err(
       parts_view(Haz3lcore.ErrorPrint.module_member_is_type_parts(name)),
     )
+  | Some(HiddenType(name)) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_type(name))])
   | Some(ModuleTypeMemberNotFound(member, not_found)) =>
     div_err(
       parts_view(
@@ -1736,6 +1745,8 @@ let sig_view =
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
+    | Some(TypeAbstract(name, _)) =>
+      div_ok([text("Hidden type "), code(name)])
     | Some(TypeManifest(name, ty)) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
     | None =>
@@ -1748,6 +1759,7 @@ let sig_view =
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
+      | TypeAbstract(name, _)
       | TypeManifest(name, _) => ("Type member ", name)
       };
     div_err([
@@ -1791,6 +1803,7 @@ let sig_view =
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
@@ -1858,6 +1871,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
       TypWantModule(_) |

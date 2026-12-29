@@ -34,3 +34,10 @@ let note:
 let exported:
   (Ctx.t, list((string, Ctx.var_entry))) =>
   list((string, Typ.t, Ctx.module_aliases));
+
+let result_of: Exp.t => Exp.t;
+/* Rebase hidden paths on an exported second name. The first path
+   left without an owner, if any, is reported at the scope exit. */
+let bind_owners:
+  (~inner: Ctx.t, StaticsBase.Map.t, Exp.t, Typ.t, list(Typ.t)) =>
+  (Typ.t, option(Typ.t));

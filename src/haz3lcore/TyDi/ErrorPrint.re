@@ -282,7 +282,8 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
          |> Sig.members
          |> List.filter_map(~f=(member: Sig.member) =>
               switch (member) {
-              | TypeManifest(t, _) => Some(name ++ "." ++ t)
+              | TypeManifest(t, _)
+              | TypeAbstract(t, _) => Some(name ++ "." ++ t)
               | Val(_) => None
               }
             );
@@ -432,6 +433,26 @@ let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
   Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
+let hidden_type = (error: Mark.hidden_error) =>
+  switch (error) {
+  | SignatureOnly(name) =>
+    prn(
+      "The signature hides type %s. Select it through a module instead",
+      name,
+    )
+  | Unnamed(name) =>
+    prn("Type %s is hidden. Give its module a name with let first", name)
+  | Escapes(path, owner) =>
+    prn(
+      "Type %s is hidden and %s goes out of scope here. Return it in a module together with %s",
+      path,
+      owner,
+      owner,
+    )
+  | Dependent(path, owner) =>
+    prn("Type %s is hidden and %s goes out of scope here", path, owner)
+  };
+
 let proof_escapes = name =>
   "This type mentions "
   ++ name
@@ -525,6 +546,7 @@ let core_mark_string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
   | TypWantModule(_)
@@ -613,6 +635,7 @@ let exp_mark_to_string =
     )
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
+  | HiddenType(error) => hidden_type(error)
   | ProofEscapes(name) => proof_escapes(name)
   | ModuleMissingMembers(names) =>
     string_of_parts(ctx, module_missing_members_parts(names))
@@ -736,6 +759,7 @@ let typ_mark_string =
   | ProofEscapes(name) => proof_escapes(name)
   | TypWantProduct(ty) =>
     string_of_parts(ctx, want_product_parts(~projection, ty))
+  | HiddenType(name) => hidden_type(name)
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       ~ctx,
@@ -819,6 +843,7 @@ let sig_mark_string: Mark.t => string =
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
+        | TypeAbstract(name, _)
         | TypeManifest(name, _) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
@@ -861,6 +886,7 @@ let sig_mark_string: Mark.t => string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
+  | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
   | TypWantModule(_)
@@ -904,6 +930,7 @@ let tpat_mark_string: Mark.t => string =
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
+  | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
   | TypWantModule(_)
@@ -997,7 +1024,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   | InfoLabel({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(IsMulti) => "Expected a single label"
-    | Some(ModuleTypeMemberNotFound(_) as m) => typ_mark_string(ctx, m)
+    | Some((HiddenType(_) | ModuleTypeMemberNotFound(_)) as m) =>
+      typ_mark_string(ctx, m)
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"

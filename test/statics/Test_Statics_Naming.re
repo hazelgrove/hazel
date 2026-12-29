@@ -1933,9 +1933,10 @@ let has_type_member = (ty: Typ.t, name: string): bool => {
       ~f_sig=
         (continue, item) => {
           switch (Sig.member_of_item(item)) {
-          | Some(TypeManifest(label, _)) when String.equal(label, name) =>
+          | Some(TypeManifest(label, _) | TypeAbstract(label, _))
+              when String.equal(label, name) =>
             found := true
-          | Some(TypeManifest(_) | Val(_))
+          | Some(TypeManifest(_) | TypeAbstract(_) | Val(_))
           | None => ()
           };
           continue(item);

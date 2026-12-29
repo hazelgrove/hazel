@@ -93,13 +93,18 @@ let definitions_in =
         let parents = Option.to_list(head) @ parents;
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
-          List.partition_map(
+          List.fold_right(
             Typ.sig_members(~self=path, s),
-            ~f=
-              fun
-              | TypeManifest(label, def) =>
-                First((Typ.project(path, [label]), def))
-              | Val(label, typ) => Second((label, typ)),
+            ~init=([], []),
+            ~f=(member: Sig.member, (own, children) as both) =>
+            switch (member) {
+            | TypeManifest(label, def) => (
+                [(Typ.project(path, [label]), def), ...own],
+                children,
+              )
+            | Val(label, typ) => (own, [(label, typ), ...children])
+            | TypeAbstract(_) => both
+            }
           );
         repeated
           ? own
@@ -380,7 +385,17 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   /* By one of [names], if one can be read here and is this type. */
   let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
     List.find_map(names, ~f=({ name, args } as called) =>
-      if (can_read(ctx, name)) {
+      switch (name.term) {
+      /* A failed cast can name an abstract member after its enclosing
+         module has disappeared. Its bound label needs no outer name. */
+      | TypeMember(_) =>
+        Some(
+          applied({
+            ...called,
+            args: List.map(args, ~f=go),
+          }),
+        )
+      | _ when can_read(ctx, name) =>
         let by = {
           ...called,
           args:
@@ -401,8 +416,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
               }),
             )
           : None;
-      } else {
-        None;
+      | _ => None
       }
     );
   /* A variable that is no alias is its own definition, and what nothing binds
@@ -674,7 +688,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
-          Typ.bind_sig_value(ctx, item),
+          Typ.bind_sig_item(ctx, item),
           Sig.map_typ(shown(ctx), item),
         )
       };

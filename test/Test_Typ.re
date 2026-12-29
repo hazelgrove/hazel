@@ -4917,6 +4917,7 @@ let binder_property_tests = {
       List.filter_map(Sig.items(s), ~f=item =>
         switch (Sig.member_of_item(item)) {
         | Some(Val(_, ty) | TypeManifest(_, ty)) => Some(ty)
+        | Some(TypeAbstract(_))
         | None => None
         }
       )
@@ -5093,7 +5094,10 @@ let binder_property_tests = {
                 };
               let (bound, own) =
                 switch (item.term, Sig.member_of_item(item)) {
-                | (SigType(tp, _), Some(TypeManifest(label, _))) =>
+                | (
+                    SigType(tp, _),
+                    Some(TypeManifest(label, _) | TypeAbstract(label, _)),
+                  ) =>
                   let n = number();
                   (
                     [(TPat.tyvar_of_utpat(tp), n), ...bound],

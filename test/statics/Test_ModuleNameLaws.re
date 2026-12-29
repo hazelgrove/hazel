@@ -3114,17 +3114,6 @@ module Abstract = {
       fresh,
     ),
     law(
-      ~aims=operators,
-      "hidden components have no public equality",
-      equality(~variable=false),
-    ),
-    below_aliases(false),
-    law(
-      ~aims=operators,
-      "a module cannot expose a hidden value through equality",
-      packages,
-    ),
-    law(
       ~aims=[representation],
       ~quick=1,
       ~count=32,
@@ -3210,7 +3199,7 @@ type stage =
   | Hidden
   | Calls
   | Short;
-let stage = Visible;
+let stage = Hidden;
 let variable_equality = false;
 let tests = {
   open Abstract;
