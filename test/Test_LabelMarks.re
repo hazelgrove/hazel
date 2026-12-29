@@ -507,6 +507,26 @@ let tests = [
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
+        "a type member at the end of a module path",
+        "module M = { type T = Int } in let x : M⟦.U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
+        "a submodule within a type path",
+        "module M = { type T = Int } in let x : M⟦.B⟧.T = ? in x",
+        "Module has no sub-module B",
+      ),
+      marked(
+        "a label selected from the type at a module path",
+        "module M = { type T = (a=Int, b=Int) } in let x : M.T⟦..c⟧ = ? in x",
+        "Unexpected label c; expecting labels a, b",
+      ),
+      marked(
+        "a type member selected from a signature",
+        "type S = { type T = Int } in let x : S⟦..U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
         "a token that is no label in a projection",
         "type T = (a=Int, b=Int) in let x : T⟦..1⟧ = ? in x",
         "\"1\" isn't a valid token",
