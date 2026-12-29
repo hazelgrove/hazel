@@ -6668,15 +6668,6 @@ let upat_to_info_map =
     ~refine_lists=true,
   );
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
-let utpat_to_info_map =
-  utpat_to_info_map(
-    ~pending=?None,
-    ~only_type=false,
-    ~at_alias_head=false,
-    ~alias_kind=?None,
-    ~warnings=[],
-    ~duplicate_binders=[],
-  );
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */
