@@ -526,6 +526,39 @@ async function switchCalls(page) {
   }
 }
 
+// A key pressed in stepper settings belongs to the modal. It can neither
+// edit the program behind it nor close the drawer with the modal.
+async function stepSettings(page) {
+  await scratch(page, "1 + 2", "2");
+  await page.locator(".program-value .sample .value").first().click({button: "right"});
+  await page.getByText("Show steps", {exact: true}).click();
+  const steps = page.locator(".steps-drawer");
+  const settings = steps.locator(".settings-modal");
+  const gear = steps.getByTitle("Stepper settings", {exact: true});
+  await gear.click();
+  await settings.waitFor();
+  await settle(page);
+  const toggle = settings.locator(".toggle-switch").first();
+  const checked = () => toggle.evaluate(e => e.classList.contains("active"));
+  const before = await checked();
+  for (const expected of [!before, before]) {
+    await toggle.click();
+    await settle(page);
+    assert.equal(await checked(), expected, "stepper history changed");
+  }
+  await page.keyboard.press("8");
+  await settle(page);
+  assert.equal((await code(page).innerText()).replaceAll(/\s|\u200b/g, ""), "1+2", "typing in settings");
+  await page.keyboard.press("Escape");
+  await settle(page);
+  assert.equal(await steps.count(), 1, "Escape in settings leaves steps open");
+  assert.equal(await settings.count(), 0, "Escape closes settings");
+  assert(await code(page).evaluate(e => e.closest(".code-editor").matches(":focus")),
+    "return to the source after settings");
+  await steps.locator(".steps-bar-close").click();
+  await settle(page);
+}
+
 // The first Escape clears the selection in the focused editor. With only
 // a caret left, the next one closes the steps and returns the keyboard.
 async function escapeSteps(page) {
@@ -875,6 +908,7 @@ async function run(url, check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
       await escapeSteps(h.page);
+      await stepSettings(h.page);
       await resizeDrawers(h);
       await afterCode(h.page);
       await drawerFont(h.page);
