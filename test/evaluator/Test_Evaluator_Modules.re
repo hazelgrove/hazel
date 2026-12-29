@@ -1221,6 +1221,17 @@ let test_casts_through_unknown =
           "({ let x = 1; ? }:{ ? }).x",
           {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
         ),
+        /* A guard can leave the field's module waiting even though
+           its enclosing singleton has a known shape. */
+        ("1", {|(({ ?; let x = 1 } : ?) : (a = { let x : Int })).a.x|}),
+        (
+          "1",
+          {|(({ ?; let x = 1 } : {let x:Int; ?}) : (a = { let x : Int })).a.x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|(({ let x = 1; ? } : ?) : (a = { let x : Int })).a.x|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],

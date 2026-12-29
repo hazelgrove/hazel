@@ -410,30 +410,6 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   | None => false
   };
 
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   term that is no value yet may still turn out to be the tuple, so it waits. A
-   function goes into the tuple with its closure and its type. */
-let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
-  switch (DHExp.term_of(d)) {
-  | Tuple([entry]) =>
-    !
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.value_claim(entry),
-      )
-    && !
-         LabeledTupleStaticsHelpers.is_no_tuple(
-           Ctx.empty,
-           TupleEntry.value(field),
-         )
-  /* any other form */
-  | _ => Option.is_some(parts_of_value(d))
-  };
-
 /* Whether nothing in `d` is still to run or to be filled in, nor is a cast that
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
@@ -469,6 +445,37 @@ let guarded = (d: DHExp.t) =>
     let+ assumed = guard(ty);
     (e, items, Sig.members(Sig.items(s)), assumed);
   | _ => None
+  };
+
+/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
+   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
+   whose type it did not know is lifted here, by the same rule
+   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
+   may yet be, the field itself, or that only has the wrong label for it. A
+   term that is no value yet may still turn out to be the tuple, so it waits. A
+   function goes into the tuple with its closure and its type. */
+let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Tuple([entry]) =>
+    !
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.value_claim(entry),
+      )
+    && !
+         LabeledTupleStaticsHelpers.is_no_tuple(
+           Ctx.empty,
+           TupleEntry.value(field),
+         )
+  /* A hole can change a module's members, never its outer shape.
+     Lift the whole value with its guard, so the field cast still
+     waits on any member the hole could replace. */
+  | Module(items)
+  | Closure(_, { term: Module(items), _ }) =>
+    Option.is_some(Mod.value_bindings(items))
+  | Asc(_) when Option.is_some(guarded(d)) => true
+  /* any other form */
+  | _ => Option.is_some(parts_of_value(d))
   };
 
 /* A seal erases a definition, but its public signature still says
