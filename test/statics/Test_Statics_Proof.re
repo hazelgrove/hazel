@@ -58,13 +58,39 @@ let tests = (
       {|let t = 5 in theorem t = true in t|},
       is_free_var,
     ),
-    /* A malformed name keeps the marks of what is written there. */
-    expects_mark(
-      "a constructor names no fact",
-      {|theorem Foo = true in ()|},
-      fun
-      | Mark.FreeConstructor(_) => true
-      | _ => false,
+    test_case("what is no name has one error, a hole has none", `Quick, () =>
+      List.iter(
+        ~f=
+          ((name, expected)) => {
+            let source = "theorem " ++ name ++ " = true in 1 + 1";
+            check(
+              list(string),
+              source,
+              expected,
+              Id.Map.data(statics(parse_exp(source)))
+              |> List.filter_map(~f=(info: Info.t) =>
+                   switch (info) {
+                   | InfoHyp({ marks: [_, ..._] as marks, _ }) =>
+                     Some(Haz3lcore.ErrorPrint.string_of_marks(info, marks))
+                   /* Only the error on the name is sought. */
+                   | _ => None
+                   }
+                 )
+              |> List.dedup_and_sort(~compare=String.compare),
+            );
+          },
+        [
+          ("3", ["Not a valid theorem name"]),
+          ("Foo", ["Not a valid theorem name"]),
+          ("(a, b)", ["Not a valid theorem name"]),
+          ("(t)", ["Not a valid theorem name"]),
+          ("t : Int", ["Not a valid theorem name"]),
+          ("_", ["Not a valid theorem name"]),
+          ("t", []),
+          ("?", []),
+          ("(?)", []),
+        ],
+      )
     ),
     test_case(
       "an invalid name is marked",
