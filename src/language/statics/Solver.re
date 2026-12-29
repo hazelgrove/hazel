@@ -638,6 +638,38 @@ let solve =
         | FromLiteral => false
         }
       );
+    /* In each([(1,true)], fun (x=a,y=b) -> b) the pattern supplies
+       the field order but needs the types of the entries. Arrange the
+       literals as statics will, before reading their projections. A
+       variable with a tuple type cannot be rearranged this way. */
+    let types =
+      List.map(types, ~f=((origin, (ctx, ty)) as given) =>
+        if (Poly.equal(origin, InType) && Typ.is_open(ty) && !Typ.is_unknown(ty)) {
+          let literal = ((source, (inner, actual))) =>
+            if (!Poly.equal(source, FromLiteral) || Typ.is_open(actual)) {
+              None;
+            } else {
+              Option.bind(taken_out(~inner, ~outer=ctx, actual), ~f=actual =>
+                switch (Typ.strip_wrappers(actual).term) {
+                | Prod(_) when Typ.is_consistent(ctx, ty, actual) => Some(actual)
+                | Prod(entries) =>
+                  LabeledTupleStaticsHelpers.match_literal(ctx, ty, entries)
+                  |> Option.map(~f=((matched, fields)) =>
+                       Typ.temp(Prod(TupleEntry.with_values(fields, List.map(matched, ~f=TupleEntry.value)))))
+                /* Only tuples have fields to line up. */
+                | _ => None
+                })
+            };
+          let parts = List.filter_map(givens, ~f=literal);
+          switch (parts) {
+          | [] => given
+          | _ =>
+            Typ.meet_all(~empty=ty, ctx, [ty, ...parts])
+            |> Option.value_map(~default=given, ~f=typ => (origin, (ctx, typ)))
+          };
+        } else {
+          given
+        });
     let single = ((_, (ctx, ty))) =>
       Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
     let parameters = of_kind(types, InType);

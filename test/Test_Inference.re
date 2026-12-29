@@ -2200,6 +2200,35 @@ let tests = (
           ),
       ),
       test_case(
+        "a tuple pattern can get its field types from the list",
+        `Quick,
+        () => {
+          let points = "[(x=1,y=true)]";
+          let select = "fun (x=a,y=b) -> b";
+          let map = "map@<(x=Int,y=Bool),Bool>";
+          let f = "let f : (x=a,y=b) -> b = fun (x=u,y=v) -> v";
+          List.iter(
+            [
+              map ++ "(" ++ points ++ "," ++ select ++ ")",
+              points ++ " |> " ++ map ++ "(_," ++ select ++ ")",
+              map ++ "([(1,true)]," ++ select ++ ")",
+              map ++ "([(y=true,x=1)]," ++ select ++ ")",
+              map ++ "([(1,y=true)]," ++ select ++ ")",
+              map ++ "(" ++ points ++ ",fun (a,b) -> b)",
+              map ++ "(" ++ points ++ ",fun p -> p.y)",
+              f ++ " in " ++ map ++ "(" ++ points ++ ",f@<Int,Bool>)",
+              "module M={" ++ f ++ "} in " ++ map ++ "(" ++ points ++ ",M.f@<Int,Bool>)",
+            ],
+            ~f=call => {
+              let src = map_def ++ call;
+              let p = program_of(~values=true, Written.same(src));
+              check(bool, src, true, as_written_program(~well_typed=true,p));
+              check(bool, src, true, progress_and_preservation(p.left_out));
+            },
+          );
+        },
+      ),
+      test_case(
         "a use can leave a polymorphic result",
         `Quick,
         () => {
