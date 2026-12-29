@@ -1464,6 +1464,7 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_) => wrapper(item_view(ci))
   | InfoLabel(info) =>
     wrapper(
@@ -1475,7 +1476,6 @@ let view_of_info =
   | InfoTyp(info) => wrapper(typ_view(~globals, info))
   | InfoTPat({ cls, marks, message, ctx, _ }) =>
     wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
-  | InfoHyp({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };

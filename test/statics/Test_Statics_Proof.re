@@ -58,5 +58,36 @@ let tests = (
       {|let t = 5 in theorem t = true in t|},
       is_free_var,
     ),
+    /* A malformed name keeps the marks of what is written there. */
+    expects_mark(
+      "a constructor names no fact",
+      {|theorem Foo = true in ()|},
+      fun
+      | Mark.FreeConstructor(_) => true
+      | _ => false,
+    ),
+    test_case(
+      "an invalid name is marked",
+      `Quick,
+      () => {
+        let name = Hyp.fresh(Invalid("1x"));
+        module E = IdTagged.FreshGrammar.Exp;
+        let e = Exp.fresh(Theorem(name, E.bool(true), E.int(0)));
+        check(
+          list(bool),
+          "marks",
+          [true],
+          Statics.Map.lookup(Hyp.rep_id(name), statics(e))
+          |> Option.value_exn
+          |> Info.marks_of
+          |> List.map(
+               ~f=
+                 fun
+                 | Mark.BadToken("1x") => true
+                 | _ => false,
+             ),
+        );
+      },
+    ),
   ],
 );
