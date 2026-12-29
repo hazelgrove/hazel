@@ -1818,6 +1818,18 @@ module RuntimeSafeElaboration = {
 
   let alias_tests = [
     erroneous_names_no_alias(
+      "an annotation on a malformed fact name",
+      "type Number = Int in theorem _ : Number = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free annotation on a malformed fact name",
+      "theorem [] : x = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a local annotation inside a tuple in a fact name",
+      "type A = Bool in theorem (x, y : A) = true in ()",
+    ),
+    erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",
     ),

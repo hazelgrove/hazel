@@ -856,6 +856,41 @@ let walks = [
       check(bool, "a closure", true, compare_tags("a closure", closure) > 3);
     },
   ),
+  test_case(
+    "a copy gives fresh ids to fact names even inside holes",
+    `Quick,
+    () => {
+      let inside = Hyp.fresh(Var("t"));
+      let name = Hyp.fresh(MultiHole([Hyp(inside)]));
+      let ids = (h: Hyp.t) =>
+        switch (h.term) {
+        | MultiHole([Hyp(inner)]) => [Hyp.rep_id(h), Hyp.rep_id(inner)]
+        | _ => fail("lost the nested fact name")
+        };
+      let check_copy = h =>
+        List.iter(ids(h), ~f=id =>
+          check(
+            bool,
+            "new id",
+            false,
+            List.mem(ids(name), id, ~equal=Id.equal),
+          )
+        );
+      let e =
+        Exp.fresh(
+          Theorem(name, Exp.fresh(EmptyHole), Exp.fresh(EmptyHole)),
+        );
+      switch (Exp.replace_all_ids(e).term) {
+      | Theorem(h, _, _) => check_copy(h)
+      | _ => fail("lost the theorem")
+      };
+      let ty = Typ.fresh(Unknown(Hole(MultiHole([Hyp(name)]))));
+      switch (Exp.replace_all_ids_typ(ty).term) {
+      | Unknown(Hole(MultiHole([Hyp(h)]))) => check_copy(h)
+      | _ => fail("lost the type hole")
+      };
+    },
+  ),
   /* So statics keeping the info of an object says nothing new of a program. */
   test_case("no type object is in two places of a shipped program", `Slow, () =>
     List.iter(
