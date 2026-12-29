@@ -85,6 +85,62 @@ let projectors = () => {
   require("first row changed", !Poly.equal(before.term, after.term));
 };
 
+/* A change inside a tuple cannot regroup the surrounding list. */
+let same_grouping = () => {
+  let z = loaded(~root=Exp, "[(1,2),(3,4)]");
+  let row =
+    Test_Editing.find_tiles_by_label(
+      ["(", ")"],
+      MakeTerm.semantic_source(z),
+    )
+    |> List.last_exn;
+  let grouping = z => Id.Map.find_exn(checked(z).term_data, row.id).skel;
+  let before = grouping(z);
+  let at = perform(~root=Exp, z, Move(Point(before_token(z, "3"), None)));
+  let after = perform(~root=Exp, at, Insert("2"));
+  require(
+    "the digit landed",
+    String.equal(
+      Order.print(MakeTerm.semantic_source(after)),
+      "[(1,2),(23,4)]",
+    ),
+  );
+  require(
+    "the enclosing list kept its grouping",
+    phys_equal(before, grouping(after)),
+  );
+};
+
+/* A replacement of the same width can change precedence. */
+let regroup = () => {
+  let z = loaded(~root=Exp, "2+3+4");
+  after_key(~root=Exp, z);
+  let step = (z, action) => {
+    let next = perform(~root=Exp, z, action);
+    after_key(~root=Exp, next);
+    next;
+  };
+  let result =
+    List.fold(
+      [
+        Action.Move(Point(before_token(z, "+"), None)),
+        Select(Resize(Local(Right, ByChar))),
+        Insert("*"),
+      ],
+      ~init=z,
+      ~f=step,
+    );
+  require(
+    "the operator changed",
+    String.equal(Order.print(MakeTerm.semantic_source(result)), "2*3+4"),
+  );
+  Alcotest.(check(string))(
+    "multiplication before addition",
+    "10",
+    Order.value_of(result),
+  );
+};
+
 let many = n => {
   open QCheck.Gen;
   let* count = int_range(3, n);
@@ -177,6 +233,16 @@ let tests = (
       "projectors in an unchanged row stay in order",
       `Quick,
       projectors,
+    ),
+    Alcotest.test_case(
+      "an edit in a row keeps the list grouping",
+      `Quick,
+      same_grouping,
+    ),
+    Alcotest.test_case(
+      "changing a single operator regroups the program",
+      `Quick,
+      regroup,
     ),
   ]
   @ QuickAndSlow.law(

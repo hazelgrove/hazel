@@ -9,6 +9,11 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
+let same_header = (a: t, b: t): bool =>
+  (phys_equal(a.form, b.form) || Poly.equal(a.form, b.form))
+  && Sort.equal(a.sort, b.sort)
+  && List.equal(Int.equal, a.shards, b.shards);
+
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => {
   TypingWork.add(1);

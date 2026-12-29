@@ -1305,13 +1305,13 @@ let reusing = ref(false);
    preceding read's index. Use the id only to find a candidate and
    compare the entire tile, including all its descendants' ids.
    The index is replaced on every successful incremental parse. */
-let previous = ref(TermData.empty);
+let previous = ref((TermData.empty, Stdlib.Hashtbl.create(1)));
 let saved = t => PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
 
 let operand = (sort, t: Tile.t, read) => {
   let slot =
     PhysMemo.find_or_add(memo, t, ~compute=() =>
-      switch (TermData.root_tile(t.id, previous^)) {
+      switch (TermData.root_tile(t.id, fst(previous^))) {
       | Some(old) when !phys_equal(t, old) && Poly.equal(t, old) =>
         ref((saved(old))^)
       | _ => ref(None)
@@ -1348,7 +1348,12 @@ let operand = (sort, t: Tile.t, read) => {
 let enter = seg =>
   if (reusing^) {
     let (level, map) =
-      Segment.SecondaryCollection.one_level(seg, secondary_map^);
+      Segment.SecondaryCollection.one_level(
+        ~previous=snd(previous^),
+        ~levels=levels^,
+        seg,
+        secondary_map^,
+      );
     secondary_map := map;
     level;
   } else {
@@ -3007,7 +3012,7 @@ let parse =
       let term = exp(unsorted_at(Exp, skel_of(~sort=Exp, level), level));
       consolidate_adopted();
       if (reuse) {
-        previous := term_data^;
+        previous := (term_data^, levels^);
       };
       {
         term,

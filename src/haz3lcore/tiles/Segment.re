@@ -2887,14 +2887,48 @@ module SecondaryCollection = {
   };
   type levels = Stdlib.Hashtbl.t(Id.t, level);
 
-  let read = (seg: t): level => {
-    seg,
-    pieces: Array.of_list(seg),
-    skel:
-      switch (skel(seg)) {
-      | skel => Some(skel)
-      | exception Skel.Nonconvex_segment => None
-      },
+  /* Skel.mk sees the positions of the non-secondary pieces and
+     their shapes and chaining. For tiles both are determined by
+     form, sort and shards alone. Always read the current pieces and
+     whitespace, even when the skeleton is the same. */
+  let same_input = (a: Piece.t, b: Piece.t) =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Tile(a), Tile(b)) => Tile.same_header(a, b)
+      | (Secondary(_), Secondary(_)) => true
+      | _ => false
+      }
+    );
+
+  let read = (~previous=?, levels: levels, seg: t): level => {
+    let pieces = Array.of_list(seg);
+    let last =
+      switch (previous, seg) {
+      | (Some(previous), [p, ..._]) =>
+        Stdlib.Hashtbl.find_opt(previous, Piece.id(p))
+      | _ => None
+      };
+    let skel =
+      switch (last) {
+      | Some(earlier) when Array.equal(same_input, pieces, earlier.pieces) =>
+        earlier.skel
+      | _ =>
+        switch (skel(seg)) {
+        | skel => Some(skel)
+        | exception Skel.Nonconvex_segment => None
+        }
+      };
+    let level = {
+      seg,
+      pieces,
+      skel,
+    };
+    switch (seg) {
+    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
+    | [] => ()
+    };
+    level;
   };
 
   /* Collect secondary pieces immediately before index `idx` in segment */
@@ -2934,11 +2968,7 @@ module SecondaryCollection = {
   /* Recursively collect secondary from a segment (for compound tile children). */
   let rec collect_from_seg =
           (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
-    let level = read(child_seg);
-    switch (child_seg) {
-    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
-    | [] => ()
-    };
+    let level = read(levels, child_seg);
     switch (level.skel) {
     | Some(skel) => collect_from_skel(Some(levels), level.pieces, skel, acc)
     | None => acc
@@ -3042,8 +3072,8 @@ module SecondaryCollection = {
   };
 
   /* The incremental reader enters children itself on a miss. */
-  let one_level = (seg, acc) => {
-    let level = read(seg);
+  let one_level = (~previous, ~levels, seg, acc) => {
+    let level = read(~previous, levels, seg);
     let acc =
       switch (level.skel) {
       | Some(skel) => collect_from_skel(None, level.pieces, skel, acc)

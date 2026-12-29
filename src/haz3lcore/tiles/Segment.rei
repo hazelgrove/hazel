@@ -165,7 +165,9 @@ module SecondaryCollection: {
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* Collect just this level, leaving the children to their reader. */
-  let one_level: (t, secondary_map) => (level, secondary_map);
+  let one_level:
+    (~previous: levels, ~levels: levels, t, secondary_map) =>
+    (level, secondary_map);
   /* Adds every segment it reads to [levels]. */
   let collect: (~levels: levels, t) => secondary_map;
 };
