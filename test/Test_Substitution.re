@@ -62,6 +62,32 @@ let tests = (
       "fun m -> ((true:m'.T), y)",
       "fun m'' -> ((true:m'.T), m)",
     ),
+    test_case(
+      "a signature member scopes over an expression in a later hole",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", Exp.int(42))]);
+        let item = (x, t) =>
+          Language.Sig.fresh(SigLet(Pat.asc(Pat.var(x), t)));
+        let ty =
+          Language.Typ.fresh(
+            Sig(
+              Open([
+                item("x", Typ.int()),
+                item("p", type_hole(Exp.var("x"))),
+              ]),
+            ),
+          );
+        let fn =
+          Exp.fn(Pat.asc(Pat.var("v"), ty), Exp.var("v"), None, None);
+        check(
+          named,
+          "x belongs to the signature",
+          fn,
+          Substitution.in_exp(env, fn),
+        );
+      },
+    ),
     named_case(
       "a signature member shields the path after it",
       [("m", "n")],
