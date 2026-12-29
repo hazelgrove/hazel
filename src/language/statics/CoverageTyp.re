@@ -100,8 +100,9 @@ let at_each_arm = (ctx, known, pats) =>
              known,
            )
            |> Typ.normalize(ctx);
+         /* Nothing of it is lost. What is left can say more of labels. */
          let fits = own =>
-           Typ.fast_equal(without_conflicts(ctx, ty, own), own);
+           Typ.is_more_precise(ctx, without_conflicts(ctx, ty, own), own);
          Typ.fast_equal(ty, known)
            ? None : Some((ty, List.map(tys, ~f=fits)));
        });

@@ -3164,9 +3164,10 @@ let rec drv_exp_to_pretty =
   let try_newline = () =>
     settings.inline ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
-  let with_commas = (ids, es) => {
+  /* [taken]: the ids of the term's other tiles */
+  let with_commas = (~taken, ids, es) => {
     let ids =
-      PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(es) - 1, ids);
+      PadIds.pad_ids(~forbidden=taken, ~base=id, List.length(es) - 1, ids);
     let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
     List.concat(ListUtil.interleave(es, commas));
   };
@@ -3182,7 +3183,8 @@ let rec drv_exp_to_pretty =
        no form has them, but they are to print as they are. */
     | Tuple(es) =>
       let+ es = es |> List.map(~f=go(~sort)) |> all;
-      with_commas(IdTagged.ids(syntax), es);
+      /* The first comma has the term's own id: reading takes it from there. */
+      with_commas(~taken=[], IdTagged.ids(syntax), es);
     | Cons(e1, e2) =>
       let+ e1 = go(e1, ~sort=Prop)
       and+ e2 = go(e2, ~sort=Ctx);
@@ -3224,7 +3226,13 @@ let rec drv_exp_to_pretty =
         mk_form(
           ListLit,
           id,
-          [with_commas(List.tl_exn(IdTagged.ids(syntax)), [x, ...xs])],
+          [
+            with_commas(
+              ~taken=[id],
+              List.tl_exn(IdTagged.ids(syntax)),
+              [x, ...xs],
+            ),
+          ],
         ),
       ];
     | Val(v) =>
