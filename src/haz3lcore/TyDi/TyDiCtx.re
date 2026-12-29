@@ -228,6 +228,7 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | TypParamAp(_)
   | TypTuple(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => []
@@ -320,11 +321,16 @@ let bound_types =
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
           | (
-              TypeExpected | ProductExpected | ProjectionExpected,
+              TypeExpected | ProductExpected | ProjectionExpected |
+              EntryExpected,
               Unknown | Type,
             ) =>
             suggest(name)
-          | (TypeExpected | ProductExpected | ProjectionExpected, Arrow(_)) =>
+          | (
+              TypeExpected | ProductExpected | ProjectionExpected |
+              EntryExpected,
+              Arrow(_),
+            ) =>
             suggest(name ++ "(")
           /* A constructor goes here, and not a type. */
           | (
@@ -466,6 +472,7 @@ let suggest_lookahead_variable =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
@@ -503,6 +510,7 @@ let suggest_lookahead_variable =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)

@@ -856,7 +856,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             (ti: Info.typ) =>
               switch (ti.user_term.term) {
               | Parens({
-                  term: ProdProjection(_, { term: Label("Box"), _ }),
+                  term:
+                    Path(Select(_, TypeStep, { term: Label("Box"), _ })),
                   _,
                 }) =>
                 true

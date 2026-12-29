@@ -307,6 +307,146 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  Alcotest.test_case(
+    "Selecting from a type with one dot",
+    `Quick,
+    () => {
+      error_says(
+        "type Person=(age=Int) in (1:Person.age)",
+        "Use Person..age",
+      );
+      let src = "type S={type T=Int} in module m:S={type T=Int} in (1:S.T)";
+      error_says(src, "S is a signature");
+      error_says(src, "for example m.T");
+      error_says(src, "use S..T");
+      error_says("module M={type T=Int} in (1:M..T)", "M is a module");
+    },
+  ),
+  shows(
+    "The readable alias can be beyond another hidden name",
+    "module M={type T=+X+Y(T)} in type B=M.T in type C=B in let it:M.T=X in module M={} in type B=Int in it",
+    "C",
+  ),
+  shows(
+    "The readable alias can go through an earlier sibling",
+    "module M={type A=Int;type B=A} in type U=M.A in let it:M.B=1 in module M={} in it",
+    "U",
+  ),
+  shows(
+    "A type alias can replace the prefix of a recursive entry",
+    "module M={type T=(a=+X+Y(T.a));let x:T.a=X} in type U=M.T in let it=M.x in module M={} in it",
+    "U.a",
+  ),
+  shows(
+    "A second name can be an exported submodule",
+    "module A={type T=Int;let x:T=1} in module P={module Alias=A} in let it=A.x in module A={} in it",
+    "P.Alias.T",
+  ),
+  shows(
+    "A second name can be under an application",
+    "module M={type F(a)={type T=a}} in module N=M in let it=(1:M.F(Int).T) in module M={} in it",
+    "N.F(Int).T",
+  ),
+  shows(
+    "A readable name at the next argument of a recursive family",
+    "type T=+K+S(T) in type R(a)={type U=a;module Next:R(T)} in module M:R(Int)=? in let it:T=K in type T=Int in it",
+    "M.Next.U",
+  ),
+  shows(
+    "A hidden module with no alias leaves a finite recursive type",
+    "module M={type T=+X+Y(T);let x:T=X} in let it=M.x in module M={} in it",
+    "rec T -> (+ X + Y(T))",
+  ),
+  shows(
+    "A chain of sibling aliases agrees at the first name",
+    "module M={type A=Int;type B=A;type C=B} in let it=[(1:M.A),(1:M.C)] in it",
+    "[M.A]",
+  ),
+  shows(
+    "A second module name keeps all the earlier sibling names",
+    "module M={module X={type A=Int;type B=A;type C=B}} in module N=M in let it=[(1:N.X.C),(1:M.X.A)] in it",
+    "[M.X.A]",
+  ),
+  shows(
+    "A chain of type functions retains the argument of the shared name",
+    "module M={type A(a)=[a];type B=A;type C=B} in let it=[([]:M.A(Int)),([]:M.C(Int))] in it",
+    "[M.A(Int)]",
+  ),
+  shows(
+    "An applied sibling is another name of the application",
+    "module M={type A(a)=[a];type B=A(Int);type C=B} in let it=[([]:M.A(Int)),([]:M.C)] in it",
+    "[M.A(Int)]",
+  ),
+  shows(
+    "A submodule is a second name after its enclosing module leaves",
+    "module M={type T=Int;let x:T=1} in let it=(module P={module N=M} in P.N.x) in it",
+    "M.T",
+  ),
+  shows(
+    "A module agrees with its second name under a projection",
+    "module M={type T=Int;let x:T=1} in module P={module N=M} in let it=[M.x,P.N.x] in it",
+    "[M.T]",
+  ),
+  shows(
+    "Two names of a local module leave together",
+    "module P=(module L={type T=Int;let x:T=1} in {module I=L;module J=L}) in let it=[P.I.x,P.J.x] in it",
+    "[P.I.T]",
+  ),
+  shows(
+    "A module path with a root that also spells an atomic type reads back",
+    "module Int={type T=Bool;let x:T=true} in let it=Int.x in it",
+    "Int.T",
+  ),
+  shows(
+    "A proposition uses the name still in scope after a shadow",
+    "module A={let x=true} in let saved:proof_of A.x end=? in module B=A in module A={let x=false} in let it=saved in it",
+    "proof_of B.x end",
+  ),
+  shows(
+    "A second name for a whole quoted prefix",
+    "module A={module I={let x=true}} in let saved:proof_of A.I.x end=? in let b=A.I in module A={} in let it=saved in it",
+    "proof_of b.x end",
+  ),
+  shows(
+    "A quoted alias can be longer than the original name",
+    "module A={let x=true} in let saved:proof_of A.x end=? in module P={module J=A} in module A={} in let it=saved in it",
+    "proof_of P.J.x end",
+  ),
+  shows(
+    "A binder in a quotation can hide one of two aliases",
+    "module A={let x=true} in let saved:proof_of let b=false in A.x end=? in module C=A in let b=A in module A={} in let it=saved in it",
+    "proof_of let b = false in C.x end",
+  ),
+  shows(
+    "A sibling type in a proposition gets its module's name",
+    "module M={type T=Bool;let x=proof_object (true:T) end} in let it=M.x in it",
+    "proof_of(true:M.T) end",
+  ),
+  shows(
+    "A local path in a proposition becomes its definition",
+    "let it=(module M={type T=Bool} in proof_object (true:M.T) end) in it",
+    "proof_of(true:Bool) end",
+  ),
+  shows(
+    "A second name under a type application can leave a block",
+    "module M={type F(a)={type T=a}} in let it=(module N=M in (1:N.F(Int).T)) in it",
+    "M.F(Int).T",
+  ),
+  shows(
+    "Rebasing the callee still closes over the argument",
+    "module M={type F(a)=(t=a)} in let it=(module N=M in module Q={type T=Int} in (1:N.F(Q.T).t)) in it",
+    "M.F(Int).t",
+  ),
+  shows(
+    "A value cannot inherit the name of a reordered type member",
+    "type A=Int in let m=if true then {type X=A; let x=1} else {let x=1; type X=A} in let it=m.x in it",
+    "Int",
+  ),
+  shows(
+    "A nested field keeps its module path when a signature is reordered",
+    "module A={type T=Int; let x:T=1} in module B={type T=Int; let x:T=1} in let m=if true then {module N={let x=A.x; let y=B.x}} else {module N={let y=B.x; let x=A.x}} in let it=m.N.x in it",
+    "A.T",
+  ),
   test("An applied type member can tell us a later value is scalar", () => {
     error_says(
       "type p=(t=Bool) in let it:{type I(a)=a;let p:I(Int);let y:p.t}=? in (it:Bool)",
@@ -600,7 +740,6 @@ let shown_tests = [
       TypeMember({
         up,
         root: TypeRoot(label),
-        path: [],
       })
       |> Typ.temp;
     let type_ = (x, def): Sig.t =>
@@ -891,6 +1030,16 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  together(
+    "Disagreement follows the member in either order of the branches",
+    ~said="Age and Size",
+    ages,
+    [
+      "(if true then {let x=a;let y=s} else {let y=a;let x=s}).x",
+      "(if false then {let y=a;let x=s} else {let x=a;let y=s}).x",
+    ],
+    "Int",
+  ),
   together(
     "the paths in a disagreement are relative to the signature",
     ~said="M.A and M.B",
@@ -1417,18 +1566,6 @@ let tagged = (shown: string): list(string) => {
   |> snd;
 };
 
-/* The recursive types that [ctx] has names for. */
-let recursive_names = (ctx: Ctx.t): list(string) =>
-  List.filter_map(
-    ctx.entries,
-    ~f=
-      fun
-      | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
-          when Option.is_some(Typ.recursive_head(def)) =>
-        Some(TyVar.written(name))
-      | _ => None,
-  );
-
 /* Whether [shown], without a tag in it, reads as [ty]. A tuple's entry `(?)` is
    shown without its parentheses. */
 let reads_as_shown = (ctx, ty, shown) => {
@@ -1436,25 +1573,12 @@ let reads_as_shown = (ctx, ty, shown) => {
   Typ.equal_up_to_aliases(ctx, as_shown(read(ctx, shown)), as_shown(ty));
 };
 
-/* Whether what is shown reads as [ty]. No variable here stands for no type but
-   those bound in the type, so a tag is only for a recursive type that is hidden
-   and has no other name. It is never written out as a `rec`, whose length has no
-   bound, where [ctx] has a name for it. */
+/* Each generated free name here is transparent. A hidden recursive name
+   can be written out with a local rec binder. Reject a tag, which cannot
+   be read back, even when the scope contains other recursive aliases. */
 let reads_as = (ctx, ty, shown) =>
-  (
-    switch (tagged(shown)) {
-    | [] => reads_as_shown(ctx, ty, shown)
-    | [_, ..._] as names =>
-      List.for_all(
-        names,
-        ~f=List.mem(recursive_names(ctx), ~equal=String.equal),
-      )
-    }
-  )
-  && (
-    List.is_empty(recursive_names(ctx))
-    || !String.is_substring(shown, ~substring="rec ")
-  )
+  List.is_empty(tagged(shown))
+  && reads_as_shown(ctx, ty, shown)
   || QCheck.Test.fail_reportf(
        "shown as %s\nread as %s\nis %s",
        shown,
@@ -1464,6 +1588,25 @@ let reads_as = (ctx, ty, shown) =>
 
 let laws =
   List.concat([
+    [
+      test("A hidden recursive type reads back through its local binder", () =>
+        List.iter(
+          [
+            "type Tree(a)=+L+N(a,Tree(a)) in let it:Tree(Int)=L in type Tree=Int in it",
+            "type Expr=+Num(Int)+Neg(Expr) in type Many=[Expr] in let it:Many=[] in type Many=Int in type Expr=Int in it",
+            "module M={type T=+X+Y(T);let x:T=X} in let it=M.x in module M={} in it",
+          ],
+          ~f=source => {
+            let (ctx, ty) = last(source);
+            Alcotest.(check(bool))(
+              source,
+              true,
+              reads_as_shown(ctx, ty, shown(ctx, ty)),
+            );
+          },
+        )
+      ),
+    ],
     law(
       ~count=300,
       "a type written out is shown as it was written, where it was",
@@ -1707,29 +1850,23 @@ let has_type_member = (ty: Typ.t, name: string): bool => {
 };
 
 /* A tag is for a variable that stands for no type, where another has its
-   name, at the error or in [ty] itself: there is no other way to write it. And
-   for a recursive type whose name is hidden. */
+   name, at the error or in [ty] itself. There is no other way to write it. */
 let needs_tag = (ctx: Ctx.t, ty: Typ.t, name: string): bool => {
   let ty = Typ.normalize(ctx, ty);
-  List.mem(recursive_names(ctx), name, ~equal=String.equal)
-  || List.exists(Typ.free_vars(ty), ~f=x =>
-       String.equal(TyVar.written(x), name)
-       && (
-         !
-           Option.exists(
-             Typ.read_in(~as_root=false, ctx, x),
-             ~f=TyVar.equal(x),
-           )
-         || has_type_member(ty, name)
-       )
-       && (
-         switch (Ctx.lookup_tvar(ctx, x)) {
-         | Some(Abstract | Called(_))
-         | None => true
-         | Some(Singleton(def)) => Option.is_some(Typ.recursive_head(def))
-         }
-       )
-     );
+  List.exists(Typ.free_vars(ty), ~f=x =>
+    String.equal(TyVar.written(x), name)
+    && (
+      !Option.exists(Typ.read_in(~as_root=false, ctx, x), ~f=TyVar.equal(x))
+      || has_type_member(ty, name)
+    )
+    && (
+      switch (Ctx.lookup_tvar(ctx, x)) {
+      | Some(Abstract | Called(_))
+      | None => true
+      | Some(Singleton(_)) => false
+      }
+    )
+  );
 };
 
 /* [ctx], with a name for each variable of [ty] that belongs to an implicit

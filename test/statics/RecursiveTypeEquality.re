@@ -146,6 +146,7 @@ let graph = ty => {
     | Deferral
     | Label(_)
     | ProofOf(_)
+    | Path(_)
     | TypeMember(_) => put(Leaf(ty))
     };
   };

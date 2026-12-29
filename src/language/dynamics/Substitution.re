@@ -115,7 +115,21 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           /* Each copy gets its own ids. `prepare` has already expanded the
              value's closures, so re-iding here reaches what they held
              (#2493/F31) */
-          | Some(e) => Exp.replace_all_ids(e)
+          | Some(value) =>
+            let copy = Exp.replace_all_ids(value);
+            /* A proposition keeps the module's identity when its value
+               is substituted. Its other name can be a projection. */
+            switch (e.annotation.quoted) {
+            | Some(ModulePath(_)) => {
+                ...copy,
+                annotation: {
+                  ...copy.annotation,
+                  quoted: e.annotation.quoted,
+                },
+              }
+            | Some(FreeName(_))
+            | None => copy
+            };
           | None => e
           }
 

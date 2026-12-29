@@ -292,6 +292,7 @@ let rec misfits =
           Deferral |
           Label(_) |
           ProofOf(_) |
+          Path(_) |
           ProdProjection(_) |
           ProdExtension(_) |
           TypeMember(_) |

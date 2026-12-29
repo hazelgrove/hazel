@@ -1638,6 +1638,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ: ty,
           custom_statics: None,
+          member_aliases: [],
           stands_for: None,
         }),
       );
@@ -1658,6 +1659,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ,
           custom_statics: None,
+          member_aliases: [],
           stands_for: None,
         }),
       );

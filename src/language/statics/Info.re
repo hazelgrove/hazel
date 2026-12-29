@@ -174,6 +174,8 @@ type mod_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  /* Module identities at the point their owner and aliases are in scope. */
+  exported_modules: list((string, Typ.t, Ctx.module_aliases)),
   ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
   co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
   scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */
@@ -678,7 +680,8 @@ let typ_is_constructor_expected = t =>
       expects:
         TypExpectation.TypeExpected | TypExpectation.AnyKindExpected |
         TypExpectation.ProductExpected |
-        TypExpectation.ProjectionExpected,
+        TypExpectation.ProjectionExpected |
+        TypExpectation.EntryExpected,
       _,
     } =>
     false

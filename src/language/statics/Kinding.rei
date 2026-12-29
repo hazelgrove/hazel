@@ -22,8 +22,7 @@ let kind_of_typ:
 /* Project from a judged operand. Its kind, the entry and the projections
    that make the entry depend on itself, if any. */
 let projection:
-  (~at: IdTagged.IdTag.t, ~forms: Typ.normal_forms, Ctx.t, Typ.t, Label.t) =>
-  (TypKind.t, Typ.t, list(Id.t));
+  (~forms: Typ.normal_forms, Ctx.t, Typ.t) => (TypKind.t, Typ.t, list(Id.t));
 
 /* The definition to bind inside an alias or rec type, and the checked
    definition for its uses. The binder is abstract in ctx, with its

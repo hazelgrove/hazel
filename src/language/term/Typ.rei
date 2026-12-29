@@ -108,6 +108,9 @@ let has_fun: t => bool;
 
 let is_sig: t => bool;
 
+/* Whether a type contains a quoted expression. */
+let has_proof: t => bool;
+
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
 let has_open_sig: t => bool;
@@ -322,9 +325,10 @@ let bind_binders:
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
-   the program, a `typfun`'s, named by its site as [bind_tvar] names one;
-   without, it is one of a type's own (`poly`, `rec`, `abs`, a parameter), which keeps
-   the name it is written with, unless ctx binds that: then it is a renaming.
+   the program (a `typfun` or type declaration parameter) or crosses a
+   quotation. A quoted annotation can refer to such a binder by site.
+   A binder local to a type (`poly`, `rec`, `abs`) can keep its written
+   name unless ctx binds it, in which case it gets a renaming.
    With [skip_base] a base type's name binds nothing. */
 let bind_tpat_abstract:
   (~site: bool, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
@@ -378,8 +382,8 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
-   name (Ctx.lookup_in_term). A path's root may be a value too, and is the
-   newest of either kind. A binder inside ty whose name is bound is renamed
+   name (Ctx.lookup_in_term). The root of a module path (M.T) names
+   a value. Type projections (S..T) read S as a type. A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]). A mention of a member of a signature as written
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
@@ -421,7 +425,7 @@ type shown_var = {
 };
 
 /* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
-let project: (t, list(string)) => t;
+let project: (~last: Grammar.selection=?, t, list(string)) => t;
 
 /* The binding that the written name of a variable means where a ctx is in
    scope: another than the variable's own, if a later one has its name. It is
@@ -442,7 +446,26 @@ type in_exp = {
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
-let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
+let map_types_in_exp:
+  (
+    ~value: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t=?,
+    in_exp,
+    Ctx.t,
+    TermBase.Exp.t
+  ) =>
+  TermBase.Exp.t;
+
+/* A variable (including a capitalized one parsed as a constructor). */
+let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
+
+/* Extend a value path only where [select] confirms a module step. */
+let value_path:
+  (
+    ~root: TermBase.Exp.t => option(t),
+    ~select: (TermBase.Exp.t, t) => bool,
+    TermBase.Exp.t
+  ) =>
+  option(t);
 
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
@@ -453,6 +476,10 @@ let long_path_root: t => option(TyVar.t);
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
    module are one path then. */
 let canonical_path: (Ctx.t, t) => t;
+
+/* Change a prefix without changing the interpretation of any later step. */
+let rebase: (~find: t => option(t), t) => option(t);
+let member_aliases: (Ctx.t, t) => Ctx.module_aliases;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */
@@ -593,7 +620,10 @@ let callee: t => t;
 
 /* What entries are taken from, under all the projections, and their labels, the
    first taken first: `T(a)` and `x`, `y` for `T(a).x.y`. */
-let operand_and_path: t => (t, list((IdTagged.IdTag.t, Label.t)));
+type step;
+let operand_and_path: t => (t, list(step));
+/* Substitute the judged receiver at the same dot, preserving its selection. */
+let reproject: (t, t, Label.t) => t;
 
 /* What a type is an instance of, if it is recursive, without its arguments. It
    has to be reduced: only then is an entry left that is a recursive type. */
@@ -705,7 +735,7 @@ let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
    mention of the name it is bound as. */
 let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
-/* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
+/* The root of a sibling reference as it reads in the signature. */
 let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;
@@ -755,22 +785,17 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    at one of those (`m` in `m.T`) is replaced by the path of the module it is
    another name for, if that is in scope in [outer], or else by what it denotes
    in [inner], `?` where it denotes nothing there, so no type names a value
-   outside its scope. A bare alias or a recursive one stays, for the caller
-   to substitute as a whole.
+   outside its scope. A bare alias or a recursive one leaving scope
+   is substituted as a whole.
    Those that [keep] holds of may stay named. */
 let leave_scope:
   (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
-/* [ty] with each free name that [def] defines replaced by its definition, and
-   the names in that in turn. Aliases, each defined by older ones, come to an
-   end. */
-let spell_out: (~def: TyVar.t => option(t), t) => t;
-
-/* Members of a signature a type-level path may continue through
-   (`M.P.T`), as a path is read: value members whose type is a
-   signature, type members defined as a signature or a labeled tuple, and
-   either kind when its type is unknown. */
-let sig_module_member_names: (Ctx.t, list(Sig.t)) => list(Var.t);
+/* Members through which a path may continue. M.P.T needs a module P.
+   With [include_types], S..P..T can also use a type P defined as a
+   signature or a labeled tuple. Unknown types may continue. */
+let sig_module_member_names:
+  (~include_types: bool=?, Ctx.t, list(Sig.t)) => list(Var.t);
 
 /* A function inside a type: its type, and the signature members it is
    found under, outermost first (none when the type itself is a function,

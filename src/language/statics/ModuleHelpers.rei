@@ -3,9 +3,9 @@
 /* The variable that [e] is, if it can be the root of a path. */
 let path_root: (Ctx.t, Exp.t) => option(Ctx.var_entry);
 
-/* The type path that [e] is, if it is one: what [root] says of the expression it
-   starts at, or a member of that, `M.P`. */
-let path_of: (~root: Exp.t => option(Typ.t), Exp.t) => option(Typ.t);
+/* Extend [root] along dots checked as module selections. */
+let path_of:
+  (~root: Exp.t => option(Typ.t), StaticsBase.Map.t, Exp.t) => option(Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
