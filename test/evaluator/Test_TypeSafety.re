@@ -1916,6 +1916,28 @@ let tests = (
     ),
     holds_of(~speed=`Quick, "let t : (?,?) = (1,2) in let (a=_,_) = t in 1"),
     holds_of("let t : (?,?) = (a=1,2) in let (a=x,_) = t in x"),
+    Test_Evaluator_Prelude.regression(
+      "a parameter's type is retained outside of the module that has it",
+      () => {
+        let (info_map, _) =
+          Test_Evaluator_Prelude.parse_exp(
+            "(module M = { type T = Int } in fun x : M.T -> x + 1)(true)",
+          )
+          |> StandaloneProgram.statics_and_elab;
+        has_static_error(info_map);
+      },
+    ),
+    Test_Evaluator_Prelude.regression(
+      "a member's annotation beside a value of unknown type", () =>
+      String.equal(
+        {|"s":Int + 1|},
+        Types.text(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|module M = { let x : Int = ("s" : ?) } in M.x + 1|},
+          ),
+        ),
+      )
+    ),
     holds_of("(module M = { type T = Int } in fun x : M.T -> x + 1)(true)"),
     holds_of({|module M = { let x : Int = ("s" : ?) } in M.x|}),
     holds_of("let f = string_length in (f, 1)"),
