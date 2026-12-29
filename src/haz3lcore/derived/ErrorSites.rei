@@ -1,6 +1,7 @@
 /* Where the editor shows what statics marked: falling back to the nearest
-   measured ancestor for projector-folded syntax, and drawing enclosing tuple
-   parentheses alongside the tuple's own mark. */
+   measured ancestor for projector-folded syntax, drawing enclosing tuple
+   parentheses alongside the tuple's own mark, and drawing a projection label's
+   mark on its enclosing projection. */
 
 let located:
   (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>

@@ -795,7 +795,19 @@ and gen_stuck = (t: ty, st): string => {
       Printf.sprintf("((%s : ?) : %s)", value, show(t));
     };
   pick(
-    ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
+    [
+      "?",
+      "nope",
+      Poly.equal(t, Int) ? "(1 / 0)" : miscast,
+      miscast,
+      "(let t = (a=1, b=2) in t.c)",
+      "(module M = { let x = 1 } in M.y)",
+      "(let t = (a=(b=1)) in t.a.c)",
+      "(let n = 1 in n.b)",
+      "(type A = (a=Int, b=Int) in (? : A.c))",
+      "(type A = (a=A.b, b=A.a) in 0)",
+      "(a=1, a=2)",
+    ],
     st,
   );
 }
