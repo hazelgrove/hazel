@@ -167,7 +167,8 @@ let render =
     ~cells=[],
     ~editor=Lazy.force(editor),
     ~reveal,
-    ~restore,
+    ~restore=
+      Option.map(restore, ~f=(top, ()) => JsUtil.set_main_scroll_top(top)),
     ~animate,
     ~follow_rows,
   );

@@ -7,7 +7,7 @@ let after_display:
     ~cells: list(Haz3lcore.Id.Map.t(int)),
     ~editor: Haz3lcore.Editor.t,
     ~reveal: bool,
-    ~restore: option(float),
+    ~restore: option(unit => unit),
     ~animate: bool,
     ~follow_rows: Util.AfterLayout.read
   ) =>

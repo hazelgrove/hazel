@@ -131,18 +131,25 @@ let apply =
      precedence over scroll-to-caret so a fresh slide opens at its prompt. */
   switch (tutorial_slide(model), tutorial_slide(updated.model)) {
   | (Some(prev), Some(next)) when prev != next =>
-    slide_scrolls :=
-      [
-        (prev, JsUtil.main_scroll_top()),
-        ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
-      ];
+    /* Until a restore lands the pane belongs to the first slide we
+       left. An intermediate slide never owned that scroll position. */
+    if (Option.is_none(pending_scroll_restore^)) {
+      slide_scrolls :=
+        [
+          (prev, JsUtil.main_scroll_top()),
+          ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
+        ];
+    };
     pending_scroll_restore :=
       Some(
         List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
         |> Option.value(~default=0.),
       );
     scroll_to_caret := false;
-  | _ => ()
+  | (Some(_), None) => pending_scroll_restore := None
+  | (Some(_), Some(_))
+  | (None, Some(_))
+  | (None, None) => ()
   };
   model';
 };
@@ -296,7 +303,14 @@ let start = default_model => {
           ~cells,
           ~editor=shift_editor,
           ~reveal=scroll_to_caret^,
-          ~restore=pending_scroll_restore^,
+          ~restore=
+            Option.map(
+              pending_scroll_restore^,
+              ~f=(top, ()) => {
+                pending_scroll_restore := None;
+                JsUtil.set_main_scroll_top(top);
+              },
+            ),
           ~animate=globals.settings.core.statics,
           ~follow_rows=() => {
             let action = CrashHandling.View.follow_rows(model);
@@ -307,7 +321,6 @@ let start = default_model => {
           },
         );
         scroll_to_caret := false;
-        pending_scroll_restore := None;
       },
       (),
     );

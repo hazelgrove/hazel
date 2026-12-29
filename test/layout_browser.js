@@ -373,6 +373,36 @@ async function cells({page, scrolls}) {
   }
 }
 
+async function slides({page, check}) {
+  await page.setViewportSize({width: 980, height: 245});
+  await page.locator(".mode-name select").selectOption("Tutorial");
+  await settle(page);
+  const select = page.locator("#slide-navigation select").last();
+  const scroll = async top => {
+    await page.locator("#main").evaluate((m, y) => { m.scrollTop = y; }, top);
+    await settle(page);
+  };
+  const change = async (...indices) => {
+    await select.evaluate((s, values) => {
+      for (const i of values) {
+        s.selectedIndex = i;
+        s.dispatchEvent(new Event("change", {bubbles: true}));
+      }
+    }, indices);
+    await settle(page);
+    assert.equal(await select.evaluate(s => s.selectedIndex), indices.at(-1));
+    return page.locator("#main").evaluate(m => m.scrollTop);
+  };
+  await change(0);
+  await scroll(130);
+  await change(1);
+  await scroll(60);
+  assert.equal(await change(0), 130);
+  assert.equal(await change(1, 0), 130);
+  const restored = await change(1);
+  if (check) near(restored, 60, "a slide skipped before paint keeps its own scroll");
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -397,6 +427,7 @@ async function run(url, check) {
       }
     }
     await firstFit(h, true);
+    await slides(h);
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
