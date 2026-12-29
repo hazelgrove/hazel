@@ -9920,7 +9920,30 @@ let rec diff =
       matched_ids @ right_ids;
     };
   | (Sum(_), _) => get_ids()
-  | (Sig(_), Sig(_)) when fast_equal(ty, ty') => []
+  | (Sig(before), Sig(after)) =>
+    /* A signature lists members by name in two namespaces. Matching
+       by position would mark known members as new after reordering.
+       Compare the types as displayed, including sibling references. */
+    let known = Sig.members(Sig.items(before));
+    List.concat_map(Sig.items(after), ~f=item =>
+      switch (Sig.member_of_item(item)) {
+      | None => []
+      | Some(member) =>
+        let (previous, shown) =
+          switch (member) {
+          | Val(name, ty) => (Sig.find_value(known, name), ty)
+          | TypeManifest(name, ty) => (Sig.find_type_def(known, name), ty)
+          };
+        switch (previous) {
+        | Some(ty) => diff(~ctx?, ty, shown)
+        | None =>
+          all_ids({
+            annotation: item.annotation,
+            term: Sig(Open([item])),
+          })
+        };
+      }
+    );
   | (Sig(_), _) => get_ids()
   };
 };
