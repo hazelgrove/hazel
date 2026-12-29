@@ -2172,9 +2172,13 @@ let module_items =
           );
         | None => ((`Operand, changed), [p])
         }
-      /* A semicolon in an open expression may belong to the
-         expression. Revisit it when that form has its end. */
-      | (_, Tile(t)) when Sort.equal(t.sort, Exp) && !Tile.is_complete(t) => (
+      /* A semicolon in an open expression or an unfinished signature
+         declaration can still belong to that form. Revisit the items
+         after it when the form has its end. */
+      | (_, Tile(t))
+          when
+            (Sort.equal(t.sort, Exp) || Sort.equal(t.sort, Sig))
+            && !Tile.is_complete(t) => (
           (`Open, changed),
           [p],
         )
