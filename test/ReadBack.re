@@ -320,9 +320,20 @@ let same_term_over_lines = (term: Exp.t): bool => {
      (a capital name via module_bindings),
    - the literal -1, which evaluation makes, is the negation of 1. */
 let as_read =
-  /* Only statics closes a signature. Its sibling references print as
-     paths and the reader leaves the declarations open. */
+  /* Only statics closes a signature. The reader sees the sibling
+     paths and the exact hole token and pieces. The inputs a filling
+     could mention are computed when the signature closes again. */
   Exp.map_term(
+    ~f_sig=
+      (continue, item) =>
+        switch (item.term) {
+        | SigHole(pieces, _) =>
+          continue({
+            ...item,
+            term: Sig.hole(pieces),
+          })
+        | _ => continue(item)
+        },
     ~f_mod=
       (continue, item) =>
         switch (item.term) {

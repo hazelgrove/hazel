@@ -251,8 +251,8 @@ and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  /* A whole item hole in a closed signature, and the type
-     arguments that a filling could mention. */
+  /* A whole item hole in a closed signature, with the type
+     arguments and quoted values a filling could mention. */
   | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
