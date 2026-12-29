@@ -221,19 +221,18 @@ let tests = (
           List.iteri(
             holes,
             ~f=(j, h2) => {
-              let equal = (eq: Equality.t, h1, h2) =>
-                eq.exp(theorem(h1), theorem(h2));
+              let equal = (eq, h1, h2) => eq(theorem(h1), theorem(h2));
               check(
                 bool,
                 "semantic",
                 true,
-                equal(Equality.semantic, h1, h2),
+                equal(Equality.semantic.exp, h1, h2),
               );
               check(
                 bool,
                 "syntactic",
                 i == j,
-                equal(Equality.syntactic, h1, h2),
+                equal(Equality.syntactic.exp, h1, h2),
               );
             },
           )
