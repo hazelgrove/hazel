@@ -553,9 +553,9 @@ let marks = () => {
     measured: Measured.of_segment(s.segment, s.shape_map, s.refractor_rows),
   };
   /* A single sign can be the whole term or have an arm on either side. */
-  let count = tile =>
+  let count = (~syntax=s, tile) =>
     List.length(
-      Web.Arms.term(~syntax=s, ~font_metrics=Web.FontMetrics.init, tile),
+      Web.Arms.term(~syntax, ~font_metrics=Web.FontMetrics.init, tile),
     );
   let plus =
     Test_Editing.find_tiles_by_label(["+"], s.segment) |> List.hd_exn;
@@ -571,6 +571,11 @@ let marks = () => {
   Alcotest.(
     check(bool, "reused the mark", true, phys_equal(first, mark(s)))
   );
+  let missing = {
+    ...s,
+    term_data: Id.Map.remove(s.term_data, tile.id),
+  };
+  require("a removed term has no mark", count(~syntax=missing, tile) == 0);
   let compare = (claim, draw) => {
     let actual = H.unsafe_convert_exn(draw(s));
     require(

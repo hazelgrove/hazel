@@ -81,8 +81,7 @@ let make_problem_context =
     };
   /* Statics may span multiple editors; restrict ids to this editor's
      own term so problems don't leak across groups. */
-  let id_in_this_editor = id =>
-    Option.is_some(TermData.root_piece(id, syntax.term_data));
+  let id_in_this_editor = id => Id.Map.mem(syntax.term_data, id);
   /* Partition error_ids into syntax and static in a single pass */
   let (syntax_error_ids, static_error_ids) =
     List.fold_right(

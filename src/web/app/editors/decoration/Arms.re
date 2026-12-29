@@ -357,14 +357,11 @@ let representative = (~terms: TermMap.t, tile: Tile.t) => {
   (id, Id.equal(id, tile.id) ? term : Id.Map.find_exn(terms, id));
 };
 
-/* The error and its backing often refer to the same tile. */
-let root_tile = TypingWork.by_id(TermData.root_tile);
-
 let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
   let msg = "Arms.tiles_data";
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
-    let+ tile = root_tile(id, term_data);
+    let+ tile = TermData.root_tile(id, term_data);
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
   let is_projection =
@@ -419,12 +416,14 @@ let term =
   let is_module_or_sig = Language.Any.is_module_or_sig(any_term);
   let is_semi = Tile.is_semi(tile);
   let is_not_semi_tile = ((tid, _, _)) =>
-    Option.for_all(root_tile(tid, term_data), ~f=t => !Tile.is_semi(t));
+    Option.for_all(TermData.root_tile(tid, term_data), ~f=t =>
+      !Tile.is_semi(t)
+    );
 
   if (is_module_or_sig && is_semi) {
     let measured_root = {
       open OptUtil.Syntax;
-      let* t = root_tile(tile.id, term_data);
+      let* t = TermData.root_tile(tile.id, term_data);
       /* not measured, e.g. inside a fold */
       let+ shards = Measured.shards(t.id, measured);
       (t, shards);
@@ -656,7 +655,7 @@ module Errors = {
         []
       }
     | None =>
-      switch (root_tile(id, syntax.term_data)) {
+      switch (TermData.root_tile(id, syntax.term_data)) {
       /* Simplified style: bare term arm (like indication) in the
        * error/warning color, over a strokeless term-shaped backing (the
        * red/orange analog of the probe refractor backing). */
