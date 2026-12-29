@@ -28,4 +28,4 @@ let write_model:
     ~existing: list(string),
     Language.Exp.t
   ) =>
-  Language.Exp.t;
+  result(Language.Exp.t, string);

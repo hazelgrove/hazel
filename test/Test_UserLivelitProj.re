@@ -850,8 +850,28 @@ let splice_store_tests = {
       ~existing,
       model,
     )
+    |> Result.ok
+    |> Option.value_exn
     |> SpliceStore.splice_ids;
+  let duplicate = (~existing, effects) => {
+    let cell = () =>
+      UserLivelitEval.splice_ref(id, IdTagged.FreshGrammar.Exp.empty_hole());
+    let answer =
+      SpliceStore.write_model(
+        ~parse=SpliceStore.parse^,
+        ~effects,
+        ~existing,
+        IdTagged.FreshGrammar.Exp.tuple([cell(), cell()]),
+      );
+    check(bool, "reject both cells together", true, Result.is_error(answer));
+  };
   [
+    test_case("one new splice cannot occupy two cells", `Quick, () =>
+      duplicate(~existing=[], [UserLivelitEval.NewSplice(id, Some("1"))])
+    ),
+    test_case("an existing splice cannot occupy two cells", `Quick, () =>
+      duplicate(~existing=[id], [])
+    ),
     test_case("a new splice is written by its id", `Quick, () =>
       check(
         list(string),

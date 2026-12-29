@@ -607,11 +607,14 @@ module M: Projector = {
                          ~existing,
                          new_model,
                        );
-                     UserLivelit.closed_model(~ctx, ~model_t, written)
-                       ? write_term(written)
-                       : refuse(
-                           "The update did not return closed model data.",
-                         );
+                     switch (written) {
+                     | Error(reason) => refuse(reason)
+                     | Ok(model)
+                         when UserLivelit.closed_model(~ctx, ~model_t, model) =>
+                       write_term(model)
+                     | Ok(_) =>
+                       refuse("The update did not return closed model data.")
+                     };
                    | Error(err) => refuse(err)
                    };
                  (

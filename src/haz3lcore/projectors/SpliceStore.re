@@ -97,7 +97,11 @@ let write_model =
       ~existing: list(string),
       model: Exp.t,
     )
-    : Exp.t => {
+    : result(Exp.t, string) => {
+  /* Two positions cannot own the same editor. Refuse the entire write
+     before either position can take the other one's code. */
+  let seen = Hash_set.create((module String));
+  let duplicate = ref(false);
   let code_of = (text: string): Exp.t =>
     switch (parse(text)) {
     | Some(code) => code
@@ -127,6 +131,12 @@ let write_model =
   let splice_for = (id: string): option(Exp.t) => {
     let is_new = Option.is_some(new_code(id));
     let is_existing = List.mem(existing, id, ~equal=String.equal);
+    if (is_new || is_existing) {
+      if (Hash_set.mem(seen, id)) {
+        duplicate := true;
+      };
+      Hash_set.add(seen, id);
+    };
     switch (is_new || is_existing, set_code(id), new_code(id)) {
     | (false, _, _) => None
     | (true, Some(code), _) => Some(mk_splice(Id.mk(), code_of(code)))
@@ -181,5 +191,8 @@ let write_model =
       | _ => e
       };
     };
-  go(model);
+  let written = go(model);
+  duplicate^
+    ? Error("Each splice needs its own reference. The model uses one twice.")
+    : Ok(written);
 };

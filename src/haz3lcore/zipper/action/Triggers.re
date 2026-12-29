@@ -245,7 +245,7 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
       | Defined(Some(def)) =>
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
         |> Result.bind(~f=Language.UserLivelitEval.init_effects)
-        |> Result.map(~f=((model, effects)) =>
+        |> Result.bind(~f=((model, effects)) =>
              SpliceStore.write_model(
                ~parse=SpliceStore.parse^,
                ~effects,
