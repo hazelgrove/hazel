@@ -671,13 +671,20 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
+/* Whether a list's elements have to be cast although the list carries the type:
+   a tuple in it whose label is a hole waits under a cast to a label hole, as it
+   does outside a list. The two holes can be filled with different labels, and the
+   list's type, which only looks the same, does not say that they are one. */
+let asks_each_element: Typ.t => bool = has_label_hole;
+
 /* Whether `d` is plainly a value of type `t` already: a literal, or a list or an
    applied constructor that carries the type, whose elements or argument have
    been cast to it. */
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    Typ.fast_equal(ty0, ty) && !asks_each_element(ty)
   | (
       Ap(
         _,
@@ -826,7 +833,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>
       Some(e)
     | (ListLit((ds, from)), List(ty))
-        when recursive && leaves_as_is(~from, ty) =>
+        when recursive && !asks_each_element(ty) && leaves_as_is(~from, ty) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),

@@ -379,6 +379,29 @@ let known_faults = {
   ];
 };
 
+/* A cast between two label holes waits, wherever the tuple is. The stepper puts
+   the list in the place of `xs` and casts its elements; the evaluator, which
+   casts the value of `xs`, took the list's own type for proof that they had been
+   cast. */
+let label_hole_cast_tests =
+  List.map(
+    [
+      "let xs = [(?=1)] in xs : [(?=Int)]",
+      "let xs = (?=1) :: [] in xs : [(?=Int)]",
+      "let xs = [[(?=1)]] in xs : [[(?=Int)]]",
+      "let xs = [(a=1, ?=2)] in xs : [(a=?, ?=Int)]",
+      /* Not in a list, where they agreed */
+      "let x = (?=1) in x : (?=Int)",
+      /* As a random program had it */
+      {|let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in
+f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?="s")])|},
+    ],
+    ~f=src =>
+    test_case("A cast to a label hole: " ++ src, `Quick, () =>
+      stepper_agrees(src)
+    )
+  );
+
 type pattern_equivalence = {
   ascription: Exp.t,
   let_form: Exp.t,
@@ -1396,6 +1419,7 @@ let tests = (
   @ cast_to_alias_law
   @ stepper_laws
   @ known_faults
+  @ label_hole_cast_tests
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );
