@@ -1537,6 +1537,22 @@ let offer_around_middle =
     },
   );
 
+let check_offers = (expected, accept, z) => {
+  let offers =
+    CanonicalCompletion.for_editor(Zipper.zip(z)).insertions
+    |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
+         List.map(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+           d.text
+         )
+       );
+  Alcotest.(check(list(string)))(text_in(z), expected, offers);
+  switch (accepted_is_running(~accept, z)) {
+  | Same => ()
+  | Not_finished => Alcotest.fail("nothing completed in " ++ text_in(z))
+  | Another(msg) => Alcotest.fail(msg)
+  };
+};
+
 /* Before an enclosing brace is supplied the inner brace can be
    read temporarily as a module. Its written equals sign belongs to
    the final signature, also in the preview. */
@@ -1545,13 +1561,7 @@ let implied_brace =
     "a signature stays a signature inside an offered brace",
     `Quick,
     () => {
-      let check = (accept, z) =>
-        switch (accepted_is_running(~accept, z)) {
-        | Same => ()
-        | Not_finished =>
-          Alcotest.fail("nothing completed in " ++ text_in(z))
-        | Another(msg) => Alcotest.fail(msg)
-        };
+      let check = check_offers(["{"]);
       List.iter(
         [
           "m:{let x=1}}",
@@ -1578,6 +1588,76 @@ let implied_brace =
       );
     },
   );
+
+/* A missing '=' can be all that makes the right hand side a type.
+   Its declarations need no '=' of their own. A written one stays
+   written, also in the list of offers. */
+let before_a_signature =
+  Alcotest.test_case(
+    "complete a type definition before its signature items",
+    `Quick,
+    () => {
+      let check = check_offers(["="]);
+      List.iter(
+        [Order.Typed, Pasted],
+        ~f=entry => {
+          let enter = Order.enter(entry, Zipper.init());
+          List.iter(
+            [
+              "{type T{let x}}",
+              "{type T{module N:S}}",
+              "type T {let x:Int} in 1",
+              "type T {let a\nlet b} in 1",
+              "type T {let x:Int;module M:{let z}} in 0",
+              "1:{type T{let x}}",
+              "{type T{let x=1}}",
+              "{type T{module I={}}}",
+              "type T {let x=1;let y} in 1",
+            ],
+            ~f=text =>
+            check(accept_all, enter(text))
+          );
+          let missing =
+            Order.perform(
+              Order.move_to(~side=Right, 7, enter("{type T={let x}}")),
+              Destruct(Local(Right, ByChar)),
+            );
+          check(accept_all, missing);
+          check(z => accept_by_tab(z), missing);
+        },
+      );
+    },
+  );
+
+let restored_item =
+  Alcotest.test_case(
+    "retyping the opener recovers its in before offering a brace", `Quick, () => {
+    List.iter(["{", "{let a=1;", "{#c#", "{1;\n"], ~f=prefix =>
+      List.iter(
+        [
+          "let x=1 in x",
+          "type T=Int in 1",
+          "module M=1 in M",
+          "let x=let a=1 in a in x",
+          "let x=1 in x;2",
+          "let x=1 in x;let y=1",
+        ],
+        ~f=body => {
+          let z = Order.enter(Typed, Zipper.init(), prefix ++ body);
+          let text = text_in(z);
+          let i = String.substr_index_exn(text, ~pattern=body);
+          List.iter(
+            [Util.Direction.Right, Left],
+            ~f=side => {
+              let repaired = Order.retype(side, text, i, z);
+              Alcotest.(check(string))("restored", text, text_in(repaired));
+              check_offers(["}"], accept_all, repaired);
+            },
+          );
+        },
+      )
+    )
+  });
 
 let separate_lines =
   Alcotest.test_case(
@@ -2019,6 +2099,8 @@ let tests = [
       member_with_in,
       separate_lines,
       implied_brace,
+      before_a_signature,
+      restored_item,
       paste_before_form,
       rule_in_definition,
       member_offered,

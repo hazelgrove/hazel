@@ -1389,7 +1389,7 @@ let parameterized_types_vdom_case =
         String.is_substring(poly_text, ~substring="polymorphic type")
         && String.is_substring(poly_text, ~substring="typfun"),
       );
-      /* Every embedded example on typfun/abs/poly forms analyzes error-free. */
+      /* Check the embedded examples for layout and static errors. */
       let check_examples = (src: string, pred: Info.t => bool) => {
         let info = find_info(src, pred);
         switch (doc_of(~docs, info)) {
@@ -1426,6 +1426,12 @@ let parameterized_types_vdom_case =
           )
         };
       };
+      check_examples(
+        "module M : {type T = Int; let x : T} = {type T = Int; let x = 1} in M",
+        fun
+        | InfoSig({ cls: Sig(SigType), _ }) => true
+        | _ => false,
+      );
       check_examples(
         "typfun a -> fun x : a -> x",
         fun
