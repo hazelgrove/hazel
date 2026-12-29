@@ -1160,6 +1160,21 @@ and uexp_to_info_map_core =
       };
     (ty, m, Option.is_some(lost));
   };
+  /* Both a function and a fixpoint bind a pattern. Check what
+     leaves it in the body even if the pattern said nothing about
+     that type. A dependent annotation already marks the escape. */
+  let leaving_binder = (~inner, parameter, body: Info.exp, m) => {
+    let (parameter, m, dependent) = leaving(~inner, parameter, m);
+    let (returned, m, _) =
+      leaving(
+        ~inner,
+        ~body=body.user_term,
+        ~final=dependent,
+        body.elab_syn_ty,
+        m,
+      );
+    (parameter, returned, m);
+  };
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
   // reads it, which is the point, so it is exempt from the unused warning.
@@ -3902,15 +3917,7 @@ and uexp_to_info_map_core =
           m,
         );
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
-      let (p_ty, m, dependent) = leaving(~inner=p.ctx, p.ty, m);
-      let (returned, m, _) =
-        leaving(
-          ~inner=p.ctx,
-          ~body=e.user_term,
-          ~final=dependent,
-          e.elab_syn_ty,
-          m,
-        );
+      let (p_ty, returned, m) = leaving_binder(~inner=p.ctx, p.ty, e, m);
       let elab_syn_ty_fun = Arrow(p_ty, returned) |> Typ.temp;
       /* Once, for the coverage check and the elaboration: it can be large. */
       let param_ty = embedded_typ(ctx, p_ty);
@@ -4121,9 +4128,9 @@ and uexp_to_info_map_core =
          embedded on the fixpoint and the one exported to the enclosing
          expression must be readable outside the binder. */
       let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
-      let (whole, m, _) = leaving(~inner=p'.ctx, body_ana, m);
-      let fixf =
-        fixpoint(ctx, ~whole, p_elab, e_elab, leave(e'.elab_syn_ty), env);
+      let (whole, returned, m) =
+        leaving_binder(~inner=p'.ctx, body_ana, e', m);
+      let fixf = fixpoint(ctx, ~whole, p_elab, e_elab, returned, env);
       add(
         ~elab_term=fixf |> rewrap,
         ~elab_syn_ty=whole,

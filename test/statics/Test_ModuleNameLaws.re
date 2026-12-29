@@ -2218,8 +2218,36 @@ module Abstract = {
     public_result(both ++ "B.read(B.x)", "0");
     ignore(reject(both ++ "B.read(A.x)"));
     ignore(reject(both ++ "A.read(B.x)"));
+    /* Move the annotation from the field to the enclosing tuple.
+       Each signature still seals its own component, including when
+       that field was lifted or reached by a label. */
+    let (binding, other) =
+      switch (e.d.alias) {
+      | Direct => ("let (m:Id,_)= (A,1) in ", "A")
+      | Parens => ("let (m,_) : (Id,Int) = (A,1) in ", "A")
+      | Lift => ("let (a=m) : (a=Id) = A in ", "A")
+      | Block => ("let (a=m,b=_) : (b=Int,a=Id) = (a=A,b=1) in ", "A")
+      | Pair => ("let (m,n) : (Id,Id) = (A,A) in ", "n")
+      | Match => ("case (A,1) | (m,_) : (Id,Int) => ", "A")
+      };
+    let use = owner =>
+      pre
+      ++ binding
+      ++ fmt("m.read(%s.x)", owner)
+      ++ (Poly.(e.d.alias == Match) ? " end" : "");
+    ignore(reject(use(other)));
+    public_result(use("m"), "0");
     let escaped = "let z=(" ++ pre ++ "A.x) in z";
     ignore(reject(escaped));
+    /* The type of the result can be learned in the body, even when
+       the recursive binding left that entry unannotated. */
+    let fix = body =>
+      pre ++ fmt("let (_,g)=fix (m:Id,f) -> (A,fun () -> %s) in g()+1", body);
+    let x = e.d.int_ ? "m.x" : "m.step(m.y)";
+    marked(fix(x), "missing hidden owner of the recursive result", text =>
+      String.is_substring(text, ~substring="m.T is hidden")
+    );
+    ignore(clean(fix("m.read(" ++ x ++ ")")));
     /* These exports read only A. A usable path to its hidden type
        must survive in both orders, without moving either evaluation. */
     let owner = "module B=" ++ wrap(e.d, ~declared=false, "A");
