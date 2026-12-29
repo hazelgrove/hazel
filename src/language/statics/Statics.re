@@ -2356,8 +2356,7 @@ and uexp_to_info_map_core =
       let (hd, hd_elab, m) = go(~ana=head_ana_ty, hd, m);
       /* The head's elab syn type is the element type: it is already settled
          against the element-level ana. Beside the term it is read in ctx, and
-         keeps its names and the sites of any quotations for the scope
-         check. Only the term holds it expanded and with temporary ids,
+         keeps its names. Only the term holds it expanded and with temporary ids,
          one object for all the cells. A term elaborated before has its element
          type already, as a list literal does. */
       let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
@@ -4071,6 +4070,8 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=Theorem(name, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
+        ~syn_ty=e2.syn_ty,
+        ~disputed=_ => e2.disputed,
         ~marks=[],
         ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
         ~probe_targets=
@@ -8962,7 +8963,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
    `FloatLitBits.of_key`, the bits of every float literal: else an
-   id-preserving edit 0.0 -> -0.0 (in the program or
+   id-preserving edit 0.0 -> -0.0 (in the program, or in a hole or
    context binding) would hit the cache and return the old elaboration.
 
    `of_key` walks the whole key, builtins ctx included, so running it on

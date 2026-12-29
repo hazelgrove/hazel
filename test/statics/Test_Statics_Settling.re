@@ -1006,13 +1006,12 @@ let tests = (
     ),
     marks_by_sort(
       "A base-type binder renamed under another of that name is still marked whole",
-      "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
+      "let x : poly Int -> Bool = (? : poly Int -> poly Int -> Int) in x",
       [
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f:(poly a -> a) = (?:(poly Int -> Int)) in\ntrue end",
-        "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> poly Int -> Int",
       ],
     ),
     one_mark_on_typ(

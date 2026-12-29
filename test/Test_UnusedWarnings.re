@@ -144,13 +144,6 @@ module Mentions = {
           part,
           part,
         ),
-        exp(depth - 1, scope)
-        >|= (
-          ((e, used)) => (
-            Printf.sprintf("proof_of (%s) == 1 end", e),
-            used,
-          )
-        ),
       ]);
     }
   /* Every form of an expression with a type or a pattern in it. */
@@ -162,6 +155,8 @@ module Mentions = {
       let of_type = form => ty >|= (((ty, used)) => (form(ty), used));
       oneof([
         mention(scope, ~member="x"),
+        exp(depth - 1, scope)
+        >|= (((e, used)) => (Printf.sprintf("(theorem t = (%s) == 1 in 0)", e), used)),
         map2(
           (a, b) =>
             around([a, b], es => "(" ++ String.concat(~sep=", ", es) ++ ")"),
@@ -374,7 +369,7 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: referenced declaration",
+      "theorem: a variable use does not refer to a fact",
       "theorem t = true in t",
       [],
     ),

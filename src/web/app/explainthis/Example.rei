@@ -9,6 +9,7 @@ let operand: (Haz3lcore.Sort.t, Language.Token.t) => Haz3lcore.Piece.t;
 let operator: (Haz3lcore.Sort.t, Language.Token.t) => Haz3lcore.Piece.t;
 let exp: Language.Token.t => Haz3lcore.Piece.t;
 let pat: Language.Token.t => Haz3lcore.Piece.t;
+let hyp: Language.Token.t => Haz3lcore.Piece.t;
 let typ: Language.Token.t => Haz3lcore.Piece.t;
 let tpat: Language.Token.t => Haz3lcore.Piece.t;
 let mk_list_exp: list(list(Haz3lcore.Piece.t)) => Haz3lcore.Piece.t;

@@ -21,6 +21,7 @@ let self = [
   "13. **Reserved words** — these lex as keyword forms and can NEVER be variable/function names (e.g. `eval` becomes the eval-filter keyword and misparses): `case`, `debug`, `eval`, `fix`, `forall`, `fun`, `hide`, `hint`, `if`, `in`, `let`, `module`, `pause`, `test`, `theorem`, `type`, `typfun`, `use` (also the `of_*` prover forms). Common traps: `eval`, `test` — name things `evaluate`, `run_tests`, etc. `true`/`false`/`undefined`/`_` are literals/wildcard, equally unusable. `rec`, `poly` and `abs` are reserved only in TYPE positions (recursive/polymorphic types and type functions — there is no let-rec). Proof-syntax delimiters (`val`, `valid`, `consistent`, `matched_*`) and trailing delimiters (`end`, `then`, `else`, `with`) DO parse as ordinary names, but avoid them for clarity.",
   "14. **No modulo operator** `%`. Use the `int_mod(a, b)` builtin instead.",
   "15. **Modules**: `{ let x = 1; let y = 2 }` — curly braces, semicolon-separated items. Use `module M = { ... }` for capitalized names.",
+  "16. **Theorems**. In `theorem t = statement in body`, `t` names a fact for proofs inside `body`. Using `t` as an expression requires a separate variable binding.",
   "",
   "## Types",
   "",

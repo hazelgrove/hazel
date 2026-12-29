@@ -214,7 +214,8 @@ let forms = () =>
          a module binding keeps its own id. */
       "hint `x` (_=_) test true end",
       "(module M = () in _) : (x=())",
-      "let y = 1 in theorem t = y == 3 in y",
+      "let y = 1 in theorem t = y == 3 in ()",
+      "theorem (x, y) = true in fun z -> z",
       "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",

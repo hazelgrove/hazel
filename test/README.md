@@ -466,6 +466,6 @@ expression on its own, in its recorded context, without an expected type.
 It includes modules and signatures. With the numeric mode switched off,
 the elaborated operators and literals keep their kinds. The law compares
 normalized types up to aliases and recursive unfolding. It counts programs
-in which an open tuple hole closed, an implicit type function supplied
-binders, or an embedded proposition had to be erased. See
+in which an open tuple hole closed or an implicit type function supplied
+binders. See
 `Test_Statics_Properties.differing_subs` for those comparisons.

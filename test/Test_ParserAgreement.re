@@ -561,6 +561,16 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "unfinished fact names",
+    [
+      "theorem 1 = true in 0",
+      "theorem _ = true in 0",
+      "theorem (x, y) = true in 0",
+      "theorem (t) = true in 0",
+      "theorem t : Bool = true in 0",
+    ],
+  ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
     "An invalid module name agrees when accepted",
@@ -766,9 +776,9 @@ let found = [
   (
     "multi-token type operand after a dot",
     [
-      "type t = A . proof_of 1 end in 1",
-      "type t = (A . proof_of 1 end) in 1",
-      "x : A . proof_of 1 end",
+      "type t = A . poly a -> a in 1",
+      "type t = (A . poly a -> a) in 1",
+      "x : A . poly a -> a",
       "type t = A . Unknown Internal in 1",
       "x : A . Unknown Internal",
     ],
@@ -810,6 +820,14 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "fact names and ordinary identifiers",
+    [
+      "theorem t = true in t",
+      "theorem ? = false in ()",
+      "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
+    ],
+  ),
   (
     "a saved trigger separates its argument from the preceding keyword",
     [

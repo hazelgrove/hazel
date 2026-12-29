@@ -84,8 +84,7 @@ module Print = {
           | None => [piece]
           }
         | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-      /* A function in a proposition is in a projector, which the tags are not
-         looked for in. */
+      /* Expose any names inside projectors before looking for tags. */
       segment
       |> remove_projectors
       |> ZipperBase.MapPiece.of_segment(tagged)

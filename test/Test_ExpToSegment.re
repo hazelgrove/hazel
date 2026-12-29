@@ -771,7 +771,6 @@ let tests = (
               "C",
               "`a b`",
               "^lit",
-              "proof_object 1 end",
               "x.a",
               "f(1)",
               "f@<A>",
@@ -1414,10 +1413,9 @@ let tests = (
         );
       },
     ),
-    /* What the settings hide in an expression is hidden also in the types that
-       hold one, wherever the type stands. */
+    /* A malformed type can hold an expression. The same print settings apply. */
     test_case(
-      "An expression in a type prints as it does alone",
+      "An expression in a type hole prints as it does alone",
       `Quick,
       () => {
         let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
@@ -1438,11 +1436,11 @@ let tests = (
             ),
           );
         let in_type = e => [
-          "type t = proof_of " ++ e ++ " end in 1",
-          "type s = { type t = proof_of " ++ e ++ " end } in 1",
-          "type s = { let x : proof_of " ++ e ++ " end } in 1",
-          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
-          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+          "type t = test " ++ e ++ " end in 1",
+          "type s = { type t = test " ++ e ++ " end } in 1",
+          "type s = { let x : test " ++ e ++ " end } in 1",
+          "type s = { let (x : test " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : test " ++ e ++ " end } } in 1",
         ];
         List.iter(
           [
@@ -4063,10 +4061,10 @@ let evaluated_binding_tests = (
   "ExpToSegment: Evaluated bindings",
   [
     test_case(
-      "Evaluating a proof in a binder keeps one pair of parentheses",
+      "Evaluating a test in a binder keeps one pair of parentheses",
       `Quick,
       () => {
-        let src = "typfun (proof_object x end) -> x";
+        let src = "typfun (test x end) -> x";
         check(
           string,
           "binder",
@@ -4818,7 +4816,7 @@ let renamed_binder_tests = (
       )
     ),
     test_case(
-      "a site-named typfun around a proof_of keeps its name and round-trips",
+      "a site-named typfun around a theorem keeps its name and round-trips",
       `Quick,
       () => {
         let roundtrip_well_typed = src => {
@@ -4836,10 +4834,10 @@ let renamed_binder_tests = (
           check(list(string), printed, [], ErrorPrint.all(info_map));
         };
         roundtrip_well_typed(
-          "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+          "typfun a -> theorem t = (fun (x : a) -> true)(?) in ()",
         );
         roundtrip_well_typed(
-          "typfun a -> fun (x : a) -> typfun a -> fun (p : proof_of (fun (y : a) -> true)(?) end) -> (x, p)",
+          "typfun a -> fun (x : a) -> typfun a -> theorem t = (fun (y : a) -> true)(?) in x",
         );
       },
     ),

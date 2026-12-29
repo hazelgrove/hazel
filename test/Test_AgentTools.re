@@ -3897,10 +3897,10 @@ let general_tree_refs_tests = (
             "module M = { let q = { type T = Int }; let v : q.T = 1 } in M.v",
           ),
           (
-            "module M = { let x = true } in type P = proof_of M.x end in M.x",
+            "module M = { let x = true } in theorem t = M.x in M.x",
             "M",
             "Q",
-            "module Q = { let x = true } in type P = proof_of Q.x end in Q.x",
+            "module Q = { let x = true } in theorem t = Q.x in Q.x",
           ),
         ],
         ~f=((code, path, name, expected)) =>

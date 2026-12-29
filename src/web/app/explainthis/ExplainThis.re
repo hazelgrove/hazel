@@ -1370,11 +1370,11 @@ let decide =
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Theorem(pat, thm, body) =>
-        let pat_id = IdTagged.rep_id(pat);
+      | Theorem(name, thm, body) =>
+        let name_id = IdTagged.rep_id(name);
         let thm_id = IdTagged.rep_id(thm);
         let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
+        get_message(TheoremExp.tests(~name_id, ~thm_id, ~body_id));
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);

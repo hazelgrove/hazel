@@ -1072,5 +1072,24 @@ f|},
         true;
       },
     )
+  @ [
+    /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
+       not bound, it looks like the inner alias. */
+    Alcotest.test_case(
+      "The product check keeps the unbound name in a theorem statement",
+      `Quick,
+      () => {
+        let exp = parse_exp("theorem t = ((type y = ? in ?) : y.x) in ()");
+        Alcotest.(
+          check(
+            list(string),
+            "unresolved",
+            [],
+            unresolved_types(statics_unchecked(exp)),
+          )
+        );
+      },
+    ),
+  ]
   @ elaboration_laws
 );

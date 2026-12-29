@@ -556,6 +556,22 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Retired proof syntax leaves the rest of the program runnable",
+      `Quick,
+      () => {
+        let run = Test_Evaluator_Prelude.parse_and_evaluate;
+        List.iter(
+          [
+            "let p : proof_of 1 == 1 end = ? in 7",
+            "(fun (x : proof_of(1)) -> 7)(?)",
+            "let proof_of = 3 in let proof_object = 4 in proof_of + proof_object",
+          ],
+          ~f=source =>
+          check(exp, source, Exp.int(7), run(source))
+        );
+      },
+    ),
     /* Patterns embedded inside a type (a signature item in an unnormalized
        Sig or a pattern in a malformed type's MultiHole) must not crash
        substitution, and expressions inside them are still substituted
@@ -567,11 +583,11 @@ let tests = (
         let env = Environment.of_list([("x", Exp.int(1))]);
         let sig_typ = value =>
           Language.Typ.fresh(
-            Sig([
+            Sig(Open([
               Language.Sig.fresh(
                 SigLet(Pat.asc(Pat.var("x"), type_hole(value))),
               ),
-            ]),
+            ])),
           );
         let fn_with = ty =>
           Exp.fn(Pat.asc(Pat.var("m"), ty), Exp.var("m"), None, None);

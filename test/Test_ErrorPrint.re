@@ -1018,7 +1018,7 @@ let tests = [
     "ErrorPrint shadowed types",
     [
       test_case(
-        "a shadowed type is written out in a message of one type, and in a proposition",
+        "a shadowed type is written out in a message and in a theorem statement",
         `Quick,
         () => {
           check_has(
@@ -1030,19 +1030,8 @@ let tests = [
             "Function argument type \"Int\"",
           );
           check_has(
-            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
-            "id @< Int >",
-          );
-          /* The two propositions differ in the type of `z` alone: one is the `n` in
-             scope, and the other is written out. */
-          check_has(
-            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
-            "z:Int",
-          );
-          /* A module's name is not the type that has the same name. */
-          check_has(
-            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
-            "id @< M.T >",
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in theorem t = f == f in ()",
+            "Values of type Int -> Int cannot be compared",
           );
         },
       ),

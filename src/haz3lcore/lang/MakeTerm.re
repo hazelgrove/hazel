@@ -2595,21 +2595,29 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and hyp = unsorted => {
-  let term = hyp_term(unsorted);
-  let lexeme = take_lexeme();
-  let ids = ids(unsorted);
-  return(h => Hyp(h), ~lexeme, ids, term);
-}
-and hyp_term: unsorted => TermBase.Hyp.term = {
-  let hole = unsorted => Hyp.hole(kids_of_unsorted(unsorted));
-  fun
-  | Op(([(_id, (F(Tok(t)), []))], [])) when Token.is_var(t) => Var(t)
-  | Op(([(_id, (F(Tok(t)), []))], [])) as tm when is_hole_label(t) => {
+  /* Only a bare name binds. A misplaced pattern keeps its delimiters,
+     including a pair of parens around an otherwise valid name. */
+  let (term, name_ids): (Hyp.term, list(Id.t)) =
+    switch (unsorted) {
+    | Op(([(_, (F(Tok(t)), []))], [])) when Token.is_var(t) => (
+        Var(t),
+        ids(unsorted),
+      )
+    | Op(([(_, (F(Tok(t)), []))], [])) when is_hole_label(t) =>
       set_lexeme(t);
-      hole(tm);
-    }
-  | Op(([(_id, (F(Tok(t)), []))], [])) => Invalid(t)
-  | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm => hole(tm);
+      (EmptyHole, ids(unsorted));
+    | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm =>
+      let p = pat(tm);
+      let term: Hyp.term =
+        switch (p.term) {
+        | Invalid(t) => Invalid(t)
+        /* Every other pattern is a single guest of the hole. */
+        | _ => MultiHole([Pat(hosted(~keep_whitespace=false, p))])
+        };
+      (term, IdTagged.ids(p));
+    };
+  let lexeme = take_lexeme();
+  return(h => Hyp(h), ~lexeme, name_ids, term);
 }
 
 /* `root` is the sort of the unsorted's own root tile */

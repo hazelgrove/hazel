@@ -3727,7 +3727,7 @@ let test_module_suffix = () => {
     [
       "module A = { let x = 1 } in module B = A in { let n = 0; module C = B; let y = C.x }",
       "module M = { module A = { let x = 1 }; let (b,z) = (A,0); module C = b; let y = C.x } in M.y",
-      "module M = { module A = { let x = 1 }; module B = A; 0; type P = proof_of B.x == 2 end } in M",
+      "module M = { module A = { let x = 1 }; module B = A; 0; let p = theorem t = B.x == 2 in B.x } in M",
       "let a = 1 in { let x = a; let (y,z) = ?; let w = x }",
     ],
     ~f=src => {
@@ -4178,10 +4178,9 @@ let test_rename_invalidates_reuse = () =>
     ~f=check_renamed,
   );
 
-/* A proof object records its theorem with the values of the variables that it
- * reads. */
+/* A theorem records the values of the variables its statement reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let exp = parse_exp("let y = 1 in theorem t = y == 3 in ()");
   let edited = replace_int_lit(~from=1, ~to_=2, exp);
   let goals = state =>
     EvaluatorState.get_theorems(state)

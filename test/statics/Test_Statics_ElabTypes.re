@@ -14,7 +14,7 @@
    NOT LOOKED AT in the default (Exact) mode: what a builtin gives that has
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
-   theorems, a partial application that a labeled argument is still to
+   universal quantification, a partial application that a labeled argument is still to
    come for. */
 
 open Language;
@@ -490,7 +490,6 @@ let rec type_of =
     | Deferral(_) => indet
     | LabelLit(name) => gradual ? Some(Label(name) |> temp) : None
     | LivelitName(_)
-    | Theorem(_)
     | Forall(_) when !gradual => None
     | LivelitName(name) =>
       switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {

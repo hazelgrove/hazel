@@ -32,6 +32,7 @@ let operator = (sort, v) =>
   Piece.mk_tile(Form.classify_label(sort, [v]), []);
 let exp = v => operand(Sort.Exp, v);
 let pat = v => operand(Sort.Pat, v);
+let hyp = v => operand(Sort.Hyp, v);
 let typ = t => operand(Sort.Typ, t);
 let tpat = v => operand(Sort.TPat, v);
 let mk_list_exp = mk_tile(ListLit, Exp);

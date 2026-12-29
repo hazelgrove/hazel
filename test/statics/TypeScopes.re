@@ -68,7 +68,7 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
           ? []
           : [
             (1, map(t => G.Typ.list(t), typ(scope, fuel - 1))),
-            /* A signature, as a proposition's declarations may give one. */
+            /* A signature with an annotated value. */
             (
               1,
               map(

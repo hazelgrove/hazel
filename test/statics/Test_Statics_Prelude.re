@@ -289,46 +289,6 @@ let has_names: Typ.t => bool =
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* In the proposition of a proof type, a name with an error that nothing binds
-     it is left as written. That matches no binder, but resolving it again below
-     a binder of its name, as is done here, would. */
-  let unbound =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoTyp({
-          user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_), ..._],
-          _,
-        }) => [
-          x,
-          ...acc,
-        ]
-      | InfoTyp(_)
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoHyp(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
-    );
-  let has_unbound = (ty: Typ.t): bool => {
-    let found = ref(false);
-    let f_typ = (continue, ty: Typ.t) => {
-      switch (ty.term) {
-      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
-      /* The names of any other form are in a type inside. */
-      | _ => ()
-      };
-      continue(ty);
-    };
-    ignore(Typ.map_term(~f_typ, ty));
-    found^;
-  };
   /* A final result and a diagnosed escape can have a local
      owner's abstract type. Check every such path against the exact
      binder and declaration. The arguments still need checking. */
@@ -378,8 +338,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
              && Option.is_none(Ctx.lookup_var_named(ctx, x))
              && needs_binding(ty, x)
            )
-           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-           && !has_unbound(ty);
+           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
          },
        );
   Id.Map.fold(
