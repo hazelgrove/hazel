@@ -931,7 +931,13 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         };
       insert_inside(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
-    | (Outer, _) => insert_or_append(~auto_indent, char, z, ~root)
+    | (Outer, (left, _)) =>
+      /* Across a zero-width hole the first key is still text, so
+         decide whether to pair a quote only at the actual seam. */
+      let z =
+        Option.is_none(left)
+          ? Option.value(Zipper.in_comment(z), ~default=z) : z;
+      insert_or_append(~auto_indent, char, z, ~root);
     };
   };
 };

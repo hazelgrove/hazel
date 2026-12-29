@@ -233,7 +233,9 @@ let open_keys = () => {
     ["#", "#a", "1 + #a"],
     ~f=s => {
       let z = perform(load(s), [Move(End)]);
-      same(s ++ "x#", perform(z, type_keys("x#")));
+      List.iter(["x", "\"", "`", "^^probe(1)"], ~f=body =>
+        same(s ++ body ++ "#", perform(z, type_keys(body ++ "#")))
+      );
       same(s ++ "#", perform(z, [Insert("#")]));
     },
   );
