@@ -8,6 +8,7 @@ let after_display:
     ~editor: Haz3lcore.Editor.t,
     ~reveal: bool,
     ~restore: option(float),
-    ~animate: bool
+    ~animate: bool,
+    ~follow_rows: Util.AfterLayout.read
   ) =>
   unit;

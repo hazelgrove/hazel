@@ -644,6 +644,8 @@ let sample_step = () => {
       ~reveal=false,
       ~restore=None,
       ~animate=false,
+      ~follow_rows=((), ()) =>
+      ()
     );
   let step = (cells, height, shift, bar) => {
     Web.RefractorShift.before_render(

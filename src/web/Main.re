@@ -300,16 +300,16 @@ let start = default_model => {
           ~reveal=scroll_to_caret^,
           ~restore=pending_scroll_restore^,
           ~animate=globals.settings.core.statics,
+          ~follow_rows=() => {
+            let action = CrashHandling.View.follow_rows(model);
+            () =>
+              Option.iter(action, ~f=a =>
+                app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
+              );
+          },
         );
         scroll_to_caret := false;
         pending_scroll_restore := None;
-        AfterLayout.schedule(() => {
-          let action = CrashHandling.View.follow_rows(model);
-          () =>
-            Option.iter(action, ~f=a =>
-              app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
-            );
-        });
       },
       (),
     );

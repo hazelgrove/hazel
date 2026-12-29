@@ -24,6 +24,7 @@ let in_editor = (once, idle) => {
 let scroll = in_editor(AfterLayout.scroll, ());
 let sample = in_editor(AfterLayout.scroll, ());
 let glide = in_editor(AfterLayout.once, () => ());
+let rows = in_editor(AfterLayout.once, () => ());
 
 /* All clients register for this paint together. AfterLayout puts the
    display in place before the sample follows, and follows before menus
@@ -37,6 +38,7 @@ let after_display =
       ~reveal,
       ~restore,
       ~animate,
+      ~follow_rows,
     ) => {
   ProbeStagger.update(~font_metrics);
   ScrollWidth.fit_code_boxes();
@@ -65,4 +67,6 @@ let after_display =
   FloatingElement.update_all();
   let animation = Animation.take();
   glide(editor_key, animate ? animation : None);
+  /* Only the displayed model may publish the visible rows. */
+  rows(editor_key, Some(follow_rows));
 };

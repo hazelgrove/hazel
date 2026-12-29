@@ -138,7 +138,14 @@ let editor =
     )
   );
 
-let render = (~reveal=false, ~restore=?, ~animate=false, key) =>
+let render =
+    (
+      ~reveal=false,
+      ~restore=?,
+      ~animate=false,
+      ~follow_rows=((), ()) => (),
+      key,
+    ) =>
   Web.EditorLayout.after_display(
     ~editor_key=key,
     ~font_metrics=
@@ -151,6 +158,7 @@ let render = (~reveal=false, ~restore=?, ~animate=false, key) =>
     ~reveal,
     ~restore,
     ~animate,
+    ~follow_rows,
   );
 
 /* A request is for the cell which issued it, even if two cells share ids. */
@@ -248,10 +256,17 @@ let viewport = () =>
   on_page((main, _, _) => {
     let geometry = ref(None);
     let bottom = ref(0.);
-    AfterLayout.schedule(() => {
+    let updates = ref([]);
+    let follow_rows = name => {
       let g = JsUtil.code_viewport_geometry();
-      () => geometry := g;
-    });
+      () => {
+        updates := [name, ...updates^];
+        geometry := g;
+      };
+    };
+    render(~follow_rows=() => follow_rows("old cell"), "first");
+    render(~follow_rows=() => follow_rows("before zoom"), "second");
+    render(~follow_rows=() => follow_rows("shown"), "second");
     AfterLayout.schedule(() => {
       let pane = AfterLayout.bounds(Js.Unsafe.coerce(main));
       let y: float = Js.Unsafe.get(pane, "bottom");
@@ -269,6 +284,12 @@ let viewport = () =>
       "viewport relative to the code",
       Some((0., 300.)),
       geometry^,
+    );
+    check(
+      list(string),
+      "only the rows of the displayed page",
+      ["shown"],
+      updates^,
     );
     close("other client sees new bottom", 310., bottom^);
     check(
