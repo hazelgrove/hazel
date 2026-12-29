@@ -585,6 +585,38 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
+/* A proof step saves the place of x and uses it to find x again. Neither
+   search should visit the tuple that follows it. */
+let proof_work = n => {
+  let (x, term) = {
+    open IdTagged.FreshGrammar;
+    let x = Exp.var("x");
+    let rest = Exp.tuple(List.init(n, _ => Exp.var("x")));
+    (x, Exp.tuple([x, rest]));
+  };
+  skip_uncounted();
+  let (found, work) =
+    count(() => ProofHacks.nth_exp(x, ProofHacks.exp_idx(x, term), term));
+  if (!Id.equal(Exp.rep_id(x), Exp.rep_id(Option.get(found)))) {
+    failwith("Proof step found a different occurrence");
+  };
+  work;
+};
+
+let check_constant = (name, work) => {
+  let small = work(50);
+  let large = work(500);
+  if (large > 2. *. small) {
+    Printf.eprintf(
+      "%s grew from %.0f blocks (50 items) to %.0f (500)\n",
+      name,
+      small,
+      large,
+    );
+    exit(1);
+  };
+};
+
 let tile = (sort, label, children) =>
   Piece.mk_tile(Form.classify_label(sort, label), children);
 let token = (sort, token) => tile(sort, [token], []);
@@ -766,16 +798,8 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
-    let small = caret_work(50);
-    let large = caret_work(500);
-    if (large > 2. *. small) {
-      Printf.eprintf(
-        "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
-        small,
-        large,
-      );
-      exit(1);
-    };
+    check_constant("Caret move: MakeTerm", caret_work);
+    check_constant("Finding the first occurrence in a proof", proof_work);
     check_read(
       "unfinished definitions",
       open_definitions,

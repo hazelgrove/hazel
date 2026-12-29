@@ -215,18 +215,25 @@ let statics_and_elab_with =
     exp,
   );
 
-let eval_incr_with =
+let eval_incr_probes =
     (
       ~settings: Language.CoreSettings.t,
       ~prev: Language.EvaluatorState.incr_eval=Language.IncrEval.empty,
       exp: Language.Exp.t,
     )
-    : (Language.Exp.t, Language.EvaluatorState.incr_eval) => {
+    : (
+        Language.Exp.t,
+        Language.Sample.Map.t,
+        Language.EvaluatorState.incr_eval,
+      ) => {
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
-    Language.EvalInfo.of_info_map(
-      ~targets=Id.Map.empty,
-      ~probe_all=false,
+    eval_info_with_probes(
+      {
+        all: settings.probe_all,
+        own: [],
+      },
+      exp,
       info_map,
     );
   let (result, state) =
@@ -236,7 +243,12 @@ let eval_incr_with =
       ~env=Language.Builtins.env_init,
       elab,
     );
-  (result, Language.EvaluatorState.get_incr_eval(state));
+  let samples = Language.EvaluatorState.get_probes(state);
+  if (settings.probe_all
+      && List.for_all(Id.Map.data(samples), ~f=List.is_empty)) {
+    fail("probe_all produced no samples to display");
+  };
+  (result, samples, Language.EvaluatorState.get_incr_eval(state));
 };
 
 /* Id-preserving use-site rename (mirrors a Zipper token edit: only the
@@ -286,14 +298,14 @@ let incr_rename_case = (~probe_all: bool, ~passes: int, msg: string) => {
   let prog = "let row = 1 in let f = fun x -> if x == row then 1 else 2 in [f(1), f(2), f(3)]";
   let exp = parse_exp(prog);
   /* pass 1: pristine */
-  let (_, incr1) = eval_incr_with(~settings, exp);
+  let (_, _, incr1) = eval_incr_probes(~settings, exp);
   /* pass 2: use-site row -> col (unbound) — the mid-fix transient */
   let broken = replace_var(~from="row", ~to_="col", exp);
-  let (result2, incr2) = eval_incr_with(~settings, ~prev=incr1, broken);
+  let (result2, _, incr2) = eval_incr_probes(~settings, ~prev=incr1, broken);
   check_result_seg(msg ++ " (pass 2: broken)", result2);
   if (passes >= 3) {
     /* pass 3: back to row (Damon's re-break / undo direction) */
-    let (result3, _) = eval_incr_with(~settings, ~prev=incr2, exp);
+    let (result3, _, _) = eval_incr_probes(~settings, ~prev=incr2, exp);
     check_result_seg(msg ++ " (pass 3: restored)", result3);
   };
 };
@@ -387,38 +399,6 @@ let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
         };
       },
     all,
-  );
-};
-
-let eval_incr_probes =
-    (
-      ~settings: Language.CoreSettings.t,
-      ~prev: Language.EvaluatorState.incr_eval=Language.IncrEval.empty,
-      exp: Language.Exp.t,
-    )
-    : (
-        Language.Exp.t,
-        Language.Sample.Map.t,
-        Language.EvaluatorState.incr_eval,
-      ) => {
-  let (info_map, elab) = statics_and_elab_with(~settings, exp);
-  let eval_info =
-    Language.EvalInfo.of_info_map(
-      ~targets=Id.Map.empty,
-      ~probe_all=false,
-      info_map,
-    );
-  let (result, state) =
-    Language.Evaluator.evaluate(
-      ~prev,
-      ~eval_info,
-      ~env=Language.Builtins.env_init,
-      elab,
-    );
-  (
-    result,
-    Language.EvaluatorState.get_probes(state),
-    Language.EvaluatorState.get_incr_eval(state),
   );
 };
 
@@ -636,12 +616,9 @@ let action_fidelity_case =
     let step_msg = msg ++ " after " ++ Action.show(a);
     let exp = check_zipper(step_msg, z');
     /* Live-editor-style recompute: probe_all eval threading prev. */
-    switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
-    | (_, samples, incr) =>
-      prev := incr;
-      check_sample_values(step_msg, samples);
-    | exception _ => () /* eval failures are fine; crash is in display */
-    };
+    let (_, samples, incr) = eval_incr_probes(~settings, ~prev=prev^, exp);
+    prev := incr;
+    check_sample_values(step_msg, samples);
     z';
   };
   let selected = List.fold_left(~f=step, ~init=z0, setup);

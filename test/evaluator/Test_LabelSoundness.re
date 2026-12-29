@@ -479,7 +479,10 @@ let compared_with =
   | None => SaysNothing
   | Some(v') =>
     switch (same_value(~holes, v, v')) {
-    | None
+    | None =>
+      Fails(
+        "lost the finished value of " ++ src ++ " when comparing with " ++ src',
+      )
     | Some(true) => Holds
     | Some(false) when except(v') => SaysNothing
     | Some(false) =>
@@ -2272,6 +2275,9 @@ let repeated_say_nothing = (marked: string): verdict => {
          repeats ? Some((id, id')) : None
        )
     |> List.unzip;
+  if (List.is_empty(repeating)) {
+    fail("no repeated label in " ++ src);
+  };
   let look = (exp, ~repeating) => {
     let (map, elab) = statics(exp);
     (
@@ -2563,7 +2569,14 @@ let program_with_repeated: Gen.t(string) = {
         value,
       ),
     ]);
-  pick([
+  /* The type and the value can each draw distinct labels. Only choose
+     programs that repeat one. Include binders that fit the value so we
+     also compare finished results when annotations often disagree. */
+  let matching = tuple(repeated, names);
+  let args = tuple(repeated, ints);
+  [
+    Printf.sprintf("let %s = %s in %s", matching, args, results),
+    Printf.sprintf("let f = fun %s -> %s in f%s", matching, results, args),
     Printf.sprintf("%s in v", by_name),
     Printf.sprintf("%s in v.y", by_name),
     Printf.sprintf("type T = %s in (? : T.y)", ty),
@@ -2579,8 +2592,8 @@ let program_with_repeated: Gen.t(string) = {
       ty,
       value,
     ),
-    Printf.sprintf("%s%s", tuple(repeated, ints), of_ints),
-    Printf.sprintf("let v%s = %s in v", of_ints, tuple(repeated, ints)),
+    Printf.sprintf("%s%s", args, of_ints),
+    Printf.sprintf("let v%s = %s in v", of_ints, args),
     Printf.sprintf("let %s%s = %s in %s", binder, of_ints, value, results),
     Printf.sprintf(
       "case %s%s | %s => %s end",
@@ -2613,7 +2626,9 @@ let program_with_repeated: Gen.t(string) = {
       tuple(repeated, first),
       left_out + 1,
     ),
-  ]);
+  ]
+  |> List.filter(~f=String.is_substring(~substring="@y="))
+  |> pick;
 };
 
 /* Where nothing is known of the partial application's type, it gives the same, or
@@ -2887,12 +2902,7 @@ let plain_program: Gen.t(string) = {
   );
 };
 
-let sum_types = [
-  ("O(", "type O(t) = + N + S(t) in "),
-  ("E(", "type E(s, t) = + L(s) + R(t) + Z in "),
-  ("M(", "type M(t) = + Nil + C(hd=t, tl=M(t)) in "),
-];
-let sums = String.concat(List.map(sum_types, ~f=snd));
+let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
 
 /* `c` says less than `a` and `b`, which do not fit each other. */
 let lists =
@@ -3008,8 +3018,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  let declarations = [("B(", "type B(t) = + B(a=t) in "), ...sum_types];
-  Gen.return((one_hole, declaring(declarations, use)));
+  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
 };
 
 let arms: Gen.t((list(string), string, string)) = {

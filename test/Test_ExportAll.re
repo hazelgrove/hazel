@@ -96,6 +96,19 @@ let derivation_doc_slides_round_trip = () => {
       List.mem(meta.names, drv, ~equal=String.equal),
     )
   );
+  if (!QuickAndSlow.is_quick_run) {
+    let doc = Editors.Store.load_documentation(~settings);
+    let opened =
+      List.map(doc.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) => s.name);
+    List.iter(names, ~f=name =>
+      check(
+        bool,
+        name ++ " is listed",
+        true,
+        List.mem(opened, name, ~equal=String.equal),
+      )
+    );
+  };
   /* An untouched slide has no stored kind. Open one from its imported
      name to check that it comes back as a derivation, all five in full. */
   List.iter(

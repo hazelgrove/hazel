@@ -3621,7 +3621,12 @@ let first_word = (form: string): string =>
   List.hd_exn(String.split(form, ~on=' '));
 
 let check_reads_as = (text: string) => {
-  let expected = AtOnce.exp(text);
+  /* Keep typing from left to right as the independent reference. */
+  let expected =
+    switch (Parser.to_zipper(text, ~root=Exp)) {
+    | None => fail("Cannot parse " ++ text)
+    | Some(parsed) => MakeTerm.from_zip_for_sem(parsed, ~root=Exp).term
+    };
   z =>
     check(
       testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
@@ -3729,18 +3734,7 @@ let edit_unfinished_form = {
         };
       let _: Zipper.t =
         List.fold(
-          [
-            Move(
-              Point(
-                Util.Point.{
-                  row: 0,
-                  col: n,
-                },
-                None,
-              ),
-            ),
-            ...edits,
-          ],
+          mv_r(n) @ edits,
           ~init=at_start_of_unfinished(form),
           ~f=edit,
         );

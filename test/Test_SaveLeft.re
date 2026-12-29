@@ -45,29 +45,53 @@ type part =
 
 /* Whether what the store has of a part holds the mark. Lessons and exercises
    are read by their keys, as an export builds each one that has nothing
-   stored. That an export takes what is stored is checked once, in
-   export_takes_what_is_stored and Test_ExportAll. */
+   stored. The quick suite samples exports in export_takes_what_is_stored
+   and Test_ExportAll. The full suite checks every edit both ways. */
 let in_store = (part): bool => {
   let slides = (prefix, (default_current, default_names)) => [
     ScratchMode.Persist.export_all(prefix, ~default_names, ~default_current),
   ];
   let at =
     List.filter_map(~f=key => HazelDB.kv_get(Store.key_to_string(key)));
-  (
-    switch (part) {
-    | Scratchpads => slides("scratch", Editors.Store.scratch_defaults())
-    | Documentation => slides("doc", Editors.Store.doc_defaults())
-    | Lessons =>
-      List.map(TutorialSettings.lessons, ~f=l => Store.Tutorial(l.id)) |> at
-    | Exercises =>
-      List.map(ExerciseSettings.exercises, ~f=spec =>
-        Store.Exercise(ExercisesMode.Model.id_of_spec(spec))
-      )
-      |> at
-    | Configuration => at([Store.Configuration])
-    }
-  )
-  |> List.exists(~f=marked);
+  let stored =
+    (
+      switch (part) {
+      | Scratchpads => slides("scratch", Editors.Store.scratch_defaults())
+      | Documentation => slides("doc", Editors.Store.doc_defaults())
+      | Lessons =>
+        List.map(TutorialSettings.lessons, ~f=l => Store.Tutorial(l.id)) |> at
+      | Exercises =>
+        List.map(ExerciseSettings.exercises, ~f=spec =>
+          Store.Exercise(ExercisesMode.Model.id_of_spec(spec))
+        )
+        |> at
+      | Configuration => at([Store.Configuration])
+      }
+    )
+    |> List.exists(~f=marked);
+  if (!QuickAndSlow.is_quick_run) {
+    let all =
+      Export.mk_all(
+        ~core_settings=Language.CoreSettings.on,
+        ~instructor_mode=true,
+        ~log="",
+      );
+    let exported =
+      switch (part) {
+      | Scratchpads => all.scratch
+      | Documentation => all.documentation
+      | Lessons => all.tutorial
+      | Exercises => all.exercise
+      | Configuration => all.configuration
+      };
+    check(
+      bool,
+      "the export agrees with the store",
+      stored,
+      marked(exported),
+    );
+  };
+  stored;
 };
 
 let kind_of = (e: ExercisesMode.Model.exercise) =>

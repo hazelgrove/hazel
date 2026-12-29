@@ -367,7 +367,11 @@ module Case = {
     | 1 => try_(Move.by_char(k mod 2 == 0 ? Left : Right), z)
     | 2 => try_(Move.by_token(k mod 2 == 0 ? Left : Right), z)
     | 3
-    | 4 => try_(Zipper.delete(k mod 2 == 0 ? Left : Right), z)
+    | 4 =>
+      /* A raw deletion can leave an operator without its operand. Settle
+         the edit before the next action reads the term. */
+      let dir: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+      Test_RoundtripFuzz.apply(z, Destruct(Local(dir, ByToken)));
     | _ => Test_RoundtripFuzz.apply(z, Test_RoundtripFuzz.action_of(k))
     };
   };
@@ -714,6 +718,25 @@ let tests = (
   "MapPieceIdentity",
   [
     law,
+    test_case(
+      "the generator can delete the head of a list and retype it",
+      `Quick,
+      () => {
+        let z =
+          Case.zipper({
+            text: "_:: c",
+            left: 4,
+            edits: [9, 845], /* delete right, then type 2 */
+            picks: (0, 0, 0),
+          });
+        check(
+          string,
+          "replaced head",
+          "2:: c",
+          EditingPrelude.print_seg(Zipper.zip(z)),
+        );
+      },
+    ),
     test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,

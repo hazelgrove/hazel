@@ -16,14 +16,15 @@ let find_exp_id = Exp.find_by_id;
 let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
   let index = ref(0);
   let is_meant = exp =>
-    Equality.ignoring_ascriptions.exp(exp, e1)
-    && (
-      f(index^, exp)
-      || {
+    if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+      let found = f(index^, exp);
+      if (!found) {
         incr(index);
-        false;
-      }
-    );
+      };
+      found;
+    } else {
+      false;
+    };
   switch (Exp.find_subterm(~f=is_meant, e2)) {
   | Some(exp) => Ok((index^, exp))
   | None => Error(index^)

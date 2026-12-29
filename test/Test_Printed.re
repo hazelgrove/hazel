@@ -626,9 +626,7 @@ module Law = {
     );
 
   /* Two programs compare equal as printed iff their prints have the same reading. */
-  let printed_equality = (~read_a=?, a, b) => {
-    let read_a =
-      Option.value_or_thunk(read_a, ~default=() => print_and_read(a));
+  let printed_equality = (~read_a, a, b) => {
     Bool.equal(
       Printed.equal.exp(a, b),
       same_reading(read_a, print_and_read(b)),
