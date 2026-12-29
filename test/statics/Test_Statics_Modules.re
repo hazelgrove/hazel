@@ -5594,6 +5594,21 @@ let test_dependent_tuple_pattern_path_does_not_escape =
           marks_of(theorem_prog),
         ),
       );
+      /* A non-module binder can be an argument in a hidden path. */
+      let returned = {|type C = { type T; let v : T } in
+let mk : ? -> C = fun _ -> { type T = Int; let v = 42 } in
+let x = (theorem th = true in mk(th).v) in x + 1|};
+      Alcotest.(check(bool))(
+        returned,
+        true,
+        List.exists(
+          marks_of(returned),
+          ~f=
+            fun
+            | Language.Mark.HiddenType(Escapes(_, "th")) => true
+            | _ => false,
+        ),
+      );
     },
   );
 
