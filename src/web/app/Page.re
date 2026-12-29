@@ -1086,13 +1086,7 @@ module View = {
       None;
     };
 
-  /* A visible-row change already redraws the bar. Otherwise a resize
-     can be the only reason to refit the displayed call path. */
-  let follow_rows = page =>
-    switch (follow(page)) {
-    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
-    | action => action
-    };
+  let follow_rows = page => follow(page);
 
   let main_view =
       (
