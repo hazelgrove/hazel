@@ -272,6 +272,8 @@ module rec Exp: {
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     | Deferral => deferral(InAp)
+    | Wildcard(AnyExp) => wildcard(AnyExp)
+    | Wildcard(AnyValue) => wildcard(AnyValue)
     | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
     | ParenExp(TupleExp([TupLabel(_) as tl])) =>
       parens(tuple([of_menhir_ast(tl)]))
@@ -298,9 +300,13 @@ module rec Exp: {
       }
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | Theorem(p, e1, e2) =>
-      theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
+    | Theorem(p, e1, pf, e2) =>
+      theorem(
+        HypPat.of_menhir_ast(p),
+        of_menhir_ast(e1),
+        Proof.of_menhir_ast(pf),
+        of_menhir_ast(e2),
+      )
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
     | TypFun(t, e) =>
@@ -392,6 +398,7 @@ module rec Exp: {
     | TypAp(e, ty) => typ_ap(of_menhir_ast(e), Typ.of_menhir_ast(ty))
     | UnOp(op, e) =>
       un_op(Operators.op_un_of_menhir_ast(op), of_menhir_ast(e))
+    | Standard(e) => standard(of_menhir_ast(e))
     | DynamicErrorHole(e, s) =>
       dynamic_error_hole(
         of_menhir_ast(e),
@@ -427,9 +434,13 @@ module rec Exp: {
     | Tuple(l) => TupleExp(List.map(~f=of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
-    | Theorem(p, e1, e2) =>
-      Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
-    | ProofObject(t) => ProofObject(Exp.of_core(t))
+    | Theorem(p, e1, pf, e2) =>
+      Theorem(
+        HypPat.of_core(p),
+        of_core(e1),
+        Proof.of_core(pf),
+        of_core(e2),
+      )
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
@@ -458,12 +469,15 @@ module rec Exp: {
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
+    | Standard(e) => Standard(of_core(e))
     | DynamicErrorHole(e, s) =>
       DynamicErrorHole(
         of_core(e),
         Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(s)),
       )
     | Deferral(_) => Deferral
+    | Wildcard(AnyExp) => Wildcard(AnyExp)
+    | Wildcard(AnyValue) => Wildcard(AnyValue)
     | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(es) =>
@@ -601,7 +615,6 @@ and Typ: {
       sum(converted_terms);
     | PolyType(tp, t) => poly(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
-    | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
         term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
@@ -646,7 +659,6 @@ and Typ: {
     | Unknown(p) => UnknownType(of_core_type_provenance(p))
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
-    | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
     | ExplicitNonlabel => (ExplicitNonlabel: AST.typ)
@@ -717,6 +729,171 @@ and TPat: {
     };
   };
 }
+and Proof: {
+  let of_menhir_ast: AST.proof => IndicatedG.proof;
+  let of_core: IndicatedG.proof => AST.proof;
+} = {
+  open IndicatedG.Proof;
+  let rec of_menhir_ast = (pf: AST.proof): IndicatedG.proof => {
+    let inst = (v, i) => (Exp.of_menhir_ast(v), Exp.of_menhir_ast(i));
+    let axiom = (direction, ~instantiation=?, eq) =>
+      axiom_step(
+        ~direction,
+        ~equality=Exp.of_menhir_ast(eq),
+        ~instantiation,
+        (),
+      );
+    let cases =
+      List.map(~f=((p, body)) =>
+        (Pat.of_menhir_ast(p), of_menhir_ast(body))
+      );
+    switch (pf) {
+    | EmptyHoleProof => empty_hole()
+    | ProofSeq(p1, p2) => seq(of_menhir_ast(p1), of_menhir_ast(p2))
+    | ParenProof(p) => parens(of_menhir_ast(p))
+    | ProofRelated(r, p) =>
+      related(
+        switch (r) {
+        | EqualTo => Equal
+        | ImpliedBy => ImpliedBy
+        | Implies => Implies
+        | Le => Le
+        | Lt => Lt
+        | Ge => Ge
+        | Gt => Gt
+        },
+        of_menhir_ast(p),
+      )
+    | ProofForall(p, body) =>
+      forall(Pat.of_menhir_ast(p), of_menhir_ast(body))
+    | ProofAssumeNamed(x, e, body) =>
+      assume(
+        HypPat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofAlias(x, e, body) =>
+      alias(
+        HypPat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofGeneralize(e, body) =>
+      generalize(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofRevert(e, body) =>
+      revert(Exp.of_menhir_ast(e), of_menhir_ast(body))
+    | ProofHaveNamed(x, e, sub, body) =>
+      have(
+        ~name=HypPat.of_menhir_ast(x),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(sub),
+        of_menhir_ast(body),
+      )
+    | ProofRevertWith(e, v, i, body) =>
+      revert(
+        ~instantiation=Some(inst(v, i)),
+        Exp.of_menhir_ast(e),
+        of_menhir_ast(body),
+      )
+    | ProofAxiom(eq) => axiom(Util.Direction.Right, eq)
+    | ProofAxiomRev(eq) => axiom(Util.Direction.Left, eq)
+    | ProofAxiomWith(eq, v, i) =>
+      axiom(Util.Direction.Right, ~instantiation=inst(v, i), eq)
+    | ProofAxiomRevWith(eq, v, i) =>
+      axiom(Util.Direction.Left, ~instantiation=inst(v, i), eq)
+    | ProofAlgebrite(e) => algebrite_step(Exp.of_menhir_ast(e))
+    | ProofEval => eval_step()
+    | ProofFocus(index, selector, body) =>
+      focus(~index, Exp.of_menhir_ast(selector), of_menhir_ast(body))
+    | ProofCases(scrut, cs) =>
+      IndicatedG.Proof.cases(Exp.of_menhir_ast(scrut), cases(cs))
+    | ProofInduction(scrut, cs) =>
+      induction(Exp.of_menhir_ast(scrut), cases(cs))
+    };
+  };
+
+  let rec of_core = (pf: IndicatedG.proof): AST.proof => {
+    switch (pf.term) {
+    | EmptyHole => EmptyHoleProof
+    /* No menhir syntax for a broken proof term; the empty hole is the
+       closest well-formed stand-in. */
+    | Invalid(_)
+    | MultiHole(_) => EmptyHoleProof
+    | Seq(p1, p2) => ProofSeq(of_core(p1), of_core(p2))
+    | Parens(p) => ParenProof(of_core(p))
+    | Related(r, p) =>
+      ProofRelated(
+        switch (r) {
+        | Equal => EqualTo
+        | ImpliedBy => ImpliedBy
+        | Implies => Implies
+        | Le => Le
+        | Lt => Lt
+        | Ge => Ge
+        | Gt => Gt
+        },
+        of_core(p),
+      )
+    | Forall(p, body) => ProofForall(Pat.of_core(p), of_core(body))
+    | Assume(e, x, body) =>
+      ProofAssumeNamed(HypPat.of_core(x), Exp.of_core(e), of_core(body))
+    | Alias(x, e, body) =>
+      ProofAlias(HypPat.of_core(x), Exp.of_core(e), of_core(body))
+    | Generalize(e, body) => ProofGeneralize(Exp.of_core(e), of_core(body))
+    | Have(e, x, sub, body) =>
+      ProofHaveNamed(
+        HypPat.of_core(x),
+        Exp.of_core(e),
+        of_core(sub),
+        of_core(body),
+      )
+    | Revert(e, None, body) => ProofRevert(Exp.of_core(e), of_core(body))
+    | Revert(e, Some((v, i)), body) =>
+      ProofRevertWith(
+        Exp.of_core(e),
+        Exp.of_core(v),
+        Exp.of_core(i),
+        of_core(body),
+      )
+    | AxiomStep({direction, equality, instantiation}) =>
+      /* `rewrite` applies the equality left-to-right, `rewriteleft`
+         right-to-left; a `with` clause picks the -With variants. */
+      let eq = Exp.of_core(equality);
+      switch (direction, instantiation) {
+      | (Right, None) => AST.ProofAxiom(eq)
+      | (Left, None) => AST.ProofAxiomRev(eq)
+      | (Right, Some((v, i))) =>
+        AST.ProofAxiomWith(eq, Exp.of_core(v), Exp.of_core(i))
+      | (Left, Some((v, i))) =>
+        AST.ProofAxiomRevWith(eq, Exp.of_core(v), Exp.of_core(i))
+      };
+    | AlgebriteStep(e) => ProofAlgebrite(Exp.of_core(e))
+    | EvalStep => ProofEval
+    | Focus({index, selector, body}) =>
+      ProofFocus(
+        Option.map(~f=Language.Annotated.term_of, index),
+        Exp.of_core(selector),
+        of_core(body),
+      )
+    | Cases(scrut, cases) =>
+      ProofCases(
+        Exp.of_core(scrut),
+        List.map(
+          ~f=((p, body)) => (Pat.of_core(p), of_core(body)),
+          cases,
+        ),
+      )
+    | Induction(scrut, cases) =>
+      ProofInduction(
+        Exp.of_core(scrut),
+        List.map(
+          ~f=((p, body)) => (Pat.of_core(p), of_core(body)),
+          cases,
+        ),
+      )
+    };
+  };
+}
 and Pat: {
   let of_menhir_ast: AST.pat => IndicatedG.pat;
   let of_core: IndicatedG.pat => AST.pat;
@@ -737,6 +914,7 @@ and Pat: {
       |> multi_hole
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
+    | StandardPat(p, h) => standard(of_menhir_ast(p), of_menhir_ast(h))
     | VarPat(x) => var(x)
     | ConstructorPat(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
@@ -744,6 +922,7 @@ and Pat: {
     | ParenPat(p) => parens(of_menhir_ast(p))
     | ApPat(pat1, pat2) => ap(of_menhir_ast(pat1), of_menhir_ast(pat2))
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
+    | AddPat(p1, p2) => add(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
     | WildPat => wild()
     | LabelPat(s) => label(s)
@@ -766,6 +945,7 @@ and Pat: {
       ConstructorPat(x, Option.map(~f=Option.map(~f=Typ.of_core), ty))
     | Tuple(l) => TuplePat(List.map(~f=of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
+    | Add(p1, p2) => AddPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
     | EmptyHole => EmptyHolePat
@@ -781,6 +961,7 @@ and Pat: {
         ps,
       )
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
+    | Standard(p, h) => StandardPat(of_core(p), of_core(h))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)
     | ExplicitNonlabel => ExplicitNonlabel
@@ -788,6 +969,51 @@ and Pat: {
     | Projector(_, p) => of_core(p)
     };
   };
+}
+/* The menhir grammar writes a theorem or hypothesis name as a pattern.
+   Anything but a name, a hole or an invalid token is kept whole in a
+   multi-hole. */
+and HypPat: {
+  let of_menhir_ast: AST.pat => IndicatedG.hyp_pat;
+  let of_core: IndicatedG.hyp_pat => AST.pat;
+} = {
+  open IndicatedG.HypPat;
+  let rec of_menhir_ast = (pat: AST.pat): IndicatedG.hyp_pat =>
+    switch (pat) {
+    | VarPat(x) => var(x)
+    | EmptyHolePat => empty_hole()
+    | InvalidPat(s) => invalid(s)
+    | IndicationPat(p) => {
+        ...of_menhir_ast(p),
+        annotation: true,
+      }
+    | AscPat(p, TypVar(k)) => asc(of_menhir_ast(p), var(k))
+    | ParenPat(_)
+    | AscPat(_)
+    | BinHolePat(_)
+    | WildPat
+    | AtomPat(_)
+    | ConstructorPat(_)
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | TupLabelPat(_)
+    | LabelPat(_)
+    | StandardPat(_)
+    | AddPat(_)
+    | ExplicitNonlabel => multi_hole([Pat(Pat.of_menhir_ast(pat))])
+    };
+  let rec of_core = (hp: IndicatedG.hyp_pat): AST.pat =>
+    switch (hp.term) {
+    | Var(x) => VarPat(x)
+    | Asc(name, {term: Var(k), _}) => AscPat(of_core(name), TypVar(k))
+    | Asc(_) => raise(Failure("A kind must be a name"))
+    | EmptyHole => EmptyHolePat
+    | Invalid(s) => InvalidPat(s)
+    | MultiHole([Pat(p)]) => Pat.of_core(p)
+    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    };
 }
 and ModItem: {
   let of_menhir_ast: AST.mod_item => IndicatedG.mod_;

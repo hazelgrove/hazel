@@ -20,5 +20,7 @@ let tests =
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_Parens.tests,
     Test_Statics_Settling.tests,
+    Test_Statics_Proof.tests,
+    Test_Statics_Wildcard.tests,
     Test_Statics_Noncomputable.tests,
   ];

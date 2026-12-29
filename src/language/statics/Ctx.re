@@ -33,12 +33,31 @@ type node_or_list =
   | Node(Virtual_dom.Vdom.Node.t)
   | List(list(Virtual_dom.Vdom.Node.t));
 
+/* The theorem namespace. A theorem entry names a judgment, not a value:
+   theorems, axioms, and the hypotheses that `assume`, `have`, `case_eq`
+   and `ih_<var>` install. Like the type namespace (`TVarEntry`), it is
+   separate from variables: a theorem and a variable of the same name
+   don't shadow each other. */
+[@deriving (show({with_path: false}), sexp, yojson)]
+type theorem_entry = {
+  name: Var.t,
+  id: Id.t,
+  /* The proposition this entry asserts. `None` for the built-in axioms,
+     whose statements are rules in `Axioms.re` (see
+     `Statics.initial_theorems`). */
+  prop: option(TermBase.exp_t),
+  /* The kind of law it is declared, `name : kind`, when its statement has
+     that kind's shape. */
+  kind: option(LawKind.t),
+};
+
 [@deriving (show({with_path: false}), sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  | TheoremEntry(theorem_entry);
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
@@ -58,6 +77,27 @@ let extend = (ctx: t, entry): t => {
 
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
+
+let extend_theorem = (ctx: t, thm_entry: theorem_entry): t =>
+  extend(ctx, TheoremEntry(thm_entry));
+
+/* `ctx` without the facts `about` holds of. The built-in axioms state no
+   proposition here, so they stay. */
+let forget_facts = (about: TermBase.exp_t => bool, ctx: t): t => {
+  ...ctx,
+  entries:
+    List.filter(
+      ~f=
+        fun
+        | TheoremEntry({prop: Some(fact), _}) => !about(fact)
+        | TheoremEntry({prop: None, _})
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => true,
+      ctx.entries,
+    ),
+};
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
    types' references to its name. Statics binds a written binder through
@@ -110,7 +150,8 @@ let index_tail = (tail: list(entry)): unit => {
       | TVarEntry(v) => first(tvars, v.name, v.kind)
       | VarEntry(v) => first(vars, v.name, v)
       | ConstructorEntry(v) => first(ctrs, v.name, v)
-      | LivelitEntry(_) => (),
+      | LivelitEntry(_)
+      | TheoremEntry(_) => (),
     tail,
   );
   tail_index :=
@@ -187,11 +228,33 @@ let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
     ctx.entries,
   );
 
+let lookup_theorem = (ctx: t, name: Var.t): option(theorem_entry) =>
+  List.find_map(
+    ~f=
+      fun
+      | TheoremEntry(h) when String.equal(h.name, name) => Some(h)
+      | _ => None,
+    ctx.entries,
+  );
+
+let get_theorem_entries = (ctx: t): list(theorem_entry) =>
+  List.filter_map(
+    ~f=
+      fun
+      | TheoremEntry(h) => Some(h)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ctx.entries,
+  );
+
 let get_id: entry => Id.t =
   fun
   | VarEntry({id, _})
   | ConstructorEntry({id, _})
   | TVarEntry({id, _}) => id
+  | TheoremEntry({id, _}) => id
   | LivelitEntry({name, _}) => Id.mk_str(name);
 
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
@@ -247,7 +310,8 @@ module PhysEntries =
       fun
       | [] => 0
       | [
-          VarEntry({id, _}) | ConstructorEntry({id, _}) | TVarEntry({id, _}),
+          VarEntry({id, _}) | ConstructorEntry({id, _}) | TVarEntry({id, _}) |
+          TheoremEntry({id, _}),
           ..._,
         ] =>
         Stdlib.Hashtbl.hash(id)
@@ -395,48 +459,52 @@ let filter_shadowed = (ctx: t): t => {
     ctx.entries
     |> List.fold_left(
          ~f=
-           ((ctx, term_set, typ_set), entry) => {
+           ((ctx, term_set, typ_set, thm_set), entry) => {
              switch (entry) {
              | VarEntry({name, _})
              | ConstructorEntry({name, _}) =>
                Set.mem(term_set, name)
-                 ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+                 ? (ctx, term_set, typ_set, thm_set)
+                 : (
+                   [entry, ...ctx],
+                   Set.add(term_set, name),
+                   typ_set,
+                   thm_set,
+                 )
              | TVarEntry({name, _}) =>
                let written = TyVar.written(name);
                Set.mem(typ_set, written)
-                 ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], term_set, Set.add(typ_set, written));
+                 ? (ctx, term_set, typ_set, thm_set)
+                 : (
+                   [entry, ...ctx],
+                   term_set,
+                   Set.add(typ_set, written),
+                   thm_set,
+                 );
              | LivelitEntry({name, _}) =>
                Set.mem(term_set, name)
-                 ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+                 ? (ctx, term_set, typ_set, thm_set)
+                 : (
+                   [entry, ...ctx],
+                   Set.add(term_set, name),
+                   typ_set,
+                   thm_set,
+                 )
+             | TheoremEntry({name, _}) =>
+               /* Theorems shadow only other theorems. */
+               Set.mem(thm_set, name)
+                 ? (ctx, term_set, typ_set, thm_set)
+                 : (
+                   [entry, ...ctx],
+                   term_set,
+                   typ_set,
+                   Set.add(thm_set, name),
+                 )
              }
            },
-         ~init=([], String.Set.empty, String.Set.empty),
+         ~init=([], String.Set.empty, String.Set.empty, String.Set.empty),
        )
-    |> (((ctx, _, _)) => List.rev(ctx)),
-};
-
-let filter_stepper_filter_variables = (ctx: t): t => {
-  ...ctx,
-  entries:
-    ctx.entries
-    |> List.fold_left(
-         ~f=
-           (ctx, entry) => {
-             let name =
-               switch (entry) {
-               | VarEntry({name, _})
-               | ConstructorEntry({name, _})
-               | LivelitEntry({name, _}) => name
-               | TVarEntry({name, _}) => TyVar.written(name)
-               };
-             String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx];
-           },
-         ~init=[],
-       )
-    |> List.rev,
+    |> (((ctx, _, _, _)) => List.rev(ctx)),
 };
 
 /* Whether a type variable is written as a base type's name. */

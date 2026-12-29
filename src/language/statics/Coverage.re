@@ -12,6 +12,8 @@ module Constraint = {
     | Truth
     | Hole(option(t))
     | BigInt(Bigint.t)
+    /* A Nat no less than n: what `p + n` matches. */
+    | AtLeast(Bigint.t)
     | SInt(int)
     | Float(float)
     | String(string)
@@ -23,6 +25,20 @@ module Constraint = {
 
   let true_ = Ap(Token.true_, None);
   let false_ = Ap(Token.false_, None);
+
+  /* The constraint of the Nat pattern `p + k`, given `p`'s. */
+  let plus_nat = (k: Bigint.t, p: t): t =>
+    switch (p) {
+    | BigInt(n) => BigInt(Bigint.(n + k))
+    | AtLeast(n) => AtLeast(Bigint.(n + k))
+    | Truth
+    | Hole(_)
+    | SInt(_)
+    | Float(_)
+    | String(_)
+    | Ap(_)
+    | Tuple(_) => AtLeast(k)
+    };
 
   /* A constraint that matches any value of its type: coverage checking
      (and the type normalization it requires) is skippable. */
@@ -144,7 +160,6 @@ module Ctr = {
       }
     | Prod(elts) =>
       Finite(Map.singleton(tuple_ctr(List.length(elts)), elts))
-    | ProofOf(_) => Infinite
     | TupLabel(_, ty) => Finite(Map.singleton(tuple_ctr(1), [ty]))
     | List(elt_ty) =>
       Finite(
@@ -230,6 +245,7 @@ module Seen = {
   // [@deriving (show({with_path: false}), sexp, yojson)]
   type t = {
     seen_ints: Bigint.Set.t,
+    seen_at_least: Bigint.Set.t,
     seen_sints: Int.Set.t,
     seen_floats: Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
@@ -240,8 +256,16 @@ module Seen = {
     first_col_redundant_rows: redundant_rows,
   };
 
+  /* Whether an `AtLeast` row already seen matches n. */
+  let at_least_covers = (seen: t, n: Bigint.t): bool =>
+    switch (Set.min_elt(seen.seen_at_least)) {
+    | Some(k) => Bigint.(k <= n)
+    | None => false
+    };
+
   let init: t = {
     seen_ints: Bigint.Set.empty,
+    seen_at_least: Bigint.Set.empty,
     seen_sints: Int.Set.empty,
     seen_floats: Int64.Set.empty,
     seen_strings: String.Set.empty,
@@ -443,7 +467,6 @@ module UnseenPatternList: UnseenPatternList = {
       )
     | Arrow(_)
     | Poly(_)
-    | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_) => unseen_pattern
     | Parens(_)
@@ -581,7 +604,6 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_str(""), col_type, unseen_pattern);
     | Arrow(_)
     | Poly(_)
-    | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
@@ -646,7 +668,6 @@ module UnseenPatternList: UnseenPatternList = {
     | Atom(String) => cons_wild(unseen_pattern)
     | Arrow(_)
     | Poly(_)
-    | ProofOf(_)
     | DrvQuoteTy(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
@@ -713,7 +734,19 @@ module Submatrices = {
           seen_ints: Set.add(seen.seen_ints, n),
           first_col_redundant_rows:
             add_redundant_row_if(
-              Set.mem(seen.seen_ints, n) || seen.seen_truth,
+              Set.mem(seen.seen_ints, n)
+              || seen.seen_truth
+              || Seen.at_least_covers(seen, n),
+              row.idx,
+              seen.first_col_redundant_rows,
+            ),
+        }
+      | [AtLeast(k), ..._] => {
+          ...seen,
+          seen_at_least: Set.add(seen.seen_at_least, k),
+          first_col_redundant_rows:
+            add_redundant_row_if(
+              seen.seen_truth || Seen.at_least_covers(seen, k),
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -852,10 +885,12 @@ module Submatrices = {
     Ctr.Map.change(ctrs, ctr, ~f=add_row(idx, cols));
   };
 
-  let of_matrix = (m: Matrix.t, all_ctrs: Ctr.all_ctrs): t => {
+  let of_matrix =
+      (~strict_unknown: bool, m: Matrix.t, all_ctrs: Ctr.all_ctrs): t => {
     let seen_data = seen(m, all_ctrs);
     let {
       seen_ints,
+      seen_at_least,
       seen_sints,
       seen_floats,
       seen_strings,
@@ -866,8 +901,36 @@ module Submatrices = {
       first_col_redundant_rows,
     }: Seen.t = seen_data;
 
+    /* `AtLeast` rows split a Nat column into intervals that each row
+       matches all or none of, named by their least members: 0, each
+       literal n and n + 1, and each `AtLeast` bound. The intervals cover
+       every Nat, so there is no default. */
+    let nat_intervals =
+      Set.is_empty(seen_at_least)
+        ? None
+        : Some(
+            Set.union_list(
+              (module Bigint),
+              [
+                seen_ints,
+                seen_at_least,
+                Set.map((module Bigint), seen_ints, ~f=n => Bigint.(n + one)),
+                Bigint.Set.singleton(Bigint.zero),
+              ],
+            )
+            |> Set.to_list,
+          );
+    /* Covered when every interval below the least bound is a literal's. */
+    let nat_intervals_covered =
+      switch (nat_intervals, Set.min_elt(seen_at_least)) {
+      | (Some(starts), Some(k)) =>
+        List.for_all(starts, ~f=n => Bigint.(n >= k) || Set.mem(seen_ints, n))
+      | _ => false
+      };
+
     let include_default =
       switch (all_ctrs) {
+      | _ when Option.is_some(nat_intervals) => false
       | Unknown => true
       | Infinite => true
       | Finite(_) => !seen_all_ctrs
@@ -892,6 +955,17 @@ module Submatrices = {
             ...submatrices,
             ctrs:
               update_ctrs(Ctr.of_int(n), row.idx, cols, submatrices.ctrs),
+          }
+        | [AtLeast(k), ...cols] => {
+            ...submatrices,
+            ctrs:
+              List.fold(
+                Option.value(nat_intervals, ~default=[]),
+                ~init=submatrices.ctrs,
+                ~f=(ctrs, n) =>
+                Bigint.(n >= k)
+                  ? update_ctrs(Ctr.of_int(n), row.idx, cols, ctrs) : ctrs
+              ),
           }
         | [Float(x), ...cols] => {
             ...submatrices,
@@ -946,7 +1020,10 @@ module Submatrices = {
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
                    elt => {Ctr.of_int(elt)},
-                   Set.to_list(seen_ints),
+                   Option.value(
+                     nat_intervals,
+                     ~default=Set.to_list(seen_ints),
+                   ),
                  ),
                )
             |> update_ctrs_with_truth(
@@ -986,8 +1063,16 @@ module Submatrices = {
 
     let first_col_exhaustive =
       switch (all_ctrs) {
-      | Unknown => true
-      | Infinite => seen_truth || seen_hole
+      /* A column of unknown type. At edit time it counts as covered, so
+       * an in-progress program doesn't flag a match whose scrutinee type
+       * isn't known yet. With `strict_unknown` (the prover) it is treated
+       * like `Infinite`: with no known constructor set, it takes a
+       * catch-all (a wildcard, a variable or a hole), or Nat literals
+       * below an `AtLeast` bound, to cover it. */
+      | Unknown =>
+        strict_unknown
+          ? seen_truth || seen_hole || nat_intervals_covered : true
+      | Infinite => seen_truth || seen_hole || nat_intervals_covered
       | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
       };
 
@@ -1018,7 +1103,7 @@ module type CheckMatrix = {
     redundant_rows,
   };
 
-  let check: (list(Constraint.t), Typ.t) => t;
+  let check: (~strict_unknown: bool=?, list(Constraint.t), Typ.t) => t;
 };
 
 module CheckMatrix: CheckMatrix = {
@@ -1101,7 +1186,8 @@ module CheckMatrix: CheckMatrix = {
     };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix =
+          (~strict_unknown: bool, m: Matrix.t, col_tys: list(Typ.t)): result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1121,7 +1207,7 @@ module CheckMatrix: CheckMatrix = {
           first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(m, all_ctrs);
+          Submatrices.of_matrix(~strict_unknown, m, all_ctrs);
 
         let (is_exhaustive, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
@@ -1156,7 +1242,7 @@ module CheckMatrix: CheckMatrix = {
                   unseen_pattern: submatrix_unseen_pattern,
                   redundant_rows: submatrix_redundant_rows,
                 } =
-                  check_matrix(submatrix, col_tys);
+                  check_matrix(~strict_unknown, submatrix, col_tys);
 
                 let is_still_exhaustive =
                   is_exhaustive && is_submatrix_exhaustive;
@@ -1200,10 +1286,13 @@ module CheckMatrix: CheckMatrix = {
     };
   };
 
-  // IMPORTANT: ty should already be fully normalized.
-  let check = (xis: list(Constraint.t), ty: Typ.t): t => {
+  /* `ty` must already be fully normalized.
+   *
+   * With `strict_unknown`, a column of unknown type is not covered
+   * vacuously. The prover passes it; edit-time statics doesn't. */
+  let check = (~strict_unknown=false, xis: list(Constraint.t), ty: Typ.t): t => {
     let {is_exhaustive, unseen_pattern, redundant_rows} =
-      check_matrix(Matrix.of_constraints(xis), [ty]);
+      check_matrix(~strict_unknown, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
         is_exhaustive

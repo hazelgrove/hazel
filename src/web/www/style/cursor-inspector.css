@@ -63,7 +63,8 @@
   background-color: var(--ci-icon-bkg);
 }
 
-#cursor-inspector .Pat .gamma {
+#cursor-inspector .Pat .gamma,
+#cursor-inspector .HypPat .gamma {
   background-color: var(--token-pat);
 }
 
@@ -168,7 +169,8 @@
   background-color: var(--surface-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch.active {
+#cursor-inspector .ci-header.ok.Pat .toggle-switch.active,
+#cursor-inspector .ci-header.ok.HypPat .toggle-switch.active {
   background-color: var(--token-pat);
 }
 
@@ -200,7 +202,8 @@
   color: var(--text-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob {
+#cursor-inspector .ci-header.ok.Pat .toggle-switch .toggle-knob,
+#cursor-inspector .ci-header.ok.HypPat .toggle-switch .toggle-knob {
   color: var(--token-pat);
 }
 
@@ -239,7 +242,8 @@
   color: var(--text-accent);
 }
 
-#cursor-inspector .ci-header.ok.Pat {
+#cursor-inspector .ci-header.ok.Pat,
+#cursor-inspector .ci-header.ok.HypPat {
   background-color: var(--shard-pat);
   color: var(--token-pat);
 }
@@ -290,7 +294,8 @@
 #cursor-inspector.warning .divider {
   color: var(--warning-hole-stroke) !important;
 }
-#cursor-inspector .Pat .divider {
+#cursor-inspector .Pat .divider,
+#cursor-inspector .HypPat .divider {
   color: var(--token-pat);
 }
 
@@ -420,4 +425,34 @@
 
 #page .binding-link:hover {
   text-decoration: underline;
+}
+
+/* Standardness badge — tiny icon next to Γ in the ci-header, expression
+   cursors only. Mirrors .gamma sizing but is non-interactive (it is a
+   readout, not a toggle) and slightly smaller so it stays quiet. */
+
+#cursor-inspector .standardness {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  width: 1.4em;
+  cursor: default;
+}
+
+#cursor-inspector .standardness svg {
+  scale: 0.44;
+  fill: var(--cell-active);
+  opacity: 0.55;
+}
+
+#cursor-inspector .standardness:hover svg {
+  opacity: 1;
+}
+
+#cursor-inspector .standardness.not-standard svg {
+  opacity: 0.35;
+}
+
+#cursor-inspector .standardness.not-standard:hover svg {
+  opacity: 0.8;
 }

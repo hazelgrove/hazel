@@ -37,6 +37,7 @@ type equality = {
   mod_: (TermBase.Mod.t, TermBase.Mod.t) => bool,
   sig_: (TermBase.Sig.t, TermBase.Sig.t) => bool,
   mpat: (TermBase.MPat.t, TermBase.MPat.t) => bool,
+  proof: (TermBase.Proof.t, TermBase.Proof.t) => bool,
   any: (Any.t, Any.t) => bool,
 };
 
@@ -89,7 +90,14 @@ type settings = {
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
-  free_var_handler: option((Alphas.t(string), string, Exp.t) => bool), // Note[Matt]: to be used in MatchExp
+  /* Decides a comparison where a variable no env defines meets the other
+     side, in place of comparing names. `compare` continues under the
+     binders passed. */
+  free_var_handler:
+    option(
+      (~compare: (Exp.t, Exp.t) => bool, Alphas.t(string), Exp.t, Exp.t) =>
+      bool,
+    ),
   /* The following two options shouldn't really be `settings' but they're
      packaged with settings because they remain the same throughout a single
       equality check */
@@ -160,12 +168,11 @@ let equality =
       exp'(e1, e2)
 
     // Expression Wildcards:
-    | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
+    | (Wildcard(AnyValue), _) when Option.is_some(use_expr_wildcards) =>
       let check_value = Option.value_exn(use_expr_wildcards);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
     | (EmptyHole, _) when Option.is_some(use_expr_wildcards) => true
-    | (Constructor("$e", _), _) when Option.is_some(use_expr_wildcards) =>
-      true
+    | (Wildcard(AnyExp), _) when Option.is_some(use_expr_wildcards) => true
 
     /* These variable cases are quite complicated because they account for a lot of concerns.
         * 1. Alpha equivalence :  if either of the variables are bound, we need to check if they are alpha equivalent.
@@ -202,7 +209,7 @@ let equality =
           | (None, Some(v2)) => exp'(e1, v2)
           | (None, None) =>
             switch (free_var_handler) {
-            | Some(handler) => handler(alphas_exp, x, e2)
+            | Some(handler) => handler(~compare=exp', alphas_exp, e1, e2)
             | None => String.equal(x, y) // If no handler, just check if they are equal.
             }
           };
@@ -218,8 +225,8 @@ let equality =
       | Some(v1) => exp'(v1, e2)
       | None =>
         switch (free_var_handler) {
-        | Some(handler) => handler(alphas_exp, x, e2)
-        | None => false // If no handler, just check if they are equal.
+        | Some(handler) => handler(~compare=exp', alphas_exp, e1, e2)
+        | None => false
         }
       };
     | (_, Var(y)) =>
@@ -228,9 +235,10 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
+      switch (lookup2, free_var_handler) {
+      | (Some(v2), _) => exp'(e1, v2)
+      | (None, Some(handler)) => handler(~compare=exp', alphas_exp, e1, e2)
+      | (None, None) => false
       };
 
     // Wrappers otherwise: compare.
@@ -285,14 +293,12 @@ let equality =
       | None => false
       }
     | (Let(_, _, _), _) => false
-    | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
-      switch (pat'(p1, p2)) {
-      | Some(alphas_exp') =>
-        exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
-      | None => false
-      }
-    | (Theorem(_, _, _), _) => false
+    | (Theorem(p1, e1, pf1, e2), Theorem(p2, e3, pf2, e4)) =>
+      hyp_pat(alphas_exp, alphas_typ, p1, p2)
+      && exp(alphas_exp, alphas_typ, e1, e3)
+      && proof(alphas_exp, alphas_typ, pf1, pf2)
+      && exp(alphas_exp, alphas_typ, e2, e4)
+    | (Theorem(_, _, _, _), _) => false
 
     // Forms with type binders
     | (TypFun(tp1, e1, _), TypFun(tp2, e2, _)) =>
@@ -356,6 +362,8 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
+    | (Wildcard(w1), Wildcard(w2)) => w1 == w2
+    | (Wildcard(_), _) => false
     | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
@@ -401,6 +409,8 @@ let equality =
     | (TupleExtension(_), _) => false
     | (UnOp(op1, e1), UnOp(op2, e2)) => op1 == op2 && exp'(e1, e2)
     | (UnOp(_, _), _) => false
+    | (Standard(e1), Standard(e2)) => exp'(e1, e2)
+    | (Standard(_), _) => false
     | (BinOp(op1, e11, e12), BinOp(op2, e21, e22)) =>
       op1 == op2 && exp'(e11, e21) && exp'(e12, e22)
     | (BinOp(_, _, _), _) => false
@@ -427,8 +437,6 @@ let equality =
     | (ListConcat(e11, e12), ListConcat(e21, e22)) =>
       exp'(e11, e21) && exp'(e12, e22)
     | (ListConcat(_, _), _) => false
-    | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
-    | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=mod')
@@ -551,6 +559,9 @@ let equality =
     | (Var(x), Var(y)) when exp_alpha => Some(Alphas.singleton(x, y))
     | (Var(x), Var(y)) when String.equal(x, y) =>
       Some(Alphas.singleton(x, x))
+    /* `_` pairs as a name no variable has, so the variable it pairs with
+       equals nothing on the other side. */
+    | (Var(x), Wild) when exp_alpha => Some(Alphas.singleton(x, "_"))
     | (Var(_), _) => None
 
     // Constructors: might ignore constructor types.
@@ -586,6 +597,7 @@ let equality =
 
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
+    | (Wild, Var(y)) when exp_alpha => Some(Alphas.singleton("_", y))
     | (Wild, _) => None
     | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
@@ -613,6 +625,12 @@ let equality =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
+    | (Add(p1, p2), Add(p3, p4)) =>
+      open OptUtil.Syntax;
+      let* alphas1 = pat'(p1, p3);
+      let* alphas2 = pat'(p2, p4);
+      Some(Alphas.combine(alphas1, alphas2));
+    | (Add(_, _), _) => None
     | (TupLabel(label1, d1'), TupLabel(label2, d2')) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(label1, label2);
@@ -628,6 +646,12 @@ let equality =
       /* Arg binders shadow head binders, so `x(x)` ≈ `x(x')` in the body. */
       Some(Alphas.combine(alphas2, alphas1));
     | (Ap(_, _), _) => None
+    | (Standard(p1, h1), Standard(p2, h2)) =>
+      open OptUtil.Syntax;
+      let* alphas1 = pat'(p1, p2);
+      let* alphas2 = pat'(h1, h2);
+      Some(Alphas.combine(alphas1, alphas2));
+    | (Standard(_, _), _) => None
     };
   }
   and typ =
@@ -640,7 +664,6 @@ let equality =
       : bool => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
-    let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = tpat;
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
@@ -731,8 +754,6 @@ let equality =
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
-    | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
-    | (ProofOf(_), _) => false
     | (Sig(items1), Sig(items2)) =>
       List.length(items1) == List.length(items2)
       && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
@@ -804,6 +825,32 @@ let equality =
     | (Asc(_, _), _) => None
     };
   }
+  /* Theorem names bind in the theorem namespace, which has no alpha
+     renaming, so they compare by name. */
+  and hyp_pat =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        hp1: TermBase.HypPat.t,
+        hp2: TermBase.HypPat.t,
+      )
+      : bool =>
+    switch (hp1 |> Annotated.term_of, hp2 |> Annotated.term_of) {
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(xs1, xs2, ~f=any(alphas_exp, alphas_typ))
+    | (MultiHole(_), _) => false
+    | (Var(x1), Var(x2)) => String.equal(x1, x2)
+    | (Var(_), _) => false
+    | (Asc(n1, k1), Asc(n2, k2)) =>
+      hyp_pat(alphas_exp, alphas_typ, n1, n2)
+      && hyp_pat(alphas_exp, alphas_typ, k1, k2)
+    | (Asc(_), _) => false
+    }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
     // Variables: special case depending on alpha equivalence.
@@ -869,6 +916,39 @@ let equality =
     | (MultiHole(_), _) => false
     };
   }
+  and prul =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        r1: PRul.t,
+        r2: PRul.t,
+      )
+      : bool => {
+    let pat' = pat(alphas_exp, alphas_typ);
+    let exp' = exp(alphas_exp, alphas_typ);
+    let proof' = proof(alphas_exp, alphas_typ);
+    switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
+    | (ProofRules(e1, rls1), ProofRules(e2, rls2))
+        when List.length(rls1) == List.length(rls2) =>
+      exp'(e1, e2)
+      && List.for_all2_exn(rls1, rls2, ~f=((p1, b1), (p2, b2)) =>
+           Option.is_some(pat'(p1, p2)) && proof'(b1, b2)
+         )
+    | (ProofRules(_, _), _) => false
+
+    | (MultiHole(_) | Invalid(_), MultiHole(_) | Invalid(_))
+        when ignore_unknown_provenance =>
+      true
+    | (Invalid(s1), Invalid(s2)) => s1 == s2
+    | (Invalid(_), _) => false
+    | (MultiHole(xs1), MultiHole(xs2))
+        when
+          List.length(xs1) == List.length(xs2)
+          && List.equal((_, _) => true, xs1, xs2) =>
+      true
+    | (MultiHole(_), _) => false
+    };
+  }
   and filter =
       (
         alphas_exp: Alphas.t(string),
@@ -913,11 +993,116 @@ let equality =
     | (MPat(mp1), MPat(mp2)) =>
       mpat(alphas_exp, alphas_typ, mp1, mp2) |> Option.is_some
     | (MPat(_), _) => false
+    | (HypPat(hp1), HypPat(hp2)) => hyp_pat(alphas_exp, alphas_typ, hp1, hp2)
+    | (HypPat(_), _) => false
+    | (Proof(p1), Proof(p2)) => proof(alphas_exp, alphas_typ, p1, p2)
+    | (Proof(_), _) => false
+    | (PRul(r1), PRul(r2)) => prul(alphas_exp, alphas_typ, r1, r2)
+    | (PRul(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
     | (Drv(d1), Drv(d2)) => d1 == d2
     | (Drv(_), _) => false
     };
+  }
+  and proof =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        p1: TermBase.Proof.t,
+        p2: TermBase.Proof.t,
+      )
+      : bool => {
+    let exp' = exp(alphas_exp, alphas_typ);
+    let pat' = pat(alphas_exp, alphas_typ);
+    let any' = any(alphas_exp, alphas_typ);
+    let hyp_pat' = hyp_pat(alphas_exp, alphas_typ);
+    /* Optional `with <var> = <exp>` clauses. */
+    let inst' =
+        (
+          n1: option((TermBase.Exp.t, TermBase.Exp.t)),
+          n2: option((TermBase.Exp.t, TermBase.Exp.t)),
+        )
+        : bool =>
+      switch (n1, n2) {
+      | (None, None) => true
+      | (Some((v1, i1)), Some((v2, i2))) => exp'(v1, v2) && exp'(i1, i2)
+      | (None, Some(_))
+      | (Some(_), None) => false
+      };
+    let rec proof' = (p1: TermBase.Proof.t, p2: TermBase.Proof.t): bool =>
+      switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+      // Wrappers when ignored: unwrap. These cases must come first.
+      | (Parens(x), _) when ignore_parens => proof'(x, p2)
+      | (_, Parens(x)) when ignore_parens => proof'(p1, x)
+      | (Parens(x), Parens(y)) => proof'(x, y)
+      | (Parens(_), _) => false
+      | (EmptyHole, EmptyHole) => true
+      | (EmptyHole, _) => false
+      | (Invalid(s1), Invalid(s2)) => s1 == s2
+      | (Invalid(_), _) => false
+      | (MultiHole(xs1), MultiHole(xs2)) =>
+        List.length(xs1) == List.length(xs2)
+        && List.for_all2_exn(xs1, xs2, ~f=any')
+      | (MultiHole(_), _) => false
+      | (Seq(a1, a2), Seq(b1, b2)) => proof'(a1, b1) && proof'(a2, b2)
+      | (Seq(_, _), _) => false
+      | (Related(r1, x), Related(r2, y)) =>
+        Relation.equal(r1, r2) && proof'(x, y)
+      | (Related(_), _) => false
+      | (
+          AxiomStep({direction: d1, equality: q1, instantiation: n1}),
+          AxiomStep({direction: d2, equality: q2, instantiation: n2}),
+        ) =>
+        d1 == d2 && exp'(q1, q2) && inst'(n1, n2)
+      | (AxiomStep(_), _) => false
+      | (AlgebriteStep(w1), AlgebriteStep(w2)) => exp'(w1, w2)
+      | (AlgebriteStep(_), _) => false
+      | (EvalStep, EvalStep) => true
+      | (EvalStep, _) => false
+      | (
+          Focus({index: o1, selector: s1, body: b1}),
+          Focus({index: o2, selector: s2, body: b2}),
+        ) =>
+        Option.map(~f=Annotated.term_of, o1)
+        == Option.map(~f=Annotated.term_of, o2)
+        && exp'(s1, s2)
+        && proof'(b1, b2)
+      | (Focus(_), _) => false
+      | (Cases(e1, cs1), Cases(e2, cs2)) =>
+        exp'(e1, e2) && cases'(cs1, cs2)
+      | (Cases(_, _), _) => false
+      | (Induction(e1, cs1), Induction(e2, cs2)) =>
+        exp'(e1, e2) && cases'(cs1, cs2)
+      | (Induction(_, _), _) => false
+      | (Forall(x1, b1), Forall(x2, b2)) =>
+        Option.is_some(pat'(x1, x2)) && proof'(b1, b2)
+      | (Forall(_, _), _) => false
+      | (Assume(e1, a1, b1), Assume(e2, a2, b2)) =>
+        exp'(e1, e2) && hyp_pat'(a1, a2) && proof'(b1, b2)
+      | (Assume(_, _, _), _) => false
+      | (Alias(x1, e1, b1), Alias(x2, e2, b2)) =>
+        hyp_pat'(x1, x2) && exp'(e1, e2) && proof'(b1, b2)
+      | (Alias(_, _, _), _) => false
+      | (Generalize(e1, b1), Generalize(e2, b2)) =>
+        exp'(e1, e2) && proof'(b1, b2)
+      | (Generalize(_, _), _) => false
+      | (Revert(e1, n1, b1), Revert(e2, n2, b2)) =>
+        exp'(e1, e2) && inst'(n1, n2) && proof'(b1, b2)
+      | (Revert(_, _, _), _) => false
+      | (Have(e1, a1, s1, b1), Have(e2, a2, s2, b2)) =>
+        exp'(e1, e2)
+        && hyp_pat'(a1, a2)
+        && proof'(s1, s2)
+        && proof'(b1, b2)
+      | (Have(_, _, _, _), _) => false
+      }
+    and cases' = (cs1, cs2) =>
+      List.length(cs1) == List.length(cs2)
+      && List.for_all2_exn(cs1, cs2, ~f=((pa, ba), (pb, bb)) =>
+           Option.is_some(pat'(pa, pb)) && proof'(ba, bb)
+         );
+    proof'(p1, p2);
   };
 
   {
@@ -931,6 +1116,7 @@ let equality =
     sig_: (s1, s2) => sig_(Alphas.empty, Alphas.empty, s1, s2),
     mpat: (mp1, mp2) =>
       mpat(Alphas.empty, Alphas.empty, mp1, mp2) |> Option.is_some,
+    proof: proof(Alphas.empty, Alphas.empty),
     any: any(Alphas.empty, Alphas.empty),
   };
 };
@@ -1015,6 +1201,9 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | HypPat(_)
+    | Proof(_)
+    | PRul(_)
     | Any () => continue(a)
     };
   let _ =
@@ -1056,6 +1245,7 @@ let with_annotations = (eq: equality): equality => {
     mod_: lift(m => Mod(m), eq.mod_),
     sig_: lift(s => Sig(s), eq.sig_),
     mpat: lift(mp => MPat(mp), eq.mpat),
+    proof: lift(p => Proof(p), eq.proof),
     any: lift(Fn.id, eq.any),
   };
 };

@@ -501,7 +501,6 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -524,6 +523,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Wildcard(_)
+    | Standard(_)
     | ModuleExp(_) => d
     };
   };

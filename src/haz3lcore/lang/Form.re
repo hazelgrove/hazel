@@ -105,9 +105,11 @@ let rows_of: family => list(row) =
       mk_infix(Exp, P.semi),
       mk_infix(Mod, P.mod_seq),
       mk_infix(Sig, P.mod_seq),
+      mk_infix(Proof, P.semi),
     ]
   | Plus => [
       mk_infix(Exp, P.plus),
+      mk_infix(Pat, P.plus),
       mk_infix(Typ, P.type_plus),
       mk_infix(Drv(Exp), P.plus),
       mk_infix(Drv(Typ), P.type_plus),
@@ -159,6 +161,7 @@ let rows_of: family => list(row) =
       /* derivation Cast */
       mk(L, Mold.mk_bin'(P.asc, Drv(Pat), Drv(Pat), [], Drv(Typ))),
       mk_infix(MPat, ~l=MPat, ~r=Typ, P.asc),
+      mk_infix(HypPat, ~l=HypPat, ~r=HypPat, P.asc),
     ]
   | TupleLabeled => [
       mk_infix(Exp, P.lab),
@@ -176,6 +179,9 @@ let rows_of: family => list(row) =
     ]
   | TupleExtension => [mk_infix(Exp, P.plus), mk_infix(Typ, P.ap)]
   | Not => [mk_prefix(Exp, P.not_), mk_pre_c(L, P.neg, Drv(Exp), [])]
+  | Standard => [mk_prefix(Exp, P.not_)]
+  /* Looser than `:` and `::`, so `x : T !! h` names `x : T`'s fact. */
+  | StandardFact => [mk_infix(Pat, P.eqs)]
   | SumSingle => [mk_prefix(Typ, P.or_)]
   | UnaryMinus => [
       mk_prefix(Exp, P.neg),
@@ -205,6 +211,7 @@ let rows_of: family => list(row) =
       mk_parens(Drv(Exp)),
       mk_parens(Drv(Pat)),
       mk_parens(Drv(Typ)),
+      mk_parens(Proof),
     ]
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
@@ -221,8 +228,6 @@ let rows_of: family => list(row) =
   | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -251,6 +256,7 @@ let rows_of: family => list(row) =
           Drv(Exp),
         ),
       ),
+      mk(L, Mold.mk_bin'(P.rule_sep, PRul, Exp, [Pat], Proof)),
     ]
   | Pipeline => [mk_infix(Exp, P.eqs)] // in OCaml, pipeline precedence is in same class as '=', '<', etc.
   | FilterHide => [mk_pre_c(L, P.let_, Exp, [Exp])]
@@ -298,7 +304,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [HypPat, Exp, Proof])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -308,7 +314,41 @@ let rows_of: family => list(row) =
     ]
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
-  | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)];
+  | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | ProofForall => [mk_pre_c(L, P.fun_, Proof, [Pat])]
+  | ProofGeneralize => [mk_pre_c(L, P.fun_, Proof, [Exp])]
+  | ProofRevert => [mk_pre_c(L, P.fun_, Proof, [Exp])]
+  /* A relation prefix, like `<== <proof>`, relates only the step after
+     it, not the rest of a `;` chain. */
+  | ProofImpliedBy
+  | ProofImplies
+  | ProofEqualTo
+  | ProofLe
+  | ProofLt
+  | ProofGe
+  | ProofGt => [mk_pre_c(L, P.impl, Proof, [])]
+  | ProofAxiom => [mk_op_c(L, Proof, [Exp])]
+  | ProofRevertWith => [mk_pre_c(L, P.fun_, Proof, [Exp, Exp, Exp])]
+  | ProofAxiomWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
+  /* `rewriteleft h end` applies `h` right to left. */
+  | ProofAxiomRev => [mk_op_c(L, Proof, [Exp])]
+  | ProofAxiomRevWith => [mk_op_c(L, Proof, [Exp, Exp, Exp])]
+  | ProofAlgebrite => [mk_op_c(L, Proof, [Exp])]
+  | ProofEval => [mk_op_c(L, Proof, [])]
+  | ProofCases
+  | ProofInduction => [mk_op_c(L, Proof, [PRul])]
+  /* The naming forms put the fact's name first, as `alias` does:
+     `have <name> = <exp> proof <subproof> => <body>`,
+     `assume <name> = <exp> => <body>`. Every `have` and `assume` names
+     its fact; there are no unnamed forms. */
+  | ProofHaveNamed => [mk_pre_c(L, P.fun_, Proof, [HypPat, Exp, Proof])]
+  | ProofAssumeNamed => [mk_pre_c(L, P.fun_, Proof, [HypPat, Exp])]
+  /* `alias <name> = <fact> => <proof>` */
+  | ProofAlias => [mk_pre_c(L, P.fun_, Proof, [HypPat, Exp])]
+  | ProofFocus => [mk_op_c(L, Proof, [Exp, Proof])]
+  /* `at <selector> index <n> do <proof> end`, the match with index <n>,
+     counting from 0. */
+  | ProofFocusAt => [mk_op_c(L, Proof, [Exp, Exp, Proof])];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
  * label's single home). Failfast: a mold whose child count disagrees
@@ -335,7 +375,9 @@ let defs_of_rows = (fam: family): list(def) => {
 /* Priority between families that share a label. Four labels each
  * belong to two families — ["(", ")"] to Parens/Ap, ["-"] to
  * Minus/UnaryMinus, ["+"] to Plus/SumSingle, ["|-"] to
- * Entail/UnaryEntail. Where both families have a row at the same out
+ * Entail/UnaryEntail. (The comparisons' labels are also relation
+ * prefixes, like ProofLe, but those have rows only at Proof, where the
+ * operators have none.) Where both families have a row at the same out
  * sort, classify_label stores the lower-ranked family and remold
  * offers candidates in rank order (ties keep family declaration
  * order); the intended orders are pinned in
@@ -388,8 +430,13 @@ let is_annoying_delim = t =>
  * delimiter */
 let infix_delimiter_ops_prefixes: list(Token.t) =
   forms
-  |> List.filter_map(~f=((_, form: def)) => {
+  |> List.filter_map(~f=((fam, form: def)) => {
        switch ((form.mold.nibs |> snd).shape) {
+       /* The prover's delimiters (`at`, `do`, `with`, `proof`) would
+          make common short variables (`a`, `d`, `w`, `p`) mold as
+          operators in broken buffers outside proofs. */
+       | _ when form.mold.out == Proof || form.mold.out == PRul => None
+       | _ when fam == Theorem => None
        /* Only NON-leading delimiters contribute prefixes. A
           non-leading delimiter (the `in` of a let) is typed in infix
           position, where the backup infix mold smooths entry. A
@@ -490,18 +537,34 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(HypPat)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ))],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Proof),
+        op(HypPat),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ))],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Proof),
+        op(HypPat),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -513,7 +576,10 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       Token.is_concave_hole_marker,
       infix_delimiter_prefix_molds,
     )
-  | LLMHole => (Token.is_llm_hole, [op(Exp), op(Pat), op(Typ), op(TPat)])
+  | LLMHole => (
+      Token.is_llm_hole,
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Proof)],
+    )
   | Wild => (Token.is_wild, [op(Pat), op(Drv(Exp))])
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (Token.is_quoted_label, [op(Exp), op(Pat), op(Typ)])
@@ -611,9 +677,11 @@ module Expansion = {
 
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
-     Exception: Rul context is permissive - falls back to any expansion.
-     This is because Rul (case rules) contains Exp/Pat operands but has no
-     direct forms for things like parens. Other sorts remain strict. */
+     Exception: Rul and PRul contexts are permissive - they fall back to any
+     expansion, because rules contain operands of other sorts but have no
+     direct forms for things like parens. Proof words expand only in a
+     proof's rules, so in a case's rules they stay names. Other sorts remain
+     strict. */
   let get = (sort: Sort.t, t: Token.t): (Label.t, Direction.t) => {
     let matching =
       sorted_expansions
@@ -622,12 +690,14 @@ module Expansion = {
     | Some((_, _, lbl, dir)) => (lbl, dir)
     | None =>
       switch (sort) {
-      | Rul =>
-        /* Rul context: fall back to any expansion since rules contain
-           Exp/Pat operands but have no direct operand forms. */
+      | Rul
+      | PRul =>
         let any_match =
           sorted_expansions
-          |> List.find(~f=((tok, _, _, _)) => String.equal(tok, t));
+          |> List.find(~f=((tok, s, _, _)) =>
+               String.equal(tok, t)
+               && (sort == PRul || s != Proof && s != PRul)
+             );
         switch (any_match) {
         | Some((_, _, lbl, dir)) => (lbl, dir)
         | None => ([t], Right)
@@ -929,7 +999,7 @@ let classify_label = (sort: Sort.t, label: Label.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
+ * same_label_rank). Sorts with no registered paren row (Rul, PRul, Mod,
  * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
  * (Parens, Any) with the op fallback mold. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>
@@ -941,7 +1011,8 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Prop)
   | Drv(Exp)
   | Drv(Pat)
-  | Drv(Typ) => (Compound(Parens), sort)
+  | Drv(Typ)
+  | Proof => (Compound(Parens), sort)
   | _ => classify_label(sort, Token.tuple_lbl)
   };
 

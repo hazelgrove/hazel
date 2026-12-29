@@ -28,10 +28,23 @@ let is_symbolic = (t: Token.t): bool =>
 let spaced = (t: Token.t): bool =>
   Token.is_keyword(t) || List.mem(["|", "=>"], t, ~equal=String.equal);
 
+/* True if placing `next` directly after `prev` would merge its leading
+ * character into `prev` under Hazel's incremental lexer (e.g. `@<` + `+`
+ * -> `@<+`, or `>` + `.` -> `>.`). Mirrors `Parser.boundary_merges`. */
+let would_glom = (prev: Token.t, next: Token.t): bool =>
+  switch (Token.to_list(next)) {
+  | [first_char, ..._] =>
+    Token.is_potential_token(Token.append(prev, first_char))
+  | [] => false
+  };
+
 /* Junctions where canonicalization deletes spacing entirely */
 let tight_junction = (prev: Token.t, next: Token.t): bool =>
-  List.mem(tight_after, prev, ~equal=String.equal)
-  || List.mem(tight_before, next, ~equal=String.equal);
+  !would_glom(prev, next)
+  && (
+    List.mem(tight_after, prev, ~equal=String.equal)
+    || List.mem(tight_before, next, ~equal=String.equal)
+  );
 
 /* An application/indexing opener: a `(`/`[` tile that takes a left
  * operand (concave left nib) hugs that operand: `f (x)` -> `f(x)`.
@@ -96,8 +109,10 @@ let canonical_sep =
   };
 
 let needs_space = (prev: Token.t, next: Token.t): bool =>
-  if (List.mem(tight_after, prev, ~equal=String.equal)
-      || List.mem(tight_before, next, ~equal=String.equal)) {
+  if (would_glom(prev, next)) {
+    true;
+  } else if (List.mem(tight_after, prev, ~equal=String.equal)
+             || List.mem(tight_before, next, ~equal=String.equal)) {
     false;
   } else if (spaced(prev) || spaced(next)) {
     true;

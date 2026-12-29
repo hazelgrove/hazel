@@ -71,12 +71,8 @@ let ( let* ) = (x: unboxed('a), f: 'a => unboxed('b)): unboxed('b) =>
 let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   (request, expr) => {
     switch (request, DHExp.term_of(expr)) {
-    /* $e and $v could have any type, but are indet */
-    | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
-      IndetMatch
-
-    /* proofs can also have any type, but are indet */
-    | (_, ProofObject(_)) => IndetMatch
+    /* A wildcard could have any type, but is indet */
+    | (_, Wildcard(_)) => IndetMatch
 
     /* TupLabels can be anything except for tuplabels with unmatching labels */
     | (TupLabel(tuplabel), TupLabel(_, e)) =>
@@ -246,6 +242,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
         TupleExtension(_) |
         Dot(_) |
         UnOp(_) |
+        Standard(_) |
         BinOp(_) |
         LivelitName(_) |
         Match(_) |

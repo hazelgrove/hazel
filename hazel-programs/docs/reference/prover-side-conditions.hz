@@ -1,0 +1,23 @@
+# SIDE CONDITIONS #
+
+# A rule stated P ==> Q rewrites only where P holds, so citing it #
+# adds P as a condition of the step. The checker records each #
+# condition, and discharges it from the facts in scope or by #
+# evaluation. One it can't discharge stays open: the theorem reads #
+# incomplete, 1 open, and the step's row has a red circle. Click #
+# the circle to see the condition and ways to add it. #
+theorem plus_zero = forall x: Int -> x > 1 ==> x + 0 == x proof
+  assume h = x > 1 => at x + 0 do algebra x end end; rewrite refl end
+in
+theorem stays_open = forall z: Int -> z + 0 == z proof
+  at z + 0 do rewrite plus_zero end end; rewrite refl end
+in
+
+# For a statement P ==> Q, assume h = P => makes P a fact named h #
+# for the rest of the proof, and the fact discharges the condition. #
+# have h = P proof ... => proves a fact named h on the way. #
+theorem discharged = forall z: Int -> z > 1 ==> z + 0 == z proof
+  assume big = z > 1 =>
+  at z + 0 do rewrite plus_zero end end; rewrite refl end
+in
+¿

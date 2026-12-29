@@ -6,10 +6,13 @@ type t =
   | Typ(Typ.cls)
   | TPat(TPat.cls)
   | Rul(Rul.cls)
+  | PRul(PRul.cls)
   | Secondary(Secondary.cls)
   | Mod(Mod.cls)
   | Sig(Sig.cls)
-  | MPat(MPat.cls);
+  | MPat(MPat.cls)
+  | HypPat(HypPat.cls)
+  | Proof(Proof.cls);
 
 let show = (cls: t) =>
   switch (cls) {
@@ -19,10 +22,13 @@ let show = (cls: t) =>
   | Typ(cls) => Typ.show_cls(cls)
   | TPat(cls) => TPat.show_cls(cls)
   | Rul(cls) => Rul.show_cls(cls)
+  | PRul(cls) => PRul.show_cls(cls)
   | Secondary(cls) => Secondary.show_cls(cls)
   | Mod(cls) => Mod.show_cls(cls)
   | Sig(cls) => Sig.show_cls(cls)
   | MPat(cls) => MPat.show_cls(cls)
+  | HypPat(cls) => HypPat.show_cls(cls)
+  | Proof(cls) => Proof.show_cls(cls)
   };
 
 /* What the parts of a form whose types must meet are called, for messages. */

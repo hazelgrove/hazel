@@ -26,7 +26,7 @@ let compare_fun_errors = (map: Statics.Map.t): int =>
      );
 
 /* What the stepper and result editors run: their terms may come from a
-   theorem's statement. */
+   theorem's statement or proof. */
 let statics_stepper = term =>
   fst(
     Statics.mk(
@@ -92,16 +92,16 @@ let tests = (
     ),
     warns(
       "forall in a theorem statement is quiet",
-      {|theorem t = forall x -> x == x in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
       0,
     ),
     no_errors(
       "forall in a theorem statement is not an error",
-      {|theorem t = forall x -> x == x in 0|},
+      {|theorem t = forall x -> x == x proof at x == x do rewrite refl end end in 0|},
     ),
     warns(
       "forall after a theorem's `in` warns",
-      {|theorem t = true in forall x -> true|},
+      {|theorem t = true proof ? in forall x -> true|},
       1,
     ),
     compares_fun(
@@ -116,7 +116,7 @@ let tests = (
     ),
     no_errors(
       "function == in a theorem statement is not an error",
-      {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) in 0|},
+      {|theorem t = (fun x -> x + 1) == (fun x -> 1 + x) proof ? in 0|},
     ),
     no_errors(
       "function != in a theorem statement is not an error",
@@ -124,7 +124,7 @@ let tests = (
     ),
     warns(
       "let before theorem: only the outer forall warns",
-      {|let p = forall x -> x == x in theorem t = forall y -> y == y in 0|},
+      {|let p = forall x -> x == x in theorem t = forall y -> y == y proof ? in 0|},
       1,
     ),
     warns(
@@ -152,24 +152,6 @@ let tests = (
       0,
     ),
     warns(
-      "forall in proof_of type is quiet",
-      {|let f = fun (p : proof_of forall x -> x == x end) -> 0 in f|},
-      0,
-    ),
-    no_errors(
-      "function == in proof_of ascription is not an error",
-      {|theorem t = (fun x -> x) == (fun x -> x) in (t : proof_of (fun x -> x) == (fun x -> x) end)|},
-    ),
-    warns(
-      "forall in proof_object is quiet",
-      {|proof_object forall x -> x == x end|},
-      0,
-    ),
-    no_errors(
-      "function == in proof_object is not an error",
-      {|proof_object (fun x -> x) == (fun x -> x) end|},
-    ),
-    warns(
       "autolabeled singleton tuple in theorem: forall is quiet",
       {|let f : (a=Bool) -> Bool = fun (a=b) -> b in theorem t = f(forall x -> x == x) in 0|},
       0,
@@ -177,6 +159,11 @@ let tests = (
     no_errors(
       "autolabeled singleton tuple in theorem: function == is not an error",
       {|let f : (a=Bool) -> Bool = fun (a=b) -> b in theorem t = f((fun x -> x) == (fun x -> x)) in 0|},
+    ),
+    warns(
+      "forall inside a proof is quiet",
+      {|theorem t = true proof at (forall x -> x == x) do rewrite refl end end in 0|},
+      0,
     ),
     warns(
       ~statics_of=statics_stepper,

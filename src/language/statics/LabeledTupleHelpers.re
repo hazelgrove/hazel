@@ -95,7 +95,6 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
             | Parens(_)
             | Projector(_)
             | Poly(_)
-            | ProofOf(_)
             | ProdProjection(_)
             | ProdExtension(_)
             | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)

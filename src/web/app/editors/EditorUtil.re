@@ -22,6 +22,7 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | DynamicErrorHole(_)
   | Undefined
   | Deferral(_)
+  | Wildcard(_)
   | Atom(_)
   | DrvQuote(_)
   | ListLit(_)
@@ -50,10 +51,10 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | ListConcat(_)
   | LivelitName(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Asc(_)
-  | ProofObject(_)
   | Module(_)
   | ModuleExp(_)
   | Match(_) => mk_fresh(Seq(e1, e2))
@@ -66,9 +67,9 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | Let(p, edef, ebody) =>
     let ebody' = append_exp(ebody, e2);
     mk(Let(p, edef, ebody'), e1);
-  | Theorem(p, thm, ebody) =>
+  | Theorem(p, thm, pf, ebody) =>
     let ebody' = append_exp(ebody, e2);
-    mk(Theorem(p, thm, ebody'), e1);
+    mk(Theorem(p, thm, pf, ebody'), e1);
   | TyAlias(tp, tdef, ebody) =>
     let ebody' = append_exp(ebody, e2);
     mk(TyAlias(tp, tdef, ebody'), e1);

@@ -64,6 +64,7 @@ module Utils = {
     switch (Exp.term_of(term)) {
     | Fun(_, e, _, _)
     | UnOp(_, e)
+    | Standard(e)
     | Test(e)
     | Parens(e)
     | Filter(_, e)
@@ -96,13 +97,13 @@ module Utils = {
     | MultiHole(_)
     | DynamicErrorHole(_, _)
     | Deferral(_)
+    | Wildcard(_)
     | Atom(_)
     | Constructor(_, _)
     | LivelitName(_)
     | TyAlias(_)
     | ExplicitNonlabel
-    | Theorem(_, _, _)
-    | ProofObject(_)
+    | Theorem(_, _, _, _)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)
@@ -225,9 +226,12 @@ module Namer = {
     | Constructor(name, _)
     | Label(name) => name
     | Parens(pat)
-    | Asc(pat, _) => mk_name_from_pat(pat)
+    | Asc(pat, _)
+    | Standard(pat, _) => mk_name_from_pat(pat)
     | Cons(pat1, pat2) =>
       mk_name_from_pat(pat1) ++ "::" ++ mk_name_from_pat(pat2)
+    | Add(pat1, pat2) =>
+      mk_name_from_pat(pat1) ++ "+" ++ mk_name_from_pat(pat2)
     | Tuple(pats) =>
       "("
       ++ String.concat(~sep=", ", List.map(~f=mk_name_from_pat, pats))

@@ -156,9 +156,19 @@ let exp_mark_to_string =
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free(name) => "Variable " ++ name ++ " is not bound"
+  | FreeHypothesis(name) => "Hypothesis " ++ name ++ " is not in scope"
+  | UnknownLawKind(kind) =>
+    "`" ++ kind ++ "` is not a kind of law. The kinds are " ++ Law.kind_names
+  | NotALaw(kind, mismatch) => Law.mismatch_message(kind, mismatch)
+  | AxiomSlotNotHypothesis(_) => "Axiom slot must reference a hypothesis by name"
+  | StandardFactOutsideForall => "Only a proof's forall step can name its binder's standardness fact"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
   | IsDeferral(_) => "Unused deferral"
+  | IsWildcard(w) =>
+    "Wildcard "
+    ++ Exp.wildcard_token(w)
+    ++ " is only allowed in a filter or selector"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"
@@ -192,9 +202,9 @@ let exp_mark_to_string =
   | DotOperatorRequiresTuple => "Expected a tuple"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
+  | BadAddPattern(NoConstant) => "Addition pattern needs a number on one side"
+  | BadAddPattern(Float) => "Addition patterns match whole numbers, not floats"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
   | LabelNotFound(_, _) => "Label not found"
   | IsLivelitName({name, _}) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -329,6 +339,8 @@ let term_string_of: Info.t => string =
   | InfoMod({user_term, _}) => Print.term(Mod(user_term))
   | InfoSig({user_term, _}) => Print.term(Sig(user_term))
   | InfoMPat({user_term, _}) => Print.term(MPat(user_term))
+  | InfoHypPat({user_term, _}) => Print.term(HypPat(user_term))
+  | InfoProof({user_term, _}) => Print.term(Proof(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

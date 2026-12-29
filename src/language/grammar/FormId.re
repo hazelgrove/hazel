@@ -85,6 +85,8 @@ type family =
   | Dot
   | TupleExtension
   | Not
+  | Standard
+  | StandardFact
   | SumSingle
   | UnaryMinus
   | Comma
@@ -95,8 +97,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -141,7 +141,35 @@ type family =
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  /* Proof steps. Typing a leading delimiter expands to the first family
+     whose label starts with it, so each plain step comes before the
+     variants that share its leading token (`revert` before `revert ...
+     with`). `assume` and `have` have only their named forms. */
+  | ProofForall
+  | ProofGeneralize
+  | ProofRevert
+  | ProofImpliedBy
+  | ProofImplies
+  | ProofEqualTo
+  | ProofLe
+  | ProofLt
+  | ProofGe
+  | ProofGt
+  | ProofAxiom
+  | ProofRevertWith
+  | ProofAxiomWith
+  | ProofAxiomRev
+  | ProofAxiomRevWith
+  | ProofAlgebrite
+  | ProofEval
+  | ProofCases
+  | ProofInduction
+  | ProofHaveNamed
+  | ProofAssumeNamed
+  | ProofAlias
+  | ProofFocus
+  | ProofFocusAt;
 
 /* A form identity, sort-free: label is derived from the form alone;
  * the mold is derived from (form, sort) where sort is the tile's
@@ -202,6 +230,8 @@ let label_of_family: family => Label.t =
   | Dot => ["."]
   | TupleExtension => ["..."]
   | Not => ["!"]
+  | Standard => ["!!"]
+  | StandardFact => ["!!"]
   | SumSingle => ["+"]
   | UnaryMinus => ["-"]
   | Comma => [","]
@@ -212,8 +242,6 @@ let label_of_family: family => Label.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | ProofOf => ["proof_of", "end"]
-  | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
@@ -251,14 +279,38 @@ let label_of_family: family => Label.t =
   | Impl => ["==>"]
   | If => ["if", "then", "else"]
   | Let => ["let", "=", "in"]
-  | Theorem => ["theorem", "=", "in"]
+  | Theorem => ["theorem", "=", "proof", "in"]
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
-  | SigLet => ["let"];
+  | SigLet => ["let"]
+  | ProofForall => ["forall", "=>"]
+  | ProofImpliedBy => ["<=="]
+  | ProofImplies => ["==>"]
+  | ProofEqualTo => ["=="]
+  | ProofLe => ["<="]
+  | ProofLt => ["<"]
+  | ProofGe => [">="]
+  | ProofGt => [">"]
+  | ProofGeneralize => ["generalize", "=>"]
+  | ProofRevert => ["revert", "=>"]
+  | ProofAxiom => ["rewrite", "end"]
+  | ProofRevertWith => ["revert", "with", "=", "=>"]
+  | ProofAxiomWith => ["rewrite", "with", "=", "end"]
+  | ProofAxiomRev => ["rewriteleft", "end"]
+  | ProofAxiomRevWith => ["rewriteleft", "with", "=", "end"]
+  | ProofAlgebrite => ["algebra", "end"]
+  | ProofEval => ["step"]
+  | ProofCases => ["cases", "end"]
+  | ProofInduction => ["induction", "end"]
+  | ProofHaveNamed => ["have", "=", "proof", "=>"]
+  | ProofAssumeNamed => ["assume", "=", "=>"]
+  | ProofAlias => ["alias", "=", "=>"]
+  | ProofFocus => ["at", "do", "end"]
+  | ProofFocusAt => ["at", "index", "do", "end"];
 
 let label_of: t => Label.t =
   fun
@@ -276,6 +328,17 @@ let has_label_of = (f: t, fam: family): bool =>
 /* Every delimiter token of the grammar's compound forms. */
 let delims: list(Token.t) =
   all_of_family |> List.concat_map(~f=label_of_family) |> Token.sort_uniq;
+
+/* The prefix that writes a step's relation (`Grammar.Related`). */
+let relation_family: Relation.t => family =
+  fun
+  | Equal => ProofEqualTo
+  | ImpliedBy => ProofImpliedBy
+  | Implies => ProofImplies
+  | Le => ProofLe
+  | Lt => ProofLt
+  | Ge => ProofGe
+  | Gt => ProofGt;
 
 /* The surface family of each binary operator; bin_op_to_string
  * below reads operator spellings off these maps and the label

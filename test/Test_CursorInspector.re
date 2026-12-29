@@ -93,6 +93,8 @@ let inspect = (info: Info.t): list(token) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoHypPat(_)
+    | InfoProof(_)
     | Secondary(_) =>
       fail("the inspector's type views show types and binders")
     };
@@ -162,6 +164,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
           | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         ),

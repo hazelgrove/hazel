@@ -61,6 +61,9 @@ let is_module_or_sig: t => bool =
   | Mod(_)
   | Sig(_)
   | MPat(_)
+  | Proof(_)
+  | PRul(_)
+  | HypPat(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
@@ -71,9 +74,12 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | TPat(tm) => IdTagged.ids(tm)
   | Rul(tm) => Rul.ids(~any_ids=ids, tm)
   | Drv(tm) => Drv.Any.ids(tm)
+  | PRul(tm) => PRul.ids(~any_ids=ids, tm)
   | Mod(tm) => IdTagged.ids(tm)
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
+  | HypPat(tm) => IdTagged.ids(tm)
+  | Proof(tm) => IdTagged.ids(tm)
   | Any () => [];
 
 // Terms may consist of multiple tiles, eg the commas in an n-tuple,
@@ -95,9 +101,12 @@ let rep_id =
   | TPat(tm) => TPat.rep_id(tm)
   | Rul(tm) => Rul.rep_id(~any_ids=ids, tm)
   | Drv(tm) => Drv.Any.rep_id(tm)
+  | PRul(tm) => PRul.rep_id(~any_ids=ids, tm)
   | Mod(tm) => IdTagged.rep_id(tm)
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
+  | HypPat(tm) => IdTagged.rep_id(tm)
+  | Proof(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
 
 /* The term with the type variables in its types printed apart (see

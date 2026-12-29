@@ -25,23 +25,21 @@ let check_unused = (name, input, expected_unused) =>
     },
   );
 
-/* The theorem pattern `t`'s own Info, from statics of `input`. */
-let theorem_binder = (input, name): Info.pat => {
+/* The hypothesis-pattern Info a theorem's name gets, from statics of `input`. */
+let theorem_name = (input): Info.hyp_pat => {
   let found =
     Id.Map.fold(
       statics(parse_exp(input)),
       ~init=None,
       ~f=(~key as _id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoPat({user_term: {term: Var(n), _}, _} as p)
-          when String.equal(n, name) =>
-        Some(p)
+      | InfoHypPat(hp) => Some(hp)
       | _ => acc
       }
     );
   switch (found) {
-  | Some(p) => p
-  | None => fail("no pattern info for " ++ name)
+  | Some(hp) => hp
+  | None => fail("no hypothesis-pattern info in " ++ input)
   };
 };
 
@@ -64,7 +62,7 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: invalid pattern bindings are exempt too",
+      "theorem: a name that isn't a variable binds nothing",
       "theorem (x, y) = true in 0",
       [],
     ),
@@ -74,7 +72,7 @@ let tests = (
       ["x", "y"],
     ),
     check_unused(
-      "theorem: exemption does not use an outer binding",
+      "theorem: its name does not use an outer binding",
       "let t = 1 in theorem t = true in 0",
       ["t"],
     ),
@@ -84,35 +82,45 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: statement uses outer binding (invalid pattern)",
+      "theorem: statement uses outer binding (name not a variable)",
       "let x = 1 in theorem (a, b) = x == x in 0",
       [],
     ),
     test_case(
-      "theorem: exemption does not record its name as a use",
+      "theorem: a name that isn't a variable is a multi-hole binding nothing",
       `Quick,
       () => {
-        let t = theorem_binder("theorem t = true in 0", "t");
+        let input = "theorem (t, u) = true in t";
+        let name = theorem_name(input);
+        let body_ctx =
+          Id.Map.fold(
+            statics(parse_exp(input)),
+            ~init=None,
+            ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoExp({user_term: {term: Var("t"), _}, ctx, _}) => Some(ctx)
+            | _ => acc
+            }
+          );
         check(
           bool,
-          "t is not in its own co_ctx",
-          false,
-          CoCtx.has_any(t.co_ctx, ["t"]),
-        );
-      },
-    ),
-    test_case(
-      "theorem: binder's info has the proof type",
-      `Quick,
-      () => {
-        let t = theorem_binder("theorem t = true in t", "t");
-        check(
-          bool,
-          "t : ProofOf(...)",
+          "name is a multi-hole",
           true,
-          switch (Typ.term_of(t.ty)) {
-          | ProofOf(_) => true
-          | _ => false
+          switch (name.user_term.term) {
+          | MultiHole(_) => true
+          | Invalid(_)
+          | EmptyHole
+          | Var(_)
+          | Asc(_) => false
+          },
+        );
+        check(
+          bool,
+          "t is not a theorem in the body",
+          false,
+          switch (body_ctx) {
+          | Some(ctx) => Ctx.lookup_theorem(ctx, "t") |> Option.is_some
+          | None => fail("no info for the body's t")
           },
         );
       },
@@ -396,6 +404,40 @@ let tests = (
       "tuple extension: both operands use different variables",
       "let x = (a=1, b=2) in let y = 3 in x ... (a=y)",
       [],
+    ),
+    check_unused(
+      "theorem with a proof: a statement binder the statement uses",
+      "theorem t = forall x : [Int] -> x == x @ [] proof ? in t",
+      [],
+    ),
+    check_unused(
+      "theorem with a proof: an unused statement binder still warns",
+      "theorem t = forall (x : Int) -> true proof ? in t",
+      ["x"],
+    ),
+    check_unused(
+      "proof: induction case binders",
+      {|theorem t = forall x : [Int] -> x == x @ [] proof
+induction x
+| [] => at [] @ [] do step end; at $e do step end
+| u :: us => at u :: us @ [] do step end
+end in t|},
+      [],
+    ),
+    check_unused(
+      "proof: forall binders",
+      "theorem t = forall (x : Int) -> forall (y : Int) -> x + y == y + x proof forall x => forall z => ? in t",
+      [],
+    ),
+    check_unused(
+      "proof: fact names",
+      "theorem t = forall (x : Int) -> x == 1 ==> x == 1 proof forall x => assume h = x == 1 => alias k = h => ? in t",
+      [],
+    ),
+    check_unused(
+      "proof: an ordinary binding still warns",
+      "let y = 1 in theorem t = forall (x : Int) -> x == x proof forall x => ? in t",
+      ["y"],
     ),
   ],
 );

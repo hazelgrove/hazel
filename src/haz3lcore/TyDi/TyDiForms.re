@@ -141,6 +141,8 @@ module Typ = {
             InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
             InfoSig(_) |
             InfoMPat(_) |
+            InfoHypPat(_) |
+            InfoProof(_) |
             Secondary(_),
           )
         | None => None

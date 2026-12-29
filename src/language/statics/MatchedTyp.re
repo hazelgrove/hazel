@@ -29,7 +29,6 @@ let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   | Parens(_)
   | Projector(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => ty

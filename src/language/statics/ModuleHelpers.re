@@ -307,12 +307,14 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
       | ListLit(_)
       | Constructor(_)
       | Cons(_)
+      | Add(_)
       | Tuple(_)
       | Label(_)
       | TupLabel(_)
       | Parens(_)
       | Projector(_)
-      | Asc(_) => None
+      | Asc(_)
+      | Standard(_) => None
       };
     };
     annotate_name(pat) |> Option.value(~default=pat);
@@ -325,12 +327,14 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
+  | Add(_)
   | Tuple(_)
   | Label(_)
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
-  | Asc(_) => pat
+  | Asc(_)
+  | Standard(_) => pat
   };
 
 let wrap_item =

@@ -29,6 +29,11 @@ type error_builtin =
   | Exactly2Arguments;
 
 [@deriving (show({with_path: false}), sexp, yojson, eq)]
+type bad_add_pattern =
+  | NoConstant
+  | Float;
+
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type tpat_shadow_src =
   | BaseTyp
   | TyAlias
@@ -61,8 +66,8 @@ type t =
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
+  | BadAddPattern(bad_add_pattern)
   | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
@@ -94,6 +99,7 @@ type t =
       typ: Typ.t,
     })
   | IsDeferral(Exp.deferral_position)
+  | IsWildcard(Grammar.wildcard)
   | FreeConstructor(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))
@@ -101,7 +107,14 @@ type t =
   | ExpectedConstructor
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
-  | DuplicateVar(string, Typ.t);
+  | DuplicateVar(string, Typ.t)
+  | FreeHypothesis(Var.t)
+  | AxiomSlotNotHypothesis(Grammar.any_t(IdTagged.IdTag.t))
+  /* `p !! h` outside a proof's `forall` step, the one place a binder can
+   * name its standardness fact. */
+  | StandardFactOutsideForall
+  | UnknownLawKind(string)
+  | NotALaw(LawKind.t, Law.mismatch);
 
 /* Declaration-order tag index, derived by ppx_variants_conv. */
 let compare = (a: t, b: t): int =>

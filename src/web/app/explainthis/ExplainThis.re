@@ -344,7 +344,7 @@ let expander_deco =
         TermData.extreme_measures(
           id,
           editor.syntax.term_data,
-          editor.syntax.measured,
+          Haz3lcore.CachedSyntax.measured(editor.syntax),
         )
       ) {
       | Some((origin, _)) => origin
@@ -845,6 +845,9 @@ let decide =
     | _ => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHypPat(_)) => Prose("Hypothesis name")
+  | Some(InfoProof({user_term, _})) =>
+    message_single(ProofDoc.single(user_term))
   | Some(InfoExp({cls: Mod(ModLet), _})) =>
     message_single(ModLetDecl.single)
   | Some(InfoExp({cls: Mod(ModType), _})) =>
@@ -880,7 +883,19 @@ let decide =
         get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
+      | Wildcard(AnyExp) =>
+        Markdown(
+          "In a stepper filter's pattern or a focus selector, `$e` matches any expression.",
+        )
+      | Wildcard(AnyValue) =>
+        Markdown(
+          "In a stepper filter's pattern or a focus selector, `$v` matches any value.",
+        )
       | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
+      | Standard(_) =>
+        Prose(
+          "Standardness: `!!e` holds when `e` evaluates to a value whose parts are standard. A function is standard when it gives a standard result on every standard argument.",
+        )
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
       | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
@@ -985,6 +1000,16 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_cons(~hd_id, ~tl_id, ~pat_id, ~body_id),
           );
+        | Add(left, right) =>
+          leveled(
+            ~fallback=basic,
+            FunctionExp.functions_add(
+              ~left_id=Pat.rep_id(left),
+              ~right_id=Pat.rep_id(right),
+              ~pat_id,
+              ~body_id,
+            ),
+          )
         | Var(var) =>
           leveled(
             ~fallback=basic,
@@ -1052,7 +1077,8 @@ let decide =
         | Label(_)
         | ExplicitNonlabel
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_)
+        | Standard(_) => NoDoc // Shouldn't get hit?
         };
       | Label(name) => get_message(LabelTerm.labels(name))
       | TupLabel(l, e) =>
@@ -1165,6 +1191,16 @@ let decide =
             ~fallback=basic,
             LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id),
           );
+        | Add(left, right) =>
+          leveled(
+            ~fallback=basic,
+            LetExp.lets_add(
+              ~def_id,
+              ~left_id=Pat.rep_id(left),
+              ~right_id=Pat.rep_id(right),
+              ~pat_id,
+            ),
+          )
         | Var(var) =>
           leveled(
             ~fallback=basic,
@@ -1239,16 +1275,15 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_)
+        | Standard(_) => NoDoc // Shouldn't get hit?
         };
-      | Theorem(pat, thm, body) =>
+      | Theorem(pat, thm, pf, body) =>
         let pat_id = IdTagged.rep_id(pat);
         let thm_id = IdTagged.rep_id(thm);
+        let proof_id = IdTagged.rep_id(pf);
         let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
-      | ProofObject(exp) =>
-        let typ_id = IdTagged.rep_id(exp);
-        get_message(ProofObjectExp.proof_of_exps(~typ_id));
+        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~proof_id, ~body_id));
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);
@@ -1485,6 +1520,10 @@ let decide =
         );
       | _ => basic(ListPat.cons(~hd_id, ~tl_id))
       };
+    | Add(left, right) =>
+      get_message(
+        AddPat.add(~left_id=Pat.rep_id(left), ~right_id=Pat.rep_id(right)),
+      )
     | Var(v) => get_message(TerminalPat.var(v))
     | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
     | Label(name) => get_message(LabelTerm.labels(name))
@@ -1534,6 +1573,10 @@ let decide =
       let typ_id = IdTagged.rep_id(typ);
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
+    | Standard(_) =>
+      Prose(
+        "In a proof's `forall` step, `x !! h` introduces `x` and names `h` the fact that it is standard, `!!x`.",
+      )
     | Parens(_)
     | Projector(_) =>
       // Shouldn't be hit?
@@ -1564,9 +1607,6 @@ let decide =
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
       get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
-    | ProofOf(exp) =>
-      let body_id = IdTagged.rep_id(exp);
-      get_message(ProofOfTyp.proof_of(~body_id));
     | Arrow(arg, result) =>
       let arg_id = IdTagged.rep_id(arg);
       let result_id = IdTagged.rep_id(result);

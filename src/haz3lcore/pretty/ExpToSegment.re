@@ -253,6 +253,7 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | DrvQuote(_)
   | EmptyHole
   | Deferral(_)
+  | Wildcard(_)
   | ExplicitNonlabel
   | BuiltinFun(_)
   | Undefined
@@ -267,7 +268,6 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
-  | ProofObject(_)
   | Module(_)
   | Match(_) => Precedence.max
 
@@ -275,7 +275,8 @@ let rec external_precedence = (exp: Exp.t): Precedence.t => {
   | Ap(Forward, _, _)
   | DeferredAp(_)
   | TypAp(_) => Precedence.ap
-  | UnOp(Bool(Not), _) => Precedence.not_
+  | UnOp(Bool(Not), _)
+  | Standard(_) => Precedence.not_
   | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), _) => Precedence.neg
   | Cons(_) => Precedence.cons
   | Ap(Reverse, _, _) => Precedence.eqs
@@ -324,8 +325,10 @@ let external_precedence_pat = (dp: Pat.t) =>
 
   // Other forms
   | Cons(_) => Precedence.cons
+  | Add(_) => Precedence.plus
   | Ap(_) => Precedence.ap
   | Asc(_) => Precedence.asc
+  | Standard(_) => Precedence.eqs
   | Tuple([]) => Precedence.max // the atomic () token (#2296)
   | Tuple(_) => Precedence.comma
 
@@ -351,7 +354,6 @@ let external_precedence_typ = (tp: Typ.t) =>
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
-  | ProofOf(_)
   | List(_) => Precedence.max
 
   // Other forms
@@ -373,9 +375,55 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Sig(_) => Precedence.min
   };
 
+/* Only the wrapping forms, whose body extends to the end of the enclosing
+   proof, and `;` can be broken by a following tile. Every other proof is a
+   leaf or closed by `end`. */
+let external_precedence_proof = (p: Proof.t) =>
+  switch (Annotated.term_of(p)) {
+  | EmptyHole
+  | Invalid(_)
+  | Parens(_)
+  | AxiomStep(_)
+  | AlgebriteStep(_)
+  | EvalStep
+  | Focus(_)
+  | Cases(_, _)
+  | Induction(_, _) => Precedence.max
+  | Seq(_, _) => Precedence.semi
+  | Related(_) => Precedence.impl
+  | Forall(_, _)
+  | Assume(_, _, _)
+  | Alias(_, _, _)
+  | Generalize(_, _)
+  | Revert(_, _, _)
+  | Have(_, _, _, _) => Precedence.fun_
+  /* Prints as a single `?` (see proof_to_pretty) */
+  | MultiHole(_) => Precedence.max
+  };
+
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
-   With Structural: never add parens here; only explicit Parens nodes in the term are emitted. */
+   With Structural: never add parens here; only explicit Parens nodes in the term are emitted.
+   A term that is already Parens is never wrapped again, even at
+   Precedence.max, or every parse/print round trip would add a layer. */
+let is_parens = (exp: Exp.t): bool =>
+  switch (Exp.term_of(exp)) {
+  | Parens(_) => true
+  | _ => false
+  };
+
+let is_parens_pat = (pat: Pat.t): bool =>
+  switch (Pat.term_of(pat)) {
+  | Parens(_) => true
+  | _ => false
+  };
+
+let is_parens_typ = (typ: Typ.t): bool =>
+  switch (Typ.term_of(typ)) {
+  | Parens(_) => true
+  | _ => false
+  };
+
 let paren_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -386,7 +434,7 @@ let paren_at =
   switch (parenthesization) {
   | Structural => exp
   | Defensive =>
-    external_precedence(exp) >= internal_precedence
+    !is_parens(exp) && external_precedence(exp) >= internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
   };
 
@@ -400,7 +448,7 @@ let paren_assoc_at =
   switch (parenthesization) {
   | Structural => exp
   | Defensive =>
-    external_precedence(exp) > internal_precedence
+    !is_parens(exp) && external_precedence(exp) > internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
   };
 
@@ -414,7 +462,8 @@ let paren_pat_at =
   switch (parenthesization) {
   | Structural => pat
   | Defensive =>
-    external_precedence_pat(pat) >= internal_precedence
+    !is_parens_pat(pat)
+    && external_precedence_pat(pat) >= internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
   };
 
@@ -428,7 +477,7 @@ let paren_pat_assoc_at =
   switch (parenthesization) {
   | Structural => pat
   | Defensive =>
-    external_precedence_pat(pat) > internal_precedence
+    !is_parens_pat(pat) && external_precedence_pat(pat) > internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
   };
 
@@ -442,7 +491,8 @@ let paren_typ_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) >= internal_precedence
+    !is_parens_typ(typ)
+    && external_precedence_typ(typ) >= internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -456,7 +506,7 @@ let paren_typ_assoc_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) > internal_precedence
+    !is_parens_typ(typ) && external_precedence_typ(typ) > internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -477,7 +527,6 @@ let rec parenthesize =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_at = paren_at(~parenthesization);
   let paren_assoc_at = paren_assoc_at(~parenthesization);
-  let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
@@ -492,6 +541,7 @@ let rec parenthesize =
   | LivelitName(_)
   //| Constructor(_) // Not indivisible because of the type annotation!
   | Deferral(_)
+  | Wildcard(_)
   | ExplicitNonlabel
   | BuiltinFun(_)
   | Tuple([])
@@ -520,7 +570,7 @@ let rec parenthesize =
     |> rewrap
   | Fun(p, e, typ, n) =>
     Fun(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       typ, // this typ is currently never output
       n,
@@ -528,7 +578,7 @@ let rec parenthesize =
     |> rewrap
   | Forall(p, e) =>
     Forall(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
     )
     |> rewrap
@@ -591,37 +641,46 @@ let rec parenthesize =
     |> rewrap
   | Let(p, e1, e2) =>
     Let(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(e1) |> paren_at(Precedence.min),
+      parenthesize_pat(p),
+      parenthesize(e1),
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | Theorem(p, thm, e) =>
+  | Theorem(p, thm, pf, e) =>
     Theorem(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(thm) |> paren_at(Precedence.min),
+      p,
+      parenthesize(thm),
+      /* Steps the stepper inserts are built, not parsed, so their
+         expressions have no Parens nodes and need defensive ones too. */
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        pf,
+      ),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | ProofObject(t) =>
-    ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       c // TODO: Parenthesize through closure
     )
     |> rewrap
+  /* A type alone in a delimited slot is bare, whatever its precedence:
+     nothing there can capture it, and `type t = (+A + B) in` doesn't
+     define its constructors. */
   | TyAlias(tp, t, e) =>
     TyAlias(
       tp,
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(t),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Use(t, e) =>
     Use(
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(t),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
@@ -629,7 +688,7 @@ let rec parenthesize =
     Ap(
       Forward,
       parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+      parenthesize(~already_paren=true, e2),
     )
     |> rewrap
   | Ap(Reverse, e1, e2) =>
@@ -642,7 +701,7 @@ let rec parenthesize =
   | TypAp(e, tp) =>
     TypAp(
       parenthesize(e) |> paren_assoc_at(Precedence.ap),
-      parenthesize_typ(tp) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(tp),
     )
     |> rewrap
   | DeferredAp(e, es) =>
@@ -655,8 +714,8 @@ let rec parenthesize =
     |> rewrap
   | If(e1, e2, e3) =>
     If(
-      parenthesize(e1) |> paren_at(Precedence.min),
-      parenthesize(e2) |> paren_at(Precedence.min),
+      parenthesize(e1),
+      parenthesize(e2),
       parenthesize(e3) |> paren_assoc_at(Precedence.if_),
     )
     |> rewrap
@@ -673,14 +732,10 @@ let rec parenthesize =
     )
     |> rewrap
   | Asc(e, _) => parenthesize(e) // skip ascription if not showing
-  | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
-  | HintedTest(e, hint) =>
-    HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
-  | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
-  | Projector(data, e) =>
-    Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
+  | Test(e) => Test(parenthesize(e)) |> rewrap
+  | HintedTest(e, hint) => HintedTest(parenthesize(e), hint) |> rewrap
+  | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
+  | Projector(data, e) => Projector(data, parenthesize(e)) |> rewrap
   | Cons(e1, e2) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
@@ -695,6 +750,8 @@ let rec parenthesize =
     |> rewrap
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
+  | Standard(e) =>
+    Standard(parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
   | UnOp(Float(Minus), e) =>
     /* Rewrite float negation as 0.0 -. e so that the segment round-trips
        correctly through MakeTerm (which parses unary - as Int(Minus)) */
@@ -728,11 +785,11 @@ let rec parenthesize =
     |> rewrap
   | Match(e, rs) =>
     Match(
-      parenthesize(e) |> paren_at(Precedence.min),
+      parenthesize(e),
       rs
       |> List.map(~f=((p, e)) =>
            (
-             parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+             parenthesize_pat(p),
              parenthesize(e) |> paren_assoc_at(Precedence.case_),
            )
          ),
@@ -785,19 +842,18 @@ and parenthesize_pat =
   // Other forms
   | Wild => pat
   | ExplicitNonlabel => pat
-  | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
-  | Projector(data, p) =>
-    Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
-    |> rewrap
+  | Parens(p) => Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
+  | Projector(data, p) => Projector(data, parenthesize_pat(p)) |> rewrap
   | Cons(p1, p2) =>
     Cons(
       parenthesize_pat(p1) |> paren_pat_at(Precedence.cons),
       parenthesize_pat(p2) |> paren_pat_assoc_at(Precedence.cons),
+    )
+    |> rewrap
+  | Add(p1, p2) =>
+    Add(
+      parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.plus),
+      parenthesize_pat(p2) |> paren_pat_at(Precedence.plus),
     )
     |> rewrap
   | Tuple(ps) =>
@@ -824,8 +880,7 @@ and parenthesize_pat =
   | Ap(p1, p2) =>
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
-      parenthesize_pat(~already_paren=true, p2)
-      |> paren_pat_at(Precedence.min),
+      parenthesize_pat(~already_paren=true, p2),
     )
     |> rewrap
   | MultiHole(xs) =>
@@ -848,6 +903,12 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
+  | Standard(p, h) =>
+    Standard(
+      parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.eqs),
+      parenthesize_pat(h) |> paren_pat_at(Precedence.eqs),
+    )
+    |> rewrap
   };
 }
 
@@ -864,7 +925,6 @@ and parenthesize_typ =
     parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
@@ -878,17 +938,9 @@ and parenthesize_typ =
   | DrvQuoteTy(_) => typ
 
   // Other forms
-  | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
-  | Projector(data, t) =>
-    Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
-    |> rewrap
-  | List(t) =>
-    List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
+  | Parens(t) => Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
+  | Projector(data, t) => Projector(data, parenthesize_typ(t)) |> rewrap
+  | List(t) => List(parenthesize_typ(t)) |> rewrap
   | Prod([]) => typ
   | Prod([t])
       when
@@ -948,12 +1000,6 @@ and parenthesize_typ =
       parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
     )
     |> rewrap
-  | ProofOf(e) =>
-    ProofOf(
-      parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
-      |> paren_at(Precedence.min),
-    )
-    |> rewrap
   | Arrow(t1, t2) =>
     Arrow(
       parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
@@ -965,10 +1011,7 @@ and parenthesize_typ =
        application's parentheses */
     Sum(
       ConstructorMap.map(
-        ts =>
-          ts
-          |> Option.map(~f=parenthesize_typ(~already_paren=true))
-          |> Option.map(~f=paren_typ_at(Precedence.min)),
+        ts => ts |> Option.map(~f=parenthesize_typ(~already_paren=true)),
         ts,
       ),
     )
@@ -1080,6 +1123,106 @@ and parenthesize_rul =
   };
 }
 
+/* Proof forms are keyword-delimited, but the expressions in their slots
+ * still need defending. Each slot is a bracketed tile child, so `min` is
+ * the right level, except a split's scrutinee, which shares its slot
+ * with the `| p => body` chain and defends at `rule_sep`. */
+and parenthesize_proof =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_ascriptions: bool,
+      ~show_filters: bool,
+      proof: Proof.t,
+    )
+    : Proof.t => {
+  let go_exp = (~level=Precedence.min, e: Exp.t): Exp.t =>
+    parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
+    |> paren_at(~parenthesization, level);
+  let go_pat = (p: Pat.t): Pat.t =>
+    parenthesize_pat(~parenthesization, ~show_ascriptions, ~show_filters, p);
+  let go =
+    parenthesize_proof(~parenthesization, ~show_ascriptions, ~show_filters);
+  let (term, rewrap: Proof.term => Proof.t) = IdTagged.unwrap(proof);
+  switch (term) {
+  | EmptyHole
+  | Invalid(_)
+  | MultiHole(_) => proof
+  | Parens(p) => Parens(go(p)) |> rewrap
+  /* `;` is right-associative and a wrapping form's body takes in every
+     step after it, so the left child needs parens when its last step is
+     a wrapping form: bare, `(a; assume h = e => b); c` would read as
+     `a; assume h = e => (b; c)`. Any other left-nested chain prints flat. */
+  | Seq(p1, p2) =>
+    let rec last_step = (p: Proof.t): Proof.t =>
+      switch (Annotated.term_of(p)) {
+      | Seq(_, q) => last_step(q)
+      | _ => p
+      };
+    let p1 = go(p1);
+    let p1 =
+      switch (parenthesization) {
+      | Defensive
+          when external_precedence_proof(last_step(p1)) >= Precedence.fun_ =>
+        Proof.fresh(Parens(p1))
+      | _ => p1
+      };
+    Seq(p1, go(p2)) |> rewrap;
+  /* A relation prefix relates only the step after it, so a longer body
+     needs parens. */
+  | Related(r, p) =>
+    let p = go(p);
+    let p =
+      switch (parenthesization) {
+      | Defensive when external_precedence_proof(p) > Precedence.impl =>
+        Proof.fresh(Parens(p))
+      | _ => p
+      };
+    Related(r, p) |> rewrap;
+  | Forall(x, body) => Forall(go_pat(x), go(body)) |> rewrap
+  | Assume(e, name, body) => Assume(go_exp(e), name, go(body)) |> rewrap
+  | Alias(x, e, body) => Alias(x, go_exp(e), go(body)) |> rewrap
+  | Generalize(e, body) => Generalize(go_exp(e), go(body)) |> rewrap
+  | Revert(e, inst, body) =>
+    Revert(
+      go_exp(e),
+      Option.map(~f=((v, i)) => (go_exp(v), go_exp(i)), inst),
+      go(body),
+    )
+    |> rewrap
+  | Have(e, name, sub, body) =>
+    Have(go_exp(e), name, go(sub), go(body)) |> rewrap
+  | AxiomStep({direction, equality, instantiation}) =>
+    AxiomStep({
+      direction,
+      equality: go_exp(equality),
+      instantiation:
+        Option.map(~f=((v, i)) => (go_exp(v), go_exp(i)), instantiation),
+    })
+    |> rewrap
+  | AlgebriteStep(e) => AlgebriteStep(go_exp(e)) |> rewrap
+  | EvalStep => proof
+  | Focus({index, selector, body}) =>
+    Focus({
+      index,
+      selector: go_exp(selector),
+      body: go(body),
+    })
+    |> rewrap
+  | Cases(scrut, cases) =>
+    Cases(
+      go_exp(~level=Precedence.rule_sep, scrut),
+      List.map(~f=((pat, body)) => (go_pat(pat), go(body)), cases),
+    )
+    |> rewrap
+  | Induction(scrut, cases) =>
+    Induction(
+      go_exp(~level=Precedence.rule_sep, scrut),
+      List.map(~f=((pat, body)) => (go_pat(pat), go(body)), cases),
+    )
+    |> rewrap
+  };
+}
+
 and parenthesize_any =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1138,13 +1281,25 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
-     Pretty-printing produces the term as-is; this is sound (never adds
-     invalid parens) but may omit disambiguating parens in nested contexts. */
+  | Proof(p) =>
+    Proof(
+      parenthesize_proof(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        p,
+      ),
+    )
+  /* Parenthesization for Drv, Mod, Sig, MPat, PRul, and Any is not yet
+     defined. Pretty-printing produces the term as-is; this is sound (never
+     adds invalid parens) but may omit disambiguating parens in nested
+     contexts. */
   | Drv(_) => any
   | Mod(_) => any
   | Sig(_) => any
   | MPat(_) => any
+  | HypPat(_) => any
+  | PRul(_) => any
   | Any(_) => any
   };
 
@@ -1985,6 +2140,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
   | Deferral(_) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
+  | Wildcard(w) =>
+    wrap(
+      exp,
+      text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Exp.wildcard_token(w)),
+    )
   | ExplicitNonlabel =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
   | ListLit([x, ...xs]) =>
@@ -2292,18 +2452,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e2 = go(e2);
     let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
     wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-  | Theorem(p, thm, e) =>
+  | Theorem(p, thm, pf, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p = hyp_pat_to_pretty(~settings: Settings.t, p)
     and+ thm = go(thm)
+    and+ pf = proof_to_pretty(~settings: Settings.t, pf)
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
-    wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
-  | ProofObject(t) =>
-    let id = exp |> Exp.rep_id;
-    let+ t = exp_to_pretty(~settings: Settings.t, t);
-    wrap(exp, [mk_form(ProofObject, id, [t])]);
+    wrap(exp, [mk_form(Theorem, id, [p, thm, pf])] @ e);
   | FixF(p, e, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -2462,6 +2619,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Not, id, [])] @ e);
+  | Standard(e) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, [mk_form(Standard, id, [])] @ e);
   | UnOp(Int(Minus) | Nat(Minus) | SInt(Minus), e) =>
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
@@ -2729,6 +2890,11 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     let+ p1 = go(p1)
     and+ p2 = go(p2);
     wrap(pat, p1 @ [mk_form(Cons, id, [])] @ p2);
+  | Add(p1, p2) =>
+    let id = pat |> Pat.rep_id;
+    let+ p1 = go(p1)
+    and+ p2 = go(p2);
+    wrap(pat, p1 @ [mk_form(Plus, id, [])] @ p2);
   | Tuple([]) =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.empty_tuple))
   | Tuple([x, ...xs]) =>
@@ -2861,6 +3027,11 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     let+ p = go(p)
     and+ t = typ_to_pretty(~settings: Settings.t, t);
     wrap(pat, p @ [mk_form(TypeAsc, id, [])] @ t);
+  | Standard(p, h) =>
+    let id = pat |> Pat.rep_id;
+    let+ p = go(p)
+    and+ h = go(h);
+    wrap(pat, p @ [mk_form(StandardFact, id, [])] @ h);
   };
 }
 and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
@@ -3106,10 +3277,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
-  | ProofOf(e) =>
-    let id = typ |> Typ.rep_id;
-    let+ e = exp_to_pretty(~settings, e);
-    wrap(typ, [mk_form(ProofOf, id, [e])]);
   | Arrow(t1, t2) =>
     let id = typ |> Typ.rep_id;
     let+ t1 = go(t1)
@@ -3270,6 +3437,68 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     )
   };
 }
+and hyp_pat_to_pretty = (~settings: Settings.t, hp: HypPat.t): pretty => {
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let id = HypPat.rep_id(hp);
+  switch (hp.term) {
+  | Invalid(t) => wrap(hp, invalid_to_pretty(id, Sort.HypPat, t))
+  | EmptyHole =>
+    switch (hole_lexeme(hp.annotation)) {
+    | Some(tok) => wrap(hp, text_to_pretty(id, Sort.HypPat, tok))
+    | None =>
+      wrap(
+        hp,
+        [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ],
+      )
+    }
+  | MultiHole(xs) =>
+    let+ xs = xs |> List.map(~f=any_to_pretty(~settings)) |> all;
+    let ids =
+      IdTagged.ids(hp) |> PadIds.pad_ids(max(0, List.length(xs) - 1));
+    let seg =
+      switch (xs) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(ids, rest, ~f=(id, x) =>
+              [
+                Grout({
+                  id,
+                  shape: Concave,
+                }),
+                ...x,
+              ]
+            ),
+          )
+      };
+    wrap(hp, seg);
+  | Var(v) => wrap(hp, text_to_pretty(id, Sort.HypPat, v))
+  | Asc(name, kind) =>
+    let (@) = concat_segment(~secondary=settings.secondary);
+    let+ name = hyp_pat_to_pretty(~settings, name)
+    and+ kind = hyp_pat_to_pretty(~settings, kind);
+    wrap(
+      hp,
+      name
+      @ [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.HypPat,
+          TypeAsc,
+          id,
+          [],
+        ),
+      ]
+      @ kind,
+    );
+  };
+}
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
@@ -3331,6 +3560,157 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
   p_just(mpat_to_seg(~settings, mp));
 }
+and proof_to_pretty = (~settings: Settings.t, p: Proof.t): pretty => {
+  let go = proof_to_pretty(~settings);
+  let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let (@) = concat_segment(~secondary=settings.secondary);
+  let mk_form = (~sort=Sort.Proof, fam, id, children) =>
+    mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  let id = p |> Proof.rep_id;
+  /* The PRul child is `<scrut> | p => body | ...`. */
+  let split = (~family: Form.family, scrut, cases) => {
+    let+ s = exp_to_pretty(~settings, scrut)
+    and+ rendered_cases: list((Segment.t, Segment.t)) =
+      cases
+      |> List.map(~f=((pat, body)) =>
+           (pat_to_pretty(~settings, pat), go(body))
+         )
+      |> all;
+    /* ids = [split tile, rule tiles...]: MakeTerm absorbs the rule tiles'
+       ids into the split's term, as with Match. */
+    let rule_ids =
+      (
+        switch (IdTagged.ids(p)) {
+        | [_, ...rest] => rest
+        | [] => []
+        }
+      )
+      |> PadIds.pad_ids(
+           ~forbidden=[id],
+           ~base=id,
+           List.length(rendered_cases),
+         );
+    let cases_seg: Segment.t =
+      List.map2_exn(
+        rule_ids, rendered_cases, ~f=(rule_id, (pat_seg, body_seg)) =>
+        [mk_form(~sort=Sort.PRul, Rule, rule_id, [pat_seg])] @ body_seg
+      )
+      |> List.concat;
+    wrap(p, [mk_form(family, id, [s @ cases_seg])]);
+  };
+  switch (p.term) {
+  | EmptyHole =>
+    switch (hole_lexeme(p.annotation)) {
+    | Some(tok) => wrap(p, text_to_pretty(id, Sort.Proof, tok))
+    | None =>
+      wrap(
+        p,
+        [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ],
+      )
+    }
+  | Invalid(s) => wrap(p, invalid_to_pretty(id, Sort.Proof, s))
+  | MultiHole(_) => wrap(p, text_to_pretty(id, Sort.Proof, "?"))
+  | Parens(inner) =>
+    let+ inner = go(inner);
+    wrap(p, [mk_form(Parens, id, [inner])]);
+  | Seq(p1, p2) =>
+    let+ s1 = go(p1)
+    and+ s2 = go(p2);
+    wrap(p, s1 @ [mk_form(CellJoin, id, [])] @ s2);
+  | Related(r, body) =>
+    let+ b = go(body);
+    wrap(p, [mk_form(FormId.relation_family(r), id, [])] @ b);
+  | Forall(x, body) =>
+    let+ x = pat_to_pretty(~settings, x)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofForall, id, [x])] @ b);
+  | Assume(e, x, body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ x = hyp_pat_to_pretty(~settings, x)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofAssumeNamed, id, [x, e])] @ b);
+  | Alias(x, e, body) =>
+    let+ x = hyp_pat_to_pretty(~settings, x)
+    and+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofAlias, id, [x, e])] @ b);
+  | Generalize(e, body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofGeneralize, id, [e])] @ b);
+  | Revert(e, None, body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofRevert, id, [e])] @ b);
+  | Revert(e, Some((v, inst)), body) =>
+    let+ e = exp_to_pretty(~settings, e)
+    and+ v = exp_to_pretty(~settings, v)
+    and+ inst = exp_to_pretty(~settings, inst)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofRevertWith, id, [e, v, inst])] @ b);
+  | Have(e, x, sub, body) =>
+    let+ x = hyp_pat_to_pretty(~settings, x)
+    and+ e = exp_to_pretty(~settings, e)
+    and+ sub = go(sub)
+    and+ b = go(body);
+    wrap(p, [mk_form(ProofHaveNamed, id, [x, e, sub])] @ b);
+  | AxiomStep({direction, equality, instantiation}) =>
+    let+ eq = exp_to_pretty(~settings, equality);
+    let inst: list(Segment.t) =
+      switch (instantiation) {
+      | None => []
+      | Some((v, e)) => [
+          exp_to_pretty(~settings, v),
+          exp_to_pretty(~settings, e),
+        ]
+      };
+    let fam: Form.family =
+      switch (direction, instantiation) {
+      | (Right, None) => ProofAxiom
+      | (Right, Some(_)) => ProofAxiomWith
+      | (Left, None) => ProofAxiomRev
+      | (Left, Some(_)) => ProofAxiomRevWith
+      };
+    wrap(p, [mk_form(fam, id, [eq, ...inst])]);
+  | AlgebriteStep(e) =>
+    let+ e = exp_to_pretty(~settings, e);
+    wrap(p, [mk_form(ProofAlgebrite, id, [e])]);
+  | EvalStep => p_just(wrap(p, [mk_form(ProofEval, id, [])]))
+  | Focus({index, selector, body}) =>
+    let+ sel = exp_to_pretty(~settings, selector)
+    and+ index =
+      switch (index) {
+      | Some({term: n, annotation}) when n > 0 =>
+        let index: Exp.t = {
+          term: Atom(Int(Bigint.of_int(n))),
+          annotation,
+        };
+        Some(exp_to_pretty(~settings, index));
+      | Some(_)
+      | None => None
+      }
+    and+ b = go(body);
+    /* `at` isn't a keyword to the spacing heuristics, which would glue
+       it to a following `(`, so the slot opens with a space unless its
+       stored whitespace already does. */
+    let sel =
+      switch (sel) {
+      | [Secondary(_), ..._] => sel
+      | _ => [Secondary(mk_space(Id.mk())), ...sel]
+      };
+    switch (index) {
+    | None => wrap(p, [mk_form(ProofFocus, id, [sel, b])])
+    | Some(index) => wrap(p, [mk_form(ProofFocusAt, id, [sel, index, b])])
+    };
+  | Cases(scrut, cases) => split(~family=ProofCases, scrut, cases)
+  | Induction(scrut, cases) => split(~family=ProofInduction, scrut, cases)
+  };
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -3341,7 +3721,10 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Mod(m) => mod_to_pretty(~settings, m)
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
+  | HypPat(hp) => hyp_pat_to_pretty(~settings, hp)
   | Rul(r) => rul_to_pretty(~settings, r)
+  | Proof(p) => proof_to_pretty(~settings, p)
+  | PRul(_)
   | Any(_) =>
     let id = any |> Any.rep_id;
     p_just([
