@@ -537,7 +537,7 @@ let path_signature_spellings =
       [
         "module M = { type Point = (Int, Int); let origin : Point = (0, 0) } in let p : M¦.Point = M.origin in p",
         "module M = { module I = { type Point = (Int, Int); let origin : Point = (0, 0) } } in let p : M.I¦.Point = M.I.origin in p",
-        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦.Point = (0,0) in p",
+        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦..Point = (0,0) in p",
         "module M : {type Point = (Int, Int); let origin : Point} = {type Point=(Int,Int); let origin=(0,0)} in module N=M in let p : N¦.Point = N.origin in p",
       ],
       ~f=code => {

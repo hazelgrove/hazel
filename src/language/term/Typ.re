@@ -7210,13 +7210,22 @@ let reduce_head = (~forms=?, ctx: Ctx.t, ty: t): (t, bool) => {
   (ty, blocked^);
 };
 
-/* What a type uses: [vars], those of the variables bound around it that matter
-   in it, and, if it is a type function, whether each of its parameters does.
+/* The relation on an argument is determined by how the body uses it.
+   A type annotation inside a proposition observes equality, even when
+   an ordinary member would only observe whether the two types meet. */
+[@deriving eq]
+type observation =
+  | Idle
+  | Compatible
+  | Exact;
+
+/* [exact] is the subset of [vars] whose uses require equality.
    [rest] answers for the parameters past those listed. */
 type usage = {
   vars: list(TyVar.t),
-  params: list(bool),
-  rest: bool,
+  exact: list(TyVar.t),
+  params: list(observation),
+  rest: observation,
 };
 
 /* A recursive definition or one of its entries. The answer to a call
@@ -7247,14 +7256,27 @@ type demand = {
    `T(a) = (x=[T([a]).x], y=a)`, only the whole and y depend on a. An
    extension uses only its surviving entries. A projection blocked on an
    abstract parameter counts the operand whole. */
-let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
+let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
   let none = {
     vars: [],
+    exact: [],
     params: [],
-    rest: false,
+    rest: Idle,
   };
   let mem = (xs, x) => List.mem(xs, x, ~equal=TyVar.equal);
   let without = (xs, ys) => List.filter(xs, ~f=x => !mem(ys, x));
+  let add = (~strict=false, used, to_) => {
+    ...to_,
+    vars: union(used.vars, to_.vars),
+    exact: union(strict ? used.vars : used.exact, to_.exact),
+  };
+  let outside = (used, names) => {
+    ...used,
+    vars: without(used.vars, names),
+    exact: without(used.exact, names),
+  };
+  let observed = (body, name) =>
+    mem(body.exact, name) ? Exact : mem(body.vars, name) ? Compatible : Idle;
   /* An alias has no variables bound on the way. Read it once in the
      original context. Under binders [scope] keeps those names abstract
      when reducing a projection, just as they are when inspecting a variable. */
@@ -7295,19 +7317,15 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
       );
     };
     /* A part with none of the variables in it needs no look. */
-    let all = (tys): usage => {
-      ...none,
-      vars:
-        List.fold(tys, ~init=[], ~f=(vars, ty) =>
-          List.exists(free_vars(ty), ~f=mem(bound))
-            ? union(here(ty).vars, vars) : vars
-        ),
-    };
+    let part = (~strict=false, acc, ty) =>
+      List.exists(free_vars(ty), ~f=mem(bound))
+        ? add(~strict, here(ty), acc) : acc;
+    let all = tys => List.fold(tys, ~init=none, ~f=part(~strict=false));
     let all_entries = entries => all(List.map(entries, ~f=TupleEntry.value));
     let whole = (): usage => {
+      ...none,
       vars: List.filter(free_vars(ty), ~f=mem(bound)),
-      params: [],
-      rest: true,
+      rest: Compatible,
     };
     let apply = (fn, arg) => {
       List.fold(
@@ -7325,16 +7343,19 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
           };
           if (TypDeferral.is_deferral(slot)) {
             (fn, [matters, ...deferred]);
-          } else if (matters) {
-            (
-              {
-                ...fn,
-                vars: union(here(slot).vars, fn.vars),
-              },
-              deferred,
-            );
           } else {
-            (fn, deferred);
+            switch (matters) {
+            | Idle => (fn, deferred)
+            | Compatible
+            | Exact => (
+                add(
+                  ~strict=equal_observation(matters, Exact),
+                  here(slot),
+                  fn,
+                ),
+                deferred,
+              )
+            };
           };
         },
       )
@@ -7366,11 +7387,14 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
     | TypAbs(tp, body) =>
       let (tp, body) = under(tp, body);
       {
-        ...body,
-        vars: without(body.vars, TPat.tyvars_of(tp)),
+        ...outside(body, TPat.tyvars_of(tp)),
         params:
           List.map(TPat.binders_of(tp), ~f=b =>
-            Option.exists(TPat.tyvar_of_utpat(b), ~f=mem(body.vars))
+            Option.value_map(
+              TPat.tyvar_of_utpat(b),
+              ~default=Idle,
+              ~f=observed(body),
+            )
           )
           @ body.params,
       };
@@ -7390,11 +7414,8 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
         },
       )
     | Poly(tp, body) =>
-      let (tp, { vars, _ }) = under(tp, body);
-      {
-        ...none,
-        vars: without(vars, TPat.tyvars_of(tp)),
-      };
+      let (tp, used) = under(tp, body);
+      add(outside(used, TPat.tyvars_of(tp)), none);
     | Parens(ty)
     | Projector(_, ty) => here(ty)
     | Path(_)
@@ -7438,7 +7459,19 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
         ),
       )
     | Sig(Closed(_) as s) =>
-      all(List.filter_map(resolved_items(s), ~f=Sig.typ_of_item))
+      List.fold(resolved_items(s), ~init=none, ~f=(acc, item) =>
+        switch (Sig.typ_of_item(item)) {
+        | None => acc
+        | Some(t) =>
+          /* At a cast a filling of a shared hole could quote any argument. */
+          let strict =
+            switch (item.term) {
+            | SigHole(_) => labels_known
+            | _ => false
+            };
+          part(~strict, acc, t);
+        }
+      )
     | Sig(Open(_)) => raise(Sig.OpenSignature)
     /* Items are read on their own, with none. */
     | TypeMember(_) => none
@@ -7447,7 +7480,10 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
        the quotation can only be compared as written. */
     | ProofOf(e) =>
       let annotations = TypWalk.annotations(e);
-      List.exists(annotations, ~f=has_open_sig) ? whole() : all(annotations);
+      let used =
+        List.exists(annotations, ~f=has_open_sig)
+          ? whole() : all(annotations);
+      add(~strict=true, used, none);
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -7521,18 +7557,16 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
             ~visits=TypWalk.under([name], visits),
             d.definition,
           );
-        let found = {
-          ...found,
-          vars: without(found.vars, [name]),
-        };
+        let found = outside(found, [name]);
         /* A function that acquires more parameters on the next
            round is a loop such as `rec T -> abs a -> T`. */
         if (!first && List.length(before.params) != List.length(found.params)) {
           d.round = (-1);
           d.used = none;
           changed := true;
-        } else if (!List.equal(Bool.equal, before.params, found.params)
-                   || !Bool.equal(before.rest, found.rest)
+        } else if (!List.equal(equal_observation, before.params, found.params)
+                   || !equal_observation(before.rest, found.rest)
+                   || List.exists(found.exact, ~f=v => !mem(before.exact, v))
                    || List.exists(found.vars, ~f=v => !mem(before.vars, v))) {
           d.used = found;
           changed := true;
@@ -7558,8 +7592,10 @@ let is_unknown = (ty: t): bool =>
   | _ => false
   };
 
-let parameter_matters = (used: usage, i: int): bool =>
+let observation = (used: usage, i: int): observation =>
   List.nth(used.params, i) |> Option.value(~default=used.rest);
+let parameter_matters = (used, i): bool =>
+  !equal_observation(observation(used, i), Idle);
 
 /* [ty] with `?` for each argument that is [idle], by its place, of a call of the
    variable [name]. */
@@ -8216,7 +8252,7 @@ and meet_terms =
   let usage_and_calls =
       ({ head: fn, args, path, _ } as call: recursive_spine) => {
     let find = () => {
-      let used = usage(ctx, call);
+      let used = usage(~labels_known=known.labels_known, ctx, call);
       /* A parameter idle in one entry can still matter to a sibling. */
       (used, List.is_empty(path) ? without_idle_calls(used, fn) : fn);
     };
@@ -8574,11 +8610,14 @@ and meet_terms =
         let slot = (i, slot1, slot2) => {
           let+ met =
             switch (
-              parameter_matters(Lazy.force(used1), i),
-              parameter_matters(Lazy.force(used2), i),
+              observation(Lazy.force(used1), i),
+              observation(Lazy.force(used2), i),
             ) {
-            | (true, true) => meet(ctx, slot1, slot2)
-            | (true, false) =>
+            | (Exact, Exact) =>
+              Option.filter(meet(ctx, slot1, slot2), ~f=is_both)
+            | (Compatible, Compatible | Exact)
+            | (Exact, Compatible) => meet(ctx, slot1, slot2)
+            | (Exact | Compatible, Idle) =>
               let is_same = same(slot1, slot2);
               Some({
                 ...is_first(slot1),
@@ -8586,7 +8625,7 @@ and meet_terms =
                 is2: is_same ? yes : no,
                 unmatched: among(bound, slot1),
               });
-            | (false, true) =>
+            | (Idle, Exact | Compatible) =>
               let is_same = same(slot1, slot2);
               Some({
                 ...is_first(slot2),
@@ -8594,7 +8633,7 @@ and meet_terms =
                 is1: is_same ? yes : no,
                 unmatched: among(bound, slot2),
               });
-            | (false, false) =>
+            | (Idle, Idle) =>
               let (left, right) = (
                 is_hole(ctx, slot1),
                 is_hole(ctx, slot2),
@@ -8939,7 +8978,15 @@ and meet_terms =
         } else {
           switch (Sig.typ_of_item(a), Sig.typ_of_item(b)) {
           | (Some(t), Some(u)) =>
-            let+ ty = part(t, u);
+            let strict =
+              switch (a.term) {
+              | SigHole(_) => true
+              | _ => false
+              };
+            let+ met =
+              Option.filter(meet(ctx, t, u), ~f=m => !strict || is_both(m));
+            note(met);
+            let ty = met.ty;
             Sig.map_typ(_ => ty, a);
           | (None, None) => Some(a)
           | (None, Some(_))
@@ -9802,9 +9849,10 @@ let rec print_written = (ty: t): string =>
     print_head(p) ++ "@<" ++ print_written(t) ++ ">"
   | Path(Narrow(p, t)) =>
     "(" ++ print_written(p) ++ " : " ++ print_written(t) ++ ")"
-  | Path(Select(t, _, label))
-  | ProdProjection(t, label) =>
+  | Path(Select(t, _, label)) =>
     print_head(t) ++ "." ++ print_written_label(label)
+  | ProdProjection(t, label) =>
+    print_head(t) ++ ".." ++ print_written_label(label)
   | ProdExtension(t, label) =>
     print_written(t) ++ " + " ++ print_written(label)
   | Label(name) => name

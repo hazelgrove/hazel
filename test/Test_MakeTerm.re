@@ -766,7 +766,11 @@ let tests =
       test_case("Operator after a missing type or pattern", `Quick, () =>
         List.iter(
           ~f=((bare, written)) => exp_check(parse_exp(written), bare),
-          [("1 : .a", "1 : ?.a"), ("fun (=a) -> 1", "fun (?=a) -> 1")],
+          [
+            ("1 : .a", "1 : ?.a"),
+            ("1 : ..a", "1 : ?..a"),
+            ("fun (=a) -> 1", "fun (?=a) -> 1"),
+          ],
         )
       ),
       /* A form keeps the sorts it has on its own where it was molded as

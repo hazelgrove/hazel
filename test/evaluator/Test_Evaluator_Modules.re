@@ -736,6 +736,12 @@ let test_manifest_holes =
             ~expected=waits,
             scope ++ project("S(Int)", "S(Bool)"),
           );
+          /* A whole item can be filled by a proposition. Its two
+             annotations must agree even where the arguments meet. */
+          check_results(
+            ~expected=waits,
+            scope ++ project("S([Int])", "S([?])"),
+          );
           check_results(
             ~expected="1",
             scope ++ "type I=Int in " ++ project("S(Int)", "S(I)"),
@@ -815,32 +821,32 @@ let test_casts_through_unknown =
         ),
         /* A sibling blocks applications and extensions until the signature is read. */
         (
-          "true:(abs a -> (x=a))(Int).x",
-          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+          "true:(abs a -> (x=a))(Int)..x",
+          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
         ),
         (
-          "true:(abs a -> { type T = a })(Int).T",
-          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int).T}).y|},
+          "true:(abs a -> { type T = a })(Int)..T",
+          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int)..T}).y|},
         ),
         (
-          "true:((x=Int) ... ()).x",
-          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ()).x}).y|},
+          "true:((x=Int) ... ())..x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ())..x}).y|},
         ),
         (
-          "true:(() ... (x=Int)).x",
-          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T).x}).y|},
+          "true:(() ... (x=Int))..x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T)..x}).y|},
         ),
         (
           "1",
-          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
         ),
         (
-          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int).T; let y:Int }).y",
-          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int).T;let y:Int}).y|},
+          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int)..T; let y:Int }).y",
+          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int)..T;let y:Int}).y|},
         ),
         (
-          "(true:(abs a -> (x=a))(Int).x, 1)",
-          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int).x, Int)}).y|},
+          "(true:(abs a -> (x=a))(Int)..x, 1)",
+          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int)..x, Int)}).y|},
         ),
         /* A proof in a cast closes over the same values as its module. */
         (
@@ -924,7 +930,7 @@ let test_casts_through_unknown =
         /* A recursive member has the same unfolding through a deferred slot. */
         (
           "[(1, true, [])]",
-          {|type R={type F(a,b)=[(a,b,R.F(_,b)(a))]} in let x:R.F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R.F(Int,Bool))])|},
+          {|type R={type F(a,b)=[(a,b,R..F(_,b)(a))]} in let x:R..F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R..F(Int,Bool))])|},
         ),
         /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
         ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
@@ -1781,13 +1787,13 @@ let check_module_steps = code => {
 let retained_module_interfaces =
   List.map(
     [
-      "({?;type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int).slot.key=1}:{type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int).slot.key;?})",
-      "({ type T(a)=(x=a);let x=1 }:{type T(a)=(x=a);let x:T(Int).x})",
-      "({module I={type T(a)=(x=a)};let x=1 }:{module I:{type T(a)=(x=a)};let x:I.T(Int).x})",
-      "({type T(a)=(x=a); type U=T(Bool).x;let y=true}:{type T(a)=(x=a); type U=T(Bool).x;let y:U})",
-      "({type T(a)=(x=a); module N={let y=true}}:{type T(a)=(x=a);module N:{let y:T(Bool).x}})",
-      "let v : {type T(a)=(x=a);let x:T(Int).x} = {type T(a)=(x=a); let x=1} in v.x",
-      "fun (v : {type T(a)=(x=a);let x:T(Int).x}) -> v.x",
+      "({?;type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int)..slot..key=1}:{type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int)..slot..key;?})",
+      "({ type T(a)=(x=a);let x=1 }:{type T(a)=(x=a);let x:T(Int)..x})",
+      "({module I={type T(a)=(x=a)};let x=1 }:{module I:{type T(a)=(x=a)};let x:I.T(Int)..x})",
+      "({type T(a)=(x=a); type U=T(Bool)..x;let y=true}:{type T(a)=(x=a); type U=T(Bool)..x;let y:U})",
+      "({type T(a)=(x=a); module N={let y=true}}:{type T(a)=(x=a);module N:{let y:T(Bool)..x}})",
+      "let v : {type T(a)=(x=a);let x:T(Int)..x} = {type T(a)=(x=a); let x=1} in v.x",
+      "fun (v : {type T(a)=(x=a);let x:T(Int)..x}) -> v.x",
       "{ ?; let x = 1 } : { let x : Int; ? }",
       "{ let x = 1; ? } : { let x : Int; ? }",
       "{ ?; type T = Int } : { type T = Int; ? }",

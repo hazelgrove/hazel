@@ -570,7 +570,7 @@ let analytic_expectation_regressions =
         "type S = + A + B(Float) in (B(-5) : S)",
         "{} : (poly (x) -> (abs (y) -> ()))",
         "{} : (poly x -> ?)",
-        "[] : (rec x -> ().x)(_, ())",
+        "[] : (rec x -> ()..x)(_, ())",
         "[] : ?(_)",
         "theorem y = () in y",
         "proof_object () end",

@@ -42,6 +42,7 @@ and ty =
   | Rec(string, ty)
   /* None for a deferred slot */
   | Ap(ty, list(option(ty)))
+  | ModuleEntry(string, string)
   | Entry(ty, string)
   | Extend(ty, ty)
   | Signature(member, ty);
@@ -136,8 +137,8 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
   | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
   | Entry(Rec(x, Record(ts)), l) =>
     entries(ts, ts => Entry(Rec(x, Record(ts)), l))
-  /* What a module exports is no type of its own. */
-  | Entry(_) => []
+  | Entry(_)
+  | ModuleEntry(_) => []
   };
 };
 
@@ -190,7 +191,8 @@ module Print = {
           };
         "{ " ++ item ++ " }";
       }
-    | Entry(t, l) => typ(t) ++ "." ++ l;
+    | ModuleEntry(m, l) => m ++ "." ++ l
+    | Entry(t, l) => typ(t) ++ ".." ++ l;
 
   let decl = ({ name, params, def, _ }) =>
     "type " ++ name ++ parameters(params) ++ " = " ++ typ(def);
@@ -474,7 +476,7 @@ module Gen = {
             (inside, [d, ...ds]);
           },
         );
-      let entries = List.map(ds, ~f=d => (Entry(Var(m), d.name), d.kind));
+      let entries = List.map(ds, ~f=d => (ModuleEntry(m, d.name), d.kind));
       (
         Module(m, List.rev(ds)),
         {
@@ -495,7 +497,7 @@ module Gen = {
   /* Name a definition locally or take it out of a module. */
   let named = (d, m, from_module) =>
     from_module
-      ? (Module(m, [d]), Entry(Var(m), d.name))
+      ? (Module(m, [d]), ModuleEntry(m, d.name))
       : (Alias(d), Var(d.name));
 
   /* Each choice preserves the given closed type, so a client can compare
@@ -615,7 +617,7 @@ module Gen = {
       let (first, fn): (item, ty) =
         choice == 5
           ? (Alias(d), Var(d.name))
-          : (Module("M", [d]), Entry(Var("M"), d.name));
+          : (Module("M", [d]), ModuleEntry("M", d.name));
       let rec use = (fn: ty, kind: TypKind.t) =>
         switch (kind) {
         | Arrow(ks, result) =>
@@ -655,6 +657,7 @@ module Shrink = {
       | Abs(_)
       | Rec(_)
       | Ap(_)
+      | ModuleEntry(_)
       | Entry(_) => empty
       | Parens(t) => return(t)
       | List(_)
@@ -1437,7 +1440,7 @@ let deferred_entry =
          unbound u is not the binder of the same name further in. */
       let errors = binder =>
         Printf.sprintf(
-          "type A = (x=u, y=A.x(Int), z=poly %s -> A.x.a) in 0",
+          "type A = (x=u, y=A..x(Int), z=poly %s -> A..x..a) in 0",
           binder,
         )
         |> Test_Statics_ParameterizedTypes.parse_menhir_exp
@@ -1450,18 +1453,18 @@ let deferred_entry =
       );
       List.iter(
         [
-          "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
-          "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
-          "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
+          "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self..x))..y = ? in 0",
+          "type D = rec R -> R in let x : (rec S -> (y=[S..x], x=D(_)))..y = ? in 0",
+          "let x : (rec S -> (x=(rec R -> R)(_), y=S..x, z=S..y))..z = ? in 0",
         ],
         ~f=check(["Type parameter application: TypKindMismatch"]),
       );
       List.iter(
         [
-          "type A = (a=A.a) in type D = rec R -> A.a in let x : D(_) = 1 in 0",
-          "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_), b=S.a)).b = 1 in 0",
-          "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_, _), b=S.a, c=[S.b])).c = [1] in 0",
-          "type A(t) = (a=A(t).b(_), b=A(t).a) in 0",
+          "type A = (a=A..a) in type D = rec R -> A..a in let x : D(_) = 1 in 0",
+          "type A = (a=A..a) in type D = rec R -> A..a in let x : (rec S -> (a=D(_), b=S..a))..b = 1 in 0",
+          "type A = (a=A..a) in type D = rec R -> A..a in let x : (rec S -> (a=D(_, _), b=S..a, c=[S..b]))..c = [1] in 0",
+          "type A(t) = (a=A(t)..b(_), b=A(t)..a) in 0",
         ],
         ~f=check(["Tuple projection: TypEntryDependsOnItself"]),
       );
@@ -1537,16 +1540,20 @@ let taking_from_a_parameter = {
   let around = [
     ("", ""),
     ("(", ")"),
-    ("(b=", ").b"),
-    ("(c=Int, b=", ").b"),
-    ("((b=", ") ... (c=Int)).b"),
-    ("((c=Int) ... (b=", ")).b"),
-    ("{ type Q = ", " }.Q"),
+    ("(b=", ")..b"),
+    ("(c=Int, b=", ")..b"),
+    ("((b=", ") ... (c=Int))..b"),
+    ("((c=Int) ... (b=", "))..b"),
+    ("{ type Q = ", " }..Q"),
     ("Id(", ")"),
     ("First(", ", Int)"),
-    ("At(", ").b"),
+    ("At(", ")..b"),
   ];
-  let takes = [("", ".a"), ("(", " ... (a=Int))"), ("((a=Int) ... ", ")")];
+  let takes = [
+    ("", "..a"),
+    ("(", " ... (a=Int))"),
+    ("((a=Int) ... ", ")"),
+  ];
   let programs = [
     ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
     ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
@@ -1625,9 +1632,9 @@ let through_a_fold =
     "What is taken from a parameter in a fold is an error", `Quick, () =>
     List.iter(
       [
-        "type Fst(p) = (b=p).b.a in let x : Fst((a=Int)) = true in x",
-        "type Fst(p) = (b=^^fold(p)).b.a in let x : Fst((a=Int)) = true in x",
-        "type Fst(p) = (^^fold((b=p)).b ... (a=Int)).a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (b=p)..b..a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (b=^^fold(p))..b..a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (^^fold((b=p))..b ... (a=Int))..a in let x : Fst((a=Int)) = true in x",
       ],
       ~f=program =>
       Alcotest.(check(list(string)))(
@@ -1646,8 +1653,8 @@ let through_a_type_function =
     () =>
     List.iter(
       [
-        "type M(a) = { type T = a } in (1 : M.T)",
-        "type P(a) = (b=a) in (1 : P.b)",
+        "type M(a) = { type T = a } in (1 : M..T)",
+        "type P(a) = (b=a) in (1 : P..b)",
       ],
       ~f=program =>
       Alcotest.(check(list(string)))(
@@ -1675,7 +1682,7 @@ let from_an_unknown_type =
     "Only a hole may have entries: what is unknown for an error has that error",
     [
       (
-        "1 : Int(Int).a",
+        "1 : Int(Int)..a",
         ["Type parameter application: TypParamApplyNonArrowKind"],
       ),
       (
@@ -1683,24 +1690,24 @@ let from_an_unknown_type =
         ["Type parameter application: TypParamApplyArityMismatch"],
       ),
       (
-        "type F(p) = p(Int).b in 1",
+        "type F(p) = p(Int)..b in 1",
         ["Type parameter application: TypParamApplyNonArrowKind"],
       ),
       (
-        "type Q = Int in let x : Q(Int).b = 1 in x",
+        "type Q = Int in let x : Q(Int)..b = 1 in x",
         ["Type parameter application: TypParamApplyNonArrowKind"],
       ),
       (
-        "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+        "type P(a, b) = (x=a) in (1 : P(Int, _)..x)",
         ["Type parameter application: TypKindMismatch"],
       ),
-      ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+      ("type A = A..b in 1", ["Type variable: TypWantProduct"]),
       (
-        "type A(p) = A(Int).b in 1",
+        "type A(p) = A(Int)..b in 1",
         ["Type parameter application: TypWantProduct"],
       ),
       (
-        "let a : (Int Bool).x = 1 in a",
+        "let a : (Int Bool)..x = 1 in a",
         [
           "Broken type: TypParseFailure",
           "Parenthesized type: TypParseFailure",
@@ -1711,18 +1718,18 @@ let from_an_unknown_type =
         ["Module reference: TypFreeTypeVariable"],
       ),
       ("1 : Nope.b", ["Module reference: TypFreeTypeVariable"]),
-      ("1 : (Nope ... (b=Int)).b", ["Type variable: TypFreeTypeVariable"]),
-      ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+      ("1 : (Nope ... (b=Int))..b", ["Type variable: TypFreeTypeVariable"]),
+      ("1 : Nope(Int)..a", ["Type variable: TypFreeTypeVariable"]),
       /* A use has no error of its own. */
       (
-        "type A = (A.b ... (c=Int)) in 1 : A.d",
+        "type A = (A..b ... (c=Int)) in 1 : A..d",
         ["Type variable: TypWantProduct"],
       ),
-      ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
-      ("type T = (a=T) ... ? in 1 : T.a", []),
-      ("type T = (a=T).? in 1 : T.d", []),
-      ("1 : ?.a", []),
-      ("1 : ?(Int).a", []),
+      ("type T = (a=T)..c in 1 : T..d", ["Label: InvalidLabel"]),
+      ("type T = (a=T) ... ? in 1 : T..a", []),
+      ("type T = (a=T)..? in 1 : T..d", []),
+      ("1 : ?..a", []),
+      ("1 : ?(Int)..a", []),
     ],
   );
 
@@ -1742,24 +1749,27 @@ let recursive_entries =
           "Type variable: TypWantProduct",
         ],
       ),
-      ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
+      ("type A = (a=A..b)..a in 1", ["Type variable: TypWantProduct"]),
       (
-        "type A(t) = (a=A(t).b).a in 1",
+        "type A(t) = (a=A(t)..b)..a in 1",
         ["Type parameter application: TypWantProduct"],
       ),
       (
-        "type A = ((a=Int) ... (a=A.b)).a in 1",
+        "type A = ((a=Int) ... (a=A..b))..a in 1",
         ["Type variable: TypWantProduct"],
       ),
-      ("type A = (a=A.b, c=?).a in 1", ["Type variable: TypWantProduct"]),
-      ("type A = (b=A).b.a in 1", ["Type variable: TypWantProduct"]),
-      ("type A = (a=(b=A)).a.b.c in 1", ["Type variable: TypWantProduct"]),
-      ("type A = (a=A).a in 1", []),
+      ("type A = (a=A..b, c=?)..a in 1", ["Type variable: TypWantProduct"]),
+      ("type A = (b=A)..b..a in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A = (a=(b=A))..a..b..c in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type A = (a=A)..a in 1", []),
       ("type A = (a=Int, b=[A]) in 1", []),
-      ("type A = (a=(b=Int, c=A)).a.b in 1", []),
-      ("type A = (a=A).c.d in 1", ["Label: InvalidLabel"]),
-      ("type A = (a=?, b=A).a.c in 1", []),
-      ("type A = ((a=A) ... ?).a.b in 1", []),
+      ("type A = (a=(b=Int, c=A))..a..b in 1", []),
+      ("type A = (a=A)..c..d in 1", ["Label: InvalidLabel"]),
+      ("type A = (a=?, b=A)..a..c in 1", []),
+      ("type A = ((a=A) ... ?)..a..b in 1", []),
     ],
   );
 
@@ -1768,28 +1778,28 @@ let recursive_applications =
     "Only entries needed by the head of a type function or signature block it",
     [
       (
-        "type Id(q) = q in type A = Id(A).b in 1",
+        "type Id(q) = q in type A = Id(A)..b in 1",
         ["Type variable: TypWantProduct"],
       ),
       (
-        "type P(q) = (b=q) in type A = P(A.c).b in 1",
+        "type P(q) = (b=q) in type A = P(A..c)..b in 1",
         ["Type variable: TypWantProduct"],
       ),
       (
-        "type A = (abs q -> (b=q))(A).b.c in 1",
+        "type A = (abs q -> (b=q))(A)..b..c in 1",
         ["Type variable: TypWantProduct"],
       ),
       /* The same type, with its parameter declared and written as `abs`. */
       (
-        "type A(q) = A(q).b in 1",
+        "type A(q) = A(q)..b in 1",
         ["Type parameter application: TypWantProduct"],
       ),
       (
-        "type A = abs q -> A(q).b in 1",
+        "type A = abs q -> A(q)..b in 1",
         ["Type parameter application: TypWantProduct"],
       ),
       (
-        "type A(p) = abs q -> A(p)(q).b in 1",
+        "type A(p) = abs q -> A(p)(q)..b in 1",
         ["Type parameter application: TypWantProduct"],
       ),
       ("type A = abs q -> (a=[A(q)]) in 1", []),
@@ -1798,37 +1808,37 @@ let recursive_applications =
          cannot force a circular lookup. If there is only the value,
          the missing type is the error and A is unknown. */
       (
-        "type A = { type b = A.c }.b in 1",
+        "type A = { type b = A..c }..b in 1",
         ["Type variable: TypWantProduct"],
       ),
       (
-        "type A = { type B = Int; type a = A.b }.a in 1",
+        "type A = { type B = Int; type a = A..b }..a in 1",
         ["Type variable: TypWantProduct"],
       ),
       (
-        "type A = { let b : A.c }.b in 1",
+        "type A = { let b : A..c }..b in 1",
         ["Module member: ModuleTypeMemberNotFound"],
       ),
       (
-        "type A = { type B = Int; let a : A.b }.a in 1",
+        "type A = { type B = Int; let a : A..b }..a in 1",
         ["Module member: ModuleTypeMemberNotFound"],
       ),
-      ("type A = { type b = (c=Int); let b : A.c }.b in 1", []),
+      ("type A = { type b = (c=Int); let b : A..c }..b in 1", []),
       (
-        "type A = { type b = Int; let b : A.c }.b in 1",
+        "type A = { type b = Int; let b : A..c }..b in 1",
         ["Type variable: TypWantProduct"],
       ),
-      ("type A = A.b(Int) in 1", ["Type variable: TypWantProduct"]),
+      ("type A = A..b(Int) in 1", ["Type variable: TypWantProduct"]),
       (
-        "type A = (a=A.b, a=Int).a in 1",
+        "type A = (a=A..b, a=Int)..a in 1",
         [
           "Label: DuplicateLabel",
           "Label: DuplicateLabel",
           "Label: InvalidLabel",
         ],
       ),
-      ("type A = (a=A.b) in 1", ["Label: InvalidLabel"]),
-      ("type Drop(q) = (b=Int) in type A = Drop(A.b) in 1", []),
+      ("type A = (a=A..b) in 1", ["Label: InvalidLabel"]),
+      ("type Drop(q) = (b=Int) in type A = Drop(A..b) in 1", []),
     ],
   );
 
@@ -1838,10 +1848,10 @@ let extension_is_explained =
     `Quick,
     () =>
     Alcotest.(check(int))(
-      "(? ... (b=Int)).b",
+      "(? ... (b=Int))..b",
       1,
       Id.Map.data(
-        Test_Statics_Prelude.statics(parse_exp("1 : (? ... (b=Int)).b")),
+        Test_Statics_Prelude.statics(parse_exp("1 : (? ... (b=Int))..b")),
       )
       |> List.filter_map(~f=(info: Info.t) =>
            switch (info) {
@@ -1879,11 +1889,11 @@ let tests = (
       "A signature sees its enclosing binder at its kind and keeps recursive entries",
       [
         (
-          "let m : (rec R -> { type T = Int; let x : R.T }) = { type T = Int; let x = \"oops\" } in m",
+          "let m : (rec R -> { type T = Int; let x : R..T }) = { type T = Int; let x = \"oops\" } in m",
           ["String literal: ExpectationMismatch"],
         ),
         (
-          "type R = { type T = Int; let self : () -> R; let x : R.T } in let m : R = { type T = Int; let self = fun () -> ?; let x = \"oops\" } in m",
+          "type R = { type T = Int; let self : () -> R; let x : R..T } in let m : R = { type T = Int; let self = fun () -> ?; let x = \"oops\" } in m",
           ["String literal: ExpectationMismatch"],
         ),
         (
@@ -1899,15 +1909,15 @@ let tests = (
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
         (
-          "let x : (rec A -> { type T = Int; type U = A.T; let x : U }) = {type T = Int; type U = Int; let x = true} in x",
+          "let x : (rec A -> { type T = Int; type U = A..T; let x : U }) = {type T = Int; type U = Int; let x = true} in x",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "let m : (rec R -> { type T = Int; let x : R.T }) = { type T = Int; let x = 3 } in m",
+          "let m : (rec R -> { type T = Int; let x : R..T }) = { type T = Int; let x = 3 } in m",
           [],
         ),
         (
-          "type R = { type T = Int; let self : () -> R; let x : R.T } in let m : R = { type T = Int; let self = fun () -> ?; let x = 3 } in m",
+          "type R = { type T = Int; let self : () -> R; let x : R..T } in let m : R = { type T = Int; let self = fun () -> ?; let x = 3 } in m",
           [],
         ),
       ],
@@ -1932,7 +1942,7 @@ let tests = (
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type R = { type T = R.T; let x : T } in 1",
+          "type R = { type T = R..T; let x : T } in 1",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
@@ -1957,15 +1967,15 @@ let tests = (
       "A recursive signature exposes submodules in the middle of a path",
       [
         (
-          "type R = { module M : {type T = Int}; let r : R } in let y : R.M.T = true in y",
+          "type R = { module M : {type T = Int}; let r : R } in let y : R..M..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R = { module M : {type T = Int}; type M = {type T = Bool}; let r : R } in let y : R.M.T = true in y",
+          "type R = { module M : {type T = Int}; type M = {type T = Bool}; let r : R } in let y : R..M..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R(a) = { module M : {type T = a}; let r : R(a) } in let y : R(Int).M.T = true in y",
+          "type R(a) = { module M : {type T = a}; let r : R(a) } in let y : R(Int)..M..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
@@ -1973,11 +1983,11 @@ let tests = (
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R = { module Self : R; type T = Int; type Self = Bool } in let y : R.Self.T = true in y",
+          "type R = { module Self : R; type T = Int; type Self = Bool } in let y : R..Self..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R = { module M : {type T = Int}; type M = Bool; let r : R } in let y : R.M = true in y",
+          "type R = { module M : {type T = Int}; type M = Bool; let r : R } in let y : R..M = true in y",
           [],
         ),
         (
@@ -1994,27 +2004,27 @@ let tests = (
           ["Module projection: ExpectationMismatch"],
         ),
         (
-          "module T = {} in type T = (a = Int) ... (b = T.a) in (true : T.b)",
+          "module T = {} in type T = (a = Int) ... (b = T..a) in (true : T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T = { type a = Bool } in type T = (a=Int, b=T.a) in (true : T.b)",
+          "module T = { type a = Bool } in type T = (a=Int, b=T..a) in (true : T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T = { type a = Bool } in type T = (a=Int, b=T.a) in (1 : T.b)",
+          "module T = { type a = Bool } in type T = (a=Int, b=T..a) in (1 : T..b)",
           [],
         ),
         (
-          "module T = { type a = Bool } in (true : (rec T -> (a=Int, b=T.a)).b)",
+          "module T = { type a = Bool } in (true : (rec T -> (a=Int, b=T..a))..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T = {} in type T = (a = + X + Y(T.b), b = + Z(T.a)) in 0",
+          "module T = {} in type T = (a = + X + Y(T..b), b = + Z(T..a)) in 0",
           [],
         ),
         (
-          "module T = { type a = Bool } in module N = { type T = (a=Int, b=T.a) } in (true : N.T.b)",
+          "module T = { type a = Bool } in module N = { type T = (a=Int, b=T..a) } in (true : N.T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
@@ -2022,15 +2032,15 @@ let tests = (
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T = { type a = Bool } in type S = { type T = (a=Int, b=T.a) } in (true : S.T.b)",
+          "module T = { type a = Bool } in type S = { type T = (a=Int, b=T..a) } in (true : S..T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T = { type a = Bool } in type S = { type T = (a=Int, b=T.a) } in (1 : S.T.b)",
+          "module T = { type a = Bool } in type S = { type T = (a=Int, b=T..a) } in (1 : S..T..b)",
           [],
         ),
         (
-          "module M = {type T = Bool} in type M = {type T = Int; let x : M.T} in fun (m:M) -> (m.x : Bool)",
+          "module M = {type T = Bool} in type M = {type T = Int; let x : M..T} in fun (m:M) -> (m.x : Bool)",
           ["Module projection: ExpectationMismatch"],
         ),
       ],
@@ -2038,9 +2048,9 @@ let tests = (
     check_type_errors(
       "Only a value whose type reduces to a signature starts a path before an older type",
       [
-        ("type p = (t=Bool) in let p : p.t = true in (p : p.t)", []),
+        ("type p = (t=Bool) in let p : p..t = true in (p : p..t)", []),
         (
-          "type p = (t=Bool) in let p : Option(Int) = None in (true : p.t)",
+          "type p = (t=Bool) in let p : Option(Int) = None in (true : p..t)",
           [],
         ),
         (
@@ -2048,7 +2058,7 @@ let tests = (
           [],
         ),
         (
-          "module M = {type T = Int} in type M = (x=Bool).x in let x : M.T = 1 in x",
+          "module M = {type T = Int} in type M = (x=Bool)..x in let x : M.T = 1 in x",
           [],
         ),
         (
@@ -2056,27 +2066,27 @@ let tests = (
           [],
         ),
         (
-          "type Id(a) = a in type p = { type T = Int } in let p : Id(Bool) = true in (1 : p.T)",
+          "type Id(a) = a in type p = { type T = Int } in let p : Id(Bool) = true in (1 : p..T)",
           [],
         ),
         (
-          "type p = (t=Bool) in let p : (x=Bool) = (x=true) in (true : p.t)",
+          "type p = (t=Bool) in let p : (x=Bool) = (x=true) in (true : p..t)",
           [],
         ),
         (
-          "type t = (x = Int) in let t : (q = Bool).q = true in (true : t.x)",
+          "type t = (x = Int) in let t : (q = Bool)..q = true in (true : t..x)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type t = (x = Int) in let t : (q = Bool) ... (p = Int) = (q=true, p=1) in (true : t.x)",
+          "type t = (x = Int) in let t : (q = Bool) ... (p = Int) = (q=true, p=1) in (true : t..x)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module M = { type T = Bool } in type M = (k = (T=Int)).k in (true : M.T)",
+          "module M = { type T = Bool } in type M = (k = (T=Int))..k in (true : M..T)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type t = (x = Int) in let t : (k = { type x = Bool }).k = {type x = Bool} in (true : t.x)",
+          "type t = (x = Int) in let t : (k = { type x = Bool })..k = {type x = Bool} in (true : t.x)",
           [],
         ),
         (
@@ -2084,7 +2094,7 @@ let tests = (
           ["Module projection: ExpectationMismatch"],
         ),
         (
-          "type p = (t=Bool) in type S = {let p:Option(Int); let y:p.t} in fun (s:S) -> (s.y:Int)",
+          "type p = (t=Bool) in type S = {let p:Option(Int); let y:p..t} in fun (s:S) -> (s.y:Int)",
           ["Module projection: ExpectationMismatch"],
         ),
         (
@@ -2092,7 +2102,7 @@ let tests = (
           ["Module projection: ExpectationMismatch"],
         ),
         (
-          "module M = {type T=Int} in type S = {type P = (t=Bool); type M = P.t; let y:M.T} in fun (s:S) -> (s.y:Bool)",
+          "module M = {type T=Int} in type S = {type P = (t=Bool); type M = P..t; let y:M.T} in fun (s:S) -> (s.y:Bool)",
           ["Module projection: ExpectationMismatch"],
         ),
       ],
@@ -2101,56 +2111,59 @@ let tests = (
       "A cycle within a submodule goes through the same entry as a path from outside",
       [
         (
-          "type R = { module N : { type T = R.N.T } } in (1 : R.N.T)",
+          "type R = { module N : { type T = R..N..T } } in (1 : R..N..T)",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type R = { module N : { type T = R.N.T; let x : T } } in 1",
+          "type R = { module N : { type T = R..N..T; let x : T } } in 1",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type R = { type N = { type T = R.N.T }; let x : N.T } in 1",
+          "type R = { type N = { type T = R..N..T }; let x : N..T } in 1",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type P = (m = { type T = P.m.T }) in (1 : P.m.T)",
+          "type P = (m = { type T = P..m..T }) in (1 : P..m..T)",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type P = (m = { type T = P.m.T; let x : T }) in 1",
+          "type P = (m = { type T = P..m..T; let x : T }) in 1",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type S = {module P : {type T=S.P.T}} in 1",
+          "type S = {module P : {type T=S..P..T}} in 1",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type S = {module P : {type T=S.P.U; type U=S.P.T}} in 1",
+          "type S = {module P : {type T=S..P..U; type U=S..P..T}} in 1",
           ["Module projection: TypEntryDependsOnItself"],
         ),
         (
-          "type S = {module P : {type T=S.P.U; type U=Int}} in let y : S.P.T = true in y",
+          "type S = {module P : {type T=S..P..U; type U=Int}} in let y : S..P..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type S = {type A = {module P : {module Q : {type T=S.A.P.Q.U; type U=Int}}}} in let y : S.A.P.Q.T = true in y",
-          ["Boolean literal: ExpectationMismatch"],
-        ),
-        ("type R = { module N : { type T = [R.N.T]; let x : T } } in 1", []),
-        (
-          "type S = {module P : { module Q : {type T=S.P.Q.T}}} in 1",
-          ["Module projection: TypEntryDependsOnItself"],
-        ),
-        (
-          "type R = { module P : { module Self : R }; type T = R.P.Self.T } in 1",
-          ["Module projection: TypEntryDependsOnItself"],
-        ),
-        (
-          "type R = { module P : { module Self : R }; type T = Int; let y : R.P.Self.T } in fun (r:R) -> (true:r.P.Self.T)",
+          "type S = {type A = {module P : {module Q : {type T=S..A..P..Q..U; type U=Int}}}} in let y : S..A..P..Q..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R = { module P : { type X = (a=Int); type T=R.P.X.a } } in (true:R.P.T)",
+          "type R = { module N : { type T = [R..N..T]; let x : T } } in 1",
+          [],
+        ),
+        (
+          "type S = {module P : { module Q : {type T=S..P..Q..T}}} in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module P : { module Self : R }; type T = R..P..Self..T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module P : { module Self : R }; type T = Int; let y : R..P..Self..T } in fun (r:R) -> (true:r.P.Self.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { module P : { type X = (a=Int); type T=R..P..X..a } } in (true:R..P..T)",
           ["Boolean literal: ExpectationMismatch"],
         ),
       ],
@@ -2159,24 +2172,24 @@ let tests = (
       "A recursive type can expose its entries through a binder, application or projection",
       [
         (
-          "module T={type a=Bool} in type T=(abs a -> a)((a=Int,b=T.a)) in (true:T.b)",
+          "module T={type a=Bool} in type T=(abs a -> a)((a=Int,b=T..a)) in (true:T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T={type a=Bool} in type I(a)=a in type T=I((a=Int,b=T.a)) in (true:T.b)",
+          "module T={type a=Bool} in type I(a)=a in type T=I((a=Int,b=T..a)) in (true:T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
-        ("module T={} in type T=rec X -> (a=Int,b=T.a) in 0", []),
+        ("module T={} in type T=rec X -> (a=Int,b=T..a) in 0", []),
         (
-          "module T={type a=Bool} in type T=rec X -> (a=Int,b=T.a,r=[X]) in (true:T.b)",
-          ["Boolean literal: ExpectationMismatch"],
-        ),
-        (
-          "module T={type a=Bool} in type T=(v=(a=Int,b=T.a)).v in (true:T.b)",
+          "module T={type a=Bool} in type T=rec X -> (a=Int,b=T..a,r=[X]) in (true:T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T={type a=Bool} in type F(q)=(a=Int,b=q) in type T=F(T.a) in (true:T.b)",
+          "module T={type a=Bool} in type T=(v=(a=Int,b=T..a))..v in (true:T..b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type F(q)=(a=Int,b=q) in type T=F(T..a) in (true:T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         ("module T={type a=Bool} in type T=T.a in (true:T)", []),
@@ -2189,7 +2202,7 @@ let tests = (
           ["Number literal: ExpectationMismatch"],
         ),
         (
-          "module T={type a=Bool} in type I(a)=a in type T=I((a=Int,b=T.a)) in (1:T.b)",
+          "module T={type a=Bool} in type I(a)=a in type T=I((a=Int,b=T..a)) in (1:T..b)",
           [],
         ),
       ],
@@ -2198,40 +2211,40 @@ let tests = (
       "Only a module value can take the place of an older type after reduction",
       [
         (
-          "type p=(t=Bool) in type S={let p:(abs a -> Int)({});let y:p.t} in 0",
+          "type p=(t=Bool) in type S={let p:(abs a -> Int)({});let y:p..t} in 0",
           [],
         ),
         (
-          "type p=(t=Bool) in type I(a)=Int in type S={let p:I({});let y:p.t} in 0",
+          "type p=(t=Bool) in type I(a)=Int in type S={let p:I({});let y:p..t} in 0",
           [],
         ),
         (
-          "type p=(t=Bool) in type S={module X:{type A=Int};let p:X.A;let y:p.t} in 0",
+          "type p=(t=Bool) in type S={module X:{type A=Int};let p:X.A;let y:p..t} in 0",
           [],
         ),
         (
-          "typfun a -> type m = (t = + A + B) in fun (m : (x=a).x) -> case (A : m.t) | A => 1 end",
+          "typfun a -> type m = (t = + A + B) in fun (m : (x=a)..x) -> case (A : m..t) | A => 1 end",
           [
             "Case expression: InexhaustiveMatch",
             "Case expression: InexhaustiveMatch",
           ],
         ),
         (
-          "typfun a -> type m = (t = + A + B) in type I(b)=b in fun (m : I(a)) -> case (A : m.t) | A => 1 end",
+          "typfun a -> type m = (t = + A + B) in type I(b)=b in fun (m : I(a)) -> case (A : m..t) | A => 1 end",
           [
             "Case expression: InexhaustiveMatch",
             "Case expression: InexhaustiveMatch",
           ],
         ),
         (
-          "typfun a -> module M = { type T = + A + B } in type M = (x=a).x in case (A : M.T) | A => 1 end",
+          "typfun a -> module M = { type T = + A + B } in type M = (x=a)..x in case (A : M.T) | A => 1 end",
           [
             "Case expression: InexhaustiveMatch",
             "Case expression: InexhaustiveMatch",
           ],
         ),
         (
-          "type p=(t=Bool) in type S={module X:{type B=Int;type A=B};let p:X.A;let y:p.t} in fun(s:S) -> (s.y:Int)",
+          "type p=(t=Bool) in type S={module X:{type B=Int;type A=B};let p:X.A;let y:p..t} in fun(s:S) -> (s.y:Int)",
           ["Module projection: ExpectationMismatch"],
         ),
         (
@@ -2239,11 +2252,11 @@ let tests = (
           ["Module projection: ExpectationMismatch"],
         ),
         (
-          "module T={type a=Bool} in type T=(abs a -> a)((a=Int,b=T.a,c={})) in (true:T.b)",
+          "module T={type a=Bool} in type T=(abs a -> a)((a=Int,b=T..a,c={})) in (true:T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module T={type a=Bool} in type I(a)=a in type T=I({type a=Int;type b=T.a}) in (true:T.b)",
+          "module T={type a=Bool} in type I(a)=a in type T=I({type a=Int;type b=T..a}) in (true:T..b)",
           ["Boolean literal: ExpectationMismatch"],
         ),
       ],
@@ -2252,15 +2265,15 @@ let tests = (
       "A type member without entries exists even when completion omits it",
       [
         (
-          "type F(p)={type Q=p}.Q.a in 1",
+          "type F(p)={type Q=p}..Q..a in 1",
           ["Module projection: TypWantProduct"],
         ),
         (
-          "module A={type T(a)=a} in (1:A.T.a)",
+          "module A={type T(a)=a} in (1:A.T..a)",
           ["Module projection: TypKindMismatch"],
         ),
         (
-          "module A={type T=Int} in (1:A.T.a)",
+          "module A={type T=Int} in (1:A.T..a)",
           ["Module projection: TypWantProduct"],
         ),
         (
@@ -2268,11 +2281,11 @@ let tests = (
           ["Module reference: ModuleTypeMemberNotFound"],
         ),
         (
-          "type F(p) = {type Q=p}.Q.a in let x : F((a=Int)) = true in x",
+          "type F(p) = {type Q=p}..Q..a in let x : F((a=Int)) = true in x",
           ["Module projection: TypWantProduct"],
         ),
         (
-          "type Id(q) = q in let x : poly p -> [((a=Int) ... Id({ type Q = (c=Int, b=p).b }.Q.a))] = ? in x",
+          "type Id(q) = q in let x : poly p -> [((a=Int) ... Id({ type Q = (c=Int, b=p)..b }..Q..a))] = ? in x",
           ["Module projection: TypWantProduct"],
         ),
       ],
@@ -2280,57 +2293,60 @@ let tests = (
     check_type_errors(
       "A recursive member keeps its own parameters when selected or unfolded",
       [
-        ("type R = {type F(a) = [R.F(a)]} in ([] : R.F(Int))", []),
+        ("type R = {type F(a) = [R..F(a)]} in ([] : R..F(Int))", []),
         (
-          "type R = {type F(a) = [R.F(a)]} in (true : R.F(Int))",
+          "type R = {type F(a) = [R..F(a)]} in (true : R..F(Int))",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R = { type F(a) = (a, Option(R.F(a))) } in let y : R.F(Int) = (1, None) in y",
+          "type R = { type F(a) = (a, Option(R..F(a))) } in let y : R..F(Int) = (1, None) in y",
           [],
         ),
         (
-          "type R = { type F(a) = (a, Option(R.G(a))); type G(a) = (a, Option(R.F(a))) } in let y : R.F(Int) = (1, None) in y",
+          "type R = { type F(a) = (a, Option(R..G(a))); type G(a) = (a, Option(R..F(a))) } in let y : R..F(Int) = (1, None) in y",
           [],
         ),
         (
-          "type R = { module Self : R; type F(a) = (a, Option(Self.F(a))) } in let y : R.F(Int) = (1, None) in y",
+          "type R = { module Self : R; type F(a) = (a, Option(Self.F(a))) } in let y : R..F(Int) = (1, None) in y",
           [],
         ),
         (
-          "type R = {type F(a) = [R.F(a)]} in ([] : R.F(Int, Bool))",
+          "type R = {type F(a) = [R..F(a)]} in ([] : R..F(Int, Bool))",
           ["Type parameter application: TypParamApplyArityMismatch"],
         ),
         (
-          "type R = {type F(a) = [R.F(a)]} in ([] : R.F)",
+          "type R = {type F(a) = [R..F(a)]} in ([] : R..F)",
           ["Module projection: TypKindMismatch"],
         ),
-        ("type R = {type F(a,b) = [R.F(b,a)]} in ([] : R.F(Int, Bool))", []),
-        ("type R(t)={type F(a)=[R(t).F(a)]} in ([] : R(Int).F(Bool))", []),
         (
-          "type R={type F(a)=abs b -> [R.F(a)(b)]} in ([] : R.F(Int)(Bool))",
+          "type R = {type F(a,b) = [R..F(b,a)]} in ([] : R..F(Int, Bool))",
           [],
         ),
-        ("type R = {type F(a) = [R.F([a])]} in ([] : R.F(Int))", []),
+        ("type R(t)={type F(a)=[R(t)..F(a)]} in ([] : R(Int)..F(Bool))", []),
+        (
+          "type R={type F(a)=abs b -> [R..F(a)(b)]} in ([] : R..F(Int)(Bool))",
+          [],
+        ),
+        ("type R = {type F(a) = [R..F([a])]} in ([] : R..F(Int))", []),
       ],
     ),
     check_type_errors(
       "A recursive member agrees only through its constructors",
       [
         (
-          "type R={type F(a)=(a,Option(R.F(a)))} in let y:R.F(Int)=(true, None) in y",
+          "type R={type F(a)=(a,Option(R..F(a)))} in let y:R..F(Int)=(true, None) in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R={type F(a)=(a,Option(R.F(a)))} in let y:R.F(Int)=(1, None) in (y:R.F(Bool))",
+          "type R={type F(a)=(a,Option(R..F(a)))} in let y:R..F(Int)=(1, None) in (y:R..F(Bool))",
           ["Variable reference: ExpectationMismatch"],
         ),
         (
-          "type R={type F(a)=R.F(a)} in (true:R.F(Int))",
+          "type R={type F(a)=R..F(a)} in (true:R..F(Int))",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type R={type F(a)=R.G(a);type G(a)=R.F(a)} in (1 : R.F(Bool))",
+          "type R={type F(a)=R..G(a);type G(a)=R..F(a)} in (1 : R..F(Bool))",
           ["Number literal: ExpectationMismatch"],
         ),
       ],
@@ -2367,15 +2383,15 @@ let tests = (
           [],
         ),
         (
-          "type S={module P:{type A=Int}; module Q:{type B=P.A};module R:{type C=Q.B};type T=R.C} in (true:S.T)",
+          "type S={module P:{type A=Int}; module Q:{type B=P.A};module R:{type C=Q.B};type T=R.C} in (true:S..T)",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type S={module P:{type A=Bool}; module Q:{type T=P.A};type U=Q.T} in (true:S.U)",
+          "type S={module P:{type A=Bool}; module Q:{type T=P.A};type U=Q.T} in (true:S..U)",
           [],
         ),
         (
-          "type S={module P:{type A=Bool}; module Q:{type T=P.A};type U=Q.T} in (1:S.U)",
+          "type S={module P:{type A=Bool}; module Q:{type T=P.A};type U=Q.T} in (1:S..U)",
           ["Number literal: ExpectationMismatch"],
         ),
         (
@@ -2383,7 +2399,7 @@ let tests = (
           ["Module member: ModuleTypeMemberNotFound"],
         ),
         (
-          "type S={module P:{type A=Int}; module Q:{type T=P.A}; type P=Bool;type U=Q.T} in (1:S.U)",
+          "type S={module P:{type A=Int}; module Q:{type T=P.A}; type P=Bool;type U=Q.T} in (1:S..U)",
           [],
         ),
       ],
@@ -2392,43 +2408,43 @@ let tests = (
       "A deferred slot in a recursive member survives until its owner is known",
       [
         (
-          "type R={type F(a,b)=[R.F(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          "type R={type F(a,b)=[R..F(_,b)(a)]} in let x:R..F(Int,Bool)=[] in (x:[R..F(Int,Bool)])",
           [],
         ),
         (
-          "type R={type F(a,b)=[R.F(_,_)(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          "type R={type F(a,b)=[R..F(_,_)(_,b)(a)]} in let x:R..F(Int,Bool)=[] in (x:[R..F(Int,Bool)])",
           [],
         ),
         (
-          "type R={type F(a,b)=[(a,b,R.F(_,a)(b))]} in let x:R.F(Int,Bool)=[] in (x:[(Int,Bool,R.F(Bool,Int))])",
+          "type R={type F(a,b)=[(a,b,R..F(_,a)(b))]} in let x:R..F(Int,Bool)=[] in (x:[(Int,Bool,R..F(Bool,Int))])",
           [],
         ),
         (
-          "type R={type F(a,b)=[(a,b,R.F(_,a)(b))]} in let x:R.F(Int,Bool)=[] in (x:[(Int,Bool,R.F(Int,Bool))])",
+          "type R={type F(a,b)=[(a,b,R..F(_,a)(b))]} in let x:R..F(Int,Bool)=[] in (x:[(Int,Bool,R..F(Int,Bool))])",
           ["Variable reference: ExpectationMismatch"],
         ),
         (
-          "type R={module Self:R;type F(a,b)=[Self.F(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          "type R={module Self:R;type F(a,b)=[Self.F(_,b)(a)]} in let x:R..F(Int,Bool)=[] in (x:[R..F(Int,Bool)])",
           [],
         ),
         (
-          "type R={type Self=R;type F(a,b)=[Self.F(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          "type R={type Self=R;type F(a,b)=[Self..F(_,b)(a)]} in let x:R..F(Int,Bool)=[] in (x:[R..F(Int,Bool)])",
           [],
         ),
         (
-          "type R(t)={type F(a,b)=[R(t).F(_,b)(a)]} in let x:R(Int).F(Int,Bool)=[] in (x:[R(Int).F(Int,Bool)])",
+          "type R(t)={type F(a,b)=[R(t)..F(_,b)(a)]} in let x:R(Int)..F(Int,Bool)=[] in (x:[R(Int)..F(Int,Bool)])",
           [],
         ),
         (
-          "type R={type F(a,b)=[R.F(_,b)(a,b)]} in 1",
+          "type R={type F(a,b)=[R..F(_,b)(a,b)]} in 1",
           ["Type parameter application: TypParamApplyArityMismatch"],
         ),
         (
-          "type R={type F(a,b)=[R.F(_,b)]} in 1",
+          "type R={type F(a,b)=[R..F(_,b)]} in 1",
           ["Type parameter application: TypKindMismatch"],
         ),
         (
-          "type R={type F(a,b)=R.F(_,b)(a)} in let x:R.F(Int,Bool)=1 in x",
+          "type R={type F(a,b)=R..F(_,b)(a)} in let x:R..F(Int,Bool)=1 in x",
           ["Number literal: ExpectationMismatch"],
         ),
       ],
@@ -2440,10 +2456,10 @@ let tests = (
     check_type_errors(
       "An alias leaving scope is substituted even at a recursive entry",
       [
-        ("type A = (x=[A.x]) in fun (z : A.x) -> z", []),
-        ("type A = (x=[A.x]) in { let f = fun (z : A.x) -> z }", []),
+        ("type A = (x=[A..x]) in fun (z : A..x) -> z", []),
+        ("type A = (x=[A..x]) in { let f = fun (z : A..x) -> z }", []),
         (
-          "let f = (type A = (x=[A.x]) in fun (z : A.x) -> z) in f(1)",
+          "let f = (type A = (x=[A..x]) in fun (z : A..x) -> z) in f(1)",
           ["Number literal: ExpectationMismatch"],
         ),
       ],
@@ -2456,7 +2472,7 @@ let tests = (
       [
         ("let x : (rec R -> ?)(_) = 1 in 0", []),
         (
-          "type D = rec R -> ? in let x : (rec S -> (a=D(_), b=S.a)).b = 1 in 0",
+          "type D = rec R -> ? in let x : (rec S -> (a=D(_), b=S..a))..b = 1 in 0",
           [],
         ),
         (
@@ -2469,15 +2485,15 @@ let tests = (
       "A type application demands its callee, even inside a recursive field",
       [
         (
-          "type A = (x=A.x(Int)) in 1",
+          "type A = (x=A..x(Int)) in 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A(t) = (x=A([t]).y(_)(t),y=A(t).x) in 1",
+          "type A(t) = (x=A([t])..y(_)(t),y=A(t)..x) in 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (x=[A.x(Int).y]) in 1",
+          "type A = (x=[A..x(Int)..y]) in 1",
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
       ],
@@ -2490,11 +2506,11 @@ let tests = (
           ["Type variable: TypWantProduct"],
         ),
         (
-          "type X(t) = X(t)(Int) in let x : X(Int).a = ? in x",
+          "type X(t) = X(t)(Int) in let x : X(Int)..a = ? in x",
           ["Type parameter application: TypWantProduct"],
         ),
         (
-          "type X = abs a -> X in let x : X(Int).a = ? in x",
+          "type X = abs a -> X in let x : X(Int)..a = ? in x",
           ["Type parameter application: TypWantProduct"],
         ),
       ],
@@ -2503,11 +2519,11 @@ let tests = (
       "Finding the result kind does not demand a supplied argument",
       [
         (
-          "type First(a,b) = a in type A = (x=rec S -> First(S,A.x), y=A.x) in 1 : A.y",
+          "type First(a,b) = a in type A = (x=rec S -> First(S,A..x), y=A..x) in 1 : A..y",
           ["Number literal: ExpectationMismatch"],
         ),
         (
-          "type First(a,b) = a in type A = (x=rec S -> First(A.x,S)) in 1",
+          "type First(a,b) = a in type A = (x=rec S -> First(A..x,S)) in 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
@@ -2524,19 +2540,19 @@ let tests = (
           ["Type variable: TypWantProduct"],
         ),
         (
-          "type A(t) = rec B -> A([t]) in let x : A(Int).z = ? in x",
+          "type A(t) = rec B -> A([t]) in let x : A(Int)..z = ? in x",
           ["Type parameter application: TypWantProduct"],
         ),
         (
-          "type A = (x=rec S -> A.x) in let x : A.x ... (z=Int) = ? in x",
+          "type A = (x=rec S -> A..x) in let x : A..x ... (z=Int) = ? in x",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (x=rec S -> rec U -> S, y=A.x) in 1 : A.y",
+          "type A = (x=rec S -> rec U -> S, y=A..x) in 1 : A..y",
           ["Number literal: ExpectationMismatch"],
         ),
         (
-          "type A = rec S -> (x=Int, y=A.x, z=[S]) in true : (A ... (w=Int)).y",
+          "type A = rec S -> (x=Int, y=A..x, z=[S]) in true : (A ... (w=Int))..y",
           ["Boolean literal: ExpectationMismatch"],
         ),
       ],
@@ -2545,35 +2561,35 @@ let tests = (
       "An entry needs its operand even through deferral, a missing label or a recursive binder",
       [
         (
-          "type A(s,t) = A(s,_)(t).b in 1",
+          "type A(s,t) = A(s,_)(t)..b in 1",
           ["Type parameter application: TypWantProduct"],
         ),
-        ("type A = (rec b -> A).? in 1", ["Type variable: TypWantProduct"]),
+        ("type A = (rec b -> A)..? in 1", ["Type variable: TypWantProduct"]),
         (
-          "type G(q) = rec b -> q in type A = G(A).? in 1",
+          "type G(q) = rec b -> q in type A = G(A)..? in 1",
           ["Type variable: TypWantProduct"],
         ),
         (
-          "type A = (rec b -> A).^o^ in 1",
+          "type A = (rec b -> A)..^o^ in 1",
           ["Invalid label: BadToken", "Type variable: TypWantProduct"],
         ),
-        ("type A = (a=Int, b=A).? in 1", []),
-        ("type A = A.? in 1", ["Type variable: TypWantProduct"]),
-        ("type A = rec R -> R.b in 1", ["Type variable: TypWantProduct"]),
+        ("type A = (a=Int, b=A)..? in 1", []),
+        ("type A = A..? in 1", ["Type variable: TypWantProduct"]),
+        ("type A = rec R -> R..b in 1", ["Type variable: TypWantProduct"]),
         (
-          "let y : (rec b -> b.x) = true in y + 1",
+          "let y : (rec b -> b..x) = true in y + 1",
           ["Type variable: TypWantProduct"],
         ),
-        ("type A = rec R -> (b=Int, c=R.b) in 1", []),
-        ("type A = rec X -> A.b in 1", ["Type variable: TypWantProduct"]),
+        ("type A = rec R -> (b=Int, c=R..b) in 1", []),
+        ("type A = rec X -> A..b in 1", ["Type variable: TypWantProduct"]),
         (
-          "type A = (rec R -> (b=(c=A.d,e=R.b))).b in 1",
+          "type A = (rec R -> (b=(c=A..d,e=R..b)))..b in 1",
           ["Label: InvalidLabel"],
         ),
-        ("type A = (rec R -> (b=(c=?,e=R.b,f=A.d))).b.c in 1", []),
-        ("type A = (rec R -> (b=(c=?,e=R.b))).b.c in 1", []),
+        ("type A = (rec R -> (b=(c=?,e=R..b,f=A..d)))..b..c in 1", []),
+        ("type A = (rec R -> (b=(c=?,e=R..b)))..b..c in 1", []),
         /* The selected field needs R, not A. */
-        ("type A = (rec R -> (b=(c=R.b,e=A))).b.c in 1", []),
+        ("type A = (rec R -> (b=(c=R..b,e=A)))..b..c in 1", []),
       ],
     ),
     Alcotest.test_case(
@@ -2593,39 +2609,39 @@ let tests = (
       "A recursive field can take the type of another",
       [
         (
-          "type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
+          "type A = (rec R -> (b=(c=A..d, e=R..b)))..b..c in 1",
           ["Type variable: TypWantProduct"],
         ),
         (
-          "type A = (a=A.b, b=Int) in let x : A.a = true in x",
+          "type A = (a=A..b, b=Int) in let x : A..a = true in x",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=A.b, b=Int) in let x : A.a = true in x + 1",
+          "type A = (a=A..b, b=Int) in let x : A..a = true in x + 1",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A(t) = (a=A(t).b, b=t) in true : A(Int).a",
+          "type A(t) = (a=A(t)..b, b=t) in true : A(Int)..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "true : (rec R -> (a=R.b, b=Int)).a",
+          "true : (rec R -> (a=R..b, b=Int))..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "module M = { type A = (a=A.b, b=Int) } in type T = M.A in true : T.a",
+          "module M = { type A = (a=A..b, b=Int) } in type T = M.A in true : T..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=A.b) ... (b=Int) in true : A.a",
+          "type A = (a=A..b) ... (b=Int) in true : A..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=A.a) in let x : A.a = true in x + 1",
+          "type A = (a=A..a) in let x : A..a = true in x + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (a=A.a) ... (b=Int) in true : A.a",
+          "type A = (a=A..a) ... (b=Int) in true : A..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
       ],
@@ -2634,27 +2650,27 @@ let tests = (
       "Recursion through a sibling, nested projections and growing arguments",
       [
         (
-          "let x : (rec Self -> (x=Int,y=Self.x(Int))).y = ? in let y : Int = x in 0",
+          "let x : (rec Self -> (x=Int,y=Self..x(Int)))..y = ? in let y : Int = x in 0",
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
         (
-          "type A = (x=Int,y=A.x(Int)) in let x : A.y = ? in let y : Int = x in 0",
+          "type A = (x=Int,y=A..x(Int)) in let x : A..y = ? in let y : Int = x in 0",
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
         (
-          "type A = (a=A.b,b=A.c,c=A.a) in true : A.a",
+          "type A = (a=A..b,b=A..c,c=A..a) in true : A..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (a=A.b,b=A.a) in true : A.a",
+          "type A = (a=A..b,b=A..a) in true : A..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type Id(t) = t in type A = (a=Id((A ... (b=Int)).a)) in true : A.a",
+          "type Id(t) = t in type A = (a=Id((A ... (b=Int))..a)) in true : A..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (a=A ... (b=Int), A ... (b=Int)) in true : A.a.b",
+          "type A = (a=A ... (b=Int), A ... (b=Int)) in true : A..a..b",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
@@ -2662,85 +2678,85 @@ let tests = (
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=(A ... (b=Int)).a) in true : A.a",
+          "type A = (a=(A ... (b=Int))..a) in true : A..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (a=(x=A.a.x)) in true : A.a.x",
+          "type A = (a=(x=A..a..x)) in true : A..a..x",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
-        ("type A = (a=A.b,b=[A.a]) in [] : A.a", []),
-        ("type A = (a=A.b,b=[A.a]) in [] : A.b", []),
+        ("type A = (a=A..b,b=[A..a]) in [] : A..a", []),
+        ("type A = (a=A..b,b=[A..a]) in [] : A..b", []),
         (
-          "type A = (a=A.b.x,b=(x=A.a)) in true : A.a",
+          "type A = (a=A..b..x,b=(x=A..a)) in true : A..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = rec R -> abs t -> (x=Int,y=A(t).x,z=[R(t)]) in 1 : A(Int).y",
+          "type A = rec R -> abs t -> (x=Int,y=A(t)..x,z=[R(t)]) in 1 : A(Int)..y",
           [],
         ),
         (
-          "type A(t) = abs u -> (x=u, y=A(t)(u).x) in true : A(Bool)(Int).y",
+          "type A(t) = abs u -> (x=u, y=A(t)(u)..x) in true : A(Bool)(Int)..y",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=A.b,b=A.c,c=Int) in true : A.a",
+          "type A = (a=A..b,b=A..c,c=Int) in true : A..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=[A.b],b=Int) in [true] : A.a",
+          "type A = (a=[A..b],b=Int) in [true] : A..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A(t) = (a=A([t]).b,b=t) in [true] : A(Int).a",
+          "type A(t) = (a=A([t])..b,b=t) in [true] : A(Int)..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A(t) = (a=A(t).b,b=t) in true : A(A(Int).a).a",
+          "type A(t) = (a=A(t)..b,b=t) in true : A(A(Int)..a)..a",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A(t) = (a=A([t]).a) in 0 : A(Int).a",
+          "type A(t) = (a=A([t])..a) in 0 : A(Int)..a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A(t) = (a=A(A(t).a).b,b=t) in let x : A(Int).a = true in x + 1",
+          "type A(t) = (a=A(A(t)..a)..b,b=t) in let x : A(Int)..a = true in x + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type B(u) = (x=u,rest=[B(u)]) in type A = (a=B(A.a).x) in let v : A.a = true in v + 1",
+          "type B(u) = (x=u,rest=[B(u)]) in type A = (a=B(A..a)..x) in let v : A..a = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A(t) = (x=rec S -> t,y=A(A(t).y).x) in let v : A(Int).y = true in v + 1",
+          "type A(t) = (x=rec S -> t,y=A(A(t)..y)..x) in let v : A(Int)..y = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A(t) = (b=(rec B -> (x=t,rest=[B])).x,a=A([A(t).a]).b) in [] : A(Int).a",
+          "type A(t) = (b=(rec B -> (x=t,rest=[B]))..x,a=A([A(t)..a])..b) in [] : A(Int)..a",
           [],
         ),
         (
-          "type A(t) = (b=(rec B -> (x=t,rest=[B])).x,a=A(A(t).a).b) in let v : A(Int).a = true in v + 1",
+          "type A(t) = (b=(rec B -> (x=t,rest=[B]))..x,a=A(A(t)..a)..b) in let v : A(Int)..a = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A(t) = (b=(rec B -> (x=rec S -> t,rest=[B])).x,a=A(A(t).a).b) in let v : A(Int).a = true in v + 1",
+          "type A(t) = (b=(rec B -> (x=rec S -> t,rest=[B]))..x,a=A(A(t)..a)..b) in let v : A(Int)..a = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A(t) = (b=rec B -> (x=t,rest=[B]),a=A(A(t).a).b.x) in let v : A(Int).a = true in v + 1",
+          "type A(t) = (b=rec B -> (x=t,rest=[B]),a=A(A(t)..a)..b..x) in let v : A(Int)..a = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type B(u) = (x=(rec C -> (y=u,r=[C])).y,r=[B(u)]) in type A = (a=B(A.a).x) in let v : A.a = true in v + 1",
+          "type B(u) = (x=(rec C -> (y=u,r=[C]))..y,r=[B(u)]) in type A = (a=B(A..a)..x) in let v : A..a = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
-          "type A = (a=(x=A.a.y,y=Int)) in true : A.a.x",
+          "type A = (a=(x=A..a..y,y=Int)) in true : A..a..x",
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
-          "type A = (a=A ... (b=Int)) in true : A.a.b",
+          "type A = (a=A ... (b=Int)) in true : A..a..b",
           ["Boolean literal: ExpectationMismatch"],
         ),
       ],
@@ -2748,13 +2764,13 @@ let tests = (
     Test_Statics_EmbeddedTypes.evaluates_to(
       "Arithmetic at the type of another entry",
       "4",
-      "type A = (a=A.b, b=Int) in let x : A.a = 3 in x + 1",
+      "type A = (a=A..b, b=Int) in let x : A..a = 3 in x + 1",
     ),
     Alcotest.test_case("A circular entry is named", `Quick, () =>
       Alcotest.(check(list(string)))(
-        "A.a",
-        ["The type of entry A.a depends on itself"],
-        messages(statics(parse_exp("type A = (a=A.a) in true : A.a"))),
+        "A..a",
+        ["The type of entry A..a depends on itself"],
+        messages(statics(parse_exp("type A = (a=A..a) in true : A..a"))),
       )
     ),
     Alcotest.test_case(
@@ -2762,18 +2778,18 @@ let tests = (
       `Quick,
       () => {
         let at_use = (def, check) => {
-          let m = statics(parse_exp("type A = " ++ def ++ " in 1 : A.a"));
+          let m = statics(parse_exp("type A = " ++ def ++ " in 1 : A..a"));
           types_in(m)
           |> List.exists(~f=(info: Info.typ) =>
-               String.equal(Typ.pretty_print(info.user_term), "A.a")
+               String.equal(Typ.pretty_print(info.user_term), "A..a")
                && check(info.message)
              );
         };
         Alcotest.(check(bool))(
-          "A.a is equal to Int",
+          "A..a is equal to Int",
           true,
           at_use(
-            "(a=A.b,b=Int)",
+            "(a=A..b,b=Int)",
             fun
             | Some(
                 Message.TypOk(
@@ -2789,15 +2805,15 @@ let tests = (
           ),
         );
         Alcotest.(check(bool))(
-          "A.a depends on itself",
+          "A..a depends on itself",
           true,
           at_use(
-            "(a=A.a)",
+            "(a=A..a)",
             fun
             | Some(
                 Message.TypOk(TypeUnderdetermined(EntryDependsOnItself(t))),
               ) =>
-              String.equal(Typ.pretty_print(t), "A.a")
+              String.equal(Typ.pretty_print(t), "A..a")
             /* An error on the definition alone would leave this use unexplained. */
             | _ => false,
           ),
@@ -2825,16 +2841,16 @@ let tests = (
         );
         check(
           "list elements",
-          "type A = (A.x, x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = [p, q] in v + 1",
+          "type A = (A..x, x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = [p, q] in v + 1",
           [
-            "Expecting type Int but got inconsistent type [(A.x, x=Int, c=Bool)]",
+            "Expecting type Int but got inconsistent type [(A..x, x=Int, c=Bool)]",
           ],
         );
         check(
           "through alias",
-          "type A = (A.x, x = ?) in type E = A ... (c = Bool) in let p : E = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
+          "type A = (A..x, x = ?) in type E = A ... (c = Bool) in let p : E = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
           [
-            "Expecting type Int but got inconsistent type (A.x, x=Int, c=Bool)",
+            "Expecting type Int but got inconsistent type (A..x, x=Int, c=Bool)",
           ],
         );
       },

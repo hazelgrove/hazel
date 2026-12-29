@@ -977,7 +977,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
         /* The other forms that reduce: a projection and a recursive family. */
         no_errors(
-          {|typfun a -> type P = (l=a, m=Int) in fun (x : a) -> let y : P.l = x in y|},
+          {|typfun a -> type P = (l=a, m=Int) in fun (x : a) -> let y : P..l = x in y|},
         );
         no_errors(
           {|type Const(t, u) = t in type G(t) = Const(t, G(t)) in typfun a -> fun (x : a) -> let y : G(a) = x in y|},
@@ -1069,7 +1069,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         loops("type Id(t) = t in type F = Id(F)", "F");
         loops("type Id(t) = t in type F(a) = Id(Id(F([a])))", "F(Int)");
         loops("type Snd(t, u) = u in type F(a) = Snd(a, F(a))", "F(Int)");
-        loops("type F = (l=F, m=Int).l", "F");
+        loops("type F = (l=F, m=Int)..l", "F");
         /* Through a recursive family that returns its argument. */
         loops(
           "type Fst(t, u) = t in type G(t) = Fst(t, G(t)) in type F = G(F)",
@@ -1103,11 +1103,11 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           );
         errors(
           0,
-          {|type P = (a=Int, f=Int -> Int) in let x : P.a = 1 in x == x|},
+          {|type P = (a=Int, f=Int -> Int) in let x : P..a = 1 in x == x|},
         );
         errors(
           1,
-          {|type P = (a=Int, f=Int -> Int) in let g : P.f = fun x -> x in g == g|},
+          {|type P = (a=Int, f=Int -> Int) in let g : P..f = fun x -> x in g == g|},
         );
         /* An extension replaces the fields it names. */
         errors(

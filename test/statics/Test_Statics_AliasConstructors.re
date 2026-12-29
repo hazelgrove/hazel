@@ -49,12 +49,12 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a labeled tuple's sum",
-    "type P = (t = + A + B(Int), u = Int) in type T = P.t in " ++ uses,
+    "type P = (t = + A + B(Int), u = Int) in type T = P..t in " ++ uses,
     Fits,
   ),
   (
     "a sum in an extended labeled tuple",
-    "type P = (t = + A + B(Int)) in type T = (P ... (u = Int)).t in " ++ uses,
+    "type P = (t = + A + B(Int)) in type T = (P ... (u = Int))..t in " ++ uses,
     Fits,
   ),
   (
@@ -77,7 +77,7 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a recursive sum in parentheses, projected from a tuple",
-    "type T = ((t = (+ A + B(T)))).t in case B(A) | A => 0 | B(_) => 1 end",
+    "type T = ((t = (+ A + B(T))))..t in case B(A) | A => 0 | B(_) => 1 end",
     Fits,
   ),
   (
@@ -115,22 +115,22 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "an application in a tuple the module projects from",
-    "module M = { type P = (a = Option(Int)); type T = P.a } in type T = M.T in Some(true)",
+    "module M = { type P = (a = Option(Int)); type T = P..a } in type T = M.T in Some(true)",
     Fits,
   ),
   (
     "a projection from an application",
-    "type P(a) = (t = + A + B(a)) in type T = P(Int).t in B(3)",
+    "type P(a) = (t = + A + B(a)) in type T = P(Int)..t in B(3)",
     Undefined(["B"]),
   ),
   (
     "a projection from an application in a module",
-    "module M = { type P(a) = (t = + A + B(a)); type T = P(Int).t } in type T = M.T in B(3)",
+    "module M = { type P(a) = (t = + A + B(a)); type T = P(Int)..t } in type T = M.T in B(3)",
     Undefined(["B"]),
   ),
   (
     "a projection from an extended application",
-    "type P(a) = (t = + A + B(a)) in type T = (P(Int) ... (u = Int)).t in B(3)",
+    "type P(a) = (t = + A + B(a)) in type T = (P(Int) ... (u = Int))..t in B(3)",
     Undefined(["B"]),
   ),
   (
@@ -196,7 +196,7 @@ let take = (i: int, path: string, step: step): (string, string) => {
     )
   | Field => (
       "type P" ++ n ++ " = (t = " ++ path ++ ", u = Int) in ",
-      "P" ++ n ++ ".t",
+      "P" ++ n ++ "..t",
     )
   | Parens => ("", "(" ++ path ++ ")")
   | Apply => ("type T" ++ n ++ " = Id(" ++ path ++ ") in ", "T" ++ n)

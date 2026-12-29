@@ -351,7 +351,7 @@ let paths =
         "Bool: Type member U is defined as Bool but its signature declares A.T",
       ]),
     ),
-    ("the signature", a ++ "let x : Counter.T = A.start in\nx", Runs("0")),
+    ("the signature", a ++ "let x : Counter..T = A.start in\nx", Runs("0")),
     (
       "a module shadowed by another",
       a
@@ -404,17 +404,17 @@ let paths =
     ),
     (
       "a module's name for a type, by another name",
-      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U.T)",
+      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U..T)",
       Errors(["M: M is a module, not a type; its types are M.T"]),
     ),
     (
       "a module named as a type variable around it, and the variable",
-      variable_or_module("module a", "u.t"),
+      variable_or_module("module a", "u..t"),
       Errors(variable_is_used),
     ),
     (
       "a module of another name, and the variable",
-      variable_or_module("module m", "u.t"),
+      variable_or_module("module m", "u..t"),
       Errors(variable_is_used),
     ),
     (
@@ -424,14 +424,14 @@ let paths =
     ),
     (
       "a type function that is not applied",
-      "type M(a) = { type T = a } in (1 : M.T)",
+      "type M(a) = { type T = a } in (1 : M..T)",
       Errors([
         "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
       ]),
     ),
     (
       "a type function of tuples that is not applied",
-      "type M(a) = (b=a) in (1 : M.b)",
+      "type M(a) = (b=a) in (1 : M..b)",
       Errors([
         "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
       ]),
@@ -3951,8 +3951,8 @@ let nested_definitions =
   );
 
 let paired_entries = {
-  let decl = "type T = (a = + X + Y(T.b), b = + Z(T.a))";
-  let def = "let v : T.a = Y(Z(X))";
+  let decl = "type T = (a = + X + Y(T..b), b = + Z(T..a))";
+  let def = "let v : T..a = Y(Z(X))";
   List.concat_map(
     [
       (decl ++ " in " ++ def ++ " in ", "v"),

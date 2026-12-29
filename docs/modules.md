@@ -151,7 +151,7 @@ no member is dropped unseen: the error says to write the signature at the module
 ```
 module M = { module P = { type S = Int } } in let x : M.P.S = 5 in x
 fun (c : { type T = Int; let start : T }) -> (c.start : c.T)
-type S = { type T = Int } in let x : S.T = 1 in x
+type S = { type T = Int } in let x : S..T = 1 in x
 ```
 
 A type and a value of one name do not hide each other. A path starts at the later
