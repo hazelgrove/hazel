@@ -563,7 +563,7 @@ let overlapping = () => {
    below it. The same render opens a drawer above and grows the focus bar.
    Drive the hook Main calls, including the real placement, follow and
    floating menu. Check the first paint in each direction. */
-let sample_step = () => {
+let sample_step = (~remount=false, ()) => {
   let page =
     Js.Unsafe.fun_call(
       make_menu_page,
@@ -614,7 +614,8 @@ let sample_step = () => {
         return {code,bar,box,sample,
           find:id=>ids[id]||null,
           query:s=>s.includes('indicated-sample')?sample:null,
-          fits:()=>parseFloat(props["--code-box-displays-width"])===x()+40,
+          reserved:()=>parseFloat(props["--code-box-displays-width"]),
+          required:()=>x()+40,
           bounds:()=>{const r=sample.getBoundingClientRect();
             return r.left>=0 && r.right<=1000 &&
               menu.style.visibility==='visible' &&
@@ -712,10 +713,10 @@ let sample_step = () => {
       Js.to_bool(Js.Unsafe.fun_call(prop("bounds"), [||])),
     );
     check(
-      bool,
+      float(0.01),
       "reserved width reaches the placed display and shrinks with it",
-      true,
-      Js.to_bool(Js.Unsafe.fun_call(prop("fits"), [||])),
+      Js.Unsafe.fun_call(prop("required"), [||]),
+      Js.Unsafe.fun_call(prop("reserved"), [||]),
     );
   };
   with_props(
@@ -747,6 +748,14 @@ let sample_step = () => {
         () => {
           after([]);
           layout(~resized=[display, prop("bar")], ());
+          /* The first render removes the last display and queues a
+             release of its width. Another render brings the display
+             back, now spanning the long line, before either paints. */
+          if (remount) {
+            Js.Unsafe.set(display, "isConnected", Js._false);
+            with_elements(_ => [], () => after([]));
+            Js.Unsafe.set(display, "isConnected", Js._true);
+          };
           let drawer = prop("box");
           JsUtil.sync_at_bottom_class(
             Js.Unsafe.coerce(Js.Unsafe.obj([|("currentTarget", drawer)|])),
@@ -1013,7 +1022,12 @@ let tests = (
     test_case(
       "follow the placed sample before painting its menu",
       `Quick,
-      sample_step,
+      () => sample_step(),
+    ),
+    test_case(
+      "reserve the final width after removal and return before paint",
+      `Quick,
+      () => sample_step(~remount=true, ()),
     ),
     test_case("overlapping probes", `Quick, overlapping),
     test_case(
