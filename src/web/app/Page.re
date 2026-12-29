@@ -698,7 +698,10 @@ module Update = {
         switch (globals.live.visible_rows) {
         | Some(_) as rows when tracked => rows
         | None when tracked =>
-          Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
+          JsUtil.code_viewport_geometry()
+          |> Globals.VisibleRows.of_viewport(
+               ~font_metrics=globals.live.font_metrics,
+             )
         | Some(_)
         | None => None
         };
@@ -1068,15 +1071,21 @@ module View = {
   /* Calculate can still see the previous slide. Once the view is drawn,
      a missing scroll container means the whole editor fits, so clear any
      previous range, even if the editor key stayed the same. */
-  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+  let follow =
+      (~scrolled=?, { globals, editors, _ }: Model.t): option(Update.t) =>
     if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
       let rows =
-        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+        JsUtil.code_viewport_geometry(~scrolled?, ())
+        |> Globals.VisibleRows.of_viewport(
+             ~font_metrics=globals.live.font_metrics,
+           );
       Globals.VisibleRows.changed(globals.live.visible_rows, rows)
         ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
     } else {
       None;
     };
+
+  let follow_rows = page => follow(page);
 
   let main_view =
       (
@@ -1139,9 +1148,9 @@ module View = {
         ~indicated_id,
       );
 
-    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+    let on_scroll = (evt: Js.t(Dom_html.event)) =>
       Option.value_map(
-        follow_rows(model),
+        follow(~scrolled=?Js.Opt.to_option(evt##.currentTarget), model),
         ~default=Effect.Ignore,
         ~f=inject,
       );

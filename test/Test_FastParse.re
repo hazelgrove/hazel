@@ -603,5 +603,16 @@ let tests = (
       [verbatim(name, src), semantic(name, src)]
     )
   @ [verbatim("graph module chunk", EditorWork.graph_module)]
-  @ reads_what_is_written,
+  @ reads_what_is_written
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=100,
+      "Weave every comment verbatim, including the last, unclosed one",
+      CommentExamples.arb,
+      ((text, _)) =>
+      switch (FastParse.of_text(~root=Exp, text)) {
+      | None => QCheck.Test.fail_report("FastParse refused " ++ text)
+      | Some(seg) => String.equal(text, print_seg(seg))
+      }
+    ),
 );

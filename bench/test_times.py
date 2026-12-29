@@ -4,7 +4,7 @@ and of running it. What for, and what a person does about it:
 docs/performance.md, "Test times".
 
   measure   after `make ci-test-quick`: write the numbers to a JSON file
-  limits    warn if one test or one module is over its advisory limit
+  limits    fail if one test or one module is over its limit
   compare   set the numbers beside dev's stored ones (needs gh and GH_TOKEN)
 
 The times are those of the actions themselves: dune's trace of its last build
@@ -256,7 +256,7 @@ def limits(args):
         data = json.load(f)
     own_rate = rate(data["run"])
     factor = own_rate / REFERENCE_RATE if own_rate else 1
-    warned = False
+    failed = False
     slack = 1 if own_rate else UNCOUNTED_SLACK
     for what, times, limit, known, todo in (
             ("test", data["run"]["tests"], TEST_LIMIT_S, KNOWN_TESTS,
@@ -265,20 +265,20 @@ def limits(args):
              "Split a large list of tests into several values.")):
         slow, stale = over({n: s * factor for n, s in times.items()}, limit, known, slack)
         for name, (seconds, allowed) in slow.items():
-            warned = True
+            failed = True
             doing = "running" if what == "test" else "compiling"
             speed = " at the speed of GitHub's faster machines" if own_rate else ""
             keep = (f"raise the seconds of its entry in KNOWN_{what.upper()}S in bench/test_times.py" if name in known
                     else f"add it to KNOWN_{what.upper()}S in bench/test_times.py with the reason")
-            print(f"::warning title=One {what} is slow::{name}: {doing} it takes "
-                  f"{seconds:.1f} s of processor time{speed}, over the advisory limit of {allowed:g} s. {todo} If it has to stay, "
+            print(f"::error title=One {what} is too slow::{name}: {doing} it takes "
+                  f"{seconds:.1f} s of processor time{speed}, over the limit of {allowed:g} s. {todo} If it has to stay, "
                   f"{keep}.")
         for name in stale if times else []:
             print(f"::warning title=Stale exception::{name} no longer needs its entry in "
                   f"KNOWN_{what.upper()}S in bench/test_times.py: remove it.")
-    if not warned:
+    if not failed:
         print("No test and no module is over its limit.")
-    return 0
+    return int(failed)
 
 
 # --- Comparing with dev ---

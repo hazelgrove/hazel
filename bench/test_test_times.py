@@ -85,37 +85,25 @@ class ReadTimes(unittest.TestCase):
                 with mock.patch.object(tt.subprocess, "run",
                                        return_value=mock.Mock(stdout="\n".join(trace_events))):
                     tt.measure(args)
-                out = io.StringIO()
-                with contextlib.redirect_stdout(out):
-                    code = tt.limits(argparse.Namespace(numbers=args.out))
-                return code, out.getvalue()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return tt.limits(argparse.Namespace(numbers=args.out))
 
             run_event = finish(["./run_node.sh", "-q"], 100)
             compile_event = finish(["-c"], 50, [f"{root}/default/test/M.cmo"])
             # 50 s at half speed is 25 reference seconds: passes here and when cached at full speed
-            for events, r, name in (
-                    ([compile_event, run_event], tt.REFERENCE_RATE / 2, "slow.json"),
-                    ([run_event], tt.REFERENCE_RATE, "fast.json")):
-                code, text = run_measure(events, r, name)
-                self.assertEqual(code, 0)
-                self.assertNotIn("::warning", text)
-            # 35 s at full speed warns as over the advisory limit, also when cached at half speed
+            self.assertEqual(run_measure([compile_event, run_event], tt.REFERENCE_RATE / 2, "slow.json"), 0)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "fast.json"), 0)
+            # 35 s at full speed is over the limit, also when cached at half speed
             with open(f"{root}/default/test/M.cmo", "w") as f:
                 f.write("m2")
-            for events, r, name in (
-                    ([finish(["-c"], 35, [f"{root}/default/test/M.cmo"]), run_event],
-                     tt.REFERENCE_RATE, "over.json"),
-                    ([run_event], tt.REFERENCE_RATE / 2, "over-slow.json")):
-                code, text = run_measure(events, r, name)
-                self.assertEqual(code, 0)
-                self.assertRegex(text, "^::warning title=One module is slow::M:")
+            self.assertEqual(run_measure([finish(["-c"], 35, [f"{root}/default/test/M.cmo"]), run_event],
+                                         tt.REFERENCE_RATE, "over.json"), 1)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE / 2, "over-slow.json"), 1)
             # an old history file with plain seconds does not break a run
             key = tt.digest(f"{root}/default/test/M.cmo")
             with open(f"{root}/history/steps.json", "w") as f:
                 json.dump({f"test/M.cmo {key}": 50.0}, f)
-            code, text = run_measure([run_event], tt.REFERENCE_RATE, "old.json")
-            self.assertEqual(code, 0)
-            self.assertNotIn("::warning", text)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "old.json"), 0)
 
     def test_tests_of_the_latest_run(self):
         with tempfile.TemporaryDirectory() as build:
@@ -185,42 +173,32 @@ class Limits(unittest.TestCase):
                 return tt.limits(argparse.Namespace(numbers=f.name)), out.getvalue()
 
     def test_limits(self):
-        code, text = self.run_limits({"S › a": 9.9})
-        self.assertEqual(code, 0)
-        self.assertNotIn("::warning", text)
+        self.assertEqual(self.run_limits({"S › a": 9.9})[0], 0)
         code, text = self.run_limits({"S › a": 10.1})
-        self.assertEqual(code, 0)
-        self.assertNotIn("::error", text)
-        self.assertRegex(text, "^::warning title=One test is slow::S › a: running it takes 10.1 s.*`Slow")
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "^::error .*S › a: running it takes 10.1 s.*`Slow")
         # a machine half as fast, and one whose speed is not known
         for slow in (tt.REFERENCE_RATE / 2, None):
-            code, text = self.run_limits({"S › a": 19}, rate=slow)
-            self.assertEqual(code, 0)
-            self.assertNotIn("::warning", text)
-            code, text = self.run_limits({"S › a": 21}, rate=slow)
-            self.assertEqual(code, 0)
-            self.assertRegex(text, "^::warning title=One test is slow::")
-        # its own seconds and the advisory limit they are held to
-        self.assertIn("it takes 21.0 s of processor time, over the advisory limit of 20 s",
+            self.assertEqual(self.run_limits({"S › a": 19}, rate=slow)[0], 0)
+            self.assertEqual(self.run_limits({"S › a": 21}, rate=slow)[0], 1)
+        # its own seconds and the limit they are held to
+        self.assertIn("it takes 21.0 s of processor time, over the limit of 20 s",
                       self.run_limits({"S › a": 21}, rate=None)[1])
         # a module's steps count together
         code, text = self.run_limits({}, {"t/M.cmo": ["d", 11], "t/M.cmo.js": ["d", 20],
                                           "t/N.cmo": ["d", None]})
-        self.assertEqual(code, 0)
-        self.assertNotIn("::error", text)
-        self.assertRegex(text, "^::warning title=One module is slow::M: compiling it takes 31.0 s.*Split")
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "^::error .*M: compiling it takes 31.0 s.*Split")
         # no module is over it for being compiled on a slow machine
-        code, text = self.run_limits({}, {"t/M.cmo": ["d", 50]}, rate=tt.REFERENCE_RATE / 2)
-        self.assertEqual(code, 0)
-        self.assertNotIn("::warning", text)
+        self.assertEqual(self.run_limits({}, {"t/M.cmo": ["d", 50]}, rate=tt.REFERENCE_RATE / 2)[0], 0)
 
     def test_exceptions(self):
         known = {"S › a": (12, "why")}
         self.assertEqual(self.run_limits({"S › a": 17}, known=known), (
             0, "No test and no module is over its limit.\n"))
         code, text = self.run_limits({"S › a": 19}, known=known)
-        self.assertEqual(code, 0)
-        self.assertRegex(text, "^::warning .*over the advisory limit of 18 s.*raise the seconds of its entry")
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "over the limit of 18 s.*raise the seconds of its entry")
         # the slack for an unknown speed makes no entry stale
         self.assertNotIn("::warning", self.run_limits({"S › a": 5}, known=known, rate=None)[1])
         for tests in ({"S › a": 2}, {"S › b": 2}):

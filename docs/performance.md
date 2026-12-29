@@ -247,11 +247,11 @@ the check uses the instructions counted by `perf`. For the build, modules
 with identical compiled output indicate relative speed. A cached module
 keeps its original compilation cost.
 
-**Test time limits** in `Fast checks` warns (advisory only, never failing the
-job) when a quick test exceeds `TEST_LIMIT_S` or compiling a module exceeds
-`MODULE_LIMIT_S`. Lower a test's case count or mark it `Slow`. Split a large
-list of tests across modules. Explain any exception in `KNOWN_TESTS` or
-`KNOWN_MODULES` and remove stale exceptions when the check warns.
+**Test time limits** in `Fast checks` enforces `TEST_LIMIT_S` for one quick
+test and `MODULE_LIMIT_S` for compiling one module. Lower a test's case
+count or mark it `Slow`. Split a large list of tests across modules. Explain
+any exception in `KNOWN_TESTS` or `KNOWN_MODULES` and remove stale exceptions
+when the check warns.
 
 The total never blocks a merge. **Test times** compares with the merge base
 or the closest earlier `dev` commit with measurements for that machine type.
