@@ -1299,6 +1299,22 @@ let edit_among_others_test = () => {
     true,
     (hit_max - hit_min) * 100 < hit_min,
   );
+  /* Misses can be just as steady. */
+  let first =
+    List.map([0, 2, 4], ~f=idx =>
+      List.reduce_exn(List.nth_exn(series, idx), ~f=min)
+    )
+    |> List.reduce_exn(~f=min);
+  check(
+    bool,
+    Printf.sprintf(
+      "a repeat hit, %d, against a first parse, %d",
+      hit_max,
+      first,
+    ),
+    true,
+    hit_max * 50 < first,
+  );
 };
 
 /* The other whole-program memo tables (Measured.of_program_segment,
@@ -1332,11 +1348,11 @@ let other_memos_among_others_test = () => {
         List.map(
           versions(i),
           ~f=v => {
-            run(v);
+            let cold = function_calls(() => run(v));
             let immediate = function_calls(() => run(v));
             /* A single last-result cache would miss when two editors alternate. */
             run(other);
-            (immediate, function_calls(() => run(v)));
+            (cold, immediate, function_calls(() => run(v)));
           },
         )
       );
@@ -1353,7 +1369,22 @@ let other_memos_among_others_test = () => {
         (most - least) * 20 <= least,
       );
     };
-    let (immediate, alternating) = List.unzip(hits);
+    /* Misses can be just as steady. */
+    List.iter(hits, ~f=((cold, immediate, alternating)) =>
+      check(
+        bool,
+        Printf.sprintf(
+          "%s: hits %d and %d against %d the first time",
+          name,
+          immediate,
+          alternating,
+          cold,
+        ),
+        true,
+        max(immediate, alternating) * 5 < cold,
+      )
+    );
+    let (_, immediate, alternating) = List.unzip3(hits);
     check_hits(name, immediate);
     check_hits(name ++ " alternating", alternating);
   };
