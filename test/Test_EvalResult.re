@@ -236,18 +236,17 @@ let test_unmatched = () => {
       List.sort(witnesses, ~compare=String.compare),
     );
   };
-  /* Only A is matched at the ?, which is complete for the sum + A, so the
-     source has no error. Patterns that no type completes have their mark there,
-     and keep it in the result. */
-  let tag = "type S = + A + B + D in type T = + C(?) in ";
-  let f = "let f = fun x : T -> case x | C(A) => 3 end in ";
-  shown(tag ++ "case C(B) | C(A) => 0 end", ["C(B)"]);
-  shown(tag ++ "let C(A) = C(B) in 0", ["C(B)"]);
-  shown(tag ++ f ++ "(f(C(B)), f(C(D)))", ["C(B)", "C(D)"]);
-  shown(tag ++ "case C(B) | C(A) => 0 | _ => 1 end", []);
-  shown(tag ++ "case C(?) | C(A) => 0 | _ => 1 end", []);
-  shown(tag ++ f ++ "fun y -> f(C(B))", []);
-  shown(tag ++ f ++ "if ? then f(C(B)) else 3", []);
+  /* K is all there is of its sum, so that no case is missing at what it says. */
+  let types = "type T = + C(?) in type U = + K in type V = + L(Int) in ";
+  let shown = (src, expected) => shown(types ++ src, expected);
+  shown("(fun K : ? -> 3)(L(2))", ["L(2)"]);
+  shown("let f = fun K : ? -> 3 in (f(L(2)), f(L(4)))", ["L(2)", "L(4)"]);
+  shown("case C(L(2)) | C(K) => 0 end", ["C(L(2))"]);
+  shown("let C(K) = C(L(2)) in 0", ["C(L(2))"]);
+  shown("case C(2) | C(1) => 0 | _ => 1 end", []);
+  shown("case C(?) | C(1) => 0 | _ => 1 end", []);
+  shown("fun x -> (fun K : ? -> 3)(L(2))", []);
+  shown("if ? then (fun K : ? -> 3)(L(2)) else 3", []);
 };
 
 let test_after_empty_case = () => {
