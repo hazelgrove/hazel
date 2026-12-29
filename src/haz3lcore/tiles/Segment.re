@@ -406,9 +406,11 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   | MPat => remold_mpat(acc, shape, seg)
   | Hyp =>
     /* A fact name is one token. Keep a larger form together inside
-       the hole, as the grammar does with a misplaced pattern. */
+       the hole, as the grammar does with a misplaced pattern. A hole after
+       the name can be left over from the edit, as in typing `theorem` before
+       a name; see remold_operand. */
     let (name, _, rest) = remold_one(Hyp, acc, shape, seg);
-    List.for_all(rest, ~f=Piece.is_secondary)
+    List.for_all(rest, ~f=p => Piece.is_secondary(p) || Piece.is_grout(p))
       ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
     let (acc, _, rest) = remold_one(s, acc, shape, seg);

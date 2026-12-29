@@ -3746,6 +3746,14 @@ let in_any_order = [
   entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  /* The name stands before the word `theorem` does. */
+  entered_case(~speed=`Quick, ["t", "heor", "em t = [] in {}"], [3, 2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ~entry=Pasted,
+    ["th", "eorem t=1 in ", "??"],
+    [3, 1, 2],
+  ),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
   entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
   entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
