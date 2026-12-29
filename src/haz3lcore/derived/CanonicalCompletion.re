@@ -468,7 +468,7 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-let complete_middle_shards = (t: Tile.t): Tile.t => {
+let complete_middle_shards = (~reserve_id, t: Tile.t): Tile.t => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   if (List.length(t.shards) == hi - lo + 1) {
@@ -506,7 +506,7 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
             | Some(k) when k < List.length(t.children) =>
               List.nth_exn(t.children, k)
             | _ =>
-              slot_id := Id.next(slot_id^);
+              slot_id := reserve_id(Id.next(slot_id^));
               [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
@@ -1392,7 +1392,7 @@ let rec skel_rightmost = (sk: Skel.t): int =>
   };
 
 let rule_chain_spans =
-    (~case_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+    (~reserve_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
   let pieces = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
     switch (Aba.get_as(r) |> List.map(~f=i => pieces[i])) {
@@ -1408,7 +1408,7 @@ let rule_chain_spans =
            );
       all_rules
         ? switch (List.hd_exn(ps)) {
-          | Piece.Tile(t) => Some(case_id(t.id))
+          | Piece.Tile(t) => Some(reserve_id(Id.next(t.id)))
           | _ => None
           }
         : None;
@@ -2082,7 +2082,7 @@ let join_items = (seg, results) => {
 
 /* If two members need a separator where grout cannot stand (after
    e.g. an equals sign), supply it just like a missing delimiter. */
-let end_member = (~sort, ~next, result, written) => {
+let end_member = (~reserve_id, ~sort, ~next, result, written) => {
   let (sep, shard_records) =
     switch (written) {
     | Some(t: Tile.t) => (
@@ -2093,7 +2093,7 @@ let end_member = (~sort, ~next, result, written) => {
         result.shard_records,
       )
     | None =>
-      let id = Id.derive(~salt="member-semi", next);
+      let id = reserve_id(Id.derive(~salt="member-semi", next));
       let sep =
         List.hd_exn(Tile.split_shards(id, Compound(CellJoin), sort, [0]));
       let record = {
@@ -2113,7 +2113,7 @@ let end_member = (~sort, ~next, result, written) => {
 /* Complete an unfinished member before the next line's declaration.
    An operator hole or written semicolon already separates finished
    members. After a written in, the next line is still its body. */
-let before_declarations = (~sort, ~read, seg: Segment.t) => {
+let before_declarations = (~reserve_id, ~sort, ~read, seg: Segment.t) => {
   let finish = (parts, left, tail) =>
     read(~after_gap=!List.is_empty(parts), List.rev_append(left, tail));
   let rec go = (parts, before: Segment.t, unfinished, rest) =>
@@ -2152,7 +2152,8 @@ let before_declarations = (~sort, ~read, seg: Segment.t) => {
         } else {
           let part =
             finish(parts, Option.is_some(written) ? earlier : left, []);
-          let part = end_member(~sort, ~next=t.id, part, written);
+          let part =
+            end_member(~reserve_id, ~sort, ~next=t.id, part, written);
           go(
             [part, ...parts],
             [Tile(h), ...List.filter(trim, ~f=Piece.is_secondary)],
@@ -2201,7 +2202,8 @@ let complete_children = (~complete, seg: Segment.t) => {
 
 /* The whole pass always descends from scratch. An open level of the
    preview makes the same decisions, but may reuse its children's work. */
-let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
+let complete_level =
+    (~reserve_id, ~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
   let seg = Segment.take_back(seg);
   let members = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
   let read = (~after_gap, seg) => {
@@ -2249,7 +2251,8 @@ let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => 
   members
   && Option.is_none(only_tile)
   && List.exists(seg, ~f=p => !Piece.is_complete(p))
-    ? before_declarations(~sort, ~read, seg) : read(~after_gap=false, seg);
+    ? before_declarations(~reserve_id, ~sort, ~read, seg)
+    : read(~after_gap=false, seg);
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
@@ -2263,7 +2266,7 @@ let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => 
    `completed` are the tiles in `seg` that have added delimiters already. */
 let rec complete_segment =
         (
-          ~case_id,
+          ~reserve_id,
           ~use_indent_heuristic,
           ~only_tile,
           ~completed: Id.Set.t,
@@ -2292,7 +2295,7 @@ let rec complete_segment =
       if (List.exists(subseg, ~f=Piece.is_case_rule)) {
         switch (Segment.skel(subseg)) {
         | exception _ => []
-        | skel => rule_chain_spans(~case_id, subseg, skel)
+        | skel => rule_chain_spans(~reserve_id, subseg, skel)
         };
       } else {
         [];
@@ -2540,7 +2543,7 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(t))
+                    Piece.Tile(complete_middle_shards(~reserve_id, t))
                   | pc => pc
                   }
                 );
@@ -2716,7 +2719,7 @@ let rec complete_segment =
     | Some((was_incomplete, completed)) =>
       let rest =
         complete_deep(
-          ~case_id,
+          ~reserve_id,
           ~use_indent_heuristic,
           ~only_tile,
           ~completed,
@@ -2850,7 +2853,7 @@ let rec complete_segment =
  * Collects insertions from all levels for visualization. */
 and complete_deep =
     (
-      ~case_id,
+      ~reserve_id,
       ~use_indent_heuristic,
       ~only_tile,
       ~completed,
@@ -2859,39 +2862,43 @@ and complete_deep =
     )
     : completion_result => {
   complete_level(
+    ~reserve_id,
     ~only_tile,
     ~completed,
     ~complete=
-      complete_deep(~case_id, ~use_indent_heuristic, ~only_tile, ~completed),
-    ~finish=complete_segment(~case_id, ~use_indent_heuristic, ~only_tile),
+      complete_deep(
+        ~reserve_id,
+        ~use_indent_heuristic,
+        ~only_tile,
+        ~completed,
+      ),
+    ~finish=complete_segment(~reserve_id, ~use_indent_heuristic, ~only_tile),
     sort,
     seg,
   );
 };
 
-let case_ids = seg => {
-  /* Accept-all can make a synthesized case permanent. If its rules
-     become orphaned again, the old case can survive in another
-     partition or child. Reserve IDs across the whole input and all
-     passes, but only scan it if a rule chain needs a wrapper. */
+let reserve_ids = seg => {
+  /* An accepted separator, wrapper or hole can still be in the text
+     when its neighbour needs the same repair again. On the first such
+     request protect the whole input, then protect each id as we give it out. */
   let used = lazy(Hash_set.of_list((module Id.Key), Segment.IDs.all(seg)));
-  let rec case_id = base => {
-    let id = Id.next(base);
+  let rec reserve_id = id => {
     let ids = Lazy.force(used);
     if (Hash_set.mem(ids, id)) {
-      case_id(id);
+      reserve_id(Id.next(id));
     } else {
       Hash_set.add(ids, id);
       id;
     };
   };
-  case_id;
+  reserve_id;
 };
 
 let complete_segment_deep =
     (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
   complete_deep(
-    ~case_id=case_ids(seg),
+    ~reserve_id=reserve_ids(seg),
     ~use_indent_heuristic,
     ~only_tile,
     /* In code as it was written, no delimiter has been added yet. */
@@ -3253,8 +3260,8 @@ let memoize = () => {
             && Segment.ptr_eq(old, pieces) => result
       | _ =>
         let result = read();
-        /* A synthesized case takes an id unused anywhere in this
-           program. Neither it nor a parent containing it is local. */
+        /* An id must be free in the entire program. A piece that
+           requested one is unsafe to reuse in another context. */
         if (!Lazy.is_val(ids)) {
           slot := Some((sort, last, pieces, result));
         };
@@ -3276,15 +3283,16 @@ let by_item = (~read, seg) => {
   };
 };
 
-let open_level = (~case_id, ~complete, ~sort, seg) => {
+let open_level = (~reserve_id, ~complete, ~sort, seg) => {
   let result =
     complete_level(
+      ~reserve_id,
       ~only_tile=None,
       ~completed=Id.Set.empty,
       ~complete,
       ~finish=
         complete_segment(
-          ~case_id,
+          ~reserve_id,
           ~use_indent_heuristic=true,
           ~only_tile=None,
         ),
@@ -3300,8 +3308,8 @@ let open_level = (~case_id, ~complete, ~sort, seg) => {
 let make_completer = (~on_read=() => (), ()) => {
   let cached = memoize();
   (~sort, seg) => {
-    let ids = lazy(case_ids(Segment.without_owed_spaces(seg)));
-    let case_id = base => Lazy.force(ids, base);
+    let ids = lazy(reserve_ids(seg));
+    let reserve_id = base => Lazy.force(ids, base);
     let rec complete = (~sort, seg: Segment.t) => {
       let read = (~last, item, f) =>
         cached(
@@ -3315,7 +3323,7 @@ let make_completer = (~on_read=() => (), ()) => {
           },
         );
       if (List.exists(seg, ~f=needs_level(~sort))) {
-        read(~last=true, seg, open_level(~case_id, ~complete, ~sort));
+        read(~last=true, seg, open_level(~reserve_id, ~complete, ~sort));
       } else {
         by_item(
           ~read=

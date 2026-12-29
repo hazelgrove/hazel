@@ -226,6 +226,27 @@ let changed_sort = () => {
   check(int, "the rule needs a case", 1, count(Exp));
 };
 
+/* Inserting the missing = also supplies an operand with its own id. */
+let reserved_hole = () => {
+  let source = parse("let x in 2");
+  let binder =
+    Test_Editing.find_tiles_by_label(["let", "=", "in"], source)
+    |> List.hd_exn;
+  let occupied =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile(t) when Tile.has_label(t, ["2"]) => [
+          Tile({
+            ...t,
+            id: Id.next(binder.id),
+          }),
+        ]
+      | p => [p],
+      source,
+    );
+  check_read(~sort=Exp, occupied);
+};
+
 /* A case synthesized in one item must give way if another item
    acquires its id, even when the entire first item is reused. */
 let reserved_case = () => {
@@ -294,6 +315,7 @@ let tests = (
       `Quick,
       reserved_case,
     ),
+    test_case("a sibling owns the proposed hole id", `Quick, reserved_hole),
     test_case("two previews at a non-expression root", `Quick, suggested),
     test_case("a saved module has its own intact member", `Quick, saved_copy),
     test_case(

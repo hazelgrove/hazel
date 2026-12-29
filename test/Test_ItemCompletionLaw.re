@@ -25,10 +25,16 @@ let number_new_holes = (source, seg) => {
   );
 };
 
+/* After assembly each visible piece has one id to itself. An enclosing
+   projector and its own syntax count as one piece (Segment.ids). */
+let distinct_ids = seg =>
+  !List.contains_dup(Segment.ids(seg), ~compare=Id.compare);
+
 /* Every piece, sort, delimiter, space and id matches the whole reading. */
 let same_pieces = (source, a, b) =>
   Poly.equal(a, b)
-  || Poly.equal(number_new_holes(source, a), number_new_holes(source, b));
+  || distinct_ids(b)
+  && Poly.equal(number_new_holes(source, a), number_new_holes(source, b));
 
 /* The same shards were supplied, in order, with the same prefix witnesses. */
 let same_repairs = (a, b) => Poly.equal(a.shard_records, b.shard_records);
@@ -64,6 +70,13 @@ let whole_read = (~sort, source) =>
    the whole recursive pass, even when the caller gives them a new list. */
 let at_sort = (~sort, source) => {
   let whole = whole_read(~sort, source);
+  if (!distinct_ids(whole.completed_seg)) {
+    QCheck.Test.fail_reportf(
+      "distinct_ids after completion at %s in %S",
+      Sort.show(sort),
+      Order.print(source),
+    );
+  };
   let check = check_result(~sort, source);
   check("new", whole, make_completer((), ~sort, source));
   check("kept", whole, complete_items(~sort, source));
