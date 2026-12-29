@@ -55,7 +55,7 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
 let union = (co_ctxs: list(t)): t =>
   switch (List.concat(co_ctxs)) {
   | ([] | [_]) as ctx => ctx
-  | bindings =>
+  | [_, _, ..._] as bindings =>
     module Index = Stdlib.Hashtbl;
     let groups = Index.create(List.length(bindings));
     let names = ref([]);
