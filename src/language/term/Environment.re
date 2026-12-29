@@ -126,8 +126,9 @@ let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>
 let lookup = (env: t('a), v: Var.t): option('a) => {
   switch (env) {
   | Empty => None
-  | E({ cached_search_tree, _ }) =>
-    Maps.StringMap.find(cached_search_tree, v)
+  | E({ binding: (name, x), cached_search_tree, _ }) =>
+    String.equal(name, v)
+      ? Some(x) : Maps.StringMap.find(cached_search_tree, v)
   };
 };
 
