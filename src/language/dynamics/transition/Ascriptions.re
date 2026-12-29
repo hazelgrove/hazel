@@ -784,361 +784,388 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     recursive && has_type(d, t) ? d : recur(Asc(d, t) |> DHExp.fresh);
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
-    /* A self-loop ascribes nothing, so the ascription is stuck. */
-    let* t_unrolled = unroll(t);
-    switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
-    /* The tuple is new, and the value keeps its id as the entry's. */
-    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
-        when is_lifted_at(t) && is_value_of_field(field, e) =>
-      Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
-        |> DHExp.fresh,
-      )
-    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-    | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
-    /* What is cast to `?` stays as it is. */
-    | (_, Unknown(_)) => Some(e)
-    /* Two casts are one where they can be (as_one_cast). The inner one may be
-       stuck on a label hole, and the outer one must not undo that. Else the first has to be taken
-       first. Unless ~recursive, that is for the evaluator to do, which
-       evaluates the operand of a cast that is stuck here. A cast that has
-       failed there has no elements left to cast, so it is one with the next
-       after all; and if their types do not meet, casting it back to a type it
-       was stuck at before gives it back as it was then. So a value whose cast
-       failed holds no two casts to one type, and none in a row that agree. A
-       hole can become a list, so it keeps such casts too, but no three to one
-       type. */
-    | (Asc(e', t'), _) =>
-      let merged = one =>
-        Some(
-          recur(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              Asc(e', one) |> DHExp.fresh,
-            ),
-          ),
-        );
-      switch (as_one_cast(~first=t', ~last=t)) {
-      | Some(one) => merged(one)
-      | None when !recursive => None
-      | None =>
+    switch (unroll(t)) {
+    | None =>
+      /* A self-loop ascribes nothing, so the ascription is stuck, except that
+         casting a term already under a cast still deduplicates identical casts
+         and bounds cast rows just as an unrolled type does. */
+      switch (DHExp.term_of(e)) {
+      | Asc(_, t') when Typ.fast_equal(t', t) => Some(e)
+      | Asc(e', _) when recursive =>
         switch (transition(~recursive, e)) {
         | Some(e) => Some(recur(Asc(e, t) |> DHExp.fresh))
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
-        | None =>
-          switch (meet_for_good(t, t')) {
-          | Some(met) => merged(met)
-          | None => back_to(t, e')
-          }
+        | None => back_to(t, e')
         }
-      };
-    | (_, Parens(t)) =>
-      /* Of a normalized type only an entry's `(?)` has parentheses. e as it
-         is, not a fresh copy: its id is kept, as everywhere here, and an e
-         that already has the type comes back as itself. */
-      transition(~recursive, Asc(e, t) |> DHExp.fresh)
-    /* At the type as written too: unrolled, the function would be put into a
-       tuple here, inside the closure, where nothing finds the tuple. */
-    | (Closure(ce, d), _) =>
-      transition(~recursive, Asc(d, t) |> DHExp.fresh)
-      |> Option.map(~f=d' =>
-           phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
-         )
-    | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      let p' = add_cast_pat(p, t1);
-      let body' = add_cast_exp(body, t2);
-      phys_equal(p', p) && phys_equal(body', body)
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              Fun(p', body', closure_ty, name) |> DHExp.fresh,
-            ),
-          );
-    | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
-        when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
-      Some(e)
-    | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
-      /* Labels that do not fit leave the ascription stuck, as a size mismatch
-         does. So does a label not known yet: filling it in could make them
-         differ, and a cast that goes through must still go through once its
-         holes are filled. An entry without a label gets none here: the type
-         gives its labels only to a tuple that is written out, in statics.
-         Entries whose names are those of the type in another order are put
-         in its order. */
-      let* arranged =
-        switch (
-          TupleEntry.line_up_all(
-            List.map(es, ~f=TupleEntry.value_claim),
-            List.map(tys, ~f=Typ.label_claim),
-          )
-        ) {
-        | Fit(_) => Some(es)
-        | MayFit(_) => None
-        | Misfit =>
-          TupleEntry.in_order_of_names(
-            ~place=Typ.label_claim,
-            ~entry=TupleEntry.value_claim,
-            tys,
-            es,
-          )
-        };
-      let es' =
-        List.map2_exn(arranged, tys, ~f=(entry, ty) =>
-          TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)
-        );
-      Some(
-        unchanged(arranged, es)
-        && unchanged(
-             List.map(~f=TupleEntry.value, es),
-             List.map(~f=TupleEntry.value, es'),
-           )
-          ? e
-          : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
-      );
-    | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
-    | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
-    | (DrvQuote(_, s), DrvQuoteTy(s')) when DrvSort.equal(s, s') => Some(e)
-    /* A list's elements have been cast to the type it carries. Without
-       ~recursive this is a step the stepper shows, on each element. */
-    | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>
-      Some(e)
-    | (ListLit((ds, from)), List(ty))
-        when recursive && leaves_as_is(~from, ty) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          ListLit((ds, ty)) |> DHExp.fresh,
-        ),
-      )
-    | (ListLit((ds, _)), List(ty)) =>
-      let ds' = List.map(~f=cast_part(_, ty), ds);
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          ListLit((ds', ty)) |> DHExp.fresh,
-        ),
-      );
-    | (Cons(d1, d2, ty0), List(ty)) =>
-      let d1' = cast_part(d1, ty);
-      let d2' = cast_part(d2, t);
-      phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              Cons(d1', d2', ty) |> DHExp.fresh,
-            ),
-          );
-    | (TypFun(tp, body, name), Poly(tp', t')) =>
-      /* Push the ascription into the body, with the `poly`'s binders renamed
-         to the `typfun`'s. The ascription stays in the body, even in a recursive
-         push, as in a function's body: until the `typfun` is applied its type
-         has variables, which in the empty context fit anything, and judged now
-         it would be dropped.
-
-         Arities that differ are a type error, and the ascription is stuck, as on
-         a tuple of another size: to drop it would leave a value of another
+      /* Any other operand stays stuck under the self-loop. */
+      | _ => None
+      }
+    | Some(t_unrolled) =>
+      switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+      /* The tuple is new, and the value keeps its id as the entry's. */
+      | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
+          when is_lifted_at(t) && is_value_of_field(field, e) =>
+        Some(
+          Tuple([
+            TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh)),
+          ])
+          |> DHExp.fresh,
+        )
+      // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+      | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
+      /* What is cast to `?` stays as it is. */
+      | (_, Unknown(_)) => Some(e)
+      /* Two casts are one where they can be (as_one_cast). The inner one may be
+         stuck on a label hole, and the outer one must not undo that. Else the first has to be taken
+         first. Unless ~recursive, that is for the evaluator to do, which
+         evaluates the operand of a cast that is stuck here. A cast that has
+         failed there has no elements left to cast, so it is one with the next
+         after all; and if their types do not meet, casting it back to a type it
+         was stuck at before gives it back as it was then. So a value whose cast
+         failed holds no two casts to one type, and none in a row that agree. A
+         hole can become a list, so it keeps such casts too, but no three to one
          type. */
-      let+ (tp, body_ty) = binders_for_cast(tp, tp', t');
-      IdTagged.fast_copy(
-        DHExp.rep_id(e),
-        TypFun(tp, add_cast_exp(body, body_ty), name) |> DHExp.fresh,
-      );
-    | (If(cond, e1, e2), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          If(
-            recur(cond),
-            recur(Asc(e1, t) |> DHExp.fresh),
-            recur(Asc(e2, t) |> DHExp.fresh),
-          )
-          |> DHExp.fresh,
-        ),
-      )
-    | (Match(scrut, rules), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Match(
-            scrut,
-            List.map(
-              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
-              rules,
-            ),
-          )
-          |> DHExp.fresh,
-        ),
-      )
-    | (
-        Ap(
-          dir,
-          {
-            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
-            _,
-          } as con,
-          payload,
-        ),
-        Sum(_),
-      )
-        when consistent_by_hash(sumt, t) =>
-      let* refinement = refinement(sumt, t);
-      switch (refinement) {
-      | Same => Some(e)
-      | To(ty) =>
-        let* m = Typ.get_sum_constructors(Ctx.empty, ty);
-        switch (ConstructorMap.get_entry(c, m)) {
-        | Some(Some(t')) =>
-          let (_, rewrap) = DHExp.unwrap(con);
-          let con =
-            Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
-          let payload = cast_part(payload, t');
+      | (Asc(e', t'), _) =>
+        let merged = one =>
           Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              Ap(dir, con, payload) |> DHExp.fresh,
+            recur(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Asc(e', one) |> DHExp.fresh,
+              ),
             ),
           );
-        | Some(None) => None
-        /* One of those that a hole in the sum stands for: the type says nothing
-           of its argument. */
-        | None when ConstructorMap.has_bad_entry(m) => Some(e)
-        | None => None
+        switch (as_one_cast(~first=t', ~last=t)) {
+        | Some(one) => merged(one)
+        | None when !recursive => None
+        | None =>
+          switch (transition(~recursive, e)) {
+          | Some(e) => Some(recur(Asc(e, t) |> DHExp.fresh))
+          | None when !has_failed(e) =>
+            cast_on(t, e) |> Option.map(~f=recur)
+          | None =>
+            switch (meet_for_good(t, t')) {
+            | Some(met) => merged(met)
+            | None => back_to(t, e')
+            }
+          }
         };
-      };
-    | (Constructor(c, Some(Some(ty_con))), _) =>
-      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-      /* The cast stays, and looks at the argument (cast_function), which the
-         constructor does not. It is the constructor's own, or says more. */
-      | Some(Arrow(_) | Poly(_)) => None
-      /* A constructor without an argument is a value of the sum: it has what the
-         two types say from here on. */
-      | _ =>
-        let+ refinement = refinement(ty_con, t);
+      | (_, Parens(t)) =>
+        /* Of a normalized type only an entry's `(?)` has parentheses. e as it
+           is, not a fresh copy: its id is kept, as everywhere here, and an e
+           that already has the type comes back as itself. */
+        transition(~recursive, Asc(e, t) |> DHExp.fresh)
+      /* At the type as written too: unrolled, the function would be put into a
+         tuple here, inside the closure, where nothing finds the tuple. */
+      | (Closure(ce, d), _) =>
+        transition(~recursive, Asc(d, t) |> DHExp.fresh)
+        |> Option.map(~f=d' =>
+             phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
+           )
+      | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
+        let p' = add_cast_pat(p, t1);
+        let body' = add_cast_exp(body, t2);
+        phys_equal(p', p) && phys_equal(body', body)
+          ? Some(e)
+          : Some(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Fun(p', body', closure_ty, name) |> DHExp.fresh,
+              ),
+            );
+      | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
+          when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
+        Some(e)
+      | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
+        /* Labels that do not fit leave the ascription stuck, as a size mismatch
+           does. So does a label not known yet: filling it in could make them
+           differ, and a cast that goes through must still go through once its
+           holes are filled. An entry without a label gets none here: the type
+           gives its labels only to a tuple that is written out, in statics.
+           Entries whose names are those of the type in another order are put
+           in its order. */
+        let* arranged =
+          switch (
+            TupleEntry.line_up_all(
+              List.map(es, ~f=TupleEntry.value_claim),
+              List.map(tys, ~f=Typ.label_claim),
+            )
+          ) {
+          | Fit(_) => Some(es)
+          | MayFit(_) => None
+          | Misfit =>
+            TupleEntry.in_order_of_names(
+              ~place=Typ.label_claim,
+              ~entry=TupleEntry.value_claim,
+              tys,
+              es,
+            )
+          };
+        let es' =
+          List.map2_exn(arranged, tys, ~f=(entry, ty) =>
+            TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)
+          );
+        Some(
+          unchanged(arranged, es)
+          && unchanged(
+               List.map(~f=TupleEntry.value, es),
+               List.map(~f=TupleEntry.value, es'),
+             )
+            ? e
+            : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
+        );
+      | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
+      | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
+      | (DrvQuote(_, s), DrvQuoteTy(s')) when DrvSort.equal(s, s') =>
+        Some(e)
+      /* A list's elements have been cast to the type it carries. Without
+         ~recursive this is a step the stepper shows, on each element. */
+      | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>
+        Some(e)
+      | (ListLit((ds, from)), List(ty))
+          when recursive && leaves_as_is(~from, ty) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            ListLit((ds, ty)) |> DHExp.fresh,
+          ),
+        )
+      | (ListLit((ds, _)), List(ty)) =>
+        let ds' = List.map(~f=cast_part(_, ty), ds);
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            ListLit((ds', ty)) |> DHExp.fresh,
+          ),
+        );
+      | (Cons(d1, d2, ty0), List(ty)) =>
+        let d1' = cast_part(d1, ty);
+        let d2' = cast_part(d2, t);
+        phys_equal(d1', d1)
+        && phys_equal(d2', d2)
+        && Typ.fast_equal(ty0, ty)
+          ? Some(e)
+          : Some(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Cons(d1', d2', ty) |> DHExp.fresh,
+              ),
+            );
+      | (TypFun(tp, body, name), Poly(tp', t')) =>
+        /* Push the ascription into the body, with the `poly`'s binders renamed
+           to the `typfun`'s. The ascription stays in the body, even in a recursive
+           push, as in a function's body: until the `typfun` is applied its type
+           has variables, which in the empty context fit anything, and judged now
+           it would be dropped.
+
+           Arities that differ are a type error, and the ascription is stuck, as on
+           a tuple of another size: to drop it would leave a value of another
+           type. */
+        let+ (tp, body_ty) = binders_for_cast(tp, tp', t');
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          TypFun(tp, add_cast_exp(body, body_ty), name) |> DHExp.fresh,
+        );
+      | (If(cond, e1, e2), _) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            If(
+              recur(cond),
+              recur(Asc(e1, t) |> DHExp.fresh),
+              recur(Asc(e2, t) |> DHExp.fresh),
+            )
+            |> DHExp.fresh,
+          ),
+        )
+      | (Match(scrut, rules), _) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            Match(
+              scrut,
+              List.map(
+                ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
+                rules,
+              ),
+            )
+            |> DHExp.fresh,
+          ),
+        )
+      | (
+          Ap(
+            dir,
+            {
+              term:
+                Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+              _,
+            } as con,
+            payload,
+          ),
+          Sum(_),
+        )
+          when consistent_by_hash(sumt, t) =>
+        let* refinement = refinement(sumt, t);
         switch (refinement) {
-        | Same => e
+        | Same => Some(e)
         | To(ty) =>
-          let (_, rewrap) = DHExp.unwrap(e);
-          Constructor(c, Some(Some(ty))) |> rewrap;
+          let* m = Typ.get_sum_constructors(Ctx.empty, ty);
+          switch (ConstructorMap.get_entry(c, m)) {
+          | Some(Some(t')) =>
+            let (_, rewrap) = DHExp.unwrap(con);
+            let con =
+              Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp)))
+              |> rewrap;
+            let payload = cast_part(payload, t');
+            Some(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Ap(dir, con, payload) |> DHExp.fresh,
+              ),
+            );
+          | Some(None) => None
+          /* One of those that a hole in the sum stands for: the type says nothing
+             of its argument. */
+          | None when ConstructorMap.has_bad_entry(m) => Some(e)
+          | None => None
+          };
         };
+      | (Constructor(c, Some(Some(ty_con))), _) =>
+        switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+        /* The cast stays, and looks at the argument (cast_function), which the
+           constructor does not. It is the constructor's own, or says more. */
+        | Some(Arrow(_) | Poly(_)) => None
+        /* A constructor without an argument is a value of the sum: it has what the
+           two types say from here on. */
+        | _ =>
+          let+ refinement = refinement(ty_con, t);
+          switch (refinement) {
+          | Same => e
+          | To(ty) =>
+            let (_, rewrap) = DHExp.unwrap(e);
+            Constructor(c, Some(Some(ty))) |> rewrap;
+          };
+        }
+      | (ProofObject(e1), ProofOf(e2))
+          when Exp.fast_equal_ignoring_list_types(e1, e2) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            ProofObject(e1) |> DHExp.fresh,
+          ),
+        )
+      | (Test(_), Prod([])) => Some(e)
+      // These are non-value cases we're handling to process ascriptions as early as possible
+      | (BinOp(bin_op, _, _), _) =>
+        switch (Operators.semantics_of_bin_op(bin_op)) {
+        | DefinedPoly(Equals | NotEquals)
+            when Typ.is_consistent(Ctx.empty, t, Atom(Bool) |> Typ.temp) =>
+          Some(e)
+        | Defined(_, _, ty_out, _)
+            when
+              Typ.is_consistent(
+                Ctx.empty,
+                t,
+                Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp,
+              ) =>
+          Some(e)
+        | Undefined(_)
+        | DefinedPoly(_)
+        | Defined(_) => None
+        }
+      | (UnOp(un_op, _), _) =>
+        switch (Operators.semantics_of_un_op(un_op)) {
+        | Defined(_, ty_out, _)
+            when
+              Typ.is_consistent(
+                Ctx.empty,
+                t,
+                Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp,
+              ) =>
+          Some(e)
+        | Undefined(_)
+        | Defined(_) => None
+        }
+      | (ListConcat(d1, d2, _), List(ty)) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            ListConcat(
+              recur(Asc(d1, t) |> DHExp.fresh),
+              recur(Asc(d2, t) |> DHExp.fresh),
+              ty,
+            )
+            |> DHExp.fresh,
+          ),
+        )
+      | (Let(p, e1, e2), _) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+          ),
+        )
+      | (Seq(e1, e2), _) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+          ),
+        )
+      | (Parens(pe), _) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+          ),
+        )
+      | (Projector(data, pe), _) =>
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+          ),
+        )
+      // We _could_ do this, but it would be a bit weird
+      | (Use(_), _) // I'm scaredto do Use because the type-directed literals might make this look weird in the stepper
+      | (BuiltinFun(_), _)
+      | (FixF(_), _)
+      | (TypAp(_), _)
+      | (Filter(_), _)
+      | (TyAlias(_), _)
+      | (Theorem(_), _)
+      | (Forall(_), _) => None
+      // These are non-value cases we don't want to handle
+      | (EmptyHole, _)
+      | (DynamicErrorHole(_), _)
+      | (Dot(_), _)
+      | (Undefined, _)
+      | (Invalid(_), _)
+      | (MultiHole(_), _)
+      | (Var(_), _)
+      | (Ap(_), _)
+      | (DeferredAp(_), _)
+      | (Deferral(_), _)
+      | (LivelitName(_), _)
+      | (TupleExtension(_, _), _)
+      | (ListConcat(_), _) => None
+      // These are handled above and must have the wrong type
+      | (Atom(_), _)
+      | (LabelLit(_), _)
+      | (DrvQuote(_), _)
+      | (ListLit(_), _)
+      | (Tuple(_), _)
+      | (Fun(_), _)
+      | (TypFun(_), _)
+      | (Test(_), _)
+      | (HintedTest(_), _)
+      | (Cons(_), _)
+      | (ProofObject(_), _)
+      | (Constructor(_), _)
+      | (Module(_), _)
+      | (ModuleExp(_), _) => None
       }
-    | (ProofObject(e1), ProofOf(e2))
-        when Exp.fast_equal_ignoring_list_types(e1, e2) =>
-      Some(
-        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
-      )
-    | (Test(_), Prod([])) => Some(e)
-    // These are non-value cases we're handling to process ascriptions as early as possible
-    | (BinOp(bin_op, _, _), _) =>
-      switch (Operators.semantics_of_bin_op(bin_op)) {
-      | DefinedPoly(Equals | NotEquals)
-          when Typ.is_consistent(Ctx.empty, t, Atom(Bool) |> Typ.temp) =>
-        Some(e)
-      | Defined(_, _, ty_out, _)
-          when
-            Typ.is_consistent(
-              Ctx.empty,
-              t,
-              Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp,
-            ) =>
-        Some(e)
-      | Undefined(_)
-      | DefinedPoly(_)
-      | Defined(_) => None
-      }
-    | (UnOp(un_op, _), _) =>
-      switch (Operators.semantics_of_un_op(un_op)) {
-      | Defined(_, ty_out, _)
-          when
-            Typ.is_consistent(
-              Ctx.empty,
-              t,
-              Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp,
-            ) =>
-        Some(e)
-      | Undefined(_)
-      | Defined(_) => None
-      }
-    | (ListConcat(d1, d2, _), List(ty)) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          ListConcat(
-            recur(Asc(d1, t) |> DHExp.fresh),
-            recur(Asc(d2, t) |> DHExp.fresh),
-            ty,
-          )
-          |> DHExp.fresh,
-        ),
-      )
-    | (Let(p, e1, e2), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
-        ),
-      )
-    | (Seq(e1, e2), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
-        ),
-      )
-    | (Parens(pe), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
-        ),
-      )
-    | (Projector(data, pe), _) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
-        ),
-      )
-    // We _could_ do this, but it would be a bit weird
-    | (Use(_), _) // I'm scaredto do Use because the type-directed literals might make this look weird in the stepper
-    | (BuiltinFun(_), _)
-    | (FixF(_), _)
-    | (TypAp(_), _)
-    | (Filter(_), _)
-    | (TyAlias(_), _)
-    | (Theorem(_), _)
-    | (Forall(_), _) => None
-    // These are non-value cases we don't want to handle
-    | (EmptyHole, _)
-    | (DynamicErrorHole(_), _)
-    | (Dot(_), _)
-    | (Undefined, _)
-    | (Invalid(_), _)
-    | (MultiHole(_), _)
-    | (Var(_), _)
-    | (Ap(_), _)
-    | (DeferredAp(_), _)
-    | (Deferral(_), _)
-    | (LivelitName(_), _)
-    | (TupleExtension(_, _), _)
-    | (ListConcat(_), _) => None
-    // These are handled above and must have the wrong type
-    | (Atom(_), _)
-    | (LabelLit(_), _)
-    | (DrvQuote(_), _)
-    | (ListLit(_), _)
-    | (Tuple(_), _)
-    | (Fun(_), _)
-    | (TypFun(_), _)
-    | (Test(_), _)
-    | (HintedTest(_), _)
-    | (Cons(_), _)
-    | (ProofObject(_), _)
-    | (Constructor(_), _)
-    | (Module(_), _)
-    | (ModuleExp(_), _) => None
-    };
+    }
   | _ => None
   };
 };
