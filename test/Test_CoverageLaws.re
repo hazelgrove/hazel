@@ -1690,11 +1690,6 @@ module Said = {
   let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
   let none = QuickAndSlow.aim(~minimum=1, "of no arm's type");
 
-  /* Where arms contradict each other, the example of a missing case is one of the
-     same case at what the first of them says, or the second if that is complete,
-     and so on. No arm matches it, whatever stands for a `_` in it. An arm that
-     does not fit there is ascribed what they all say, so that it matches nothing
-     there. If all are complete, `_` stands for what is of none of the types. */
   let is_one_of = (a: Any.t, b: Any.t) =>
     switch (a, b) {
     | (Pat(a), Pat(b)) =>
@@ -1708,6 +1703,12 @@ module Said = {
     | Some(arm) =>
       QCheck.Test.fail_reportf("%s matches %s", print(arm), Pat.show(shown))
     };
+
+  /* Where arms contradict each other, the example of a missing case is one of the
+     same case at what the first of them says, or the second if that is complete,
+     and so on. No arm matches it, whatever stands for a `_` in it. An arm that
+     does not fit there is ascribed what they all say, so that it matches nothing
+     there. If all are complete, `_` stands for what is of none of the types. */
   let example_law =
     QuickAndSlow.law(
       ~quick=30,
