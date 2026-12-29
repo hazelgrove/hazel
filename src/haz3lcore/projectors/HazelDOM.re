@@ -354,6 +354,82 @@ let named_flag = arg => {
   };
 };
 
+/* The argument of On and OnCustom: an event's name and its handler. */
+let named_handler = arg => {
+  let* parts = unbox(Tuple(2), arg);
+  switch (parts) {
+  | [event, handler] =>
+    let* event = str(event);
+    String.is_empty(event) ? None : Some((event, handler));
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+
+/* The event an attribute listens to, and whether it decides about the
+   browser's own reaction. */
+let event_of = (d: DHExp.t): option((string, bool)) => {
+  let* (name, arg) = constructor_of(d);
+  let* arg = arg;
+  let* kind = lookup(attrs, name);
+  switch (kind) {
+  | Handler(event, _) => Some((event, false))
+  | General(custom) =>
+    let+ (event, _) = named_handler(arg);
+    (event, custom);
+  | Str(_)
+  | Value
+  | Flag(_)
+  | BoolProp(_)
+  | Num(_)
+  | Strs(_)
+  | Pair(_)
+  | Pairs(_)
+  | NamedFlag => None
+  };
+};
+
+/* Whether an event is aimed at a field whose text the user edits, which
+   has shortcuts of its own, as its undo, and takes dropped text by itself.
+   :read-write is exactly those: no range, checkbox, button, submit, file or
+   hidden input, and no contenteditable=false. */
+let in_text_field = (evt): bool =>
+  Js_of_ocaml.Js.(
+    HazelDOMEvent.call(
+      HazelDOMEvent.get(evt, "target"),
+      "matches",
+      [|
+        Unsafe.inject(
+          string(
+            "textarea:read-write, input:read-write, [contenteditable]:read-write",
+          ),
+        ),
+      |],
+    )
+  )
+  |> Option.exists(~f=Js_of_ocaml.Js.to_bool);
+
+/* The browser drops only where dragover is prevented, so an element that
+   listens to drop prevents it, unless the program decides about dragover
+   itself. A text field takes a drop anyway, and only while dragover is not
+   prevented does it insert the text. */
+let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
+  let events = List.filter_map(attrs, ~f=event_of);
+  let drops =
+    List.exists(events, ~f=((event, _)) => String.equal(event, "drop"));
+  let decides =
+    List.exists(events, ~f=((event, custom)) =>
+      custom && String.equal(event, "dragover")
+    );
+  drops && !decides
+    ? [
+      listen("dragover", evt =>
+        in_text_field(evt) ? Effect.Ignore : Effect.Prevent_default
+      ),
+    ]
+    : [];
+};
+
 let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
@@ -389,27 +465,10 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     b ? Attr.create(k, k) : Attr.empty;
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
   | General(custom) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [event, handler] =>
-      let* name = str(event);
-      if (String.is_empty(name)) {
-        None;
-      } else {
-        Some(
-          listen(name, evt =>
-            send(
-              ~custom,
-              dom,
-              name,
-              handler,
-              HazelDOMEvent.general(name, evt),
-            )
-          ),
-        );
-      };
-    | _ => None
-    };
+    let+ (name, handler) = named_handler(arg);
+    listen(name, evt =>
+      send(~custom, dom, name, handler, HazelDOMEvent.general(name, evt))
+    );
   };
 };
 
@@ -769,7 +828,8 @@ let rec read_elem =
           && List.exists(others, ~f=file_type)
             ? others : others @ values,
           ~f=render_attr(~tag, dom),
-        );
+        )
+        @ drop_target(items);
       },
     );
   let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
@@ -919,27 +979,6 @@ and render_in =
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (dom: t, d: DHExp.t): Node.t =>
   render_in(dom, ~parent=Html, ~chosen=None, ~label=None, d);
-
-/* Whether a key event is aimed at a field whose text the user edits,
-   which has shortcuts of its own, as its undo. :read-write is exactly
-   those: no range, checkbox, button, submit, file or hidden input, and no
-   contenteditable=false. */
-let in_text_field = (evt): bool =>
-  Js_of_ocaml.Js.(
-    to_bool(
-      Unsafe.meth_call(
-        Unsafe.get(evt, "target"),
-        "matches",
-        [|
-          Unsafe.inject(
-            string(
-              "textarea:read-write, input:read-write, [contenteditable]:read-write",
-            ),
-          ),
-        |],
-      ),
-    )
-  );
 
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
