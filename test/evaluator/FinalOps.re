@@ -248,11 +248,34 @@ let comparable = (a, b) =>
   | _ => false
   };
 
+/* Whether a constructor has a type with a hole for a label */
+let open_label = (v: Exp.t) => {
+  let found = ref(false);
+  let hole =
+    Typ.somewhere(
+      fun
+      | { term: Prod(es), _ } => List.exists(es, ~f=TupleEntry.label_unknown)
+      /* Labels are in tuple types only. */
+      | _ => false,
+    );
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Constructor(_, Some(Some(t))) when hole(t) => found := true
+    /* No other data has a type of its own. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, v));
+  found^;
+};
+
 type demand =
   | Ready
   | Wrong_shape
   /* The type has no such operator, as Nat has no minus. */
-  | No_operator;
+  | No_operator
+  | Open_label;
 
 let atom = (cls: Atom.cls, v: Exp.t) =>
   switch (v.term) {
@@ -282,8 +305,11 @@ let binary = (op: Operators.op_bin, a, b) => {
   | String(_) => needs(String)
   | Nat(Minus) => No_operator
   | Nat(_) => needs(Nat)
-  /* If the two cannot be compared it steps to an error hole. */
-  | Poly(_) => Ready
+  /* If the two cannot be compared it steps to an error hole, unless a label
+     in a type of theirs is open, which could still settle it. */
+  | Poly(_) =>
+    comparable(a, b) || !(open_label(a) || open_label(b))
+      ? Ready : Open_label
   };
 };
 

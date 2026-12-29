@@ -1545,85 +1545,94 @@ let cast_mark = (~expected, ~actual, src) => {
 
 /* The marks that are drawn in a result: the text of the expression and what
    the inspector says there. */
-let undefined_marks = () => {
-  let check = (src, expected) => {
-    let (_, elab) =
-      StandaloneProgram.statics_and_elab(
-        Test_Evaluator_Prelude.parse_exp(src),
-      );
-    let editor = result_editor(Test_Evaluator_Prelude.evaluate(elab));
-    let info_map = editor.statics.info_map;
-    let drawn =
-      Haz3lcore.ErrorSites.drawn(
-        ~info_map,
-        ~measured=editor.editor.syntax.measured,
-        editor.statics.error_ids,
-      )
-      |> List.map(~f=id =>
-           switch (Statics.Map.lookup_exp(id, info_map)) {
-           | Some({ user_term, _ } as info) => (
-               Types.text(user_term),
-               List.is_empty(info.marks)
-                 ? ""
-                 : Haz3lcore.ErrorPrint.string_of_marks(
-                     InfoExp(info),
-                     info.marks,
-                   ),
-             )
-           | None => Alcotest.fail("a mark on no expression")
-           }
-         );
-    Alcotest.(check(list(pair(string, string))))(
-      src,
-      List.sort(expected, ~compare=Poly.compare),
-      List.sort(drawn, ~compare=Poly.compare),
+let undefined_marks = {
+  let check = (src, expected) =>
+    Alcotest.test_case(
+      "The marks in the result of " ++ src,
+      `Quick,
+      () => {
+        let (_, elab) =
+          StandaloneProgram.statics_and_elab(
+            Test_Evaluator_Prelude.parse_exp(src),
+          );
+        let editor = result_editor(Test_Evaluator_Prelude.evaluate(elab));
+        let info_map = editor.statics.info_map;
+        let drawn =
+          Haz3lcore.ErrorSites.drawn(
+            ~info_map,
+            ~measured=editor.editor.syntax.measured,
+            editor.statics.error_ids,
+          )
+          |> List.map(~f=id =>
+               switch (Statics.Map.lookup_exp(id, info_map)) {
+               | Some({ user_term, _ } as info) => (
+                   Types.text(user_term),
+                   List.is_empty(info.marks)
+                     ? ""
+                     : Haz3lcore.ErrorPrint.string_of_marks(
+                         InfoExp(info),
+                         info.marks,
+                       ),
+                 )
+               | None => Alcotest.fail("a mark on no expression")
+               }
+             );
+        Alcotest.(check(list(pair(string, string))))(
+          src,
+          List.sort(expected, ~compare=Poly.compare),
+          List.sort(drawn, ~compare=Poly.compare),
+        );
+      },
     );
-  };
   let zero = "Division by zero has no result";
-  /* Only the operation, not what is around it. */
-  check("[1 / 0, 2]", [("1 / 0", zero)]);
-  check("(1 / 0, true)", [("1 / 0", zero)]);
-  check("1 / 0 + 2", [("1 / 0", zero)]);
-  /* The function is folded, and the fold is marked. */
-  check(
-    "let x = 1 / 0 in fun y -> x + y",
-    [("fun y:(?) -> 1 / 0 + y", "")],
-  );
-  check("int_mod(1, 0)", [("int_mod(1, 0)", zero)]);
-  check("[1 / 2, 3]", []);
-  check("? / 0", []);
-  /* What each error says. */
   let says = (src, message) => check(src, [(src, message)]);
-  check(
-    "2 ** (-1)",
-    [("2 ** -1", "An integer cannot be raised to a negative power")],
-  );
-  says(
-    {|int_of_string("a")|},
-    "This text cannot be read as a number of this type",
-  );
-  says({|bool_of_string("a")|}, "This text is neither true nor false");
-  says({|string_sub("abc", 5, 9)|}, "This range goes outside the text");
-  says({|string_match("[", "a")|}, "This search pattern is malformed");
-  says(
-    {|string_unescaped("\q")|},
-    "This text has a backslash that starts no escape sequence",
-  );
-  says("nat_of_int(-1)", "This number is negative, and a Nat is 0 or more");
-  says("int_of_float(nan)", "nan and the infinities are not whole numbers");
-  check(
-    "1 ** (2 ** 31)",
-    [
-      (
-        "1 ** 2147483648",
-        "This operation cannot take an integer of this size",
-      ),
-    ],
-  );
-  check(
-    "let f = fun x -> x in f == f",
-    [("f == f", "These values cannot be compared with each other")],
-  );
+  [
+    /* Only the operation, not what is around it. */
+    check("[1 / 0, 2]", [("1 / 0", zero)]),
+    check("(1 / 0, true)", [("1 / 0", zero)]),
+    check("1 / 0 + 2", [("1 / 0", zero)]),
+    /* The function is folded, and the fold is marked. */
+    check(
+      "let x = 1 / 0 in fun y -> x + y",
+      [("fun y:(?) -> 1 / 0 + y", "")],
+    ),
+    check("int_mod(1, 0)", [("int_mod(1, 0)", zero)]),
+    check("[1 / 2, 3]", []),
+    check("? / 0", []),
+    /* What each error says. */
+    check(
+      "2 ** (-1)",
+      [("2 ** -1", "An integer cannot be raised to a negative power")],
+    ),
+    says(
+      {|int_of_string("a")|},
+      "This text cannot be read as a number of this type",
+    ),
+    says({|bool_of_string("a")|}, "This text is neither true nor false"),
+    says({|string_sub("abc", 5, 9)|}, "This range goes outside the text"),
+    says({|string_match("[", "a")|}, "This search pattern is malformed"),
+    says(
+      {|string_unescaped("\q")|},
+      "This text has a backslash that starts no escape sequence",
+    ),
+    says("nat_of_int(-1)", "This number is negative, and a Nat is 0 or more"),
+    says("int_of_float(nan)", "nan and the infinities are not whole numbers"),
+    check(
+      "1 ** (2 ** 31)",
+      [
+        (
+          "1 ** 2147483648",
+          "This operation cannot take an integer of this size",
+        ),
+      ],
+    ),
+    check(
+      "type T = + B(?) in B(1) == B(true)",
+      [
+        ("B(1) == B(true)", "These values cannot be compared with each other"),
+      ],
+    ),
+  ];
 };
 
 let tests = (
@@ -1861,11 +1870,6 @@ let tests = (
     holds_of("let x = 1 / 0 in let f = fun y -> x + y in (f, 1)"),
     holds_of("test 1 / 0 == 1 end"),
     holds_of("use Nat in 3 - 1"),
-    Alcotest.test_case(
-      "what is drawn for an operation without a result",
-      `Quick,
-      undefined_marks,
-    ),
     holds_of({|int_of_string("a")|}),
     holds_of("let 1 = 2 in 3"),
     holds_of("case true | false => 1 end"),
@@ -1953,6 +1957,10 @@ let tests = (
       "use Nat in (1 ** (2 ** 31), nat_power(1, 2 ** 31))",
     ),
     holds_of("type T = + B(?) in B(1) == B(true)"),
+    /* The label can still turn out to be a. */
+    holds_of(
+      "let x : + A + B((?=Int)) = A in let y : + A + B((a=Int)) = A in (x : ?) == (y : ?)",
+    ),
     holds_of("type T = + B(?) in B(fun x -> x) == B(fun x -> x)"),
     holds_of("type T = + B(?) in [B(true)] != [B(3)]"),
     holds_of("type T = + B(?) in B((1,true)) == B((1,3))"),
@@ -2012,6 +2020,7 @@ let tests = (
       recursive_let,
     ),
     ...List.concat([
+         undefined_marks,
          law(~original=true),
          law(~original=false),
          near_a_literal,
