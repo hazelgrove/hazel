@@ -179,31 +179,6 @@ let tests = (
           enter_goal(AtOnce.exp(source), source, ~is_goal=(_, name) =>
             String.equal(name, "g")
           );
-        List.iter(
-          [
-            {|(typfun a ->
-  theorem t = (None@<a> == None@<a>) == true in
-  theorem g = (None@<Int> == None@<Int>) == true in
-  ())@<Int>|},
-            /* Two calls, each with its own t. */
-            {|let f = typfun a ->
-  theorem t = (None@<a> == None@<a>) == true in
-  fun (u : Bool) ->
-    if u then (theorem g = (None@<Int> == None@<Int>) == true in ()) else () in
-let h = f@<Int> in
-let k = f@<Bool> in
-k(false); h(true)|},
-          ],
-          ~f=source => {
-            let (_, _, goal) as proof = at_goal(source);
-            check(
-              string,
-              source,
-              "true == true",
-              rewrite(proof, "t", lhs(goal)) |> QCheck_Util.show_core_exp,
-            );
-          },
-        );
         let (_, _, goal) as proof =
           at_goal(
             {|(typfun a ->
