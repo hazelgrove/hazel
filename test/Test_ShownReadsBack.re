@@ -616,6 +616,19 @@ let examples = [
       ),
     )
   ),
+  test_case(
+    "A recursive member hides its own fixpoint",
+    `Quick,
+    () => {
+      let e =
+        elaborated("{let f = fun n:Int -> if n < 1 then 0 else f(n - 1)}");
+      List.iter([false, true], ~f=fixpoints =>
+        ignore(
+          hides_only_what_is_switched_off(shown_with(~fixpoints, ()), e),
+        )
+      );
+    },
+  ),
   /* A step puts the definition into the body, and its binder there differs
      from the fixpoint's in what no print shows. */
   test_case(

@@ -783,6 +783,21 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
       | _ => continue(p)
       }
     );
+  /* Elaboration can insert the same fixpoint at a module item as at
+     a let. Substitution can also rename the binder of that item. */
+  let hides_fix = (p, bound) =>
+    display.hide_fixpoints
+    && Printed.equal.pat(without_types(p), without_types(bound));
+  let f_mod = (continue, item: Mod.t) => {
+    let item: Mod.t = continue(item);
+    switch (item.term) {
+    | ModLet(p, { term: FixF(bound, def, _), _ })
+    | ModRenamed(_, p, { term: FixF(bound, def, _), _ })
+        when hides_fix(p, bound) =>
+      Mod.with_def(item, def)
+    | _ => item
+    };
+  };
   let f_exp = (continue, e: Exp.t) => {
     let e: Exp.t = continue(e);
     switch (e.term) {
@@ -793,9 +808,7 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
         term: Fun(p, body, None, name),
       }
     | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          display.hide_fixpoints
-          && Printed.equal.pat(without_types(p), without_types(bound)) => {
+        when hides_fix(p, bound) => {
         ...e,
         term: Let(p, def, body),
       }
@@ -828,7 +841,7 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
   |> (e => Any.written_apart(Exp(e)))
   |> Any.is_exp
   |> Option.value_exn
-  |> Exp.map_term(~f_exp, ~f_pat)
+  |> Exp.map_term(~f_exp, ~f_pat, ~f_mod)
   |> as_read;
 };
 
