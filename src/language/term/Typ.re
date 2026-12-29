@@ -2278,7 +2278,7 @@ let root_binding = (~reduce, ctx_def, ~params, def) => {
    that uses and binds no type names needs no resolution in any scope.
    Remember this for its inner expressions too, which will in turn be
    checked in their own scopes. VALID for good, by syntax alone. */
-let needs_resolution = {
+let needs_resolution = (~paths_only) => {
   let table = ObjectTable.create();
   (exp: TermBase.Exp.t) => {
     let found = ref(false);
@@ -2302,7 +2302,8 @@ let needs_resolution = {
     let f_typ =
       TypWalk.once((continue, ty) =>
         switch (term_of(ty)) {
-        | Var(_) => found_name(ty)
+        | ProdProjection(_) => found_name(ty)
+        | Var(_) when !paths_only => found_name(ty)
         /* All other names occur in a part or a type pattern. */
         | _ => found^ ? ty : continue(ty)
         }
@@ -2311,7 +2312,8 @@ let needs_resolution = {
       TermBase.Exp.map_term(
         ~f_exp,
         ~f_typ,
-        ~f_tpat=(_, tp) => found_name(tp),
+        ~f_tpat=
+          (continue, tp) => paths_only ? continue(tp) : found_name(tp),
         exp,
       ),
     );
@@ -2319,9 +2321,28 @@ let needs_resolution = {
   };
 };
 
-/* Expressions in types as resolve_vars left them, each with the type names that
-   were in scope. VALID in that scope (Ctx.type_scope), which is all that
-   resolving asks of a ctx, and so only the newest is kept. */
+let reads_names = needs_resolution(~paths_only=false);
+let reads_paths = needs_resolution(~paths_only=true);
+
+/* A fresh value binder can hide the root of a path, even if it binds
+   an integer. Without a path only the type binders matter. */
+let resolution_scope = (ctx, exp) => {
+  let scope = Ctx.type_scope(ctx);
+  reads_paths(exp)
+    ? scope
+    : List.drop_while(
+        scope,
+        ~f=
+          fun
+          | Ctx.TVarEntry(_) => false
+          | VarEntry(_)
+          | LivelitEntry(_)
+          | ConstructorEntry(_) => true,
+      );
+};
+
+/* Expressions as resolve_vars left them. VALID in the scope used to
+   resolve their names, so only the latest answer is kept. */
 let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
@@ -2554,10 +2575,10 @@ and resolve_vars_in_items =
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp =
     (~reduce, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  if (!needs_resolution(exp)) {
+  if (!reads_names(exp)) {
     exp;
   } else {
-    let scope = Ctx.type_scope(ctx);
+    let scope = resolution_scope(ctx, exp);
     switch (ObjectTable.find(resolved_exps, exp)) {
     | Some((known, resolved)) when phys_equal(known, scope) => resolved
     | Some(_)
@@ -6661,6 +6682,18 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     }
   and inspect = (~depth, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
     let visit = go(~depth=depth + 1, ~seen, ~known, ~visits, ~resting, ctx);
+    let under = (tp, t) => {
+      let (ctx, tp, t) = under_binder(ctx, tp, t);
+      go(
+        ~depth=depth + 1,
+        ~seen,
+        ~known=[],
+        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+        ~resting=ObjectTable.create(),
+        ctx,
+        t,
+      );
+    };
     switch (term_of(ty)) {
     | Parens(t)
     | Projector(_, t)
@@ -6673,37 +6706,33 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
         members: [],
         ty: IdTagged.with_called([], ty),
       })
-    | Rec(tp, t)
-    | TypAbs(tp, t) =>
-      let (ctx, tp, t) = under_binder(ctx, tp, t);
-      go(
-        ~depth=depth + 1,
-        ~seen,
-        ~known=[],
-        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
-        ~resting=ObjectTable.create(),
-        ctx,
-        t,
-      );
+    /* Without a selection, looking under a recursive binder once
+       exposes every possible function and keeps shared bodies shared. */
+    | Rec(tp, t) when !has_projection(t) => under(tp, t)
+    | TypAbs(tp, t) => under(tp, t)
     | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=visit)
     /* What the projection names and the extension leaves, not the fields
        either drops. */
+    | Rec(_)
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       let app = head_for_traversal(ctx, ty);
       switch (term_of(app)) {
+      | Rec(_)
       | TypParamAp(_)
       | ProdProjection(_) =>
+        /* A self selection in the body needs the definition, just as
+           one in a recursive family does. Keep the same cycle guard. */
         let stuck = () => List.find_map(parts(app), ~f=visit);
-        switch (recursive_spine(app)) {
+        switch (recursive_instance(app)) {
         | None => stuck()
-        | Some({ head, args, path, _ }) =>
+        | Some(({ head, args, path, _ }, after)) =>
           let head = take_path(head, path);
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding. */
           /* One flag per parameter, however the parameters are grouped. */
-          let params = List.concat_map(args, ~f=TypDeferral.slots);
+          let params = List.concat_map(args @ after, ~f=TypDeferral.slots);
           let found = List.map(params, ~f=visit);
           let flags = List.map(found, ~f=Option.is_some);
           if (List.exists(seen, ~f=((r, previous)) =>
@@ -6744,7 +6773,6 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | Label(_)
       | Parens(_)
       | Projector(_)
-      | Rec(_)
       | Poly(_)
       | ProofOf(_)
       | ProdExtension(_)

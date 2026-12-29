@@ -5973,6 +5973,67 @@ let tests = (
     test_member_typed_through_substituted_member,
     test_shadowed_alias_closes_members_without_capture,
     test_sub_module_path_function_cannot_be_compared,
+    Alcotest.test_case(
+      "A recursive signature compares only functions reached through values",
+      `Quick,
+      () => {
+      List.iter(
+        [
+          (
+            "type R = {type F = Int -> Int; let f : R.F} in let m : R = {type F = Int -> Int; let f = fun x -> x} in m == m",
+            true,
+          ),
+          (
+            "type R = {type F = Int -> Int; let f : R.F} in fun (m : R) -> m != m",
+            true,
+          ),
+          (
+            "type R(a) = {type F(b) = b -> a; let f : R(a).F(a)} in fun (m : R(Int)) -> m == m",
+            true,
+          ),
+          (
+            "type R = {type F = Int -> Int; let tag : Int; let next : [R]} in fun (m:R) -> m == m",
+            false,
+          ),
+          (
+            "type R = {type F = Int -> Int; let next : [R]; let f : R.F} in fun (m:R) -> m == m",
+            true,
+          ),
+          (
+            "type R = {type F(a)=Int; let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            false,
+          ),
+          (
+            "type R = {type F(a)=+X(R.F(a))+Y(a); let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            true,
+          ),
+          (
+            "type R = {type F(a)=+X(R.F(a))+Y; let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            false,
+          ),
+        ],
+        ~f=((source, has_function)) => {
+          let marks = marks_of(source);
+          Alcotest.(check(bool))(
+            source,
+            true,
+            switch (marks, has_function) {
+            | (
+                [
+                  Language.Mark.CompareFun({
+                    found: { members: ["f"], _ },
+                    _,
+                  }),
+                ],
+                true,
+              )
+            | ([], false) => true
+            | _ => false
+            },
+          );
+        },
+      )
+    }),
     test_rec_signature_binder_is_closed,
     test_annotated_member_checked_against_signature,
     test_annotated_member_checked_alongside_type_member,

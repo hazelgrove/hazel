@@ -314,6 +314,26 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
+/* Check type evidence here, before comparing values. Only an operand
+   whose type went through an unknown needs such evidence at run time.
+   Keep what the two say together for the next element of a list. */
+let common_types = (items1, items2) => {
+  let left = Mod.type_bindings(items1);
+  let right = Mod.type_bindings(items2);
+  if (Map.length(left) != Map.length(right)) {
+    None;
+  } else {
+    Map.to_alist(left)
+    |> List.map(~f=((name, (_, ty1))) => {
+         let* (_, ty2) = Map.find(right, name);
+         let+ ty =
+           Typ.meet(~labels_known=true, Ctx.empty_post_elaboration, ty1, ty2);
+         Mod.temp(ModType(TPat.temp(Var(TyVar.of_written(name))), ty));
+       })
+    |> Option.all;
+  };
+};
+
 /* A term that stands for both, if [==] can compare the two: its type is what
    theirs say together, and its parts are any of theirs. */
 let rec comparable = (d1: t, d2: t): option(t) => {
@@ -357,8 +377,12 @@ let rec comparable = (d1: t, d2: t): option(t) => {
   | (_, Parens(d2)) => comparable(d1, d2)
   | (Projector(_, d1), _) => comparable(d1, d2)
   | (_, Projector(_, d2)) => comparable(d1, d2)
-  | (Asc(d1, _), _) => comparable(d1, d2)
-  | (_, Asc(d2, _)) => comparable(d1, d2)
+  /* A successful seal has already yielded a module. A remaining cast
+     has not supplied a value of its signature. */
+  | (Asc(d1, ty), _) =>
+    Typ.is_module(Ctx.empty_post_elaboration, ty) ? None : comparable(d1, d2)
+  | (_, Asc(d2, ty)) =>
+    Typ.is_module(Ctx.empty_post_elaboration, ty) ? None : comparable(d1, d2)
   | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2) ? Some(d1) : None
   | (Atom(_), _) => None
   | (DrvQuote(_, t1), DrvQuote(_, t2)) =>
@@ -426,12 +450,13 @@ let rec comparable = (d1: t, d2: t): option(t) => {
   /* Members are matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
+    let* types = common_types(items1, items2);
     let+ vals =
       List.map(pairs, ~f=((x, (d1, d2))) =>
         comparable(d1, d2) |> Option.map(~f=d => Mod.fresh(ModVal(x, d)))
       )
       |> Option.all;
-    Module(vals) |> temp;
+    Module(types @ vals) |> temp;
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };
@@ -535,7 +560,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None
   | (Constructor(_), _) => None
-  /* Module values: members equal, matched by name. */
+  /* The type evidence was checked by comparable. This comparison of
+     values needs only the value members, matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
     List.fold_left(

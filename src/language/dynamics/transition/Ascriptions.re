@@ -491,24 +491,9 @@ let seal =
       | Val(_) => false
       }
     );
-  let type_name = (item: Mod.t) =>
-    switch (item.term) {
-    | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
-    | ModType(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ModLet(_)
-    | ModRenamed(_)
-    | ModExp(_)
-    | ModuleMod(_)
-    | ModVal(_) => None
-    };
+  let own_types = Mod.type_bindings(items);
   let is_last_of_name = (i, name) =>
-    !
-      List.existsi(items, ~f=(j, later) =>
-        j > i && Option.equal(String.equal, type_name(later), Some(name))
-      );
+    Option.exists(Map.find(own_types, name), ~f=((j, _)) => i == j);
   let is_declared = x =>
     List.exists(members, ~f=((y, _)) => String.equal(x, y));
   let keep_hole = item =>
@@ -545,7 +530,7 @@ let seal =
                 )
             );
           let dropped =
-            switch (type_name(item)) {
+            switch (Mod.type_name(item)) {
             | Some(name) when !kept_type(i, name) => [
                 /* Mentions name the item by its site. */
                 (
@@ -592,22 +577,6 @@ let seal =
     )
     |> fst
     |> List.rev;
-  /* The definition of each type member, by its last item. */
-  let own_types =
-    List.foldi(items, ~init=String.Map.empty, ~f=(i, types, item) =>
-      switch (item.term, type_name(item)) {
-      | (ModType(_, ty), Some(name)) =>
-        Map.set(types, ~key=name, ~data=(i, ty))
-      | (ModType(_), None)
-      | (
-          Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
-          ModRenamed(_) |
-          ModExp(_) |
-          ModuleMod(_),
-          _,
-        ) => types
-      }
-    );
   let type_member = (name, ty) =>
     switch (Map.find(own_types, name)) {
     | Some((_, own)) => meet_for_good(own, ty)
@@ -691,7 +660,7 @@ let seal =
                 );
            let extra_types =
              List.filteri(items, ~f=(i, item) =>
-               switch (type_name(item)) {
+               switch (Mod.type_name(item)) {
                | Some(name) => kept_type(i, name) && !is_type_member(name)
                | None => false
                }
@@ -699,7 +668,7 @@ let seal =
            if (keeps_holes) {
              /* Each stays at its place, before a hole item or after it. */
              let member = (item: Mod.t): option((bool, string)) =>
-               switch (type_name(item)) {
+               switch (Mod.type_name(item)) {
                | Some(name) => Some((true, name))
                | None =>
                  List.hd(Mod.labels(item))
