@@ -5940,7 +5940,8 @@ let rec strip_synthesized_shards =
           is_added(t)
           && List.exists(child, ~f=(p: Piece.t) =>
                switch (p) {
-               | Tile(t) => Tile.is_comma(t)
+               | Tile(t) =>
+                 Tile.is_comma(t) || Tile.has_label_of(t, TupleLabeled)
                | Grout({ shape: Concave, _ }) => true
                | Grout({ shape: Convex, _ })
                | Secondary(_)

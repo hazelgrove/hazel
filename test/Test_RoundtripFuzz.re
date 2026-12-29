@@ -1698,6 +1698,8 @@ let kept_promises =
       ": rec t -> A(Int) -",
       ": rec t -> A(Int) - x",
       ": poly t -> A(Int) -",
+      /* No parentheses round the entry of a label after a missing `=>` */
+      "case x | 2 @ 1 = _",
       /* A type that takes in what follows its `;` */
       "{ let x = ( 1 ; type u = a ; y }",
       "{ let x = ( 1 ; type u = ( a ; b ) ; y }",
