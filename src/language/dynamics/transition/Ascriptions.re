@@ -117,14 +117,91 @@ let is_nullary = (d: DHExp.t): bool =>
   | _ => false
   };
 
+/* Whether [d] is a constructor that can take a value argument: an arrow
+   constructor or a free one, not a nullary sum value and not a polymorphic
+   constructor waiting for type arguments. */
+let takes_value_arg = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Constructor(_, Some(Some(ty))) =>
+    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+    | Some(Arrow(_) | Unknown(_)) => true
+    /* Nullary sums and `poly` constructors do not take a value argument. */
+    | Some(_)
+    | None => false
+    }
+  | Constructor(_, None | Some(None)) => true
+  /* Not a constructor. */
+  | _ => false
+  };
+
+let may_be_arrow = (ty: Typ.t): bool =>
+  switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+  | Some(Arrow(_) | Unknown(_) | Var(_)) => true
+  /* Any other unrolled type cannot be a function type. */
+  | Some(_)
+  | None => false
+  };
+
 /* A function under a cast that stays on it, with the argument and result type it
-   is cast to: a builtin, a partial application or a constructor, which have no
-   body to put the cast in. The type can be a recursive one that unrolls to a
-   function type, as `F` is in `type F = Int -> F`. */
-let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
+   is cast to: a builtin, a partial application or a value-taking constructor,
+   which have no body to put the cast in, or something not yet a value. The type
+   can be a recursive one that unrolls to a function type, as `F` is in
+   `type F = Int -> F`. None for a value that is no function (including a
+   nullary or polymorphic constructor, or a cast to a non-function type): its
+   cast has failed, and stays on the callee. */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
+  let rec is_no_function = (d: DHExp.t): bool =>
+    switch (DHExp.term_of(d)) {
+    | Constructor(_) => !takes_value_arg(d)
+    | Closure(_, d)
+    | Parens(d)
+    | Projector(_, d)
+    | Filter(_, d) => is_no_function(d)
+    | Asc(d, ty) => is_no_function(d) || !may_be_arrow(ty)
+    | Ap(_, { term: Constructor(_), _ }, _)
+    | Atom(_)
+    | DrvQuote(_)
+    | LabelLit(_)
+    | ListLit(_)
+    | Cons(_)
+    | Tuple(_)
+    | TypFun(_)
+    | ProofObject(_) => true
+    | Fun(_)
+    | BuiltinFun(_)
+    | DeferredAp(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => false
+    };
   switch (DHExp.term_of(d)) {
   /* No function: its cast has failed, and stays. */
-  | Asc(d, _) when is_nullary(d) => None
+  | Asc(d, _) when is_no_function(d) => None
   | Asc(d, ty) =>
     switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
     | Some(Arrow(t1, t2)) => Some((d, t1, t2))
@@ -135,6 +212,7 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   /* Nothing else is a cast. */
   | _ => None
   };
+};
 
 /* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
