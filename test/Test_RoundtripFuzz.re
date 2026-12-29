@@ -278,9 +278,9 @@ let show_actions = actions =>
   String.concat(~sep=", ", List.map(actions, ~f=Action.show));
 
 let fuzz_labels =
-  QCheck.Test.make(
-    ~name="a tile molded as a label is read as one, up to an unmatched closer",
+  QuickAndSlow.law(
     ~count=800,
+    "a tile molded as a label is read as one, up to an unmatched closer",
     edits_of(label_programs),
     ((start, _, _) as case) => {
       let (actions, final) = edited(label_programs, ~edit=label_edit, case);
@@ -830,11 +830,5 @@ let tests = [
   ("Round-Trip: Known Losses", List.map(known_losses, ~f=known_loss_case)),
   typed_regressions,
   replay_regressions,
-  (
-    "Round-Trip: Fuzz",
-    [
-      QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_labels),
-      ...fuzz_roundtrip,
-    ],
-  ),
+  ("Round-Trip: Fuzz", fuzz_labels @ fuzz_roundtrip),
 ];
