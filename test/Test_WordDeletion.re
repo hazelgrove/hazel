@@ -586,6 +586,62 @@ let whole_float =
     },
   );
 
+let follow_law = {
+  open Test_EditSequence;
+  let starts = [|
+    "12345",
+    "1.234",
+    "1..23",
+    "1.22end",
+    "11.23",
+    "lxlet",
+    "endx",
+    "abc",
+    {|"ab cd"|},
+    "#ab cd#",
+    "`ab cd`",
+  |];
+  let keys = [|
+    left,
+    Edit(Move(Local(Right, ByChar))),
+    backspace,
+    Edit(Destruct(Local(Right, ByChar))),
+    Edit(Insert("a")),
+    Edit(Insert("x")),
+    Undo,
+    Redo,
+  |];
+  let steps = QuickAndSlow.aim(~minimum=60, "following keys");
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=60,
+    ~aims=[steps],
+    "ordinary keys after a word cut keep the caret legal",
+    QCheck.triple(
+      QCheck.int_bound(Array.length(starts) - 1),
+      QCheck.int_bound(1000),
+      QCheck.list_size(
+        QCheck.Gen.int_range(1, 8),
+        QCheck.int_bound(Array.length(keys) - 1),
+      ),
+    ),
+    ((i, n, ns)) => {
+      let s = starts[i];
+      let distance = 1 + n / 2 mod (Token.length(s) - 1);
+      let follow = List.map(ns, ~f=k => keys[k]);
+      after_word(
+        ~observe=ignore,
+        s,
+        distance,
+        n mod 2 == 0 ? Left : Right,
+        follow,
+      );
+      List.iter(follow, ~f=_ => QuickAndSlow.reach(steps));
+      true;
+    },
+  );
+};
+
 let tests = (
   "Editing.DeleteWord",
   [
@@ -628,5 +684,6 @@ let tests = (
     nested_end,
     ...unicode_cases,
   ]
-  @ law,
+  @ law
+  @ follow_law,
 );
