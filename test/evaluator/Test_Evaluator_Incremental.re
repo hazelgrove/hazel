@@ -2424,15 +2424,27 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
-/* A parent projection must agree with a fresh one in both dirty flag
-   and clean bindings, whether the scope is rebuilt or updated in place. */
-let same_projection = (fresh, from_parent) =>
-  Bool.equal(IncrEval.is_dirty(fresh), IncrEval.is_dirty(from_parent))
-  && Util.Maps.StringMap.equal(
-       Poly.equal,
-       IncrEval.bindings(fresh),
-       IncrEval.bindings(from_parent),
-     );
+/* Filter the whole scope independently, so even a mistake shared by
+   fresh and extended projections has to agree with the definition. */
+let matches_scope = (names, scope, projected) => {
+  open IncrEval;
+  module M = Util.Maps.StringMap;
+  let used =
+    M.filter_keys(scope, ~f=name =>
+      List.Assoc.mem(names, name, ~equal=String.equal)
+    );
+  let dirty =
+    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
+  let expected =
+    M.map(used, ~f=(p: provenance) =>
+      {
+        ...p,
+        flag: Clean,
+      }
+    );
+  Bool.equal(dirty, is_dirty(projected))
+  && M.equal(Poly.equal, expected, bindings(projected));
+};
 
 let qcheck_dependencies = {
   open IncrEval;
@@ -2463,22 +2475,23 @@ let qcheck_dependencies = {
         Util.Maps.StringMap.remove(before, "0"),
       ];
       let names = List.map(keys, ~f=n => (Int.to_string(n), []));
-      let original = project(~parent=None, before, names);
+      let check = matches_scope(names);
       /* A name missing through one extension may be bound at the next. */
       List.for_all(
         [0, 1, 2],
         ~f=n => {
           let tail = project(~parent=None, before, List.drop(names, n));
           let extended = project(~parent=Some(tail), before, names);
-          same_projection(original, extended)
+          check(before, extended)
           && List.for_all(
                next_scopes,
                ~f=now => {
                  let fresh = project(~parent=None, now, names);
                  let after = parent =>
                    project(~parent=Some(parent), now, names);
-                 same_projection(fresh, after(tail))
-                 && same_projection(fresh, after(extended));
+                 check(now, fresh)
+                 && check(now, after(tail))
+                 && check(now, after(extended));
                },
              );
         },
