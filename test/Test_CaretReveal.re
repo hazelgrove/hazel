@@ -584,61 +584,71 @@ let breadcrumbs = () => {
       {|({clientWidth:900,getBoundingClientRect(){return {height:32}}})|},
     );
   let calls = List.concat(List.init(4, ~f=_ => Test_Undo.call_stack));
-  FakePage.with_props(
-    FakePage.document(),
-    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => bar)))],
-    () => {
-      JsUtil.setup_focus_bar_scroll_compensation();
-      FakePage.layout(~resized=[bar], ());
-      show(calls) |> ignore;
-      Js.Unsafe.set(bar, "clientWidth", 540);
-      FakePage.layout(~resized=[bar], ());
-      switch (Web.Page.View.follow_rows(page)) {
-      | Some(Globals(Redraw)) => ()
-      | _ => fail("a changed width must redraw the call path")
-      };
-      show(calls) |> ignore;
-      FakePage.layout(~resized=[bar], ());
-      check(
-        bool,
-        "a fitted stack requests no further action",
-        true,
-        Option.is_none(Web.Page.View.follow_rows(page)),
-      );
-      /* Even the smallest call path must keep the selected frame. */
-      Js.Unsafe.set(bar, "clientWidth", 200);
-      FakePage.layout(~resized=[bar], ());
-      let frame = List.hd_exn(Test_Undo.call_stack);
-      let name = i => "function" ++ Int.to_string(i);
-      for (n in 1 to 5) {
-        let stack =
-          List.init(n, ~f=i =>
-            {
-              ...frame,
-              name: Some(name(i)),
-            }
+  let run = () => {
+    JsUtil.setup_focus_bar_scroll_compensation();
+    FakePage.layout(~resized=[bar], ());
+    show(calls) |> ignore;
+    Js.Unsafe.set(bar, "clientWidth", 540);
+    FakePage.layout(~resized=[bar], ());
+    switch (Web.Page.View.follow_rows(page)) {
+    | Some(Globals(Redraw)) => ()
+    | _ => fail("a changed width must redraw the call path")
+    };
+    show(calls) |> ignore;
+    FakePage.layout(~resized=[bar], ());
+    check(
+      bool,
+      "a fitted stack requests no further action",
+      true,
+      Option.is_none(Web.Page.View.follow_rows(page)),
+    );
+    /* Even the smallest call path must keep the selected frame. */
+    Js.Unsafe.set(bar, "clientWidth", 200);
+    FakePage.layout(~resized=[bar], ());
+    let frame = List.hd_exn(Test_Undo.call_stack);
+    let name = i => "function" ++ Int.to_string(i);
+    for (n in 1 to 5) {
+      let stack =
+        List.init(n, ~f=i =>
+          {
+            ...frame,
+            name: Some(name(i)),
+          }
+        );
+      for (i in 0 to n - 1) {
+        let bar = show(~index=i, List.rev(stack));
+        let entries =
+          Virtual_dom_test_helpers.Node_helpers.(
+            bar
+            |> unsafe_convert_exn
+            |> select(~selector=".breadcrumb-entry")
+            |> List.map(~f=inner_text)
           );
-        for (i in 0 to n - 1) {
-          let bar = show(~index=i, List.rev(stack));
-          let entries =
-            Virtual_dom_test_helpers.Node_helpers.(
-              bar
-              |> unsafe_convert_exn
-              |> select(~selector=".breadcrumb-entry")
-              |> List.map(~f=inner_text)
-            );
-          check(
-            list(string),
-            "sole call in a narrow bar",
-            [name(i)],
-            entries,
-          );
-        };
+        check(
+          list(string),
+          "sole call in a narrow bar",
+          [name(i)],
+          entries,
+        );
       };
-      show([]) |> ignore;
-    },
+    };
+  };
+  Exn.protect(
+    ~f=
+      () =>
+        FakePage.with_props(
+          FakePage.document(),
+          [
+            ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => bar))),
+          ],
+          run,
+        ),
+    ~finally=
+      () => {
+        show([]) |> ignore;
+        JsUtil.setup_focus_bar_scroll_compensation();
+      },
   );
-  JsUtil.setup_focus_bar_scroll_compensation();
 };
 
 let tests = (
