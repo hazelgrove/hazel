@@ -89,7 +89,9 @@ let pieces = z => {
           Printer.of_segment([p])
         );
       [(at, Piece.id(p), text), ...walk(at + String.length(text), next)];
-    | _ => []
+    | (None, None) => []
+    | (Some(_), None) => failwith("cannot move over a visible piece")
+    | (None, Some(_)) => failwith("moved without a right neighbor")
     };
   walk(0, Move.to_start(z));
 };
