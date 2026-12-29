@@ -250,8 +250,8 @@ let should_hide_eval_obj =
     };
   };
 
-/* A derivation or proof can quote a bound name. Substituting an unfinished
-   expression for that name freezes it there, since quoted terms do not step. */
+/* Substituting an unfinished expression for a name quoted by a
+   derivation freezes it there, since quoted terms do not step. */
 let binds_quoted = (d: DHExp.t): bool => {
   let quotes = (p, body) => {
     let quoted = ref([]);
@@ -264,15 +264,7 @@ let binds_quoted = (d: DHExp.t): bool => {
       };
       continue(e);
     };
-    let f_typ = (continue, ty: Typ.t) =>
-      switch (ty.term) {
-      | ProofOf(e) =>
-        quoted := Exp.free_vars(e) @ quoted^;
-        ty;
-      /* Only proof types quote expressions. */
-      | _ => continue(ty)
-      };
-    ignore(Exp.map_term(~f_exp, ~f_typ, body));
+    ignore(Exp.map_term(~f_exp, body));
     let has = (names, x) => List.mem(names, x, ~equal=String.equal);
     switch (List.filter(Pat.bound_vars(p), ~f=has(quoted^))) {
     | [] => false

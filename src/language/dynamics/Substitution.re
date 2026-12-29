@@ -61,16 +61,6 @@ let bind_name = (~renames=?, avoid, env_acc, x) => {
   };
 };
 
-/* A proposition keeps a module's checked path alongside its value.
-   Two spellings (B and A.I) must close to the same pair. */
-let with_path = (occurrence: Exp.t, value: Exp.t): Exp.t => {
-  ...value,
-  annotation: {
-    ...value.annotation,
-    quoted: occurrence.annotation.quoted,
-  },
-};
-
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
@@ -122,31 +112,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) =>
-            switch (e.annotation.quoted) {
-            /* Each syntax copy gets its own ids, including those
-               of the closures `prepare` expanded (#2493/F31). */
-            | Some(ModulePath(_)) =>
-              with_path(e, Exp.replace_all_ids(value))
-            | Some(FreeName(_))
-            | None => Exp.replace_all_ids(value)
-            }
+          | Some(value) => Exp.replace_all_ids(value)
           | None => e
           }
-
-        | Dot(_) when Option.is_some(e.annotation.quoted) =>
-          let closed = cont(e);
-          switch (closed.term) {
-          | Dot(receiver, { term: Label(name), _ }) =>
-            /* A quoted path sees the same ascriptions and guards as a
-               projection in the program, including a partially known view. */
-            Option.value_map(
-              Ascriptions.module_member(Exp.strip_wrappers(receiver), name),
-              ~default=closed,
-              ~f=with_path(e),
-            )
-          | _ => closed
-          };
 
         | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
 
@@ -173,8 +141,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
           Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
-        /* A proof can still contain an unelaborated module binding.
-           Its pattern and definition are outside the name's scope. */
+        /* In a written module binding the pattern and definition are
+           outside the name's scope. */
         | ModuleExp(mp, def, body) =>
           let rec bind = (mp: MPat.t): (Environment.t(Exp.t), MPat.t) =>
             switch (mp.term) {
@@ -236,8 +204,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
         | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
-        | Constructor(_) => Exp.map_constructor_typ(in_stored(avoid, env), e)
         // Other cases: recurse
+        | Constructor(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
@@ -433,10 +401,7 @@ and in_pat =
   | Invalid(_) => (env_acc, p)
   | EmptyHole => (env_acc, p)
   | MultiHole(_) => (env_acc, p)
-  | Constructor(_, _) => (
-      env_acc,
-      Exp.map_constructor_pat_typ(in_stored(avoid, env_outer), p),
-    )
+  | Constructor(_, _)
   | LabelLit(_) => (env_acc, p)
 
   // Containers: recurse one at a time
@@ -490,13 +455,7 @@ and in_pat =
   };
 }
 
-/* Constructor types are already elaborated. Only their quotations
-   can still contain values to substitute. */
-and in_stored = (avoid, env, ty) =>
-  Typ.has_proof(ty) ? in_typ(avoid, env, ty) : ty
-
-/* An expression in a proof can still bind the root of a written
-   module path. Only a renaming can go in a name position. */
+/* A written module path can change its root only by renaming. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_values(
     ~bind=(env, x) => Environment.extend(env, (x, Exp.fresh(Var(x)))),

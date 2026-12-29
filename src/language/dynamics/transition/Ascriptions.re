@@ -1538,15 +1538,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
       }
-    /* Substitution can rename a binder on just one side. Use the same
-       equality of propositions as a proof type uses during checking. */
-    | (ProofObject(e1), ProofOf(_))
-        when
-          Typ.equal_up_to_aliases(
-            Ctx.empty,
-            Typ.temp(ProofOf(e1)),
-            t_unrolled,
-          ) =>
+    | (ProofObject(e1), ProofOf(e2))
+        when Exp.fast_equal_ignoring_list_types(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
       )
