@@ -200,9 +200,18 @@ let _ = "a line of code that is long enough to need a scroll sideways here" in
 
 /* Measure the resulting border independently. A later render can hide
    a stripe that extended past the newly shrunken editor for one paint. */
-async function firstFit({page, scrolls}) {
+async function firstFit({page, scrolls}, numbered = false) {
   await page.setViewportSize({width: 620, height: 500});
   await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  if (numbered) {
+    const gear = page.locator('.nut-menu [title="Settings"]').first();
+    await gear.dispatchEvent("mousedown", {button: 0});
+    await page.locator(".settings-filter").fill("Line numbers");
+    await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
+    await page.locator(".code-editor.has-line-numbers").first().waitFor();
+    await gear.dispatchEvent("mousedown", {button: 0});
+    await settle(page);
+  }
   await scratch(page, cards, "Rank");
   const display = await probe(page, "s", 1);
   await display.focus();
@@ -226,8 +235,9 @@ async function firstFit({page, scrolls}) {
   await settle(page);
   const edges = await page.evaluate(() => drawerEdges());
   assert(edges.length, "editor resized on opening the drawer");
-  near(edges[0], 0, "drawer fits the first layout");
-  scrolls.firstFit = edges;
+  for (const edge of edges) near(edge, 0, "drawer fits from its first layout");
+  if (numbered) assert(await page.locator(".code-editor.selected.has-line-numbers").count());
+  scrolls[numbered ? "numbered" : "firstFit"] = edges;
 }
 
 async function samples({page, key, scrolls, check}) {
@@ -434,7 +444,10 @@ async function run(url, check) {
     await rows(h);
     await cells(h);
     await firstFit(h);
-    if (check) await breadcrumbs(h.page);
+    if (check) {
+      await breadcrumbs(h.page);
+      await firstFit(h, true);
+    }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
