@@ -43,13 +43,14 @@ let head = (ty: Typ.t): Typ.term =>
 
 /* A cast to a bare unknown does not write a label on a tuple. A
    closed or unknown label on a field of type ? may be present only in
-   its type. Compare those entries as bare ? if needed, retaining every
-   known name and every actual field type. */
+   its type. Use the closed unlabeled entry of an elaborated tuple.
+   Opening it instead would disagree with a closed parameter field
+   such as _=b when unfolding a recursive application at b = ?. */
 let as_written = t => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
     Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
-      ? Grammar.Unlabeled(ty) : entry;
+      ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
     switch (t.term) {
@@ -617,7 +618,19 @@ let rec type_of =
     | Ap(_, fn, arg) =>
       let arg_ty = go(arg);
       let* fn_ty = go(fn);
-      switch (head(fn_ty)) {
+      /* A model that could not expand leaves the application in the
+         program. The name has its expansion type, not an arrow. Its
+         model still has to supply the input declared by the widget. */
+      let demand: Typ.term =
+        switch (Exp.strip_wrappers(fn).term) {
+        | LivelitName(name) =>
+          switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
+          | Some(lit) => Arrow(lit.model_t, lit.expansion_t)
+          | None => head(fn_ty)
+          }
+        | _ => head(fn_ty)
+        };
+      switch (demand) {
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         Option.iter(arg_ty, ~f=ty => check_arg(fn, ty, ty_in));
@@ -1991,6 +2004,8 @@ let labels_of_the_type_only =
     test_case("an entry whose type alone has a `_` or a hole", `Quick, () =>
       List.iter(
         [
+          "type T(a,b) = (_=T(a,b), _=b) in let u : T(Int, ?) = ? in case u | (x2, _) :: _ => (_=(_=(?, ?), _=(?, ?)), u) | _ => (((?, ?), _=u), _=u) end",
+          "type T(b) = (_=T(b), _=b) in let u : T(?) = (_=?, _=7) in case true | true => (_=(_=(?, ?), _=(?, ?)), u) | _ => (((?, ?), _=u), _=u) end",
           "type T(a) = + N + C((x=Int, _=a)) in C((true, (1 : ?)))",
           "type T(a) = + N + C((x=Int, _=a)) in C((1, (1 : ?)))",
           "let t : (Int, _=?) = (1, (true : ?)) in t",
