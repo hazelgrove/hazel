@@ -1650,13 +1650,18 @@ let gen_constructor_tuple = (~ill, rs) => {
   let payload = tuple((i, l) => l ++ "=" ++ value(i, l));
   let bare = tuple((i, l) => i == 0 && ill ? "true" : value(i, l));
   let pair = (a, b) => Gen.bool(rs) ? (a, b) : (b, a);
-  let some = "Some@<" ++ typ ++ ">(" ++ bare ++ ")";
+  /* In a disagreement, the supplied Bool still determines the
+     argument. Writing the neighbor's Int instead puts an error at
+     true and changes the tuple. No field order or instance for None
+     follows from incompatible payloads. */
+  let actual = ill ? tuple((i, _) => i == 0 ? "Bool" : "Int") : typ;
+  let some = "Some@<" ++ actual ++ ">(" ++ bare ++ ")";
   let (x, y) = pair("p", some);
   let term =
     if (Gen.bool(rs)) {
       x ++ " == " ++ y;
     } else {
-      let zs = Gen.oneof_list([[], [some], ["None@<" ++ typ ++ ">"]], rs);
+      let zs = Gen.oneof_list([[], [some], ["None@<" ++ (ill ? "?" : typ) ++ ">"]], rs);
       "["
       ++ String.concat(~sep=",", Gen.shuffle_list([x, y, ...zs], rs))
       ++ "]";
