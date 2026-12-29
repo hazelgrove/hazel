@@ -925,9 +925,8 @@ module Law = {
     found^;
   };
 
-  /* What ends in an ascription, or a hole, with another piece after it, as in
-     `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would
-     take in the next piece, and those are a type's. */
+  /* What ends in an ascription, or a hole, with another piece after it.
+     Parentheses can make one operand of a call out of two pieces. */
   let rec ends_in_ascription = (e: Language.Exp.t): bool =>
     switch (e.term) {
     | Asc(_)
@@ -1033,10 +1032,7 @@ module Law = {
   let known_to_lose_text = e => groups_a_call(e) || has_a_body_in_a_type(e);
 
   let known_open = e =>
-    has_a_body_in_a_type(e)
-    || groups_before_a_piece(e)
-    || groups_a_call(e)
-    || has_a_piece_in_a_type(e);
+    has_a_body_in_a_type(e) || groups_a_call(e) || has_a_piece_in_a_type(e);
 
   /* Compare two terms everywhere outside the specific type or multihole that
      triggers `known_open`, so an exception never hides a fault elsewhere in
@@ -1313,13 +1309,6 @@ let known_open_tests =
         "1:(Int, (let y = 1 in 1))",
         Law.has_a_body_in_a_type,
       ),
-      /* The same. */
-      (
-        "1 : ? 1x ?a",
-        "(1:?) ⧖1x ⧖?a",
-        "(1:?) ⧖1x ⧖?a",
-        Law.groups_before_a_piece,
-      ),
       /* A type would need a form for an empty call (Form.ApEmpty). */
       (
         "1 : ? el 1 : 2 () x",
@@ -1384,6 +1373,7 @@ let first_print_tests =
     [
       /* The invalid piece after an ascription can be in the label
          of a type. Closing the ascription makes an expression of it. */
+      ("1 : ? 1x ?a", "1:? ⧖1x ⧖?a"),
       (": A 1x =", "?:A ⧖1x = ?"),
       ("module M = : A 1x = in 0", "module M = ?:A ⧖1x = ? in 0"),
       /* Two prefix operators are no one operator. */
