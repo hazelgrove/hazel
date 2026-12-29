@@ -1027,6 +1027,10 @@ and remold_exp = (acc: t, shape, seg: t): t =>
    just as it is before one. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
+  /* The word of a declaration still introduces a pattern if the
+     enclosing signature is temporarily in expression position. Leave
+     its delimiters to settle: an '=' can already follow the pattern. */
+  | Compound(SigLet | SigModule) when sort == Sort.Mod => Some(t)
   /* On the way out of a module, an unfinished definition in a
      signature is a whole declaration again. */
   | Compound(ModLet | ModuleMod) when sort == Sort.Sig && t.shards == [0] =>
@@ -1885,6 +1889,12 @@ let can_continue_or_open: Token.t => bool = {
   token => Set.mem(later, token) && Form.Expansion.is_leading(token);
 };
 
+/* Completion can recognize the former owner of a freed delimiter
+   without adding a field to every tile. Its index distinguishes two
+   delimiters from the same form. */
+let freed_id = (t: Tile.t) =>
+  Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
+
 /* The molded `seg` as typing its tokens at `place`, from left to right, would
    read them: a form that its first token does not open there is taken apart, that
    token opens the one it does open, and the forms find their delimiters again
@@ -1971,6 +1981,13 @@ let reopen_forms =
                 || keep_forms(t)
                 && Tile.is_multidelimiter(t)
                 && !opens_one(place, t)
+                /* In a signature a declaration opens on its own.
+                   The equals sign of the former definition is still
+                   written and must be read in its pattern. */
+                && !(
+                     Sort.equal(place.local, Sig)
+                     && Form.is_compound([Tile.token(t, 0)], Sig)
+                   )
               )
             : !opens_one(place, t) || has_opener(waiting, t)
         )
@@ -2009,7 +2026,7 @@ let reopen_forms =
               child
               @ [
                 Piece.Tile({
-                  id: Id.mk(),
+                  id: freed_id(Tile.shard_of(t, shard)),
                   form,
                   sort,
                   shards: [0],
@@ -2436,12 +2453,6 @@ let settle_reading =
 };
 let settle = (~was, ~settled=?, ~keep_tokens=?, ~joined=?, seg, s) =>
   fst(settle_reading(~was, ~settled?, ~keep_tokens?, ~joined?, seg, s));
-
-/* Completion can recognize the former owner of a freed delimiter
-   without adding a field to every tile. Its index distinguishes two
-   delimiters from the same form. */
-let freed_id = (t: Tile.t) =>
-  Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
 
 /* A delimiter whose form has lost its first token, and which is a form by
  * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that
