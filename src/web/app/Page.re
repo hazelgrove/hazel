@@ -25,6 +25,20 @@ module Model = {
 
   let equal = phys_equal;
 
+  /* Only offer the command on a slide that has the panel. */
+  let outline_of = (editors: Editors.Model.t) =>
+    switch (editors) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code({ editor, outline, _ }) => Some((editor, outline))
+      | Drv(_) => None
+      }
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
+
   let tutorial_reference_of =
       (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
     switch (editors) {
@@ -725,6 +739,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    let outline =
+      switch (Model.outline_of(model.editors)) {
+      | None => []
+      | Some(_) =>
+        let show = inject(Globals(Set(ShowOutline(true))));
+        [of_shortcut(~action=OutlineFollow.enter(~show), FocusOutline)];
+      };
     Editors.Selection.get_cursor_info(
       ~inject=a => inject(Editors(a)),
       ~selection,
@@ -819,6 +840,7 @@ module Selection = {
          /* Export / Diagnostics */
          of_shortcut(~action=inject(Globals(ExportForInit)), ExportForInit),
          of_shortcut(~action=inject(Benchmark(Start)), RunBenchmark),
+         ...outline,
        ]);
   };
 };
@@ -1095,6 +1117,41 @@ module View = {
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* Both panels use the same collection for the current slide. */
+    let problem_collection =
+      Haz3lcore.ProblemCollection.make(
+        ~display_warnings=globals.settings.core.display_warnings,
+        List.map(
+          ~f=
+            ((label, editors: list(CodeWithStatics.Model.t))) =>
+              Haz3lcore.ProblemCollection.{
+                label,
+                sources:
+                  List.map(
+                    ~f=
+                      (e: CodeWithStatics.Model.t) =>
+                        Haz3lcore.ProblemCollection.{
+                          statics: e.statics,
+                          syntax: e.editor.syntax,
+                        },
+                    editors,
+                  ),
+              },
+          Update.get_problem_editors(model),
+        ),
+      );
+    let outline =
+      switch (Model.outline_of(editors)) {
+      | None => Node.none
+      | Some((editor, outline)) =>
+        OutlineControl.view(
+          ~globals,
+          ~problems=problem_collection,
+          ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+          editor,
+          outline,
+        )
+      };
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
@@ -1106,7 +1163,7 @@ module View = {
         ~editors,
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
-        ~problem_editors=Update.get_problem_editors(model),
+        ~problem_collection,
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),
@@ -1160,6 +1217,7 @@ module View = {
         ],
         editors_view,
       ),
+      outline,
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),

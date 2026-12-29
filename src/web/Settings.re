@@ -22,6 +22,13 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
+    [@sexp.default 400]
+    sidebar_width: int,
+    /* Until the first explicit choice, show it where there is room. */
+    [@sexp.default None]
+    outline_visible: option(bool),
+    [@sexp.default 224]
+    outline_width: int,
     [@sexp.default false]
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
@@ -101,6 +108,9 @@ module Model = {
       worker_encodings: [WorkerServer.Marshal],
       settings_folded: ["Stepper", "Developer"],
     },
+    sidebar_width: 400,
+    outline_visible: None,
+    outline_width: 224,
     quiver_flagpole: false,
     quiver: true, /* On by default (andrew 2026-07-09) */
     autoprobe_mode: Off,
@@ -201,6 +211,9 @@ module Update = {
     | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
+    | SidebarWidth(int)
+    | ShowOutline(bool)
+    | OutlineWidth(int)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
     | ShowImplicitQuantifiers
@@ -229,6 +242,18 @@ module Update = {
       : Updated.t(Model.t) => {
     (
       switch (action) {
+      | SidebarWidth(width) => {
+          ...settings,
+          sidebar_width: width,
+        }
+      | ShowOutline(visible) => {
+          ...settings,
+          outline_visible: Some(visible),
+        }
+      | OutlineWidth(width) => {
+          ...settings,
+          outline_width: width,
+        }
       | Statics => {
           ...settings,
           core: {
@@ -632,6 +657,9 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
+           | SidebarWidth(_)
+           | OutlineWidth(_)
+           | ShowOutline(_)
            | Evaluation(ShowSettings) => false
            | _ => true
            },

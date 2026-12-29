@@ -335,8 +335,29 @@ let build = (~root=Sort.Exp, cache, source) =>
             },
           )
         );
+      /* The semicolon belongs to the sequence, not to the statement
+         before it. At the root there is no surrounding row to take it. */
+      let wrap_row = (id, d) =>
+        switch (List.last(part)) {
+        | Some(p) when !top && Piece.is_semi(p) =>
+          let outside =
+            List.filter(inner.outside, ~f=i => !Id.equal(i, Piece.id(p)));
+          {
+            ...
+              row(
+                id,
+                d,
+                {
+                  ...inner,
+                  outside,
+                },
+              ),
+            outside: [Piece.id(p)],
+          };
+        | _ => row(id, d, inner)
+        };
       switch (primary, head) {
-      | (Some(d), Some(p)) when wrap => row(Piece.id(p), d, inner)
+      | (Some(d), Some(p)) when wrap => wrap_row(Piece.id(p), d)
       | _ =>
         let ending =
           Sort.equal(root, Mod)
@@ -354,7 +375,7 @@ let build = (~root=Sort.Exp, cache, source) =>
             result
               ? (Result, "result", None, None)
               : (Statement, "statement", Some(Cls.Exp(Seq)), None);
-          row(id, d, inner);
+          wrap_row(id, d);
         | _ => inner
         };
       };

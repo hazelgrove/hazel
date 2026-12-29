@@ -40,6 +40,28 @@ module Update = {
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     Editors.Store.save_left(~from=from.editors, state.editors);
+    /* Both panel widths and visibility are view preferences. Restoring
+       an edit must leave them as the user set them. */
+    let { sidebar_width, outline_width, outline_visible, _ }: Settings.Model.t =
+      from.globals.settings;
+    let prior = state.globals.settings;
+    let state =
+      Int.equal(prior.sidebar_width, sidebar_width)
+      && Int.equal(prior.outline_width, outline_width)
+      && Option.equal(Bool.equal, prior.outline_visible, outline_visible)
+        ? state
+        : {
+          ...state,
+          globals: {
+            ...state.globals,
+            settings: {
+              ...prior,
+              sidebar_width,
+              outline_width,
+              outline_visible,
+            },
+          },
+        };
     Page.Model.keep_environment(~from, state);
   };
 

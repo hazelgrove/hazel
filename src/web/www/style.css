@@ -15,6 +15,7 @@
 @import "style/agent/agent-chat-messages.css";
 @import "style/probesystem.css";
 @import "style/sidebar.css";
+@import "style/outline.css";
 @import "style/settings-panel.css";
 @import "style/exercise-mode.css";
 @import "style/tutorial-mode.css";
@@ -159,8 +160,8 @@ textarea {
   border-left: 0.6px solid var(--border-default);
   background-color: var(--surface-default);
   position: relative;
-  min-width: 300px;
-  width: 400px;
+  flex: none;
+  max-width: max(300px, 50vw);
   scrollbar-color: var(--main-scroll-thumb) var(--surface-none);
   scrollbar-width: thin;
 }

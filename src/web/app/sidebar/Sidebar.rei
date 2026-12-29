@@ -22,8 +22,7 @@ let view:
     ~editors: Editors.Model.t,
     ~selection: Editors.Selection.t,
     ~editor: CodeWithStatics.Model.t,
-    ~problem_editors:
-      list((option(string), list(CodeWithStatics.Model.t))),
+    ~problem_collection: Haz3lcore.ProblemCollection.problem_collection,
     ~signal: Editors.View.signal => Ui_effect.t(unit),
     ~tutorial_reference: option(TutorialReferencePanel.context)
   ) =>
