@@ -521,11 +521,12 @@ let word = (text, name) =>
   |> String.split(~on=' ')
   |> List.exists(~f=String.equal(name));
 
-let marked = (source, why, accepts) => {
+let marked = (~at=_ => true, source, why, accepts) => {
   let c = check(source);
   if (!
         Id.Map.exists(c.infos, ~f=info =>
           Info.is_error(info)
+          && at(info)
           && accepts(
                Haz3lcore.ErrorPrint.string_of_marks(
                  info,
@@ -536,6 +537,20 @@ let marked = (source, why, accepts) => {
     fail(source, why ++ "\n" ++ String.concat(~sep="\n", c.errors));
   };
 };
+
+let equality_error = (source, accepts) =>
+  marked(
+    ~at=
+      (info: Info.t) =>
+        switch (info) {
+        | InfoExp({ user_term: { term: BinOp(Poly(_), _, _), _ }, _ }) =>
+          true
+        | _ => false
+        },
+    source,
+    "expected a diagnostic at the comparison",
+    accepts,
+  );
 
 /* A written view acts at precisely the annotated occurrence. Passing a
    variable through an intervening pattern, branch or call is different
@@ -838,6 +853,22 @@ let folded = d => {
     program("type F=" ++ f, "1"), "expected a cycle at the projection", text =>
     word(text, "itself") || word(text, "cycle")
   );
+};
+
+/* The difference between a function type declaration and a function
+   value is observable even when a member reaches its type through
+   the signature's recursive name. */
+let recursive_comparison = d => {
+  let def = fmt("type F=%s -> %s", ground(d), opposite(d));
+  let selection = from_type(d, "R") ++ "F";
+  let receiver = subviews(d, "{" ++ def ++ "}");
+  let fields = String.slice(receiver, 1, String.length(receiver) - 1);
+  let op = d.other_first ? "==" : "!=";
+  let test = ty =>
+    fmt("type R={%s;let f:%s} in fun (m:R) -> m %s m", fields, ty, op);
+  ignore(clean(test("[R]")));
+  let target = d.int_ ? selection : "[" ++ selection ++ "]";
+  equality_error(test(target), text => word(text, "function"));
 };
 
 /* Reuse the *same* syntax node under a different value binder. A fresh
@@ -1252,6 +1283,18 @@ let entries = [
     "folded entries keep their kind and require a guard",
     folded,
   ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("lists", d => !d.int_),
+    ],
+    "equality sees functions in a value through the recursive owner",
+    recursive_comparison,
+  ),
 ];
 
 /* Two implementations of a two-element interface. Nothing in a client
@@ -1554,14 +1597,17 @@ module Abstract = {
   };
   let with_box = "type Box(t)= + Pack(t) in ";
   let forbidden = (~variable, source) =>
-    marked(
+    equality_error(
       source,
-      "expected an equality diagnostic",
       text => {
         let t = String.lowercase(text);
         let says = sub => String.is_substring(t, ~substring=sub);
         (says("compar") || says("equal"))
-        && (variable || says("function") || says("operation"));
+        && (
+          variable
+          || (says("function") || says("operation"))
+          && (says("module") || word(text, "A"))
+        );
       },
     );
 
