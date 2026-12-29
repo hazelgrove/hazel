@@ -669,6 +669,7 @@ and mpat =
   | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
+  | SigItemHole
   | SigItemLet(pat)
   | SigItemType([@gen gen_alias_head(gen_tpat)] tpat, typ)
   | SigItemModule(mpat);
@@ -1480,6 +1481,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                     ~f=
                       (size: int) =>
                         oneof([
+                          return(SigItemHole),
                           {
                             let+ p = gen_pat_sized(~minimal_idents, size);
                             SigItemLet(p);
@@ -2443,6 +2445,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
     (item: sig_item) =>
       Iter.(
         switch (item) {
+        | SigItemHole => Iter.empty
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))

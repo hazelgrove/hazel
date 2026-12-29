@@ -210,6 +210,7 @@ and mpat =
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
+  | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
   | SigItemModule(mpat);

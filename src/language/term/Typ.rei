@@ -648,7 +648,7 @@ let product_extension:
    names, [under_names] are those to pass. */
 type normal_forms;
 let new_normal_forms: unit => normal_forms;
-/* Shared by kind checking and elaboration for one Ctx.type_scope. */
+/* Shared by kind checking and elaboration for one Ctx.normal_scope. */
 let normal_forms_in: Ctx.t => normal_forms;
 let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 
@@ -742,7 +742,7 @@ let projection_head: (Ctx.t, t) => t;
 
 /* The same with every name expanded, where `forms` has the normal forms found
    before in ctx, or in another whose type names are the same objects
-   (Ctx.type_scope). A type normalized twice is then one object. */
+   (Ctx.normal_scope). A type normalized twice is then one object. */
 let normal_form: (~forms: normal_forms, Ctx.t, t) => t;
 
 let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));

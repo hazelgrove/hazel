@@ -40,6 +40,10 @@ type exp = {
   ctx: Ctx.t,
   typ_ctx: Ctx.t,
   ana: Typ.t,
+  /* For a containing module still being checked. Where this literal
+     disagrees with its signature, its type as defined and with those
+     members left unknown to the items that follow. */
+  disputed: option((Typ.t, Typ.t)),
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
   marks: list(Mark.t),

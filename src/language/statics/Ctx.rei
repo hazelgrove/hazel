@@ -111,6 +111,9 @@ let may_be_module: TermBase.typ_t => bool;
 /* From the newest type or value binding on. A value can also hide a path
    root. Two ctxs for which this is one object read every type alike. */
 let type_scope: t => list(entry);
+/* From the newest type, possible module, or binding that hides a
+   path root. Normal forms of resolved types depend on these. */
+let normal_scope: t => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and
    anything else to None. It is for repairing every ctx of an analyzed subtree

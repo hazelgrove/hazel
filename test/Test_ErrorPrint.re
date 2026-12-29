@@ -1088,6 +1088,30 @@ let tests = [
   (
     "ErrorPrint.Modules",
     [
+      test_case(
+        "members inside a compound expression survive in its diagnostic",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("[{let x=1}]", "[{ let x:Int }]"),
+            ("[{let x=1}] @ []", "[{ let x:Int }]"),
+            ("({let x=1}, 2)", "({ let x:Int }, Int)"),
+            ("fun x -> {let y=1}", "? -> { let y:Int }"),
+            ("typfun X -> {let x=1}", "poly X -> { let x:Int }"),
+            ("fun x -> [({let x=1},1)]", "? -> [({ let x:Int }, Int)]"),
+            /* An item hole declares no members. A written signature
+               with a hole stays visible. */
+            ("[{?}]", "[{}]"),
+            ("[({let x=1}:{?})]", "[{ ? }]"),
+          ],
+          ~f=((def, got)) =>
+          says(
+            "let g : Int = " ++ def ++ " in g",
+            "Expecting type Int but got inconsistent type " ++ got,
+          )
+        )
+      ),
       hint_case(
         "a type member of other parameters: both sides as types",
         "module M : { type T = Int } = { type T(a) = Int } in M",
