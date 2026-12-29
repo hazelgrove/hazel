@@ -1725,11 +1725,12 @@ module Said = {
       | _ when is_marked(ps) || !contradicts(ps) => true
       | None => true
       | Some(Pat(shown)) =>
-        let all = said(ps);
-        let ascribed = p =>
-          "(" ++ print(p) ++ " : " ++ print_typ(all) ++ ")";
         let at_arm = (i, arm) => {
+          /* the labels in the order that this arm writes them in, in both */
           let typ = said(~first_wins=true, [arm, ...ps]);
+          let all = said([arm, ...ps]);
+          let ascribed = p =>
+            "(" ++ print(p) ++ " : " ++ print_typ(all) ++ ")";
           let arms =
             List.map(ps, ~f=p => fits(typ, p) ? print(p) : ascribed(p));
           typ == all
@@ -1745,7 +1746,7 @@ module Said = {
           QuickAndSlow.reach(none);
           is_matched_by_none(~some=false, ps, shown)
           && (
-            is_open_where_unsaid(all, shown)
+            is_open_where_unsaid(said(ps), shown)
             || QCheck.Test.fail_reportf(
                  "every type named is complete, and shown is %s",
                  Pat.show(shown),
