@@ -1490,28 +1490,43 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
 let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
+/* Repeated bindings give both the last position and all the
+   positions of an id. Rescan can ask about any following tile.
+   Reassembly needs only unfinished forms, and takes a new index
+   because rescan may have moved a shard to a different owner. */
+let shard_positions = (~rescan, ~offset=0, seg: t) => {
+  let table = Stdlib.Hashtbl.create(16);
+  List.iteri(
+    seg,
+    ~f=(i, p) => {
+      if (rescan) {
+        incr(pieces_searched);
+      };
+      switch (p) {
+      | Tile(t) when rescan || !Tile.is_complete(t) =>
+        Stdlib.Hashtbl.add(table, t.id, (offset + i, t))
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => ()
+      };
+    },
+  );
+  table;
+};
+
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */
 let rec reassemble = (seg: t): t => {
   /* Bound each split by the last shard of its tile. Searching the entire
      remaining suffix for every sibling is quadratic, even for unmatched
      openers. A child has its own segment and its own shard positions. */
-  let last_shard =
-    List.foldi(seg, ~init=Id.Map.empty, ~f=(i, acc, p) =>
-      switch (p) {
-      | Piece.Tile(t) when !Tile.is_complete(t) =>
-        Id.Map.set(acc, ~key=t.id, ~data=i)
-      | Tile(_)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => acc
-      }
-    );
+  let last_shard = shard_positions(~rescan=false, seg);
   let rec go = (acc, i, seg: t) =>
     switch (seg) {
     | [] => List.rev(acc)
     | [Tile(t), ..._] when !Tile.is_complete(t) =>
-      let next = Id.Map.find_exn(last_shard, t.id) + 1;
+      let next = fst(Stdlib.Hashtbl.find(last_shard, t.id)) + 1;
       let (group, rest) = List.split_n(seg, next - i);
       let (_, match, _) =
         Option.value_exn(Aba.trim(split_by_matching(t.id, group)));
@@ -1525,7 +1540,7 @@ let rec reassemble = (seg: t): t => {
       go([p, ...acc], next, rest);
     | [p, ...rest] => go([p, ...acc], i + 1, rest)
     };
-  Id.Map.is_empty(last_shard) ? seg : go([], 0, seg);
+  Stdlib.Hashtbl.length(last_shard) == 0 ? seg : go([], 0, seg);
 };
 
 /* The sort of what comes after the tile, accounting for
@@ -1732,47 +1747,66 @@ let rescan_recording = (~joined, seg: t): t => {
      * as in `if a let x else = 1 in then`. And a form that waits for nothing
      * must not hide the one around it: `end` is the `test`'s in
      * `test let x in y end`. */
-    let precedes_own = (shard: Tile.t, tl: t) =>
-      List.for_all(
-        tl,
-        ~f=p => {
-          incr(pieces_searched);
-          switch (p) {
-          | Piece.Tile(t) =>
-            !Id.equal(t.id, shard.id)
-            || Tile.l_shard(shard) < Tile.l_shard(t)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => true
-          };
-        },
-      );
+    /* Only the suffix of the first contested shard can matter.
+       Every further query is about a shorter suffix of that one. */
+    let positions = ref(None);
+    let from = (offset, seg) =>
+      switch (positions^) {
+      | Some(table) => table
+      | None =>
+        let table = shard_positions(~rescan=true, ~offset, seg);
+        positions := Some(table);
+        table;
+      };
+    let precedes_own = (shard: Tile.t, i, tl: t) => {
+      let later = t => Tile.l_shard(shard) < Tile.l_shard(t);
+      if (TypingWork.incremental()) {
+        Stdlib.Hashtbl.find_all(from(i + 1, tl), shard.id)
+        |> List.for_all(~f=((at, t)) => {
+             incr(pieces_searched);
+             at <= i || later(t);
+           });
+      } else {
+        List.for_all(
+          tl,
+          ~f=p => {
+            incr(pieces_searched);
+            switch (p) {
+            | Piece.Tile(t) => !Id.equal(t.id, shard.id) || later(t)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => true
+            };
+          },
+        );
+      };
+    };
     /* The shard of the first form that the token can be, if any. This handles
      * both fresh standalone tokens (label length 1) and orphaned shards from
      * deleted forms (label length > 1), as when `fix` reuses the `->` of a
      * `fun`. */
-    let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
+    let match_ = (waiting, t: Tile.t, i, tl): option(Tile.t) =>
       switch (waiting, t.shards) {
       | ([(_, missing), ..._], [_]) =>
         List.find(missing, ~f=shard =>
           Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
         )
         |> Option.filter(~f=(shard: Tile.t) =>
-             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
+             Id.equal(shard.id, t.id) || precedes_own(shard, i, tl)
            )
       | ([], _)
       | (_, [] | [_, _, ..._]) => None
       };
     /* Only a match can change a piece. Comparing the two whole segments
        here would visit even the children of every complete tile. */
-    let rec go = (waiting, acc: t, rest: t, changed) =>
+    let rec go = (i, waiting, acc: t, rest: t, changed) =>
       switch (rest) {
       | [] => changed ? List.rev(acc) : seg
       | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
-        go(waiting, [p, ...acc], tl, changed)
+        go(i + 1, waiting, [p, ...acc], tl, changed)
       | [Tile(t) as p, ...tl] =>
         let matched =
-          switch (match_(waiting, t, tl)) {
+          switch (match_(waiting, t, i, tl)) {
           | Some(u) when !Poly.equal(t, u) => Some((u, acc))
           /* Retyping the opener of a definition in a module can
              leave its 'in' loose. As when typing 'in' last, change
@@ -1790,11 +1824,18 @@ let rescan_recording = (~joined, seg: t): t => {
         switch (matched) {
         | Some((u, acc)) =>
           joined(t, u);
-          go(waiting_after(u, waiting), [Tile(u), ...acc], tl, true);
-        | None => go(waiting_after(t, waiting), [p, ...acc], tl, changed)
+          go(
+            i + 1,
+            waiting_after(u, waiting),
+            [Tile(u), ...acc],
+            tl,
+            true,
+          );
+        | None =>
+          go(i + 1, waiting_after(t, waiting), [p, ...acc], tl, changed)
         };
       };
-    go([], [], seg, false);
+    go(0, [], [], seg, false);
   };
 };
 

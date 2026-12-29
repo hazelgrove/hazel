@@ -1031,7 +1031,8 @@ let middle_key_test = () => {
     List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
   /* Opening the rest of the module may touch every following let.
-     It should never count the tokens up to each of those lets again. */
+     Count the prefix up to the first change and look for later shards
+     once, however many of those members need a new opener. */
   let (number, code) =
     EditorWork.drawing_program(~brackets=true, "module", 100);
   let in_module = perform(Haz3lcore.Zipper.init(), Paste(code));
@@ -1041,7 +1042,7 @@ let middle_key_test = () => {
     within_budget(
       key ++ " over a closing bracket before 47 more members",
       ~what=Searched,
-      ~budget=14000,
+      ~budget=2200,
       counted_in(Haz3lcore.Segment.pieces_searched, z, [action]),
     );
   remove("Delete", before, delete);
