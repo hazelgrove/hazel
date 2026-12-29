@@ -5,15 +5,46 @@ open Language;
  * [scope], the whole ctx of the place, as statics does: a type in it can
  * mention a shadowed name. */
 
+/* Whether [name] can start a suggestion the caller will keep. The only caller
+   that gives a prefix, TyDi.set_buffer, keeps a suggestion only if it starts
+   with that prefix, the token left of the caret, and each suggestion below is a
+   name with something after it (`(`, `.label`, `::`) or nothing. So the token
+   and the name must be prefixes one of the other. No prefix: keep everything. */
+let could_start = (~prefix: option(string), name: string): bool =>
+  switch (prefix) {
+  | None => true
+  | Some(tok) =>
+    String.is_prefix(name, ~prefix=tok)
+    || String.is_prefix(tok, ~prefix=name)
+  };
+
+/* The entries of [ctx] that suggestions are made from. Names come first, before
+   any type is looked at: comparing types is the cost here, for every entry in
+   scope on every keystroke. And shadowing comes before the prefix: a variable
+   `slider` hides the livelit `^slider`, though it does not start with `^sl`. */
+let suggestible = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
+  Ctx.filter_shadowed(ctx).entries
+  |> List.filter(
+       ~f=
+         fun
+         | Ctx.VarEntry({ name, _ })
+         | ConstructorEntry({ name, _ }) => could_start(~prefix, name)
+         | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name)
+         | TVarEntry({ name, _ }) =>
+           could_start(~prefix, TyVar.written(name)),
+     )
+  |> Ctx.of_entries(~use_mode=ctx.use_mode);
+
 /* For suggestions in patterns, suggest variables which
  * occur free in that pattern's scope. */
 let free_variables =
-    (~scope: Ctx.t, expected_ty: Typ.t, co_ctx: CoCtx.t)
+    (~scope: Ctx.t, ~prefix=?, expected_ty: Typ.t, co_ctx: CoCtx.t)
     : list(TyDiSuggestion.t) => {
   List.filter_map(
     ~f=
       ((name, entries)) =>
         switch (Ctx.lookup_var(scope, name)) {
+        | None when !could_start(~prefix, name) => None
         | None =>
           let meet_use_typ = CoCtx.meet(scope, entries);
           if (Typ.is_consistent(scope, expected_ty, meet_use_typ)) {
@@ -186,21 +217,6 @@ let bound_constructor_aps =
  * require recursive expansion. See also: List(Prod) types could generate
  * qualified suggestions where field types are wrapped in List(...). */
 
-/* Whether `name.` can start a suggestion the caller will keep. The only
- * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
- * token left of the caret; a qualified one is `name.label...`, so that
- * needs the token and `name.` to be prefixes one of the other. Checked
- * before the entry's type is normalized, which is the cost here, for every
- * variable in scope on every keystroke. No prefix: keep everything. */
-let could_qualify = (~prefix: option(string), name: string): bool =>
-  switch (prefix) {
-  | None => true
-  | Some(tok) =>
-    let head = name ++ ".";
-    String.is_prefix(head, ~prefix=tok)
-    || String.is_prefix(tok, ~prefix=head);
-  };
-
 /* The labels of a module or labeled tuple of type [typ], with their types. */
 let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   switch (Typ.normalize(scope, typ) |> Typ.term_of) {
@@ -227,12 +243,11 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   };
 
 let bound_qualified =
-    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
-    : list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ }) =>
         List.filter_map(members(scope, typ), ~f=((label, field_ty)) =>
           Typ.is_consistent(scope, ty_expect, field_ty)
             ? Some({
@@ -242,7 +257,6 @@ let bound_qualified =
               })
             : None
         )
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | TheoremEntry(_)
@@ -255,12 +269,11 @@ let bound_qualified =
  * E.g., if String has (length=String->Int) and we expect Int,
  * suggest "String.length(". */
 let bound_qualified_aps =
-    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
-    : list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ }) =>
         List.filter_map(
           members(scope, typ),
           ~f=
@@ -281,7 +294,6 @@ let bound_qualified_aps =
                type. */
             | (_, _) => None,
         )
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | TheoremEntry(_)
@@ -330,16 +342,13 @@ let bound_types =
 };
 
 /* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
- * over ctx.entries multiple times (currently ~7 passes in suggest_variable,
- * up to ~33 in lookahead worst case for Bool). At typical context sizes
- * (<500 entries) this is negligible. If it becomes a bottleneck, the main
- * optimization is a single-pass refactor that classifies entries into
- * buckets in one traversal, and/or pre-caching results for the fixed
- * builtin context. */
+ * over ctx.entries several times (some 7 passes in suggest_variable, up to
+ * some 33 in lookahead, for Bool), comparing types on each. With a prefix,
+ * these are the few entries that [suggestible] leaves. */
 let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let ctx = suggestible(~prefix, ctx);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -350,12 +359,12 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     bound_variables(~scope, ana, ctx)
     @ bound_livelits(~scope, ana, ctx)
     @ bound_aps(~scope, ana, ctx)
-    @ bound_qualified(~scope, ~prefix?, ana, ctx)
-    @ bound_qualified_aps(~scope, ~prefix?, ana, ctx)
+    @ bound_qualified(~scope, ana, ctx)
+    @ bound_qualified_aps(~scope, ana, ctx)
     @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
-    free_variables(~scope, ana, co_ctx)
+    free_variables(~scope, ~prefix?, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
@@ -400,21 +409,21 @@ let suggest_lookahead_variable =
   };
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let ctx = suggestible(~prefix, ctx);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
        suggest_variable; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
-    let intro = (scope_intro, Ctx.filter_shadowed(scope_intro));
+    let intro = (scope_intro, suggestible(~prefix, scope_intro));
     let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(~scope, ty, ctx)
-      @ bound_qualified(~scope, ~prefix?, ty, ctx)
+      @ bound_qualified(~scope, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
     let exp_aps = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_aps(~scope, ty, ctx)
-      @ bound_qualified_aps(~scope, ~prefix?, ty, ctx)
+      @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
     /* Under a `poly`, a tuple type keeps its written parentheses. */
     switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
@@ -441,7 +450,7 @@ let suggest_lookahead_variable =
     };
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
-      free_variables(~scope, ty, co_ctx)
+      free_variables(~scope, ~prefix?, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {

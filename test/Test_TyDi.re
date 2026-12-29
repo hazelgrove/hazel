@@ -1040,16 +1040,26 @@ let ci_sort_tests = (
   ],
 );
 
-/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
-   the typed token. It must not change what set_buffer keeps: the
-   suggestions that start with the token, in order. */
+/* TyDi.suggest(~prefix) skips names that cannot start with the typed token.
+   It must not change what set_buffer keeps: the suggestions that start with
+   the token, in order. The caret is at the `¦`. */
 let prefix_pruning_is_exact = code => {
   /* Read at once, with the caret put at the end: typing it takes longer than
      the suggestions. */
+  let caret = String.substr_index_exn(code, ~pattern="¦");
+  let after = String.drop_prefix(code, caret + String.length("¦"));
   let z =
-    PersistentZipper.of_slide_text(String.chop_suffix_exn(code, ~suffix="¦"))
+    PersistentZipper.of_slide_text(String.prefix(code, caret) ++ after)
     |> PersistentZipper.unpersist(~root=Exp)
-    |> Test_Editing.perform(_, [Action.Move(End)]);
+    |> Test_Editing.perform(
+         _,
+         [
+           Action.Move(End),
+           ...List.init(String.length(after), ~f=_ =>
+                Action.Move(Local(Left, ByChar))
+              ),
+         ],
+       );
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -1087,9 +1097,54 @@ let prefix_pruning_tests = (
           "let x : Bool = Li¦",
           "let x : [Int] = Li¦",
           "let x : Int = 12¦",
+          /* The variable hides the livelit. */
+          "let slider = 1 in let x : Int = ^sl¦",
         ],
       )
     }),
+    test_case(
+      "each kind of name is kept",
+      `Quick,
+      () => {
+        let color = "type Color = + Red + Blue in ";
+        let box = "type Box = + Boxed(Int) in ";
+        List.iter(
+          ~f=
+            ((code, offered)) => {
+              let kept = prefix_pruning_is_exact(code);
+              if (!List.mem(kept, offered, ~equal=String.equal)) {
+                fail(
+                  code
+                  ++ " does not offer "
+                  ++ offered
+                  ++ ", only: "
+                  ++ String.concat(~sep=" ", kept),
+                );
+              };
+            },
+          [
+            ("let number = 1 in let x : Int = nu¦", "number"),
+            (
+              "let foo : Int -> Int = fun x -> x in let y : Int = fo¦",
+              "foo(",
+            ),
+            ("let mm = (`a b`=1) in let x : Int = mm¦", "mm.`a b`"),
+            ("let x : Int = ^sl¦", "^slider"),
+            (color ++ "let c : Color = Re¦", "Red"),
+            (color ++ "let c : poly a -> Color = Re¦", "Red"),
+            (color ++ "let c : [Color] = Re¦", "Red::"),
+            (color ++ "let c : (Color, Int) = Re¦", "Red,"),
+            (box ++ "let b : Box = Bo¦", "Boxed("),
+            (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
+            (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
+            (color ++ "let c : Col¦", "Color"),
+            ("let x : Opt¦", "Option("),
+            (color ++ "let f = fun Re¦ : Color -> 1 in f", "Red"),
+            ("let nu¦ = 1 in number", "number"),
+          ],
+        );
+      },
+    ),
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>
