@@ -384,7 +384,11 @@ let law_tests = [
   ),
   test_case("binding names and resolving them leaves closed forms", `Quick, () =>
     each((n, ty) => {
-      let closed = Typ.unbound_to_unknown(ctx(), ty);
+      /* Resolution records what a quoted value refers to, even when
+         it is free. unbound_to_unknown then closes the type variables. */
+      let resolved = Typ.resolve_vars(ctx(), ty);
+      same(n, resolved, Typ.resolve_vars(ctx(), resolved));
+      let closed = Typ.unbound_to_unknown(ctx(), resolved);
       check(int, n, 0, List.length(Typ.free_vars(closed)));
       same(n, closed, Typ.resolve_vars(ctx(), closed));
       let (ctx, _, _) =
