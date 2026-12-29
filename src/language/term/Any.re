@@ -167,6 +167,6 @@ let with_types_cut = (any: t): t =>
    Typ.written_apart_by). */
 let written_apart =
   Typ.written_apart_by(
-    ~exp_binder=Exp.tpat_binder, (~enter, ~f_typ, ~f_tpat, any) =>
-    TermBase.map_program(~enter, ~f_typ, ~f_tpat, any)
+    ~exp_binder=Exp.tpat_binder, (~enter=?, ~f_typ, ~f_tpat, any) =>
+    TermBase.map_program(~enter?, ~f_typ, ~f_tpat, any)
   );

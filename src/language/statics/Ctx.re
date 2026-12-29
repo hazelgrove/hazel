@@ -196,24 +196,32 @@ let fold_prefix = (~known, ~empty, ~f, entries) => {
    made so far must not be in it. */
 let names_of_list: ObjectTable.t(list(entry), names) = ObjectTable.create();
 let names_of = entries =>
-  fold_prefix(
-    ~known=ObjectTable.find(names_of_list),
-    ~empty=no_names,
-    ~f=
-      (names, (entries, entry)) => {
-        let names = add_name(entry, names);
-        let names =
-          is_in_types(entry)
-            ? {
-              ...names,
-              type_scope: entries,
-            }
-            : names;
-        ObjectTable.set(names_of_list, entries, names);
-        names;
-      },
-    entries,
-  );
+  switch (entries) {
+  | [] => no_names
+  | [_, ..._] =>
+    switch (ObjectTable.find(names_of_list, entries)) {
+    | Some(names) => names
+    | None =>
+      fold_prefix(
+        ~known=ObjectTable.find(names_of_list),
+        ~empty=no_names,
+        ~f=
+          (names, (entries, entry)) => {
+            let names = add_name(entry, names);
+            let names =
+              is_in_types(entry)
+                ? {
+                  ...names,
+                  type_scope: entries,
+                }
+                : names;
+            ObjectTable.set(names_of_list, entries, names);
+            names;
+          },
+        entries,
+      )
+    }
+  };
 let names = (ctx: t): names => names_of(ctx.entries);
 
 /* A ctx is written as its entries, without the size. */

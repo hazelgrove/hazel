@@ -1124,14 +1124,31 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     tag;
   };
   let drv = d => ignore(DrvGrammar.map_any_annotation(note, d));
-  /* We only read the tags. Leave each expression's children for the loop
-     below, so the body of a let does not keep a call for its parent. */
-  let pending = Stack.create();
-  let rec f_exp = (continue, e: t): t => {
+  /* We only read the tags. Queue chain nodes for the loop below so the body
+     of a let does not keep a call for its parent; non-chain expressions run
+     directly without touching the queue. */
+  let pending = ref([]);
+  let rec f_exp = (continue, e: t): t =>
     switch (e.term) {
-    | Constructor(_, Some(Some(ty))) => typ(ty)
-    | Closure(env, _) => Environment.fold(((_, e), ()) => exp(e), (), env)
-    | DrvQuote(d, _) => drv(d)
+    | Let(_)
+    | Theorem(_)
+    | TyAlias(_)
+    | Use(_)
+    | ModuleExp(_)
+    | Filter(Filter(_), _)
+    | Seq(_) =>
+      note(e.annotation);
+      pending := [(() => ignore(continue(e))), ...pending^];
+      e;
+    | Constructor(_, Some(Some(ty))) =>
+      typ(ty);
+      f(continue, e);
+    | Closure(env, _) =>
+      Environment.fold(((_, e), ()) => exp(e), (), env);
+      f(continue, e);
+    | DrvQuote(d, _) =>
+      drv(d);
+      f(continue, e);
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | EmptyHole
@@ -1148,21 +1165,16 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | LabelLit(_)
     | Dot(_)
     | Var(_)
-    | Let(_)
-    | Theorem(_)
     | ProofObject(_)
     | Forall(_)
     | FixF(_)
-    | TyAlias(_)
-    | Use(_)
     | Ap(_)
     | TypAp(_)
     | DeferredAp(_)
     | If(_)
-    | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(_)
+    | Filter(Residue(_), _)
     | Parens(_)
     | Projector(_)
     | Cons(_)
@@ -1173,13 +1185,8 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Match(_)
     | TupleExtension(_)
     | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => ()
-    };
-    note(e.annotation);
-    Stack.push(pending, () => ignore(continue(e)));
-    e;
-  }
+    | Module(_) => f(continue, e)
+    }
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
     | Constructor(_, Some(Some(ty))) => typ(ty)
@@ -1252,7 +1259,13 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       ),
     );
   exp(e);
-  while (!Stack.is_empty(pending)) {
-    Stack.pop_exn(pending, ());
-  };
+  let rec drain = () =>
+    switch (pending^) {
+    | [] => ()
+    | [step, ...rest] =>
+      pending := rest;
+      step();
+      drain();
+    };
+  drain();
 };

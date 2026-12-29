@@ -316,14 +316,27 @@ let weave =
     annotation := outer;
     (child, rest);
   };
+  let push_rev = (xs: Segment.t, acc: Segment.t): Segment.t =>
+    switch (xs) {
+    | [] => acc
+    | [x] => [x, ...acc]
+    | [x, y] => [y, x, ...acc]
+    | _ => List.rev_append(xs, acc)
+    };
   /* Consume tokens left to right, stacking only nested segments. Even a
      flat paste can have more pieces than the Wasm stack has frames. */
   let rec weave_seg = (seg: Segment.t, acc: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
-    | Some((head, rest)) => weave_seg(rest, List.rev_append(head, acc))
+    | Some((head, rest)) => weave_seg(rest, push_rev(head, acc))
     | None =>
       switch (seg) {
-      | [] => List.rev(acc)
+      | [] =>
+        switch (acc) {
+        | []
+        | [_] => acc
+        | [a, b] => [b, a]
+        | _ => List.rev(acc)
+        }
       | [Tile(pt), ...rest]
           when
             Tile.has_label(pt, ["+"])
@@ -344,7 +357,7 @@ let weave =
         let (gap, _) = expect("+");
         operator();
         let plus = Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
-        weave_seg(seg, [plus, ...List.rev_append(gap_pieces(gap), acc)]);
+        weave_seg(seg, [plus, ...push_rev(gap_pieces(gap), acc)]);
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
@@ -356,9 +369,8 @@ let weave =
         let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
         let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
-        weave_seg(rest, [ap, ...List.rev_append(gap_pieces(gap), acc)]);
-      | [p, ...rest] =>
-        weave_seg(rest, List.rev_append(weave_piece(p), acc))
+        weave_seg(rest, [ap, ...push_rev(gap_pieces(gap), acc)]);
+      | [p, ...rest] => weave_seg(rest, push_rev(weave_piece(p), acc))
       }
     };
   }

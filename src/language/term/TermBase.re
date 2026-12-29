@@ -1822,27 +1822,169 @@ and StepperFilterKind: {
    mapping its line. map_term knows the children of every form and sort.
    At the root of a line it handles the node as usual. For each child it
    asks the fold, which already has the result for the next line. */
-let map_program =
-    (
-      ~enter=_ => Fn.id,
-      ~f_exp=continue,
-      ~f_typ=continue,
-      ~f_tpat=continue,
-      any,
-    ) => {
-  let visit = (_, e) =>
-    Grammar.fold_program(
-      ~body_of=Grammar.program_body,
-      ~enter=e => (e, enter(e)),
-      ~finish=
-        ((root, leave), visit) => {
-          let node = (descend, e) =>
-            phys_equal(e, root) ? f_exp(descend, e) : visit(e);
-          let result = Exp.map_term(~f_exp=node, ~f_typ, ~f_tpat, root);
+let map_program = (~enter=?, ~f_exp=?, ~f_typ=?, ~f_tpat=?, any) => {
+  let rec visit = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_)
+    | Theorem(_)
+    | TyAlias(_)
+    | Use(_)
+    | ModuleExp(_)
+    | Filter(Filter(_), _)
+    | Seq(_) =>
+      let map_exp = Exp.map_term(~f_exp=visit, ~f_typ?, ~f_tpat?);
+      let map_pat = Pat.map_term(~f_exp=visit, ~f_typ?, ~f_tpat?);
+      let map_typ = Typ.map_term(~f_exp=visit, ~f_typ?, ~f_tpat?);
+      let map_tpat = TPat.map_term(~f_exp=visit, ~f_typ?, ~f_tpat?);
+      let map_mpat = MPat.map_term(~f_exp=visit, ~f_typ?, ~f_tpat?);
+      let rec collect = (frames, e) =>
+        switch (Grammar.program_body(e)) {
+        | Some(body) =>
+          let leave =
+            switch (enter) {
+            | Some(enter) => enter(e)
+            | None => Fn.id
+            };
+          collect([(e, leave, body), ...frames], body);
+        | None => complete(frames, map_exp(e))
+        }
+      and complete = (frames, answer) =>
+        switch (frames) {
+        | [] => answer
+        | [(root, leave, body), ...rest] =>
+          let result =
+            switch (f_exp) {
+            | Some(f_exp) =>
+              let node = (descend, e) =>
+                if (phys_equal(e, root)) {
+                  f_exp(descend, e);
+                } else if (phys_equal(e, body)) {
+                  answer;
+                } else {
+                  visit(descend, e);
+                };
+              Exp.map_term(~f_exp=node, ~f_typ?, ~f_tpat?, root);
+            | None =>
+              let term: exp_term =
+                switch (root.term) {
+                | Let(p, def, _) => Let(map_pat(p), map_exp(def), answer)
+                | Theorem(p, thm, _) =>
+                  Theorem(map_pat(p), map_exp(thm), answer)
+                | TyAlias(tp, ty, _) =>
+                  TyAlias(map_tpat(tp), map_typ(ty), answer)
+                | Use(ty, _) => Use(map_typ(ty), answer)
+                | ModuleExp(mp, def, _) =>
+                  ModuleExp(map_mpat(mp), map_exp(def), answer)
+                | Filter(Filter({ pat, act }), _) =>
+                  Filter(
+                    Filter({
+                      pat: map_exp(pat),
+                      act,
+                    }),
+                    answer,
+                  )
+                | Seq(e1, _) => Seq(map_exp(e1), answer)
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_)
+                | DynamicErrorHole(_)
+                | Deferral(_)
+                | Undefined
+                | Atom(_)
+                | DrvQuote(_)
+                | ListLit(_)
+                | Constructor(_)
+                | Fun(_)
+                | TypFun(_)
+                | Tuple(_)
+                | LabelLit(_)
+                | Dot(_)
+                | LivelitName(_)
+                | Var(_)
+                | ProofObject(_)
+                | Forall(_)
+                | FixF(_)
+                | Ap(_)
+                | TypAp(_)
+                | DeferredAp(_)
+                | If(_)
+                | Test(_)
+                | HintedTest(_)
+                | Filter(Residue(_), _)
+                | Closure(_)
+                | Parens(_)
+                | Projector(_)
+                | Cons(_)
+                | ListConcat(_)
+                | UnOp(_)
+                | BinOp(_)
+                | BuiltinFun(_)
+                | Match(_)
+                | TupleExtension(_)
+                | Asc(_)
+                | Module(_) => assert(false)
+                };
+              {
+                ...root,
+                term,
+              };
+            };
           leave();
-          result;
-        },
-      e,
-    );
-  Any.map_term(~f_exp=visit, ~f_typ, ~f_tpat, any);
+          complete(rest, result);
+        };
+      collect([], e);
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(Residue(_), _)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) =>
+      let apply = (continue, e) =>
+        switch (f_exp) {
+        | None => continue(e)
+        | Some(f_exp) => f_exp(continue, e)
+        };
+      switch (enter) {
+      | None => apply(continue, e)
+      | Some(enter) =>
+        let leave = enter(e);
+        let result = apply(continue, e);
+        leave();
+        result;
+      };
+    };
+  Any.map_term(~f_exp=visit, ~f_typ?, ~f_tpat?, any);
 };

@@ -354,10 +354,18 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
 open Trampoline.Syntax;
 type check = Trampoline.t((Info.exp, Exp.t, Map.t));
 
-let after_check = (step, finish) => {
-  let.trampoline value = step;
-  Trampoline.return(finish(value));
-};
+let run_check =
+  fun
+  | Trampoline.Done(x) => x
+  | (Bind(_) | Next(_)) as step => Trampoline.run(step);
+
+let after_check = (step, finish) =>
+  switch (step) {
+  | Trampoline.Done(value) => Trampoline.Done(finish(value))
+  | (Bind(_) | Next(_)) as step =>
+    let.trampoline value = step;
+    Trampoline.Done(finish(value));
+  };
 
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
@@ -732,9 +740,8 @@ and uexp_to_info_map_core =
     : check => {
   let ids = Exp.info_ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
-  let add_with =
+  let add =
       (
-        finish,
         ~user_term=uexp,
         ~elab_term as program_term: Exp.t,
         /* The casts that the rule puts around that, outermost first */
@@ -761,7 +768,8 @@ and uexp_to_info_map_core =
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
         m: Map.t,
-      ) => {
+      )
+      : check => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, elab_syn_ty);
@@ -847,14 +855,12 @@ and uexp_to_info_map_core =
       label_inference,
       inferred_label,
     };
-    finish((
+    Trampoline.Done((
       info,
       elab_term,
       add_info(Exp.info_ids(user_term), InfoExp(info), m),
     ));
   };
-  let add_now = add_with(Fn.id);
-  let add = add_with(Trampoline.return);
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
   // reads it, which is the point, so it is exempt from the unused warning.
@@ -862,9 +868,8 @@ and uexp_to_info_map_core =
   let ancestors = ();
   let ignored =
     only_type ? parts_type_ignores(~reads_binders, ctx, uexp) : [];
-  let visit =
+  let go =
       (
-        schedule,
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
@@ -878,14 +883,10 @@ and uexp_to_info_map_core =
         uexp: Exp.t,
         m: Map.t,
       ) =>
-    schedule(() =>
-      List.exists(ignored, ~f=phys_equal(uexp))
-        ? Trampoline.return((
-            ignored_info(~ctx, ~ana, ~ancestors, uexp),
-            uexp,
-            m,
-          ))
-        : check_exp(
+    List.exists(ignored, ~f=phys_equal(uexp))
+      ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
+      : run_check(
+          check_exp(
             ~ctx,
             ~ana,
             ~is_in_filter,
@@ -899,10 +900,8 @@ and uexp_to_info_map_core =
             ~chain,
             uexp,
             m,
-          )
-    );
-  let go = visit(start => Trampoline.run(start()));
-  let next = visit(start => Trampoline.Next(start));
+          ),
+        );
   let map_m_go = (m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -978,24 +977,26 @@ and uexp_to_info_map_core =
         Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
       );
     let (info, elab, m) =
-      add_now(
-        ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
-        ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
-        ~syn_ty=singleton_type(entry.syn_ty),
-        ~message=entry.message,
-        ~co_ctx=entry.co_ctx,
-        ~probe_targets=entry.probe_targets,
-        ~label_inference=
-          Info.singleton_label_inferences(
-            [l, ...inner_labels],
-            ~within=entry.label_inference,
-            ~entry=label_inference =>
-            {
-              ...entry,
-              label_inference,
-            }
-          ),
-        m,
+      run_check(
+        add(
+          ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
+          ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
+          ~syn_ty=singleton_type(entry.syn_ty),
+          ~message=entry.message,
+          ~co_ctx=entry.co_ctx,
+          ~probe_targets=entry.probe_targets,
+          ~label_inference=
+            Info.singleton_label_inferences(
+              [l, ...inner_labels],
+              ~within=entry.label_inference,
+              ~entry=label_inference =>
+              {
+                ...entry,
+                label_inference,
+              }
+            ),
+          m,
+        ),
       );
     /* The cursor is on [e] as written: the info there is that of the innermost
        entry, with the lift that the inspector tells of. */
@@ -2188,7 +2189,21 @@ and uexp_to_info_map_core =
       );
     | Filter(Filter({ pat: cond, act }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let.trampoline (body, body_elab, m) = next(~ana, body, m);
+      let.trampoline (body, body_elab, m) =
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              body,
+              m,
+            ),
+        );
       add(
         ~elab_term=
           Filter(
@@ -2211,7 +2226,21 @@ and uexp_to_info_map_core =
         m,
       );
     | Filter(Residue(i, act), body) =>
-      let.trampoline (body, body_elab, m) = next(~ana, body, m);
+      let.trampoline (body, body_elab, m) =
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              body,
+              m,
+            ),
+        );
       add(
         ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
@@ -2223,7 +2252,21 @@ and uexp_to_info_map_core =
       );
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
-      let.trampoline (e2, e2_elab, m) = next(~ana, e2, m);
+      let.trampoline (e2, e2_elab, m) =
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              e2,
+              m,
+            ),
+        );
       add(
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
@@ -2249,12 +2292,14 @@ and uexp_to_info_map_core =
       | (_, Some(Variable({ name, typ, _ }))) =>
         let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
         let (info, elab_term, m) =
-          add_now(
-            ~elab_term=Var(name) |> rewrap,
-            ~elab_syn_ty=typ,
-            ~marks=[],
-            ~co_ctx,
-            m,
+          run_check(
+            add(
+              ~elab_term=Var(name) |> rewrap,
+              ~elab_syn_ty=typ,
+              ~marks=[],
+              ~co_ctx,
+              m,
+            ),
           );
         let m =
           add_info(
@@ -2318,17 +2363,19 @@ and uexp_to_info_map_core =
           switch (expand(arg.user_term)) {
           | Some(expanded) =>
             let (info, elab, m) =
-              add_now(
-                ~elab_term=expanded,
-                ~elab_syn_ty=expansion_t,
-                ~marks=[],
-                ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-                ~probe_targets=
-                  SubexpProbeTargets.union_all([
-                    fn.probe_targets,
-                    arg.probe_targets,
-                  ]),
-                m,
+              run_check(
+                add(
+                  ~elab_term=expanded,
+                  ~elab_syn_ty=expansion_t,
+                  ~marks=[],
+                  ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
+                  ~probe_targets=
+                    SubexpProbeTargets.union_all([
+                      fn.probe_targets,
+                      arg.probe_targets,
+                    ]),
+                  m,
+                ),
               );
             Trampoline.return((
               info,
@@ -2403,7 +2450,51 @@ and uexp_to_info_map_core =
                  let uexp_to_info_map =
                      (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                    go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-                 let add = add_now;
+                 let add =
+                     (
+                       ~user_term=?,
+                       ~elab_term,
+                       ~casts=?,
+                       ~elab_syn_ty,
+                       ~syn_ty=?,
+                       ~marks=?,
+                       ~warnings=?,
+                       ~ctx=?,
+                       ~ana=?,
+                       ~ancestors=?,
+                       ~co_ctx,
+                       ~probe_targets=?,
+                       ~message=?,
+                       ~label_inference=?,
+                       ~inferred_label=?,
+                       ~mark_mismatch=?,
+                       ~refined_by_ana=?,
+                       ~written_size=?,
+                       m,
+                     ) =>
+                   run_check(
+                     add(
+                       ~user_term?,
+                       ~elab_term,
+                       ~casts?,
+                       ~elab_syn_ty,
+                       ~syn_ty?,
+                       ~marks?,
+                       ~warnings?,
+                       ~ctx?,
+                       ~ana?,
+                       ~ancestors?,
+                       ~co_ctx,
+                       ~probe_targets?,
+                       ~message?,
+                       ~label_inference?,
+                       ~inferred_label?,
+                       ~mark_mismatch?,
+                       ~refined_by_ana?,
+                       ~written_size?,
+                       m,
+                     ),
+                   );
                }),
               m,
               arg,
@@ -2524,7 +2615,51 @@ and uexp_to_info_map_core =
         m,
       );
     | DeferredAp(fn, args) =>
-      let add = add_now;
+      let add =
+          (
+            ~user_term=?,
+            ~elab_term,
+            ~casts=?,
+            ~elab_syn_ty,
+            ~syn_ty=?,
+            ~marks=?,
+            ~warnings=?,
+            ~ctx=?,
+            ~ana=?,
+            ~ancestors=?,
+            ~co_ctx,
+            ~probe_targets=?,
+            ~message=?,
+            ~label_inference=?,
+            ~inferred_label=?,
+            ~mark_mismatch=?,
+            ~refined_by_ana=?,
+            ~written_size=?,
+            m,
+          ) =>
+        run_check(
+          add(
+            ~user_term?,
+            ~elab_term,
+            ~casts?,
+            ~elab_syn_ty,
+            ~syn_ty?,
+            ~marks?,
+            ~warnings?,
+            ~ctx?,
+            ~ana?,
+            ~ancestors?,
+            ~co_ctx,
+            ~probe_targets?,
+            ~message?,
+            ~label_inference?,
+            ~inferred_label?,
+            ~mark_mismatch?,
+            ~refined_by_ana?,
+            ~written_size?,
+            m,
+          ),
+        );
       /* If this is a builtin with custom statics */
       let custom_statics = custom_statics_of_head(ctx, fn);
 
@@ -2905,7 +3040,21 @@ and uexp_to_info_map_core =
       /* Only an inserted TypFun passes its chain through to the same
          source expression. A written TypFun starts with an empty chain. */
       let.trampoline (body, body_elab, m) =
-        next(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx=ctx_body,
+              ~ana=mode_body,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              ~chain,
+              body,
+              m,
+            ),
+        );
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
@@ -2927,7 +3076,21 @@ and uexp_to_info_map_core =
       /* add_binder_infos gives the binder the definition's type, which a module
          that holds the let exports. */
       let.trampoline (rewritten_info, rewritten_elab, m) =
-        next(~ana, ~reads_binders=true, rewritten, m);
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~reads_binders=true,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              rewritten,
+              m,
+            ),
+        );
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
       add(
         ~elab_term=rewritten_elab,
@@ -3239,7 +3402,20 @@ and uexp_to_info_map_core =
           }
         };
       let.trampoline (body, body_elab, m) =
-        next(~ctx=p_ana_ctx, ~ana, body, m);
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx=p_ana_ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              body,
+              m,
+            ),
+        );
       /* add co_ctx to pattern */
       let (p_ana, p_elab, m) =
         go_pat(
@@ -3374,7 +3550,21 @@ and uexp_to_info_map_core =
             ),
           p,
         );
-      let.trampoline (e2, e2_elab, m) = next(~ctx=p'.ctx, ~ana, e2, m);
+      let.trampoline (e2, e2_elab, m) =
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx=p'.ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              e2,
+              m,
+            ),
+        );
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -3407,7 +3597,21 @@ and uexp_to_info_map_core =
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' = binder_info(~ana=syn, p);
-      let.trampoline (e2, e2_elab, m) = next(~ctx=p'.ctx, ~ana, e2, m);
+      let.trampoline (e2, e2_elab, m) =
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx=p'.ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              e2,
+              m,
+            ),
+        );
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -3638,7 +3842,20 @@ and uexp_to_info_map_core =
           body_elab,
           m,
         ) =
-          next(~ctx=ctx_body, ~ana, body, m);
+          Trampoline.Next(
+            () =>
+              check_exp(
+                ~ctx=ctx_body,
+                ~ana,
+                ~is_in_filter,
+                ~only_type,
+                ~ancestors=ancestors_inclusive,
+                ~probe_ids,
+                ~scope,
+                body,
+                m,
+              ),
+          );
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, decl.binder, ty_body);
         let typ_refs =
@@ -3679,7 +3896,20 @@ and uexp_to_info_map_core =
           body_elab,
           m,
         ) =
-          next(~ctx, ~ana, body, m);
+          Trampoline.Next(
+            () =>
+              check_exp(
+                ~ctx,
+                ~ana,
+                ~is_in_filter,
+                ~only_type,
+                ~ancestors=ancestors_inclusive,
+                ~probe_ids,
+                ~scope,
+                body,
+                m,
+              ),
+          );
         let m =
           utyp_to_info_map(
             ~only_type,
@@ -3728,7 +3958,21 @@ and uexp_to_info_map_core =
         | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
         | None => ctx
         };
-      let.trampoline (body, body_elab, m) = next(~ctx=ctx', ~ana, body, m);
+      let.trampoline (body, body_elab, m) =
+        Trampoline.Next(
+          () =>
+            check_exp(
+              ~ctx=ctx',
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              body,
+              m,
+            ),
+        );
       switch (use_mode) {
       | Some(_) =>
         add(
@@ -3793,14 +4037,17 @@ and uexp_to_info_map_core =
           ~module_exp_id=Exp.rep_id(uexp),
           expanded_elab,
         );
-      let add = (~mark_mismatch) =>
-        add_now(
-          ~elab_term=module_elab,
-          ~elab_syn_ty=actual_ty,
-          ~marks=[],
-          ~mark_mismatch,
-          ~co_ctx=expanded_info.co_ctx,
-          ~probe_targets=expanded_info.probe_targets,
+      let add = (~mark_mismatch, m) =>
+        run_check(
+          add(
+            ~elab_term=module_elab,
+            ~elab_syn_ty=actual_ty,
+            ~marks=[],
+            ~mark_mismatch,
+            ~co_ctx=expanded_info.co_ctx,
+            ~probe_targets=expanded_info.probe_targets,
+            m,
+          ),
         );
       /* With every member there, the errors at its members say all. */
       let { none_missing, too_many, value_exports, _ }: ModuleHelpers.lowered = lowered;
@@ -3908,11 +4155,16 @@ and uexp_to_info_map_core =
 
   /* An expression whose type is not known, cast to ana, which then is the type
      its elaboration synthesizes. The `_` of a partial application stays bare:
-     it takes a value that has been cast. [only_if] is asked last, as it may go
-     through all of ana. */
-  let cast_unknown = (~only_if, (info: Info.exp, elab, m)) =>
+     it takes a value that has been cast. [check_ana] asks whether ana requests
+     labels only when the type is unknown, as it may go through all of ana. */
+  let cast_unknown = (~check_ana, (info: Info.exp, elab, m)) =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
-    | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
+    | MayBeTuple
+        when
+          !Exp.is_deferral(uexp)
+          && (
+            !check_ana || LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana)
+          ) =>
       let ty = Typ.synswitch_to_internal(ana);
       let (elab, m) =
         in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);
@@ -3974,7 +4226,12 @@ and uexp_to_info_map_core =
        value, so a cast decides as the program runs
        (Ascriptions.is_value_of_field). */
     | MayBeTuple =>
-      after_check(default_case(), cast_unknown(~only_if=() => true))
+      switch (default_case()) {
+      | Done(res) => Done(cast_unknown(~check_ana=false, res))
+      | (Bind(_) | Next(_)) as step =>
+        let.trampoline res = step;
+        Done(cast_unknown(~check_ana=false, res));
+      }
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
     | Entries(_)
@@ -3987,12 +4244,12 @@ and uexp_to_info_map_core =
     /* The value does not get the labels of ana as the program runs. If it does
        not have them, or has one where ana says that there is none, the cast
        shows what was asked for. */
-    after_check(
-      default_case(),
-      cast_unknown(~only_if=() =>
-        LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana)
-      ),
-    )
+    switch (default_case()) {
+    | Done(res) => Done(cast_unknown(~check_ana=true, res))
+    | (Bind(_) | Next(_)) as step =>
+      let.trampoline res = step;
+      Done(cast_unknown(~check_ana=true, res));
+    }
   };
 }
 and upat_to_info_map =
