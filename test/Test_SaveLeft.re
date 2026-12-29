@@ -387,7 +387,7 @@ let file_without_documentation = () => {
         Export.mk_all(
           ~core_settings=Language.CoreSettings.on,
           ~instructor_mode=false,
-          ~log="",
+          ~log="()",
         ),
       documentation: "",
       configuration: "",
