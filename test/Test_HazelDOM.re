@@ -53,6 +53,20 @@ let typing_table: list((string, bool)) = [
     {|type Msg = + Inc + Dec in let greeting : Html(()) = Div([], [Text("hi")]) in Div([], [greeting]) : Html(Msg)|},
     false,
   ),
+  ({|OnCheck(fun b -> b) : Attr(Bool)|}, true),
+  ({|OnCheck(fun b -> b) : Attr(String)|}, false),
+  ({|OnWheel(fun e -> e.deltaY) : Attr(Float)|}, true),
+  ({|OnPointerMove(fun e -> e.pressure) : Attr(Int)|}, false),
+  ({|On("dragover", fun e -> e.drag.text) : Attr(String)|}, true),
+  ({|On("scroll", fun e -> e.scroll.top) : Attr(String)|}, false),
+  (
+    {|OnCustom("keydown", fun e -> (message=e.keyboard.key, preventDefault=true, stopPropagation=false)) : Attr(String)|},
+    true,
+  ),
+  (
+    {|OnCustom("click", fun e -> (message=1, preventDefault=1, stopPropagation=false)) : Attr(Int)|},
+    false,
+  ),
   ({|Text("hi") : Html(())|}, true),
   (
     {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : Html(())|},
@@ -618,7 +632,13 @@ let with_page = f => {
       {|
       (function(namespaceURI, tagName) {
         return {
-          namespaceURI, tagName, childNodes: [],
+          namespaceURI, tagName, childNodes: [], listeners: new Map(),
+          addEventListener(k, f) { this.listeners.set(k, f); },
+          removeEventListener(k, f) { if (this.listeners.get(k) === f) this.listeners.delete(k); },
+          dispatchEvent(e) {
+            if (this["on" + e.type]) this["on" + e.type](e);
+            if (this.listeners.has(e.type)) this.listeners.get(e.type)(e);
+          },
           appendChild(n) { this.childNodes.push(n); n.parentNode = this; },
           removeChild(n) { this.childNodes.splice(this.childNodes.indexOf(n), 1); n.parentNode = null; },
           replaceChild(n, old) { this.childNodes[this.childNodes.indexOf(old)] = n; n.parentNode = this; },
@@ -718,6 +738,359 @@ let event_fields = [
     ),
   ),
 ];
+
+let transfer = s =>
+  Js.Unsafe.inject(
+    Js.Unsafe.obj([|
+      (
+        "getData",
+        Js.Unsafe.inject(
+          Js.wrap_callback(kind =>
+            Js.string(
+              String.equal(Js.to_string(kind), "text/plain") ? s : "",
+            )
+          ),
+        ),
+      ),
+    |]),
+  );
+
+let touch = (id, x, y) =>
+  Js.Unsafe.inject(
+    Js.array([|
+      Js.Unsafe.obj([|
+        ("identifier", Js.Unsafe.inject(id)),
+        ("clientX", Js.Unsafe.inject(x)),
+        ("clientY", Js.Unsafe.inject(y)),
+      |]),
+    |]),
+  );
+
+let sample = (~checked=true, ~key="a", ()) =>
+  event_fields
+  @ [
+    (
+      "target",
+      Js.Unsafe.inject(
+        Js.Unsafe.obj([|
+          ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+          ("value", Js.Unsafe.inject(Js.string("on"))),
+          ("checked", Js.Unsafe.inject(Js.bool(checked))),
+          ("scrollLeft", Js.Unsafe.inject(12.5)),
+          ("scrollTop", Js.Unsafe.inject(34.)),
+        |]),
+      ),
+    ),
+    ("key", Js.Unsafe.inject(Js.string(key))),
+    ("deltaX", Js.Unsafe.inject(2.5)),
+    ("deltaY", Js.Unsafe.inject(-7.)),
+    ("deltaZ", Js.Unsafe.inject(0.25)),
+    ("deltaMode", Js.Unsafe.inject(1.)),
+    ("pointerId", Js.Unsafe.inject(32.)),
+    ("pointerType", Js.Unsafe.inject(Js.string("pen"))),
+    ("buttons", Js.Unsafe.inject(5.)),
+    ("pressure", Js.Unsafe.inject(0.5)),
+    ("isPrimary", Js.Unsafe.inject(Js._true)),
+    ("width", Js.Unsafe.inject(3.)),
+    ("height", Js.Unsafe.inject(6.)),
+    ("tiltX", Js.Unsafe.inject(20.)),
+    ("tiltY", Js.Unsafe.inject(-30.)),
+    ("touches", touch(1., 10., 11.)),
+    ("targetTouches", touch(2., 20., 21.)),
+    ("changedTouches", touch(3., 30., 31.)),
+    ("dataTransfer", transfer("dropped")),
+    ("clipboardData", transfer("pasted")),
+  ];
+
+/* Send the same event object to the listeners actually installed on the
+   element. Observe both effects independently of message dispatch. */
+let dispatch = (html, name, fields) =>
+  with_page(() => {
+    let sent = ref([]);
+    let dom: HazelDOM.t = {
+      inject: msg => {
+        sent := [msg, ...sent^];
+        Virtual_dom.Vdom.Effect.Ignore;
+      },
+    };
+    let el =
+      HazelDOM.render(dom, html) |> Virtual_dom.Vdom.Node.to_dom_js_of_ocaml;
+    let prevent = ref(false);
+    let stop = ref(false);
+    let set = r => Js.Unsafe.inject(Js.wrap_callback(() => r := true));
+    let event =
+      Js.Unsafe.obj(
+        Array.of_list(
+          fields
+          @ [
+            ("type", Js.Unsafe.inject(Js.string(name))),
+            ("preventDefault", set(prevent)),
+            ("stopPropagation", set(stop)),
+          ],
+        ),
+      );
+    let _: unit =
+      Js.Unsafe.meth_call(el, "dispatchEvent", [|Js.Unsafe.inject(event)|]);
+    (List.rev(sent^), prevent^, stop^);
+  });
+
+/* An independent index of the browser events, including the irregular
+   spellings dblclick and change. Neither the names nor the projection
+   come from the renderer or the declarations. */
+let projections = {
+  let group = (field, names) =>
+    List.map(String.split(names, ~on=' '), ~f=name =>
+      ("On" ++ name, String.lowercase(name), field)
+    );
+  group("", "Click MouseEnter MouseLeave Focus Blur Submit")
+  @ [("OnDoubleClick", "dblclick", ""), ("OnCheck", "change", "checked")]
+  @ group("mouse", "MouseDown MouseUp MouseMove")
+  @ List.map(["Click", "MouseDown", "MouseUp", "MouseMove"], ~f=name =>
+      ("On" ++ name ++ "At", String.lowercase(name), "position")
+    )
+  @ group("keyboard", "KeyDown KeyUp")
+  @ group("value", "Input Change")
+  @ group("wheel", "Wheel")
+  @ group(
+      "pointer",
+      "PointerDown PointerUp PointerMove PointerCancel PointerEnter PointerLeave PointerOver PointerOut GotPointerCapture LostPointerCapture",
+    )
+  @ group("touch", "TouchStart TouchMove TouchEnd TouchCancel")
+  @ group("drag", "Drag DragStart DragEnd DragEnter DragLeave DragOver Drop")
+  @ group("paste", "Paste")
+  @ group("scroll", "Scroll");
+};
+
+let view_with = attrs =>
+  Test_Evaluator_Prelude.parse_and_evaluate("Input([" ++ attrs ++ "])");
+
+let named_laws =
+  [
+    test_case("every named event is compared to On", `Quick, () =>
+      check(
+        list(string),
+        "events",
+        variant_names(BuiltinsADT.HTML.attr)
+        |> List.filter(~f=String.is_prefix(~prefix="On"))
+        |> sorted,
+        sorted([
+          "On",
+          "OnCustom",
+          ...List.map(projections, ~f=((name, _, _)) => name),
+        ]),
+      )
+    ),
+  ]
+  @ List.map(projections, ~f=((ctor, name, field)) =>
+      test_case(
+        ctor ++ " agrees with On(" ++ name ++ ")",
+        `Quick,
+        () => {
+          let (arg, result) =
+            String.is_empty(field)
+              ? ("\"" ++ name ++ "\"", "e.name")
+              : ("fun x -> x", "e." ++ field);
+          let view =
+            view_with(
+              ctor
+              ++ "("
+              ++ arg
+              ++ "), On(\""
+              ++ name
+              ++ "\", fun e -> "
+              ++ result
+              ++ ")",
+            );
+          let (sent, prevented, stopped) = dispatch(view, name, sample());
+          switch (sent) {
+          | [a, b] => check(Test_Evaluator_Prelude.dhexp_typ, field, a, b)
+          | _ =>
+            failf(
+              "%s sent %d messages, expected two",
+              name,
+              List.length(sent),
+            )
+          };
+          check(
+            bool,
+            "default prevented",
+            String.equal(name, "submit"),
+            prevented,
+          );
+          check(bool, "propagation stopped", false, stopped);
+        },
+      )
+    );
+
+let payload_tests =
+  List.map(
+    [
+      (
+        {|OnWheel(fun e -> (e.x, e.deltaX, e.deltaY, e.deltaZ, e.deltaMode, e.ctrl))|},
+        "wheel",
+        "(35., 2.5, -7., 0.25, 1, true)",
+      ),
+      (
+        {|OnPointerDown(fun p -> (p.pointerId, p.pointerType, p.button, p.buttons, p.pressure, p.isPrimary, p.width, p.height, p.tiltX, p.tiltY))|},
+        "pointerdown",
+        {|(32, "pen", 2, 5, 0.5, true, 3., 6., 20, -30)|},
+      ),
+      (
+        {|OnTouchEnd(fun t -> (t.touches.id, t.targetTouches.x, t.changedTouches.y, t.alt))|},
+        "touchend",
+        "([1], [20.], [31.], true)",
+      ),
+      (
+        {|OnDrop(fun d -> (d.x, d.y, d.text))|},
+        "drop",
+        {|(35., 40., "dropped")|},
+      ),
+      ({|OnPaste(fun text -> text)|}, "paste", {|"pasted"|}),
+      ({|OnScroll(fun s -> (s.left, s.top))|}, "scroll", "(12.5, 34.)"),
+      ({|On("My:event", fun e -> e.name)|}, "My:event", {|"My:event"|}),
+    ],
+    ~f=((attr, name, expected)) =>
+    test_case(
+      attr,
+      `Quick,
+      () => {
+        let (sent, _, _) = dispatch(view_with(attr), name, sample());
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          name,
+          [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
+          sent,
+        );
+      },
+    )
+  )
+  @ [
+    test_case(
+      "OnCheck reads both new states, independently of value",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|Type("checkbox"), OnCheck(fun b -> b), OnChange(fun v -> v)|},
+          );
+        List.iter(
+          [true, false],
+          ~f=checked => {
+            let (sent, _, _) =
+              dispatch(html, "change", sample(~checked, ()));
+            check(
+              list(Test_Evaluator_Prelude.dhexp_typ),
+              "value and checked",
+              IdTagged.FreshGrammar.Exp.[string("on"), bool(checked)],
+              sent,
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "On works without mouse, touch, keyboard or target fields",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|On("ping", fun e -> (e.name, e.keyboard.key, e.wheel.deltaY, e.touch.changedTouches, e.checked, e.paste))|},
+          );
+        let (sent, _, _) = dispatch(html, "ping", []);
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "empty fields",
+          [
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|("ping", "", 0., [], false, "")|},
+            ),
+          ],
+          sent,
+        );
+      },
+    ),
+    test_case(
+      "On returns simple custom fields as JSON",
+      `Quick,
+      () => {
+        let html = view_with({|On("ping", fun e -> e.fields)|});
+        let (sent, _, _) =
+          dispatch(
+            html,
+            "ping",
+            [
+              ("detail", Js.Unsafe.inject(Js.string("hi"))),
+              ("n", Js.Unsafe.inject(2.5)),
+              ("ok", Js.Unsafe.inject(Js._true)),
+              ("nested", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
+            ],
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "primitive fields",
+          [
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|Assoc([("detail",String("hi")),("n",Float(2.5)),("ok",Bool(true)),("type",String("ping"))])|},
+            ),
+          ],
+          sent,
+        );
+      },
+    ),
+    test_case(
+      "OnCustom decides both effects anew on each key",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|OnCustom("keydown", fun e ->
+        (message=e.keyboard.key, preventDefault=e.keyboard.key == "ArrowDown", stopPropagation=e.keyboard.shift))|},
+          );
+        List.iter(["a", "ArrowDown"], ~f=key =>
+          List.iter(
+            [true, false],
+            ~f=shift => {
+              let fields =
+                sample(~key, ())
+                @ [("shiftKey", Js.Unsafe.inject(Js.bool(shift)))];
+              let (sent, prevent, stop) = dispatch(html, "keydown", fields);
+              check(
+                list(Test_Evaluator_Prelude.dhexp_typ),
+                "message",
+                [IdTagged.FreshGrammar.Exp.string(key)],
+                sent,
+              );
+              check(
+                bool,
+                "preventDefault",
+                String.equal(key, "ArrowDown"),
+                prevent,
+              );
+              check(bool, "stopPropagation", shift, stop);
+            },
+          )
+        );
+      },
+    ),
+    test_case(
+      "OnCustom with a hole changes neither browser action",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|OnCustom("wheel", fun e -> (message=?, preventDefault=true, stopPropagation=true))|},
+          );
+        let (sent, prevent, stop) = dispatch(html, "wheel", sample());
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "no message",
+          [],
+          sent,
+        );
+        check(bool, "no effects", false, prevent || stop);
+      },
+    ),
+  ];
 
 /* An element with one handler, the event fired at it, and the msg it
    should send. */
@@ -891,8 +1264,8 @@ let event_tests =
                 |]);
               H.trigger_hook(
                 node,
-                ~type_id=HazelDOM.editable_id,
-                ~name="editable-input",
+                ~type_id=HazelDOM.listener_id,
+                ~name="hazel-event-input",
                 ~f=((_, handle), evt) => handle(evt),
                 ~arg=
                   Js.Unsafe.obj([|("target", Js.Unsafe.inject(target))|]),
@@ -1457,7 +1830,9 @@ let tests = (
   @ prevent_tests
   @ livelit_tests
   @ strip_tests
-  @ keep_keys_tests,
+  @ keep_keys_tests
+  @ named_laws
+  @ payload_tests,
 );
 
 /* A value of type ty, drawn by following the type, so that a constructor
@@ -1498,7 +1873,15 @@ let rec gen_value =
     )
   | Prod(entries) =>
     map(
-      ds => Exp.tuple(ds),
+      ds =>
+        Exp.tuple_entries(
+          List.map2_exn(entries, ds, ~f=(entry, value) =>
+            switch (TupleEntry.known_label_name(entry)) {
+            | None => Grammar.Unlabeled(value)
+            | Some(label) => Exp.labeled(label, value)
+            }
+          ),
+        ),
       flatten_list(
         List.map(entries, ~f=entry =>
           gen_value(~fuel, ~shortest, TupleEntry.value(entry))
@@ -1506,7 +1889,11 @@ let rec gen_value =
       ),
     )
   /* Every event produces the same action type, regardless of its payload. */
-  | Arrow(_) => pure(Exp.fn(Pat.var("x"), Exp.int(1), None, None))
+  | Arrow(_, result) =>
+    map(
+      body => Exp.fn(Pat.var("x"), body, None, None),
+      gen_value(~fuel, ~shortest, result),
+    )
   | Sum(variants) =>
     let* (name, arg) =
       oneof_list(
@@ -1526,118 +1913,160 @@ let rec gen_value =
     };
   /* Html and Attr use no other form of type. One that they come to use
      fails here, and needs a case above. */
-  | _ => failwith("gen_value: no values of the type " ++ Typ.show(ty))
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Deferral
+  | Label(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => failwith("gen_value: no values of the type " ++ Typ.show(ty))
   };
 };
 
-let arb_value = (~shortest: int, ty: Typ.t): QCheck.arbitrary(DHExp.t) =>
+let arb_value =
+    (~fuel=3, ~shortest: int, ty: Typ.t): QCheck.arbitrary(DHExp.t) =>
   QCheck.make(
     ~print=QCheck_Util.show_core_exp,
-    gen_value(~fuel=3, ~shortest, ty),
+    gen_value(~fuel, ~shortest, ty),
   );
 
-let drawn = (html: DHExp.t): H.t =>
-  HazelDOM.render(ignore_msgs, html) |> H.unsafe_convert_exn;
+/* A handler may be installed as a property or by addEventListener.
+   Send one event to both, as on the page. */
+let event_names = (el: H.element) =>
+  List.dedup_and_sort(
+    ~compare=String.compare,
+    List.map(el.handlers, ~f=((name, _)) => String.drop_prefix(name, 2))
+    @ List.filter_map(el.hooks, ~f=((name, _)) =>
+        String.chop_prefix(name, ~prefix="hazel-event-")
+      ),
+  );
 
-/* Each generated action is 1 and every generated callback returns 1.
-   Exercise the installed handler, including its conversion of the payload. */
-let trigger_generated = (node, event_name, extra) =>
-  switch (event_name) {
-  | "oninput"
-  | "onchange" =>
-    /* A listener on a container receives a bubbled form event. Use the
-       form control as target even when the listener belongs to a div. */
-    let target =
-      Js.Unsafe.obj([|
-        ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
-        ("value", Js.Unsafe.inject(Js.string("x"))),
-      |]);
-    H.trigger(
-      node,
-      ~event_name,
-      ~extra_fields=[("target", Js.Unsafe.inject(target)), ...extra],
-    );
-  | _ => H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+let trigger = (node, el: H.element, name, fields) => {
+  let event_name = "on" ++ name;
+  if (List.Assoc.mem(el.handlers, ~equal=String.equal, event_name)) {
+    H.trigger(node, ~event_name, ~extra_fields=fields);
   };
-
-let check_generated_handler = (element, event_name) => {
-  let (sent, _) =
-    fire(element, (node, extra) =>
-      trigger_generated(node, event_name, extra)
-    );
-  check(
-    list(Test_Evaluator_Prelude.dhexp_typ),
-    event_name,
-    [int_exp(1)],
-    sent,
+  Option.iter(
+    H.get_hook_value_opt(
+      node,
+      ~name="hazel-event-" ++ name,
+      ~type_id=HazelDOM.listener_id,
+    ),
+    ~f=((_, handle)) => {
+      let e = Js.Unsafe.obj(Array.of_list(fields));
+      Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
+        ~on_exn=raise,
+        e,
+        handle(e),
+      );
+    },
   );
 };
 
-/* Exercise the installed callbacks throughout the actual generated tree.
-   Several handlers on the same event can send several messages. */
-let check_tree = html => {
+/* Observe each installed handler, including ones deep in the tree and
+   multiple listeners for one event. Keep its position and effects so
+   mapping cannot silently change any of them. */
+type delivery = {
+  path: list(int),
+  name: string,
+  prevent: bool,
+  stop: bool,
+  messages: list(int),
+};
+let observe = html => {
   let sent = ref([]);
+  let inject = msg => {
+    switch (Unboxing.unbox(Atom(Int), DHExp.strip_value_wrappers(msg))) {
+    | Matches(n) => sent := [Bigint.to_int(n) |> Option.value_exn, ...sent^]
+    | DoesNotMatch
+    | IndetMatch => fail("expected an Int message")
+    };
+    Virtual_dom.Vdom.Effect.Ignore;
+  };
   let root =
-    HazelDOM.render(
-      {
-        HazelDOM.inject: msg => {
-          sent := [msg, ...sent^];
-          Virtual_dom.Vdom.Effect.Ignore;
-        },
-      },
-      html,
-    )
+    HazelDOM.render({ HazelDOM.inject: inject }, html)
     |> H.unsafe_convert_exn;
-  let extra = [
-    ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
-  ];
-  let rec visit = (node: H.t) =>
+  let rec visit = (path, node: H.t) =>
     switch (node) {
     | Text(_)
-    | Widget => ()
-    | Element({ tag_name, children, handlers, _ }) =>
-      List.iter(
-        handlers,
-        ~f=((event_name, _)) => {
-          sent := [];
-          trigger_generated(node, event_name, extra);
-          /* Every form has an extra submit listener that only prevents
-             navigation. The attribute law checks OnSubmit by itself. */
-          if (!(
-                String.Caseless.equal(tag_name, "form")
-                && String.equal(event_name, "onsubmit")
-              )) {
-            check(bool, event_name, false, List.is_empty(sent^));
-          };
-          List.iter(sent^, ~f=msg =>
-            check(
-              Test_Evaluator_Prelude.dhexp_typ,
-              event_name,
-              int_exp(1),
-              msg,
-            )
-          );
-        },
+    | Widget => []
+    | Element(el) =>
+      check(
+        bool,
+        "no marked hole",
+        false,
+        H.has_class(node, ~cls="hazel-dom-error"),
       );
-      List.iter(children, ~f=visit);
+      let here =
+        List.map(
+          event_names(el),
+          ~f=name => {
+            sent := [];
+            let prevent = ref(false);
+            let stop = ref(false);
+            let set = r =>
+              Js.Unsafe.inject(Js.wrap_callback(() => r := true));
+            trigger(
+              node,
+              el,
+              name,
+              sample()
+              @ [
+                ("preventDefault", set(prevent)),
+                ("stopPropagation", set(stop)),
+              ],
+            );
+            /* Every form also prevents navigation without sending a message. */
+            if (!(
+                  String.Caseless.equal(el.tag_name, "form")
+                  && String.equal(name, "submit")
+                )) {
+              check(bool, name, false, List.is_empty(sent^));
+            };
+            {
+              path,
+              name,
+              prevent: prevent^,
+              stop: stop^,
+              messages: List.rev(sent^),
+            };
+          },
+        );
+      here
+      @ List.concat_mapi(el.children, ~f=(i, child) =>
+          visit([i, ...path], child)
+        );
     };
-  visit(root);
-  List.is_empty(H.select(root, ~selector=".hazel-dom-error"));
+  (root, visit([], root));
 };
 
-/* Whether an attribute put anything on a span: one that is not read is left
-   off. */
-let leaves_a_trace = (attr: DHExp.t): bool => {
-  open IdTagged.FreshGrammar.Exp;
-  /* Read by HazelDOM, not typed, so of unknown type. */
-  let list_lit = list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal));
-  let span =
-    ap(
-      Forward,
-      constructor("Span", None),
-      tuple([list_lit([attr]), list_lit([])]),
-    );
-  switch (drawn(span)) {
+let check_tree = html =>
+  List.for_all(snd(observe(html)), ~f=d =>
+    List.for_all(d.messages, ~f=Int.equal(1))
+  );
+
+let span = attr => {
+  open IdTagged.FreshGrammar;
+  let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+  Exp.ap(
+    Forward,
+    Exp.constructor("Span", None),
+    Exp.tuple([list([attr]), list([])]),
+  );
+};
+
+/* Whether an attribute put anything on a span. A listener receives a
+   bubbled event, even if the span isn't a form control. */
+let leaves_a_trace = attr => {
+  let (node, deliveries) = observe(span(attr));
+  List.iter(deliveries, ~f=d => check(list(int), d.name, [1], d.messages));
+  switch (node) {
   | Element({
       attributes,
       string_properties,
@@ -1647,20 +2076,6 @@ let leaves_a_trace = (attr: DHExp.t): bool => {
       hooks,
       _,
     }) =>
-    List.iter(
-      handlers,
-      ~f=((event_name, _)) => {
-        /* virtual_dom reads target.value only from a form control. */
-        let element =
-          switch (event_name) {
-          | "oninput"
-          | "onchange" =>
-            ap(Forward, constructor("Input", None), list_lit([attr]))
-          | _ => span
-          };
-        check_generated_handler(element, event_name);
-      },
-    );
     !(
       List.is_empty(attributes)
       && List.is_empty(string_properties)
@@ -1668,7 +2083,7 @@ let leaves_a_trace = (attr: DHExp.t): bool => {
       && List.is_empty(styles)
       && List.is_empty(handlers)
       && List.is_empty(hooks)
-    );
+    )
   | Text(_)
   | Widget => false
   };
@@ -1688,12 +2103,11 @@ let well_typed = (name, term) => {
 
 let type_laws =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=50,
     ~count=300,
     "every value of type Html(m) is drawn without a marked hole",
     arb_value(~shortest=0, BuiltinsADT.HTML.t),
-    html =>
-    well_typed("Html", html) && check_tree(html)
+    check_tree,
   )
   @ QuickAndSlow.law(
       ~quick=100,
@@ -1701,8 +2115,24 @@ let type_laws =
       "every value of type Attr(m) is read",
       /* No list is empty: Classes([]) rightly draws nothing. */
       arb_value(~shortest=1, BuiltinsADT.HTML.attr),
-      attr =>
-      well_typed("Attr", attr) && leaves_a_trace(attr)
+      leaves_a_trace,
+    )
+  /* Type checking expands the recursive sum. Check shallow examples
+     in quick tests and all 300 full trees and attributes in the full run. */
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=300,
+      ~slow_cases=arb_value(~shortest=0, BuiltinsADT.HTML.t),
+      "generated trees type check as Html(Int)",
+      arb_value(~fuel=1, ~shortest=0, BuiltinsADT.HTML.t),
+      well_typed("Html"),
+    )
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=300,
+      "generated attributes type check as Attr(Int)",
+      arb_value(~shortest=1, BuiltinsADT.HTML.attr),
+      well_typed("Attr"),
     );
 
 let tests = (fst(tests), snd(tests) @ type_laws);

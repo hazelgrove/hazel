@@ -44,8 +44,8 @@ let render: (t, DHExp.t) => Node.t;
    its own shortcuts, as its undo. A slider is no text field. */
 let keep_keys: Attr.t;
 
-/* For firing the editable text hook in renderer tests. */
-let editable_id:
+/* For firing the event listener hook in renderer tests. */
+let listener_id:
   Core.Type_equal.Id.t(
     (
       string,

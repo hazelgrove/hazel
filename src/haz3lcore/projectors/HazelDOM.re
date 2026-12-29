@@ -114,24 +114,44 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   | exn => Error(Exn.to_string(exn))
   };
 
-/* The event still bubbles, as dev's built-in livelit views let it: the
-   editor listens above, and stopping it here broke undo after a drag. */
-let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
+/* As before, OnSubmit prevents navigation. Other listeners leave both
+   browser actions alone unless a successful OnCustom asks otherwise. */
+let response = d => {
+  let* fields = unbox(TupleEntriesN(3), d);
+  let flag = name => {
+    let* field = TupleEntry.find(name, fields);
+    unbox(Atom(Bool), field);
+  };
+  let+ msg = TupleEntry.find("message", fields)
+  and+ prevent = flag("preventDefault")
+  and+ stop = flag("stopPropagation");
+  (msg, prevent, stop);
+};
 
-/* A handler that makes no msg dispatches nothing. */
-let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
-  switch (msg_of(handler, payload)) {
-  | Ok(msg) => dispatch(dom, msg)
-  | Error(err) =>
-    prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
+let send = (~custom=false, dom: t, name, handler, payload) => {
+  let error = reason => {
+    prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
     Effect.Ignore;
   };
+  switch (msg_of(handler, payload)) {
+  | Error(reason) => error(reason)
+  | Ok(msg) when !custom => dom.inject(msg)
+  | Ok(result) =>
+    switch (response(result)) {
+    | Some((msg, prevent, stop)) =>
+      Effect.Many([
+        prevent ? Effect.Prevent_default : Effect.Ignore,
+        stop ? Effect.Stop_propagation : Effect.Ignore,
+        dom.inject(msg),
+      ])
+    | None => error("expected message, preventDefault and stopPropagation")
+    }
+  };
+};
 
-/* A payload-less handler is itself the msg, sent only when it is a value:
-   a hole or an error hole there is no msg any update can read. */
 let on_msg = (dom: t, h: DHExp.t) =>
   if (valid_message(h)) {
-    dispatch(dom, h);
+    dom.inject(h);
   } else {
     prerr_endline(
       "HazelDOM: handler is not a value: a hole or an error is in it",
@@ -139,78 +159,9 @@ let on_msg = (dom: t, h: DHExp.t) =>
     Effect.Ignore;
   };
 
-/* Event fields, read by name. A JS number is an OCaml float. */
-let js_get = (evt, name: string) =>
-  Js_of_ocaml.Js.Unsafe.get(evt, Js_of_ocaml.Js.string(name));
-let js_num = (evt, name: string): float => js_get(evt, name);
-let js_bool = (evt, name: string): bool =>
-  Js_of_ocaml.Js.to_bool(js_get(evt, name));
-let js_str = (evt, name: string): string =>
-  Js_of_ocaml.Js.to_string(js_get(evt, name));
-
-/* Labeled, as BuiltinsADT.Event declares the payloads. */
-let field = (name: string, v: DHExp.t) => Exp.labeled(name, v);
-
-let mods = evt => [
-  field("ctrl", Exp.bool(js_bool(evt, "ctrlKey"))),
-  field("shift", Exp.bool(js_bool(evt, "shiftKey"))),
-  field("alt", Exp.bool(js_bool(evt, "altKey"))),
-  field("meta", Exp.bool(js_bool(evt, "metaKey"))),
-];
-
-let mouse_event = (evt): DHExp.t =>
-  Exp.tuple_entries([
-    field("x", Exp.float(js_num(evt, "clientX"))),
-    field("y", Exp.float(js_num(evt, "clientY"))),
-    field("button", Exp.int(int_of_float(js_num(evt, "button")))),
-    ...mods(evt),
-  ]);
-
-let key_event = (evt): DHExp.t =>
-  Exp.tuple_entries([
-    field("key", Exp.string(js_str(evt, "key"))),
-    field("code", Exp.string(js_str(evt, "code"))),
-    ...mods(evt),
-  ]);
-
-/* The pointer relative to the element the handler is on, as an (x, y)
-   pair of whole pixels: what a widget needs to read events on its own
-   surface. Measured against currentTarget's box, not offsetX/offsetY,
-   which jump when the pointer crosses a child. */
-let relative_pos = (evt): DHExp.t => {
-  let target = js_get(evt, "currentTarget");
-  let (x, y) =
-    if (Js_of_ocaml.Js.Opt.test(target)) {
-      let rect =
-        Js_of_ocaml.Js.Unsafe.meth_call(
-          target,
-          "getBoundingClientRect",
-          [||],
-        );
-      (
-        js_num(evt, "clientX") -. js_num(rect, "left"),
-        js_num(evt, "clientY") -. js_num(rect, "top"),
-      );
-    } else {
-      (js_num(evt, "offsetX"), js_num(evt, "offsetY"));
-    };
-  let px = f => Exp.int(int_of_float(Float.round(f)));
-  Exp.tuple([px(x), px(y)]);
-};
-
-let on_mouse = (dom, handler, evt) =>
-  on_payload(dom, "mouse", handler, mouse_event(evt));
-let on_mouse_at = (dom, handler, evt) =>
-  on_payload(dom, "mouse", handler, relative_pos(evt));
-let on_key = (dom, handler, evt) =>
-  on_payload(dom, "keyboard", handler, key_event(evt));
-let on_text = (dom, handler, _evt, text: string) =>
-  on_payload(dom, "input", handler, Exp.string(text));
-
-/* virtual_dom's text handlers read value only on form controls. A browser
-   sends input to the editing host instead when its contents are editable.
-   Keep the listener on the node so bubbling and repeated handlers work. */
-module Editable =
+/* Event names on the page are case sensitive. Keep one listener per
+   name and element, replacing the callback when the view changes. */
+module Listener =
   Attr.Hooks.Make_js_of_ocaml({
     open Js_of_ocaml;
     module Input = {
@@ -218,7 +169,10 @@ module Editable =
       let sexp_of_t = ((name, _): t) => Sexplib0.Sexp.Atom(name);
       let combine = ((name, f), (_, g)) => (
         name,
-        e => Effect.Many([f(e), g(e)]),
+        e => {
+          let first = f(e);
+          Effect.Many([first, g(e)]);
+        },
       );
     };
     module State = {
@@ -227,7 +181,7 @@ module Editable =
     let init = ((name, _) as input, el) => {
       let current = ref(input);
       let listener =
-        Dom_html.addEventListener(
+        Dom_html.addEventListenerWithOptions(
           el,
           Dom.Event.make(name),
           Dom.handler(e => {
@@ -238,7 +192,7 @@ module Editable =
             );
             Js._true;
           }),
-          Js._false,
+          ~passive=Js._false,
         );
       (listener, current);
     };
@@ -249,23 +203,77 @@ module Editable =
       Dom_html.removeEventListener(listener);
   });
 
-let editable_id = Editable.For_testing.type_id;
+let listener_id = Listener.For_testing.type_id;
 
+let hook = (name, f) =>
+  Attr.create_hook("hazel-event-" ++ name, Listener.create((name, f)));
+
+/* Use virtual_dom's handlers where the editor already uses them, and
+   addEventListener for events without a corresponding property. */
+let listen = (name, f) => {
+  let handle = evt => f(Js_of_ocaml.Js.Unsafe.inject(evt));
+  switch (name) {
+  | "click" => Attr.on_click(handle)
+  | "dblclick" => Attr.on_double_click(handle)
+  | "mouseenter" => Attr.on_mouseenter(handle)
+  | "mouseleave" => Attr.on_mouseleave(handle)
+  | "focus" => Attr.on_focus(handle)
+  | "blur" => Attr.on_blur(handle)
+  | "submit" => Attr.on_submit(handle)
+  | "mousedown" => Attr.on_mousedown(handle)
+  | "mouseup" => Attr.on_mouseup(handle)
+  | "mousemove" => Attr.on_mousemove(handle)
+  | "keydown" => Attr.on_keydown(handle)
+  | "keyup" => Attr.on_keyup(handle)
+  | _ => hook(name, handle)
+  };
+};
+
+/* virtual_dom reads input and change only from form controls. A
+   contenteditable host instead reports its textContent. */
 let text_handler = (name, control, dom, handler) => {
   let editable = evt => {
-    let target = js_get(evt, "target");
-    if (Js_of_ocaml.Js.Opt.test(target)
-        && js_bool(target, "isContentEditable")) {
-      on_text(dom, handler, evt, js_str(target, "textContent"));
+    open Js_of_ocaml;
+    let target = Js.Unsafe.get(evt, "target");
+    if (Js.Opt.test(target)
+        && Js.to_bool(Js.Unsafe.get(target, "isContentEditable"))) {
+      send(
+        dom,
+        name,
+        handler,
+        HazelDOMEvent.payload(Value, Js.Unsafe.inject(evt)),
+      );
     } else {
       Effect.Ignore;
     };
   };
   Attr.many([
-    control(on_text(dom, handler)),
-    Attr.create_hook("editable-" ++ name, Editable.create((name, editable))),
+    control((_, text) => send(dom, name, handler, Exp.string(text))),
+    hook(name, editable),
   ]);
 };
+
+let named_event =
+    (name, kind: option(BuiltinsADT.Event.payload), dom, handler) =>
+  switch (kind) {
+  | None =>
+    listen(
+      name,
+      _ => {
+        let msg = on_msg(dom, handler);
+        String.equal(name, "submit")
+          ? Effect.Many([Effect.Prevent_default, msg]) : msg;
+      },
+    )
+  | Some(Value) =>
+    String.equal(name, "input")
+      ? text_handler(name, Attr.on_input, dom, handler)
+      : text_handler(name, Attr.on_change, dom, handler)
+  | Some(kind) =>
+    listen(name, evt =>
+      send(dom, name, handler, HazelDOMEvent.payload(kind, evt))
+    )
+  };
 
 /* How an attribute's argument is read and drawn. */
 type attr =
@@ -283,105 +291,61 @@ type attr =
   /* (name, present) */
   | NamedFlag
   /* the argument is the handler */
-  | Handler((t, DHExp.t) => Attr.t);
+  | Handler(string, option(BuiltinsADT.Event.payload))
+  /* (event name, handler), with or without decisions about the event */
+  | General(bool);
 
-let attrs: list((string, attr)) = [
-  ("Id", Str(s => Attr.id(s))),
-  ("For", Str(s => Attr.for_(s))),
-  ("TabIndex", Num("tabindex")),
-  ("Class", Str(s => Attr.class_(s))),
-  ("Classes", Strs(ss => Attr.classes(ss))),
-  ("Disabled", Flag(Attr.disabled)),
-  ("Placeholder", Str(s => Attr.placeholder(s))),
-  /* The property, not the attribute: once someone has typed into an
-     input, the browser stops showing the attribute, so an update made by
-     the attribute cannot reset the field. */
-  ("Value", Str(s => Attr.string_property("value", s))),
-  ("Checked", BoolProp("checked")),
-  ("Selected", BoolProp("selected")),
-  ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
-  ("Required", Flag(Attr.create("required", "required"))),
-  ("AutoFocus", Flag(Attr.autofocus(true))),
-  ("Href", Str(s => Attr.href(s))),
-  ("Src", Str(s => Attr.create("src", s))),
-  ("Title", Str(s => Attr.title(s))),
-  ("Target", Str(s => Attr.create("target", s))),
-  ("Type", Str(s => Attr.type_(s))),
-  ("Name", Str(s => Attr.name(s))),
-  ("Min", Str(s => Attr.create("min", s))),
-  ("Max", Str(s => Attr.create("max", s))),
-  ("Step", Str(s => Attr.create("step", s))),
-  ("MaxLength", Num("maxlength")),
-  ("Pattern", Str(s => Attr.create("pattern", s))),
-  ("Width", Str(s => Attr.create("width", s))),
-  ("Height", Str(s => Attr.create("height", s))),
-  ("ColSpan", Num("colspan")),
-  ("RowSpan", Num("rowspan")),
-  (
-    "Style",
-    Pairs(
-      kvs =>
-        List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
-        |> String.concat(~sep=";")
-        |> Attr.create("style"),
+let attrs: list((string, attr)) =
+  [
+    ("Id", Str(s => Attr.id(s))),
+    ("For", Str(s => Attr.for_(s))),
+    ("TabIndex", Num("tabindex")),
+    ("Class", Str(s => Attr.class_(s))),
+    ("Classes", Strs(ss => Attr.classes(ss))),
+    ("Disabled", Flag(Attr.disabled)),
+    ("Placeholder", Str(s => Attr.placeholder(s))),
+    /* The property, not the attribute: once someone has typed into an
+       input, the browser stops showing the attribute, so an update made by
+       the attribute cannot reset the field. */
+    ("Value", Str(s => Attr.string_property("value", s))),
+    ("Checked", BoolProp("checked")),
+    ("Selected", BoolProp("selected")),
+    ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
+    ("Required", Flag(Attr.create("required", "required"))),
+    ("AutoFocus", Flag(Attr.autofocus(true))),
+    ("Href", Str(s => Attr.href(s))),
+    ("Src", Str(s => Attr.create("src", s))),
+    ("Title", Str(s => Attr.title(s))),
+    ("Target", Str(s => Attr.create("target", s))),
+    ("Type", Str(s => Attr.type_(s))),
+    ("Name", Str(s => Attr.name(s))),
+    ("Min", Str(s => Attr.create("min", s))),
+    ("Max", Str(s => Attr.create("max", s))),
+    ("Step", Str(s => Attr.create("step", s))),
+    ("MaxLength", Num("maxlength")),
+    ("Pattern", Str(s => Attr.create("pattern", s))),
+    ("Width", Str(s => Attr.create("width", s))),
+    ("Height", Str(s => Attr.create("height", s))),
+    ("ColSpan", Num("colspan")),
+    ("RowSpan", Num("rowspan")),
+    (
+      "Style",
+      Pairs(
+        kvs =>
+          List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
+          |> String.concat(~sep=";")
+          |> Attr.create("style"),
+      ),
     ),
-  ),
-  ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
-  /* No payload: the handler IS the msg. */
-  ("OnClick", Handler((dom, h) => Attr.on_click(_ => on_msg(dom, h)))),
-  (
-    "OnDoubleClick",
-    Handler((dom, h) => Attr.on_double_click(_ => on_msg(dom, h))),
-  ),
-  (
-    "OnMouseEnter",
-    Handler((dom, h) => Attr.on_mouseenter(_ => on_msg(dom, h))),
-  ),
-  (
-    "OnMouseLeave",
-    Handler((dom, h) => Attr.on_mouseleave(_ => on_msg(dom, h))),
-  ),
-  ("OnFocus", Handler((dom, h) => Attr.on_focus(_ => on_msg(dom, h)))),
-  ("OnBlur", Handler((dom, h) => Attr.on_blur(_ => on_msg(dom, h)))),
-  /* Not the browser's own submit, which reloads the page. */
-  (
-    "OnSubmit",
-    Handler(
-      (dom, h) =>
-        Attr.on_submit(_ =>
-          Effect.Many([Effect.Prevent_default, on_msg(dom, h)])
-        ),
-    ),
-  ),
-  (
-    "OnMouseDown",
-    Handler((dom, h) => Attr.on_mousedown(on_mouse(dom, h))),
-  ),
-  ("OnMouseUp", Handler((dom, h) => Attr.on_mouseup(on_mouse(dom, h)))),
-  (
-    "OnMouseMove",
-    Handler((dom, h) => Attr.on_mousemove(on_mouse(dom, h))),
-  ),
-  ("OnClickAt", Handler((dom, h) => Attr.on_click(on_mouse_at(dom, h)))),
-  (
-    "OnMouseDownAt",
-    Handler((dom, h) => Attr.on_mousedown(on_mouse_at(dom, h))),
-  ),
-  (
-    "OnMouseMoveAt",
-    Handler((dom, h) => Attr.on_mousemove(on_mouse_at(dom, h))),
-  ),
-  (
-    "OnMouseUpAt",
-    Handler((dom, h) => Attr.on_mouseup(on_mouse_at(dom, h))),
-  ),
-  ("OnKeyDown", Handler((dom, h) => Attr.on_keydown(on_key(dom, h)))),
-  ("OnKeyUp", Handler((dom, h) => Attr.on_keyup(on_key(dom, h)))),
-  ("OnInput", Handler(text_handler("input", Attr.on_input))),
-  ("OnChange", Handler(text_handler("change", Attr.on_change))),
-  ("Create", Pair(((k, v)) => Attr.create(k, v))),
-  ("BoolAttr", NamedFlag),
-];
+    ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
+    ("On", General(false)),
+    ("OnCustom", General(true)),
+    ("Create", Pair(((k, v)) => Attr.create(k, v))),
+    ("BoolAttr", NamedFlag),
+  ]
+  @ List.map(BuiltinsADT.Event.named, ~f=((ctor, name, kind)) =>
+      (ctor, Handler(name, kind))
+    );
 
 let attr_names: list(string) = List.map(~f=fst, attrs);
 
@@ -451,7 +415,29 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
     b ? Attr.create(k, k) : Attr.empty;
-  | Handler(mk) => Some(mk(dom, arg))
+  | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
+  | General(custom) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [event, handler] =>
+      let* name = str(event);
+      if (String.is_empty(name)) {
+        None;
+      } else {
+        Some(
+          listen(name, evt =>
+            send(
+              ~custom,
+              dom,
+              name,
+              handler,
+              HazelDOMEvent.general(name, evt),
+            )
+          ),
+        );
+      };
+    | _ => None
+    };
   };
 };
 
