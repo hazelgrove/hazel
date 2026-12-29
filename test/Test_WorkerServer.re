@@ -576,7 +576,46 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
     },
   );
 
+let yielding_failure = () => {
+  let (_, req) =
+    request(
+      Test_Evaluator_Prelude.parse_exp(
+        "let f = fun x -> test x == 0 end in f(1); f(2); ()",
+      ),
+    );
+  let rec finish = evaluation =>
+    switch (Evaluator.run_yielding_slice(~step_budget=3, evaluation)) {
+    | EvaluationYielded(next) => finish(next)
+    | EvaluationCompleted((_, state)) =>
+      check(
+        bool,
+        "failures remain inspectable",
+        false,
+        Id.Map.is_empty(state.probes),
+      );
+      check(
+        bool,
+        "worker does not retain observation events",
+        true,
+        List.is_empty(state.obs_trace),
+      );
+    };
+  switch (WorkerServer.start_evaluation(req)) {
+  | Yielding(evaluation) => finish(evaluation)
+  | CompletedImmediately(_) => fail("expected yielding evaluation")
+  };
+};
 let tests = [
+  (
+    "WorkerServer replay",
+    [
+      test_case(
+        "keep samples without transient history",
+        `Quick,
+        yielding_failure,
+      ),
+    ],
+  ),
   (
     "WorkerClient",
     [

@@ -217,7 +217,7 @@ let starts = () => {
     ),
     samples(s),
   ) {
-  | (Some(Web.ProbeSteps.Ready(e, functions)), [sample]) =>
+  | (Some(Web.ProbeSteps.Ready(e, functions, false)), [sample]) =>
     let env = Environment.add_bindings(Builtins.env_init, functions);
     let (v, _) = Evaluator.evaluate(~env, e);
     check(bool, "the sample's value", true, Exp.fast_equal(v, sample.value));

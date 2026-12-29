@@ -5,6 +5,8 @@ type t = {
   probes: Sample.Map.t,
   obs_opens: list(ObsTrace.open_span),
   obs_trace: list(ObsTrace.event),
+  [@default true]
+  retain_trace: bool,
   step_count: int,
   incr_eval,
 }

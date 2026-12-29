@@ -104,16 +104,15 @@ let replay = () => {
       true,
       !Id.Map.is_empty(first.editor.editor.syntax.refractor_rows),
     );
-    expect("4 + 1 == 3", first);
-    let middle = forward(first);
+    expect("false", first);
+    let middle = back(first);
     expect("5 == 3", middle);
-    let result = forward(middle);
-    expect("false", result);
-    expect("5 == 3", back(result));
-    expect("4 + 1 == 3", back(back(result)));
-    let second = show(b, result);
-    expect("5 + 1 == 3", second);
-    expect("6 == 3", forward(second));
+    expect("4 + 1 == 3", back(middle));
+    expect("false", forward(middle));
+    let second = show(b, middle);
+    expect("false", second);
+    expect("6 == 3", back(second));
+    expect("5 + 1 == 3", back(back(second)));
     let closed = act(MainEditor(Perform(Probe(HideSteps))), second);
     check(
       bool,
@@ -129,8 +128,9 @@ let replay = () => {
 let named_function = () => {
   let cell = run("let f = fun x -> x + 1 in test f(2) == 5 end");
   let start = show(List.hd_exn(samples(cell)), cell);
-  expect("f(2) == 5", start);
-  let applied = start |> forward |> forward;
+  expect("false", start);
+  expect("f(2) == 5", start |> back |> back |> back |> back);
+  let applied = start |> back |> back;
   expect("2 + 1 == 5", applied);
   expect("false", applied |> forward |> forward);
   let shadowed =
@@ -138,8 +138,8 @@ let named_function = () => {
       {|let string_length = fun s -> 9 in test string_length("a") == 1 end|},
     );
   let start = show(List.hd_exn(samples(shadowed)), shadowed);
-  expect({|string_length("a") == 1|}, start);
-  expect("9 == 1", start |> forward |> forward);
+  expect({|string_length("a") == 1|}, start |> back |> back |> back);
+  expect("9 == 1", back(start));
 };
 
 /* The call returns immediately, but expanding its captured environment
@@ -183,19 +183,37 @@ let bounded_capture = () => {
   };
 };
 
+let long_replay = () => {
+  let cell =
+    run(
+      "let f = fun n -> if n == 0 then 0 else 1 + f(n - 1) in test f(110) == 1 end",
+    );
+  let opened = show(List.hd_exn(samples(cell)), cell);
+  expect("f(110) == 1", opened);
+  check(
+    bool,
+    "a long replay still supports manual steps",
+    true,
+    Option.is_some(Web.StepperView.Update.undo(stepper(forward(opened)))),
+  );
+};
+
 let step_visibility = () => {
   let settings = CoreSettings.on;
   let count_clicks = (settings, src) => {
     let cell = run(~settings, src);
     let start = show(~settings, List.hd_exn(samples(cell)), cell);
-    let rec until_false = (remaining, cell) =>
-      switch (last(stepper(cell).root).term) {
-      | Atom(Bool(false)) => 50 - remaining
-      | _ when remaining > 0 =>
-        until_false(remaining - 1, forward(~settings, cell))
-      | _ => fail("Replay didn't reach false")
+    expect("false", start);
+    let rec count = (n, cell) =>
+      switch (Web.StepperView.Update.undo(stepper(cell))) {
+      | None => n
+      | Some(a) =>
+        count(
+          n + 1,
+          act(~settings, ResultAction(ProbeStepperAction(a)), cell),
+        )
       };
-    until_false(50, start);
+    count(0, start);
   };
   List.iter(
     [
@@ -234,7 +252,8 @@ let step_visibility = () => {
 let edit_to_pass = () => {
   let cell = run({|hint "Try again" test 2 + 2 == 5 end|});
   let open_cell = show(List.hd_exn(samples(cell)), cell);
-  expect("2 + 2 == 5", open_cell);
+  expect("false", open_cell);
+  expect("2 + 2 == 5", back(back(open_cell)));
   let check_hint = () =>
     switch (Util.Calc.get_value(open_cell.result.result)) {
     | ResultOk({ state, _ }) =>
@@ -381,7 +400,8 @@ let failure_marker = () => {
   );
   click(marker);
   let opened = dispatch(capped);
-  expect("15 < 0", opened);
+  expect("false", opened);
+  expect("15 < 0", back(opened));
   let picker =
     switch (zipper(opened).refractors.stepping) {
     | Some(span) =>
@@ -412,7 +432,8 @@ let failure_marker = () => {
   );
   H.User_actions.change(picker, ~value="0");
   let first = dispatch(opened);
-  expect("1 < 0", first);
+  expect("false", first);
+  expect("1 < 0", back(first));
   click(chip(first));
   let closed = dispatch(first);
   check(
@@ -425,7 +446,7 @@ let failure_marker = () => {
 
 let stitched_replay = () => {
   let cell = run("test 4 + 1 == 3 end");
-  let opened = show(List.hd_exn(samples(cell)), cell) |> forward;
+  let opened = show(List.hd_exn(samples(cell)), cell) |> back;
   let stitch = (~source_edit, editor) =>
     Cell.Model.with_stitched_editor(~clear_replay=source_edit, editor, opened)
     |> calculate(~edited=source_edit);
@@ -486,7 +507,7 @@ let mode_replay = () => {
   let span = Sample.ref_of_sample(List.hd_exn(samples(cell)));
   /* Keep the caret on a separate expression in the same editable cell. */
   let source = run("test 4 + 1 == 3 end; 7");
-  let replay = show(List.hd_exn(samples(source)), source) |> forward;
+  let replay = show(List.hd_exn(samples(source)), source) |> back;
   let check_editable = (dispatch, get, model) => {
     let stitch = (~core=settings.core, m, is_edited) => {
       let (clear_replay, editor, cell) = get(m);
@@ -545,9 +566,10 @@ let mode_replay = () => {
         Cell.Update.MainEditor(Perform(Probe(ShowSteps(span)))),
         put(cell, model),
       );
-    expect("4 + 1 == 3", get(opened));
-    let stepped =
-      act(ResultAction(ProbeStepperAction(StepForward(0))), opened);
+    expect("false", get(opened));
+    let undo =
+      Option.value_exn(StepperView.Update.undo(stepper(get(opened))));
+    let stepped = act(ResultAction(ProbeStepperAction(undo)), opened);
     expect("5 == 3", get(stepped));
     let closed = act(MainEditor(Perform(Probe(HideSteps))), stepped);
     check(
@@ -777,7 +799,7 @@ let validation_replay = () => {
     Option.is_none(student.result.probe_steps),
   );
   let instructor = open_at(~instructor_mode=true, YourTestsValidation);
-  expect("2 + 1 == 5", instructor |> forward |> forward);
+  expect("2 + 1 == 5", instructor |> back |> back);
   let hidden = M.Model.validation_cell(~instructor_mode=false, instructor);
   check(
     bool,
@@ -806,13 +828,14 @@ let validation_replay = () => {
   );
   expect(
     "2 + 1 == 5",
-    open_at(~instructor_mode=false, YourTestsTesting) |> forward |> forward,
+    open_at(~instructor_mode=false, YourTestsTesting) |> back |> back,
   );
 };
 
 let tests = (
   "FailedTestReplay",
   [
+    test_case("Long replay falls back to manual steps", `Quick, long_replay),
     test_case("Bound failed-test capture", `Quick, bounded_capture),
     test_case(
       "Protect reference solutions during validation",

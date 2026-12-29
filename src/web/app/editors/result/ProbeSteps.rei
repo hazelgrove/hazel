@@ -25,7 +25,7 @@ type t = {
 };
 
 type start =
-  | Ready(Exp.t, list((string, Exp.t)))
+  | Ready(Exp.t, list((string, Exp.t)), bool)
   | Unavailable(string);
 
 let step_start:

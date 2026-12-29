@@ -588,6 +588,7 @@ let finish = (~env, e: DHExp.t): Exp.t =>
  * trampoline, and its final state, to be asked for once that has run. */
 let prepare_evaluation =
     (
+      ~retain_trace=true,
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
@@ -610,7 +611,12 @@ let prepare_evaluation =
       track_reuse
         ? IncrEval.clean_reuse_map_of_env(env) : IncrEval.empty_reuse_map
     };
-  let state = ref(EvaluatorState.empty);
+  /* Workers need the folded samples, but retaining every event would keep evicted failures alive. */
+  let state =
+    ref({
+      ...EvaluatorState.empty,
+      retain_trace,
+    });
   let cache = ref(IncrEval.empty);
   let result =
     evaluate(
@@ -679,6 +685,7 @@ let start_yielding_evaluation =
   let outbox = ref(IncrEval.empty_outbox);
   let (final_state, result) =
     prepare_evaluation(
+      ~retain_trace=false,
       ~prev,
       ~eval_info,
       ~env,

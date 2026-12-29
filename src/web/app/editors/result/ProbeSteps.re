@@ -44,7 +44,7 @@ let rec steps = (a: StepperView.Update.t): bool =>
   };
 
 type start =
-  | Ready(Exp.t, list((string, Exp.t)))
+  | Ready(Exp.t, list((string, Exp.t)), bool)
   | Unavailable(string);
 
 let step_start =
@@ -138,6 +138,7 @@ let step_start =
       Ready(
         Substitution.in_exp(Environment.of_list(values), info.elab_term),
         functions,
+        Sample.equal_origin(sample.origin, FailedTest),
       ),
     );
   };
@@ -145,6 +146,38 @@ let step_start =
 
 let ctx =
   SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
+
+/* Seed the same history as taking the first offered step each time.
+   Only accept a reconstruction that reaches the recorded false result.
+   Keep manual stepping available if the budget runs out. */
+let failure_history = (~settings, ctx, exp) => {
+  let env = SemanticCtx.get_env(ctx);
+  let rec build = (remaining, e: Exp.t): option(StepperBase.persistent_step) =>
+    switch (e.term) {
+    | Atom(Bool(false)) =>
+      Some(StepperBase.Stepper.persist(StepperBase.init_step))
+    | _ when remaining == 0 => None
+    | _ =>
+      switch (EvaluatorStep.get_status(~settings, e, env)) {
+      | AvailableSteps([]) => None
+      | AutoStep(step)
+      | AvailableSteps([step, ..._]) =>
+        open OptUtil.Syntax;
+        let* next = EvaluatorStep.take_step(step);
+        let* rest = build(remaining - 1, next);
+        Some(
+          StepperBase.{
+            step_kind: SingleStep(EvaluatorStep.persist(step)),
+            next_step: Some(rest),
+          },
+        );
+      }
+    };
+  switch (build(100, exp)) {
+  | Some(root) => StepperView.Model.unpersist({ root: root })
+  | None => StepperView.Model.init
+  };
+};
 
 /* the drawer's stepper, recalculated only when its sample, its settings
    or its own state changed; a new one redraws the probe views */
@@ -166,12 +199,13 @@ let calculate =
       | _ => init(span)
       };
     /* a run in progress may lack the sample: keep the last one */
-    let (ps, exp, functions) =
+    let (ps, exp, functions, failed) =
       switch (step_start(~info_map, ~dynamics, span)) {
-      | Some(Ready(e, fs)) => (
+      | Some(Ready(e, fs, failed)) => (
           Option.is_some(ps.unavailable) ? init(span) : ps,
           Some(e),
           fs,
+          failed,
         )
       | Some(Unavailable(name)) =>
         let ps =
@@ -181,8 +215,8 @@ let calculate =
               ...init(span),
               unavailable: Some(name),
             };
-        (ps, None, []);
-      | None => (ps, ps.exp, ps.functions)
+        (ps, None, [], false);
+      | None => (ps, ps.exp, ps.functions, false)
       };
     let same_functions =
       List.equal(
@@ -249,7 +283,13 @@ let calculate =
                 ),
               same_exp && same_functions && !fresh
                 ? OldValue(e) : NewValue(e),
-              ps.stepper,
+              failed && (fresh || !same_exp || !same_functions)
+                ? failure_history(
+                    ~settings=Calc.get_value(settings),
+                    ctx,
+                    e,
+                  )
+                : ps.stepper,
             ),
           dirty: false,
         });

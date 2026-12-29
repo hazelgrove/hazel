@@ -38,6 +38,8 @@ type t = {
    * handed on by enter and leave, cleared by clear_transient. Prepend order
    * (newest first), like every other accumulator here. */
   obs_trace: list(ObsTrace.event),
+  [@default true]
+  retain_trace: bool,
   step_count: int,
   /* What a finished evaluation leaves for the next one. While it runs, the
    * evaluator keeps that apart (Evaluator's `cache`), and this is empty. */
@@ -73,6 +75,7 @@ let empty: t = {
   probes: Sample.Map.empty,
   obs_opens: [],
   obs_trace: [],
+  retain_trace: true,
   step_count: 0,
   theorems: [],
   incr_eval: IncrEval.empty,
@@ -124,6 +127,7 @@ let enter = (outer: t): t => {
   initial_step_count: outer.step_count,
   step_count: outer.step_count,
   obs_trace: outer.obs_trace,
+  retain_trace: outer.retain_trace,
 };
 
 /* `outer` after that expression, whose state is now `inner`. */
@@ -160,7 +164,7 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
     );
   {
     ...state,
-    obs_trace: [ev, ...state.obs_trace],
+    obs_trace: state.retain_trace ? [ev, ...state.obs_trace] : [],
     probes: folded.probes,
     obs_opens: folded.opens,
   };
