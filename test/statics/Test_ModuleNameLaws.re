@@ -1652,6 +1652,42 @@ let proof_precision = d => {
   views(true);
 };
 
+/* A filling can also name a value bound at the hole. Use only
+   scalar parameters here, so there is no question of how to name
+   the owner of a module argument. */
+let hole_environment = d => {
+  let other = d.int_ ? "2" : "false";
+  let (a, b) = d.shadow ? (witness(d), other) : (other, witness(d));
+  let test = (~same, ~ready, item) => {
+    let view = subviews(d, "{" ++ item ++ "}");
+    let body =
+      if (d.other_first) {
+        let client =
+          same ? fmt("let v=f(%s) in v==v", a) : fmt("f(%s)==f(%s)", a, b);
+        fmt("({type T=%s}:?) in %s", view, client);
+      } else {
+        let client = same ? "k(v)" : fmt("let (_,r)=f(%s) in r(v)", b);
+        fmt(
+          "type S=%s in (({type T=S;let y=1}:?),fun (u:?) -> (u:{type T=S;let y:Int}).y) in let (v,k)=f(%s) in %s",
+          view,
+          a,
+          client,
+        );
+      };
+    observes_cast(
+      ~reader=Eval.parse_exp,
+      ~ready,
+      ~comparison=d.other_first,
+      fmt("let f=fun (x:%s) -> %s", ground(d), body),
+    );
+  };
+  let depends = d.int_ ? "type P=proof_of x==1 end" : "type P=proof_of x end";
+  test(~same=true, ~ready=true, "?");
+  test(~same=false, ~ready=true, "type P=Bool");
+  test(~same=false, ~ready=false, depends);
+  test(~same=false, ~ready=false, "?");
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -2045,6 +2081,19 @@ let entries = [
     ],
     "folding a recursive type preserves the comparison of its arguments",
     proof_precision,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("module comparisons", d => d.other_first),
+      ("captured readers", d => !d.other_first),
+    ],
+    "a shared signature hole remembers the values in scope",
+    hole_environment,
   ),
 ];
 
