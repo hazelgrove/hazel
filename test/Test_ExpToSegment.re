@@ -4269,6 +4269,39 @@ let prints_as = (expected, exp) =>
     print_seg(exp_to_segment(exp)),
   );
 
+/* A result shows a function as a fold that has the function's id. The hidden
+   function is parsed, too, but is not on the page: the marks and the arms of a
+   term look for the piece that is. */
+let folded_function_tests = (
+  "ExpToSegment.FoldedFunction",
+  [
+    test_case("a folded function's id leads to the fold", `Quick, () =>
+      List.iter(["fun x -> x", "typfun a -> 1"], ~f=code => {
+        let exp = Option.value_exn(Parser.to_term(code, ~root=Exp));
+        let folded =
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              fold_fn_bodies: `Fold,
+            },
+            exp,
+          );
+        let term_data = MakeTerm.go_impl(folded).term_data;
+        check(int, code ++ " is one piece", 1, List.length(folded));
+        List.iter(folded, ~f=fold =>
+          check(
+            option(segment),
+            code,
+            Some([fold]),
+            TermData.root_piece(Piece.id(fold), term_data)
+            |> Option.map(~f=piece => [piece]),
+          )
+        );
+      })
+    ),
+  ],
+);
+
 let renamed_binder_tests = (
   "ExpToSegment.RenamedBinder",
   [
@@ -6616,6 +6649,7 @@ let all = [
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
+  folded_function_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,
