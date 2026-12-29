@@ -169,6 +169,19 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* ht = hash(t);
     let+ hl = label(l);
     combine(16, [ht, hl]);
+  | Path(Select(p, selection, l)) =>
+    let* hp = hash(p);
+    let+ hl = label(l);
+    combine(
+      switch (selection) {
+      | ModuleStep => 38
+      | TypeStep => 39
+      },
+      [hp, hl],
+    );
+  | Path(Literal(_)) => None
+  | Path(Instantiate(p, a)) => all(40, [p, a])
+  | Path(Narrow(p, a)) => all(41, [p, a])
   | ProdExtension(a, b) => all(17, [a, b])
   | TypAbs(p, t) =>
     let* hp = tpat(p);
@@ -177,22 +190,13 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
-  | TypeMember({ up, root, path }) =>
+  | TypeMember({ up, root }) =>
     let (kind, name) =
       switch (root) {
       | ValueRoot(name) => (0, name)
       | TypeRoot(name) => (1, name)
       };
-    Some(
-      combine(
-        27,
-        [
-          of_int(up),
-          of_int(kind),
-          ...List.map([name, ...path], ~f=of_string),
-        ],
-      ),
-    );
+    Some(combine(27, [of_int(up), of_int(kind), of_string(name)]));
   | Sig(Closed(items)) =>
     let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
     combine(28, hs);

@@ -129,6 +129,7 @@ let names_in = (exp: Exp.t): names_found => {
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
+    | Path(Select({ term: Var(_), _ } as root, _, _))
     | ProdProjection({ term: Var(_), _ } as root, _) =>
       roots := [Typ.rep_id(root), ...roots^]
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]

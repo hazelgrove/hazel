@@ -148,10 +148,13 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Parens(ty)
   | Projector(_, ty)
   | List(ty)
+  | Path(Select(ty, _, _))
   | ProdProjection(ty, _)
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
+  | Path(Literal(_)) => []
+  | Path(Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -225,7 +228,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | List(ty)
     | Parens(ty)
     | Projector(_, ty) => go(ty)
+    | Path(Select(ty, _, label))
     | ProdProjection(ty, label) => in_label(label) || go(ty)
+    | Path(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Rec(tp, ty)
     | Poly(tp, ty)
     | TypAbs(tp, ty) => in_tpat(tp) || go(ty)
@@ -1100,6 +1105,13 @@ and Typ: {
           )
         | ProdProjection(t, l) =>
           ProdProjection(typ_map_term(t), label_map_term(l))
+        | Path(Select(t, kind, l)) =>
+          Path(Select(typ_map_term(t), kind, label_map_term(l)))
+        | Path(Literal(a)) => Path(Literal(a))
+        | Path(Instantiate(l, r)) =>
+          Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+        | Path(Narrow(l, r)) =>
+          Path(Narrow(typ_map_term(l), typ_map_term(r)))
         | ProdExtension(t1, t2) =>
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))

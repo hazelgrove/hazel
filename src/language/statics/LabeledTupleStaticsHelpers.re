@@ -76,6 +76,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)
@@ -138,6 +139,7 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | TypParamAp(fn, arg) => go(fn) || go(arg)
     /* An entry that is a recursive type. All of the type that it is of is looked
        at, as the entry can lead to any other. */
+    | Path(_) => List.exists(TypWalk.parts(ty), ~f=go)
     | ProdProjection(_) as entry =>
       go(fst(Typ.operand_and_path(Typ.temp(entry))))
     | TypTuple(args) => List.exists(args, ~f=go)
@@ -184,6 +186,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | Parens(_)
   | Projector(_)
   | Rec(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => false
@@ -215,6 +218,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)
@@ -623,6 +627,7 @@ let shape_mismatch_message =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypAbs(_)
@@ -788,6 +793,7 @@ let repeats_explain_misfit =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)

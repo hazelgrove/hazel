@@ -600,7 +600,6 @@ let shown_tests = [
       TypeMember({
         up,
         root: TypeRoot(label),
-        path: [],
       })
       |> Typ.temp;
     let type_ = (x, def): Sig.t =>

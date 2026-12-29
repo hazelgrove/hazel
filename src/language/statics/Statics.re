@@ -2915,6 +2915,7 @@ and uexp_to_info_map_core =
           | Rec(_)
           | Poly(_)
           | ProofOf(_)
+          | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | TypeMember(_)
@@ -2938,6 +2939,7 @@ and uexp_to_info_map_core =
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | TypeMember(_)
@@ -4092,6 +4094,7 @@ and uexp_to_info_map_core =
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
@@ -6313,6 +6316,7 @@ and resolved_utyp_to_info_map_once =
     | Some({ name, _ }) => !names_type(name)
     | None =>
       switch (Typ.strip_wrappers(t).term) {
+      | Path(_) => true
       | ProdProjection(t, _) => root_names_no_type(t)
       | Unknown(_)
       | Atom(_)
@@ -6404,15 +6408,13 @@ and resolved_utyp_to_info_map_once =
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
         TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
-        ProdProjection(pty, l),
+        ProdProjection(pty, l) | Path(Select(pty, _, l)),
       ) =>
       let projection = () =>
         Kinding.projection(
-          ~at=ty.annotation,
           ~forms=seen.forms,
           ctx,
-          judged(m, pty),
-          l,
+          Typ.reproject(ty, judged(m, pty), l),
         );
       let circular = sites => {
         let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
@@ -6681,6 +6683,7 @@ and resolved_utyp_to_info_map_once =
         | TypParamAp(_)
         | TypTuple(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | TypeMember(_)
@@ -6778,6 +6781,7 @@ and resolved_utyp_to_info_map_once =
         switch (ty.term) {
         /* Keep the alias name or say which entry it is. */
         | Var(_) when path_is_module => ([], message)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_) => ([], message)
         /* Whatever else it is, what it is shown as is the type with entries. */
@@ -7096,6 +7100,9 @@ and resolved_utyp_to_info_map_once =
       ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
       m,
     );
+  | Path(Literal(_) | Instantiate(_) | Narrow(_)) =>
+    add(~co_ctx=CoCtx.empty, ~ty=utyp, m)
+  | Path(Select(t, _, label))
   | ProdProjection(t, label) =>
     let (t, m) = go(~expects=ProjectionExpected, t, m);
     /* What the label may name, for completion, whether it names a member of a
@@ -7207,7 +7214,7 @@ and resolved_utyp_to_info_map_once =
       );
     add(
       ~co_ctx=CoCtx.union([t.co_ctx, label_co_ctx]),
-      ~ty=ProdProjection(t.ty, label) |> rewrap,
+      ~ty=Typ.reproject(utyp, t.ty, label),
       m,
     );
   | ProdExtension(t1, t2) =>

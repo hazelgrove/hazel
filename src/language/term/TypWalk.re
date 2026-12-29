@@ -35,6 +35,10 @@ let map_parts = (f: t => t, ty: t): t => {
     | Projector(data, ty) => Projector(data, f(ty))
     | List(ty) => List(f(ty))
     | ProdProjection(ty, label) => ProdProjection(f(ty), label)
+    | Path(Select(p, kind, l)) => Path(Select(f(p), kind, l))
+    | Path(Literal(a)) => Path(Literal(a))
+    | Path(Instantiate(p, t)) => Path(Instantiate(f(p), f(t)))
+    | Path(Narrow(p, t)) => Path(Narrow(f(p), f(t)))
     | Rec(tp, ty) => Rec(tp, f(ty))
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
@@ -112,6 +116,7 @@ let rec is_name = (ty: t): bool =>
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_)
@@ -123,6 +128,7 @@ let rec is_name = (ty: t): bool =>
 let types_in = (ty: t): list(t) =>
   switch (ty.term) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
+  | Path(Select(m, _, _))
   | ProdProjection(m, _) when is_name(m) => []
   | Unknown(_) => []
   /* Each of its lines quantifies its own (ImplicitQuantification). */
@@ -144,6 +150,7 @@ let types_in = (ty: t): list(t) =>
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => parts(ty)
@@ -212,6 +219,7 @@ let free_vars_by =
     | Parens(_)
     | Projector(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | Sig(Open(_))
     | TypeMember(_) => of_parts(ty)

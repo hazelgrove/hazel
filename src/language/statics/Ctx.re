@@ -141,6 +141,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | Var(_)
   | Sig(_)
   | TypParamAp(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => true
@@ -532,6 +533,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | TypTuple(_)
   | Label(_)
   | Deferral
+  | Path(_)
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | ProofOf(_)

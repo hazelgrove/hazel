@@ -113,7 +113,12 @@ module Map = {
       switch (parent_ci_of(m, Info.id_of(info))) {
       | Some(
           InfoTyp({
-            ty: { term: ProdProjection(carrier, _), _ },
+            ty:
+              {
+                term:
+                  ProdProjection(carrier, _) | Path(Select(carrier, _, _)),
+                _,
+              },
             expects,
             _,
           }),
@@ -191,7 +196,14 @@ module Map = {
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (info) {
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+    | InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
         ~f=own_binding_site_of(m),
@@ -735,6 +747,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         switch (ty.term) {
         | TypParamAp(_) => true
         /* An entry of one that is recursive. */
+        | Path(Select(ty, _, _))
         | ProdProjection(ty, _) => is_application(ty)
         /* Every other form is none. */
         | _ => false
@@ -868,6 +881,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               TypParamAp(_) |
               TypTuple(_) |
               ProofOf(_) |
+              Path(_) |
               ProdProjection(_) |
               ProdExtension(_) |
               TypeMember(_) |
@@ -1113,6 +1127,7 @@ let rec refined_by_binder =
       TypParamAp(_) |
       TypTuple(_) |
       ProofOf(_) |
+      Path(_) |
       ProdProjection(_) |
       ProdExtension(_) |
       TypeMember(_) |

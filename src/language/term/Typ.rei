@@ -416,7 +416,7 @@ type shown_var = {
 };
 
 /* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
-let project: (t, list(string)) => t;
+let project: (~last: Grammar.selection=?, t, list(string)) => t;
 
 /* The binding that the written name of a variable means where a ctx is in
    scope: another than the variable's own, if a later one has its name. It is
@@ -588,7 +588,10 @@ let callee: t => t;
 
 /* What entries are taken from, under all the projections, and their labels, the
    first taken first: `T(a)` and `x`, `y` for `T(a).x.y`. */
-let operand_and_path: t => (t, list((IdTagged.IdTag.t, Label.t)));
+type step;
+let operand_and_path: t => (t, list(step));
+/* Substitute the judged receiver at the same dot, preserving its selection. */
+let reproject: (t, t, Label.t) => t;
 
 /* What a type is an instance of, if it is recursive, without its arguments. It
    has to be reduced: only then is an entry left that is a recursive type. */
@@ -700,7 +703,7 @@ let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
    mention of the name it is bound as. */
 let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
-/* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
+/* The root of a sibling reference as it reads in the signature. */
 let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;

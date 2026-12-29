@@ -168,6 +168,8 @@ let rec by_name = (names: list((Typ.t, Typ.t)), path: Typ.t): Typ.t =>
   | Some(name) => name
   | None =>
     switch (Typ.term_of(path)) {
+    | Path(Select(left, kind, label)) =>
+      Path(Select(by_name(names, left), kind, label)) |> Typ.temp
     | ProdProjection(left, label) =>
       ProdProjection(by_name(names, left), label) |> Typ.temp
     /* Nothing is left to go through at a path's root. */
@@ -177,6 +179,7 @@ let rec by_name = (names: list((Typ.t, Typ.t)), path: Typ.t): Typ.t =>
 
 let rec depth = (path: Typ.t): int =>
   switch (Typ.term_of(path)) {
+  | Path(Select(left, _, _))
   | ProdProjection(left, _) => 1 + depth(left)
   /* A path's root. */
   | _ => 0

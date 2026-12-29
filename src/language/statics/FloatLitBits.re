@@ -206,7 +206,10 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Arrow(t1, t2)
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
+  | Path(Select(t, _, l))
   | ProdProjection(t, l) => label(typ(acc, t), l)
+  | Path(Literal(_)) => acc
+  | Path(Instantiate(p, t) | Narrow(p, t)) => typ(typ(acc, p), t)
   | Sum(m) => list(variant, acc, m)
   | Prod(l) => list(tuple_entry(typ), acc, l)
   | TypTuple(l) => list(typ, acc, l)

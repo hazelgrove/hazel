@@ -67,6 +67,7 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Rec(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => 0
@@ -105,6 +106,7 @@ let rec result_of_arrow_to_owner =
   | Poly(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => ty
@@ -131,6 +133,7 @@ let is_poly = (ty: Typ.t): bool =>
   | Rec(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false

@@ -191,6 +191,7 @@ let exposed =
         && (
           switch (Typ.term_of(shape)) {
           | TypParamAp(_)
+          | Path(_)
           | ProdProjection(_)
           | ProdExtension(_) => false
           /* Any form that does not reduce is a shape. */

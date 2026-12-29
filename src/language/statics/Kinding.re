@@ -177,19 +177,27 @@ and judge_form = (scope, ctx, ty) => {
       let (t1, t2) = (proper_part(t1), proper_part(t2));
       taking_entries([t1, t2], ProdExtension(t1, t2));
     })
+  | Path(Literal(_)) => as_written(Type)
+  | Path(Instantiate(p, t)) =>
+    proper(() => Path(Instantiate(proper_part(p), proper_part(t))))
+  | Path(Narrow(p, t)) =>
+    proper(() => Path(Narrow(proper_part(p), proper_part(t))))
+  | Path(Select(t, _, label))
   | ProdProjection(t, label) =>
     let t = lazy(proper_part(t));
-    let projection = (): Typ.term => ProdProjection(Lazy.force(t), label);
+    let projection = () => Typ.reproject(ty, Lazy.force(t), label);
     {
       /* `M.T` has the kind of what the module's signature says it is, so a
          parameterized member's is `(Type, …) -> Type`. */
       kind:
         kind(() => {
-          let (kind, _, _) = project(scope, ctx, rewrap(projection()));
+          let (kind, _, _) = project(scope, ctx, projection());
           kind;
         }),
       typ:
-        typ(() => rewrap(taking_entries([Lazy.force(t)], projection()))),
+        typ(() =>
+          rewrap(taking_entries([Lazy.force(t)], projection().term))
+        ),
     };
   | TypAbs(tp, body) =>
     let body = body_of(tp, body);
@@ -327,6 +335,7 @@ and project = (scope, ctx, ty) => {
        Its kind is the kind of one unfolding. Stop at a recursive
        demand for the same definition's result kind, including at
        different arguments of its enclosing family. */
+    | Path(Select(_))
     | ProdProjection(_) =>
       switch (Typ.unfold_once(ctx, resolved)) {
       | Some({ term: TypAbs(tp, _), _ } as fn) =>
@@ -484,15 +493,8 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 let kind_of_typ = (~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
   Lazy.force(judge(new_scope(~known?, ~forms?, ctx), ctx, ty).kind);
 
-let projection = (~at, ~forms, ctx, operand, label) =>
-  project(
-    new_scope(~forms, ctx),
-    ctx,
-    {
-      annotation: at,
-      term: ProdProjection(operand, label),
-    },
-  );
+let projection = (~forms, ctx, ty) =>
+  project(new_scope(~forms, ctx), ctx, ty);
 
 let recursive_body = (~own=?, ~forms=?, ctx, tp, params, typ_kind, body) =>
   recursive_body_in(

@@ -83,11 +83,17 @@ let definitions_in =
           let parents = Option.to_list(head) @ parents;
           Typ.sig_members(s)
           |> List.concat_map(~f=(member: Sig.member) => {
-               let at = label => Typ.project(path, [label]);
                switch (member) {
-               | TypeManifest(label, def) => [(at(label), def)]
-               | Val(label, typ) => go(~parents, at(label), typ)
-               };
+               | TypeManifest(label, def) => [
+                   (Typ.project(path, [label]), def),
+                 ]
+               | Val(label, typ) =>
+                 go(
+                   ~parents,
+                   Typ.project(~last=ModuleStep, path, [label]),
+                   typ,
+                 )
+               }
              });
         };
       };
@@ -128,6 +134,7 @@ let rec labels_after = (~from: Typ.t, path: Typ.t): option(list(string)) =>
     ? Some([])
     : (
       switch (Typ.term_of(path)) {
+      | Path(Select(left, _, { term: Label(label), _ }))
       | ProdProjection(left, { term: Label(label), _ }) =>
         labels_after(~from, left)
         |> Option.map(~f=labels => labels @ [label])
@@ -140,6 +147,7 @@ let rec labels_after = (~from: Typ.t, path: Typ.t): option(list(string)) =>
    through: `N.T` for `M.T` where `module N = M`. */
 let through_other_names = (ctx: Ctx.t, path: Typ.t): list(Typ.t) =>
   switch (Typ.term_of(path)) {
+  | Path(Select(_))
   | ProdProjection(_) =>
     let canonical = Typ.canonical_path(ctx, path);
     let others =
@@ -429,6 +437,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
+    | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
     | TypParamAp(fn, arg) =>

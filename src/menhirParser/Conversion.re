@@ -1078,10 +1078,8 @@ and Typ: {
     | Deferral => ExplicitNonlabelType
     | Var(x) => TypVar(Language.TyVar.written(x))
     /* The syntax has no form for it: it reads as in the signature. */
-    | TypeMember({ root: ValueRoot(root) | TypeRoot(root), path, _ }) =>
-      List.fold_left(path, ~init=AST.TypVar(root), ~f=(left, label) =>
-        AST.ProdProjection(left, TypVar(label))
-      )
+    | TypeMember({ root: ValueRoot(root) | TypeRoot(root), _ }) =>
+      AST.TypVar(root)
     | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -1109,7 +1107,9 @@ and Typ: {
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
+    | Path(Select(t, _, l))
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
+    | Path(Literal(_) | Instantiate(_) | Narrow(_)) => UnknownType(Internal)
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
     | Sum([]) => VoidType
     | Sum(constructors) =>

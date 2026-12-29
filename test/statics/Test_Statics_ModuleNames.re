@@ -8,7 +8,7 @@ open Test_Statics_Prelude;
 let rec show_path = (path: Typ.t): string =>
   switch (path.term) {
   | Var(x) => TyVar.written(x)
-  | ProdProjection(left, { term: Label(label), _ }) =>
+  | Path(Select(left, ModuleStep, { term: Label(label), _ })) =>
     show_path(left) ++ "." ++ label
   /* A note is a path without parentheses. */
   | _ => Alcotest.fail("Not a path: " ++ Typ.show(path))
@@ -258,7 +258,7 @@ let canonical_tests = [
         | Some({ name, _ }) =>
           Typ.canonical_path(
             ctx,
-            Typ.project(Var(name) |> Typ.temp, labels),
+            Typ.project(~last=ModuleStep, Var(name) |> Typ.temp, labels),
           )
         | None => Alcotest.fail(x ++ " is not bound")
         };

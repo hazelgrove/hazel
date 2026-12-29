@@ -2765,7 +2765,13 @@ let test_nested_member_keeps_outer_meaning =
         syn:
           {
             term:
-              ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
+              Path(
+                Select(
+                  { term: Var(m), _ },
+                  TypeStep,
+                  { term: Label("T"), _ },
+                ),
+              ),
             _,
           },
         _,
@@ -2831,7 +2837,7 @@ let f = fun (x : M.P.U) -> x in f|};
         switch (info) {
         | InfoTyp({
             user_term:
-              { term: ProdProjection(_, { term: Label(l), _ }), _ },
+              { term: Path(Select(_, _, { term: Label(l), _ })), _ },
             message,
             _,
           })
@@ -3770,10 +3776,7 @@ let test_member_through_path_synthesizes_path =
             Alcotest.check(
               testable_typ,
               "the dot's type",
-              prod_projection(
-                var("M"),
-                Language.IdTagged.FreshGrammar.Label.label("T"),
-              ),
+              Language.Typ.project(var("M"), ["T"]),
               info.elab_syn_ty,
             ),
         dots,
@@ -3790,7 +3793,13 @@ let test_member_through_path_mismatch_names_path =
         syn:
           {
             term:
-              ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
+              Path(
+                Select(
+                  { term: Var(m), _ },
+                  TypeStep,
+                  { term: Label("T"), _ },
+                ),
+              ),
             _,
           },
         _,
@@ -4027,7 +4036,8 @@ let is_root = (name, info: Language.Info.typ) =>
   };
 let is_path_to = (label, info: Language.Info.typ) =>
   switch (info.user_term.term) {
-  | ProdProjection(_, { term: Label(l), _ }) => String.equal(l, label)
+  | ProdProjection(_, { term: Label(l), _ })
+  | Path(Select(_, _, { term: Label(l), _ })) => String.equal(l, label)
   | _ => false
   };
 let cls_at = (source, pred) =>
@@ -5687,6 +5697,22 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 let tests = (
   "Statics.Modules",
   [
+    inconsistent_typecheck(
+      "Following a type alias still selects from the type",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in if { type P = M.T; let x : P.a = 1 }.x then 1 else 2|},
+    ),
+    no_marks_test(
+      "A sibling module with unknown type stays the owner of its member",
+      {|let q = { type M = { type T = Int }; module M : ? = true; let y : M.T = true } in (q.y : Bool)|},
+    ),
+    no_marks_test(
+      "The type and module under one label support distinct selections",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in let i = {type P = M.T; let x : P.a = 1}.x in if (true : M.T.a) then i + 1 else 2|},
+    ),
+    inconsistent_typecheck(
+      "The type member does not supply a missing submodule field",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in (1 : M.T.a)|},
+    ),
     inconsistent_typecheck(
       "A tuple field between modules does not name a type path",
       {|module M = { let p = (a = { type T = Bool; let x : T = true }); type p = (a = {}) } in M.p.a.x + 1|},

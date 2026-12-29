@@ -203,6 +203,7 @@ module Ctr = {
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)
@@ -435,6 +436,7 @@ module UnseenPatternList: UnseenPatternList = {
       | Label(_) => hidden
       | Parens(_)
       | Projector(_)
+      | Path(_)
       | ProdProjection(_)
       | ProdExtension(_) =>
         failwith(
@@ -556,6 +558,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       failwith(
@@ -607,6 +610,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       failwith(

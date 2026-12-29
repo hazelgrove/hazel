@@ -77,6 +77,7 @@ let needs_entries_of_itself = (ctx, name, body) => {
     | TypParamAp(_)
     | TypTuple(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)
@@ -294,6 +295,7 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Projector(_)
           | TypParamAp(_)
           | TypTuple(_)
+          | Path(_)
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
@@ -465,6 +467,7 @@ let constructors =
     | Var(_)
     | Parens(_)
     | Projector(_)
+    | Path(_)
     | ProdProjection(_)
     | List(_)
     | Arrow(_)

@@ -26,9 +26,13 @@ let rec path_of =
   | Parens(e)
   | Projector(_, e) => path_of(~root, m, e)
   | Dot(left, field) =>
-    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(e), m), Label.name(field)) {
+    switch (
+      StaticsBase.Map.lookup_exp(Exp.rep_id(e), m),
+      Label.name(field),
+    ) {
     | (Some({ cls: Exp(ModuleProjection), _ }), Some(label)) =>
-      path_of(~root, m, left) |> Option.map(~f=Typ.project(_, [label]))
+      path_of(~root, m, left)
+      |> Option.map(~f=Typ.project(~last=ModuleStep, _, [label]))
     | _ => None
     }
   /* Any other form is what a path starts at, if there is one. */

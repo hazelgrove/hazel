@@ -1070,10 +1070,7 @@ let equality_with =
       | NotEquiv => false
       }
     | (Var(_), _) => false
-    | (TypeMember(m1), TypeMember(m2)) =>
-      Int.equal(m1.up, m2.up)
-      && Grammar.equal_member_root(m1.root, m2.root)
-      && List.equal(String.equal, m1.path, m2.path)
+    | (TypeMember(m1), TypeMember(m2)) => Grammar.equal_member_ref(m1, m2)
     | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
@@ -1139,6 +1136,15 @@ let equality_with =
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
       typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
     | (ProdProjection(_), _) => false
+    | (Path(Select(p, k, l)), Path(Select(q, j, m))) =>
+      Grammar.equal_selection(k, j)
+      && typ'(p, q)
+      && label(alphas_exp, alphas_typ, l, m)
+    | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
+    | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
+    | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
+      typ'(p, q) && typ'(a, b)
+    | (Path(_), _) => false
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
@@ -1598,6 +1604,7 @@ let is_of_types = (ty: Typ.t): bool =>
   switch (ty.term) {
   | Unknown(Hole(MultiHole(_)))
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | Rec(_)
   | Poly(_)
