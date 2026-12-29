@@ -115,6 +115,18 @@ let names_shown_once =
     },
   );
 
+/* A theorem's name replaces nothing. */
+let popup_headings = () => {
+  let heading = kind =>
+    Web.SingleStep.justification_view(kind)
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".substitutions-label")
+    |> H.inner_text;
+  let names = ["addition_is_commutative"];
+  check(string, "let", "substituted", heading(LetBind(names)));
+  check(string, "theorem", "theorem", heading(TheoremBind(names)));
+};
+
 /* A user can choose between substituting the whole right-hand side and
    stepping inside it. Only an abbreviated label should offer a popup. */
 let offered_labels = {
@@ -157,6 +169,7 @@ let tests = (
   offered_labels
   @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
+    test_case("The popup says what its names are", `Quick, popup_headings),
     test_case("Short names stand in the line, however many", `Quick, () =>
       check_step(
         "let (a, b, c, d) = (1, 2, 3, 4) in a + d",
