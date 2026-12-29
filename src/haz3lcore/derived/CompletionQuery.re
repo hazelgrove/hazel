@@ -22,6 +22,11 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
        )
      );
 
+/* The chip is at the focus of the selection. Keep the text on its own
+   side of that point when finding, displaying and accepting the offer. */
+let insertion_caret = z =>
+  z |> Zipper.clear_unparsed_buffer |> Move.unselect_at_focus;
+
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both
    the order the quiver bubble draws them and the order Tab applies.
@@ -86,10 +91,7 @@ let chips_at_caret =
             )
             @ probe(rest, ~facing, ~adjacent=false)
       };
-    let (l, r) = {
-      let z = z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
-      z.relatives.siblings;
-    };
+    let (l, r) = insertion_caret(z).relatives.siblings;
     /* PARTITION GATE: the caret's segment, partitioned as the engine
        partitions it. A linebreak that starts a new partition is where
        the completion's reading changes, so a delimiter typed past it
@@ -252,7 +254,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
-  let (l, r) = z.relatives.siblings;
+  let (l, r) = insertion_caret(z).relatives.siblings;
   let word =
     SpaceNormalize.spaced(d.text)
     || List.mem(["=", "->"], d.text, ~equal=String.equal);

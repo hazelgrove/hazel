@@ -878,7 +878,47 @@ let split_comment =
     },
   );
 
+let put_down_over_partial_string =
+  Alcotest.test_case(
+    "Tab putting down a delimiter after a partial string selection stays Outer",
+    `Quick,
+    () => {
+      let check_seq = (sel_dir: Util.Direction.t, next_dir: Util.Direction.t) =>
+        run(
+          ~view=true,
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              switch (key) {
+              | Tab =>
+                Alcotest.(check(bool))(
+                  "caret stays Outer after Put_down",
+                  true,
+                  Zipper.equal_caret(Outer, zipper(m).caret),
+                )
+              | _ => ()
+              },
+          [
+            Edit(Paste("type ")),
+            Edit(Paste("\"")),
+            Edit(Select(Resize(Local(sel_dir, ByChar)))),
+            Tab,
+            Edit(Select(Resize(Local(next_dir, ByChar)))),
+          ],
+        );
+      check_seq(Right, Left);
+      check_seq(Left, Right);
+    },
+  );
+
 let tests = (
   "Edit Sequence",
-  [no_rules, across_forms, multiline, split_comment, ...law],
+  [
+    no_rules,
+    across_forms,
+    multiline,
+    split_comment,
+    put_down_over_partial_string,
+    ...law,
+  ],
 );
