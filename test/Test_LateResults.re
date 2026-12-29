@@ -102,10 +102,21 @@ open LateHistory;
    Debounce is a separate input. No wall clock runs during the play. */
 let with_timers = f => {
   module Js = Js_of_ocaml.Js;
+  /* WorkerClient gives a timer that fired late a grace period. Time
+     spent checking or drawing on the test machine cannot decide that. */
+  let time = ref(0.);
+  let now = Js.Unsafe.inject(Js.wrap_callback(() => Js.float(time^)));
   let timeout = ref(() => failwith("no evaluation timer"));
   let set_timer = (callback, delay) => {
     if (delay == WorkerClient.eval_timeout_ms) {
-      timeout := (() => ignore(Js.Unsafe.fun_call(callback, [||])));
+      let due = time^ +. float_of_int(delay);
+      timeout :=
+        (
+          () => {
+            time := Float.max(time^, due);
+            ignore(Js.Unsafe.fun_call(callback, [||]));
+          }
+        );
     };
     1;
   };
@@ -123,7 +134,10 @@ let with_timers = f => {
       ("prompt", Js.Unsafe.inject(Js.wrap_callback(next))),
     ],
     () =>
-    f(timeout)
+    FakePage.with_props(
+      Js.Unsafe.get(Js.Unsafe.global, "performance"), [("now", now)], () =>
+      f(timeout)
+    )
   );
 };
 
