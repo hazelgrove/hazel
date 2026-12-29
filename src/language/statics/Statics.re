@@ -593,7 +593,10 @@ let rec any_to_info_map =
     let (co_ctx, l, m) =
       label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
     (co_ctx, Label(l), m);
-  | Hyp(h) => hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m)
+  | Hyp(h) =>
+    let (co_ctx, h, m) =
+      hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m);
+    (co_ctx, Hyp(h), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
@@ -4044,7 +4047,7 @@ and uexp_to_info_map_core =
       );
     | Theorem(name, e1, e2) =>
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let (name_co_ctx, _, m) =
+      let (name_co_ctx, name_elab, m) =
         hyp_to_info_map(
           ~only_type,
           ~probe_ids,
@@ -4068,7 +4071,7 @@ and uexp_to_info_map_core =
         };
       let (e2, e2_elab, m) = go(~result, ~ctx=body_ctx, ~ana, e2, m);
       add(
-        ~elab_term=Theorem(name, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(name_elab, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
         ~disputed=_ => e2.disputed,
@@ -8878,14 +8881,16 @@ and hyp_to_info_map =
       h: Hyp.t,
       m: Map.t,
     )
-    : (CoCtx.t, Any.t, Map.t) => {
-  let (co_ctx, m) =
+    : (CoCtx.t, Hyp.t, Map.t) => {
+  /* A misplaced pattern can carry a type annotation. Keep the spelling
+     for the editor and the resolved annotation in the elaboration. */
+  let (co_ctx, elab, m) =
     switch (h.term) {
     | Invalid(_)
     | EmptyHole
-    | Var(_) => (CoCtx.empty, m)
+    | Var(_) => (CoCtx.empty, h, m)
     | MultiHole(tms) =>
-      let (co_ctxs, _, m) =
+      let (co_ctxs, tms_elab, m) =
         multi(
           ~only_type,
           ~ctx,
@@ -8894,7 +8899,7 @@ and hyp_to_info_map =
           m,
           tms,
         );
-      (CoCtx.union(co_ctxs), m);
+      (CoCtx.union(co_ctxs), {...h, term: MultiHole(tms_elab)}, m);
     };
   let info =
     Info.InfoHyp({
@@ -8904,7 +8909,7 @@ and hyp_to_info_map =
       ctx,
       ancestors,
     });
-  (co_ctx, Hyp(h), add_info(IdTagged.ids(h), info, m));
+  (co_ctx, elab, add_info(IdTagged.ids(h), info, m));
 };
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
