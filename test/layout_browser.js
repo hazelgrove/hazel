@@ -1,5 +1,5 @@
 // Run with playwright-core and a Chromium executable. Serve the two release
-// builds separately, then run node test/layout_browser.js URL [DEV_URL].
+// builds separately, then run node test/layout_browser.js URL [LAYOUT_URL].
 // Each browser counts its own layouts. Read positions only after the count.
 "use strict";
 const assert = require("node:assert/strict");
@@ -26,12 +26,16 @@ function audit() {
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
   window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
+  window.stepsMeasured = [];
   window.ResizeObserver = class extends ResizeObserver {
     constructor(callback) {
       const id = ++observer;
       super((entries, self) => {
         if (entries.some(e => e.target === document.documentElement)) layout.owner = id;
         layout.calls.push([frame, id]);
+        for (const e of entries) if (e.target.matches(".steps-drawer")) {
+          stepsMeasured.push(e.borderBoxSize[0].blockSize);
+        }
         measuring = id;
         try { callback(entries, self); } finally { measuring = 0; }
       });
@@ -92,7 +96,7 @@ const position = page => page.evaluate(() => {
   const rect = box?.getBoundingClientRect();
   const row = caret?.getBoundingClientRect();
   const sample = document.querySelector(".indicated-sample")?.getBoundingClientRect();
-  const drawer = document.querySelector(".below-wrapper")?.getBoundingClientRect();
+  const drawer = document.querySelector(".below-wrapper:not(.program-value)")?.getBoundingClientRect();
   return {
     top: main.scrollTop, left: box?.scrollLeft, y: row?.top,
     visible: !!row && row.height > 0 && row.top >= pane.top - 1 &&
@@ -330,6 +334,41 @@ async function cells({page, scrolls}) {
   }
 }
 
+// A stepper never covers the sample's menu, and the next sample gets its
+// own measurement even when the drawer keeps exactly the same size.
+async function switchCalls(page) {
+  await scratch(page, "let f = fun x -> x in (f(1), f(2))", "f");
+  const display = await probe(page, "x", 1);
+  await display.focus();
+  await settle(page);
+  for (const [key, value] of [[null, "1"], ["ArrowRight", "2"], ["ArrowLeft", "1"]]) {
+    if (key) {
+      await display.focus();
+      await page.keyboard.press(key);
+      await settle(page);
+    }
+    const sample = display.locator(".sample").first();
+    assert.equal((await sample.innerText()).replaceAll("\u200b", "").trim(), value);
+    if (key === "ArrowLeft") await page.keyboard.press("/");
+    else await sample.click({button: "right"});
+    const show = display.getByText("Show steps", {exact: true});
+    await show.waitFor();
+    await settle(page);
+    assert(await show.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), "Show steps must receive the click above the old stepper");
+    await show.click();
+    const steps = page.locator(".steps-drawer");
+    await steps.waitFor();
+    await settle(page);
+    const lines = (await steps.innerText()).replaceAll("\u200b", "").trim().split("\n");
+    assert.equal(lines.at(-1), value, "steps show this call's argument");
+    const reports = await page.evaluate(() => stepsMeasured.splice(0));
+    assert.deepEqual(reports, [(await steps.boundingBox()).height], "one resize report for this call");
+  }
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -341,6 +380,10 @@ async function run(url, check) {
     await one(h);
     await rows(h);
     await cells(h);
+    if (check) {
+      await h.page.setViewportSize({width: 900, height: 700});
+      await switchCalls(h.page);
+    }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
@@ -363,7 +406,7 @@ async function run(url, check) {
 
 async function main() {
   const [url, dev] = process.argv.slice(2);
-  assert(url, "node test/layout_browser.js URL [DEV_URL]");
+  assert(url, "node test/layout_browser.js URL [LAYOUT_URL]");
   const [branch, base] = await Promise.all([run(url, true), dev && run(dev, false)]);
   if (!dev) return;
   for (const [name, keys] of Object.entries(branch.counts)) {
