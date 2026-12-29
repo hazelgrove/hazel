@@ -3,28 +3,42 @@ open Language;
 open Util;
 open Test_StepperBase;
 
-/* Use the saved exercise, including the instructor's actual definitions. */
-let reverse_reverse = () => {
-  let term = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  List.find_map(
+let term = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+
+let theorem_exercises =
+  List.filter_map(
     Web.ExerciseSettings_base.exercises,
     ~f=
       fun
-      | Web.Exercise.Theorem(s)
-          when String.equal(s.module_name, "Ex_ReverseReverse") =>
-        Some((term(s.prelude), term(s.theorem)))
-      | _ => None,
+      | Web.Exercise.Theorem(spec) => Some(spec)
+      | Code(_)
+      | Derivation(_) => None,
+  );
+
+/* Use the saved exercise, including the instructor's actual definitions. */
+let reverse_reverse = () =>
+  List.find_map(theorem_exercises, ~f=spec =>
+    String.equal(spec.module_name, "Ex_ReverseReverse")
+      ? Some((term(spec.prelude), term(spec.theorem))) : None
   )
   |> Option.value_exn(~message="Reverse! Reverse! is missing");
+
+let statics = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
+
+/* What the lemmas cell says of the names defined in it */
+let message = (~prelude, lemmas) => {
+  let (scratch, _) =
+    Web.TheoremExerciseMode.stitch(
+      ~prelude,
+      ~lemmas,
+      ~theorem=AtOnce.exp("()"),
+    );
+  Web.Redefinitions.message(~prelude, ~scratch, fst(statics(scratch)));
 };
 
 /* Enter a theorem just as Theorems.Update does, including the variables
    bound by forall. */
-let enter_goal = (whole, source, ~is_goal) => {
-  let (info, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), whole);
-  check(int, source, 0, Id.Map.count(info, ~f=Info.is_error));
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+let goal_in = ((info, state), ~is_goal) => {
   let (id, _, env, goal) =
     List.find_exn(EvaluatorState.get_theorems(state), ~f=((id, name, _, _)) =>
       is_goal(id, name)
@@ -40,9 +54,21 @@ let enter_goal = (whole, source, ~is_goal) => {
     ProofRule.conclusion_exp(rule),
   );
 };
+let enter_goal = (whole, source, ~is_goal) => {
+  let (info, elab) = statics(whole);
+  check(int, source, 0, Id.Map.count(info, ~f=Info.is_error));
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  goal_in((info, state), ~is_goal);
+};
 
-/* A learner can also write a rev_rev. */
+/* A learner can also write a rev_rev. The lemmas may name nothing again. */
 let enter = ((prelude, theorem), source) => {
+  check(
+    option(string),
+    source,
+    None,
+    message(~prelude, AtOnce.exp(source)),
+  );
   let (_, whole) =
     Web.TheoremExerciseMode.stitch(
       ~prelude,
@@ -143,108 +169,175 @@ let base_case = ((info, _, _) as proof) => {
   };
 };
 
-let same_goal = (exercise, sources) => {
-  let (_, _, expected) = enter(exercise, "?");
-  List.iter(
-    sources,
-    ~f=source => {
-      let (_, _, goal) = enter(exercise, source);
-      check(
-        bool,
-        "instructor's goal after " ++ source,
-        true,
-        Equality.semantic.exp(expected, goal),
-      );
-    },
-  );
-};
-
-/* Whatever the learner defines, the goal reads what the instructor wrote.
-   Names repeat in both cells, and definitions read earlier ones. A module and a
-   constructor can have the same name. */
+/* Whatever the learner writes, the lemmas cell says that a name is defined again,
+   or the goal is what it is after the prelude alone, and a fact about all that
+   it names can be cited for it as if it was the only lemma. Both cells are general programs. The goal is
+   the prelude's own result, so it reads the names of the prelude. */
 let goal_reads_the_prelude = {
-  let define = (name, def, body) =>
-    Printf.sprintf("%s = %s in %s", name, def, body);
   let gen = {
     open QCheck.Gen;
-    let name = oneof_list(["a", "b", "c"]);
-    let def =
+    let program = size =>
+      pair(bool, Programs.percent(10))
+      >>= (
+        ((shadows, quotations)) =>
+          Programs.gen({
+            ...Programs.running,
+            shadows,
+            /* Reading them takes long. */
+            quotations,
+            size,
+          })
+      );
+    /* Names no prelude has. A digit in a string or a label may change too. */
+    let renamed =
+      Str.global_replace(
+        Str.regexp({|\b\(\(x\|T\|M\|f\|m\)[0-9]+\|[A-Z]\)\b|}),
+        {|\1_0|},
+      );
+    let name = oneof_list(["x0", "x1", "x2", "x3", "f", "length"]);
+    let typ = oneof_list(["S", "R", "T0", "T1", "T2", "T3", "Option"]);
+    let extra =
       oneof([
-        map(Int.to_string, int_range(1, 9)),
-        map2(Printf.sprintf("%s + %d"), name, int_range(1, 9)),
-        map2(Printf.sprintf("(fun z -> z + %s)(%s)"), name, name),
-        map2(
-          (x, y) => define("let " ++ x, "5", x ++ " + " ++ y),
-          name,
-          name,
-        ),
+        map(Printf.sprintf("type V = %s"), typ),
+        map(Printf.sprintf("type V = %s"), typ),
+        map(Printf.sprintf("type %s = Bool"), typ),
+        map(Printf.sprintf("type U = + %s(Bool)"), oneof_list(["A", "M"])),
+        map(Printf.sprintf("let %s = 5"), name),
+        map(Printf.sprintf("theorem %s = true"), name),
+        map(Printf.sprintf("let z = (let %s = 5 in 1)"), name),
+        map(Printf.sprintf("module %s = { let n = 1 }"), typ),
+        map(Printf.sprintf("use %s"), oneof_list(["Int", "Nat", "Float"])),
       ]);
-    let types = oneof_list(["+ A", "+ A(Int) + B", "T", "U", "Int"]);
-    let definition =
-      oneof_weighted([
-        (3, pair(map(x => "let " ++ x, name), def)),
-        (
-          1,
-          pair(
-            oneof_list(["module A", "module B"]),
-            map(Printf.sprintf("{ let n = %s }"), def),
-          ),
-        ),
-        (1, pair(oneof_list(["type T", "type U"]), types)),
-      ]);
-    let cell = sizes => list_size(sizes, definition);
-    pair(cell(int_range(1, 6)), cell(int_range(1, 3)));
+    let lemmas =
+      triple(
+        list_size(int_range(0, 2), extra),
+        oneof_weighted([
+          (4, map(renamed, program(1))),
+          (1, program(1)),
+          (2, pure("()")),
+        ]),
+        pure(),
+      )
+      |> map(((extras, program, ())) =>
+           String.concat(List.map(extras, ~f=d => d ++ " in\n")) ++ program
+         );
+    pair(program(2), lemmas);
   };
-  let text = definitions =>
-    List.fold_right(definitions, ~init="()", ~f=((x, def), body) =>
-      define(x, def, body)
+  let last = program =>
+    Web.EditorUtil.fold_cell(
+      ~modules=true,
+      ~f=(_, _, e) => e,
+      ~last=Fn.id,
+      program,
     );
-  let prelude = definitions =>
-    text([
-      ("let a", "1"),
-      ("let b", "2"),
-      ("let c", "3"),
-      ("type U", "Bool"),
-      ("type T", "+ A + B"),
-      ...definitions,
-    ]);
-  let goal = AtOnce.exp("(a, b, c, A, B, (? : T), (? : U))");
-  let changed = QuickAndSlow.aim("learners who change what a name means");
+  let with_last = (program, e) =>
+    Web.EditorUtil.fold_cell(
+      ~modules=true,
+      ~f=(_, put, body) => put(body),
+      ~last=_ => e,
+      program,
+    );
+  /* A fact that names all that `e` does, whatever the type of `e` is */
+  let theorem = (name, e, body) => {
+    let statement: Exp.term =
+      BinOp(
+        Poly(Equals),
+        Exp.fresh(Ap(Forward, AtOnce.exp("fun _ -> 1"), e)),
+        AtOnce.exp("1"),
+      );
+    Exp.fresh(Theorem(Hyp.fresh(Var(name)), Exp.fresh(statement), body));
+  };
+  let speaks = QuickAndSlow.aim(~minimum=200, "a name is defined again");
+  let silent = QuickAndSlow.aim(~minimum=200, "no name is defined again");
+  let citing = QuickAndSlow.aim(~minimum=100, "a fact is cited");
+  let again =
+    QuickAndSlow.aim(~minimum=20, "the same constructors, declared again");
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=2,
     ~count=1000,
-    ~aims=[changed],
+    ~aims=[speaks, silent, citing, again],
     "the goal reads the instructor's definitions",
     QCheck.make(
-      ~print=
-        ((ours, theirs)) => prelude(ours) ++ "\nlearner: " ++ text(theirs),
+      ~print=((prelude, lemmas)) => prelude ++ "\nlemmas:\n" ++ lemmas,
       gen,
     ),
-    ((ours, theirs)) => {
-      let result = whole => {
-        let (info, elab) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), whole);
-        let (value, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-        QCheck_Util.show_core_exp(value)
-        ++ " : "
-        ++ Typ.pretty_print(
-             Test_Evaluator_Prelude.elaborated_type(info, whole),
+    ((prelude, lemmas)) => {
+      let program = Programs.parse(prelude);
+      let shown = last(program);
+      let prelude = with_last(program, AtOnce.exp("()"));
+      let lemmas = Programs.parse(lemmas);
+      let lemmas =
+        with_last(
+          lemmas,
+          theorem("fact", Exp.replace_all_ids(shown), last(lemmas)),
+        );
+      switch (message(~prelude, lemmas)) {
+      | Some(_) =>
+        QuickAndSlow.reach(speaks);
+        true;
+      | None =>
+        let run = lemmas => {
+          let (_, whole) =
+            Web.TheoremExerciseMode.stitch(
+              ~prelude,
+              ~lemmas,
+              ~theorem=theorem("g", shown, shown),
+            );
+          let (info, elab) = statics(whole);
+          let (value, state) =
+            Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let (_, _, goal) as proof =
+            goal_in((info, state), ~is_goal=(_, name) =>
+              String.equal(name, "g")
+            );
+          (
+            info,
+            value,
+            Test_Evaluator_Prelude.elaborated_type(info, shown),
+            offers(proof, "fact", lhs(goal)),
+          );
+        };
+        let (_, value, ty, cited) =
+          run(
+            theorem("fact", Exp.replace_all_ids(shown), AtOnce.exp("()")),
+          );
+        let (info, value', ty', cited') = run(lemmas);
+        let ctx_at = e =>
+          Statics.Map.ctx_of(Exp.rep_id(e), info) |> Option.value_exn;
+        let (given, ctx) = (ctx_at(last(prelude)), ctx_at(shown));
+        QuickAndSlow.reach(silent);
+        if (cited') {
+          QuickAndSlow.reach(citing);
+        };
+        if (List.exists(
+              Ctx.added_bindings(ctx, given).entries,
+              ~f=
+                fun
+                | ConstructorEntry({ name, _ }) =>
+                  Option.is_some(Ctx.lookup_ctr(given, name))
+                | VarEntry(_)
+                | TVarEntry(_)
+                | LivelitEntry(_)
+                | TheoremEntry(_) => false,
+            )) {
+          QuickAndSlow.reach(again);
+        };
+        let show = (value, ty, cited) =>
+          Printf.sprintf(
+            "%s : %s, fact cited: %b",
+            QCheck_Util.show_core_exp(value),
+            Typ.pretty_print(ty),
+            cited,
+          );
+        Equality.semantic.exp(value, value')
+        && Typ.equal_up_to_aliases(ctx, ty, ty')
+        && Bool.equal(cited, cited')
+        || QCheck.Test.fail_reportf(
+             "%s\nnot %s",
+             show(value', ty', cited'),
+             show(value, ty, cited),
            );
       };
-      let after = lemmas =>
-        Web.TheoremExerciseMode.stitch(
-          ~prelude=AtOnce.exp(prelude(ours)),
-          ~lemmas=AtOnce.exp(lemmas),
-          ~theorem=goal,
-        );
-      let expected = result(snd(after("()")));
-      let (scratch, whole) = after(text(theirs));
-      let unprotected = Web.EditorUtil.append_exp(scratch, goal);
-      if (!String.equal(result(unprotected), expected)) {
-        QuickAndSlow.reach(changed);
-      };
-      String.equal(result(whole), expected)
-      || QCheck.Test.fail_reportf("%s, not %s", result(whole), expected);
     },
   );
 };
@@ -310,146 +403,221 @@ k(false); h(true)|},
         );
       },
     ),
-    test_case("only the instructor can set the goal", `Quick, () =>
-      same_goal(
-        reverse_reverse(),
-        [
-          "let rev = 0 in ?",
-          "let rev = fun xs -> [] in ?",
-          "let rev(xs) = [] in ?",
-          "let (rev : Bool) = false in ?",
-          "let (n, rev) = (1, false) in ?",
-          "module rev = { let n = 1 } in ?",
-          "module rev = { type T = Int } in let rev = 1 in ?",
-          "type rev = Bool in ?",
-          "theorem rev_rev = false in ?",
-          "let snoc = 0 in let rev = 1 in ?",
-        ],
-      )
-    ),
     test_case(
-      "the learner can still use an untouched definition",
+      "a name that means something else is refused",
       `Quick,
       () => {
-        let exercise = reverse_reverse();
+        let ours = xs =>
+          Some(
+            "This exercise already defines " ++ xs ++ " Choose another name.",
+          );
+        let use =
+          Some(
+            "This `use` changes what the goal means. Put it inside a definition.",
+          );
+        let rev = {|let rev = fun x : Int -> x in |};
         List.iter(
           [
-            "let snoc = 0 in ?",
-            "type rev = Bool in ?",
-            "theorem rev = true in ?",
-            "let f = fun rev -> rev in ?",
-            "let f(rev) = rev in ?",
-            "let n = (let rev = 2 in rev) in ?",
+            (rev, "let rev = 0 in ?", ours("`rev`.")),
+            (rev, "let (n, rev) = (1, false) in ?", ours("`rev`.")),
+            (rev, "let rev(xs) = [] in ?", ours("`rev`.")),
+            (rev, "module rev = { let n = 1 } in ?", ours("`rev`.")),
+            (
+              rev ++ "let n = 1 in ",
+              "let n = 0 in let rev = n in ?",
+              Some(
+                "This exercise already defines `n`, `rev`. Choose other names.",
+              ),
+            ),
+            (rev, "theorem rev = true in ?", None),
+            (rev, "let f(rev) = rev in ?", None),
+            (rev, "let n = (let rev = 2 in rev) in ?", None),
+            ("let length = 0 in ", "let length = 1 in ?", ours("`length`.")),
+            (
+              "",
+              "let length = 1 in ?",
+              Some("`length` is already defined. Choose another name."),
+            ),
+            (
+              "",
+              "type Option = Int in let length = 1 in ?",
+              Some(
+                "`Option`, `length` are already defined. Choose other names.",
+              ),
+            ),
+            ("type T = + A(Int) in ", "type T = Int in ?", ours("`T`.")),
+            (
+              "type T = + A(Int) in ",
+              "module T = { type X = Int } in ?",
+              ours("`T`."),
+            ),
+            ("type T = + A(Int) in ", "module T = { let n = 1 } in ?", None),
+            ("type T = + A(Int) in ", "type V = T in ?", None),
+            ("type T = + A(Int) in ", "type V = + B in ?", None),
+            ("type T = + A + B(T) in ", "type V = T in ?", None),
+            ("type T(a) = + A(a) in ", "type V(b) = T(b) in ?", None),
+            (
+              "type T = + A(Int) in ",
+              "type V = + A(Bool) in ?",
+              ours("`A`."),
+            ),
+            (
+              "type T = + A(Int) in type U = + A(Bool) in ",
+              "type V = T in ?",
+              ours("`A`."),
+            ),
+            (
+              "type T = + A in ",
+              "module A = { let n = 0 } in ?",
+              ours("`A`."),
+            ),
+            (
+              "type T = + A in module A = { let n = 0 } in ",
+              "type V = T in ?",
+              ours("`A`."),
+            ),
+            ("", "use Nat in ?", use),
+            ("use Nat in ", "use Int in use Nat in ?", None),
+            ("use Nat in ", "let n = (use Int in 1) in ?", None),
+            ("use Nat in ", "use Int in ?", use),
           ],
-          ~f=source =>
-          base_case(
-            enter(exercise, "theorem rev_nil = rev([]) == [] in " ++ source),
+          ~f=((prelude, lemmas, expected)) =>
+          check(
+            option(string),
+            prelude ++ lemmas,
+            expected,
+            message(
+              ~prelude=AtOnce.exp(prelude ++ "?"),
+              AtOnce.exp(lemmas),
+            ),
           )
         );
       },
     ),
     test_case(
-      "restoring rev leaves a lemma about snoc available",
+      "a lemma about a module is cited after an alias of a type",
       `Quick,
       () => {
-        let (prelude, _) = reverse_reverse();
-        let goal = AtOnce.exp("theorem g = snoc([],1) == [1] in ()");
-        let (_, _, exp) as proof =
-          enter(
-            (prelude, goal),
-            "theorem snoc_nil = snoc([],1) == [1] in let rev = 0 in ?",
-          );
-        let result = rewrite(proof, "snoc_nil", lhs(exp));
-        let (l, r) = Test_ProofCtx.sides(result);
-        check(
-          bool,
-          "snoc_nil rewrites the goal",
-          true,
-          Equality.semantic.exp(l, r),
+        let exercise = (
+          AtOnce.exp("type T = Int in module M = { let n = 1 } in ?"),
+          AtOnce.exp("theorem g = M.n == 1 in ()"),
+        );
+        let (_, _, goal) as proof =
+          enter(exercise, "theorem h = M.n == 1 in type U = T in ?");
+        ignore(rewrite(proof, "h", lhs(goal)));
+      },
+    ),
+    test_case(
+      "no exercise starts with lemmas that are refused",
+      `Quick,
+      () => {
+        check(bool, "exercises", false, List.is_empty(theorem_exercises));
+        List.iter(theorem_exercises, ~f=spec =>
+          check(
+            option(string),
+            spec.title,
+            None,
+            message(~prelude=term(spec.prelude), term(spec.lemmas)),
+          )
         );
       },
     ),
     test_case(
-      "restoring one name leaves a lemma about another available",
+      "a refused name is reported at the lemmas and by the grader, and nothing is proved",
       `Quick,
       () => {
-        let prelude =
-          AtOnce.exp(
-            "let x = 1 in let x = 2 in let f = fun (n : Int) -> n in let y = 0 in ?",
+        let spec: Web.TheoremExercise.spec =
+          List.find_exn(theorem_exercises, ~f=spec =>
+            String.equal(spec.module_name, "Ex_ReverseReverse")
           );
-        let goal =
-          AtOnce.exp("theorem g = forall n : Int -> f(n) == n in ()");
-        let (_, _, exp) as proof =
-          enter(
-            (prelude, goal),
-            "theorem h = forall n : Int -> f(n) == n in let y = 1 in ?",
-          );
-        ignore(rewrite(proof, "h", lhs(exp)));
+        let model = lemmas => {
+          let base = Web.TheoremExerciseMode.Model.of_spec(spec);
+          let cell = Test_LineNumbers.cell(lemmas);
+          let (scratch, whole) =
+            Web.TheoremExerciseMode.stitch(
+              ~prelude=term(spec.prelude),
+              ~lemmas=term(cell.editor.editor.state.zipper),
+              ~theorem=term(spec.theorem),
+            );
+          let calculate = (cell, term) =>
+            Web.CellEditor.Update.calculate(
+              ~settings=Web.Settings.Model.init.core,
+              ~is_edited=true,
+              ~stitch=_ => term,
+              ~queue_worker=None,
+              cell,
+            );
+          {
+            ...base,
+            cells: {
+              prelude: calculate(base.cells.prelude, term(spec.prelude)),
+              lemmas: calculate(cell, scratch),
+              theorem: calculate(base.cells.theorem, whole),
+            },
+          };
+        };
+        let shown = model =>
+          Web.TheoremExerciseMode.View.view(
+            ~globals=Test_LineNumbers.globals(~line_numbers=false),
+            ~take_focus=_ => Ui_effect.Ignore,
+            ~inject=_ => Ui_effect.Ignore,
+            ~inject_explainthis=_ => Ui_effect.Ignore,
+            ~selection=None,
+            model,
+          )
+          |> Test_LineNumbers.html;
+        let summary = model =>
+          Web.GradeExercise.grade_theorem(
+            spec,
+            Web.TheoremExerciseMode.Model.persist(model),
+          ).
+            summary;
+        let text = "This exercise already defines `rev`. Choose another name.";
+        List.iter(
+          [("let rev = 0 in ?", true), ("let mine = 0 in ?", false)],
+          ~f=((lemmas, refused)) => {
+            let model = model(lemmas);
+            let shows = selector =>
+              Test_LineNumbers.renders(selector, shown(model));
+            check(bool, "line, " ++ lemmas, refused, shows(".cell-error"));
+            check(bool, "proof, " ++ lemmas, !refused, shows(".theorems"));
+            check(
+              bool,
+              "grader, " ++ lemmas,
+              refused,
+              String.is_substring(summary(model), ~substring=text),
+            );
+          },
+        );
       },
     ),
-    test_case("a type declared by the instructor is protected too", `Quick, () =>
-      same_goal(
-        (
-          AtOnce.exp("type T = Int in ?"),
-          AtOnce.exp("theorem g = (1 : T) == 1 in ()"),
-        ),
-        ["type T = Bool in ?", "module T = {type X = Int} in ?"],
-      )
-    ),
-    test_case("the instructor's constructors are protected too", `Quick, () =>
-      List.iter(
-        [
-          (
-            "type T = + A(Int) in ?",
-            "theorem g = A(1) == A(1) in ()",
-            [
-              "type U = + A(Bool) in ?",
-              "type U = + B + A(Bool) in ?",
-              "type U(a) = + A(a) in ?",
-              "type S = + A(Bool) in type U = S in ?",
-              "type T = Int in ?",
-            ],
-          ),
-          (
-            "type S = + A(Int) in type T = S in type U = + A(Bool) in ?",
-            "theorem g = A(true) == A(true) in ()",
-            ["type T = Int in ?", "type V = T in ?", "type V = + A in ?"],
-          ),
-          (
-            "type S = + A(Int) in type T = S in ?",
-            "theorem g = A(1) == A(1) in ()",
-            ["module A = { let n = 0 } in ?"],
-          ),
-          (
-            "module A = { let n = 1 } in ?",
-            "theorem g = A.n == 1 in ()",
-            ["type U = + A in ?", "type S = + A in type U = S in ?"],
-          ),
-        ],
-        ~f=((prelude, goal, sources)) =>
-        same_goal((AtOnce.exp(prelude), AtOnce.exp(goal)), sources)
-      )
-    ),
     test_case(
-      "a definition is put back with the names it was written under",
+      "each proof is asked for once",
       `Quick,
-      () =>
-      List.iter(
-        [
-          (
-            "let a = 1 in let f = fun x -> x + a in let a = true in ?",
-            "theorem g = f(1) == 2 in ()",
-            ["let f = 0 in ?", "let a = 0 in ?", "let (f, a) = (0, 0) in ?"],
-          ),
-          (
-            "type T = Int in let f = fun x : T -> x in type T = Bool in ?",
-            "theorem g = (f(1), true : T) == (1, true) in ()",
-            ["let f = 0 in ?", "type T = String in ?"],
-          ),
-        ],
-        ~f=((prelude, goal, sources)) =>
-        same_goal((AtOnce.exp(prelude), AtOnce.exp(goal)), sources)
-      )
+      () => {
+        /* A theorem inside a definition, #3854 */
+        let prelude =
+          AtOnce.exp(
+            "let a = theorem t = true in theorem u = true in 1 in ?",
+          );
+        let theorem = AtOnce.exp("theorem g = a == 1 in ()");
+        let (_, whole) =
+          Web.TheoremExerciseMode.stitch(
+            ~prelude,
+            ~lemmas=AtOnce.exp("let a = 2 in ?"),
+            ~theorem,
+          );
+        let (_, state) =
+          Evaluator.evaluate(~env=Builtins.env_init, snd(statics(whole)));
+        check(
+          list(string),
+          "theorems",
+          ["g", "t", "u"],
+          EvaluatorState.get_theorems(state)
+          |> List.map(~f=((_, name, _, _)) => name)
+          |> List.sort(~compare=String.compare),
+        );
+      },
     ),
   ],
 );

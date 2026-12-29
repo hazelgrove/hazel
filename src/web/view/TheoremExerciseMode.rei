@@ -34,6 +34,8 @@ module Model: {
   let export_module: t => string;
   let get_problem_editors:
     t => list((option(string), list(CodeEditable.Model.t)));
+  /* That the lemmas change what the goal means (Redefinitions.message) */
+  let redefinitions: t => option(string);
 };
 /* The programs for the lemmas cell and the instructor's goal. */
 let stitch:
