@@ -7300,9 +7300,12 @@ let close_paths =
               () => {
                 let ty = map_names(~paths=true, ~f=go, ty);
                 switch (term_of(ty)) {
-                /* What a type function gives, and not its definition applied: that
-                   would hold the definitions of all that it mentions. */
-                | TypParamAp(_, arg) when is_applied_there(ty) || loses(arg) =>
+                /* A type application or projection may discard the
+                   only reference to a departing owner. Read the
+                   result before requiring a path out for that owner. */
+                | TypParamAp(_, arg)
+                | ProdProjection(arg, _)
+                    when is_applied_there(ty) || loses(arg) =>
                   let given = weak_head_normalize(inner, ty);
                   is_applied_there(given) || fast_equal(given, ty)
                     ? continue(ty) : go(given);
