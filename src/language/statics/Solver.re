@@ -763,7 +763,19 @@ let solve =
         switch (met(ctx, id, cell, ty)) {
         | Error(_) => ()
         | Ok((ty, parts)) =>
-          set_state(id, cell, Bound(ty));
+          /* A written ? inside an argument is already an answer,
+             even in a list or tuple literal. A missing element type
+             in [] is internal and can still take the expectation.
+             In both cases pass on equations for open parts. */
+          let supplied = List.exists(parts, ~f=((_, given: Typ.t, _)) =>
+            switch (given.term) {
+            | Unknown(Hole(_)) => true
+            | _ => false
+            }
+          );
+          if (!supplied) {
+            set_state(id, cell, Bound(ty));
+          };
           List.iter(parts, ~f=((ctx, part1, part2)) =>
             agree(ctx, part1, part2)
           );
