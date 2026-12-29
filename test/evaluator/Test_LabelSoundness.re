@@ -4428,9 +4428,8 @@ let tests = (
                   None,
                 )
               );
-            let before = IdTagged.built^;
-            let (map, _) = statics(exp);
-            let nodes = IdTagged.built^ - before;
+            let ((map, _), nodes) =
+              WorkCount.nodes_built(() => statics(exp));
             check(bool, "no errors", false, has_errors(map));
             check(
               bool,

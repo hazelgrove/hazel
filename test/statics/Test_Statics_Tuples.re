@@ -102,9 +102,9 @@ module LetPatternLabels = {
               "(let x : (a=Int) = if true then " ++ value ++ " else 2 in x.a)"
             )
             |> parse_exp;
-          let before = IdTagged.built^;
-          let _ = statics(program);
-          Float.of_int(IdTagged.built^ - before);
+          Float.of_int(
+            snd(WorkCount.nodes_built(() => ignore(statics(program)))),
+          );
         };
         check(
           Alcotest.bool,
@@ -129,9 +129,9 @@ module LetPatternLabels = {
             parse_exp(
               "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 0 end",
             );
-          let before = IdTagged.built^;
-          let _ = statics(program);
-          Float.of_int(IdTagged.built^ - before);
+          Float.of_int(
+            snd(WorkCount.nodes_built(() => ignore(statics(program)))),
+          );
         };
         check(
           Alcotest.bool,
@@ -1261,10 +1261,13 @@ let tests = (
     ),
     /* Each lift analyzes the value once, so nesting is linear. */
     test_case(
-      "Lifting a list builds linearly many nodes in the depth",
-      `Quick,
-      () => {
-        let work = depth => {
+      "Lifting a list builds linearly many nodes in the depth", `Quick, () =>
+      WorkCount.check_growth(
+        ~n=5,
+        ~growth=3,
+        ~strict=true,
+        ~what="nodes",
+        depth => {
           let typ =
             List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
               "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
@@ -1272,18 +1275,9 @@ let tests = (
           let values = EditorWork.items("[", "]", 30);
           let exp =
             parse_exp("let p : " ++ typ ++ " = " ++ values ++ " in 0");
-          let before = IdTagged.built^;
-          ignore(statics(exp));
-          IdTagged.built^ - before;
-        };
-        let (small, large) = (work(5), work(10));
-        check(
-          Alcotest.bool,
-          Printf.sprintf("nodes at depth 5 and 10: %d and %d", small, large),
-          true,
-          small > 0 && large < 3 * small,
-        );
-      },
+          snd(WorkCount.nodes_built(() => ignore(statics(exp))));
+        },
+      )
     ),
     test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",

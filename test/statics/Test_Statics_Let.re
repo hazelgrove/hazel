@@ -12,43 +12,31 @@ let checks_bounded_work =
       name,
       program: int => Exp.t,
     ) =>
-  Alcotest.test_case(
-    name,
-    speed,
-    () => {
-      let work = d => {
+  Alcotest.test_case(name, speed, () =>
+    WorkCount.check_growth(
+      ~n=depth,
+      ~growth,
+      ~what="nodes",
+      d => {
         let exp = program(d);
-        let before = IdTagged.built^;
-        let s = statics_unchecked(exp);
-        (s, exp, IdTagged.built^ - before);
-      };
-      let (_, _, small) = work(depth);
-      let (s, exp, large) = work(2 * depth);
-      Alcotest.check(
-        Alcotest.bool,
-        "no static errors",
-        well_typed,
-        List.is_empty(errors(s)),
-      );
-      Alcotest.check(
-        Alcotest.option(testable_typ),
-        "type",
-        Some(int()),
-        synthesized_type(s, exp),
-      );
-      Alcotest.check(
-        Alcotest.bool,
-        Printf.sprintf(
-          "nodes at depth %d and %d: %d and %d",
-          depth,
-          2 * depth,
-          small,
-          large,
-        ),
-        true,
-        small > 0 && large <= growth * small,
-      );
-    },
+        let (s, nodes) = WorkCount.nodes_built(() => statics_unchecked(exp));
+        if (d == 2 * depth) {
+          Alcotest.check(
+            Alcotest.bool,
+            "no static errors",
+            well_typed,
+            List.is_empty(errors(s)),
+          );
+          Alcotest.check(
+            Alcotest.option(testable_typ),
+            "type",
+            Some(int()),
+            synthesized_type(s, exp),
+          );
+        };
+        nodes;
+      },
+    )
   );
 
 /* Nested let-bound functions, each holding the next
