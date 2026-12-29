@@ -3247,7 +3247,7 @@ let closed_item = (~complete, ~last, item) => {
    same context permit reuse. Reloading the same ids gives new objects. */
 let memoize = () => {
   let memo = PhysMemo.create();
-  (~sort, ~last, ~ids, pieces, ~read) =>
+  (~sort, ~last, ~requests, pieces, ~read) =>
     switch (pieces) {
     | [] => read()
     | [first, ..._] =>
@@ -3259,10 +3259,11 @@ let memoize = () => {
             && Bool.equal(was_last, last)
             && Segment.ptr_eq(old, pieces) => result
       | _ =>
+        /* An item depends on the whole input only if it or one of
+           its children asked for an unused id during this read. */
+        let before = requests^;
         let result = read();
-        /* An id must be free in the entire program. A piece that
-           requested one is unsafe to reuse in another context. */
-        if (!Lazy.is_val(ids)) {
+        if (requests^ == before) {
           slot := Some((sort, last, pieces, result));
         };
         result;
@@ -3308,12 +3309,16 @@ let open_level = (~reserve_id, ~complete, ~sort, seg) => {
 let make_completer = (~on_read=() => (), ()) => {
   let cached = memoize();
   (~sort, seg) => {
-    let ids = lazy(reserve_ids(seg));
-    let reserve_id = base => Lazy.force(ids, base);
+    let reserve = reserve_ids(seg);
+    let requests = ref(0);
+    let reserve_id = base => {
+      incr(requests);
+      reserve(base);
+    };
     let rec complete = (~sort, seg: Segment.t) => {
       let read = (~last, item, f) =>
         cached(
-          ~ids,
+          ~requests,
           ~sort,
           ~last,
           item,

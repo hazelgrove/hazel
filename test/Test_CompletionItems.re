@@ -260,6 +260,15 @@ let reserved_case = () => {
         children: [rules],
       });
     let source = last => [first, semi, Piece.Tile(last)];
+    let count = counted(~sort=Exp);
+    let repeated = source(two);
+    ignore(count(repeated));
+    check(
+      int,
+      "only the wrapper and its item need reading again",
+      2,
+      count(repeated),
+    );
     let initial = complete_items(~sort=Exp, source(two));
     let wrapper = List.hd_exn(initial.shard_records).tile_id;
     let changed =
