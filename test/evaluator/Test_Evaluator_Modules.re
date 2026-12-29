@@ -211,5 +211,20 @@ let tests = (
     test_module_keyword_sig_annotated,
     test_module_in_sig,
     test_module_of_one_value,
+    test_case(
+      "A module member names its whole value",
+      `Quick,
+      () => {
+        parse_and_evaluate_test("3", "module M = { let a = (a=3) } in M.a.a");
+        parse_and_evaluate_test(
+          "3",
+          "module M = { let (a) = (a=3) } in M.a.a",
+        );
+        parse_and_evaluate_test(
+          "1",
+          "module M = { module M = { let a = 1 } } in M.M.a",
+        );
+      },
+    ),
   ],
 );

@@ -57,10 +57,8 @@ let elab_type_of =
 
 /* Property: running statics on the elaborated expression yields a type
    consistent with that of the original expression. It is often another, as one
-   of the two says `?` for a part that the other knows:
-   - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
-   - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
-   - `let f = fun x -> f in f`: `? -> ?` and `?`
+   of the two says `?` for a part that the other knows. For example,
+   `let f = fun x -> f in f` gives `? -> ?` and `?`.
 
    With `exactly` they are to be the same. Gives whether there were two types to
    compare. */
@@ -116,7 +114,6 @@ let elaboration_law = (~quick, ~count, name, programs) => {
 };
 
 let elaboration_laws =
-  /* Without what Test_Evaluator_Properties has as a known fault */
   elaboration_law(
     ~quick=2,
     ~count=1000,
@@ -124,7 +121,6 @@ let elaboration_laws =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
     }),
   )
   @ elaboration_law(

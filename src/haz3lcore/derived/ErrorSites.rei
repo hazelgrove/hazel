@@ -1,6 +1,6 @@
-/* Where the editor shows what statics marked: falling back to the nearest
-   measured ancestor for projector-folded syntax, and drawing enclosing tuple
-   parentheses alongside the tuple's own mark. */
+/* A hidden type abstraction's mark goes on its visible body. Syntax folded
+   away altogether uses the nearest measured ancestor. Enclosing tuple
+   parentheses are drawn alongside the tuple's own mark. */
 
 let located:
   (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
