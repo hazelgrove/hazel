@@ -2589,8 +2589,7 @@ let tests = (
           )
           && String.is_substring(plain_msg, ~substring="B"),
         );
-        let ctr_msg =
-          render_unmatched(tag ++ "case C(B) | C(A) => 0 end");
+        let ctr_msg = render_unmatched(tag ++ "case C(B) | C(A) => 0 end");
         check(
           bool,
           "constructor dynamic unmatched message: " ++ ctr_msg,
