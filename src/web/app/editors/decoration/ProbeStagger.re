@@ -10,7 +10,7 @@ open Virtual_dom.Vdom;
    the result. A single pass terminates because displays only ever move
    right.
 
-   It runs from after_display without reading layout: widths and heights
+   It runs once after layout. Widths and heights
    come from the rendered DOM, read once a display first shows and again
    when AfterLayout's observer reports its size changed, and positions are
    patched before paint. The pass is solved PER code container, each
@@ -110,65 +110,53 @@ let pending_shift = (el: Js.t(Dom_html.element)): float =>
   | None => 0.
   };
 
-let read_size = (el: Js.t(Dom_html.element)): (float, float) => {
-  let rect = Util.AfterLayout.bounds(el);
-  (Js.to_float(rect##.width), Js.to_float(rect##.height));
+/* A first report can be absent for a 0 by 0 box. Measure it here as
+   well as the boxes whose size the observer has invalidated. */
+let size = el => {
+  let d = display(el);
+  switch (d.size) {
+  /* An element mounted after registration has no observer yet. Do not
+     mark it measured, or the next render would skip its subscription. */
+  | Unwatched => None
+  | Measured(w, h) => Some((w, h))
+  | Waiting =>
+    let rect = Util.AfterLayout.bounds(el);
+    let w = Js.to_float(rect##.width);
+    let h = Js.to_float(rect##.height);
+    d.size = Measured(w, h);
+    Some((w, h));
+  };
 };
 
-/* the container's displays, and those whose size isn't known yet */
-let items_of_container =
-    (container: Js.t(Dom_html.element))
-    : (list(item), list(Js.t(Dom_html.element))) => {
+let items_of_container = container => {
   let nodes = Util.JsUtil.by_class(container, "offside-wrapper");
-  let items = ref([]);
-  let unknown = ref([]);
-  for (i in 0 to nodes##.length - 1) {
-    switch (Js.Opt.to_option(nodes##item(i))) {
-    | Some(el) =>
-      let attr = (a: string): option(int) =>
-        Js.Opt.case(
-          el##getAttribute(Js.string(a)),
-          () => None,
-          s => int_of_string_opt(Js.to_string(s)),
-        );
-      switch (attr("data-row"), attr("data-ocol"), display(el).size) {
-      | (Some(row), Some(origin_col), Measured(w_px, h_px)) =>
-        items :=
-          [
-            {
-              row,
-              origin_col,
-              el,
-              w_px,
-              h_px,
-            },
-            ...items^,
-          ]
-      | (Some(_), Some(_), Unwatched | Waiting) =>
-        unknown := [el, ...unknown^]
-      | (None, _, _)
-      | (_, None, _) => ()
-      };
-    | None => ()
-    };
-  };
-  (
-    List.sort(
-      ~compare=
-        (a: item, b: item) =>
-          a.row == b.row
-            ? compare(a.origin_col, b.origin_col) : compare(a.row, b.row),
-      items^,
-    ),
-    unknown^,
-  );
+  List.init(nodes##.length, ~f=i => Js.Opt.to_option(nodes##item(i)))
+  |> List.filter_opt
+  |> List.filter_map(~f=el => {
+       let attr = a =>
+         Js.Opt.to_option(el##getAttribute(Js.string(a)))
+         |> Option.bind(~f=s => int_of_string_opt(Js.to_string(s)));
+       open Util.OptUtil.Syntax;
+       let* row = attr("data-row");
+       let* origin_col = attr("data-ocol");
+       let+ (w_px, h_px) = size(el);
+       {
+         row,
+         origin_col,
+         el,
+         w_px,
+         h_px,
+       };
+     })
+  |> List.sort(~compare=(a: item, b: item) =>
+       a.row == b.row
+         ? compare(a.origin_col, b.origin_col) : compare(a.row, b.row)
+     );
 };
 
 /* each display's place, as a left in px */
-let solve =
-    (~font_metrics: FontMetrics.t, container, items: list(item))
-    : list((Js.t(Dom_html.element), string)) => {
-  let placed = ref([]);
+let solve = (~font_metrics: FontMetrics.t, container) => {
+  let items = items_of_container(container);
   if (!List.is_empty(items)) {
     let row_ends = row_ends_of_container(container);
     let row_end = (r: int): int =>
@@ -217,79 +205,55 @@ let solve =
           );
           let left_px =
             font_metrics.col_width *. float_of_int(x^ - it.origin_col);
-          placed := [(it.el, sprintf("%.1fpx", left_px)), ...placed^];
+          display(it.el).next_left = Some(sprintf("%.1fpx", left_px));
           occupied := [(last_row, x^, x^ + w_cols), ...occupied^];
         },
       items,
     );
   };
-  placed^;
-};
-
-let place = ((el: Js.t(Dom_html.element), left: string)): unit => {
-  let left = Js.string(left);
-  /* JS strings: `phys_equal` is JS's strict equality, which compares
-     primitive strings by value */
-  if (!phys_equal(el##.style##.left, left)) {
-    el##.style##.left := left;
-  };
 };
 
 let metrics = ref(FontMetrics.init);
-
-/* Visits every container's displays in document order (an editor nested
-   in a drawer comes after, and has the last word on its own); returns the
-   displays whose size isn't known yet, whose containers it skips */
-let place_all = (place): list(Js.t(Dom_html.element)) => {
-  let containers =
-    Dom_html.document##getElementsByClassName(Js.string("code-container"));
-  let unknown = ref([]);
-  for (i in 0 to containers##.length - 1) {
-    Js.Opt.iter(containers##item(i), c =>
-      switch (items_of_container(c)) {
-      | (items, []) =>
-        List.iter(~f=place, solve(~font_metrics=metrics^, c, items))
-      | (_, [_, ..._] as els) => unknown := els @ unknown^
-      }
-    );
-  };
-  unknown^;
-};
-
-/* One list for releasing subscriptions, including the displays still
-   waiting for their first measurement. Lookups during placement use the
-   per-element cells above. */
 let watched: ref(list(Js.t(Dom_html.element))) = ref([]);
 
-let measure = els =>
-  switch (els) {
-  | [] => (() => ())
-  | [_, ..._] =>
-    List.iter(els, ~f=el =>
-      if (Util.JsUtil.connected(el)) {
-        let (w, h) = read_size(el);
-        display(el).size = Measured(w, h);
-      }
-    );
-    ignore(place_all(((el, left)) => display(el).next_left = Some(left)));
-    (
-      () =>
-        List.iter(
-          watched^,
-          ~f=el => {
-            let d = display(el);
-            Option.iter(
-              d.next_left,
-              ~f=left => {
-                d.next_left = None;
-                place((el, left));
-              },
-            );
-          },
-        )
-    );
+/* The last container to place a nested display is its own. ScrollWidth
+   can use that position before either client writes. */
+let arrange = () => {
+  let containers =
+    Dom_html.document##getElementsByClassName(Js.string("code-container"));
+  for (i in 0 to containers##.length - 1) {
+    Js.Opt.iter(containers##item(i), solve(~font_metrics=metrics^));
   };
-let watcher = Util.AfterLayout.watcher(Place, measure);
+  () =>
+    List.iter(
+      watched^,
+      ~f=el => {
+        let d = display(el);
+        Option.iter(
+          d.next_left,
+          ~f=left => {
+            d.next_left = None;
+            let left = Js.string(left);
+            if (!Js.equals(el##.style##.left, left)) {
+              el##.style##.left := left;
+            };
+          },
+        );
+      },
+    );
+};
+
+/* Size notifications precede the render request in the same batch.
+   On a resize alone the observer supplies the request too. */
+let requested = ref(false);
+let watcher =
+  Util.AfterLayout.watcher(
+    Place,
+    els => {
+      List.iter(els, ~f=el => display(el).size = Waiting);
+      requested^ ? () => () : arrange();
+    },
+  );
 
 let release_detached = () =>
   if (!List.for_all(watched^, ~f=Util.JsUtil.connected)) {
@@ -307,39 +271,35 @@ let release_detached = () =>
       );
   };
 
-/* Watchers read first. Only the displays that received no report
-   (including 0×0 ones) still need measuring in the scheduled read. */
-let measure_new =
+let request =
   Util.AfterLayout.prepare(
     Place,
     () => {
+      requested := false;
       release_detached();
-      List.filter(watched^, ~f=el =>
-        switch (display(el).size) {
-        | Waiting => true
-        | Unwatched
-        | Measured(_) => false
-        }
-      )
-      |> measure;
+      arrange();
     },
   );
 
 let update = (~font_metrics: FontMetrics.t): unit => {
   metrics := font_metrics;
   release_detached();
-  if (Dom_html.document##getElementsByClassName(Js.string("offside-wrapper"))##.length
-      > 0) {
-    List.iter(place_all(place), ~f=el =>
-      switch (display(el).size) {
-      | Waiting
-      | Measured(_) => ()
-      | Unwatched =>
-        display(el).size = Waiting;
-        watched := [el, ...watched^];
-        Util.AfterLayout.watch(watcher, el);
-        measure_new();
-      }
-    );
+  let nodes =
+    Dom_html.document##getElementsByClassName(Js.string("offside-wrapper"));
+  if (nodes##.length > 0) {
+    for (i in 0 to nodes##.length - 1) {
+      Js.Opt.iter(nodes##item(i), el =>
+        switch (display(el).size) {
+        | Measured(_)
+        | Waiting => ()
+        | Unwatched =>
+          display(el).size = Waiting;
+          watched := [el, ...watched^];
+          Util.AfterLayout.watch(watcher, el);
+        }
+      );
+    };
+    requested := true;
+    request();
   };
 };

@@ -392,30 +392,44 @@ let update_probes = () =>
 
 let probes = () => {
   let container = Js.Unsafe.fun_call(make_container, [||]);
+  let current = ref(container);
   let el = Js.Unsafe.get(container, "display");
   let resized = [el];
-  let count = () => Js.Unsafe.get(Js.Unsafe.get(el, "observers"), "size");
+  let observers = Js.Unsafe.eval_string("el => el.observers?.size ?? 0");
+  let count = el => Js.Unsafe.fun_call(observers, [|Js.Unsafe.inject(el)|]);
   let reads = () => Js.Unsafe.get(el, "reads");
   let left = () =>
     Js.to_string(Js.Unsafe.get(Js.Unsafe.get(el, "style"), "left"));
   with_elements(
     cls =>
       switch (cls) {
-      | "code-container" => [container]
-      | "offside-wrapper" when Js.to_bool(Js.Unsafe.get(el, "isConnected")) => [
-          el,
-        ]
+      | "code-container" => [current^]
+      | "offside-wrapper" =>
+        let live = Js.Unsafe.get(current^, "display");
+        Js.to_bool(Js.Unsafe.get(live, "isConnected")) ? [live] : [];
       | _ => []
       },
     () => {
       update_probes();
-      check(int, "subscribed before layout", 1, count());
+      check(int, "subscribed before layout", 1, count(el));
       check(int, "no layout yet", 0, reads());
       /* A hidden tab may render and remove a display without laying it out. */
       Js.Unsafe.set(el, "isConnected", Js._false);
+      current := Js.Unsafe.fun_call(make_container, [||]);
+      let replacement = Js.Unsafe.get(current^, "display");
       layout();
-      check(int, "detached before first pass", 0, count());
+      check(int, "detached before first pass", 0, count(el));
       check(int, "never measured dead node", 0, reads());
+      update_probes();
+      layout(~resized=[replacement], ());
+      check(
+        int,
+        "the replacement gets its own observer",
+        1,
+        count(replacement),
+      );
+      Js.Unsafe.set(replacement, "isConnected", Js._false);
+      current := container;
       Js.Unsafe.set(el, "isConnected", Js._true);
       update_probes();
       layout(~resized, ());
@@ -435,7 +449,7 @@ let probes = () => {
       check(int, "line edit reuses size", 2, reads());
       Js.Unsafe.set(el, "isConnected", Js._false);
       update_probes();
-      check(int, "release on removal", 0, count());
+      check(int, "release on removal", 0, count(el));
       Js.Unsafe.set(el, "isConnected", Js._true);
       Js.Unsafe.set(el, "height", 0);
       update_probes();
@@ -446,10 +460,13 @@ let probes = () => {
         3,
         reads(),
       );
+      let last = left();
       Js.Unsafe.set(container, "ends", Js.string("5,16"));
       Js.Unsafe.set(el, "height", 40);
       update_probes();
+      let pending = left();
       layout(~resized, ());
+      check(string, "no placement using the hidden size", last, pending);
       check(int, "first visible frame measures the display", 4, reads());
       check(
         string,
@@ -459,7 +476,7 @@ let probes = () => {
       );
       Js.Unsafe.set(el, "isConnected", Js._false);
       update_probes();
-      check(int, "visible subscription released", 0, count());
+      check(int, "visible subscription released", 0, count(el));
     },
   );
 };
