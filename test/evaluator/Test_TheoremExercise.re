@@ -449,6 +449,7 @@ module Session = {
   };
 
   let act = (model, action) => {
+Printf.printf("%s %.0f\n", "at", JsUtil.precise_timestamp());
     let updated = Mode.Update.update(~settings, action, model);
     updated.model |> calculate(~is_edited=updated.is_edit) |> answered;
   };
@@ -473,6 +474,7 @@ module Session = {
   /* A proof of a step of evaluation and one that cites a lemma. The caret is
      in the lemmas, after the name of a finished definition. */
   let proof = name => {
+Printf.printf("%s %.0f\n", "begin", JsUtil.precise_timestamp());
     let last = " = 1 in ?";
     let lemmas =
       "theorem assumed = forall xs : [Int] -> forall ys : [Int] -> (xs == ys) == true in let "
@@ -573,6 +575,7 @@ module Session = {
              };
            },
          );
+Printf.printf("%s %.0f\n", "end", JsUtil.precise_timestamp());fail("T");
     check(bool, "silent at the end", false, refused(last));
     check(
       option(pair(float(0.), float(0.))),
