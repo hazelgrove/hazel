@@ -7533,10 +7533,13 @@ and resolved_utyp_to_info_map_once =
           );
         | Some(ty') =>
           let (_, _, sites) = projection();
+          /* The definition is read through its owner, so I in
+             {type F(a)=[a];type I=F(Int)} is M.F(Int) until reduced. */
           let message =
             Message.WHNormalizedTo({
               unnormalized: ty,
-              whnormalized: ty',
+              whnormalized:
+                Typ.weak_head_normalize(~forms=seen.forms, ctx, ty'),
             });
           if (!List.is_empty(sites)) {
             circular(sites);
