@@ -1,0 +1,721 @@
+open Haz3lcore;
+module Fuzz = Test_RoundtripFuzz;
+
+let require = (property, holds) =>
+  if (!holds) {
+    Alcotest.fail(property);
+  };
+
+let layout_agrees = (msg, a: Measured.t, b: Measured.t) => {
+  require(msg ++ " tiles", Id.Map.equal(Poly.equal, a.tiles, b.tiles));
+  require(msg ++ " grout", Id.Map.equal(Poly.equal, a.grout, b.grout));
+  require(
+    msg ++ " secondary",
+    Id.Map.equal(Poly.equal, a.secondary, b.secondary),
+  );
+  require(
+    msg ++ " projectors",
+    Id.Map.equal(Poly.equal, a.projectors, b.projectors),
+  );
+  require(msg ++ " rows", Util.IntMap.equal(Poly.equal, a.rows, b.rows));
+  /* The end of every measured line is a synthetic break with a fresh id.
+     The map above still checks every real break by its id and position. */
+  let piece = (a, b) =>
+    Poly.equal(a, b) || Piece.is_linebreak(a) && Piece.is_linebreak(b);
+  require(
+    msg ++ " pieces",
+    List.equal(List.equal(piece), a.piece_rows, b.piece_rows),
+  );
+};
+
+/* Read the mounted nodes, independently of the row reservation.
+   Samples scroll after fifteen rows. Each proof and trace has a title. */
+module Drawn = {
+  module C = Web.CellEditor;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let settings = Web.Settings.Model.init;
+  let calc = (~mode=AutoProbe.Off, ~edited=true, ~tail_probe=false, ce) =>
+    C.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~drawers=true,
+      ~tail_probe,
+      ~autoprobe_mode=mode,
+      ~is_edited=edited,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+      ce,
+    );
+  let start = (~mode=?, z) =>
+    calc(~mode?, C.Model.mk(Editor.Model.mk(z, ~root=Exp)));
+  let update = (a, ce) => C.Update.update(~settings, a, ce).model;
+  let act = (~mode=?, a, ce) =>
+    calc(
+      ~mode?,
+      ~edited=Action.is_edit(a),
+      update(MainEditor(Perform(a)), ce),
+    );
+  let view = ce =>
+    C.View.view(
+      ~globals=Web.Globals.Model.init(~settings, ()),
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=_ => Ui_effect.Ignore,
+      ~selected=Some(MainEditor),
+      ~lines=true,
+      ~cull=false,
+      ~result_kind=`StatusLine,
+      ce,
+    )
+    |> H.unsafe_convert_exn;
+  let style = node =>
+    Test_ProbeDrawer.attribute(node, "style") |> Option.value_exn;
+  /* inner_text normalizes whitespace, including the newlines whose
+     number matters here. */
+  let rec breaks = (node: H.t) =>
+    switch (node) {
+    | Text(s) => String.count(s, ~f=Char.equal('\n'))
+    | Element({ children, _ }) => List.sum((module Int), children, ~f=breaks)
+    | Widget => 0
+    };
+  let projector_row = p => {
+    let top =
+      Stdlib.Scanf.sscanf(
+        style(p), "position: absolute; left: %fpx; top: %fpx;", (_, y) =>
+        y
+      );
+    let height = Web.FontMetrics.init.row_height;
+    let row = Float.iround_nearest_exn(top /. height);
+    require(
+      "projector is on its row",
+      Float.(abs(top -. of_int(row) *. height) < 0.001),
+    );
+    row;
+  };
+
+  /* A drawer starts one row below its source line, including any
+     intervening space that the preceding drawers already occupy. */
+  let mounted = (node, selector) =>
+    H.select(node, ~selector=".refractors .projector")
+    |> List.concat_map(~f=p =>
+         H.select(p, ~selector)
+         |> List.map(~f=d => {
+              let offset =
+                Stdlib.Scanf.sscanf(
+                  style(d),
+                  "position: absolute; top: %fpx;",
+                  Fn.id,
+                );
+              require(
+                "immediately below its owner",
+                Float.(
+                  abs(offset -. Web.FontMetrics.init.row_height) < 0.001
+                ),
+              );
+              (projector_row(p), d);
+            })
+       );
+
+  let inspect = (~step=0, ~proof=0, ce: C.Model.t) => {
+    let node = view(ce);
+    let m = ce.editor.editor.syntax.measured;
+    let numbers = Measured.line_numbers(m);
+    let expected = Array.create(~len=List.length(numbers), 0);
+    mounted(node, ".below-wrapper:not(.program-value)")
+    |> List.iter(~f=((r, drawer)) => {
+         let titles = H.select(drawer, ~selector=".steps-bar") |> List.length;
+         let n =
+           if (titles == 0) {
+             H.select(drawer, ~selector=".sample .value")
+             |> List.fold(~init=1, ~f=(n, v) => max(n, 1 + breaks(v)))
+             |> min(15);
+           } else {
+             /* Each displayed step has a code layer. Its hover cards
+                can contain other code, which does not occupy a line. */
+             let trace =
+               List.length(H.select(drawer, ~selector=".step-display"))
+               + List.sum(
+                   (module Int),
+                   H.select(
+                     drawer,
+                     ~selector=
+                       ".step-output > .code-editor > .code-container > .code",
+                   ),
+                   ~f=breaks,
+                 );
+             let measured =
+               Option.is_some(
+                 H.select_first(drawer, ~selector=".steps-drawer"),
+               )
+                 ? step : proof;
+             max(measured, titles + trace);
+           };
+         expected[r] = max(expected[r], n);
+       });
+    /* Empty rows have no line number. A later line or the end of the
+       document closes the gap; no drawable here means a gap of zero. */
+    let rec check = (r, lines) =>
+      switch (lines) {
+      | [] => ()
+      | [None, ..._] => Alcotest.fail("drawer above the first line")
+      | [Some(_), ...rest] =>
+        let (gap, rest) = List.split_while(rest, ~f=Option.is_none);
+        let actual = List.length(gap);
+        if (actual != expected[r]) {
+          Alcotest.failf(
+            "row %d: drew %d but reserved %d in %s",
+            r,
+            expected[r],
+            actual,
+            C.Model.to_string(ce),
+          );
+        };
+        check(r + actual + 1, rest);
+      };
+    check(0, numbers);
+    let syntax = ce.editor.editor.syntax;
+    layout_agrees(
+      "whole layout",
+      Measured.of_segment(
+        syntax.segment,
+        syntax.shape_map,
+        syntax.refractor_rows,
+      ),
+      m,
+    );
+  };
+  let samples = (ce: C.Model.t, id) =>
+    Id.Map.find(Web.EvalResult.Model.dynamics(ce.result), id)
+    |> Option.value(~default=[])
+    |> List.map(~f=Language.Sample.ref_of_sample);
+  let sample = (ce, id) => List.hd(samples(ce, id));
+  let show = (~mode=?, span, ce) =>
+    act(~mode?, Probe(ShowSteps(span)), ce);
+  /* The drawer and editable syntax space braces differently. The lexer
+     keeps the spelling and order of every token, including string contents. */
+  let tokens = text => {
+    let buffer = Lexing.from_string(text);
+    MenhirParser.Lexer.reset_delims();
+    let rec read = acc =>
+      switch (MenhirParser.Lexer.token(buffer)) {
+      | MenhirParser.Parser.EOF => List.rev(acc)
+      | _ => read([Lexing.lexeme(buffer), ...acc])
+      };
+    read([]);
+  };
+
+  /* The last line has exactly one value, equal to an unprobed evaluation. */
+  let displayed_value = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (expected, _) = Test_TailProbe.evaluate(z);
+    let ce =
+      C.Model.mk(Editor.Model.mk(z, ~root=Exp)) |> calc(~tail_probe=true);
+    let drawn = mounted(view(ce), ".below-wrapper.program-value");
+    let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
+    let values =
+      List.concat_map(drawn, ~f=((row, wrapper)) =>
+        H.select(wrapper, ~selector=".value")
+        |> List.map(~f=v =>
+             (
+               List.nth_exn(numbers, row),
+               tokens(
+                 String.chop_suffix_if_exists(
+                   H.inner_text(v),
+                   ~suffix="\xe2\x80\x8b",
+                 ),
+               ),
+             )
+           )
+      );
+    let last = 1 + String.count(src, ~f=Char.equal('\n'));
+    Alcotest.(
+      check(int, "one program drawer", 1, List.length(drawn));
+      check(
+        list(pair(option(int), list(string))),
+        "value and last line",
+        [(Some(last), tokens(QCheck_Util.show_core_exp(expected)))],
+        values,
+      )
+    );
+    true;
+  };
+
+  let repeated_sample = z => {
+    let sites = Fuzz.drawer_sites(z);
+    let (_, probes) = Test_TailProbe.evaluate(Fuzz.probes(z, sites));
+    List.find_map(sites, ~f=id =>
+      switch (Id.Map.find(probes, id)) {
+      | Some([a, b, ..._]) => Some((id, a, b))
+      | _ => None
+      }
+    )
+    |> Option.value_exn(~message="no probe with two calls");
+  };
+
+  let height = (ce: C.Model.t, span) => {
+    let d = Option.value_exn(ce.editor.editor.syntax.drawers.steps);
+    require(
+      "steps of the selected call",
+      Language.Sample.equal_span_ref(d.content, span),
+    );
+    d.measured_rows;
+  };
+
+  /* A delayed measurement belongs only to the call whose steps were measured. */
+  let delayed_resize = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (id, a, b) = repeated_sample(z);
+    let first = Language.Sample.ref_of_sample(a);
+    let second = Language.Sample.ref_of_sample(b);
+    require(
+      "two different calls",
+      !Language.Sample.equal_span_ref(first, second),
+    );
+    let open_ = start(Fuzz.probes(z, [id])) |> show(first);
+    let report: C.Update.t = DrawerRows(Steps(first), 17);
+    let measured = update(report, open_);
+    require(
+      "the first call accepts its height",
+      height(measured, first) == 17,
+    );
+    let next = show(second, measured);
+    require("a new call starts unmeasured", height(next, second) == 0);
+    let current = update(DrawerRows(Steps(second), 8), next);
+    require(
+      "the current call accepts its height",
+      height(current, second) == 8,
+    );
+    let late = update(report, current);
+    require("ignore the previous call", height(late, second) == 8);
+    require(
+      "the second stepper is drawn",
+      List.length(H.select(view(late), ~selector=".steps-drawer")) == 1,
+    );
+    inspect(~step=8, late);
+    true;
+  };
+
+  /* Breaking a line of proofs in two also changes the drawer that kept
+     the first theorem's id. Its former height belongs to neither half. */
+  let split_proofs = () => {
+    let first = "theorem a = true in ";
+    let ce = start(Test_TailProbe.zipper(first ++ "theorem b = true in\n1"));
+    let groups = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
+    let (id, both) = List.hd_exn(Id.Map.to_alist(groups(ce)));
+    require("two proofs in one drawer", List.length(both.content) == 2);
+    let report: C.Update.t = DrawerRows(Proofs(both.content), 15);
+    let height = ce => Id.Map.find_exn(groups(ce), id).measured_rows;
+    let measured = update(report, ce);
+    require("both together accept their height", height(measured) == 15);
+    let at =
+      act(Test_Editing.move_point(~col=String.length(first), ()), measured);
+    let split = act(Insert(Token.linebreak), at);
+    require("one drawer per line", Id.Map.length(groups(split)) == 2);
+    require("a single proof starts unmeasured", height(split) == 0);
+    let late = update(report, split);
+    require("ignore the old group", height(late) == 0);
+    inspect(late);
+  };
+
+  let retried =
+    QuickAndSlow.aim("subsets with no samples, also tried all sites");
+
+  /* Keep the empty display as a case and also require a call to open.
+     Choose among all samples of each site in source order. */
+  let call = ((src, mask, k)) => {
+    let z = Test_TailProbe.zipper(src);
+    let sites = Fuzz.drawer_sites(z);
+    let from_sites = ids => {
+      let ce = start(Fuzz.probes(z, ids));
+      (ce, List.concat_map(ids, ~f=id => samples(ce, id)));
+    };
+    let chosen =
+      List.filteri(sites, ~f=(i, _) => mask land 1 lsl (i mod 30) != 0);
+    let (ce, spans) =
+      switch (from_sites(chosen)) {
+      | (ce, []) =>
+        inspect(ce);
+        QuickAndSlow.reach(retried);
+        from_sites(sites);
+      | found => found
+      };
+    require("a sample to open", !List.is_empty(spans));
+    (ce, List.nth_exn(spans, k mod List.length(spans)));
+  };
+
+  let measured_steps = (ce, span, step) => {
+    let opened = show(span, ce);
+    let taller = update(DrawerRows(Steps(span), step), opened);
+    require("live step height", height(taller, span) == step);
+    require(
+      "one visible step drawer",
+      List.length(H.select(view(taller), ~selector=".steps-drawer")) == 1,
+    );
+    (opened, taller);
+  };
+
+  /* An open call takes the measured rows. Its report cannot reopen it. */
+  let random = ((_, _, k) as case) => {
+    let (ce, span) = call(case);
+    let step = 5 + k mod 7;
+    let (opened, taller) = measured_steps(ce, span, step);
+    inspect(~step, taller);
+    switch (k mod 3) {
+    | 0 => ()
+    | 1 => inspect(opened)
+    | _ =>
+      let closed = act(Probe(HideSteps), taller);
+      let late = update(DrawerRows(Steps(span), step), closed);
+      require(
+        "no steps after close",
+        Option.is_none(late.editor.editor.syntax.drawers.steps),
+      );
+      inspect(late);
+    };
+    true;
+  };
+  /* The editor resolves competing manual probes before a pass. Exercise
+     the layout and view also on the input to that resolution: several
+     probes ending on the very same tile, each with its run's samples. */
+  let together = (z, ce: C.Model.t): C.Model.t => {
+    let (info_map, probes, _) = Test_TailProbe.with_samples(z);
+    let ed = ce.editor.editor;
+    let syntax =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=false,
+        z,
+        info_map,
+        probes,
+        ed.syntax,
+      );
+    let dynamics =
+      Util.Calc.get_saved(None, ce.result.dynamics) |> Option.value_exn;
+    {
+      editor: {
+        ...ce.editor,
+        statics: {
+          ...ce.editor.statics,
+          info_map,
+        },
+        dynamics: probes,
+        editor: {
+          ...ed,
+          syntax,
+          state: {
+            ...ed.state,
+            zipper: z,
+          },
+        },
+      },
+      result: {
+        ...ce.result,
+        dynamics:
+          Calculated(
+            Some({
+              ...dynamics,
+              probe_map: probes,
+            }),
+          ),
+      },
+    };
+  };
+  let shared = ((n, k)) => {
+    let src =
+      "theorem a = 1 == 1 in\nlet x = " ++ Int.to_string(n) ++ " in\nx + 1";
+    let z = Test_TailProbe.zipper(src);
+    let s = CachedSyntax.init(z);
+    let a = Piece.id(List.hd_exn(s.segment));
+    let plus = Option.value_exn(AutoProbePerform.tail_id(s));
+    let last =
+      snd(Option.value_exn(TermData.extreme_ids(plus, s.term_data)));
+    let all = Fuzz.probes(z, [a, plus, last]);
+    List.iter(
+      [a, plus, last],
+      ~f=id => {
+        let ce = start(Fuzz.probes(z, [id]));
+        if (Id.equal(id, a)) {
+          inspect(ce);
+        };
+        let span =
+          switch (sample(ce, id)) {
+          | Some(span) => span
+          | None =>
+            Alcotest.failf(
+              "no sample on %s, %d probes",
+              Test_TailProbe.text(s, id),
+              List.length(ce.editor.editor.state.zipper.refractors.manuals),
+            )
+          };
+        let step = 6 + k mod 7;
+        let both =
+          show(span, ce)
+          |> update(DrawerRows(Steps(span), step))
+          |> update(DrawerRows(Proofs([a]), 4));
+        inspect(~step, ~proof=4, together(all, both));
+      },
+    );
+    true;
+  };
+  /* A source edit ends stepping. An old height arriving afterwards
+     must neither mount a drawer nor keep its reservation. */
+  let edit_open_call = (span, before, key) => {
+    let text = (ce: C.Model.t) => C.Model.to_string(ce);
+    let h = height(before, span);
+    require("steps were measured when editing", h > 0);
+    let edited = act(key, before);
+    require(
+      "edit changed the source",
+      !String.equal(text(edited), text(before)),
+    );
+    require(
+      "steps close on edit",
+      Option.is_none(edited.editor.editor.syntax.drawers.steps),
+    );
+    let late = update(DrawerRows(Steps(span), h + 1), edited);
+    require(
+      "no late step reservation",
+      Option.is_none(late.editor.editor.syntax.drawers.steps),
+    );
+    require(
+      "no drawn steps after editing",
+      List.is_empty(H.select(view(late), ~selector=".steps-drawer")),
+    );
+    late;
+  };
+
+  let edit_key = (at, k) =>
+    switch (k mod 4) {
+    | 0
+    | 1 =>
+      let before =
+        List.fold(List.init(k / 4 mod 5, ~f=Fn.id), ~init=at, ~f=(ce, _) =>
+          act(Move(Local(Left, ByToken)), ce)
+        );
+      (before, Action.Insert(k mod 2 == 0 ? " " : "0"));
+    | 2 => (at, Destruct(Local(Left, ByChar)))
+    | _ => (
+        act(Move(Local(Left, ByChar)), at),
+        Destruct(Local(Right, ByChar)),
+      )
+    };
+
+  /* Compare the edited page with a new editor without saved drawers. */
+  let edit = ((_, _, k) as case) => {
+    let (ce, span) = call(case);
+    let (_, measured) = measured_steps(ce, span, 5 + k mod 7);
+    let (before, key) = edit_key(act(Move(End), measured), k);
+    let next = edit_open_call(span, before, key);
+    let fresh = start(next.editor.editor.state.zipper);
+    let syntax = next.editor.editor.syntax;
+    require(
+      "drawers after an edit",
+      Id.Map.equal(
+        Int.equal,
+        syntax.refractor_rows,
+        fresh.editor.editor.syntax.refractor_rows,
+      ),
+    );
+    layout_agrees(
+      "edited with samples",
+      fresh.editor.editor.syntax.measured,
+      syntax.measured,
+    );
+    inspect(next);
+    true;
+  };
+  /* Removing measured steps must leave an unchanged proof at its own height. */
+  let keep_proof = () => {
+    let z = Test_TailProbe.zipper("theorem a = true in\n1");
+    let syntax = CachedSyntax.init(z);
+    let site =
+      List.find_exn(Fuzz.drawer_sites(z), ~f=id =>
+        String.equal(Test_TailProbe.text(syntax, id), "1")
+      );
+    let ce = start(Fuzz.probes(z, [site]));
+    let span = Option.value_exn(sample(ce, site));
+    let proofs = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
+    let (id, proof) = List.hd_exn(Id.Map.to_alist(proofs(ce)));
+    let (_, tall) = measured_steps(ce, span, 11);
+    let both = update(DrawerRows(Proofs(proof.content), 8), tall);
+    inspect(~step=11, ~proof=8, both);
+    let late = edit_open_call(span, act(Move(End), both), Insert("0"));
+    require(
+      "unchanged proof keeps its height",
+      Id.Map.find_exn(proofs(late), id).measured_rows == 8,
+    );
+    inspect(~proof=8, late);
+  };
+
+  let columns = () => {
+    let z =
+      Test_TailProbe.zipper(
+        "let a = 2 + 3 in theorem two = 1 + 1 == 2 in\na",
+      );
+    let syntax = CachedSyntax.init(z);
+    let id =
+      List.find_exn(Fuzz.drawer_sites(z), ~f=id =>
+        String.equal(Test_TailProbe.text(syntax, id), "2 + 3")
+      );
+    let ce = start(Fuzz.probes(z, [id]));
+    let span = Option.value_exn(sample(ce, id));
+    let open_ = show(span, ce);
+    let columns = ce =>
+      H.select(view(ce), ~selector=".below-wrapper.shared-line")
+      |> List.length;
+    Alcotest.(check(int, "steps and proof side by side", 2, columns(open_)));
+    inspect(open_);
+    let closed = act(Probe(HideSteps), open_);
+    inspect(update(DrawerRows(Steps(span), 12), closed));
+  };
+  let moving = n => {
+    let z =
+      Test_TailProbe.zipper(
+        "let x = " ++ Int.to_string(n) ++ " + 2 in\nlet y = 1 + 2 in\nx + y",
+      );
+    let at = (col, ce) =>
+      act(
+        ~mode=Caret,
+        Move(
+          Point(
+            {
+              row: 0,
+              col,
+            },
+            None,
+          ),
+        ),
+        ce,
+      );
+    let ce = start(~mode=Caret, z) |> at(9);
+    let auto = (ce: C.Model.t) =>
+      ce.editor.editor.state.zipper.refractors.multis.ephemerals |> Id.Map.keys;
+    let span = List.find_map(auto(ce), ~f=sample(ce)) |> Option.value_exn;
+    let shown = show(~mode=Caret, span, ce);
+    require(
+      "an auto probe steps",
+      Option.is_some(
+        H.select_first(view(shown), ~selector=".steps-drawer"),
+      ),
+    );
+    inspect(shown);
+    let moved = act(~mode=Caret, Move(End), shown);
+    require(
+      "probe moved",
+      !List.mem(auto(moved), span.probe_id, ~equal=Id.equal),
+    );
+    require(
+      "stepper left with its probe",
+      Option.is_none(moved.result.probe_steps),
+    );
+    inspect(moved);
+    true;
+  };
+};
+let drawn =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=25,
+    ~aims=[Drawn.retried],
+    "the tallest visible drawer determines every gap",
+    Fuzz.drawer_cases,
+    Drawn.random,
+  )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=8,
+      "steps and proofs sharing a term or end tile",
+      QCheck.(pair(int_bound(9), int_bound(99))),
+      Drawn.shared,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=6,
+      "stepping follows the presence of the auto probe",
+      QCheck.int_bound(10),
+      Drawn.moving,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=30,
+      ~aims=[Drawn.retried],
+      "editing with measured steps leaves the same gaps as a fresh editor after a late report",
+      Fuzz.drawer_cases,
+      Drawn.edit,
+    );
+
+/* A hole after deleting the last operand can still end a probed term. */
+let missing_operand = k =>
+  require("one row below 1 < ?", Drawn.edit(("1 < 2", 2, k)));
+let delete_operand = () =>
+  require(
+    "steps stay closed and the gap belongs to the visible value",
+    Drawn.edit((
+      "let n = let f = fun x -> x + 1 in\nf(9) + f(10) in\nn < 2",
+      63,
+      2,
+    )),
+  );
+/* An unreachable probe leaves its inline marker but no empty row. */
+let unreachable = () => {
+  let z = Test_TailProbe.zipper("hide $e in 1");
+  let id = List.nth_exn(Fuzz.drawer_sites(z), 1);
+  let ce = Drawn.start(Fuzz.probes(z, [id]));
+  require(
+    "the probe stayed on the filter",
+    ProbePerform.has_probe(id, ce.editor.editor.state.zipper),
+  );
+  Drawn.inspect(ce);
+};
+
+let tests = (
+  "LiveDrawers",
+  drawn
+  @ [
+    Alcotest.test_case(
+      "no drawer for the filter in hide $e in 1",
+      `Quick,
+      unreachable,
+    ),
+    Alcotest.test_case("Backspace in 1 < 2", `Quick, () =>
+      missing_operand(2)
+    ),
+    Alcotest.test_case("Delete in 1 < 2", `Quick, () => missing_operand(3)),
+    Alcotest.test_case(
+      "Backspace in n < 2 with measured steps",
+      `Quick,
+      delete_operand,
+    ),
+    Alcotest.test_case("steps and proof on one line", `Quick, Drawn.columns),
+    Alcotest.test_case(
+      "a late height after editing with steps and a proof",
+      `Quick,
+      Drawn.keep_proof,
+    ),
+  ]
+  @ [
+    Alcotest.test_case("a late height after switching calls", `Quick, () =>
+      require(
+        "late height",
+        Drawn.delayed_resize("let f = fun x -> x in (f(1), f(2))"),
+      )
+    ),
+    Alcotest.test_case(
+      "a late height after splitting a line of proofs",
+      `Quick,
+      Drawn.split_proofs,
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      "steps ignore a delayed height from a different call of the same probe",
+      QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
+      Drawn.delayed_resize,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=35,
+      "the value drawn under the last line agrees with an unprobed evaluation",
+      Fuzz.drawer_programs,
+      Drawn.displayed_value,
+    ),
+);

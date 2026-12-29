@@ -61,9 +61,7 @@ type measure_acc = {
 module MkDeferredLinebreaks:
   () =>
    {
-    let lbs: ref(int);
-    let consume: unit => int;
-    let update: int => unit;
+    let after_piece: (Util.Id.Map.t(int), Piece.t) => unit;
     let of_projector:
       (Base.projector, Util.Id.Map.t(Util.ProjectorShape.t)) => Point.t;
     let of_secondary: unit => int;

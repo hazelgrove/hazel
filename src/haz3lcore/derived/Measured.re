@@ -315,6 +315,13 @@ module MkDeferredLinebreaks = () => {
 
   let update = (num_lb: int): unit => lbs := max(num_lb, lbs^);
 
+  /* Defer until after a whole piece, including its children. A probed
+     expression can end on a hole or a projector as well as a tile. */
+  let after_piece = (rows, piece) =>
+    if (!Id.Map.is_empty(rows)) {
+      Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=update);
+    };
+
   let of_projector =
       (p: Base.projector, shape_map: Id.Map.t(ProjectorShape.t)): Point.t => {
     let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
@@ -535,7 +542,10 @@ let of_segment_inner =
           (~top_level: bool, acc: measure_acc, seg: Segment.t): measure_acc =>
     switch (seg) {
     | [] => add_top_level(~top_level, acc)
-    | [hd, ...tl] => go(~top_level, of_piece(acc, hd), tl)
+    | [hd, ...tl] =>
+      let acc = of_piece(acc, hd);
+      DeferredLinebreaks.after_piece(refractor_rows, hd);
+      go(~top_level, acc, tl);
     }
   and of_piece = (acc: measure_acc, p: Piece.t): measure_acc =>
     switch (p) {
@@ -543,22 +553,11 @@ let of_segment_inner =
     | Grout(g) => add_grout(acc, g)
     | Projector(p) => add_projector(acc, p)
     | Tile(t) =>
-      /* Fold before updating the counter: a refractor's deferred rows
-       * belong at the linebreak after the tile's last shard, not at any
-       * linebreak inside the tile. */
-      let acc =
-        Aba.fold_left(
-          add_shard(acc, t),
-          (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
-          Aba.mk(t.shards, t.children),
-        );
-      switch (Id.Map.find(refractor_rows, t.id)) {
-      | Some(n) =>
-        DeferredLinebreaks.update(n) |> ignore;
-        ();
-      | None => ()
-      };
-      acc;
+      Aba.fold_left(
+        add_shard(acc, t),
+        (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
+        Aba.mk(t.shards, t.children),
+      )
     };
   let initial_acc = {
     seg: [],

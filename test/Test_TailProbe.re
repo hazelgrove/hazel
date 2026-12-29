@@ -413,9 +413,11 @@ let rows_shared_end = () => {
   check(option(int), "its last operand's", Some(7), rows(last));
 };
 
+/* Evaluating without any probes gives the value shown by the tail sample. */
 let agrees = src => {
+  let (value, _) = evaluate(zipper(src));
   let (z, id) = tail_on(src);
-  let (value, probes) = evaluate(z);
+  let (_, probes) = evaluate(z);
   switch (Id.Map.find(probes, id)) {
   | Some([sample]) => Exp.fast_equal(value, sample.value)
   | _ => false

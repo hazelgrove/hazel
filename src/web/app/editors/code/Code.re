@@ -251,61 +251,59 @@ let view =
       List.fold_left(
         ~init=(false, []),
         ~f=
-          ((after_implicit_ctor, acc), piece) =>
-            switch (piece) {
-            | Piece.Tile(t) =>
-              let is_implicit =
-                !in_implicit
-                && is_implicit_quantifier_tile(
-                     ~show_implicit_poly=
-                       settings.core.show_implicit_quantifiers,
-                     ~after_implicit_ctor,
-                     t,
-                   );
-              /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
-               * side effects fire in document order, matching Measured.of_segment */
-              let nodes =
-                Aba.fold_left(
-                  i => [of_delim(t, i)],
-                  (acc, seg, i) =>
-                    acc
-                    @ of_segment(
-                        ~in_implicit=in_implicit || is_implicit,
-                        seg,
-                      )
-                    @ [of_delim(t, i)],
-                  Aba.mk(t.shards, t.children),
-                );
-              let _ =
-                switch (Id.Map.find(refractor_rows, t.id)) {
-                | Some(n) =>
-                  DeferredLinebreaks.update(n) |> ignore;
-                  ();
-                | None => ()
-                };
-              let clss =
-                (is_implicit ? ["implicit-quantifier"] : []) @ classes(t.id);
-              let piece_nodes =
-                switch (clss, extras(t.id)) {
-                | ([], None) => nodes
-                | (clss, None) => [
-                    span(~attrs=[Attr.classes(clss)], nodes),
-                  ]
-                | (clss, Some({ attrs, after })) => [
-                    span(
-                      ~attrs=[Attr.classes(clss), ...attrs],
-                      nodes @ after,
-                    ),
-                  ]
-                };
-              (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
-            | Grout(g) => (false, [[of_grout(g)], ...acc])
-            | Secondary(s) => (
-                after_implicit_ctor,
-                [[of_secondary(s)], ...acc],
-              )
-            | Projector(pr) => (false, [[of_projector(pr)], ...acc])
-            },
+          ((after_implicit_ctor, acc), piece) => {
+            let next =
+              switch (piece) {
+              | Piece.Tile(t) =>
+                let is_implicit =
+                  !in_implicit
+                  && is_implicit_quantifier_tile(
+                       ~show_implicit_poly=
+                         settings.core.show_implicit_quantifiers,
+                       ~after_implicit_ctor,
+                       t,
+                     );
+                /* fold_left (not Aba.join, which folds right-to-left) so DeferredLinebreaks
+                 * side effects fire in document order, matching Measured.of_segment */
+                let nodes =
+                  Aba.fold_left(
+                    i => [of_delim(t, i)],
+                    (acc, seg, i) =>
+                      acc
+                      @ of_segment(
+                          ~in_implicit=in_implicit || is_implicit,
+                          seg,
+                        )
+                      @ [of_delim(t, i)],
+                    Aba.mk(t.shards, t.children),
+                  );
+                let clss =
+                  (is_implicit ? ["implicit-quantifier"] : [])
+                  @ classes(t.id);
+                let piece_nodes =
+                  switch (clss, extras(t.id)) {
+                  | ([], None) => nodes
+                  | (clss, None) => [
+                      span(~attrs=[Attr.classes(clss)], nodes),
+                    ]
+                  | (clss, Some({ attrs, after })) => [
+                      span(
+                        ~attrs=[Attr.classes(clss), ...attrs],
+                        nodes @ after,
+                      ),
+                    ]
+                  };
+                (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
+              | Grout(g) => (false, [[of_grout(g)], ...acc])
+              | Secondary(s) => (
+                  after_implicit_ctor,
+                  [[of_secondary(s)], ...acc],
+                )
+              | Projector(pr) => (false, [[of_projector(pr)], ...acc])
+              };
+            DeferredLinebreaks.after_piece(refractor_rows, piece);
+            next;
+          },
         seg,
       );
     List.concat(List.rev(rev_chunks));
