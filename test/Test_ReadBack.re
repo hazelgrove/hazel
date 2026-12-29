@@ -1718,6 +1718,15 @@ let tests = [
               {|let x="a (b)? ; #c#" in x|},
             ),
           );
+          check(
+            bool,
+            "quote inside a backtick label does not open a string literal",
+            true,
+            keeps_the_text(
+              "{let ) (\n`a\"b`\"s\"\n= _}",
+              "{ let)(\n`a\"b`  \"s\"=_ }",
+            ),
+          );
         },
       ),
       test_case(

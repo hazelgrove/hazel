@@ -280,7 +280,9 @@ let prints = (term: Exp.t): prints => {
    whitespace, parentheses, marks of holes, `;` between items and backquotes of
    labels, and a term holds no comments (`#c#` is the one that Mistyped
    draws). Inside a string literal, every character — including blanks,
-   parentheses, `?`, `;` and `#c#` — is part of the literal and kept verbatim. */
+   parentheses, `?`, `;` and `#c#` — is part of the literal and kept verbatim.
+   Inside a quoted label, outer backquotes are dropped while a double quote
+   inside the label does not start a string literal. */
 let characters = (text: string): string => {
   let strip_outside = s =>
     List.fold(
@@ -290,40 +292,56 @@ let characters = (text: string): string => {
       String.substr_replace_all(text, ~pattern=mark, ~with_="")
     );
   let n = String.length(text);
-  let rec find_quote = i =>
+  let rec find_char = (ch, i) =>
     if (i >= n) {
       n;
-    } else if (Char.equal(text.[i], '"')) {
+    } else if (Char.equal(text.[i], ch)) {
       i;
     } else {
-      find_quote(i + 1);
+      find_char(ch, i + 1);
+    };
+  let rec next_delim = i =>
+    if (i >= n) {
+      n;
+    } else {
+      let c = text.[i];
+      if (Char.equal(c, '"') || Char.equal(c, '`')) {
+        i;
+      } else {
+        next_delim(i + 1);
+      };
     };
   let rec go = (i, acc) =>
     if (i >= n) {
       String.concat(List.rev(acc));
     } else {
-      let open_q = find_quote(i);
+      let open_d = next_delim(i);
       let acc =
-        open_q > i
+        open_d > i
           ? [
-            strip_outside(String.sub(text, ~pos=i, ~len=open_q - i)),
+            strip_outside(String.sub(text, ~pos=i, ~len=open_d - i)),
             ...acc,
           ]
           : acc;
-      if (open_q >= n) {
+      if (open_d >= n) {
         String.concat(List.rev(acc));
       } else {
-        let close_q = find_quote(open_q + 1);
-        if (close_q >= n) {
+        let delim = text.[open_d];
+        let close_d = find_char(delim, open_d + 1);
+        if (close_d >= n) {
           String.concat(
             List.rev([
-              strip_outside(String.sub(text, ~pos=open_q, ~len=n - open_q)),
+              strip_outside(String.sub(text, ~pos=open_d, ~len=n - open_d)),
               ...acc,
             ]),
           );
+        } else if (Char.equal(delim, '"')) {
+          let lit = String.sub(text, ~pos=open_d, ~len=close_d - open_d + 1);
+          go(close_d + 1, [lit, ...acc]);
         } else {
-          let lit = String.sub(text, ~pos=open_q, ~len=close_q - open_q + 1);
-          go(close_q + 1, [lit, ...acc]);
+          let label =
+            String.sub(text, ~pos=open_d + 1, ~len=close_d - open_d - 1);
+          go(close_d + 1, [label, ...acc]);
         };
       };
     };
