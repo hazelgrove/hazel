@@ -88,6 +88,10 @@ let map_path_types: (t => t, t) => t;
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts: (t => t, t) => t;
 
+/* Number of outer signatures needed to bind the type's member
+   references. -1 means there are no references, even local ones. */
+let member_depth: t => int;
+
 /* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
    names and arguments these were written by (IdTagged.names).
    Apply once to [holds], then reuse the returned function. */

@@ -84,6 +84,36 @@ let in_names_of = (ty: t): list(t) =>
   | Disagree(paths) => paths
   };
 
+/* How many enclosing signatures the type needs to bind all its
+   sibling references. Zero means all are local, -1 that there are
+   none (even showing the local names can skip this type). Names
+   carried by a signature are outside its binders. */
+let member_depth = {
+  let table = ObjectTable.create();
+  let rec go = (ty: t) =>
+    ObjectTable.find_or_add(
+      table,
+      ty,
+      () => {
+        let body =
+          switch (ty.term) {
+          | TypeMember({ up, _ }) => up + 1
+          | Sig(Closed(_)) =>
+            let n = deepest(-1, parts(ty));
+            n > 0 ? n - 1 : n;
+          | _ => deepest(-1, parts(ty))
+          };
+        deepest(body, in_names_of(ty));
+      },
+    )
+  and deepest = (n, tys) =>
+    switch (tys) {
+    | [] => n
+    | [ty, ...rest] => deepest(Int.max(n, go(ty)), rest)
+    };
+  go;
+};
+
 /* Whether [holds] of [ty] or of a type in it, found once for each type object;
    with [in_names], or in the names and arguments a type was written by. */
 let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {

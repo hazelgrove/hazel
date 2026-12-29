@@ -930,14 +930,10 @@ let rec avoid_capture
   };
 };
 
-let has_member_ref: t => bool =
-  TypWalk.somewhere(~in_names=true, ty =>
-    switch (term_of(ty)) {
-    | TypeMember(_) => true
-    /* Only that leaf refers to a member. */
-    | _ => false
-    }
-  );
+/* A path through a sibling still needs its owner. A sibling bound
+   inside an argument, as in f@<{type T; let x:T}>, does not. Keeping
+   that argument intact lets an unfolding recognise it in the body. */
+let needs_owner = ty => TypWalk.member_depth(ty) > 0;
 
 /* The visits of a pass over a type for which only the number of signatures
    around a part matters: those of each number. So a signature that is shared is
@@ -962,7 +958,7 @@ let map_refs_out =
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
     let rec go = ty =>
-      if (!has_member_ref(ty)) {
+      if (!needs_owner(ty)) {
         ty;
       } else {
         map_term(
@@ -1068,7 +1064,7 @@ let map_dependencies = (~f) => {
 /* Read on its own, an item can still depend on the signature that
    contains it. References bound inside a nested signature stay local. */
 let find_dependency = (~f, ty) =>
-  if (!has_member_ref(ty)) {
+  if (!needs_owner(ty)) {
     None;
   } else {
     let name = ref(None);
@@ -1191,7 +1187,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       /* The items bind nothing by name, but a member can be referred to in
          [s], by where it is, which is further out from in here. */
       | Sig(Closed(items)) =>
-        let go = has_member_ref(s) ? subst(further_in(~by=1, s), x) : go;
+        let go = needs_owner(s) ? subst(further_in(~by=1, s), x) : go;
         Sig(Closed(ClosedSig.map(Sig.map_typ(go), items))) |> rewrap;
       | DrvQuoteTy(_) => ty
       };
@@ -1426,8 +1422,7 @@ let through = self =>
           };
         } else {
           let self =
-            up == 0 || !has_member_ref(self)
-              ? self : further_in(~by=up, self);
+            up == 0 || !needs_owner(self) ? self : further_in(~by=up, self);
           switch (root) {
           | ValueRoot(name) => project(~last=ModuleStep, self, [name])
           | TypeRoot(name) => project(self, [name])
@@ -2494,7 +2489,7 @@ let members_as_vars =
           (scopes: list(list((Grammar.member_root, TyVar.t)))): (t => t) => {
     let visits = TypWalk.visits();
     ty =>
-      if (!has_member_ref(ty)) {
+      if (TypWalk.member_depth(ty) < 0) {
         ty;
       } else {
         map_term(
@@ -4052,27 +4047,6 @@ type entries =
   /* Not at all, and no more is one from a type variable. */
   | Kept;
 
-/* A sibling used in the path still needs its owner. A sibling
-   bound inside a type argument, as in f@<{ type T; let x:T }>,
-   is already closed by that signature. */
-let needs_owner = ty => {
-  let found = ref(false);
-  if (has_member_ref(ty)) {
-    ignore(
-      map_refs_out(
-        ~after=(_, t) => t,
-        ~f=
-          (~out as _, _, t) => {
-            found := true;
-            t;
-          },
-        ty,
-      ),
-    );
-  };
-  found^;
-};
-
 /* What the entries of a type are taken from, once it is reduced with its entries
    [Kept]. */
 type operand =
@@ -5589,7 +5563,7 @@ and member_at = (~owner=?, ctx, kind, s, name): Sig.meaning => {
 }
 and recursive_path = (ctx, signature, name) =>
   switch (Sig.find_type_def(members_of(ctx, signature), name)) {
-  | Some(def) when has_member_ref(def) =>
+  | Some(def) when needs_owner(def) =>
     let (hidden, recursive) = inspect_signature(ctx, signature, [name]);
     hidden && recursive;
   | _ => false
@@ -5608,7 +5582,7 @@ and sibling_names = (ctx, selection, owner, signature, label) => {
     lazy(Sig.members(read_items(~owner=through, ctx, signature)));
   let sibling = label => {
     let* raw = Sig.find_type_def(members, label);
-    has_member_ref(raw)
+    needs_owner(raw)
       ? Sig.find_type_def(Lazy.force(through_owner), label) : None;
   };
   let rec follow = (seen, label, args) =>
@@ -10545,7 +10519,7 @@ let ordered_signature = s => {
   let items = ClosedSig.items(s);
   List.iter(items, ~f=item =>
     Option.iter(Sig.typ_of_item(item), ~f=ty =>
-      if (has_member_ref(ty)) {
+      if (needs_owner(ty)) {
         ignore(
           map_member_refs(
             ty,
