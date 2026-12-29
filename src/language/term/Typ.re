@@ -5753,6 +5753,8 @@ and normalize =
     )
     : t =>
   switch (term_of(ty)) {
+  /* A forward chain of single-child types can be shared too. */
+  | List(_)
   | Prod(_)
   | Sum(_)
   | Arrow(_)
@@ -5773,7 +5775,6 @@ and normalize =
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
-  | List(_)
   | Deferral
   | Label(_)
   | Parens(_)

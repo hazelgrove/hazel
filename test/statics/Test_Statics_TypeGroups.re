@@ -396,9 +396,52 @@ let examples = {
   ];
 };
 
+let cost = (shape, n) => {
+  let items =
+    List.init(
+      n,
+      ~f=i => {
+        let next = (i + 1) mod n;
+        let rhs =
+          switch (shape) {
+          | "independent" => "[Int]"
+          | "chain" when next == 0 => "[Int]"
+          | _ => "[T" ++ Int.to_string(next) ++ "]"
+          };
+        Printf.sprintf("type T%d = %s", i, rhs);
+      },
+    );
+  let prog = read("{ " ++ String.concat(~sep="; ", items) ++ " }");
+  let ctx = Builtins.ctx_init(Some(Int));
+  let work = TypWalk.work^;
+  let built = IdTagged.built^;
+  let (m, _) = Statics.mk(CoreSettings.on, ctx, prog);
+  let work = TypWalk.work^ - work;
+  let built = IdTagged.built^ - built;
+  Printf.printf("GROUP COST %s %d %d %d\n%!", shape, n, work, built);
+  if (!List.is_empty(errors(m))) {
+    Alcotest.fail("bad type in the counts");
+  };
+  (work, built);
+};
+let costs =
+  List.map(["independent", "chain", "ring"], ~f=shape =>
+    Alcotest.test_case(
+      shape,
+      `Quick,
+      () => {
+        let (a, b) = cost(shape, 50);
+        let (c, d) = cost(shape, 100);
+        Alcotest.(check(bool))("walking", true, c <= 3 * a);
+        Alcotest.(check(bool))("building", true, d <= 3 * b);
+      },
+    )
+  );
+
 let tests = (
   "Statics.TypeGroups",
   examples
+  @ costs
   @ QuickAndSlow.law(
       ~quick=5,
       ~count=200,
