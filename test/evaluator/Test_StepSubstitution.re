@@ -25,6 +25,16 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   kinds^;
 };
 
+/* The text as it is drawn. H.inner_text strips each piece and joins them with
+   spaces. */
+let rec drawn_text = (node: H.t): string =>
+  switch (node) {
+  | Text(text) => text
+  | Element({ children, _ }) =>
+    String.concat(List.map(children, ~f=drawn_text))
+  | Widget => ""
+  };
+
 /* What the view of a step shows: its line, the names in the code font, and
    whether they are in a popup. */
 let view = (kind: Transition.step_kind): (string, list(string), bool) => {
@@ -36,7 +46,7 @@ let view = (kind: Transition.step_kind): (string, list(string), bool) => {
   | Element(_) =>
     switch (H.select_first(node, ~selector=".substitutions-hint")) {
     | Some(hint) => (H.inner_text(hint), names(node), true)
-    | None => (H.inner_text(node), names(node), false)
+    | None => (drawn_text(node), names(node), false)
     }
   | Widget => fail("a widget as a step's label")
   };
