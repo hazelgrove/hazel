@@ -13,3 +13,4 @@ let take_work: unit => float;
 let fresh_copy: Zipper.t => Zipper.t;
 let perform: (Zipper.t, list(Action.t)) => Zipper.t;
 let function_calls: (unit => unit) => int;
+let drawing_program: (~brackets: bool, string, int) => (string, string);
