@@ -166,6 +166,16 @@ let module_members = (n: int): string => {
   );
 };
 
+/* Each cast member must keep its position relative to a hole. */
+let members_at_hole = n => {
+  let each = f => String.concat("; ", List.init(n, f));
+  Printf.sprintf(
+    "module M : { %s; ? } = { %s; ? } in M.x0",
+    each(Printf.sprintf("let x%d : Int")),
+    each(i => Printf.sprintf("let x%d = %s", i, lit(i))),
+  );
+};
+
 /* module M = {
      type T0 = Int; ... type T7 = Int;
      let x0 : (T0, ..., T7) = 1000; let x1 : (T0, ..., T7) = 1001; ... } in 0
@@ -744,7 +754,15 @@ let editor_families: list(t) = [
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
-    largest: 64,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module members at a hole",
+    text: members_at_hole,
+    edit_after: middle_lit,
+    largest: 256,
     by_typing: false,
     probed: false,
   },

@@ -687,6 +687,11 @@ let weak_head_normalize:
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
 
+/* One declaration with the same reading of its siblings. */
+let sig_member:
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t), Grammar.member_root) =>
+  Sig.meaning;
+
 /* The same declarations read with the siblings supplied by an implementation. */
 let supplied_members:
   (~by: list(Sig.member), Grammar.signature(IdTagged.IdTag.t)) =>

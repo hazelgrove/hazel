@@ -3162,12 +3162,14 @@ and uexp_to_info_map_core =
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
         let self = ModuleHelpers.path_of(ctx, m, e1);
-        let members = Typ.sig_members(~self?, s);
+        let members = Sig.members(Sig.items(s));
         let labels = Sig.value_names(members);
         let (elab_syn_ty, label_marks, message) =
           switch (l.term) {
           | Label(name) =>
-            switch (Sig.find_value(members, name)) {
+            switch (
+              Sig.definition(Typ.sig_member(~self?, s, ValueRoot(name)))
+            ) {
             | Some(ty) => (ty, [], None)
             | None when Sig.holes(Sig.items(s)).values => (
                 unknown,

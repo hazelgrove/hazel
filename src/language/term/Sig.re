@@ -479,43 +479,56 @@ let declares_type = (item: t) =>
   | MultiHole(_) => false
   };
 
-let declarations = (items: list(t)): list((t, option((string, TyVar.t)))) =>
-  List.folding_map(items, ~init=[], ~f=(declared, item) =>
-    switch (declared_by(item)) {
-    | Some((written, _) as declares)
-        when
-          !
-            List.mem(
-              declared,
-              (declares_type(item), written),
-              ~equal=[%derive.eq: (bool, string)],
-            ) => (
-        [(declares_type(item), written), ...declared],
-        (item, Some(declares)),
+module Index = Stdlib.Hashtbl;
+
+let declarations = (items: list(t)): list((t, option((string, TyVar.t)))) => {
+  let declared = Index.create(List.length(items));
+  List.map(
+    items,
+    ~f=item => {
+      let first =
+        Option.filter(
+          declared_by(item),
+          ~f=((written, _)) => {
+            let key = (declares_type(item), written);
+            if (Index.mem(declared, key)) {
+              false;
+            } else {
+              Index.add(declared, key, ());
+              true;
+            };
+          },
+        );
+      (item, first);
+    },
+  );
+};
+
+/* Every dot on the same module can offer the same names. */
+let names = project => {
+  let cache = ObjectTable.create();
+  ms =>
+    switch (ms) {
+    | [] => []
+    | [_, ..._] =>
+      ObjectTable.find_or_add(cache, ms, () =>
+        List.filter_map(ms, ~f=project)
       )
-    | Some(_)
-    | None => (declared, (item, None))
-    }
+    };
+};
+let value_names =
+  names(
+    fun
+    | Val(x, _) => Some(x)
+    | TypeAbstract(_)
+    | TypeManifest(_) => None,
   );
-
-let value_names = (ms: list(member)): list(Var.t) =>
-  List.filter_map(
-    ~f=
-      fun
-      | Val(x, _) => Some(x)
-      | TypeAbstract(_)
-      | TypeManifest(_) => None,
-    ms,
-  );
-
-let type_names = (ms: list(member)): list(Var.t) =>
-  List.filter_map(
-    ~f=
-      fun
-      | TypeAbstract(x, _)
-      | TypeManifest(x, _) => Some(x)
-      | Val(_) => None,
-    ms,
+let type_names =
+  names(
+    fun
+    | TypeAbstract(x, _)
+    | TypeManifest(x, _) => Some(x)
+    | Val(_) => None,
   );
 
 /* Whether two members are the same name of the same kind: values and
@@ -540,6 +553,11 @@ type meaning =
   | Abstract(option(TermBase.Typ.t), Var.t, list(TermBase.TPat.t))
   | Missing;
 
+let root = (kind: Grammar.selection, name): Grammar.member_root =>
+  switch (kind) {
+  | ModuleStep => ValueRoot(name)
+  | TypeStep => TypeRoot(name)
+  };
 let key = (m: member): Grammar.member_root =>
   switch (m) {
   | Val(x, _) => ValueRoot(x)
@@ -556,7 +574,6 @@ let meaning = (~owner=?, m): meaning =>
 
 /* Keep the first declaration in each namespace. For a closed signature
    the immutable list is the key, independent of the selecting path. */
-module Index = Stdlib.Hashtbl;
 let enter = (index, m) => {
   let k = key(m);
   if (!Index.mem(index, k)) {

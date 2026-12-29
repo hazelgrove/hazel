@@ -1254,14 +1254,7 @@ let signature_selection = (kind: option(Grammar.selection), members, name) =>
   };
 
 let selected = (~owner=?, kind: Grammar.selection, members, name) =>
-  Sig.lookup(
-    ~owner?,
-    members,
-    switch (kind) {
-    | ModuleStep => ValueRoot(name)
-    | TypeStep => TypeRoot(name)
-    },
-  );
+  Sig.lookup(~owner?, members, Sig.root(kind, name));
 
 let member_as_written =
     (~id: option(Id.t)=?, { root, _ }: Grammar.member_ref): t => {
@@ -1405,6 +1398,14 @@ let of_member_refs =
 
 /* Read each member through its owner, or on its own against the closed
    prefix. A signature names types but supplies no module value. */
+let through = self =>
+  map_member_refs(~f=({ root, _ }, _) =>
+    switch (root) {
+    | ValueRoot(name) => project(~last=ModuleStep, self, [name])
+    | TypeRoot(name) => project(self, [name])
+    }
+  );
+
 let read_items = {
   /* The owner-free reading depends on the immutable closed items alone. */
   let cache = ObjectTable.create();
@@ -1413,10 +1414,10 @@ let read_items = {
     let closed = Sig.closed(s);
     switch (owner) {
     | `Alone =>
-      ObjectTable.find_or_add(cache, closed, () => read(owner, closed))
-    | `Supplied(_)
-    | `Signature(_)
-    | `Module(_) => read(owner, closed)
+      ObjectTable.find_or_add(cache, closed, () => read(`Alone, closed))
+    | `Module(self) =>
+      List.map(ClosedSig.items(closed), ~f=Sig.map_typ(through(self)))
+    | (`Supplied(_) | `Signature(_)) as view => read(view, closed)
     };
   }
   and read = (owner, closed) =>
@@ -1430,9 +1431,6 @@ let read_items = {
           };
         let read = ({ root, _ }: Grammar.member_ref, source: t) =>
           switch (owner, root) {
-          | (`Module(self), ValueRoot(name)) =>
-            project(~last=ModuleStep, self, [name])
-          | (`Module(self), TypeRoot(name)) => project(self, [name])
           | (`Signature(self), TypeRoot(name)) =>
             ProdProjection(self, Label.temp(Label(name))) |> temp
           | (`Signature(_), ValueRoot(_))
@@ -1479,16 +1477,7 @@ let read_items = {
           /* Without an owner, a maker and its argument still name
              values. Substituting their signatures would identify two
              equally typed arguments. Only the types in a call open. */
-          map_refs_out(
-            ~keep_values=
-              switch (owner) {
-              | `Module(_) => false
-              | `Alone
-              | `Supplied(_)
-              | `Signature(_) => true
-              },
-            ~after,
-            ~f=(~out, r, ty) =>
+          map_refs_out(~keep_values=true, ~after, ~f=(~out, r, ty) =>
             out == 0 ? read(r, ty) : ty
           ),
           item,
@@ -1509,6 +1498,24 @@ let supplied_members = (~by, s) =>
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
   Sig.members(resolved_items(~self?, s));
+
+/* With an owner every sibling has a name on that path, so open just
+   the requested declaration. Without one share the prefix reading. */
+let sig_member = (~self=?, s, root) =>
+  switch (self) {
+  | None => Sig.lookup(sig_members(s), root)
+  | Some(path) =>
+    switch (
+      Sig.lookup(
+        ~owner=path,
+        Sig.members(ClosedSig.items(Sig.closed(s))),
+        root,
+      )
+    ) {
+    | Manifest(def) => Sig.Manifest(through(path, def))
+    | other => other
+    }
+  };
 
 /* A type selection through a signature has no owner to give to
    an abstract member, even indirectly through a visible definition. */
@@ -4396,7 +4403,7 @@ let member_at = (~owner=?, kind, s, name) => {
   let member = selected(~owner?, kind, sig_members(s), name);
   switch (member, owner) {
   | (Manifest(def), Some(path)) when Option.is_some(dependency(def)) =>
-    selected(~owner?, kind, sig_members(~self=path, s), name)
+    sig_member(~self=path, s, Sig.root(kind, name))
   | _ => member
   };
 };
@@ -8275,7 +8282,7 @@ let lists_all = (side: t, met: t): bool =>
     let (side, met) = (Sig.items(side), Sig.items(met));
     Sig.equal_holes(Sig.holes(side), Sig.holes(met))
     && List.for_all(Sig.members(met), ~f=member =>
-         List.exists(Sig.members(side), ~f=Sig.same_kind(member))
+         Sig.contains(Sig.members(side), member)
        );
   | (Poly(tp, _), Poly(tp_met, _))
   | (TypAbs(tp, _), TypAbs(tp_met, _)) =>
@@ -9314,8 +9321,7 @@ and meet_terms =
     let members1 = Sig.members(read1);
     let read2 = resolved_items(Closed(ys));
     let members2 = Sig.members(read2);
-    let lacks = members =>
-      List.filter(~f=m => !List.exists(members, ~f=Sig.same_kind(m)));
+    let lacks = members => List.filter(~f=m => !Sig.contains(members, m));
     let only1 = lacks(members2, members1);
     let only2 = lacks(members1, members2);
     if (!List.for_all(only1, ~f=Sig.covers_member(holes2))
