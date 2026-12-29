@@ -216,6 +216,9 @@ let forms = () =>
       "(module M = () in _) : (x=())",
       "let y = 1 in theorem t = y == 3 in ()",
       "theorem (x, y) = true in fun z -> z",
+      /* Outside definitions the elaboration still has the whole pattern. */
+      "case undefined | _ @< ? > => () end",
+      "fun (x::xs) @< t > -> ()",
       "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
