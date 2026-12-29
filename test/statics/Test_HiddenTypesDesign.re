@@ -59,6 +59,124 @@ let programs: list((string, list(row))) = [
     "hiding at all",
     [
       row(
+        "a sibling alias denotes the signature argument",
+        {|type Box(s) = { type S = s; module I : S } in
+module B : { module M : Box({ type T }); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { type S = { type T }; module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.I.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "a sibling type function returns the signature argument",
+        {|type Box(s) = { type F(a) = a; module I : F(s) } in
+module B : { module M : Box({ type T }); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { type F(a)=a; module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.I.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "a submodule member denotes the signature argument",
+        {|type Box(s) = { module K : { type S = s }; module I : K.S } in
+module B : { module M : Box({ type T }); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { module K={type S={type T}}; module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.I.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "a sibling projects the argument through a local family",
+        {|type Box(s) = { type F(a)={type S=a}; module K:F(s); module I:K.S } in type H = {type T} in module B : { module M : Box(H); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { type F(a)={type S=a}; module K={type S=H}; module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.I.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "a signature projection returns the argument",
+        {|type Box(s) = { type F(a)={type S=a}; module I:F(s)..S } in type H = {type T} in module B : { module M : Box(H); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { type F(a)={type S=a}; module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.I.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "an unsealed argument remains a path through a sibling",
+        {|type Box(s) = { type S = s; module I : S } in
+type H = { type T } in
+let f = fun (m : Box(H)) -> ({ type U = Int; let v = 1 } : { type U; let v : U }) in
+module A : Box(H) = { type S = H; module I = { type T = Int } } in
+let r1 = f(A) in
+let r2 = f(A) in
+let v : r1.U = r2.v in v|},
+        Gives({
+          ty: "f(A).U",
+          value: "1",
+        }),
+      ),
+      row(
+        "a nested alias supplies its actual representation",
+        {|type Box(s) = { type S = s; module I : S } in type H = {type T} in module B : { module M : Box(H); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { type S = H; module I = { type T = Int } };
+  let x=1;
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        "an alias in a family keeps each seal distinct",
+        {|type Box(s) = { type S = s; module I : S } in
+type H = { type T; let x : T } in
+module A : Box(H) = { type S = H; module I = { type T = Int; let x = 1 } } in
+module B : Box(H) = A in
+let v : A.I.T = B.I.x in v|},
+        Errors([
+          "B.I.x: Expecting type A.I.T but got inconsistent type B.I.T",
+        ]),
+      ),
+      row(
+        "two separately sealed arguments do not give one path",
+        {|type Box(s) = { type S = s; module I : S } in
+type H = { type T } in
+let f = fun (m : Box(H)) -> ({ type U = Int; let v = 1 } : { type U; let v : U }) in
+module A : Box(H) = { type S = H; module I = { type T = Int } } in
+let r1 = f(A : Box(H)) in
+let r2 = f(A : Box(H)) in
+let v : r1.U = r2.v in v|},
+        Errors(["r2.v: Expecting type r1.U but got inconsistent type r2.U"]),
+      ),
+      row(
+        "a module witnesses sharing through a sibling alias",
+        {|type Box(s) = { type S = s; module I : S } in
+type H = { type T } in
+module B : Box(H) = { type S = H; module I = { type T = Int } } in
+let f : { type S = H; module I : { type T = B.I.T } } -> Int = fun _ -> 0 in
+f(B)|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
         "the sibling depends on a hidden type passed as a type argument",
         {|type Box(s) = { module I : s } in
 type H = { type T } in

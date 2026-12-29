@@ -1251,81 +1251,6 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
   };
 };
 
-/* Read the declarations once without unfolding recursive references.
-   In a family R(s) = {module I:s; let children:[R(s)]}, I can supply
-   a representation when the argument is a signature. Instantiate
-   parameters only at a signature, leaving back edges as binders. */
-let declarations = {
-  let seen = ObjectTable.create();
-  let rec collect = (binders, parameters, args, ty: t) =>
-    switch (ty.term) {
-    | Parens(body)
-    | Projector(_, body) => collect(binders, parameters, args, body)
-    | TypParamAp(fn, arg) =>
-      collect(binders, parameters, [arg, ...args], fn)
-    | TypAbs(tp, body) =>
-      switch (args) {
-      | [] => collect(binders, parameters, [], body)
-      | [arg, ...args] =>
-        collect(binders, [(tp, arg), ...parameters], args, body)
-      }
-    | Rec(tp, body) => collect([tp, ...binders], parameters, args, body)
-    | Sig(Closed(_)) =>
-      let signature =
-        List.fold(
-          parameters,
-          ~init=ty,
-          ~f=(body, (tp, arg)) => {
-            let names = TPat.binders_of(tp);
-            let args = TypDeferral.slots(arg);
-            List.length(names) == List.length(args)
-              ? subst_many(args, names, body) : body;
-          },
-        );
-      (binders, signature);
-    | _ => (binders, ty)
-    };
-  (ty: t) =>
-    switch (ty.term) {
-    | TypParamAp(_) =>
-      ObjectTable.find_or_add(seen, ty, () => collect([], [], [], ty))
-    | _ => collect([], [], [], ty)
-    };
-};
-
-/* Only declarations in the module and its submodules can supply
-   a representation. A function taking an abstract signature cannot. */
-let contains_declaration = (~hidden, ~unresolved) => {
-  let seen = ObjectTable.create();
-  let rec check = ty =>
-    switch (term_of(snd(declarations(ty)))) {
-    | Sig(Closed(items)) =>
-      ObjectTable.find_or_add(seen, items, () =>
-        List.exists(ClosedSig.items(items), ~f=item =>
-          switch (Sig.member_of_item(item)) {
-          | Some(TypeAbstract(_)) => hidden
-          | Some(Val(_, inner)) => unresolved(inner) || check(inner)
-          | _ => false
-          }
-        )
-      )
-    | _ => false
-    };
-  check;
-};
-let abstract_signature =
-  contains_declaration(~hidden=true, ~unresolved=_ => false);
-let signature_with_names =
-  contains_declaration(~hidden=false, ~unresolved=ty =>
-    switch (term_of(strip_wrappers(ty))) {
-    | Var(_)
-    | Path(_)
-    | ProdProjection(_)
-    | TypParamAp(_) => true
-    | _ => false
-    }
-  );
-
 /* Make a module path from a resolved prefix. Its intermediate labels
    all name modules. */
 let rec project =
@@ -1496,16 +1421,98 @@ let through = self =>
     }
   );
 
+/* Read the declarations once without unfolding recursive references.
+   In a family R(s) = {module I:s; let children:[R(s)]}, I can supply
+   a representation when the argument is a signature. Instantiate
+   parameters on the way to a signature, leaving back edges as binders. */
+let declarations = {
+  let seen = ObjectTable.create();
+  let rec collect = (~read, binders, args, ty: t): (list(TPat.t), t) =>
+    switch (ty.term) {
+    | Parens(body)
+    | Projector(_, body) => collect(~read, binders, args, body)
+    | TypParamAp(fn, arg) => collect(~read, binders, [arg, ...args], fn)
+    | TypAbs(tp, body) =>
+      switch (args) {
+      | [] => collect(~read, binders, [], body)
+      | [arg, ...args] =>
+        let names = TPat.binders_of(tp);
+        let values = TypDeferral.slots(arg);
+        let body =
+          List.length(names) == List.length(values)
+            ? subst_many(values, names, body) : body;
+        collect(~read, binders, args, body);
+      }
+    | Rec(tp, body) => collect(~read, [tp, ...binders], args, body)
+    | ProdProjection(left, { term: Label(name), _ })
+    | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
+      switch (collect(~read, binders, [], left)) {
+      | (binders, { term: Sig(Closed(_) as s), _ }) =>
+        let members = Sig.members(read(s));
+        let step =
+          switch (ty.term) {
+          | ProdProjection(_) => signature_selection(None, members, name)
+          | _ => ModuleStep
+          };
+        switch (selected(step, members, name)) {
+        | Manifest(body) => collect(~read, binders, args, body)
+        | Abstract(_)
+        | Missing => (binders, ty)
+        };
+      | _ => (binders, ty)
+      }
+    | _ => (binders, ty)
+    };
+  (~read, ty: t) =>
+    switch (ty.term) {
+    | TypParamAp(_) =>
+      ObjectTable.find_or_add(seen, ty, () => collect(~read, [], [], ty))
+    | _ => collect(~read, [], [], ty)
+    };
+};
+
+/* Only declarations in the module and its submodules can supply
+   a representation. A function taking an abstract signature cannot. */
+let contains_declaration = (~hidden, ~unresolved) => {
+  let seen = ObjectTable.create();
+  let rec check = (~read, ty) =>
+    switch (term_of(snd(declarations(~read, ty)))) {
+    | Sig(Closed(items)) =>
+      ObjectTable.find_or_add(seen, items, () =>
+        List.exists(read(Grammar.Closed(items)), ~f=item =>
+          switch (Sig.member_of_item(item)) {
+          | Some(TypeAbstract(_)) => hidden
+          | Some(Val(_, inner)) => unresolved(inner) || check(~read, inner)
+          | _ => false
+          }
+        )
+      )
+    | _ => false
+    };
+  check;
+};
+let has_abstract = contains_declaration(~hidden=true, ~unresolved=_ => false);
+let has_name =
+  contains_declaration(~hidden=false, ~unresolved=ty =>
+    switch (term_of(strip_wrappers(ty))) {
+    | Var(_)
+    | Path(_)
+    | ProdProjection(_)
+    | TypParamAp(_) => true
+    | _ => false
+    }
+  );
+
 /* Does a selection through a recursive sibling reach an abstract
    declaration? Follow declaration edges, stopping at the recursive binder.
    In R(a) with Self : R([a]), Self.Self.T still needs one set of
    declarations. A repeated declaration along a path is a back edge. */
-let path_dependencies = (left, path) => {
+let dependencies = (~read, left, path) => {
   let active = ref([]);
   let visited = ref([]);
   let recursive = ref(false);
   let rec follow = (defs, ty, path) =>
-    switch (declarations(ty)) {
+    switch (declarations(~read, ty)) {
     | (_, { term: Var(x), _ }) =>
       Option.exists(List.Assoc.find(defs, x, ~equal=TyVar.equal), ~f=body =>
         follow(defs, body, path)
@@ -1518,19 +1525,22 @@ let path_dependencies = (left, path) => {
           | None => defs
           }
         );
-      let members = Sig.members(ClosedSig.items(items));
       switch (path) {
       | [] => false
       | [name] =>
+        /* Inspect the declaration itself. Reading its right-hand side
+           first can erase the very back edge we are looking for. */
+        let members = Sig.members(ClosedSig.items(items));
         switch (Sig.lookup(members, TypeRoot(name))) {
         | Abstract(_) => true
         | Manifest(def) => inspect(defs, owner, def)
         | Missing => false
-        }
+        };
       | [name, ...path] =>
+        let members = Sig.members(read(Grammar.Closed(items)));
         Option.exists(Sig.find_value(members, name), ~f=inner =>
           follow(defs, inner, path)
-        )
+        );
       };
     | _ => false
     }
@@ -1555,7 +1565,7 @@ let path_dependencies = (left, path) => {
       Option.is_some(needs);
     };
   };
-  let hidden = abstract_signature(left) && follow([], left, path);
+  let hidden = has_abstract(~read, left) && follow([], left, path);
   (hidden, recursive^);
 };
 
@@ -1567,7 +1577,11 @@ let read_items = {
     let closed = Sig.closed(s);
     switch (owner) {
     | `Alone =>
-      ObjectTable.find_or_add(cache, closed, () => read(`Alone, closed))
+      switch (ClosedSig.items(closed)) {
+      | [] => []
+      | items =>
+        ObjectTable.find_or_add(cache, items, () => read(`Alone, closed))
+      }
     | `Module(self) =>
       List.map(ClosedSig.items(closed), ~f=Sig.map_typ(through(self)))
     | (`Supplied(_) | `Signature(_)) as view => read(view, closed)
@@ -1599,7 +1613,15 @@ let read_items = {
               | Abstract(_) => source
               | Missing => Unknown(Internal) |> temp
               };
-            | _ when fst(path_dependencies(left, path)) => source
+            | _
+                when
+                  fst(
+                    dependencies(
+                      ~read=read_items(~owner=`Alone),
+                      left,
+                      path,
+                    ),
+                  ) => source
             | _ =>
               /* A named or recursive receiver reduces in context.
                  The final step now takes a type from a signature.
@@ -1652,6 +1674,13 @@ let read_items = {
     );
   read_items;
 };
+
+/* All three questions read declarations against the very same prefix.
+   For example, in {type S = s; module I:S}, whether I hides a type
+   depends on s at the application site. */
+let abstract_signature = has_abstract(~read=read_items(~owner=`Alone));
+let signature_with_names = has_name(~read=read_items(~owner=`Alone));
+let path_dependencies = dependencies(~read=read_items(~owner=`Alone));
 
 let resolved_items = (~self: option(t)=?, s) =>
   read_items(

@@ -335,17 +335,19 @@ let realize = (~owner=?, ctx, items, by) => {
       );
     /* The same check inside a submodule can supply a definition
        mentioned by one of the enclosing signature's members. */
-    let nested = item =>
-      switch (Sig.member_of_item(item)) {
-      | Some(Val(_, ty)) => Typ.abstract_signature(ty)
+    let members = Typ.sig_members(Closed(ClosedSig.of_items(items)));
+    let nested = (member: Sig.member) =>
+      switch (member) {
+      | Val(_, ty) => Typ.abstract_signature(ty)
       | _ => false
       };
-    !List.exists(items, ~f=nested)
+    !List.exists(members, ~f=nested)
       ? items
       : Sig.map_values(
           items,
-          ~f=(x, ty) => {
+          ~f=(x, _) => {
             open Util.OptUtil.Syntax;
+            let* ty = Sig.find_value(members, x);
             let* () = Option.some_if(Typ.abstract_signature(ty), ());
             let* supplied = Sig.find_value(by, x);
             /* Realize the declarations of a recursive signature once.
@@ -390,7 +392,12 @@ let realized = (ctx, items, ~by) => realize(ctx, items, by);
    witnesses sharing without changing the set of members or revealing
    any definition. Also used before an explicit narrowing. */
 let named_items = (ctx, path, items) =>
-  realize(~owner=path, ctx, items, Sig.members(items));
+  realize(
+    ~owner=path,
+    ctx,
+    items,
+    Typ.sig_members(Closed(ClosedSig.of_items(items))),
+  );
 
 let named_type = (ctx, path, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
