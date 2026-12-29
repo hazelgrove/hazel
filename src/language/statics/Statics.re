@@ -308,6 +308,9 @@ let parts_type_ignores =
     (~reads_binders: bool, ctx: Ctx.t, e: Exp.t): list(Exp.t) =>
   switch (e.term) {
   | Asc(e, _) => [e]
+  /* A fact binds no value whose type the body could need. Only the
+     full pass needs the statement, to check it and record the rule. */
+  | Theorem(_, statement, _) => [statement]
   /* The binders have their types in the body from the definition, unless
      each is ascribed one. */
   | Let(p, def, _) =>
@@ -337,7 +340,6 @@ let parts_type_ignores =
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | Theorem(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
