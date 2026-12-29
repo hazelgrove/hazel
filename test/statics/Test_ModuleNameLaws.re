@@ -3767,6 +3767,130 @@ module Abstract = {
     );
 };
 
+/* Substitute a way of computing the same signature for its spelling
+   in one member of Box. All earlier declarations, the instance and
+   the implementation stay fixed. Check both spellings against the
+   declarations and uses the client is entitled to. */
+let computed_signatures = {
+  let routes = Programs.route_aims(~minimum=1);
+  let hidden = QuickAndSlow.aim(~minimum=1, "an abstract type");
+  let public = QuickAndSlow.aim(~minimum=1, "a manifest type");
+  let gen = {
+    open QCheck.Gen;
+    let+ route = Programs.gen_route
+    and+ hide = bool
+    and+ int_ = bool
+    and+ named = bool;
+    (route, hide, int_, named);
+  };
+  let sample = (~direct, (route, hide, int_, named)) => {
+    let (rep, x, read) =
+      int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
+    let sig_ =
+      fmt("{type T%s; let x:T; let read:T -> Int}", hide ? "" : "=" ++ rep);
+    let body = fmt("{type T=%s;let x=%s;let read(t:T)=%s}", rep, x, read);
+    let (pre, argument) =
+      named ? ("type H=" ++ sig_ ++ " in ", "H") : ("", sig_);
+    let b = Programs.computed_box(~direct, ~argument, ~body, route);
+    let prefix = pre ++ b.intro;
+    let client =
+      prefix ++ fmt("module A:%s=%s in let it=A in ", b.view, b.impl);
+    (prefix, b, client, x);
+  };
+  let check_view = (~direct, (_, hide, _, _) as d) => {
+    let (prefix, b, client, x) = sample(~direct, d);
+    let source = client ++ fmt("it%s.read(A%s.x)", b.suffix, b.suffix);
+    let c = clean(~reader=Programs.parse, source);
+    expect(source, "the value", "3", value(c));
+    let (ctx, ty) = at_it(c);
+    let members = ty => {
+      if (!Bool.equal(Typ.hides_members(ctx, ty), hide)) {
+        fail(source, "wrong hiding in " ++ Typ.pretty_print(ty));
+      };
+      switch (Typ.head_sig(ctx, ty)) {
+      | Some(s) => Typ.sig_members(~ctx, s)
+      | None => fail(source, "no signature for " ++ Typ.pretty_print(ty))
+      };
+    };
+    let labels = String.split(b.suffix, ~on='.') |> List.tl_exn;
+    let inner =
+      List.fold(labels, ~init=members(ty), ~f=(ms, label) =>
+        switch (Sig.find_value(ms, label)) {
+        | Some(ty) => members(ty)
+        | None => fail(source, "no declaration of " ++ label)
+        }
+      );
+    switch (Sig.lookup(inner, TypeRoot("T")), hide) {
+    | (Abstract(_), true)
+    | (Manifest(_), false) => ()
+    | _ => fail(source, "wrong declaration of T")
+    };
+    let names =
+      String.concat(
+        ~sep=" ",
+        List.sort(Sig.value_names(inner), ~compare=String.compare),
+      );
+    expect(source, "declared values", "read x", names);
+    let sealed =
+      client
+      ++ fmt(
+           "module N:%s=it in let v:A%s.T=N%s.x in 1",
+           b.view,
+           b.suffix,
+           b.suffix,
+         );
+    let entries = String.concat(~sep="..", [b.view, ...labels] @ ["T"]);
+    let projected = client ++ fmt("let v:%s=%s in 1", entries, x);
+    if (hide) {
+      read_mismatch("N" ++ b.suffix ++ ".T", sealed);
+      marked(
+        projected,
+        "a signature cannot supply the owner",
+        String.is_substring(~substring="hides type T"),
+      );
+    } else {
+      ignore(clean(sealed));
+      ignore(clean(projected));
+    };
+    /* A missed hidden declaration used to erase the type of x,
+       accepting a String even for a client that calls read on it. */
+    let bad =
+      prefix
+      ++ fmt(
+           {|module B:{module M:%s;let x:M%s.T;let read:M%s.T -> Int}={module M=%s;let x="bad";let read(t)=3} in B.read(B.x)|},
+           b.view,
+           b.suffix,
+           b.suffix,
+           b.impl,
+         );
+    read_mismatch("String", bad);
+  };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=64,
+    ~parts=4,
+    ~aims=[hidden, public, ...List.map(routes, ~f=snd)],
+    "computing a signature preserves its declarations, hiding and errors",
+    QCheck.make(
+      ~print=
+        d => {
+          let (_, _, client, _) = sample(~direct=false, d);
+          client;
+        },
+      gen,
+    ),
+    ((route, hide, _, _) as d) => {
+      check_view(~direct=true, d);
+      check_view(~direct=false, d);
+      List.iter(
+        [hide ? hidden : public, ...Programs.drawn(routes, route)],
+        ~f=QuickAndSlow.reach,
+      );
+      true;
+    },
+  );
+};
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -3775,7 +3899,14 @@ let tests = {
       @ [reynolds]
       @ entries
       @ hidden_laws
-      @ [calls, nested_law, constant_law, short_visible_law, short_calls],
+      @ [
+        calls,
+        nested_law,
+        constant_law,
+        short_visible_law,
+        short_calls,
+        computed_signatures,
+      ],
     ),
   );
 };

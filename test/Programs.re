@@ -1986,35 +1986,183 @@ type box_path =
   | Direct
   | Alias
   | Identity
+  | Deferred
   | Member
   | AppliedMember
-  | Projection;
+  | Projection
+  | Field
+  | Extension;
+type entry =
+  | Plain
+  | TupleEntry
+  | SignatureEntry
+  | AppliedEntry;
+type route = {
+  steps: list(box_path),
+  entry,
+};
+type box = {
+  intro: string,
+  view: string,
+  impl: string,
+  suffix: string,
+};
 let box_paths = [
   (Direct, "direct parameter"),
   (Alias, "sibling alias S"),
   (Identity, "sibling identity F(s)"),
+  (Deferred, "deferred application"),
   (Member, "sibling path K.S"),
   (AppliedMember, "sibling path K.S via F(s)"),
   (Projection, "sibling projection F(s)..S"),
+  (Field, "sibling tuple field"),
+  (Extension, "overriding tuple field"),
 ];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
-let box = (~argument, ~body, path: box_path) => {
+let gen_route = {
+  open QCheck.Gen;
+  let step = oneof_list(List.tl_exn(box_paths) |> List.map(~f=fst));
+  let+ steps = list_size(int_range(1, 3), step)
+  and+ entry =
+    oneof_list([Plain, Plain, TupleEntry, SignatureEntry, AppliedEntry]);
+  {
+    steps,
+    entry,
+  };
+};
+
+let describe = ({ steps, entry }) => {
+  let used = x => List.mem(steps, x, ~equal=Poly.equal);
+  List.filter_map(box_paths, ~f=((step, name)) =>
+    Option.some_if(used(step), name)
+  )
+  @ [
+    List.length(steps) == 1
+      ? "1 signature step"
+      : Int.to_string(List.length(steps)) ++ " signature steps",
+  ]
+  @ (
+    switch (entry) {
+    | Plain => []
+    | TupleEntry => ["recursive tuple entry"]
+    | SignatureEntry => ["recursive signature entry"]
+    | AppliedEntry => ["applied recursive entry"]
+    }
+  );
+};
+
+/* Write each step twice, once for Box's parameter and once for
+   the implementing value. Only the type of I changes between the
+   computed signature and the one written out. Even the recursive
+   entries have a finite inhabitant because back can be empty. */
+let computed_box = (~direct=false, ~argument, ~body, { steps, entry }) => {
   let fmt = Printf.sprintf;
-  let family = "type F(a)={type S=a}; ";
-  let nested = fmt("module K={type S=%s}; ", argument);
-  let (declared, supplied, view) =
-    switch (path) {
-    | Direct => ("", "", "s")
-    | Alias => ("type S=s; ", fmt("type S=%s; ", argument), "S")
-    | Identity => ("type F(a)=a; ", "type F(a)=a; ", "F(s)")
-    | Member => ("module K:{type S=s}; ", nested, "K.S")
-    | AppliedMember => (family ++ "module K:F(s); ", family ++ nested, "K.S")
-    | Projection => (family, family, "F(s)..S")
+  let prefix = (~declared, argument) =>
+    List.foldi(
+      steps,
+      ~init=("", argument),
+      ~f=(i, (before, t), step) => {
+        let p = "P" ++ Int.to_string(i);
+        let k = "K" ++ Int.to_string(i);
+        let selected = declared ? ":" : "=";
+        let (item, next) =
+          switch (step) {
+          | Direct => ("", t)
+          | Alias => (fmt("type %s=%s; ", p, t), p)
+          | Identity => (fmt("type %s(a)=a; ", p), fmt("%s(%s)", p, t))
+          | Deferred => (
+              fmt("type %s(a,b)=b; ", p),
+              fmt("%s(Int, _)(%s)", p, t),
+            )
+          | Field => (fmt("type %s=(field=%s); ", p, t), p ++ "..field")
+          | Extension => (
+              fmt("type %s=(field=Bool) ... (field=%s); ", p, t),
+              p ++ "..field",
+            )
+          | Member => (
+              fmt("module %s%s{type S=%s}; ", k, selected, t),
+              k ++ ".S",
+            )
+          | AppliedMember =>
+            let family = fmt("type %s(a)={type S=a}; ", p);
+            let member =
+              declared
+                ? fmt("module %s:%s(%s); ", k, p, t)
+                : fmt("module %s={type S=%s}; ", k, t);
+            (family ++ member, k ++ ".S");
+          | Projection => (
+              fmt("type %s(a)={type S=a}; ", p),
+              fmt("%s(%s)..S", p, t),
+            )
+          };
+        (before ++ item, next);
+      },
+    );
+  let (declared, computed) = prefix(~declared=true, "s");
+  let (supplied, _) = prefix(~declared=false, argument);
+  let (intro, at) =
+    switch (entry) {
+    | Plain => ("", Fn.id)
+    | TupleEntry => (
+        "type R(a)=(slot={module J:a;let back:[R(a)..slot]}) in ",
+        (t => fmt("R(%s)..slot", t)),
+      )
+    | SignatureEntry => (
+        "type R(a)={type Slot={module J:a;let back:[R(a)..Slot]}} in ",
+        (t => fmt("R(%s)..Slot", t)),
+      )
+    | AppliedEntry => (
+        "type R={type Slot(a)={module J:a;let back:[R..Slot(a)]}} in ",
+        (t => fmt("R..Slot(%s)", t)),
+      )
     };
-  (
-    fmt("type Box(s)={%smodule I:%s} in ", declared, view),
-    fmt("Box(%s)", argument),
-    fmt("{%smodule I=%s}", supplied, body),
+  let nested = Poly.(entry != Plain);
+  let written = nested ? fmt("{module J:s;let back:[%s]}", at("s")) : "s";
+  let view = direct ? written : at(computed);
+  let inner = nested ? fmt("{module J=%s; let back=[]}", body) : body;
+  {
+    intro: intro ++ fmt("type Box(s)={%smodule I:%s} in ", declared, view),
+    view: fmt("Box(%s)", argument),
+    impl: fmt("{%smodule I=%s}", supplied, inner),
+    suffix: nested ? ".I.J" : ".I",
+  };
+};
+let box = (~argument, ~body, path) => {
+  let b =
+    computed_box(
+      ~argument,
+      ~body,
+      {
+        steps: [path],
+        entry: Plain,
+      },
+    );
+  (b.intro, b.view, b.impl);
+};
+
+let route_aims = (~minimum) => {
+  let paths =
+    List.map(box_paths, ~f=((step, what)) =>
+      (
+        what,
+        QuickAndSlow.aim(~minimum=Poly.(step == Direct) ? 0 : minimum, what),
+      )
+    );
+  let lengths = [
+    "1 signature step",
+    "2 signature steps",
+    "3 signature steps",
+    "recursive tuple entry",
+    "recursive signature entry",
+    "applied recursive entry",
+  ];
+  paths
+  @ List.map(lengths, ~f=what => (what, QuickAndSlow.aim(~minimum, what)));
+};
+let drawn = (aims, route) => {
+  let names = describe(route);
+  List.filter_map(aims, ~f=((name, goal)) =>
+    Option.some_if(List.mem(names, name, ~equal=String.equal), goal)
   );
 };
 
@@ -2030,10 +2178,7 @@ let hidden_law = (~quick, ~count, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
-  let routes =
-    List.map(box_paths, ~f=((route, name)) =>
-      (route, QuickAndSlow.aim(name))
-    );
+  let routes = route_aims(~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =
@@ -2079,14 +2224,21 @@ let hidden_law = (~quick, ~count, name, holds) => {
       alias ? ("type H = " ++ sig_ ++ " in ", "H") : ("", sig_);
     let (decl, m, features) =
       if (percent(60, st)) {
-        let (route, goal) = pick(routes, st);
-        let (intro, box_ty, impl) = box(~argument=view, ~body, route);
-        let features = [wrapped, goal, ...features];
+        let route =
+          percent(30, st)
+            ? {
+              steps: [gen_box(st)],
+              entry: Plain,
+            }
+            : gen_route(st);
+        let b = computed_box(~argument=view, ~body, route);
+        let features = [wrapped, ...drawn(routes, route) @ features];
         let features = alias ? [named, ...features] : features;
         (
-          intro ++ fmt("module A : %s = %s in ", box_ty, impl),
-          "A.I",
-          Poly.(route == Direct) ? features : [siblings, ...features],
+          b.intro ++ fmt("module A : %s = %s in ", b.view, b.impl),
+          "A" ++ b.suffix,
+          Poly.(route.steps == [Direct])
+            ? features : [siblings, ...features],
         );
       } else if (percent(50, st)) {
         (fmt("module A : %s = %s in ", view, body), "A", features);

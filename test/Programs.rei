@@ -88,9 +88,35 @@ type box_path =
   | Direct
   | Alias
   | Identity
+  | Deferred
   | Member
   | AppliedMember
-  | Projection;
+  | Projection
+  | Field
+  | Extension;
+type entry =
+  | Plain
+  | TupleEntry
+  | SignatureEntry
+  | AppliedEntry;
+type route = {
+  steps: list(box_path),
+  entry,
+};
+type box = {
+  intro: string,
+  view: string,
+  impl: string,
+  suffix: string,
+};
+
+let gen_route: QCheck.Gen.t(route);
+let describe: route => list(string);
+let route_aims: (~minimum: int) => list((string, QuickAndSlow.aim));
+let drawn:
+  (list((string, QuickAndSlow.aim)), route) => list(QuickAndSlow.aim);
+let computed_box:
+  (~direct: bool=?, ~argument: string, ~body: string, route) => box;
 let gen_box: QCheck.Gen.t(box_path);
 /* A declaration of Box, the instance, and an implementation containing I. */
 let box:
