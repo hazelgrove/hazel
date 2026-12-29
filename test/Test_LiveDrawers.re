@@ -733,10 +733,15 @@ module Replay = {
         WorkerClient.latest_request^,
         ~message="the shown program needs a worker request",
       );
-    let receive = (~timeout=false, ack) => {
+    let receive = (~timeout=false, ~stream=false, ack) => {
       let job = latest();
       if (ack) {
         job.callbacks.on_ack(job.request.batch);
+      };
+      if (stream) {
+        List.iter(job.request.batch, ~f=((key, _)) =>
+          job.callbacks.on_stream(key, Language.IncrEval.empty_outbox)
+        );
       };
       /* The real worker clears this before dispatching the outcome. */
       WorkerClient.latest_request := None;
@@ -902,6 +907,51 @@ module Replay = {
     );
   let rows = (m, n): Page.Update.t =>
     Editors(Scratch(CellAction(Drawn.report(cell(m), n))));
+  /* Waiting for a function binding must leave the visible sample in
+     its drawer until the stepper can actually replace it. */
+  let wait_for_steps = () =>
+    with_worker((calc, complete, receive) => {
+      let z =
+        Test_TailProbe.zipper("let f = fun x -> x in ^^probe(f(1)) + 1");
+      let id = Test_ProbeSteps.probe_id(z);
+      let a =
+        Drawn.C.Model.mk(Editor.Model.mk(Fuzz.probes(z, [id]), ~root=Exp));
+      let next = (m, act) => calc(~edited=false, Test_Undo.apply(m, act));
+      let start = calc(~edited=false, two(a, bare("2")));
+      let ready = next(start, complete());
+      let sample =
+        List.hd_exn(
+          Id.Map.find_exn(
+            EvalResult.Model.dynamics(cell(ready).result),
+            id,
+          ),
+        );
+      let check = (phase, m) => {
+        let ce = cell(m);
+        let selector = ".below-wrapper:not(.program-value) .sample .value";
+        require(
+          "the sample stays visible " ++ phase,
+          List.length(Drawn.H.select(Drawn.view(ce), ~selector)) == 1,
+        );
+        Drawn.inspect(ce);
+      };
+      check("before opening", ready);
+      let request = next(ready, open_call(sample));
+      check("before the acknowledgement", request);
+      switch (receive(~stream=true, true)) {
+      | [ack, stream, answer] =>
+        let waiting = next(request, ack);
+        check("after the acknowledgement", waiting);
+        let sent = next(waiting, stream);
+        check("while the worker has yet to reach the call", sent);
+        let done_ = cell(next(sent, answer));
+        Drawn.under_line(done_, ".steps-drawer", 1);
+        Drawn.inspect(done_);
+      | _ =>
+        Alcotest.fail("expected acknowledgement, partial update and answer")
+      };
+    });
+
   /* Read the mounted page as well as the current step's starting
      expression. A closed expression must still compute this call. */
   let displays = (m, sample: Language.Sample.t, measured) => {
@@ -1170,6 +1220,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "f(1) stays until the function is available",
+      `Quick,
+      Replay.wait_for_steps,
+    ),
     Alcotest.test_case(
       "showing the sample environment preserves the open stepper",
       `Quick,

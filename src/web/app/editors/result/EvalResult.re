@@ -38,7 +38,6 @@ module Model = {
     /* The request still owed to this cell, including in undo history. */
     asked: option(int),
     settled: option(settled),
-    kept_tail: option((Id.t, Sample.Map.t)),
     display,
     theorems: Theorems.Model.t,
     probe_steps: option(ProbeSteps.t),
@@ -62,7 +61,6 @@ module Model = {
     pending_eval_ids: Id.Map.empty,
     asked: None,
     settled: None,
-    kept_tail: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
     probe_steps: None,
@@ -133,32 +131,17 @@ module Model = {
     | _ => false
     };
 
-  /* During streaming only the last expression keeps its old samples.
-     Reuse that map on unchanged passes, independently in each cell. */
-  let keep_tail = (~tail, ~settled, ~probes, model: t) =>
-    switch (tail, settled) {
-    | (Some(id), Some({ probes: last, _ }))
-        when !has_samples(id, probes) && has_samples(id, last) =>
-      switch (model.kept_tail) {
-      | Some((old, _))
-          when
-            Id.equal(id, old)
-            && phys_equal(settled, model.settled)
-            && Option.exists(probe_results(model), ~f=phys_equal(probes)) =>
-        model.kept_tail
-      | _ =>
-        Some((
-          id,
-          Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last, id)),
-        ))
-      }
-    | _ => None
-    };
+  let dynamics = (model: t): Dynamics.Map.t =>
+    probe_results(model) |> Option.value(~default=Sample.Map.empty);
 
-  let dynamics = (~tail: option(Id.t)=None, model: t): Dynamics.Map.t =>
-    switch (tail, model.kept_tail) {
-    | (Some(id), Some((old, kept))) when Id.equal(id, old) => kept
-    | _ => probe_results(model) |> Option.value(~default=Sample.Map.empty)
+  /* An incomplete stream has no evidence about a missing site yet.
+     Keep the last value and the sample being opened until each arrives. */
+  let keep_sample = (settled: option(settled), site, probes) =>
+    switch (site, settled) {
+    | (Some(id), Some(last))
+        when !has_samples(id, probes) && has_samples(id, last.probes) =>
+      Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last.probes, id))
+    | _ => probes
     };
 
   /* a finished run that never reached the program's last line: the ⇓
@@ -391,11 +374,10 @@ module Update = {
           pending_eval_ids,
           asked,
           settled,
-          kept_tail: _,
           probe_steps,
           display,
           theorems,
-        } as model: Model.t,
+        }: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
@@ -528,23 +510,27 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           let partial = dynamics_of_state(state);
-          /* The stream starts empty and can visit theorems in pieces.
-             A drawer, like the proof count, belongs to the last finished
-             run until its replacement arrives. The page still filters
-             out theorems whose source line no longer exists. */
-          if (result_row) {
-            Some(partial);
-          } else {
-            let theorems =
-              Calc.get_saved(None, dynamics)
-              |> Option.value_map(~default=[], ~f=(d: Dynamics.t) =>
-                   d.theorems
-                 );
-            Some({
-              ...partial,
-              theorems,
-            });
-          };
+          /* Only a finished run replaces the proof drawers and count.
+             The page filters out theorems that have lost their line. */
+          let theorems =
+            result_row
+              ? partial.theorems
+              : Calc.get_saved(None, dynamics)
+                |> Option.value_map(~default=[], ~f=(d: Dynamics.t) =>
+                     d.theorems
+                   );
+          let probe_map =
+            partial.probe_map
+            |> Model.keep_sample(settled, tail)
+            |> Model.keep_sample(
+                 settled,
+                 Option.map(stepping, ~f=s => s.probe_id),
+               );
+          Some({
+            ...partial,
+            theorems,
+            probe_map,
+          });
         /* A failure finishes the run. No old sample or proof may
            displace the error in a drawer. */
         | (ProgramResult.ResultFail(_), _) when !result_row => None
@@ -675,7 +661,6 @@ module Update = {
         pending_eval_ids,
         asked: Calc.get_value(settings).dynamics ? asked : None,
         settled: settled',
-        kept_tail: Model.keep_tail(~tail, ~settled=settled', ~probes, model),
         probe_steps:
           ProbeSteps.calculate(
             ~settings,

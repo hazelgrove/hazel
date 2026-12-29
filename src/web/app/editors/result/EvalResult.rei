@@ -28,7 +28,6 @@ module Model: {
     pending_eval_ids: Language.EvalWorklist.t,
     asked: option(int),
     settled: option(settled),
-    kept_tail: option((Language.Id.t, Language.Sample.Map.t)),
     display,
     theorems: Theorems.Model.t,
     probe_steps: option(ProbeSteps.t),
@@ -51,8 +50,7 @@ module Model: {
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
-  let dynamics:
-    (~tail: option(Language.Id.t)=?, t) => Language.Dynamics.Map.t;
+  let dynamics: t => Language.Dynamics.Map.t;
   /* How far a finished run got when it never reached [tail]. */
   type stop =
     | Stuck(Language.Exp.t)

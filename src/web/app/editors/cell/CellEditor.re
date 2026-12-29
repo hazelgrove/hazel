@@ -151,11 +151,7 @@ module Update = {
         ~statics_mode,
         ~stitch,
         ~ana?,
-        ~dynamics=
-          EvalResult.Model.dynamics(
-            ~tail=editor.editor.state.zipper.refractors.tail_target,
-            result,
-          ),
+        ~dynamics=EvalResult.Model.dynamics(result),
         ~is_dynamic_term=false,
         editor,
       );
@@ -207,11 +203,7 @@ module Update = {
           ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,
-          ~dynamics=
-            EvalResult.Model.dynamics(
-              ~tail=editor.editor.state.zipper.refractors.tail_target,
-              result,
-            ),
+          ~dynamics=EvalResult.Model.dynamics(result),
           ~is_dynamic_term=false,
           editor,
         );
@@ -454,7 +446,7 @@ module View = {
         ~proofs,
         ~lines,
         ~cull,
-        ~dynamics=EvalResult.Model.dynamics(~tail, model.result),
+        ~dynamics=EvalResult.Model.dynamics(model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
