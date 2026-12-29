@@ -816,6 +816,30 @@ let dots = d => {
   );
 };
 
+/* The projection of a folded signature entry has the kind of its
+   definition. A constructor can guard the return to this entry. A
+   selection by itself cannot. */
+let folded = d => {
+  let f = from_type(d, "R") ++ "F";
+  let program = (member, body) =>
+    fmt("type R=%s in %s", subviews(d, "{" ++ member ++ "}"), body);
+  let family = arg => fmt("type F(a)=[%s%s]", f, arg);
+  let at = fmt("%s(%s)", f, ground(d));
+  let use = fmt("(([]:%s):[%s])", at, at);
+  let good = program(family("(a)"), use);
+  expect(good, "folded occurrence at kind Type", "[]", value(clean(good)));
+  marked(
+    program(family(""), "1"),
+    "expected a kind error for an unapplied type function",
+    text =>
+    word(text, "kind") || word(text, "function")
+  );
+  marked(
+    program("type F=" ++ f, "1"), "expected a cycle at the projection", text =>
+    word(text, "itself") || word(text, "cycle")
+  );
+};
+
 /* Reuse the *same* syntax node under a different value binder. A fresh
    parse in the new context is the control. This exercises the distinct
    cache for expressions embedded in types. */
@@ -1217,6 +1241,18 @@ let visible =
         ),
       ]
   );
+
+let entries = [
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[("nested signatures", d => !List.is_empty(d.inside))],
+    "folded entries keep their kind and require a guard",
+    folded,
+  ),
+];
 
 /* Two implementations of a two-element interface. Nothing in a client
    uses an unknown type. The representation may be printed for the person
@@ -1909,6 +1945,7 @@ let tests = {
     List.concat(
       visible
       @ [reynolds]
+      @ entries
       @ extra
       @ (variable_equality ? [variable_law] : []),
     ),
