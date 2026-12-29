@@ -1627,16 +1627,28 @@ and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
    ids, and `return` would record the whitespace around these on both, to be
    printed twice: it is the hole's, unless the hole gets other ids. */
 and guest = (~keep_whitespace=false, ~host: Sort.t, tm): option(Any.t) =>
-  if (is_guest(~guest=Exp, ~host, tm)) {
-    Some(Exp(hosted(~keep_whitespace, exp(tm))));
-  } else if (is_guest(~guest=Typ, ~host, tm)) {
-    Some(Typ(hosted(~keep_whitespace, typ(tm))));
-  } else if (is_guest(~guest=Mod, ~host, tm)) {
-    Some(Mod(hosted(~keep_whitespace, mod_(tm))));
-  } else if (is_guest(~guest=Sig, ~host, tm)) {
-    Some(Sig(hosted(~keep_whitespace, sig_(tm))));
-  } else {
-    None;
+  /* `@<…>` fits more than one sort. In `case 0 | x@<a> | _ => 1 => 2 end`
+     the stray rule expects an expression on the left, but `x@<a>` was
+     molded as a pattern. Keep the application in its own sort. A hole
+     holding just the head and argument would drop the delimiters. */
+  switch (tm) {
+  | Post(l, ([(_, (F(Compound(ApExpTyp)), [arg]))], [])) =>
+    switch (l, arg) {
+    | (Exp(_), Typ(_)) => Some(Exp(hosted(~keep_whitespace, exp(tm))))
+    | (Typ(_), Typ(_)) => Some(Typ(hosted(~keep_whitespace, typ(tm))))
+    | (Pat(_), TPat(_)) => Some(Pat(hosted(~keep_whitespace, pat(tm))))
+    | (MPat(_), TPat(_)) => Some(MPat(hosted(~keep_whitespace, mpat(tm))))
+    | _ => None
+    }
+  | _ when is_guest(~guest=Exp, ~host, tm) =>
+    Some(Exp(hosted(~keep_whitespace, exp(tm))))
+  | _ when is_guest(~guest=Typ, ~host, tm) =>
+    Some(Typ(hosted(~keep_whitespace, typ(tm))))
+  | _ when is_guest(~guest=Mod, ~host, tm) =>
+    Some(Mod(hosted(~keep_whitespace, mod_(tm))))
+  | _ when is_guest(~guest=Sig, ~host, tm) =>
+    Some(Sig(hosted(~keep_whitespace, sig_(tm))))
+  | _ => None
   }
 /* What a hole holds for a form that no case for `host` reads */
 and guest_or_kids = (~host: Sort.t, tm: unsorted): list(Any.t) =>

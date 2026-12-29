@@ -1056,6 +1056,8 @@ let invalid_input_tests = (
           "{ 5; let a = 1 ) }",
           "{ type t = Int; module M = ) x }",
           "typfun (x @< Int >) -> 1",
+          "case 0 | x@<a> | _ => 1 => 2 end",
+          "case 0 | `x` @< ? > | _ => y@<a, b> => 2 end",
           "type T(if a then b else c) = Int in 1",
           "use\npoly x -> Int\ntrue",
         ],
