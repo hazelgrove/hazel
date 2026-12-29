@@ -173,7 +173,8 @@ let many = n => {
   open QCheck.Gen;
   let* count = int_range(3, n);
   let* i = oneof_list([0, count / 2, count - 1]);
-  let* input = oneof_list(["x", "(", "=", "\n", "#c#", "2"]);
+  let* after = bool;
+  let* input = oneof_list(["x", "(", "=", "\n", " ", "#c#", "2"]);
   let+ shape = oneof_list(["members", "bare", "table", "case", "local"]);
   let rows = (separator, row) =>
     List.init(count, ~f=i => row(Int.to_string(i), MemberWork.name(i)))
@@ -191,15 +192,20 @@ let many = n => {
     | "bare" => MemberWork.program(~brackets=false, "members", count + 2)
     | _ => MemberWork.program(shape, count + 2)
     };
-  (text, MemberWork.name(i), input);
+  (text, MemberWork.name(i), after, input);
 };
 
 /* Every prefix in a row, a case arm, a local binding or a member agrees
    with the whole reader, including deletion on either side of the caret. */
-let inside = ((text, target, input)) => {
+let inside = ((text, target, after, input)) => {
   let z = loaded(~root=Exp, text);
   let source = MakeTerm.semantic_source(z);
   let point = before_token(z, target);
+  let skip = after ? String.length(target) : 0;
+  let point = {
+    ...point,
+    col: point.col + skip,
+  };
   let insert =
     Language.Token.to_list(input) |> List.map(~f=k => Action.Insert(k));
   let edits =
@@ -209,11 +215,12 @@ let inside = ((text, target, input)) => {
   let z = perform(~root=Exp, z, Move(Point(point, None)));
   after_key(~root=Exp, z);
   require(
-    "moved before the selected name",
-    String.is_prefix(
-      String.drop_prefix(Order.print(source), Order.offset(z)),
-      ~prefix=target,
-    ),
+    "moved to the intended side of the selected name",
+    Order.offset(z) >= skip
+    && String.is_prefix(
+         String.drop_prefix(Order.print(source), Order.offset(z) - skip),
+         ~prefix=target,
+       ),
   );
   let step = (before, a) => {
     let z = perform(~root=Exp, before, a);
@@ -240,8 +247,14 @@ let inside = ((text, target, input)) => {
 };
 
 let cases = n =>
-  QCheck.make(many(n), ~print=((text, target, input)) =>
-    Printf.sprintf("type %S before %s in %S", input, target, text)
+  QCheck.make(many(n), ~print=((text, target, after, input)) =>
+    Printf.sprintf(
+      "type %S %s %s in %S",
+      input,
+      after ? "after" : "before",
+      target,
+      text,
+    )
   );
 
 let tests = (

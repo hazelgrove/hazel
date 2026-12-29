@@ -1047,6 +1047,12 @@ let middle_key_test = () => {
     );
   remove("Delete", before, delete);
   remove("Backspace", after, Destruct(Local(Left, ByChar)));
+  within_budget(
+    "Enter between a number and its closing bracket",
+    ~what=Searched,
+    ~budget=0,
+    counted_in(Haz3lcore.Segment.pieces_searched, before, typed("\n")),
+  );
   /* The new opener can take the old closer. Count the repair too,
      including its checks for crossing forms and preserved ids. */
   within_budget(
@@ -1072,7 +1078,7 @@ let middle_key_test = () => {
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "7", [], typed("5")),
       ("a digit beside a comma", 0, Right, "6", [], typed("5")),
-      ("a space", 23800, Right, "6", [], typed(" ")),
+      ("a space", 0, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
       ("a delimiter deleted", 11900, Right, "8", [], [delete]),
       (

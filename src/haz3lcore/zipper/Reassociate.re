@@ -1391,7 +1391,7 @@ let differences = (a: Segment.t, b: Segment.t) => {
 };
 
 type edit =
-  /* Only an isolated name or number changed, by a letter or digit. */
+  /* A word stayed isolated, or whitespace separated it from punctuation. */
   | Of_no_form
   /* Only the text between delimiters changed. Read the whole text, but if it
      is unfinished there is no new delimiter to match. */
@@ -1410,16 +1410,35 @@ let edit_of = (~was: Segment.t, z: t): edit => {
   /* The comma in f(6,7) and the semicolon in {let a=6;let b=7}
      cannot join a word. The enclosing brackets cannot join it either.
      A common piece may already have been opened by differences. */
-  let separate = (bracket, edge, item) => {
-    let boundary = token => Form.is_separator(token) || bracket(token);
+  let at_edge = (test, edge, item) =>
+    switch (item) {
+    | Some(Whole(Tile(t))) => test(Tile.token(t, edge(t)))
+    | Some(Token(token)) => test(token)
+    | None
+    | Some(Whole(Secondary(_) | Grout(_) | Projector(_))) => false
+    };
+  let punctuation = (bracket, edge) =>
+    at_edge(t => Form.is_separator(t) || bracket(t), edge);
+  let left = punctuation(Token.is_opening_bracket, Tile.r_shard);
+  let right = punctuation(Token.is_closing_bracket, Tile.l_shard);
+  let separate = (boundary, item) =>
     switch (item) {
     | None
     | Some(Whole(Secondary(_))) => true
-    | Some(Whole(Tile(t))) => boundary(Tile.token(t, edge(t)))
-    | Some(Token(token)) => boundary(token)
-    | Some(Whole(Grout(_) | Projector(_))) => false
+    | _ => boundary(item)
     };
-  };
+  let classes = [
+    Token.is_unqualified_var,
+    Token.is_ctr,
+    Token.is_int,
+    Token.is_float,
+  ];
+  let word = token =>
+    !is_owned(token) && List.exists(classes, ~f=is => is(token));
+  let whitespace =
+    fun
+    | Whole(p) => Piece.is_whitespace(p)
+    | Token(_) => false;
   let same_word = (a, b) => {
     let (short, long) =
       String.length(a) < String.length(b) ? (a, b) : (b, a);
@@ -1435,25 +1454,30 @@ let edit_of = (~was: Segment.t, z: t): edit => {
     }
     && !is_owned(a)
     && !is_owned(b)
-    && List.exists(
-         [
-           Token.is_unqualified_var,
-           Token.is_ctr,
-           Token.is_int,
-           Token.is_float,
-         ],
-         ~f=is =>
-         is(a) && is(b)
-       )
+    && List.exists(classes, ~f=is => is(a) && is(b))
     && List.equal(Mold.equal, Form.base_molds([a]), Form.base_molds([b]));
   };
   switch (differences(was, Zipper.zip(z))) {
   | (before, ([Token(a)], [Token(b)]), after)
       when
         TypingWork.incremental()
-        && separate(Token.is_opening_bracket, Tile.r_shard, before)
-        && separate(Token.is_closing_bracket, Tile.l_shard, after)
+        && separate(left, before)
+        && separate(right, after)
         && same_word(a, b) =>
+    Of_no_form
+  /* Enter can insert indentation along with the break. A run of
+     blanks between an atom and enclosing punctuation keeps the
+     same two separate tokens. */
+  | (before, ([], [_, ..._] as gaps), after)
+      when
+        TypingWork.incremental()
+        && List.for_all(gaps, ~f=whitespace)
+        && (
+          left(before)
+          && at_edge(word, Tile.l_shard, after)
+          || right(after)
+          && at_edge(word, Tile.r_shard, before)
+        ) =>
     Of_no_form
   | (_, (a, b), _)
       when
@@ -1472,7 +1496,7 @@ let edit_of = (~was: Segment.t, z: t): edit => {
 };
 
 /* `was` is the program before the edit, and `join` whether tokens that touch become
-   one. Apart from a letter or digit in an isolated word, read the whole text.
+   one. Read the whole text unless the edit cannot affect a form.
    An edit can change which delimiters belong together: Backspace over the `x` of
    `{x let y = 1}`, or over the end of a string, whose text becomes code. While the
    text is unfinished, delimiters that lost their partners look for others. */
