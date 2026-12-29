@@ -278,18 +278,19 @@ let apart =
     let visible = (scope: scope, x) =>
       Map.find_multi(scope.values, x)
       |> List.filter(~f=b => String.equal(b.label, x));
+    let value_binding = (scope: scope, sibling, x) => {
+      let written = TyVar.written(x);
+      lookup(
+        sibling,
+        x,
+        List.filter(Map.find_multi(scope.values, written), ~f=b =>
+          String.equal(TyVar.written(b.name), written)
+        ),
+      );
+    };
     let value = (~save=save_value, ~free=false, ~sibling=?, scope: scope, x) => {
       let written = TyVar.written(x);
-      let target =
-        free
-          ? None
-          : lookup(
-              sibling,
-              x,
-              List.filter(Map.find_multi(scope.values, written), ~f=b =>
-                String.equal(TyVar.written(b.name), written)
-              ),
-            );
+      let target = free ? None : value_binding(scope, sibling, x);
       let label = Option.value_map(target, ~default=written, ~f=b => b.label);
       note(TyVar.of_written(label));
       let above =
@@ -684,9 +685,21 @@ let apart =
           | _ => (poly, t)
           };
         let (poly, t) = result(~poly=false, schema);
+        /* Every value in the receiver must still denote its binder.
+           A matching spelling alone may refer to a different module. */
+        let missing = x =>
+          Option.is_none(value_binding(scope, None, x))
+          && !
+               Option.exists(ctx, ~f=ctx =>
+                 switch (Ctx.lookup_value(ctx, TyVar.written(x))) {
+                 | Some(Variable(v)) => TyVar.equal(v.name, x)
+                 | _ => false
+                 }
+               );
         List.find_map(IdTagged.called(t), ~f=(name: IdTagged.IdTag.called) =>
           switch (name.name.term) {
-          | Path(Select(owner, TypeStep, _)) =>
+          | Path(Select(owner, TypeStep, _))
+              when Option.is_none(TypWalk.find_root(~f=missing, owner)) =>
             TypWalk.as_expression(
               ~root=x => value(scope, x),
               ~in_type=typ(scope),
@@ -718,6 +731,7 @@ let apart =
         IdTagged.IdTag.selected(fn.annotation) ? selection() : None;
       switch (selected) {
       | Some(e) => e
+      | None when IdTagged.IdTag.selected(fn.annotation) => restore()
       | None =>
         switch (visible(scope, x), ctx) {
         | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()

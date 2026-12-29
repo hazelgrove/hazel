@@ -32,10 +32,16 @@ let without_tags = (text: string): string =>
     ])
   };
 
-let value_of = (~quantifiers=false, exp: Exp.t): string =>
+let value_of =
+    (
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~quantifiers=false,
+      exp: Exp.t,
+    )
+    : string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
   |> Haz3lcore.ExpToSegment.exp_to_segment(
-       ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+       ~ctx,
        ~settings={
          ...
            Haz3lcore.ExpToSegment.Settings.of_core(
@@ -1310,11 +1316,6 @@ let type_members_that_differ = {
       Errors([
         "Bool: Type member T is defined as abs a -> Bool but its signature declares abs a -> Int",
       ]),
-    ),
-    (
-      "the recursive constructors of a module (#2243)",
-      {|module M={type List= + Nil+Cons(Int,List)} in let y=M.Cons(0,M.Nil) in y|},
-      Runs("M.Cons(0, M.Nil)"),
     ),
     (
       "a constructor in an expression and in a pattern",
@@ -3976,6 +3977,36 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ [
+    Alcotest.test_case(
+      "the recursive constructors of a module name it only in its scope (#2243)",
+      `Quick,
+      () => {
+        let exp =
+          read(
+            {|module M={type List= + Nil+Cons(Int,List)} in let y=M.Cons(0,M.Nil) in y|},
+          );
+        let map = Test_Statics_Prelude.statics(exp);
+        let y =
+          Test_Statics_Prelude.info_where(
+            map,
+            fun
+            | Var("y") => true
+            | _ => false,
+          );
+        Alcotest.(check(string))(
+          "in M's scope",
+          "M.Cons(0, M.Nil)",
+          value_of(~ctx=y.ctx, exp),
+        );
+        let result = value_of(exp);
+        let client = "case (" ++ result ++ ") | Cons(n,_) => n | Nil => 1 end";
+        Alcotest.(check(list(string)))(
+          client,
+          ["no error", "0"],
+          show_outcome(gives(~expected=Runs("0"), client)),
+        );
+      },
+    ),
     Alcotest.test_case(
       "a cast checks the declared type of a twice annotated member",
       `Quick,

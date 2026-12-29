@@ -8,6 +8,7 @@ open Test_ShownReadsBack;
 type collision =
   | Value
   | Constructor
+  | Departing
   | Type;
 
 type draw = {
@@ -27,6 +28,16 @@ let draws = {
   let* a = oneof_list(["a", "t", "z", "t1"]);
   let* other = bool;
   let* quantifiers = bool;
+  let* path = oneof_list(["$M", "Alias", "$M.Inner"]);
+  let inner = String.is_suffix(path, ~suffix=".Inner");
+  let sum = "{ type T = + C(Int) }";
+  let here =
+    "module $M = "
+    ++ (inner ? "{module Inner=" ++ sum ++ "}" : sum)
+    ++ " in "
+    ++ (String.equal(path, "Alias") ? "module Alias=$M in " : "");
+  let outside = other ? "module $M={type T=+ C(Bool)} in " : "";
+  let observe_c = "case Q | C(n) => n end";
   /* A template repeats a name at the two sites that are to collide.
      The client exercises each name in the namespace where it belongs. */
   let+ (collision, program, use) =
@@ -56,6 +67,27 @@ let draws = {
         Value,
         "module $M = fun (i:Int) -> if i <= 0 then $n else $M(i-1) in $M",
         "Q(2)",
+      ),
+      (
+        Departing,
+        outside ++ "let v=(" ++ here ++ path ++ ".C($n)) in v",
+        observe_c,
+      ),
+      (
+        Departing,
+        "let make=fun (m:{type T=+ C(Int)}) -> m.C($n) in "
+        ++ here
+        ++ "make("
+        ++ path
+        ++ ")",
+        observe_c,
+      ),
+      (
+        Departing,
+        "let v=(module $M={type T(a)=+ C(a)} in $M.C@<Int>($n)) in "
+        ++ outside
+        ++ "v",
+        observe_c,
       ),
       (
         Constructor,
@@ -150,6 +182,8 @@ let law = {
   let values = QuickAndSlow.aim(~minimum=1, "value collisions");
   let types = QuickAndSlow.aim(~minimum=1, "type collisions");
   let constructors = QuickAndSlow.aim(~minimum=1, "constructor collisions");
+  let departing =
+    QuickAndSlow.aim(~minimum=1, "constructors leaving their module");
   let stepped = QuickAndSlow.aim(~minimum=1, "steps");
   let sampled = QuickAndSlow.aim(~minimum=1, "samples");
   let holds = ({ program, use, collision, quantifiers }) => {
@@ -158,6 +192,7 @@ let law = {
       | Value => values
       | Type => types
       | Constructor => constructors
+      | Departing => departing
       },
     );
     let (written, info, elab) = checked(program);
@@ -253,7 +288,7 @@ let law = {
     ~quick=2,
     ~count=60,
     ~parts=12,
-    ~aims=[values, types, constructors, stepped, sampled],
+    ~aims=[values, types, constructors, departing, stepped, sampled],
     "Every step, result and probe reads back with the same bindings",
     QCheck.make(
       ~print=
