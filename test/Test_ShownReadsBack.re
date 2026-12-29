@@ -484,6 +484,29 @@ let examples = [
       },
     )
   ),
+  test_case(
+    "An expression item stays an expression after elaboration",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      List.iter(
+        ["{$_$}", "{_}", "{module ? = undefined; $_$; let x = ?}"], ~f=src =>
+        ignore(reads_back(~well_typed=false, display, elaborated(src)))
+      );
+      check(
+        string,
+        "hole in an expression",
+        "{(?)}",
+        shown_text(display, elaborated("{_}")),
+      );
+      check(
+        string,
+        "hole for a member",
+        "{?}",
+        shown_text(display, elaborated("{?}")),
+      );
+    },
+  ),
   module_elaboration("a whole signature item hole", "{}:{?}"),
   module_elaboration(
     "a signature hole beside a member",
