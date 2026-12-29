@@ -217,23 +217,14 @@ let member_not_found_parts =
   );
 
 let type_member_mismatch_parts =
-    (name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
-  switch (actual.term, expected.term) {
-  | (ProofOf(p), ProofOf(q)) when Grammar.equal_exp_t((_, _) => true, p, q) => [
-      Text("Type member "),
-      Code(name),
-      Text(" and its signature refer to different bindings in "),
-      Typ(actual),
-    ]
-  | _ => [
-      Text("Type member "),
-      Code(name),
-      Text(" is defined as "),
-      Typ(actual),
-      Text(" but its signature declares "),
-      Typ(expected),
-    ]
-  };
+    (name, ~expected: Typ.t, ~actual: Typ.t): list(part) => [
+  Text("Type member "),
+  Code(name),
+  Text(" is defined as "),
+  Typ(actual),
+  Text(" but its signature declares "),
+  Typ(expected),
+];
 
 let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   Text("Module is missing members required by its signature: "),
@@ -461,13 +452,6 @@ let hidden_type = (error: Mark.hidden_error) =>
     prn("Type %s is hidden and %s goes out of scope here", path, owner)
   };
 
-let proof_escapes = name =>
-  "This type mentions "
-  ++ name
-  ++ " in a proof, but "
-  ++ name
-  ++ " goes out of scope here";
-
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
@@ -532,7 +516,6 @@ let core_mark_string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -644,7 +627,6 @@ let exp_mark_to_string =
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
-  | ProofEscapes(name) => proof_escapes(name)
   | ModuleMissingMembers(names) =>
     string_of_parts(ctx, module_missing_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
@@ -764,7 +746,6 @@ let typ_mark_string =
   | TypParseFailure => "Parse failure"
   | TypEntryDependsOnItself(ty) =>
     prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
-  | ProofEscapes(name) => proof_escapes(name)
   | TypWantProduct(ty) =>
     string_of_parts(ctx, want_product_parts(~projection, ty))
   | HiddenType(name) => hidden_type(name)
@@ -868,7 +849,6 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -933,7 +913,6 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

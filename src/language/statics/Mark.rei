@@ -70,7 +70,6 @@ type t =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
-  | ProofEscapes(Var.t)
   | HiddenType(hidden_error)
   | ModuleMissingMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the

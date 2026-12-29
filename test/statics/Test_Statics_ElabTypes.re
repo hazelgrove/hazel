@@ -371,65 +371,6 @@ type stage =
   | Elaboration
   | Residual(bool); /* whether the program was complete */
 
-/* The result of a binder cannot claim a proposition about a value it
-   no longer binds. Read the names on the elaborated quotation itself,
-   independently of the source marks and the checker's contexts. */
-let outside = (e: Exp.t, t: Typ.t) => {
-  let bindings = () =>
-    switch (e.term) {
-    | Let(p, _, _)
-    | Theorem(p, _, _)
-    | Fun(p, _, _, _)
-    | FixF(p, _, _) => Pat.bindings(p)
-    | Match(_, cases) =>
-      List.concat_map(cases, ~f=((p, _)) => Pat.bindings(p))
-    | Module(items) =>
-      List.filter_map(items, ~f=Mod.binder)
-      |> List.concat_map(~f=Pat.bindings)
-    | _ => []
-    };
-  switch (Typ.has_proof(t) ? bindings() : []) {
-  | [] => t
-  | bound =>
-    let escapes = e => {
-      let found = ref(false);
-      let f_exp = (continue, e: Exp.t) => {
-        switch (e.term, e.annotation.quoted) {
-        | (Var(_), Some(FreeName(name))) =>
-          switch (TyVar.site(name)) {
-          | Some(Binder(id)) =>
-            if (List.exists(bound, ~f=(b: Binding.t) => Id.equal(b.id, id))) {
-              found := true;
-            }
-          | _ => ()
-          }
-        | (Var(_), Some(ModulePath(_, path))) =>
-          /* A spelling can disappear while its owner is still bound. */
-          switch (Option.bind(Typ.long_path_root(path), ~f=TyVar.site)) {
-          | Some(Binder(id)) =>
-            if (List.exists(bound, ~f=(b: Binding.t) => Id.equal(b.id, id))) {
-              found := true;
-            }
-          | _ => ()
-          }
-        | _ => ()
-        };
-        continue(e);
-      };
-      ignore(Exp.map_term(~f_exp, e));
-      found^;
-    };
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (Typ.term_of(ty)) {
-        | ProofOf(e) => escapes(e) ? unknown : ty
-        | _ => Typ.has_proof(ty) ? continue(ty) : ty
-        }
-      );
-    Typ.map_term(~f_typ, t);
-  };
-};
-
 /* [at] is told of each node and its type. For progress and preservation
    read both the elaboration and residual terms. A failed elimination of a value
    of unknown type gives `?`, as does a free variable. When a cast to
@@ -914,7 +855,6 @@ let rec type_of =
     | Use(_)
     | ModuleExp(_) => None
     };
-  let ty = Option.map(ty, ~f=outside(e));
   /* A cast can give the whole a type even when its operand had none. */
   switch (ty) {
   | Some(t) => at(e, Type(t))
@@ -988,11 +928,6 @@ let differing =
         | Some((e, ty)) =>
           let recorded =
             Typ.normalize(ctx, elab_syn_ty) |> Typ.erase_hidden(ctx);
-          /* The elaboration has already closed paths in propositions. */
-          let recorded =
-            Typ.has_proof(recorded)
-              ? Typ.leave_scope(~inner=ctx, ~outer=Ctx.empty, recorded)
-              : recorded;
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
               && Exp.fast_equal(e, elab_term)) {
             differences :=
@@ -2378,19 +2313,6 @@ let tests = (
     partial_application_labels,
     labels_of_the_type_only,
     members_left_out,
-    Alcotest.test_case(
-      "what remains of a proposition at scope exit", `Quick, () =>
-      List.iter(
-        [
-          "let x=true in {type P=proof_of x end; let n=1}",
-          "module A={let y=true} in module B=A in {type P=proof_of B.y end}",
-          "module A={type T=Bool} in {type P=proof_of (true:A.T) end}",
-          "let x=true in type P=proof_of x end in fun x -> (?:P)",
-        ],
-        ~f=src =>
-        Alcotest.(check(bool))(src, true, holds(src))
-      )
-    ),
     repeated_constructor,
     slides(
       ~speed_level=`Quick,

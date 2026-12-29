@@ -104,7 +104,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
-  | (ProofEscapes(x), ProofEscapes(y)) => String.equal(x, y)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -194,7 +193,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -758,9 +756,7 @@ let messages = (map: Statics.Map.t): list(string) =>
    in the info map, its contexts or the elaborated term, is an open
    signature. Where a type is a sort error (a signature in a label's
    place, or where a sum expects a constructor) it is left as written, and
-   is only compared as written, never read as a type. A proof type's
-   proposition is held as written too, in the type, in a proof object
-   and in a theorem. Check its elaboration at the statement's own entry.
+   is only compared as written, never read as a type.
    Types held only for messages are outside this law. The generator
    writes signatures, but never in those sort error places, so the
    tests for them place signatures by hand. */
@@ -858,32 +854,8 @@ let open_signatures_of = (term: Exp.t): list(string) => {
     | InfoDrv(_) => ()
     }
   );
-  /* The same proposition as in ProofOf is copied into the program.
-     Its local names must still bind when a step freshens their ids
-     (Typ.resolve_vars_in_items). Follow the checked copy for this law,
-     just as for any other expression, including nested statements. */
-  let checked = statement =>
-    switch (Statics.Map.lookup_exp(Exp.rep_id(statement), info_map)) {
-    | Some(info) => info.elab_term
-    | None => statement
-    };
   ignore(
     Language.Exp.map_term(
-      ~f_exp=
-        (continue, e: Exp.t) =>
-          switch (e.term) {
-          | Theorem(p, statement, body) =>
-            continue({
-              ...e,
-              term: Theorem(p, checked(statement), body),
-            })
-          | ProofObject(statement) =>
-            continue({
-              ...e,
-              term: ProofObject(checked(statement)),
-            })
-          | _ => continue(e)
-          },
       /* check walks the whole type, skipping what the model leaves alone */
       ~f_typ=
         (_, t) => {
