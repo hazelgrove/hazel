@@ -369,11 +369,7 @@ module View = {
               },
             ~take_focus=
               f => signal(MakeActive(Result(ProbeSteps(ps.span, f)))),
-            ~close=
-              Effect.Many([
-                signal(MakeActive(MainEditor)),
-                inject(MainEditor(Perform(Probe(HideSteps)))),
-              ]),
+            ~close=inject(MainEditor(Perform(Probe(HideSteps)))),
             ~stepped=
               switch (
                 Haz3lcore.TermData.segment(

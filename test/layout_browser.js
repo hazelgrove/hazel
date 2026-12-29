@@ -526,6 +526,44 @@ async function switchCalls(page) {
   }
 }
 
+// The first Escape clears the selection in the focused editor. With only
+// a caret left, the next one closes the steps and returns the keyboard.
+async function escapeSteps(page) {
+  await scratch(page, "1 + 2", "2");
+  const steps = page.locator(".steps-drawer");
+  const main = page.locator(".code-scroll > .code-editor").first();
+  const press = async key => {
+    await page.keyboard.press(key);
+    await settle(page);
+  };
+  for (const manual of [false, true]) {
+    if (manual) {
+      await focus(page, "+");
+      await press("Control+e");
+    }
+    const sample = page.locator(manual ? ".projector:not(.after-code) .sample" :
+      ".program-value .sample").first();
+    await sample.click({button: "right"});
+    await page.getByText("Show steps", {exact: true}).click();
+    await steps.locator(".step-output").first().waitFor();
+    await settle(page);
+    const editor = manual ? steps.locator(".code-editor").first() : main;
+    const name = manual ? "step" : "source";
+    await focusToken(page, editor.locator(":scope > .code-container > .code")
+      .getByText("1", {exact: true}).first());
+    assert(await editor.evaluate(e => e.matches(".selected:focus")), name + " took focus");
+    const highlight = editor.locator(".selects > svg");
+    await press("Control+a");
+    assert(await highlight.count(), name + " has a selection");
+    await press("Escape");
+    assert.equal(await steps.count(), 1, "clearing the " + name + " selection leaves steps open");
+    assert.equal(await highlight.count(), 0, name + " selection cleared");
+    await press("Escape");
+    assert.equal(await steps.count(), 0, name + " Escape closes steps");
+    assert(await main.evaluate(e => e.matches(".selected:focus")), "ready to type in the source");
+  }
+}
+
 // Reflow the displayed code, leaving the expression, the viewport and
 // (for a proof) the distance from the end of the drawer to the next line intact.
 async function withWidths(page, area, subject, nextLine) {
@@ -836,6 +874,7 @@ async function run(url, check) {
     if (check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
+      await escapeSteps(h.page);
       await resizeDrawers(h);
       await afterCode(h.page);
       await drawerFont(h.page);

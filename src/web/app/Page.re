@@ -637,7 +637,16 @@ module Update = {
       let selection =
         switch (model.selection) {
         | Scratch(Cell(Result(_))) =>
-          Editors.Selection.clamp(~selection=model.selection, editors)
+          let active =
+            Editors.Selection.clamp(~selection=model.selection, editors);
+          /* Removing the focused editor also drops DOM focus. Restore
+             the caret once its replacement has been drawn. */
+          switch (active) {
+          | Scratch(Cell(MainEditor)) =>
+            Haz3lcore.FocusEffect.schedule_editor()
+          | _ => ()
+          };
+          active;
         | selection => selection
         };
       /* Compute cursor info against the POST-calculate editors: some modes

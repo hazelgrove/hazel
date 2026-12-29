@@ -60,6 +60,44 @@ let calculated = (~tail_probe=false, ed: Editor.Model.t): Editor.Model.t =>
     ed,
   );
 
+/* Escape goes to the palette, then the selection, then the drawer. */
+let escape = () => {
+  open FakePage;
+  let z = Test_TailProbe.zipper("^^probe(1 + 2)");
+  let opened =
+    Editor.Model.mk(z, ~root=Exp) |> act(Probe(ShowSteps(span(z))));
+  let selected = act(Select(All), opened);
+  let key = Test_ArrowEscape.plain_key("Escape");
+  let press = (palette, ed) => {
+    let element =
+      Js.Unsafe.obj([|("opened", Js.Unsafe.inject(Js.bool(palette)))|]);
+    with_props(
+      document(),
+      [
+        ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => element))),
+      ],
+      () =>
+      Web.CodeEditable.View.dispatch_key(
+        Web.CodeWithStatics.Model.mk(ed),
+        key,
+      )
+    );
+  };
+  let expect = (label, expected: Web.CodeEditable.View.key_dispatch, received) =>
+    check(bool, label, true, Core.Poly.equal(expected, received));
+  expect("palette", Ignore, press(true, opened));
+  expect(
+    "clear selection",
+    Action(Perform(Unselect)),
+    press(false, selected),
+  );
+  expect(
+    "close steps",
+    Action(Perform(Probe(HideSteps))),
+    press(false, opened),
+  );
+};
+
 /* opening and closing are view state: no edit, no undo step */
 let show_hide = () => {
   let z = parsed();
@@ -569,6 +607,11 @@ let tests = (
     calls,
   )
   @ [
+    test_case(
+      "Escape goes to the innermost selection before steps",
+      `Quick,
+      escape,
+    ),
     test_case(
       "each call steps with its own bindings",
       `Quick,

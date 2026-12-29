@@ -947,6 +947,7 @@ and Stepper: {
             |> List.map(~f=Exp.rep_id)
           | _ => []
           };
+        let code = model.editor |> Calc.get_saved_exc(~print="Editor");
         let editor =
           StepperEditor.View.view(
             ~globals,
@@ -975,7 +976,17 @@ and Stepper: {
                     ),
                   );
                 },
-            ~inject=x => inject(EditorAction(x)),
+            ~inject=
+              fun
+              /* A step owns its own selection. With none left to clear,
+                 Escape belongs to the drawer around it. */
+              | Unselect
+                  when
+                    !is_toplevel
+                    && Haz3lcore.Selection.is_empty(
+                         code.editor.state.zipper.selection,
+                       ) => hide_stepper
+              | x => inject(EditorAction(x)),
             ~selected=
               switch (focus) {
               | Some(Here(_)) => true
@@ -1030,13 +1041,13 @@ and Stepper: {
                           ),
                         );
                       },
-                  ~editor=model.editor |> Calc.get_saved_exc(~print="Editor"),
+                  ~editor=code,
                   m,
                 )
               | _ => []
               },
             StepperEditor.Model.{
-              editor: model.editor |> Calc.get_saved_exc(~print="Editor"),
+              editor: code,
               taken_steps,
               next_steps,
               refls,

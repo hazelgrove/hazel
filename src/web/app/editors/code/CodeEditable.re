@@ -778,6 +778,14 @@ module View = {
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
         switch (Selection.handle_key_event(~selection=(), model, key)) {
+        /* Give the palette and an active selection first refusal. */
+        | Some(Perform(Unselect))
+            when
+              Haz3lcore.Selection.is_empty(
+                model.editor.state.zipper.selection,
+              )
+              && Option.is_some(model.editor.state.zipper.refractors.stepping) =>
+          Action(Perform(Probe(HideSteps)))
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -1236,44 +1244,34 @@ module View = {
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
         Key.listener(~f=key =>
-          switch (key.key, zipper.refractors.stepping) {
-          | (D("Escape"), Some(_)) =>
+          switch (dispatch_key(model, key)) {
+          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy =>
             Effect.Many([
-              Effect.Stop_propagation,
+              copy_selection(),
               Effect.Prevent_default,
-              inject(Perform(Probe(HideSteps))),
+              Effect.Stop_propagation,
             ])
-          | _ =>
-            switch (dispatch_key(model, key)) {
-            | Escape(dir) =>
-              Effect.Many([Effect.Prevent_default, escape(dir)])
-            | Copy =>
-              Effect.Many([
-                copy_selection(),
-                Effect.Prevent_default,
-                Effect.Stop_propagation,
-              ])
-            | Cut =>
-              Effect.Many([
-                copy_selection(),
-                Effect.Prevent_default,
-                Effect.Stop_propagation,
-                inject(Perform(Destruct(Local(Right, ByChar)))),
-              ])
-            | Paste =>
-              Effect.Many([
-                paste_from_clipboard(),
-                Effect.Prevent_default,
-                Effect.Stop_propagation,
-              ])
-            | Action(action) =>
-              Effect.Many([
-                Effect.Prevent_default,
-                Effect.Stop_propagation,
-                inject(action),
-              ])
-            | Ignore => Effect.Ignore
-            }
+          | Cut =>
+            Effect.Many([
+              copy_selection(),
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              inject(Perform(Destruct(Local(Right, ByChar)))),
+            ])
+          | Paste =>
+            Effect.Many([
+              paste_from_clipboard(),
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+            ])
+          | Action(action) =>
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              inject(action),
+            ])
+          | Ignore => Effect.Ignore
           }
         );
       };
