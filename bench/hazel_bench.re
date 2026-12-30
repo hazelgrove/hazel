@@ -164,39 +164,6 @@ let program_benches = (label, n) => {
   ];
 };
 
-let complete = (z, st: CachedStatics.t) =>
-  TyDi.set_buffer(~ci=Indicated.ci_for_completion(z, st.info_map), z);
-
-/* Count a plain expression name one keystroke at a time. Boolean
-   lookahead tries the comparison operands as well as Bool. */
-let name_bench = {
-  name: "rich/plain-name",
-  run: samples => {
-    let z = zipper_of("true && zz");
-    let st = statics(z);
-    /* Warm the completion tables before measuring either letter. */
-    ignore(complete(z, st));
-    let delete = Action.Destruct(Local(Left, ByChar));
-    let z = EditorWork.perform(z, [delete, delete]);
-    let type_letter = (z, letter) => {
-      let st = statics(z);
-      let z =
-        perform(
-          samples,
-          letter ++ "/insert",
-          z,
-          st,
-          syntax(z, st),
-          Insert(letter),
-        );
-      let st = stage(samples, letter ++ "/statics", () => statics(z));
-      ignore(stage(samples, letter ++ "/completion", () => complete(z, st)));
-      z;
-    };
-    ignore(type_letter(type_letter(z, "O"), "n"));
-  },
-};
-
 let rich =
   "module Numbers = {let answer = 42} in\n"
   ++ "let identity = typfun A -> fun x : A -> x in\n"
@@ -216,7 +183,15 @@ let rich_benches = () => [
     run: samples => {
       let z = zipper_of(rich ++ "Numbers.an");
       let st = statics(z);
-      let result = stage(samples, "completion", () => complete(z, st));
+      let result =
+        stage(
+          samples,
+          "completion",
+          () => {
+            let ci = Indicated.ci_for_completion(z, st.info_map);
+            TyDi.set_buffer(~ci, z);
+          },
+        );
       if (Option.is_none(result)) {
         failwith("missing module completion");
       };
@@ -361,7 +336,6 @@ let () = {
       [("let100", 100), ("let500", 500)],
     )
     @ guard("rich", rich_benches, ~default=[])
-    @ [name_bench]
     @ List.concat_map(
         n =>
           [
