@@ -310,6 +310,21 @@ let scoped = [
       let seventh = List.nth_exn(cells, 6);
       let final_read = pair(get(seventh), saved);
       check(dhexp_typ, "replay the saved read", F.int(7), step(final_read));
+      BuiltinsAct.dry_run(() => {
+        let resumed = write(saved, seventh, 99);
+        check(
+          dhexp_typ,
+          "preview of a completed run",
+          F.int(99),
+          step(pair(get(seventh), resumed)),
+        );
+      });
+      check(
+        int,
+        "preview left no active scope",
+        before,
+        BuiltinsAct.suspended_scopes(),
+      );
       check(dhexp_typ, "repeat the saved read", F.int(7), step(final_read));
     },
   ),

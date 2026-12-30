@@ -627,8 +627,16 @@ let scoped_step = d =>
             when
               Stdlib.Hashtbl.length(scope.local_arrays) > 0
               || Stdlib.Hashtbl.length(scope.local_objects) > 0 =>
+          /* A resumed step moves from the replay table to the active
+             one. A preview must undo both halves of that move. */
+          Replays.remove(replays, token);
           Stdlib.Hashtbl.replace(scopes, id, scope);
-          on_undo(() => Stdlib.Hashtbl.remove(scopes, id));
+          on_undo(() => {
+            Stdlib.Hashtbl.remove(scopes, id);
+            Option.iter(prior, ~f=old =>
+              Replays.replace(replays, token, old)
+            );
+          });
         | (Some(_), false, Some(_)) =>
           Stdlib.Hashtbl.remove(scopes, id);
           Replays.replace(replays, token, scope);
