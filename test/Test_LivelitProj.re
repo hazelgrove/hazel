@@ -154,7 +154,7 @@ let projector_view =
       ) => Virtual_dom.Vdom.Node.none,
     splice_view: _ => Virtual_dom.Vdom.Node.none,
     splice_size: _ => Util.Size.zero,
-    splices: [],
+    splices: Segment.direct_splices(p.syntax),
     status: {
       kind: p.kind,
       sort: Exp,

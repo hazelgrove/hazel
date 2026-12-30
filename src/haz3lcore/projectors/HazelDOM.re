@@ -16,6 +16,8 @@ open IdTagged.FreshGrammar;
 /* Where a fired handler's msg goes, and what a handler that makes none
    does, given the handler and why. */
 type t = {
+  /* Check the original handler before applying even its first argument. */
+  check_handler: DHExp.t => option(string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
   splice_view: (string, option(DHExp.t)) => option(Node.t),
@@ -142,12 +144,14 @@ let is_value = (d: DHExp.t): bool =>
    are not at hand here: for now a handler that uses a name only the
    program defines fails, though the statics, which see the program,
    accept it. */
-let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
+let msg_of =
+    (~env=Builtins.env_init, handler: DHExp.t, payload: DHExp.t)
+    : result(DHExp.t, string) =>
   try(
     switch (
       Evaluator.evaluate_and_limit(
         ~step_limit=handler_step_limit,
-        ~env=Builtins.env_init,
+        ~env,
         Exp.ap(Forward, handler, payload),
       )
     ) {
@@ -167,17 +171,26 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
 
 /* The event still bubbles, as dev's built-in livelit views let it: the
    editor listens above, and stopping it here broke undo after a drag. */
-let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
+let with_handler = (dom: t, handler, run) =>
+  switch (dom.check_handler(handler)) {
+  | Some(reason) => dom.no_msg(handler, reason)
+  | None => run()
+  };
+
+let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) =>
+  with_handler(dom, msg, () => dom.inject(msg));
 
 /* A handler that makes no msg dispatches nothing, and hands why to
    no_msg. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
-  switch (msg_of(handler, payload)) {
-  | Ok(msg) => dispatch(dom, msg)
-  | Error(err) =>
-    prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-    dom.no_msg(handler, err);
-  };
+  with_handler(dom, handler, () =>
+    switch (msg_of(handler, payload)) {
+    | Ok(msg) => dom.inject(msg)
+    | Error(err) =>
+      prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
+      dom.no_msg(handler, err);
+    }
+  );
 
 /* Event fields, read by name. A JS number is an OCaml float. */
 let js_get = (evt, name: string) =>
@@ -252,6 +265,8 @@ type attr =
   | Str(string => Attr.t)
   /* present when true, absent when false */
   | Flag(Attr.t)
+  /* A controlled field must also receive false. */
+  | BoolProp(string)
   /* an Int, drawn as the named attribute */
   | Num(string)
   | Strs(list(string) => Attr.t)
@@ -272,8 +287,8 @@ let attrs: list((string, attr)) = [
      input, the browser stops showing the attribute, so an update made by
      the attribute cannot reset the field. */
   ("Value", Str(s => Attr.string_property("value", s))),
-  ("Checked", Flag(Attr.checked)),
-  ("Selected", Flag(Attr.create("selected", "selected"))),
+  ("Checked", BoolProp("checked")),
+  ("Selected", BoolProp("selected")),
   ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
   ("Required", Flag(Attr.create("required", "required"))),
   ("AutoFocus", Flag(Attr.autofocus(true))),
@@ -374,6 +389,9 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
+  | BoolProp(prop) =>
+    let+ b = unbox(Atom(Bool), arg);
+    WebUtil.bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
@@ -518,24 +536,22 @@ let kids_namespace = (ns: namespace, tag: string): namespace =>
 
 /* Where a node is not a value of type HTML: a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (): Node.t =>
+let error_node = (~reason="Expected a value of type HTML", ()): Node.t =>
   Node.span(
-    ~attrs=[
-      Attr.classes(["hazel-dom-error"]),
-      Attr.title("Expected a value of type HTML"),
-    ],
+    ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.title(reason)],
     [Node.text("?")],
   );
 
 /* ~parent is the namespace d's parent makes its children in. */
-let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
+let rec read_elem =
+        (dom: t, ~editors, ~parent: namespace, d: DHExp.t): option(Node.t) => {
   let attrs_of = d =>
     Option.map(unbox(ListLit, d), ~f=((attrs, _)) =>
       List.map(attrs, ~f=render_attr(dom))
     );
   let kids_of = (~parent, d) =>
     Option.map(unbox(ListLit, d), ~f=((kids, _)) =>
-      List.map(kids, ~f=render_in(dom, ~parent))
+      List.map(kids, ~f=render_in(dom, ~editors, ~parent))
     );
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
@@ -582,36 +598,46 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
   /* Keyed, wrapper and all, so a redraw keeps the sub-editor it holds. */
   | (SpliceCode, Some(arg)) =>
     let* (id, _) = UserLivelitEval.of_splice_ref(arg);
-    let+ node = dom.splice_view(id, None);
-    Node.div(
-      ~key="livelit-splice-" ++ id,
-      ~attrs=[Attr.classes(["livelit-splice"])],
-      [node],
-    );
+    /* Only one interactive editor may own this id in a drawing.
+       Share the check across all descendants, but reset it on redraw. */
+    if (Hash_set.mem(editors, id)) {
+      Some(
+        error_node(
+          ~reason="This splice already has an editor in this view.",
+          (),
+        ),
+      );
+    } else {
+      let+ node = dom.splice_view(id, None);
+      Hash_set.add(editors, id);
+      Node.div(
+        ~key="livelit-splice-" ++ id,
+        ~attrs=[Attr.classes(["livelit-splice"])],
+        [node],
+      );
+    };
   | (SpliceValue, Some(arg)) =>
     let* (id, value) = UserLivelitEval.of_splice_ref(arg);
     let+ node = dom.splice_view(id, Some(value));
-    Node.span(
-      ~key="livelit-splice-result-" ++ id,
-      ~attrs=[Attr.classes(["livelit-splice-result"])],
-      [node],
-    );
+    /* A read-only result may appear several times among siblings. */
+    Node.span(~attrs=[Attr.classes(["livelit-splice-result"])], [node]);
   | (SpliceCode | SpliceValue, None)
   | (Text | Leaf(_) | Parent(_) | Labeled(_) | Custom, None)
   | (Break, Some(_)) => None
   };
 }
-and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~parent, d)) {
+and render_in = (dom: t, ~editors, ~parent: namespace, d: DHExp.t): Node.t =>
+  switch (read_elem(dom, ~editors, ~parent, d)) {
   | Some(node) => node
   | None => error_node()
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+let render = (dom: t, d: DHExp.t): Node.t =>
+  render_in(dom, ~editors=Hash_set.create((module String)), ~parent=Html, d);
 
 let read = (dom: t, d: DHExp.t): option(Node.t) =>
-  read_elem(dom, ~parent=Html, d);
+  read_elem(dom, ~editors=Hash_set.create((module String)), ~parent=Html, d);
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly

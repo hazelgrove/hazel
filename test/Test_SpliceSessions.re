@@ -1098,6 +1098,62 @@ let session_case = (name, program, steps, expected: option(string)) =>
   );
 
 let faults = [
+  Alcotest.test_case(
+    "the inner cell belongs to both tables until its projector is removed",
+    `Quick,
+    () => {
+      let s = start(2); /* table in a table */
+      let tables = () => projectors(segment(zipper(s.now)));
+      let (outer, inner) =
+        switch (tables()) {
+        | [outer, inner] => (outer.id, inner.id)
+        | _ => Alcotest.fail("expected two nested tables")
+        };
+      run(s, Click(1, 0, 0));
+      let inside = id => Zipper.inside_projector(id, zipper(s.now));
+      Alcotest.(check(bool))("outer", true, inside(outer));
+      Alcotest.(check(bool))("inner", true, inside(inner));
+      run(s, Project(2));
+      Alcotest.(check(bool))(
+        "only the outer table remains",
+        true,
+        List.equal(
+          Id.equal,
+          [outer],
+          List.map(tables(), ~f=(p: Base.projector) => p.id),
+        ),
+      );
+    },
+  ),
+  Alcotest.test_case(
+    "a rewrite can keep just the inner cell of a nested table",
+    `Quick,
+    () => {
+      let original_syntax = segment(zipper(start(2).now));
+      /* The first splice holds a table. The next is that table's x. */
+      let cell = List.nth_exn(Segment.splices(original_syntax), 1);
+      let exp: Exp.t =
+        IdTagged.mk_internal(
+          [cell.id],
+          Splice(IdTagged.FreshGrammar.Exp.int(7)): Exp.term,
+        );
+      let printed = preserve_splices => {
+        let result =
+          ExpToSegment.any_to_projector_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            ~original_syntax,
+            ~preserve_splices,
+            Exp(exp),
+          );
+        switch (Segment.splices(result)) {
+        | [splice] => MarkerParse.seg_to_text(splice.content)
+        | _ => Alcotest.fail("expected one splice")
+        };
+      };
+      Alcotest.(check(string))("rebuilt", "7", printed(false));
+      Alcotest.(check(string))("preserved", "x", printed(true));
+    },
+  ),
   session_case(
     "a letter in a livelit's splice puts no hole after its name",
     "livelit",

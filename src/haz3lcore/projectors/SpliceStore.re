@@ -21,22 +21,6 @@ module F = IdTagged.FreshGrammar;
 
    After livelits-mvp-core2's SpliceStore, with code as text. */
 
-/* Code as text, parsed as an expression. Set by ProjectorInfo, which can
-   parse, as the modules that write a new use's model are below the parser
-   (see ProjectorInit's term_printer): Triggers, which writes a new use's
-   model, is below Perform, and ProjectorInfo is above it (through
-   ProjectorInit, ProbeProj, FocusEffect and Editor), so the parser can't be
-   passed down to it. Unset, it says so on every splice it is asked to read,
-   rather than leave each one a hole without a word. */
-let parse: ref(string => option(Exp.t)) =
-  ref(text => {
-    prerr_endline(
-      "SpliceStore.parse is unset (ProjectorInfo sets it), so this splice's code is a hole: "
-      ++ text,
-    );
-    None;
-  });
-
 /* A splice holding code, by its id, in the parens that are its text form. */
 let mk_splice = (id: Id.t, code: Exp.t): Exp.t =>
   F.Exp.parens(IdTagged.mk_internal([id], Splice(code): Exp.term));
@@ -92,12 +76,18 @@ let blank_refs: Exp.t => Exp.t = map_refs((_, _) => F.Exp.empty_hole());
    Code that does not parse starts as a hole. */
 let write_model =
     (
+      ~ctx,
+      ~model_t,
       ~parse: string => option(Exp.t),
       ~effects: list(UserLivelitEval.splice_effect),
       ~existing: list(string),
       model: Exp.t,
     )
-    : Exp.t => {
+    : result(Exp.t, string) => {
+  /* Two positions cannot own the same editor. Refuse the entire write
+     before either position can take the other one's code. */
+  let seen = Hash_set.create((module String));
+  let duplicate = ref(false);
   let code_of = (text: string): Exp.t =>
     switch (parse(text)) {
     | Some(code) => code
@@ -106,27 +96,27 @@ let write_model =
       F.Exp.empty_hole();
     };
   /* The last set_splice of a splice is the one that holds. */
-  let set_code = id =>
-    List.find_map(List.rev(effects), ~f=effect =>
-      switch (effect) {
-      | UserLivelitEval.SetSplice(i, code) when String.equal(i, id) =>
-        Some(code)
-      | SetSplice(_)
-      | NewSplice(_) => None
-      }
-    );
-  let new_code = id =>
-    List.find_map(effects, ~f=effect =>
-      switch (effect) {
-      | UserLivelitEval.NewSplice(i, code) when String.equal(i, id) =>
-        Some(code)
-      | NewSplice(_)
-      | SetSplice(_) => None
-      }
-    );
+  let existing = Hash_set.of_list((module String), existing);
+  let created = Hashtbl.create((module String));
+  let changes = Hashtbl.create((module String));
+  List.iter(effects, ~f=effect =>
+    switch (effect) {
+    | UserLivelitEval.NewSplice(id, code) =>
+      ignore(Hashtbl.add(created, ~key=id, ~data=code))
+    | SetSplice(id, code) => Hashtbl.set(changes, ~key=id, ~data=code)
+    }
+  );
+  let new_code = Hashtbl.find(created);
+  let set_code = Hashtbl.find(changes);
   let splice_for = (id: string): option(Exp.t) => {
     let is_new = Option.is_some(new_code(id));
-    let is_existing = List.mem(existing, id, ~equal=String.equal);
+    let is_existing = Hash_set.mem(existing, id);
+    if (is_new || is_existing) {
+      if (Hash_set.mem(seen, id)) {
+        duplicate := true;
+      };
+      Hash_set.add(seen, id);
+    };
     switch (is_new || is_existing, set_code(id), new_code(id)) {
     | (false, _, _) => None
     | (true, Some(code), _) => Some(mk_splice(Id.mk(), code_of(code)))
@@ -143,43 +133,20 @@ let write_model =
       )
     };
   };
-  let rec go = (e: Exp.t): Exp.t =>
-    switch (
-      Option.bind(UserLivelitEval.of_splice_ref(e), ~f=((id, _)) =>
-        splice_for(id)
-      )
-    ) {
-    | Some(splice) => splice
-    | None =>
-      let e = DHExp.strip_value_wrappers(e);
-      switch (e.term) {
-      | Tuple(entries) => {
-          ...e,
-          term:
-            Tuple(
-              List.map(entries, ~f=entry =>
-                switch (entry) {
-                | Grammar.Labeled(ann, l, x) =>
-                  Grammar.Labeled(ann, l, go(x))
-                | Grammar.Unlabeled(x) => Grammar.Unlabeled(go(x))
-                }
-              ),
-            ),
-        }
-      | ListLit((xs, t)) => {
-          ...e,
-          term: ListLit((List.map(xs, ~f=go), t)),
-        }
-      | Ap(dir, c, arg) => {
-          ...e,
-          term: Ap(dir, c, go(arg)),
-        }
-      /* The forms above are the ones a model value carries parts in, as
-         UserLivelit.expose_splice_refs reads them (a constructor's payload
-         is an Ap). Any other value, such as a number, a string or a
-         function, holds no ref a splice could be written for. */
-      | _ => e
-      };
+  let write = e =>
+    switch (UserLivelitEval.of_splice_ref(e)) {
+    | Some((id, _)) => Option.value(splice_for(id), ~default=e)
+    | None => e
     };
-  go(model);
+  let written =
+    UserLivelit.write_splice_refs(
+      ~ctx,
+      ~model_t,
+      ~strip=e => DHExp.strip_value_wrappers(e),
+      ~write,
+      model,
+    );
+  duplicate^
+    ? Error("Each splice needs its own reference. The model uses one twice.")
+    : Ok(written);
 };

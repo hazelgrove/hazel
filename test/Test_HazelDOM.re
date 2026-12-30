@@ -164,6 +164,7 @@ let rec shape = (node: H.t): string => {
 
 let ignore_msgs: HazelDOM.t = {
   HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
+  check_handler: _ => None,
   no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
   splice_view: HazelDOM.no_splices,
 };
@@ -200,11 +201,15 @@ let render_table: list((string, string)) = [
   ({|Input([Value("v")])|}, "input{value=v}"),
   (
     {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
-    "input[autofocus=,checked=,disabled=,readonly=readonly,required=required,selected=selected]",
+    "input[autofocus=,disabled=,readonly=readonly,required=required]{checked=true,selected=true}",
   ),
   (
     {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
-    "input",
+    "input{checked=false,selected=false}",
+  ),
+  (
+    {|Select([], [Option([Selected(false)], "a"), Option([Selected(true)], "b")])|},
+    "select(option{selected=false}('a') option{selected=true}('b'))",
   ),
   (
     {|Td([MaxLength(3), ColSpan(2), RowSpan(4)], [])|},
@@ -408,6 +413,7 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
           sent := [msg, ...sent^];
           Virtual_dom.Vdom.Effect.Ignore;
         },
+        check_handler: _ => None,
         no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
         splice_view: HazelDOM.no_splices,
       },

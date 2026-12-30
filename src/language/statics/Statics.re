@@ -24,7 +24,6 @@ let add_missing_info = Map.add_missing_info;
    makes a query, read where it is written, before it is expanded, so T is
    kept: a record that only has these fields is a record.
    query_answer_typ answers T. */
-let query_labels = ["foreign_ref", "period", "project"];
 let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
   let is_query = (v: TyVar.t) =>
     String.equal(TyVar.written(v), "Query")
@@ -41,22 +40,20 @@ let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
     | Some(_) => Some(v)
     | None => Ctx.lookup_in_term(ctx, v)
     };
-  let rec go = (depth: int, t: Typ.t): option(Typ.t) =>
-    switch (Typ.term_of(t)) {
-    | Parens(t) => go(depth, t)
-    | TypParamAp({ term: Var(v), _ }, arg) =>
-      switch (resolved(v)) {
-      | Some(v) when is_query(v) => Some(arg)
-      | Some(_)
-      | None => None
-      }
-    /* a program's alias of a query type, a few deep */
-    | Var(v) when depth < 8 =>
-      Option.bind(Ctx.lookup_alias(ctx, v), ~f=go(depth + 1))
-    /* Any other type is not Query(T) as written. */
-    | _ => None
+  let builtin_query = v =>
+    switch (resolved(v)) {
+    | Some(name) => is_query(name)
+    | None => false
     };
-  go(0, ty);
+  /* Reduce aliases and applications, keeping Query itself opaque so the
+     descriptor and the answer remain distinct. */
+  let head =
+    Typ.weak_head_normalize(~expand=v => !builtin_query(v), ctx, ty);
+  switch (Typ.term_of(head)) {
+  | TypParamAp({ term: Var(v), _ }, arg) when builtin_query(v) => Some(arg)
+  /* No other head denotes a query. */
+  | _ => None
+  };
 };
 /* (fun %q -> %foreign_query((%q.foreign_ref,
      fun %v -> read(%q.project(%v)), %q.period)))(q),
@@ -2825,11 +2822,10 @@ and uexp_to_info_map_core =
           };
         let query_field =
           switch (l.term) {
-          | Label(name)
-              when !List.mem(query_labels, name, ~equal=String.equal) =>
-            query_answer_typ(ctx, info_e1.elab_syn_ty)
+          /* Every field belongs to the answer, including period,
+             project and foreign_ref. Only query_read accesses the descriptor. */
+          | Label(_) => query_answer_typ(ctx, info_e1.elab_syn_ty)
           | ExplicitNonlabel
-          | Label(_)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => None
@@ -3109,7 +3105,14 @@ and uexp_to_info_map_core =
             switch (impl) {
             | Builtin({ expand, _ }) => expand(arg.user_term)
             | Defined(_)
-                when !UserLivelit.closed_model(~ctx, ~model_t, written_model) =>
+                when
+                  !
+                    UserLivelit.closed_model(
+                      ~elaborated=arg_elab,
+                      ~ctx,
+                      ~model_t,
+                      written_model,
+                    ) =>
               None
             | Defined(_) =>
               /* The use owns the outer call. A fresh id here loses its

@@ -5884,29 +5884,15 @@ let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>
   any_to_segment(~already_paren, ~settings, Exp(exp));
 
-/* Every splice in a segment, by its id: in tile children, projector syntax
- * and other splices' content. */
-let rec collect_splices = (acc: Id.Map.t(Piece.t), seg: Segment.t) =>
-  List.fold(seg, ~init=acc, ~f=(acc, p: Piece.t) =>
-    switch (p) {
-    | Splice(s) =>
-      collect_splices(Id.Map.set(acc, ~key=s.id, ~data=p), s.content)
-    | Tile(t) => List.fold(t.children, ~init=acc, ~f=collect_splices)
-    | Projector(pr) => collect_splices(acc, pr.syntax)
-    | Grout(_)
-    | Secondary(_) => acc
-    }
-  );
-
 /* Each splice in [seg] that [splices] has by its id, as [splices] has it:
  * the splice and its code as the user has them. From #2415. */
 let rec reuse_splices =
-        (splices: Id.Map.t(Piece.t), seg: Segment.t): Segment.t =>
+        (splices: Id.Map.t(Base.splice), seg: Segment.t): Segment.t =>
   List.map(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Splice(s) =>
       switch (Id.Map.find(splices, s.id)) {
-      | Some(original) => original
+      | Some(original) => Splice(original)
       | None =>
         Splice({
           ...s,
@@ -5944,7 +5930,10 @@ let any_to_projector_segment =
     : Segment.t => {
   let seg = any_to_segment(~already_paren, ~settings, any);
   if (preserve_splices) {
-    reuse_splices(collect_splices(Id.Map.empty, original_syntax), seg);
+    reuse_splices(
+      Segment.index_splices(Segment.splices(original_syntax)),
+      seg,
+    );
   } else {
     seg;
   };
