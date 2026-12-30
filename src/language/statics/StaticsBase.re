@@ -70,14 +70,55 @@ module Map = {
     Info.any_of(ci);
   };
 
-  /* As Info.get_binding_site, where a projection (`M.x`, `M.T`) has the
+  /* The binding-site id for the label of a projected type (e.g. `T` in
+     `M.T`, or `item` in `Id((item=Int)).item`), whose parent is a
+     `ProdProjection(carrier, label)`. Computed on demand rather than
+     eagerly during statics because `Statics`'s `product` memoizer strips
+     ids via `Typ.all_ids_temp` to stay within scaling budgets. */
+  let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
+    /* Each `_ => None` below: only a label projected out of a labeled type
+       has a declaring label to point to, so any other shape has none. */
+    let* (label_name, ctx) =
+      switch (info) {
+      | InfoLabel({ user_term: { term: Label(name), _ }, ctx, _ }) =>
+        Some((name, ctx))
+      | _ => None
+      };
+    let* parent_ci = parent_ci_of(m, Info.id_of(info));
+    let* carrier =
+      switch (parent_ci) {
+      | InfoTyp({ user_term: { term: ProdProjection(carrier, _), _ }, _ }) =>
+        Some(carrier)
+      | _ => None
+      };
+    let head = MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
+    switch (Typ.tuple_type(head)) {
+    | Entries(ts) => Typ.label_site(ts, label_name)
+    | MayBeTuple
+    | NoTuple => None
+    };
+  };
+
+  /* Map-aware binding-site lookup. Expression `Dot` labels carry their
+     `label_site` on `InfoLabel`; type `ProdProjection` labels resolve on
+     demand via `label_binding_site`. */
+  let own_binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (Info.get_binding_site(info)) {
+    | Some(_) as b => b
+    | None => label_binding_site(m, info)
+    };
+
+  /* As own_binding_site_of, where a projection (`M.x`, `M.T`) has the
      binding site of its label: at the label, the caret indicates the
      projection. */
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (info) {
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ })
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) =>
-      Option.bind(lookup(Label.rep_id(label), m), ~f=Info.get_binding_site)
+      Option.bind(
+        lookup(Label.rep_id(label), m),
+        ~f=own_binding_site_of(m),
+      )
     | InfoTyp(_)
     | InfoExp(_)
     | InfoPat(_)
@@ -87,7 +128,7 @@ module Map = {
     | InfoSig(_)
     | InfoMPat(_)
     | InfoLabel(_)
-    | Secondary(_) => Info.get_binding_site(info)
+    | Secondary(_) => own_binding_site_of(m, info)
     };
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
@@ -98,7 +139,7 @@ module Map = {
       m,
       ~init=Id.Set.singleton(binding_id),
       ~f=(~key as id, ~data as info, acc) =>
-      switch (Info.get_binding_site(info)) {
+      switch (own_binding_site_of(m, info)) {
       | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
       | _ => acc
       }

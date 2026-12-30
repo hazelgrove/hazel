@@ -1325,14 +1325,14 @@ let test_sig_annotation_not_captured_by_module_item =
 
 open Language;
 
-/* Binding sites (Info.get_binding_site, which go to definition follows) of
-   the infos at the ids `ids_of` picks out, deduplicated. */
+/* Binding sites (Statics.Map.binding_site_of, which go to definition follows)
+   of the infos at the ids `ids_of` picks out, deduplicated. */
 let binding_sites = (m: Statics.Map.t, ids_of: Info.t => list(Id.t)) =>
   Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
     ids_of(info) @ acc
   )
   |> List.filter_map(~f=id => Statics.Map.lookup(id, m))
-  |> List.map(~f=Info.get_binding_site)
+  |> List.map(~f=Statics.Map.binding_site_of(m))
   |> List.dedup_and_sort(~compare=Option.compare(Id.compare));
 
 /* The ids of the labels [name] projected by a Dot (M.x, p.a) or a type
