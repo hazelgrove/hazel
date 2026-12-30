@@ -128,6 +128,47 @@ let test_module_keyword_sig_annotated =
     )
   });
 
+let test_module_in_sig =
+  test_case("Module in a signature", `Quick, () => {
+    parse_and_evaluate_test(
+      "42",
+      {|module M : { module N : { let x : Int } } = { module N = { let x = 42 } } in M.N.x|},
+    )
+  });
+
+/* Its one value is `x`, not a tuple to be labeled `x`. */
+let test_module_of_one_value =
+  test_case(
+    "Module of one value, bound with its signature",
+    `Quick,
+    () => {
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let x : Int } = { let x = 42 } in m.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let n : { let x : Int }; let y : Int } = { let n = { let x = 42 }; let y = 1 } in m.n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m = { let x = 42 } in let n : { let x : Int } = m in n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let n : { let x : Int } = if true then { let x = 42 } else { let x = 0 } in n.x|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in x.a.y|},
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
@@ -141,6 +182,23 @@ let tests = (
     test_module_with_function,
     test_sequential_bindings,
     test_type_alias,
+    /* Elaborated at the later `B`'s type, the value would be cast to it. */
+    test_case(
+      "Constructors of a sum named again after they are reused", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        {|module M = { type T = + A + B(Int) } in type V = + B(Bool) in type U = M.T in case B(3) | A => 0 | B(n) => n end|},
+      )
+    ),
+    test_case(
+      "The definition of an item keeps the casts of its annotations",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(true : Int)",
+        {|module M = { let y = let x : Int = (true : ?) in x } in M.y|},
+      )
+    ),
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test("(m=(y=1))", {|{ let m = { let y = 1 } }|})
     }),
@@ -151,5 +209,71 @@ let tests = (
     test_nested_module_keyword,
     test_module_keyword_annotated,
     test_module_keyword_sig_annotated,
+    test_module_in_sig,
+    test_module_of_one_value,
+    test_case(
+      "A module member names its whole value",
+      `Quick,
+      () => {
+        parse_and_evaluate_test("3", "module M = { let a = (a=3) } in M.a.a");
+        parse_and_evaluate_test(
+          "3",
+          "module M = { let (a) = (a=3) } in M.a.a",
+        );
+        parse_and_evaluate_test(
+          "1",
+          "module M = { module M = { let a = 1 } } in M.M.a",
+        );
+      },
+    ),
+    /* Evaluation gives copies new ids. */
+    test_case(
+      "A copy keeps what marks a module's name and a member",
+      `Quick,
+      () => {
+        open Language;
+        let marks = p => (MPat.names_module(p), MPat.binds_whole(p));
+        let copied = (p: Pat.t) =>
+          switch (
+            Exp.replace_all_ids(
+              Exp.fresh(
+                Let(p, Exp.fresh(EmptyHole), Exp.fresh(EmptyHole)),
+              ),
+            ).
+              term
+          ) {
+          | Let(copy, _, _) =>
+            check(
+              bool,
+              "another id",
+              false,
+              Id.equal(Pat.rep_id(p), Pat.rep_id(copy)),
+            );
+            copy;
+          | _ => fail("no let")
+          };
+        let name = Pat.fresh(Var("x"));
+        List.iter(
+          [
+            (
+              "a module's name",
+              (true, true),
+              MPat.to_pat(MPat.temp(Var("x"))),
+            ),
+            ("a member", (false, true), MPat.mark_member(name)),
+            ("any other name", (false, false), name),
+          ],
+          ~f=((what, expected, p)) => {
+            check(pair(bool, bool), what, expected, marks(p));
+            check(
+              pair(bool, bool),
+              what ++ ", copied twice",
+              expected,
+              marks(copied(copied(p))),
+            );
+          },
+        );
+      },
+    ),
   ],
 );
