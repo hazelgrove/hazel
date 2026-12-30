@@ -698,6 +698,7 @@ let with_page = f => {
           setAttribute(k,v) {
             this[k] = v;
             if (k === "type" && v === "checkbox") this.dirty = false;
+            if (k === "type" && v === "number" && !Number.isFinite(+this.value)) this.value = "";
             if ((k === "type" || k === "max") && this.type === "range") this.value = this.value;
           },
           removeAttribute(k) { delete this[k]; }
@@ -710,7 +711,8 @@ let with_page = f => {
             set(v) {
               if (this.type === "file" && v) throw Error("nonempty file value");
               this.writes = (this.writes ?? 0) + 1;
-              const next = this.type === "range" ? String(Math.min(+v, +(this.max ?? 100))) : v;
+              const max = +(this.max ?? 100);
+              const next = this.type === "range" ? String(Number.isFinite(+v) ? Math.min(+v, max) : max / 2) : v;
               if (next !== value) this.selectionStart = this.selectionEnd = next.length;
               value = next;
             }
@@ -1032,6 +1034,24 @@ let select_tests = {
         Js.Unsafe.set(el, "value", Js.string("140"));
         let again = redraw(el, wide, range("350"), "140");
         ignore(redraw(el, again, range("400"), "140"));
+      })
+    ),
+    test_case("a type change keeps only edits that survive it", `Quick, () =>
+      with_page(() => {
+        let input = kind =>
+          view({|Input([Type("|} ++ kind ++ {|"),Value("10")])|});
+        List.iter(["range", "number"], ~f=kind =>
+          List.iter(
+            [("abc", "10"), ("42", "42")],
+            ~f=((edit, expected)) => {
+              let previous = input("text");
+              let el = Node.to_dom_js_of_ocaml(previous);
+              Js.Unsafe.set(el, "value", Js.string(edit));
+              let current = redraw(el, previous, input(kind), expected);
+              ignore(redraw(el, current, input(kind), expected));
+            },
+          )
+        );
       })
     ),
     test_case("a range uses the new maximum when patched", `Quick, () =>

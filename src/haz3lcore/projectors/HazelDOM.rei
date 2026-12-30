@@ -45,6 +45,8 @@ let kids_namespace: (~encoding: string=?, namespace, string) => parent;
    does not isolate styles or external resources. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console.
+   An input or textarea keeps the text typed into it, even after sending
+   the edit, until Value changes or the browser discards the text.
    ~log is told once if children of a Keyed have equal keys. */
 let render: (~log: string => unit=?, t, DHExp.t) => Node.t;
 

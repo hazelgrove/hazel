@@ -671,11 +671,17 @@ let sync_value = (el, value, edit) => {
     set();
     None;
   } else {
+    /* A change of type or bounds can discard the edit during the patch. */
+    let current = live_value(el);
     switch (edit) {
-    | Some(last) when String.equal(last.declared, declared) => edit
+    | Some((last, text))
+        when
+          String.equal(last.declared, declared)
+          && String.equal(text, current) =>
+      Some(last)
     | Some(_)
     | None =>
-      if (!String.equal(live_value(el), declared)) {
+      if (!String.equal(current, declared)) {
         set();
       };
       Some({
@@ -739,8 +745,13 @@ let mount = {
         result;
       } else {
         let edit =
-          Option.filter(last, ~f=previous =>
-            !String.equal(previous.shown, live_value(el))
+          Option.bind(
+            last,
+            ~f=previous => {
+              let text = live_value(el);
+              String.equal(previous.shown, text)
+                ? None : Some((previous, text));
+            },
           );
         if (Option.is_none(rows)) {
           clear(el, old);
