@@ -4310,24 +4310,27 @@ let max_family_unfoldings = 64;
 let max_nested_entries = 10;
 
 /* Whether unfolding [found] inside the entries [unfolding] would not end: it
-   is met again at the same arguments, or so often that they seem to grow. Then it
-   is recursive, for certain, whatever [is_recursive] made of its definition,
-   and is known as that from now on. */
+   is met again at the same arguments, or so often that they seem to grow. Then
+   all of them are taken for recursive from now on, whatever [is_recursive] made
+   of their definitions. An entry on the way that is not would be right by its
+   definition too. But the same type can have been opened more than once, as
+   written and as normalized, and each of these has to know. */
 let comes_back = (unfolding: list(found), found: found): bool => {
-  let same_entry = (other: found) =>
-    equal_entry_key(other.key, found.key)
-    && (
-      phys_equal(other.of_, found.of_) || fast_equal(other.self, found.self)
+  let earlier =
+    List.filter(unfolding, ~f=other =>
+      equal_entry_key(other.key, found.key)
+      && (
+        phys_equal(other.of_, found.of_)
+        || fast_equal(other.self, found.self)
+      )
     );
-  let earlier = List.filter(unfolding, ~f=same_entry);
   let comes_back =
     List.length(earlier) >= max_nested_entries
     || List.exists(earlier, ~f=other =>
          List.equal(fast_equal, other.args, found.args)
        );
   if (comes_back) {
-    /* Under a binder the same definition can have been opened again. */
-    List.iter([found, ...earlier], ~f=({ of_, key, _ }) =>
+    List.iter([found, ...unfolding], ~f=({ of_, key, _ }) =>
       Hashtbl.set(of_.recursive, ~key, ~data=true)
     );
   };
@@ -4652,17 +4655,30 @@ let rec weak_head_normalize =
         let source = (operand_of(tuple), Label.name(label));
         let submodule =
           switch (source, kind) {
-          | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None)
+          | ((Recursive, Some(name)), Some(ModuleStep) | None)
               when !is_kept =>
             let* head = module_head(~rec_counter, ~forms, ctx, tuple);
-            through_module(
-              ~rec_counter,
-              forms,
-              ctx,
-              kind,
-              members_of(ctx, head),
-              name,
-            );
+            let+ value =
+              through_module(
+                ~rec_counter,
+                forms,
+                ctx,
+                kind,
+                members_of(ctx, head),
+                name,
+              );
+            /* A module can lead back to itself just as a type does, as in
+               module M:{module N:R..M}. */
+            switch (find_entry(forms, ctx, kept())) {
+            | Error(_) => value
+            | Ok(found) =>
+              switch (recursive_entry(~recursive_names, ~forms, ctx, found)) {
+              | Some(entry) => entry
+              | None =>
+                on_unfold(found);
+                value;
+              }
+            };
           | _ => None
           };
         switch (submodule, source) {
@@ -5492,18 +5508,6 @@ and signature_head =
     | _ => None
     };
   }
-/* [ty] as an entry of a recursive type, if it is one by its name. */
-and folded_entry = (ctx, ty) => {
-  let kept =
-    weak_head_normalize(~entries=Kept, ~recursive_names=true, ctx, ty);
-  switch (operand_and_path(kept)) {
-  | (operand, [_, ..._] as path) =>
-    let (self, args) = head_and_args(operand);
-    let self = weak_head_normalize(ctx, self);
-    Some(take_path(at_args(self, args), path));
-  | (_, []) => None
-  };
-}
 /* With no particular path, look for a representation supplied by
    a value declaration. A type declaration alone supplies none. With a
    path, follow its value declarations up to the selected type, then
@@ -5531,14 +5535,7 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
     | None => false
     | Some((head, s)) =>
       let items = Sig.items(s);
-      /* A module of a recursive signature, as R..M, is read through, and
-         leads back to itself by that name alone. */
-      let instance =
-        Option.first_some(
-          recursive_instance(head),
-          Option.bind(folded_entry(ctx, ty), ~f=recursive_instance),
-        );
-      switch (instance, items, path) {
+      switch (recursive_instance(head), items, path) {
       | (None, [], _) => false
       | (None, _, []) =>
         switch (ObjectTable.find(signatures^, items)) {
