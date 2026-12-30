@@ -1830,7 +1830,9 @@ let tests = (
   narrow_color_map_tests
   @ [
     Alcotest.test_case(
-      "A folded binder is explained as a variable", `Quick, () =>
+      "A folded binder gets the base explanation, not what is hidden under it",
+      `Quick,
+      () =>
       List.iter(
         [
           ("fun ^^fold(x) -> x", "FunctionExp"),
@@ -1842,7 +1844,7 @@ let tests = (
           true,
           String.is_substring(
             doc_fingerprint(src),
-            ~substring="(" ++ form ++ " Var)",
+            ~substring="(" ++ form ++ " Base)",
           ),
         )
       )
