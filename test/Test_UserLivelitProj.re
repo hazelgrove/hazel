@@ -1051,6 +1051,17 @@ let splice_store_tests = {
           [Id.to_string(Exp.rep_id(client))],
           UserLivelit.model_splice_ids(~ctx, ~model_t, syntax),
         );
+        /* The editor marks both parenthesized expressions before the
+           type is known. Only the code slot may own a nested editor. */
+        let ordinary = Exp.fresh(Splice(AtOnce.exp("1 + 2")));
+        let editable = Exp.fresh(Splice(AtOnce.exp("x + 2")));
+        let marked = fields(F.Exp.parens(ordinary), F.Exp.parens(editable));
+        check(
+          list(string),
+          "only the typed marker owns an editor",
+          [Id.to_string(Exp.rep_id(editable))],
+          UserLivelit.model_splice_ids(~ctx, ~model_t, marked),
+        );
         let ref_value = () =>
           UserLivelitEval.splice_ref(id, F.Exp.empty_hole());
         let answer =

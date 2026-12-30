@@ -80,7 +80,7 @@ module Shape = {
      around a splice already are left, so a use made again keeps its
      splices. [seg] is the use, `^name(model)`. None if no value is new to
      splice. */
-  let splice_parens = (seg: Base.segment): option(Base.segment) => {
+  let mark_splice_candidates = (seg: Base.segment): option(Base.segment) => {
     let made = ref(false);
     let is_tuple = (inner: Base.segment) =>
       !List.is_empty(snd(Segment.split_at_commas(inner)))
@@ -200,9 +200,9 @@ module M: Projector = {
     | None => None
     };
 
-  /* A defined livelit's use's parenthesized values are its splices
-     (Shape.splice_parens). A built-in's model has none: its OCaml reads it
-     as written. */
+  /* init receives syntax before the model type is known. Preserve the
+     candidate ids here. UserLivelit.map_splices determines which of them
+     own editors when we draw, elaborate, and write the typed model. */
   let init = (any: Language.Any.t, seg: Base.segment) =>
     switch (any) {
     | Exp(e) =>
@@ -212,7 +212,7 @@ module M: Projector = {
           List.exists(Livelit.livelits, ~f=(ll: LivelitCtx.raw_livelit) =>
             String.equal(ll.name, name)
           );
-        let override = builtin ? None : splice_parens(seg);
+        let override = builtin ? None : mark_splice_candidates(seg);
         Some((None, Option.map(override, ~f=s => Syntax(s))));
       | None => None
       }
