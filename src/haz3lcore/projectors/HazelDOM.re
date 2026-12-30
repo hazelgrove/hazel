@@ -788,6 +788,27 @@ let mount = {
 };
 
 let element = (~keyed=false, ~value=None, ns, tag, attrs, kids) => {
+  let (attrs, kids, value) =
+    switch (ns, String.lowercase(tag)) {
+    | (Html, "input" | "textarea" | "select") => (attrs, kids, Some(value))
+    | (Html, "output") =>
+      /* Setting output.value replaces the children. Track its text in the
+         drawing instead. User keys always have a prefix, even the empty key. */
+      let kids =
+        switch (value) {
+        | None => kids
+        | Some(s) => [("", Node.text(s)), ...kids]
+        };
+      (attrs, kids, None);
+    /* Other tags reflect Value through the attribute. */
+    | (Html | Svg | MathML, _) =>
+      let attrs =
+        switch (value) {
+        | None => attrs
+        | Some(s) => attrs @ [Attr.create("value", s)]
+        };
+      (attrs, kids, None);
+    };
   let make = (attrs, children) =>
     switch (ns) {
     | Html => html_element(tag, attrs, children)
@@ -854,9 +875,7 @@ let error_node = (~parent): drawing => {
   };
 };
 
-/* Last readable Type and Value win. File inputs reject nonempty
-   assignment. Other live values wait for the patch, ordinary reflected
-   values go through virtual_dom so removing them removes the attribute. */
+/* Last readable Type and Value win. File inputs reject nonempty assignment. */
 let attributes = (~log, dom, ~ns=Html, tag, d) => {
   let state = {
     kind: None,
@@ -868,26 +887,15 @@ let attributes = (~log, dom, ~ns=Html, tag, d) => {
   };
   let (items, tail) = Unboxing.list_prefix(d);
   let drawn = List.map(items, ~f=attribute(~log, state, dom));
-  let live =
-    Poly.equal(ns, Html)
-    && List.mem(
-         ["input", "textarea", "select"],
-         tag,
-         ~equal=String.Caseless.equal,
-       );
   let file =
-    String.Caseless.equal(tag, "input")
+    Poly.equal(ns, Html)
+    && String.Caseless.equal(tag, "input")
     && Option.exists(state.kind, ~f=((k, _)) =>
          String.Caseless.equal(k, "file")
        );
   let attrs =
     Option.to_list(Option.map(state.kind, ~f=snd))
     @ drawn
-    @ (
-      live
-        ? []
-        : Option.to_list(Option.map(state.value, ~f=Attr.create("value")))
-    )
     @ (
       List.is_empty(state.styles)
         ? [] : [style_attr(List.concat(List.rev(state.styles)))]
@@ -896,7 +904,7 @@ let attributes = (~log, dom, ~ns=Html, tag, d) => {
     @ (Option.is_some(tail) ? [missing_attr] : []);
   let value =
     file ? Option.filter(state.value, ~f=String.is_empty) : state.value;
-  (attrs, live ? Some(value) : None, state.encoding);
+  (attrs, value, state.encoding);
 };
 
 let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
@@ -964,12 +972,11 @@ let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
     let attrs = Option.is_some(text) ? attrs : [missing_attr, ...attrs];
     if (option) {
       let label = Node.text(Option.value(text, ~default="?"));
-      Some(plain(Node.option(~attrs, [label])));
+      Some(element(~value, Html, tag, attrs, [("", label)]));
     } else {
       let contents =
-        Option.first_some(text, Option.join(value))
-        |> Option.value(~default="?");
-      Some(element(~value=Some(Some(contents)), Html, tag, attrs, []));
+        Option.first_some(text, value) |> Option.value(~default="?");
+      Some(element(~value=Some(contents), Html, tag, attrs, []));
     };
   | ((Custom | Keyed) as kind, Some(arg)) =>
     let keyed = Poly.equal(kind, Keyed);

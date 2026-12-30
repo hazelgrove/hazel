@@ -722,9 +722,14 @@ let with_page = f => {
         // A select matches against its populated options. An option's
         // value property reflects the attribute, falling back to its text.
         const descendants = n => [n, ...(n.childNodes || []).flatMap(descendants)];
+        if (["OUTPUT", "OPTION"].includes(tagName.toUpperCase())) {
+          Object.defineProperty(el, "textContent", {
+            get() { return descendants(this).map(n => n.data || "").join(""); }
+          });
+        }
         if (tagName.toUpperCase() === "OPTION") {
           Object.defineProperty(el, "value", {
-            get() { return this.explicit ?? descendants(this).map(n => n.data || "").join("").trim().replace(/\s+/g," "); },
+            get() { return this.explicit ?? this.textContent.trim().replace(/\s+/g," "); },
             set(v) { this.explicit = String(v); }
           });
           el.removeAttribute = function(k) { delete this[k === "value" ? "explicit" : k]; };
@@ -868,7 +873,7 @@ let select_tests = {
       ignore_msgs,
       Test_Evaluator_Prelude.parse_and_evaluate(src),
     );
-  let redraw = (el, previous, current, expected) => {
+  let redraw = (~prop="value", el, previous, current, expected) => {
     let next =
       Node.Patch.apply_js_of_ocaml(
         Node.Patch.create(~previous, ~current),
@@ -877,9 +882,9 @@ let select_tests = {
     check(bool, "same field", true, phys_equal(el, next));
     check(
       string,
-      "live value",
+      prop,
       expected,
-      Js.to_string(Js.Unsafe.get(next, "value")),
+      Js.to_string(Js.Unsafe.get(next, Js.string(prop))),
     );
     current;
   };
@@ -964,6 +969,33 @@ let select_tests = {
     )
   )
   @ [
+    test_case(
+      "an output displays its value alongside its children", `Quick, () =>
+      with_page(() => {
+        let initial = view({|Output([Value("42")], [])|});
+        let el = Node.to_dom_js_of_ocaml(initial);
+        check(
+          string,
+          "initial",
+          "42",
+          Js.to_string(Js.Unsafe.get(el, "textContent")),
+        );
+        let redraw = redraw(~prop="textContent");
+        let changed = view({|Node("output", [Value("7")], [Text(" m")])|});
+        let previous = redraw(el, initial, changed, "7 m");
+        let keyed =
+          view({|Keyed("output", [Value("3")], [("", Text(" m"))])|});
+        let previous = redraw(el, previous, keyed, "3 m");
+        ignore(
+          redraw(
+            el,
+            previous,
+            view({|Keyed("output", [], [("", Text(" m"))])|}),
+            " m",
+          ),
+        );
+      })
+    ),
     test_case(
       "only the last live value and type reach the mounted control", `Quick, () =>
       with_page(() =>
