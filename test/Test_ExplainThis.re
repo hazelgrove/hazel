@@ -2529,10 +2529,40 @@ let fun_and_let_invalid_pat = () => {
   check_form("let 1a = 1 in 1", "(LetExp MultiHole)");
 };
 
+let deferred_ap_unique_piece_ids = () => {
+  let rec piece_ids = (seg: Segment.t) =>
+    List.concat_map(seg, ~f=p =>
+      switch (p) {
+      | Piece.Tile(t) => [t.id, ...List.concat_map(t.children, ~f=piece_ids)]
+      | Grout(g) => [g.id]
+      | Secondary(s) => [s.id]
+      | Projector(pr) => [pr.id, ...piece_ids([pr.syntax])]
+      }
+    );
+  let id = Id.mk_str("d");
+  let form =
+    List.hd_exn(
+      Web.AppExp.deferredaps(~x_id=id, ~supplied_id=id, ~deferred_id=id).
+        forms,
+    );
+  let ids = piece_ids(form.syntactic_form);
+  let unique_ids = List.dedup_and_sort(ids, ~compare=Id.compare);
+  Alcotest.(check(int))(
+    "DeferredApExp syntactic_form has distinct piece IDs",
+    List.length(ids),
+    List.length(unique_ids),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "DeferredApExp syntactic form has unique piece IDs",
+      `Quick,
+      deferred_ap_unique_piece_ids,
+    ),
     Alcotest.test_case(
       "fun and let with invalid patterns explain the invalid pattern",
       `Quick,
