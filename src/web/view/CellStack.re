@@ -275,15 +275,20 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
      );
 };
 
-/* An edge shared by two panes has two possible addresses. Reuse
-   the saved side when that pane is still open in this view. */
+/* An edge shared by two panes has two possible addresses. The first
+   piece may have been replaced, so prefer the pane in the restored
+   text. Keep a joined program or module joined. */
 let restore_focus = (~saved, live) =>
   switch (List.hd(saved.ids)) {
   | Some(id)
       when
         !active(live, id)
         && Option.equal(Id.equal, live.zoom, saved.zoom)
-        && Option.is_some(pane(live, id)) =>
+        && !List.is_empty(live.ids)
+        && !
+             Option.exists(live.zoom, ~f=body =>
+               active(live, body) || Id.equal(id, body)
+             ) =>
     focus();
     select(live, id);
   | _ => live

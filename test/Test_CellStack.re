@@ -1184,6 +1184,32 @@ let nested_open = (text, ()) =>
     (),
   );
 
+/* Replacing the first piece gives the pane a new id. Undo must restore
+   the old identity, even if the restored caret is also the previous end. */
+let undo_first = () =>
+  with_slide("let x = 1 in x", (m, rows) => {
+    let result = List.last_exn(rows).id;
+    let at = key(show(m, result), Move(Start));
+    let changed = key(at, Paste("1"));
+    check(
+      bool,
+      "new first piece",
+      false,
+      CellStack.active(stack(changed), result),
+    );
+    let prior = step(changed, Globals(Undo));
+    check(string, "restored", U.text_of(at), U.text_of(prior));
+    check(bool, "same pane", true, CellStack.active(stack(prior), result));
+    check(bool, "same site", true, Poly.equal(site(prior), site(at)));
+    let redo = step(prior, Globals(Redo));
+    check(
+      bool,
+      "pasted pane",
+      true,
+      CellStack.active(stack(redo), List.hd_exn(stack(changed).ids)),
+    );
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -1241,5 +1267,6 @@ let tests = (
         "let f = fun a ->\n  let inner = a + 1 in\n  inner * 2\nin\nf(3)",
       ),
     ),
+    test_case("undo the first piece at a shared edge", `Quick, undo_first),
   ],
 );
