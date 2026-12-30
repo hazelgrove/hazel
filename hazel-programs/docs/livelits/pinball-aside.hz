@@ -530,7 +530,7 @@ let ^pinball = {
   # applies the step and writes it back); the model, the ref, is as it #
   # was #
   let update = fun r : Model -> fun a : Action ->
-    foreign_modify(r, fun m -> step_state(m)(a));
+    foreign_modify(r, fun m -> (step_state(m)(a) : State));
 
   # No subscriptions run a livelit, so no tick comes each animation #
   # frame: the frame buttons advance the game. The keys are the table's #

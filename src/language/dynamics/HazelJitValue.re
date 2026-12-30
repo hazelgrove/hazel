@@ -12,7 +12,7 @@ open Poly;
    is read by the type expected where it sits. The types come from the compiled term (HazelJit.compiled): each
    constructor's type as elaboration gave it, so a constructor's argument is read at its argument's type, and the term's
    type aliases, so a type that names another is seen through. Where no type is known (Unknown, a type variable), a whole
-   number is an Int and any other a Float. A JS function in the answer (an event handler that takes a payload, say, or a
+   number is an Int and any other a Float. Foreign writes instead reject an untyped whole number. A JS function in the answer (an event handler that takes a payload, say, or a
    ViewCmd's continuation) comes back as a Hazel closure when the compiled code made it: each compiled function carries
    the index of its Hazel function and the values it captured ($R.fn), and comes back as that function closed over those
    values. A recursive one, or one hazel-jit did not make, is Unsupported, and the view runs on the interpreter. */
@@ -465,7 +465,11 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
   if (Array.isArray(a)) {
     if (!Array.isArray(b) || a.length !== b.length) return {n: b};
     var ch = [];
-    for (var i = 0; i < a.length; i++) { var d = diff(a[i], b[i]); if (d !== null) ch.push([i, d]); }
+    for (var i = 0; i < a.length; i++) {
+      if ((a.$l ? a.$l[i] : null) !== (b.$l ? b.$l[i] : null)) return {n: b};
+      var d = diff(a[i], b[i]);
+      if (d !== null) ch.push([i, d]);
+    }
     return ch.length ? {t: ch} : null;
   }
   if (Object.hasOwn(a, "c")) {
@@ -508,14 +512,7 @@ let int_of = (v: Js.Unsafe.any): int =>
 /* A diff applied to the last answer's Hazel value. A diff that does not fit the value (it was not made from this
    value's answer) is Unsupported. */
 let rec patch =
-        (
-          ~foreign=false,
-          ts: types,
-          ty: option(Typ.t),
-          old: Exp.t,
-          d: Js.Unsafe.any,
-        )
-        : Exp.t =>
+        (ts: types, ty: option(Typ.t), old: Exp.t, d: Js.Unsafe.any): Exp.t =>
   if (is_null(d)) {
     old;
   } else {
@@ -525,19 +522,16 @@ let rec patch =
       /* (^ticket(715)) a number with no type to read it by, where a number was: read as that one was, so a whole Float
          stays a Float */
       switch (ty, typeof(v), Exp.term_of(old)) {
-      | (None, "number", Atom(Int(_))) when foreign =>
-        let f = Js.float_of_number(Js.Unsafe.coerce(v));
-        Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f);
       | (None, "number", Atom(Float(_))) =>
         G.Exp.float(Js.float_of_number(Js.Unsafe.coerce(v)))
       | (None, "number", Atom(SInt(_))) =>
         G.Exp.sint(int_of_float(Js.float_of_number(Js.Unsafe.coerce(v))))
-      | _ => of_js(~foreign, ts, ty, v)
+      | _ => of_js(ts, ty, v)
       };
     } else {
       switch (Exp.term_of(old)) {
       | Parens(e)
-      | Asc(e, _) => patch(~foreign, ts, ty, e, d)
+      | Asc(e, _) => patch(ts, ty, e, d)
       | Ap(Forward, { term: Constructor(name, _), _ } as c, arg)
           when has(d, "c") =>
         let arg_ty =
@@ -550,7 +544,7 @@ let rec patch =
           | Some({ term: Arrow(a, _), _ }) => Some(a)
           | _ => None
           };
-        G.Exp.ap(Forward, c, patch(~foreign, ts, arg_ty, arg, get(d, "c")));
+        G.Exp.ap(Forward, c, patch(ts, arg_ty, arg, get(d, "c")));
       | Tuple(items) when has(d, "t") =>
         let changes =
           js_list(get(d, "t"))
@@ -567,8 +561,7 @@ let rec patch =
           List.mapi(List.zip_exn(items, tys), ~f=(i, (entry, t)) =>
             switch (List.Assoc.find(changes, ~equal=Int.equal, i)) {
             | None => entry
-            | Some(di) =>
-              TupleEntry.map(e => patch(~foreign, ts, t, e, di), entry)
+            | Some(di) => TupleEntry.map(e => patch(ts, t, e, di), entry)
             }
           ),
         );
@@ -581,10 +574,7 @@ let rec patch =
         let rec walk_js = (v, acc) =>
           is_null(v)
             ? acc
-            : walk_js(
-                get(v, "t"),
-                [of_js(~foreign, ts, elt, get(v, "h")), ...acc],
-              );
+            : walk_js(get(v, "t"), [of_js(ts, elt, get(v, "h")), ...acc]);
         /* acc: the new list's elements so far, reversed; xs: what is left of the old list */
         let rec go = (ops, xs, acc) =>
           switch (ops) {
@@ -605,19 +595,11 @@ let rec patch =
             } else if (has(op, "e")) {
               switch (xs) {
               | [x, ...xs] =>
-                go(
-                  ops,
-                  xs,
-                  [patch(~foreign, ts, elt, x, get(op, "e")), ...acc],
-                )
+                go(ops, xs, [patch(ts, elt, x, get(op, "e")), ...acc])
               | [] => unsupported("patch: changed past the list's end")
               };
             } else if (has(op, "i")) {
-              go(
-                ops,
-                xs,
-                [of_js(~foreign, ts, elt, get(op, "i")), ...acc],
-              );
+              go(ops, xs, [of_js(ts, elt, get(op, "i")), ...acc]);
             } else if (has(op, "x")) {
               switch (xs) {
               | [_, ...xs] => go(ops, xs, acc)
@@ -772,7 +754,7 @@ let run_commands = (~writes, original) => {
       | None => init
       }
     };
-  let rec walk = (cmd, waiting) => {
+  let rec walk = (~modifier=None, cmd, waiting) => {
     let tag = command_tag(cmd);
     let payload = get(cmd, "v");
     switch (tag) {
@@ -787,15 +769,17 @@ let run_commands = (~writes, original) => {
     | "GetForeign" =>
       let (r, k) = pair(payload);
       let (id, init) = foreign_parts(r);
-      resume(k, read(id, init), waiting);
+      let modifier =
+        has(cmd, "$modifier") ? Some(get(cmd, "$modifier")) : None;
+      resume(~modifier, k, read(id, init), waiting);
     | "SetForeign" =>
       let (args, k) = pair(payload);
       let (r, value) = pair(args);
-      let (id, init) = foreign_parts(r);
+      let (id, _) = foreign_parts(r);
       switch (writes) {
       | None => unsupported("a view cannot write foreign data")
       | Some(t) =>
-        Stdlib.Hashtbl.replace(t, id, (init, value));
+        Stdlib.Hashtbl.replace(t, id, (modifier, value));
         resume(k, inject(Js.array([||])), waiting);
       };
     /* A view may require editor handlers for splices. In that case
@@ -805,9 +789,9 @@ let run_commands = (~writes, original) => {
     | _ => unsupported("unsupported compiled command " ++ tag)
     };
   }
-  and resume = (k, value, waiting) =>
+  and resume = (~modifier=None, k, value, waiting) =>
     typeof(k) == "function"
-      ? walk(Js.Unsafe.fun_call(k, [|value|]), waiting)
+      ? walk(~modifier, Js.Unsafe.fun_call(k, [|value|]), waiting)
       : unsupported("expected a command continuation");
   walk(original, []);
 };
@@ -846,6 +830,35 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   | exception exn => Error(message(exn))
   };
 
+/* A replacement can change type even when the JS value is identical.
+   For foreign_modify use the callback's result annotation or a known
+   arithmetic result. Without evidence, of_js rejects ambiguous numbers. */
+let modifier_result = (ts: types, f) => {
+  let rec result = e =>
+    switch (Exp.term_of(e)) {
+    | Parens(inner) => result(inner)
+    | Asc(_, ty) => Some(ty)
+    | Atom(Int(_))
+    | BinOp(Int(Plus | Minus | Times | Divide | Power), _, _) =>
+      Some(G.Typ.int())
+    | Atom(Float(_))
+    | BinOp(Float(Plus | Minus | Times | Divide | Power), _, _) =>
+      Some(G.Typ.float())
+    /* Other expressions need their own type evidence. */
+    | _ => None
+    };
+  if (typeof(f) != "function" || !has(f, "$k")) {
+    None;
+  } else {
+    switch (Stdlib.Hashtbl.find_opt(ts.funs, int_of(get(f, "$k")))) {
+    | Some(({ term: Fun(_, body, _, _), _ }, _)) => result(body)
+    /* Only a known Hazel function provides a body to inspect. */
+    | Some(_)
+    | None => None
+    };
+  };
+};
+
 /* Returning a model still leaves the editor free to reject its syntax.
    Hand the caller the writes to commit only after that check. */
 let prepare_update =
@@ -875,36 +888,9 @@ let prepare_update =
           patch(v.types, ty, model, diff(before, get(answer, "v")));
         let converted =
           Stdlib.Hashtbl.fold(
-            (id, (init, value), acc) => {
-              let updated =
-                switch (ForeignStore.find(id)) {
-                | Some(old) =>
-                  patch(
-                    ~foreign=true,
-                    v.types,
-                    None,
-                    old,
-                    diff(to_js(old), value),
-                  )
-                | None =>
-                  /* After reload the reference still carries a typed Hazel
-                     initializer. JS numbers alone lose the Float/Int distinction. */
-                  let old =
-                    switch (UserLivelitEval.of_foreign_ref(model)) {
-                    | Some((key, original))
-                        when
-                          String.equal(key, id)
-                          && phys_equal(snd(foreign_parts(before)), init) => original
-                    | _ => of_js(~foreign=true, v.types, None, init)
-                    };
-                  patch(
-                    ~foreign=true,
-                    v.types,
-                    None,
-                    old,
-                    diff(init, value),
-                  );
-                };
+            (id, (modifier, value), acc) => {
+              let ty = Option.bind(modifier, ~f=modifier_result(v.types));
+              let updated = of_js(~foreign=true, v.types, ty, value);
               [(id, updated), ...acc];
             },
             pending,

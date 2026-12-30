@@ -397,7 +397,7 @@ let ^dig = {
   # applies the step and writes it back); the model, the ref, is as it #
   # was #
   let update = fun r : Model -> fun a : Action ->
-    foreign_modify(r, fun m -> step_state(m)(a));
+    foreign_modify(r, fun m -> (step_state(m)(a) : State));
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
   let new_game_style : Bool -> [(String, String)] = fun over ->
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b")] else [];

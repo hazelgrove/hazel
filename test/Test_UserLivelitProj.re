@@ -2435,19 +2435,20 @@ let event_laws = {
    value different from the initializer so a stale read also fails. */
 let compiled_foreign_tests = {
   module P = Test_Evaluator_Prelude;
+  let game = update =>
+    def(
+      ~name="game",
+      ~model="ForeignRef",
+      ~init="foreign_new(1)",
+      ~update,
+      ~view=
+        "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
+      ~expand="fun _ -> 0",
+      {|^^livelit(^game(ForeignRef(("jit-game", 1))))|},
+    );
   let with_game =
       (~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)", run) => {
-    let program =
-      def(
-        ~name="game",
-        ~model="ForeignRef",
-        ~init="foreign_new(1)",
-        ~update,
-        ~view=
-          "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
-        ~expand="fun _ -> 0",
-        {|^^livelit(^game(ForeignRef(("jit-game", 1))))|},
-      );
+    let program = game(update);
     let v = compile_definition(program, "game");
     let saved = ForeignStore.snapshot();
     Stdlib.Fun.protect(
@@ -2464,7 +2465,93 @@ let compiled_foreign_tests = {
       },
     );
   };
+  let replacement = (~ambiguous=false, before, after) => {
+    let update =
+      "fun m -> fun a -> Bind((foreign_set((m, "
+      ++ after
+      ++ ")), fun u -> Pure(m)))";
+    with_game(
+      ~update,
+      (v, model) => {
+        let old = P.parse_and_evaluate(before);
+        let action = IdTagged.FreshGrammar.Exp.int(0);
+        ForeignStore.set("jit-game", old);
+        let version = ForeignStore.version^;
+        switch (HazelJitValue.call_update(v, model, action)) {
+        | Ok(_) => ()
+        | Error("foreign number needs its Hazel type") when ambiguous =>
+          check(
+            int,
+            "no write before interpreter fallback",
+            version,
+            ForeignStore.version^,
+          );
+          ignore(
+            UserLivelitEval.update_effects(
+              defined_value(game(update), "game"),
+              model,
+              action,
+            )
+            |> require_ok,
+          );
+        | Error(why) => fail(why)
+        };
+        check(
+          option(P.dhexp_typ),
+          "replacement retains type and labels",
+          Some(P.parse_and_evaluate(after)),
+          ForeignStore.find("jit-game"),
+        );
+      },
+    );
+  };
   [
+    test_case(
+      "compiled modifier can replace an Int with an equal Float", `Quick, () =>
+      with_game(
+        ~update="fun m -> fun a -> foreign_modify(m, fun n -> 5.)", (v, model) => {
+        ignore(
+          HazelJitValue.call_update(
+            v,
+            model,
+            IdTagged.FreshGrammar.Exp.int(0),
+          )
+          |> require_ok,
+        );
+        check(
+          option(P.dhexp_typ),
+          "whole Float",
+          Some(IdTagged.FreshGrammar.Exp.float(5.)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case(
+      "foreign numeric replacements preserve their own type", `Quick, () =>
+      List.iter(
+        [
+          ("5", "6."),
+          ("5", "5."),
+          ("5.", "5"),
+          ("5.", "6"),
+          ("(x = 5, y = true)", "(x = 5., y = true)"),
+        ],
+        ~f=((a, b)) =>
+        replacement(~ambiguous=true, a, b)
+      )
+    ),
+    test_case("foreign tuple labels survive replacement", `Quick, () =>
+      List.iter(
+        [
+          ("(x = true, y = false)", "(a = true, b = false)"),
+          ("(true,false)", "(x = true,y = false)"),
+          ("(a = true,b = false)", "(true,false)"),
+          ("(x = true, y = false)", "(y = true, x = false)"),
+        ],
+        ~f=((a, b)) =>
+        replacement(a, b)
+      )
+    ),
     test_case(
       "an untyped list insertion cannot turn a Float into an Int", `Quick, () =>
       with_game(
@@ -2689,11 +2776,12 @@ let foreign_laws =
           def(
             ~name="count",
             ~model="ForeignRef",
-            ~init="foreign_new(0)",
-            ~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)",
+            ~init="foreign_new((count = 0, level = 5.))",
+            ~update=
+              "fun m -> fun a -> foreign_modify(m, fun n -> ((count = n.count + a, level = n.level) : (count = Int, level = Float)))",
             ~view="fun m -> Pure(Text(\"count\"))",
             ~expand="fun m -> 0",
-            {|^^livelit(^count(ForeignRef(("sequence", 0))))|},
+            {|^^livelit(^count(ForeignRef(("sequence", (count = 0, level = 5.)))))|},
           );
         let interpreted = defined_value(program, "count");
         let compiled = compile_definition(program, "count");
@@ -2702,9 +2790,18 @@ let foreign_laws =
         Stdlib.Fun.protect(
           ~finally=() => ForeignStore.replace_all(saved),
           () => {
-            let model = UserLivelitEval.foreign_ref("sequence", number(0));
+            let initial =
+              parse_and_evaluate(
+                "(count = 0, level = " ++ Int.to_string(b) ++ ".)",
+              );
+            let model = UserLivelitEval.foreign_ref("sequence", initial);
             let run = jit => {
-              ForeignStore.set("sequence", number(0));
+              /* Each engine starts from the initializer with no stored value. */
+              ForeignStore.replace_all(
+                List.filter(saved, ~f=((id, _)) =>
+                  !String.equal(id, "sequence")
+                ),
+              );
               List.map(
                 [(a, true), (b + 1, false), (c, true)],
                 ~f=((n, accept)) => {
