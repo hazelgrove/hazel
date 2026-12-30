@@ -98,7 +98,8 @@ let hole = (sort: Sort.t) =>
 
 /* The mold supplies the holes between delimiters and on each side.
    Supply a spelling only where a sort alone would be ambiguous. */
-let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
+let template =
+    (~spelling=false, (family: Form.family, { label, mold, _ }: Form.def)) => {
   let outside = (n: Nib.t) =>
     switch (n.shape) {
     | Convex => []
@@ -111,7 +112,7 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   let out = mold.out;
   switch (family, out) {
   /* No keystroke makes these derivation delimiters into one form. */
-  | (Subst | Glb | Rule, _) => []
+  | (Subst | Glb | Rule, _) when !spelling => []
   | (Ap | ApEmpty, _) =>
     let head =
       switch (out) {
@@ -198,27 +199,28 @@ let forms = {
           | M => ["%e"]
           | _ => []
           };
-        let spaced = List.concat_map(rows, ~f=template) @ more;
+        let spaced = List.concat_map(rows, ~f=row => template(row)) @ more;
         (kind, spaced @ List.map(spaced, ~f=tight));
       },
     );
   kind => List.Assoc.find_exn(by_sort, kind, ~equal=Poly.equal);
 };
 
-let check_atoms = () => {
+let samples = {
   /* Labels are literal leaves in the tuple templates. */
   let label = word =>
     List.exists(
       forms(E),
       ~f=String.is_prefix(_, ~prefix="(" ++ word ++ " = "),
     );
-  let samples =
-    List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))
-    @ [
-      (Label, List.filter(leaves(E), ~f=label)),
-      (MPat, [hole(MPat)]),
-      (Drv(TPat), [hole(Drv(TPat))]),
-    ];
+  List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))
+  @ [
+    (Label, List.filter(leaves(E), ~f=label)),
+    (MPat, [hole(MPat)]),
+    (Drv(TPat), [hole(Drv(TPat))]),
+  ];
+};
+let check_atoms = () => {
   let check = atom => {
     let (accepts, molds) = Form.get_atomic_form(atom);
     List.iter(

@@ -147,14 +147,8 @@ let code = [
   "type t = Int in 1",
   "\"a b\"",
 ];
-let pastes =
-  code
-  @ [
-    "a\r\nb",
-    "# unfinished",
-    "# a #\nx",
-    "module M = {let x = 1; # note #\nlet y = x} in M.y",
-  ];
+let commented_module = "module M = {let x = 1; # note #\nlet y = x} in M.y";
+let pastes = code @ ["a\r\nb", "# unfinished", "# a #\nx", commented_module];
 
 /* Keep short walks mostly typing, with extra chances to make a hole,
    cross a delimiter or break a line. */
