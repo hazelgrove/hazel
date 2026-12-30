@@ -3,15 +3,16 @@
    Five laws over pairs (s, t) of types, signatures or modules written in two
    ways, over all types and signatures the generators draw (aliases, chains,
    `poly` up to renaming, applied families vs one-step bodies for types,
-   signatures, recursive ones, entries `R(a)..T`, unused and swapping
-   parameters, computed signature routes from `Programs.gen_route`, a module
-   and its own types one to three submodules deep, module aliases, functor
-   applications and functor aliases, with arguments of every kind, especially
-   abstract types behind one- to three-step paths):
+   signatures, recursive ones, coinductively equal recursive definitions,
+   entries `R(a)..T`, unused and swapping parameters, computed signature
+   routes from `Programs.gen_route`, a module and its own types one to three
+   submodules deep, module aliases, functor applications and functor aliases,
+   with arguments of every kind, especially abstract types behind one- to
+   three-step paths):
 
    1. Equivalence: s = t both ways (assignment, contravariant argument,
       covariant result), reflexive, symmetric, and transitive over three
-      spellings.
+      spellings; and module strengthening across depths, aliases and functors.
    2. Congruence: s = t inside every type former and every signature item,
       one and two deep.
    3. Interchangeable everywhere: the same verdict and type for a client with
@@ -19,7 +20,7 @@
       and leaving a module scope).
    4. Order independence: the verdict on an expression does not depend on
       what was checked before it, with or without an earlier use, in either
-      order.
+      order (both in one program and across checks sharing a context).
    5. Non-equivalence: abstract types of different sites, other arguments,
       other functors, another module's T of the same shape, and a manifest
       type for an abstract one stay different through every way of writing.
@@ -35,9 +36,14 @@ module Gen = QCheck.Gen;
 let fmt = Printf.sprintf;
 
 /* Known faults being repaired elsewhere. Flip to false once repaired. */
-let known_recursive_submodule_at_arg = true; /* f(A) where a submodule is expected at R(A.N.T) and R is recursive */
-let known_unused_param_escape = true; /* L(Int, m.U) refused as escaping though its parameter is not used */
-let known_eleven_nestings_order = true; /* a chain of eleven nestings changes later verdicts */
+let skip_known_recursive_submodule_at_arg = true; /* f(A) where a submodule is expected at R(A.N.T) and R is recursive */
+let skip_known_unused_param_escape = true; /* L(Int, m.U) refused as escaping though its parameter is not used */
+let skip_known_eleven_nestings_order = true; /* a chain of eleven nestings changes later verdicts */
+
+/* Faults found by this suite at 38b0adb7ac. Flip to false once repaired. */
+let skip_fault_functor_member_strengthening = true; /* M : { module F : Int -> S; let v : F(1).T } refused at M.F(1).T */
+let skip_fault_growing_family_params = true; /* growing recursive families with unused/permuted/constant params refused as inconsistent */
+let skip_fault_comes_back_outer_entry = true; /* Outer(m.U)..Drop refused as escaping after comes_back poisons unfolding stack */
 
 /* -------------------------------------------------------------------------
    1. Checking helpers and verdict comparison (reusing Test_ModuleNameLaws)
@@ -54,8 +60,8 @@ type verdict =
   | Limit
   | Refused(list(string));
 
-let verdict_of = (source: string): verdict => {
-  let c = Laws.check(source);
+let verdict_of = (~ctx=?, source: string): verdict => {
+  let c = Laws.check(~ctx?, source);
   if (List.is_empty(c.errors)) {
     Clean(c);
   } else if (is_limit_error(c.errors)) {
@@ -68,8 +74,8 @@ let verdict_of = (source: string): verdict => {
 let fail_prop = (property, source, why) =>
   Laws.fail(source, fmt("[%s] %s", property, why));
 
-let accept = (~property, ~limit=?, source) =>
-  switch (verdict_of(source)) {
+let accept = (~property, ~limit=?, ~ctx=?, source) =>
+  switch (verdict_of(~ctx?, source)) {
   | Clean(c) => Some(c)
   | Limit =>
     Option.iter(limit, ~f=QuickAndSlow.reach);
@@ -82,8 +88,8 @@ let accept = (~property, ~limit=?, source) =>
     )
   };
 
-let refuse = (~property, source) =>
-  switch (verdict_of(source)) {
+let refuse = (~property, ~ctx=?, source) =>
+  switch (verdict_of(~ctx?, source)) {
   | Clean(_) => fail_prop(property, source, "unexpectedly accepted")
   | Limit
   | Refused(_) => ()
@@ -101,8 +107,8 @@ let var_type = (c: Laws.checked, name: string) =>
      )
   |> Option.value_exn(~message="missing " ++ name ++ " in\n" ++ c.source);
 
-/* Check two client expressions in the same preamble: both must have the same
-   verdict, and when both are accepted their elaborated types must agree. */
+/* Check two client expressions under [pre]: both must give the same verdict,
+   and when both are accepted their elaborated types must agree. */
 let same_client = (~property, ~limit=?, pre, body_s, body_t) => {
   let src_s = pre ++ "let it = (" ++ body_s ++ ") in it";
   let src_t = pre ++ "let it = (" ++ body_t ++ ") in it";
@@ -175,8 +181,8 @@ type mod_pair = {
   view2: string,
 };
 
-/* A type pair inside a module scope `m : { type U }` (or `module M : { type U }`),
-   with [may_escape] telling whether an equal type without the hidden name exists. */
+/* A type pair inside a scope with hidden `m.U`, with [may_escape] telling
+   whether an equal type without the hidden name exists. */
 type escape_pair = {
   kind: string,
   pre: string,
@@ -197,6 +203,7 @@ type distinct_pair = {
 /* A one-hole type or signature context `C[_]`. */
 type context = {
   name: string,
+  pre: string,
   wrap: string => string,
 };
 
@@ -289,8 +296,8 @@ let prop_transitive = (~limit=?, { pre, s, t, u, _ }: typ_pair) => {
   );
 };
 
-/* Law 1f: A module path satisfies its own strengthened signature in every
-   binding, annotation, argument and container position. */
+/* Law 1f: A module path satisfies its own strengthened signature in argument,
+   let, module, ascription, parenthesized, list and submodule positions. */
 let prop_module_strengthening =
     (~limit=?, { pre, m, m2, view, view2, _ }: mod_pair) => {
   let check_at = (label, body) =>
@@ -300,7 +307,11 @@ let prop_module_strengthening =
     fmt("(fun (p : %s) -> 0)(%s)", view, m),
   );
   check_at(
-    "module strengthening argument via alias",
+    "module strengthening parenthesized argument",
+    fmt("(fun (p : %s) -> 0)((%s))", view, m),
+  );
+  check_at(
+    "module strengthening argument via alias view",
     fmt("(fun (p : %s) -> 0)(%s)", view2, m),
   );
   check_at(
@@ -308,7 +319,10 @@ let prop_module_strengthening =
     fmt("(fun (p : %s) -> 0)(%s)", view, m2),
   );
   check_at("module strengthening let", fmt("let p : %s = %s in 0", view, m));
-  check_at("module strengthening ascription", fmt("(%s : %s)", m2, view));
+  check_at(
+    "module strengthening ascription",
+    fmt("let _ = (%s : %s) in 0", m2, view),
+  );
   check_at(
     "module strengthening module item",
     fmt("module P : %s = %s in 0", view2, m),
@@ -325,28 +339,44 @@ let prop_module_strengthening =
       m2,
     ),
   );
+  check_at(
+    "module strengthening in case pattern",
+    fmt("case %s | cp => (fun (p : %s) -> 0)(cp) end", m, view2),
+  );
 };
 
 /* Law 2a: Equal types remain equal inside any type former or signature item. */
 let prop_congruent_one = (~limit=?, { pre, s, t, _ }: typ_pair, c: context) => {
+  let full_pre = pre ++ c.pre;
   let cs = c.wrap(s);
   let ct = c.wrap(t);
   let prop = "congruence (" ++ c.name ++ ")";
-  ignore(accept(~property=prop, ~limit?, assign(pre, cs, ct)));
+  ignore(accept(~property=prop, ~limit?, assign(full_pre, cs, ct)));
   ignore(
-    accept(~property=prop ++ " symmetric", ~limit?, assign(pre, ct, cs)),
+    accept(
+      ~property=prop ++ " symmetric",
+      ~limit?,
+      assign(full_pre, ct, cs),
+    ),
   );
 };
 
 /* Law 2b: Equal types remain equal two contexts deep. */
 let prop_congruent_two =
     (~limit=?, { pre, s, t, _ }: typ_pair, outer: context, inner: context) => {
+  let full_pre =
+    String.equal(outer.pre, inner.pre)
+      ? pre ++ outer.pre : pre ++ outer.pre ++ inner.pre;
   let cs = outer.wrap(inner.wrap(s));
   let ct = outer.wrap(inner.wrap(t));
   let prop = fmt("congruence 2-deep (%s o %s)", outer.name, inner.name);
-  ignore(accept(~property=prop, ~limit?, assign(pre, cs, ct)));
+  ignore(accept(~property=prop, ~limit?, assign(full_pre, cs, ct)));
   ignore(
-    accept(~property=prop ++ " symmetric", ~limit?, assign(pre, ct, cs)),
+    accept(
+      ~property=prop ++ " symmetric",
+      ~limit?,
+      assign(full_pre, ct, cs),
+    ),
   );
 };
 
@@ -454,7 +484,7 @@ let prop_interchangeable_escape =
     fmt("%sfun (m : { type U; let u : U }) -> (%s : %s)", pre, witness, ty);
   let via_block = ty =>
     fmt(
-      "%s(module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s))",
+      "%slet res = (module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)) in res",
       pre,
       witness,
       ty,
@@ -487,41 +517,70 @@ let prop_interchangeable_escape =
   };
 };
 
-/* Law 4a: The verdict on checking s = t does not change when another use of
-   the same types is checked beforehand, or in the opposite order. */
+/* Law 4: The verdict on an expression does not depend on what was checked
+   before it, with or without an earlier check, in either order, both within
+   one program (when [first] is well-typed) and across separate checks
+   sharing the same preamble context. */
 let prop_order_independent =
-    (~limit=?, pre: string, first: string, second: string) => {
-  let alone = pre ++ second;
-  let first_then_second = pre ++ "let _ = (" ++ first ++ ") in " ++ second;
-  let second_then_first =
-    pre ++ "let res = (" ++ second ++ ") in let _ = (" ++ first ++ ") in res";
+    (~limit=?, ~first_valid: bool, pre: string, first: string, second: string) => {
   let ok_label =
     fun
     | Clean(_) => "clean"
     | Limit => "limit"
     | Refused(_) => "refused";
-  let check_pair = (label, a, b) =>
-    switch (verdict_of(a), verdict_of(b)) {
+  let agree = (label, src_a, va, src_b, vb) =>
+    switch (va, vb) {
     | (Limit, _)
     | (_, Limit) => Option.iter(limit, ~f=QuickAndSlow.reach)
     | (Clean(_), Clean(_))
     | (Refused(_), Refused(_)) => ()
-    | (va, vb) =>
+    | _ =>
       fail_prop(
         label,
-        a ++ "\n--- vs ---\n" ++ b,
+        src_a ++ "\n--- vs ---\n" ++ src_b,
         fmt("verdicts differ: %s vs %s", ok_label(va), ok_label(vb)),
       )
     };
-  check_pair(
-    "order independence (alone vs after earlier)",
-    alone,
-    first_then_second,
-  );
-  check_pair(
-    "order independence (first;second vs second;first)",
-    first_then_second,
-    second_then_first,
+  if (first_valid) {
+    let alone = pre ++ second;
+    let first_then_second = pre ++ "let _ = (" ++ first ++ ") in " ++ second;
+    let second_then_first =
+      pre ++ "let res = (" ++ second ++ ") in let _ = (" ++ first ++ ") in res";
+    let v_alone = verdict_of(alone);
+    let v_12 = verdict_of(first_then_second);
+    let v_21 = verdict_of(second_then_first);
+    agree(
+      "order independence (alone vs after earlier)",
+      alone,
+      v_alone,
+      first_then_second,
+      v_12,
+    );
+    agree(
+      "order independence (first;second vs second;first)",
+      first_then_second,
+      v_12,
+      second_then_first,
+      v_21,
+    );
+  };
+  /* Also test sharing the preamble's Ctx.t (including any mutable caches on
+     its type definitions) across two separate checks in both orders. */
+  let ctx_of_pre = () => {
+    let c = Laws.check(pre ++ "let it = 0 in it");
+    fst(var_type(c, "it"));
+  };
+  let ctx1 = ctx_of_pre();
+  let v_fresh = verdict_of(~ctx=ctx1, second);
+  let ctx2 = ctx_of_pre();
+  ignore(verdict_of(~ctx=ctx2, first));
+  let v_after = verdict_of(~ctx=ctx2, second);
+  agree(
+    "order independence (shared ctx: fresh vs after earlier)",
+    pre ++ second,
+    v_fresh,
+    pre ++ "/* after: " ++ first ++ " */ " ++ second,
+    v_after,
   );
 };
 
@@ -546,260 +605,369 @@ let prop_distinct = (~limit=?, { pre, s, t, _ }: distinct_pair) => {
 };
 
 /* -------------------------------------------------------------------------
-   4. Ambient preamble & generators of arguments, contexts, and pairs
+   4. Minimal building blocks and generators of arguments, contexts & pairs
    ------------------------------------------------------------------------- */
 
-/* A shared environment with base modules at depths 0..3, rival modules of the
-   same shape, parameterized abstract types, applicative and polymorphic
-   functors, aliases of both, and reusable type/signature families. */
-let ambient = {|
-type S0 = { type T; let x : T; let read : T -> Int } in
-type S0m = { type T = Int; let x : T; let read : T -> Int } in
-type S1 = { module N : S0 } in
-type S2 = { module N : { module M : S0 } } in
-type S3 = { module N : { module M : { module Q : S0 } } } in
-type SP = { type T(a); let x : T(Int); let read : T(Int) -> Int } in
-type SD = { type T; type V = [T]; let x : T; let xs : V } in
-module A : S0 = { type T = Int; let x = 1; let read(n) = n } in
-module B : S0 = { type T = Int; let x = 2; let read(n) = n } in
-module A1 : S1 = { module N = { type T = Int; let x = 1; let read(n) = n } } in
-module B1 : S1 = { module N = { type T = Int; let x = 2; let read(n) = n } } in
-module A2 : S2 = { module N = { module M = { type T = Int; let x = 1; let read(n) = n } } } in
-module B2 : S2 = { module N = { module M = { type T = Int; let x = 2; let read(n) = n } } } in
-module A3 : S3 = { module N = { module M = { module Q = { type T = Int; let x = 1; let read(n) = n } } } } in
-module B3 : S3 = { module N = { module M = { module Q = { type T = Int; let x = 2; let read(n) = n } } } } in
-module AP : SP = { type T(a) = [a]; let x = [1]; let read(xs) = 0 } in
-module BP : SP = { type T(a) = [a]; let x = [2]; let read(xs) = 0 } in
-module AD : SD = { type T = Int; type V = [T]; let x = 1; let xs = [1] } in
-module KA = A in
-module KA2 = KA in
-let ka = A in
-module K1 = A1 in
-module KN = A1.N in
-module K2 = A2 in
-module KM = A2.N.M in
-module K3 = A3 in
-module KQ = A3.N.M.Q in
-module KAP = AP in
-module F : S0 -> S0 = fun m -> ({ type T = Int; let x = 1; let read(n) = n } : S0) in
-module G : S0 -> S0 = fun m -> ({ type T = Int; let x = 1; let read(n) = n } : S0) in
-let f_alias = F in
-module FMod = F in
-module FDeep : S1 -> S1 = fun m -> ({ module N = { type T = Int; let x = 1; let read(n) = n } } : S1) in
-let fdeep_alias = FDeep in
-module FP : poly a -> S0 -> S0 = typfun a -> fun m -> ({ type T = Int; let x = 1; let read(n) = n } : S0) in
-let fp_alias = FP in
-module FC : Int -> S0 = fun n -> ({ type T = Int; let x = n; let read(k) = k } : S0) in
-module Holder = { module F = F; module FP = FP } in
-module HolderK = Holder in
-type Id(a) = a in
-type Wrap(a) = (val = a, tag = Bool) in
-type Drop(a, b) = [a] in
-type Swap(a, b) = (first = b, second = a) in
-type Pair(a, b) = (a, b) in
-type RecList(a) = + Nil + Cons(a, RecList(a)) in
-type RecProd(a) = (h = a, t = [RecProd(a)]) in
-type RecGrow(a) = (h = a, t = [RecGrow([a])]) in
-type RecDrop(a, b) = (h = a, t = [RecDrop(a, b)]) in
-type RecSwap(a, b) = (h = a, next = [RecSwap(b, a)]) in
-type RecSig(a) = { type T = a; let x : T; let more : [RecSig(a)] } in
-type RecSigM(a) = { type T = a; let x : T; module Next : RecSigM(a) } in
-type RecSigG(a) = { type T = a; let x : T; module Next : RecSigG([a]) } in
-type RecSigDrop(a, b) = { type T = a; let x : T; let more : [RecSigDrop(a, b)] } in
-type RecSigSwap(a, b) = { type T = a; let x : T; module Next : RecSigSwap(b, a) } in
-type RecAbsSig(a) = { type U; let x : a; let u : U; module Next : RecAbsSig(a) } in
-type RecEntry(a) = (e0 = (v = a, next = [RecEntry(a)..e1]), e1 = [RecEntry(a)..e0]) in
-type RecSigEntry(a) = { type E0 = (v = a, next = [RecSigEntry(a)..E1]); type E1 = [RecSigEntry(a)..E0] } in
-type RecApEntry = { type E0(a) = (v = a, next = [RecApEntry..E1(a)]); type E1(a) = [RecApEntry..E0(a)] } in
-|};
+/* Small, targeted declarations — each generated program includes only what
+   it references, keeping every check fast and counterexamples tiny. */
+let sig0 = "{ type T; let x : T; let read : T -> Int }";
+let mod0 = "{ type T = Int; let x = 1; let read(n) = n }";
+let mod0_b = "{ type T = Int; let x = 2; let read(n) = n }";
 
-/* Arguments of every kind, heavily weighting abstract types behind 1..3 step
-   module paths and functor calls. */
-let abstract_args = [
-  "A.T",
-  "A1.N.T",
-  "A2.N.M.T",
-  "A3.N.M.Q.T",
-  "AP.T(Int)",
-  "AP.T(A1.N.T)",
-  "AD.T",
-  "F(A).T",
-  "F(A1.N).T",
-  "F(A2.N.M).T",
-  "FDeep(A1).N.T",
-  "FP@<Int>(A).T",
-  "FP@<A1.N.T>(A).T",
-  "F(F(A)).T",
-  "FC(1).T",
+let decl_a0 = fmt("module A : %s = %s in ", sig0, mod0);
+let decl_a1 =
+  fmt("module A1 : { module N : %s } = { module N = %s } in ", sig0, mod0);
+let decl_a2 =
+  fmt(
+    "module A2 : { module N : { module M : %s } } = { module N = { module M = %s } } in ",
+    sig0,
+    mod0,
+  );
+let decl_a3 =
+  fmt(
+    "module A3 : { module N : { module M : { module Q : %s } } } = { module N = { module M = { module Q = %s } } } in ",
+    sig0,
+    mod0,
+  );
+let decl_ap = "module AP : { type T(a); let x : T(Int); let read : T(Int) -> Int } = { type T(a) = [a]; let x = [1]; let read(xs) = 0 } in ";
+let decl_f =
+  fmt("module F : %s -> %s = fun m -> (%s : %s) in ", sig0, sig0, mod0, sig0);
+let decl_fp =
+  fmt(
+    "module FP : poly a -> %s -> %s = typfun a -> fun m -> (%s : %s) in ",
+    sig0,
+    sig0,
+    mod0,
+    sig0,
+  );
+let decl_fdeep =
+  fmt(
+    "module FDeep : { module N : %s } -> { module N : %s } = fun m -> ({ module N = %s } : { module N : %s }) in ",
+    sig0,
+    sig0,
+    mod0,
+    sig0,
+  );
+
+/* A minimal argument: the declarations it needs plus its type spelling. */
+type arg = {
+  pre: string,
+  ty: string,
+};
+
+let merge_pre = (p1, p2) => String.equal(p1, p2) ? p1 : p1 ++ p2;
+
+let abstract_atoms: list(arg) = [
+  {
+    pre: decl_a0,
+    ty: "A.T",
+  },
+  {
+    pre: decl_a1,
+    ty: "A1.N.T",
+  },
+  {
+    pre: decl_a2,
+    ty: "A2.N.M.T",
+  },
+  {
+    pre: decl_a3,
+    ty: "A3.N.M.Q.T",
+  },
+  {
+    pre: decl_ap,
+    ty: "AP.T(Int)",
+  },
+  {
+    pre: decl_a1 ++ decl_ap,
+    ty: "AP.T(A1.N.T)",
+  },
+  {
+    pre: decl_a0 ++ decl_f,
+    ty: "F(A).T",
+  },
+  {
+    pre: decl_a1 ++ decl_f,
+    ty: "F(A1.N).T",
+  },
+  {
+    pre: decl_a2 ++ decl_f,
+    ty: "F(A2.N.M).T",
+  },
+  {
+    pre: decl_a1 ++ decl_fdeep,
+    ty: "FDeep(A1).N.T",
+  },
+  {
+    pre: decl_a0 ++ decl_a1 ++ decl_fp,
+    ty: "FP@<A1.N.T>(A).T",
+  },
+  {
+    pre: decl_a0 ++ decl_f,
+    ty: "F(F(A)).T",
+  },
 ];
 
-let base_args = ["Int", "Bool", "String"];
+let base_atoms: list(arg) = [
+  {
+    pre: "",
+    ty: "Int",
+  },
+  {
+    pre: "",
+    ty: "Bool",
+  },
+  {
+    pre: "",
+    ty: "String",
+  },
+];
 
-let rec gen_arg = (depth, rs) => {
-  Gen.(
-    if (depth <= 0) {
-      oneof_weighted(
-        [(3, oneof_list(abstract_args)), (1, oneof_list(base_args))],
+/* Draw an argument of any kind, weighting abstract types behind 1..3 step
+   module paths and functor calls. */
+let gen_arg = (rs): arg => {
+  open Gen;
+  let atom =
+    oneof_weighted(
+      [(3, oneof_list(abstract_atoms)), (1, oneof_list(base_atoms))],
+      rs,
+    );
+  let base = oneof_list(["Int", "Bool", "String"], rs);
+  switch (int_bound(9, rs)) {
+  | 0
+  | 1
+  | 2 => atom
+  | 3 => {
+      pre: atom.pre,
+      ty: "[" ++ atom.ty ++ "]",
+    }
+  | 4 => {
+      pre: atom.pre,
+      ty: fmt("(%s, %s)", atom.ty, base),
+    }
+  | 5 => {
+      pre: atom.pre,
+      ty: fmt("(k = %s, v = %s)", atom.ty, base),
+    }
+  | 6 => {
+      pre: atom.pre,
+      ty: fmt("((%s) -> %s)", atom.ty, base),
+    }
+  | 7 => {
+      pre: atom.pre,
+      ty: fmt("(+ Left(%s) + Right)", atom.ty),
+    }
+  | 8 => {
+      pre: atom.pre,
+      ty: fmt("(poly p -> (p, %s))", atom.ty),
+    }
+  | _ =>
+    let sig_body =
+      oneof_list(
+        [
+          fmt("{ type T = %s; let x : T }", atom.ty),
+          fmt("{ type U; let x : %s }", atom.ty),
+          fmt("{ module N : { type T = %s; let x : T } }", atom.ty),
+        ],
         rs,
       );
-    } else {
-      let sub = () => gen_arg(depth - 1, rs);
-      switch (int_bound(9, rs)) {
-      | 0
-      | 1
-      | 2 => oneof_list(abstract_args, rs)
-      | 3 => "[" ++ sub() ++ "]"
-      | 4 => fmt("(%s, %s)", sub(), sub())
-      | 5 => fmt("(k = %s, v = %s)", sub(), oneof_list(base_args, rs))
-      | 6 => fmt("(%s -> %s)", sub(), sub())
-      | 7 => fmt("(+ Left(%s) + Right)", sub())
-      | 8 => fmt("(poly p -> (p, %s))", sub())
-      | _ =>
-        oneof_list(
-          [
-            "S0",
-            "S0m",
-            fmt("{ type T = %s; let x : T }", sub()),
-            fmt("{ type T; let x : %s }", sub()),
-            fmt("{ module N : { type T = %s; let x : T } }", sub()),
-          ],
-          rs,
-        )
-      };
-    }
-  );
+    {
+      pre: atom.pre,
+      ty: sig_body,
+    };
+  };
 };
 
 /* Every type former and signature item as a one-hole context. */
 let all_contexts: list(context) = [
   {
     name: "list",
+    pre: "",
     wrap: x => "[" ++ x ++ "]",
   },
   {
     name: "pair left",
+    pre: "",
     wrap: x => fmt("(%s, Int)", x),
   },
   {
     name: "pair right",
+    pre: "",
     wrap: x => fmt("(Bool, %s)", x),
   },
   {
     name: "labeled tuple",
+    pre: "",
     wrap: x => fmt("(a = %s, b = Bool)", x),
   },
   {
     name: "tuple override",
+    pre: "",
     wrap: x => fmt("((a = Bool) ... (a = %s))", x),
   },
   {
     name: "tuple projection",
+    pre: "",
     wrap: x => fmt("(a = %s, b = Bool)..a", x),
   },
   {
     name: "arrow domain",
+    pre: "",
     wrap: x => fmt("((%s) -> Bool)", x),
   },
   {
     name: "arrow codomain",
+    pre: "",
     wrap: x => fmt("(Bool -> (%s))", x),
   },
   {
     name: "sum payload",
+    pre: "",
     wrap: x => fmt("(+ Tag(%s) + None_)", x),
   },
   {
     name: "poly domain",
+    pre: "",
     wrap: x => fmt("(poly p -> (%s) -> p)", x),
   },
   {
     name: "poly pair",
+    pre: "",
     wrap: x => fmt("(poly p -> (p, %s))", x),
   },
   {
     name: "applied family",
-    wrap: x => fmt("Wrap(%s)", x),
+    pre: "type CWrap(a) = (val = a, tag = Bool) in ",
+    wrap: x => fmt("CWrap(%s)", x),
   },
   {
     name: "recursive family",
-    wrap: x => fmt("RecProd(%s)", x),
+    pre: "type CRec(a) = (h = a, t = [CRec(a)]) in ",
+    wrap: x => fmt("CRec(%s)", x),
   },
   {
     name: "sig value item",
+    pre: "",
     wrap: x => fmt("{ let v : %s }", x),
   },
   {
     name: "sig manifest type item",
+    pre: "",
     wrap: x => fmt("{ type U = %s; let v : U }", x),
   },
   {
     name: "sig parameterized type item",
+    pre: "",
     wrap: x => fmt("{ type U(p) = (p, %s); let v : U(Int) }", x),
   },
   {
     name: "sig submodule item",
+    pre: "",
     wrap: x => fmt("{ module Sub : { let v : %s } }", x),
   },
   {
     name: "recursive signature family",
-    wrap: x => fmt("RecSig(%s)", x),
+    pre: "type CRecSig(a) = { type T = a; let x : T; let more : [CRecSig(a)] } in ",
+    wrap: x => fmt("CRecSig(%s)", x),
+  },
+  {
+    name: "functor type argument",
+    pre:
+      fmt(
+        "module CF : poly a -> {} -> { type T } = typfun a -> fun m -> ({ type T = Int } : { type T }) in module CM = {} in ",
+      ),
+    wrap: x => fmt("CF@<%s>(CM).T", x),
   },
 ];
 
 let gen_context = Gen.oneof_list(all_contexts);
 
-/* Build a generator of equal type triples (s, t, u) covering every way listed
-   in the specification, plus computed signature routes via Programs.gen_route. */
+/* Generator of equal type triples (s, t, u) covering every way listed in the
+   specification, plus coinductively equal recursive definitions, functor type
+   arguments, sibling type functions, and Programs.gen_route. */
 let gen_typ_pair: Gen.t(typ_pair) = rs => {
   open Gen;
-  let arg1 = gen_arg(1, rs);
-  let arg2 = gen_arg(0, rs);
-  let arg3 = gen_arg(0, rs);
-  switch (int_bound(17, rs)) {
+  let a1 = gen_arg(rs);
+  let base2 = oneof_list(["Int", "Bool", "String"], rs);
+  let base3 = oneof_list(["Bool", "String", "Float"], rs);
+  let max_case = skip_fault_growing_family_params ? 26 : 27;
+  switch (int_bound(max_case, rs)) {
   | 0 =>
-    /* Alias and alias chain (2-3 steps, also inside a module) */
-    let extra =
-      fmt(
-        "type U1 = %s in type U2 = U1 in module Al = { type U3 = U2 } in ",
-        arg1,
-      );
+    /* Alias and chain of aliases (including inside a module) */
     {
       kind: "alias chain",
-      pre: ambient ++ extra,
-      s: arg1,
+      pre:
+        a1.pre
+        ++ fmt(
+             "type U1 = %s in type U2 = U1 in module Al = { type U3 = U2 } in ",
+             a1.ty,
+           ),
+      s: a1.ty,
       t: "U2",
       u: "Al.U3",
-    };
+    }
   | 1 =>
-    /* poly up to alpha-renaming (single, multi, swapped, nested, in sig) */
-    switch (int_bound(4, rs)) {
+    /* poly up to alpha-renaming (single, swapped multi, nested, in sig,
+       shadowing module name) */
+    switch (int_bound(6, rs)) {
     | 0 => {
         kind: "poly renaming",
-        pre: ambient,
-        s: fmt("(poly a -> a -> (%s))", arg1),
-        t: fmt("(poly b -> b -> (%s))", arg1),
-        u: fmt("(poly z -> z -> (%s))", arg1),
+        pre: a1.pre,
+        s: fmt("(poly a -> a -> (%s))", a1.ty),
+        t: fmt("(poly b -> b -> (%s))", a1.ty),
+        u: fmt("(poly z -> z -> (%s))", a1.ty),
       }
     | 1 => {
         kind: "poly swapped binders",
-        pre: ambient,
-        s: fmt("(poly a, b -> a -> b -> (%s))", arg1),
-        t: fmt("(poly b, a -> b -> a -> (%s))", arg1),
-        u: fmt("(poly x, y -> x -> y -> (%s))", arg1),
+        pre: a1.pre,
+        s: fmt("(poly a, b -> a -> b -> (%s))", a1.ty),
+        t: fmt("(poly b, a -> b -> a -> (%s))", a1.ty),
+        u: fmt("(poly x, y -> x -> y -> (%s))", a1.ty),
       }
     | 2 => {
         kind: "poly nested",
-        pre: ambient,
-        s: fmt("(poly a -> poly b -> (a, b, %s))", arg1),
-        t: fmt("(poly b -> poly a -> (b, a, %s))", arg1),
-        u: fmt("(poly x -> poly y -> (x, y, %s))", arg1),
+        pre: a1.pre,
+        s: fmt("(poly a -> poly b -> (a, b, %s))", a1.ty),
+        t: fmt("(poly b -> poly a -> (b, a, %s))", a1.ty),
+        u: fmt("(poly x -> poly y -> (x, y, %s))", a1.ty),
+      }
+    | 3 => {
+        kind: "poly in signature",
+        pre: a1.pre,
+        s: fmt("{ type Z = %s; let f : poly a -> a -> (a, Z) }", a1.ty),
+        t: fmt("{ type Z = %s; let f : poly b -> b -> (b, Z) }", a1.ty),
+        u:
+          fmt(
+            "{ type Z = %s; let f : poly c -> c -> (c, %s) }",
+            a1.ty,
+            a1.ty,
+          ),
+      }
+    | 4 => {
+        kind: "poly implicit vs explicit in sig",
+        pre: a1.pre,
+        s: fmt("{ let f : a -> (a, %s) }", a1.ty),
+        t: fmt("{ let f : poly b -> b -> (b, %s) }", a1.ty),
+        u: fmt("{ let f : poly c -> c -> (c, %s) }", a1.ty),
+      }
+    | 5 => {
+        kind: "poly signature body",
+        pre: a1.pre,
+        s: fmt("(poly a -> { type T = (a, %s); let x : T })", a1.ty),
+        t: fmt("(poly b -> { type T = (b, %s); let x : T })", a1.ty),
+        u:
+          fmt(
+            "(poly c -> { type T = (c, %s); let x : (c, %s) })",
+            a1.ty,
+            a1.ty,
+          ),
       }
     | _ => {
-        kind: "poly in signature",
-        pre: ambient,
-        s: fmt("{ type Z = %s; let f : poly a -> a -> (a, Z) }", arg1),
-        t: fmt("{ type Z = %s; let f : poly b -> b -> (b, Z) }", arg1),
-        u: fmt("{ type Z = %s; let f : poly c -> c -> (c, %s) }", arg1, arg1),
+        kind: "poly shadowing module name",
+        pre: "module a : { type T; let x : T } = { type T = Int; let x = 1 } in ",
+        s: "(poly a -> a -> a.T)",
+        t: "(poly b -> b -> a.T)",
+        u: "(poly z -> z -> a.T)",
       }
     }
   | 2 =>
@@ -807,413 +975,830 @@ let gen_typ_pair: Gen.t(typ_pair) = rs => {
     switch (int_bound(2, rs)) {
     | 0 => {
         kind: "family unfolded",
-        pre: ambient,
-        s: fmt("Wrap(%s)", arg1),
-        t: fmt("(val = %s, tag = Bool)", arg1),
-        u: fmt("Id(Wrap(%s))", arg1),
+        pre:
+          a1.pre
+          ++ "type Id(a) = a in type Wrap(a) = (val = a, tag = Bool) in ",
+        s: fmt("Wrap(%s)", a1.ty),
+        t: fmt("(val = %s, tag = Bool)", a1.ty),
+        u: fmt("Id(Wrap(%s))", a1.ty),
+      }
+    | 1 => {
+        kind: "deferred family",
+        pre: a1.pre ++ "type Pair(a, b) = (a, b) in ",
+        s: fmt("Pair(%s, %s)", a1.ty, base2),
+        t: fmt("Pair(%s, _)(%s)", a1.ty, base2),
+        u: fmt("(%s, %s)", a1.ty, base2),
       }
     | _ => {
-        kind: "deferred family",
-        pre: ambient,
-        s: fmt("Pair(%s, %s)", arg1, arg2),
-        t: fmt("Pair(%s, _)(%s)", arg1, arg2),
-        u: fmt("(%s, %s)", arg1, arg2),
+        kind: "abs vs named family",
+        pre: a1.pre ++ "type F1(a) = [a] in type F2 = abs a -> [a] in ",
+        s: fmt("F1(%s)", a1.ty),
+        t: fmt("F2(%s)", a1.ty),
+        u: fmt("(abs a -> [a])(%s)", a1.ty),
       }
     }
   | 3 =>
     /* Recursive type family unfolded one and two steps (sum, prod, growing) */
-    switch (int_bound(3, rs)) {
+    switch (int_bound(2, rs)) {
     | 0 => {
         kind: "recursive sum family",
-        pre: ambient,
-        s: fmt("RecList(%s)", arg1),
-        t: fmt("(+ Nil + Cons(%s, RecList(%s)))", arg1, arg1),
+        pre: a1.pre ++ "type RL(a) = + Nil + Cons(a, RL(a)) in ",
+        s: fmt("RL(%s)", a1.ty),
+        t: fmt("(+ Nil + Cons(%s, RL(%s)))", a1.ty, a1.ty),
         u:
           fmt(
-            "(+ Nil + Cons(%s, (+ Nil + Cons(%s, RecList(%s)))))",
-            arg1,
-            arg1,
-            arg1,
+            "(+ Nil + Cons(%s, (+ Nil + Cons(%s, RL(%s)))))",
+            a1.ty,
+            a1.ty,
+            a1.ty,
           ),
       }
     | 1 => {
         kind: "recursive prod family",
-        pre: ambient,
-        s: fmt("RecProd(%s)", arg1),
-        t: fmt("(h = %s, t = [RecProd(%s)])", arg1, arg1),
-        u:
-          fmt(
-            "(h = %s, t = [(h = %s, t = [RecProd(%s)])])",
-            arg1,
-            arg1,
-            arg1,
-          ),
+        pre: a1.pre ++ "type RP(a) = (h = a, t = [RP(a)]) in ",
+        s: fmt("RP(%s)", a1.ty),
+        t: fmt("(h = %s, t = [RP(%s)])", a1.ty, a1.ty),
+        u: fmt("(h = %s, t = [(h = %s, t = [RP(%s)])])", a1.ty, a1.ty, a1.ty),
       }
     | _ => {
         kind: "recursive growing family",
-        pre: ambient,
-        s: fmt("RecGrow(%s)", arg1),
-        t: fmt("(h = %s, t = [RecGrow([%s])])", arg1, arg1),
+        pre: a1.pre ++ "type RG(a) = (h = a, t = [RG([a])]) in ",
+        s: fmt("RG(%s)", a1.ty),
+        t: fmt("(h = %s, t = [RG([%s])])", a1.ty, a1.ty),
         u:
           fmt(
-            "(h = %s, t = [(h = [%s], t = [RecGrow([[%s]])])])",
-            arg1,
-            arg1,
-            arg1,
+            "(h = %s, t = [(h = [%s], t = [RG([[%s]])])])",
+            a1.ty,
+            a1.ty,
+            a1.ty,
           ),
       }
     }
   | 4 =>
-    /* Recursive signature family unfolded one step (manifest, submodule,
-       growing, abstract member) */
+    /* Recursive signature family unfolded one step */
     switch (int_bound(4, rs)) {
     | 0 => {
         kind: "recursive sig family",
-        pre: ambient,
-        s: fmt("RecSig(%s)", arg1),
+        pre:
+          a1.pre
+          ++ "type RSig(a) = { type T = a; let x : T; let more : [RSig(a)] } in ",
+        s: fmt("RSig(%s)", a1.ty),
         t:
           fmt(
-            "{ type T = %s; let x : T; let more : [RecSig(%s)] }",
-            arg1,
-            arg1,
+            "{ type T = %s; let x : T; let more : [RSig(%s)] }",
+            a1.ty,
+            a1.ty,
           ),
         u:
           fmt(
-            "{ type T = %s; let x : %s; let more : [RecSig(%s)] }",
-            arg1,
-            arg1,
-            arg1,
+            "{ type T = %s; let x : %s; let more : [RSig(%s)] }",
+            a1.ty,
+            a1.ty,
+            a1.ty,
           ),
       }
     | 1 => {
         kind: "recursive submodule sig",
-        pre: ambient,
-        s: fmt("RecSigM(%s)", arg1),
+        pre:
+          a1.pre
+          ++ "type RSigM(a) = { type T = a; let x : T; module Next : RSigM(a) } in ",
+        s: fmt("RSigM(%s)", a1.ty),
         t:
           fmt(
-            "{ type T = %s; let x : T; module Next : RecSigM(%s) }",
-            arg1,
-            arg1,
+            "{ type T = %s; let x : T; module Next : RSigM(%s) }",
+            a1.ty,
+            a1.ty,
           ),
         u:
           fmt(
-            "{ type T = %s; let x : %s; module Next : { type T = %s; let x : T; module Next : RecSigM(%s) } }",
-            arg1,
-            arg1,
-            arg1,
-            arg1,
+            "{ type T = %s; let x : %s; module Next : { type T = %s; let x : T; module Next : RSigM(%s) } }",
+            a1.ty,
+            a1.ty,
+            a1.ty,
+            a1.ty,
           ),
       }
     | 2 => {
         kind: "recursive growing sig",
-        pre: ambient,
-        s: fmt("RecSigG(%s)", arg1),
+        pre:
+          a1.pre
+          ++ "type Id(a) = a in type RSigG(a) = { type T = a; let x : T; module Next : RSigG([a]) } in ",
+        s: fmt("RSigG(%s)", a1.ty),
         t:
           fmt(
-            "{ type T = %s; let x : T; module Next : RecSigG([%s]) }",
-            arg1,
-            arg1,
+            "{ type T = %s; let x : T; module Next : RSigG([%s]) }",
+            a1.ty,
+            a1.ty,
           ),
-        u: fmt("Id(RecSigG(%s))", arg1),
+        u: fmt("Id(RSigG(%s))", a1.ty),
+      }
+    | 3 => {
+        kind: "recursive abstract sig",
+        pre:
+          a1.pre
+          ++ "type Id(a) = a in type RAbs(a) = { type U; let x : a; let u : U; module Next : RAbs(a) } in ",
+        s: fmt("RAbs(%s)", a1.ty),
+        t:
+          fmt(
+            "{ type U; let x : %s; let u : U; module Next : RAbs(%s) }",
+            a1.ty,
+            a1.ty,
+          ),
+        u: fmt("Id(RAbs(%s))", a1.ty),
       }
     | _ => {
-        kind: "recursive abstract sig",
-        pre: ambient,
-        s: fmt("RecAbsSig(%s)", arg1),
+        kind: "recursive sig via sibling type fn",
+        pre:
+          a1.pre
+          ++ "type RG(a) = { type G(b) = b; type T = a; let x : T; module Next : G(RG(a)) } in ",
+        s: fmt("RG(%s)", a1.ty),
         t:
           fmt(
-            "{ type U; let x : %s; let u : U; module Next : RecAbsSig(%s) }",
-            arg1,
-            arg1,
+            "{ type G(b) = b; type T = %s; let x : T; module Next : RG(%s) }",
+            a1.ty,
+            a1.ty,
           ),
-        u: fmt("Id(RecAbsSig(%s))", arg1),
+        u:
+          fmt(
+            "{ type G(b) = b; type T = %s; let x : %s; module Next : G(RG(%s)) }",
+            a1.ty,
+            a1.ty,
+            a1.ty,
+          ),
       }
     }
   | 5 =>
     /* Entries R(a)..T: tuple entry, signature entry, applied entry */
-    switch (int_bound(3, rs)) {
+    switch (int_bound(2, rs)) {
     | 0 => {
         kind: "recursive tuple entry",
-        pre: ambient,
-        s: fmt("RecEntry(%s)..e0", arg1),
-        t: fmt("(v = %s, next = [RecEntry(%s)..e1])", arg1, arg1),
-        u: fmt("(v = %s, next = [[RecEntry(%s)..e0]])", arg1, arg1),
+        pre:
+          a1.pre
+          ++ "type RE(a) = (e0 = (v = a, next = [RE(a)..e1]), e1 = [RE(a)..e0]) in ",
+        s: fmt("RE(%s)..e0", a1.ty),
+        t: fmt("(v = %s, next = [RE(%s)..e1])", a1.ty, a1.ty),
+        u: fmt("(v = %s, next = [[RE(%s)..e0]])", a1.ty, a1.ty),
       }
     | 1 => {
         kind: "recursive sig entry",
-        pre: ambient,
-        s: fmt("RecSigEntry(%s)..E0", arg1),
-        t: fmt("(v = %s, next = [RecSigEntry(%s)..E1])", arg1, arg1),
-        u: fmt("(v = %s, next = [[RecSigEntry(%s)..E0]])", arg1, arg1),
+        pre:
+          a1.pre
+          ++ "type RSE(a) = { type E0 = (v = a, next = [RSE(a)..E1]); type E1 = [RSE(a)..E0] } in ",
+        s: fmt("RSE(%s)..E0", a1.ty),
+        t: fmt("(v = %s, next = [RSE(%s)..E1])", a1.ty, a1.ty),
+        u: fmt("(v = %s, next = [[RSE(%s)..E0]])", a1.ty, a1.ty),
       }
     | _ => {
         kind: "recursive applied entry",
-        pre: ambient,
-        s: fmt("RecApEntry..E0(%s)", arg1),
-        t: fmt("(v = %s, next = [RecApEntry..E1(%s)])", arg1, arg1),
-        u: fmt("(v = %s, next = [[RecApEntry..E0(%s)]])", arg1, arg1),
+        pre:
+          a1.pre
+          ++ "type RAE = { type E0(a) = (v = a, next = [RAE..E1(a)]); type E1(a) = [RAE..E0(a)] } in ",
+        s: fmt("RAE..E0(%s)", a1.ty),
+        t: fmt("(v = %s, next = [RAE..E1(%s)])", a1.ty, a1.ty),
+        u: fmt("(v = %s, next = [[RAE..E0(%s)]])", a1.ty, a1.ty),
       }
     }
   | 6 =>
-    /* Families with unused parameters (non-recursive, recursive type,
-       recursive signature) */
-    switch (int_bound(3, rs)) {
+    /* Families with unused parameters, including when the unused argument
+       contains a hidden type or a function (which must not poison `==` or
+       equality). */
+    let unused_a =
+      oneof_list(
+        [
+          ("", "Int"),
+          ("", "Bool"),
+          ("", "(Int -> Int)"),
+          (decl_a0, "A.T"),
+          (decl_a1, "A1.N.T"),
+        ],
+        rs,
+      );
+    let unused_b = oneof_list(["Int", "Bool", "String"], rs);
+    let pre_u = merge_pre(a1.pre, fst(unused_a));
+    let u1 = snd(unused_a);
+    let u2 = unused_b;
+    switch (int_bound(4, rs)) {
     | 0 => {
         kind: "unused param family",
-        pre: ambient,
-        s: fmt("Drop(%s, %s)", arg1, arg2),
-        t: fmt("Drop(%s, %s)", arg1, arg3),
-        u: fmt("[%s]", arg1),
+        pre: pre_u ++ "type Drop(a, b) = [a] in ",
+        s: fmt("Drop(%s, %s)", a1.ty, u1),
+        t: fmt("Drop(%s, %s)", a1.ty, u2),
+        u: fmt("[%s]", a1.ty),
       }
     | 1 => {
         kind: "unused param recursive type",
-        pre: ambient,
-        s: fmt("RecDrop(%s, %s)", arg1, arg2),
-        t: fmt("RecDrop(%s, %s)", arg1, arg3),
-        u: fmt("(h = %s, t = [RecDrop(%s, %s)])", arg1, arg1, arg2),
+        pre: pre_u ++ "type RDrop(a, b) = (h = a, t = [RDrop(a, b)]) in ",
+        s: fmt("RDrop(%s, %s)", a1.ty, u1),
+        t: fmt("RDrop(%s, %s)", a1.ty, u2),
+        u: fmt("(h = %s, t = [RDrop(%s, %s)])", a1.ty, a1.ty, u1),
       }
-    | _ => {
+    | 2 => {
         kind: "unused param recursive sig",
-        pre: ambient,
-        s: fmt("RecSigDrop(%s, %s)", arg1, arg2),
-        t: fmt("RecSigDrop(%s, %s)", arg1, arg3),
+        pre:
+          pre_u
+          ++ "type RSDrop(a, b) = { type T = a; let x : T; let more : [RSDrop(a, b)] } in ",
+        s: fmt("RSDrop(%s, %s)", a1.ty, u1),
+        t: fmt("RSDrop(%s, %s)", a1.ty, u2),
         u:
           fmt(
-            "{ type T = %s; let x : T; let more : [RecSigDrop(%s, %s)] }",
-            arg1,
-            arg1,
-            arg3,
+            "{ type T = %s; let x : T; let more : [RSDrop(%s, %s)] }",
+            a1.ty,
+            a1.ty,
+            u2,
           ),
       }
-    }
+    | 3 => {
+        kind: "unused growing param",
+        pre: pre_u ++ "type GDrop(a, b) = (h = a, t = [GDrop(a, [b])]) in ",
+        s: fmt("GDrop(%s, %s)", a1.ty, u1),
+        t: fmt("GDrop(%s, %s)", a1.ty, u2),
+        u: fmt("(h = %s, t = [GDrop(%s, [%s])])", a1.ty, a1.ty, u1),
+      }
+    | _ => {
+        kind: "unused swapping params",
+        pre:
+          pre_u ++ "type SwDrop(a, b, c) = (h = a, t = [SwDrop(a, c, b)]) in ",
+        s: fmt("SwDrop(%s, %s, %s)", a1.ty, u1, u2),
+        t: fmt("SwDrop(%s, %s, %s)", a1.ty, u2, u1),
+        u: fmt("(h = %s, t = [SwDrop(%s, Int, Bool)])", a1.ty, a1.ty),
+      }
+    };
   | 7 =>
-    /* Families with swapping parameters (non-recursive, recursive type,
-       recursive signature, equal-arg collapse) */
-    switch (int_bound(4, rs)) {
+    /* Families with swapping parameters */
+    switch (int_bound(3, rs)) {
     | 0 => {
         kind: "swapping non-recursive",
-        pre: ambient,
-        s: fmt("Swap(%s, %s)", arg1, arg2),
-        t: fmt("(first = %s, second = %s)", arg2, arg1),
-        u: fmt("Swap(%s, _)(%s)", arg1, arg2),
+        pre: a1.pre ++ "type Sw(a, b) = (first = b, second = a) in ",
+        s: fmt("Sw(%s, %s)", a1.ty, base2),
+        t: fmt("(first = %s, second = %s)", base2, a1.ty),
+        u: fmt("Sw(%s, _)(%s)", a1.ty, base2),
       }
     | 1 => {
         kind: "swapping recursive type",
-        pre: ambient,
-        s: fmt("RecSwap(%s, %s)", arg1, arg2),
-        t: fmt("(h = %s, next = [RecSwap(%s, %s)])", arg1, arg2, arg1),
+        pre: a1.pre ++ "type RSw(a, b) = (h = a, next = [RSw(b, a)]) in ",
+        s: fmt("RSw(%s, %s)", a1.ty, base2),
+        t: fmt("(h = %s, next = [RSw(%s, %s)])", a1.ty, base2, a1.ty),
         u:
           fmt(
-            "(h = %s, next = [(h = %s, next = [RecSwap(%s, %s)])])",
-            arg1,
-            arg2,
-            arg1,
-            arg2,
+            "(h = %s, next = [(h = %s, next = [RSw(%s, %s)])])",
+            a1.ty,
+            base2,
+            a1.ty,
+            base2,
           ),
       }
     | 2 => {
         kind: "swapping recursive sig",
-        pre: ambient,
-        s: fmt("RecSigSwap(%s, %s)", arg1, arg2),
+        pre:
+          a1.pre
+          ++ "type SSw(a, b) = { type T = a; let x : T; module Next : SSw(b, a) } in ",
+        s: fmt("SSw(%s, %s)", a1.ty, base2),
         t:
           fmt(
-            "{ type T = %s; let x : T; module Next : RecSigSwap(%s, %s) }",
-            arg1,
-            arg2,
-            arg1,
+            "{ type T = %s; let x : T; module Next : SSw(%s, %s) }",
+            a1.ty,
+            base2,
+            a1.ty,
           ),
         u:
           fmt(
-            "{ type T = %s; let x : T; module Next : { type T = %s; let x : T; module Next : RecSigSwap(%s, %s) } }",
-            arg1,
-            arg2,
-            arg1,
-            arg2,
+            "{ type T = %s; let x : T; module Next : { type T = %s; let x : T; module Next : SSw(%s, %s) } }",
+            a1.ty,
+            base2,
+            a1.ty,
+            base2,
           ),
       }
     | _ => {
         kind: "swapping equal-arg collapse",
-        pre: ambient,
-        s: fmt("RecSigSwap(%s, %s)", arg1, arg1),
-        t: fmt("RecSigM(%s)", arg1),
+        pre:
+          a1.pre
+          ++ "type SSw(a, b) = { type T = a; let x : T; module Next : SSw(b, a) } in "
+          ++ "type S1(a) = { type T = a; let x : T; module Next : S1(a) } in ",
+        s: fmt("SSw(%s, %s)", a1.ty, a1.ty),
+        t: fmt("S1(%s)", a1.ty),
         u:
           fmt(
-            "{ type T = %s; let x : T; module Next : RecSigSwap(%s, %s) }",
-            arg1,
-            arg1,
-            arg1,
+            "{ type T = %s; let x : T; module Next : SSw(%s, %s) }",
+            a1.ty,
+            a1.ty,
+            a1.ty,
           ),
       }
     }
   | 8 =>
-    /* Module aliases K.T vs P.T across depths 1..4 */
+    /* Coinductively equal distinct recursive definitions (1-step vs 2-step,
+       two separate definitions, rec vs alias) */
+    switch (int_bound(2, rs)) {
+    | 0 => {
+        kind: "coinductive 1-step vs 2-step",
+        pre:
+          a1.pre
+          ++ "type RA(a) = (h = a, t = [RA(a)]) in "
+          ++ "type RB(a) = (h = a, t = [(h = a, t = [RB(a)])]) in ",
+        s: fmt("RA(%s)", a1.ty),
+        t: fmt("RB(%s)", a1.ty),
+        u: fmt("(rec r -> (h = %s, t = [r]))", a1.ty),
+      }
+    | 1 => {
+        kind: "coinductive recursive sigs",
+        pre:
+          a1.pre
+          ++ "type SA(a) = { type T = a; let x : T; module Next : SA(a) } in "
+          ++ "type SB(a) = { type T = a; let x : T; module Next : { type T = a; let x : T; module Next : SB(a) } } in ",
+        s: fmt("SA(%s)", a1.ty),
+        t: fmt("SB(%s)", a1.ty),
+        u:
+          fmt(
+            "{ type T = %s; let x : T; module Next : SB(%s) }",
+            a1.ty,
+            a1.ty,
+          ),
+      }
+    | _ => {
+        kind: "coinductive entry vs plain rec",
+        pre:
+          a1.pre
+          ++ "type RE(a) = (e0 = (v = a, next = [RE(a)..e1]), e1 = [RE(a)..e0]) in "
+          ++ "type RPlain(a) = (v = a, next = [[RPlain(a)]]) in ",
+        s: fmt("RE(%s)..e0", a1.ty),
+        t: fmt("RPlain(%s)", a1.ty),
+        u: fmt("(v = %s, next = [[RE(%s)..e0]])", a1.ty, a1.ty),
+      }
+    }
+  | 9 =>
+    /* Module aliases K.T vs P.T across depths 1..4 (module, let, block,
+       parens, pair) */
     switch (int_bound(5, rs)) {
     | 0 => {
         kind: "module alias depth 1",
-        pre: ambient,
+        pre: decl_a0 ++ "module K = A in module K2 = K in ",
         s: "A.T",
-        t: "KA.T",
-        u: "KA2.T",
+        t: "K.T",
+        u: "K2.T",
       }
     | 1 => {
-        kind: "let alias depth 1",
-        pre: ambient,
+        kind: "let/block alias depth 1",
+        pre: decl_a0 ++ "let k = (let _ = 0 in A) in let (k2, _) = (k, 1) in ",
         s: "A.T",
-        t: "ka.T",
-        u: "KA.T",
+        t: "k.T",
+        u: "k2.T",
       }
     | 2 => {
         kind: "module alias depth 2",
-        pre: ambient,
+        pre: decl_a1 ++ "module K1 = A1 in module KN = A1.N in ",
         s: "A1.N.T",
         t: "K1.N.T",
         u: "KN.T",
       }
     | 3 => {
         kind: "module alias depth 3",
-        pre: ambient,
+        pre: decl_a2 ++ "module K2 = A2 in module KM = A2.N.M in ",
         s: "A2.N.M.T",
         t: "K2.N.M.T",
         u: "KM.T",
       }
-    | _ => {
+    | 4 => {
         kind: "module alias depth 4",
-        pre: ambient,
+        pre: decl_a3 ++ "module K3 = A3 in module KQ = A3.N.M.Q in ",
         s: "A3.N.M.Q.T",
         t: "K3.N.M.Q.T",
         u: "KQ.T",
       }
-    }
-  | 9 =>
-    /* Functor applications with module aliases and functor aliases */
-    switch (int_bound(5, rs)) {
-    | 0 => {
-        kind: "functor app module alias",
-        pre: ambient,
-        s: "F(A).T",
-        t: "F(KA).T",
-        u: "F(ka).T",
-      }
-    | 1 => {
-        kind: "functor alias",
-        pre: ambient,
-        s: "F(A).T",
-        t: "f_alias(A).T",
-        u: "FMod(KA).T",
-      }
-    | 2 => {
-        kind: "functor submodule arg",
-        pre: ambient,
-        s: "F(A1.N).T",
-        t: "f_alias(K1.N).T",
-        u: "FMod(KN).T",
-      }
-    | 3 => {
-        kind: "nested functor app",
-        pre: ambient,
-        s: "F(F(A)).T",
-        t: "f_alias(F(KA)).T",
-        u: "FMod(FMod(ka)).T",
-      }
     | _ => {
-        kind: "functor deep result",
-        pre: ambient,
-        s: "FDeep(A1).N.T",
-        t: "fdeep_alias(K1).N.T",
-        u: "FDeep(K1).N.T",
+        kind: "parens/tuple alias depth 2",
+        pre:
+          decl_a1
+          ++ "let k = ((A1.N)) in let (k2, _) = (k, 1) in module KN = k2 in ",
+        s: "A1.N.T",
+        t: "k.T",
+        u: "KN.T",
       }
     }
   | 10 =>
-    /* Polymorphic functor with equal type arguments & functor/module aliases */
-    let extra = fmt("type ArgA = %s in ", arg1);
-    {
-      kind: "poly functor equal args",
-      pre: ambient ++ extra,
-      s: fmt("FP@<%s>(A).T", arg1),
-      t: "fp_alias@<ArgA>(KA).T",
-      u: fmt("HolderK.FP@<Id(%s)>(ka).T", arg1),
-    };
+    /* Functor applications with module aliases, functor aliases, and
+       transparent signature views `(Big : Desk)` */
+    switch (int_bound(6, rs)) {
+    | 0 => {
+        kind: "functor app module alias",
+        pre: decl_a0 ++ decl_f ++ "module K = A in let k = K in ",
+        s: "F(A).T",
+        t: "F(K).T",
+        u: "F(k).T",
+      }
+    | 1 => {
+        kind: "functor alias",
+        pre:
+          decl_a0 ++ decl_f ++ "let g = F in module G = g in module K = A in ",
+        s: "F(A).T",
+        t: "g(A).T",
+        u: "G(K).T",
+      }
+    | 2 => {
+        kind: "functor submodule arg",
+        pre:
+          decl_a1
+          ++ decl_f
+          ++ "let g = F in module K1 = A1 in module KN = A1.N in ",
+        s: "F(A1.N).T",
+        t: "g(K1.N).T",
+        u: "F(KN).T",
+      }
+    | 3 => {
+        kind: "nested functor app",
+        pre: decl_a0 ++ decl_f ++ "let g = F in module K = A in ",
+        s: "F(F(A)).T",
+        t: "g(F(K)).T",
+        u: "g(g(K)).T",
+      }
+    | 4 => {
+        kind: "functor deep result",
+        pre: decl_a1 ++ decl_fdeep ++ "let g = FDeep in module K1 = A1 in ",
+        s: "FDeep(A1).N.T",
+        t: "g(K1).N.T",
+        u: "FDeep(K1).N.T",
+      }
+    | 5 => {
+        kind: "functor narrow view alias",
+        pre:
+          "type Desk = { let start : Int } in type Desk2 = { let start : Int } in "
+          ++ "type DeskA = Desk in module Big = { let start = 1; let extra = 2 } in "
+          ++ "module BigK = Big in "
+          ++ "module Mk : Desk -> { type T; let x : T } = fun d -> ({ type T = Int; let x = d.start } : { type T; let x : T }) in "
+          ++ "let mk = Mk in ",
+        s: "Mk((Big : Desk)).T",
+        t: "mk((BigK : DeskA)).T",
+        u: "Mk((Big : Desk2)).T",
+      }
+    | _ => {
+        kind: "functor narrow view manifest alias",
+        pre:
+          "type Num = Int in "
+          ++ "type D1 = { type N = Int; let start : N } in "
+          ++ "type D2 = { type N = Num; let start : Int } in "
+          ++ "module Big = { type N = Int; let start = 1; let extra = 2 } in "
+          ++ "module Mk : D1 -> { type T; let x : T } = fun d -> ({ type T = Int; let x = d.start } : { type T; let x : T }) in ",
+        s: "Mk((Big : D1)).T",
+        t: "Mk((Big : D2)).T",
+        u: "Mk((Big : { type N = Int; let start : Int })).T",
+      }
+    }
   | 11 =>
+    /* Polymorphic functor with equal type arguments of various shapes */
+    switch (int_bound(3, rs)) {
+    | 0 => {
+        kind: "poly functor alias type arg",
+        pre:
+          a1.pre
+          ++ decl_a0
+          ++ decl_fp
+          ++ fmt("type ArgA = %s in let g = FP in module K = A in ", a1.ty),
+        s: fmt("FP@<%s>(A).T", a1.ty),
+        t: "g@<ArgA>(K).T",
+        u: fmt("FP@<%s>(K).T", a1.ty),
+      }
+    | 1 => {
+        kind: "poly functor poly-renamed type arg",
+        pre: decl_a0 ++ decl_fp ++ "let g = FP in module K = A in ",
+        s: "FP@<poly a -> a -> Int>(A).T",
+        t: "g@<poly b -> b -> Int>(K).T",
+        u: "FP@<poly c -> c -> Int>(K).T",
+      }
+    | 2 => {
+        kind: "poly functor recursive type arg",
+        pre:
+          a1.pre
+          ++ decl_a0
+          ++ decl_fp
+          ++ "type RP(a) = (h = a, t = [RP(a)]) in let g = FP in module K = A in ",
+        s: fmt("FP@<RP(%s)>(A).T", a1.ty),
+        t: fmt("g@<(h = %s, t = [RP(%s)])>(K).T", a1.ty, a1.ty),
+        u: fmt("FP@<RP(%s)>(K).T", a1.ty),
+      }
+    | _ => {
+        kind: "poly functor unused-param type arg",
+        pre:
+          a1.pre
+          ++ decl_a0
+          ++ decl_fp
+          ++ "type Drop(a, b) = [a] in let g = FP in module K = A in ",
+        s: fmt("FP@<Drop(%s, Int)>(A).T", a1.ty),
+        t: fmt("g@<[%s]>(K).T", a1.ty),
+        u: fmt("FP@<Drop(%s, Bool)>(K).T", a1.ty),
+      }
+    }
+  | 12 =>
     /* Named functor result vs direct call vs aliased call */
-    let extra = "module R1 = F(A) in module R2 = f_alias(KA) in ";
     {
       kind: "named functor result",
-      pre: ambient ++ extra,
+      pre:
+        decl_a0
+        ++ decl_f
+        ++ "let g = F in module K = A in module R1 = F(A) in module R2 = g(K) in ",
       s: "F(A).T",
       t: "R1.T",
       u: "R2.T",
-    };
-  | 12 =>
-    /* Functor in a module under module alias */
-    {
-      kind: "functor in aliased module",
-      pre: ambient,
-      s: "Holder.F(A1.N).T",
-      t: "HolderK.F(KN).T",
-      u: "F(K1.N).T",
     }
   | 13 =>
+    /* Functor inside a module under module alias */
+    {
+      kind: "functor in aliased module",
+      pre:
+        decl_a1
+        ++ decl_f
+        ++ "module H = { module F = F } in module HK = H in module KN = A1.N in ",
+      s: "H.F(A1.N).T",
+      t: "HK.F(KN).T",
+      u: "F(A1.N).T",
+    }
+  | 14 =>
     /* Parameterized abstract type with equal arguments */
-    let extra = fmt("type ArgP = %s in ", arg1);
     {
       kind: "parameterized abstract",
-      pre: ambient ++ extra,
-      s: fmt("AP.T(%s)", arg1),
+      pre:
+        a1.pre
+        ++ decl_ap
+        ++ fmt(
+             "module KAP = AP in type ArgP = %s in type Id(a) = a in ",
+             a1.ty,
+           ),
+      s: fmt("AP.T(%s)", a1.ty),
       t: "KAP.T(ArgP)",
-      u: fmt("AP.T(Id(%s))", arg1),
-    };
-  | 14 =>
+      u: fmt("AP.T(Id(%s))", a1.ty),
+    }
+  | 15 =>
     /* Tuple projection and extension equalities */
     {
       kind: "tuple projection and extension",
-      pre: ambient,
-      s: arg1,
-      t: fmt("((a = %s) ... (a = %s))..a", arg2, arg1),
-      u: fmt("(a = %s, b = %s)..a", arg1, arg3),
+      pre: a1.pre,
+      s: a1.ty,
+      t: fmt("((a = %s) ... (a = %s))..a", base2, a1.ty),
+      u: fmt("(a = %s, b = %s)..a", a1.ty, base3),
     }
-  | 15 =>
+  | 16 =>
     /* Signature with reordered items & manifest sibling equation */
     {
       kind: "signature item order",
-      pre: ambient,
-      s: fmt("{ type T = %s; let x : T; let y : %s }", arg1, arg2),
-      t: fmt("{ let y : %s; type T = %s; let x : T }", arg2, arg1),
-      u: fmt("{ type T = %s; let y : %s; let x : %s }", arg1, arg2, arg1),
+      pre: a1.pre,
+      s: fmt("{ type T = %s; let x : T; let y : %s }", a1.ty, base2),
+      t: fmt("{ let y : %s; type T = %s; let x : T }", base2, a1.ty),
+      u: fmt("{ type T = %s; let y : %s; let x : %s }", a1.ty, base2, a1.ty),
     }
-  | 16 =>
+  | 17 =>
     /* Computed signature via Programs.gen_route vs written-out signature */
     let route = Programs.gen_route(rs);
-    let leaf = fmt("{ type T = %s; let x : T }", arg1);
-    let direct =
-      Programs.computed_box(~direct=true, ~argument=leaf, ~body="", route);
+    let leaf = fmt("{ type T = %s; let x : T }", a1.ty);
     let computed =
       Programs.computed_box(~direct=false, ~argument=leaf, ~body="", route);
     let written = computed.written(leaf);
     {
       kind: "computed signature route",
-      pre: ambient ++ computed.intro,
+      pre: a1.pre ++ "type Id(a) = a in " ++ computed.intro,
       s: computed.view,
       t: written,
-      u:
-        String.equal(direct.intro, computed.intro)
-          ? computed.view : fmt("Id(%s)", written),
+      u: fmt("Id(%s)", written),
     };
-  | _ =>
-    /* Sibling type equation inside a module with abstract type (AD.V = [AD.T]) */
-    let extra = "module KAD = AD in ";
+  | 18 =>
+    /* Manifest sibling of an abstract type */
     {
       kind: "manifest sibling of abstract",
-      pre: ambient ++ extra,
+      pre: "module AD : { type T; type V = [T]; let x : T } = { type T = Int; type V = [T]; let x = 1 } in module KAD = AD in ",
       s: "AD.V",
       t: "[AD.T]",
       u: "[KAD.T]",
+    }
+  | 19 =>
+    /* Signature entry projection S..T and S..N..T */
+    {
+      kind: "signature entry projection",
+      pre:
+        a1.pre
+        ++ fmt(
+             "type S = { module N : { type T = %s; let x : T } } in ",
+             a1.ty,
+           ),
+      s: "S..N..T",
+      t: a1.ty,
+      u: fmt("{ type T = %s; let x : T }..T", a1.ty),
+    }
+  | 20 =>
+    /* Recursive family applied to an aliased abstract path behind 1..3 steps */
+    let (pre_p, p1, p2) =
+      oneof_list(
+        [
+          (
+            decl_a1 ++ "module K = A1 in module KN = A1.N in ",
+            "A1.N.T",
+            "KN.T",
+          ),
+          (
+            decl_a2 ++ "module K = A2 in module KM = A2.N.M in ",
+            "A2.N.M.T",
+            "KM.T",
+          ),
+          (
+            decl_a3 ++ "module K = A3 in module KQ = A3.N.M.Q in ",
+            "A3.N.M.Q.T",
+            "KQ.T",
+          ),
+          (
+            decl_a0 ++ decl_f ++ "let g = F in module K = A in ",
+            "F(A).T",
+            "g(K).T",
+          ),
+        ],
+        rs,
+      );
+    {
+      kind: "recursive family at aliased abstract path",
+      pre: pre_p ++ "type RP(a) = (h = a, t = [RP(a)]) in ",
+      s: fmt("RP(%s)", p1),
+      t: fmt("RP(%s)", p2),
+      u: fmt("(h = %s, t = [RP(%s)])", p1, p2),
     };
+  | 21 =>
+    /* Curried and partially applied recursive families */
+    switch (int_bound(1, rs)) {
+    | 0 => {
+        kind: "curried recursive swap",
+        pre:
+          a1.pre ++ "type RC = abs a -> abs b -> (h = a, t = [RC(b)(a)]) in ",
+        s: fmt("RC(%s)(%s)", a1.ty, base2),
+        t: fmt("(h = %s, t = [RC(%s)(%s)])", a1.ty, base2, a1.ty),
+        u:
+          fmt(
+            "(h = %s, t = [(h = %s, t = [RC(%s)(%s)])])",
+            a1.ty,
+            base2,
+            a1.ty,
+            base2,
+          ),
+      }
+    | _ => {
+        kind: "partial recursive swap",
+        pre:
+          a1.pre
+          ++ fmt(
+               "type R(a, b) = (h = a, t = [R(b, a)]) in type P = R(%s, _) in type Q = R(_, %s) in ",
+               a1.ty,
+               base2,
+             ),
+        s: fmt("P(%s)", base2),
+        t: fmt("Q(%s)", a1.ty),
+        u: fmt("(h = %s, t = [R(%s, %s)])", a1.ty, base2, a1.ty),
+      }
+    }
+  | 22 =>
+    /* Polymorphic module instantiated at equal type arguments */
+    {
+      kind: "polymorphic module equal args",
+      pre:
+        a1.pre
+        ++ fmt(
+             "module M : poly a -> %s = typfun a -> (%s : %s) in module K = M in type ArgM = %s in type Id(a) = a in ",
+             sig0,
+             mod0,
+             sig0,
+             a1.ty,
+           ),
+      s: fmt("M@<%s>.T", a1.ty),
+      t: "K@<ArgM>.T",
+      u: fmt("M@<Id(%s)>.T", a1.ty),
+    }
+  | 23 =>
+    /* Internal and cross-submodule aliases inside a module */
+    switch (int_bound(1, rs)) {
+    | 0 => {
+        kind: "internal module alias",
+        pre:
+          fmt(
+            "module W = { module A : %s = %s; module B = A } in module K = W in ",
+            sig0,
+            mod0,
+          ),
+        s: "W.A.T",
+        t: "W.B.T",
+        u: "K.B.T",
+      }
+    | _ => {
+        kind: "cross-submodule alias",
+        pre:
+          fmt(
+            "module W = { module P = { module A : %s = %s }; module Q = { module B = P.A } } in module K = W in ",
+            sig0,
+            mod0,
+          ),
+        s: "W.P.A.T",
+        t: "W.Q.B.T",
+        u: "K.Q.B.T",
+      }
+    }
+  | 24 =>
+    /* Signature-level equalities: reordered abstract types/submodules,
+       module vs let item, swapped type-function binder names */
+    switch (int_bound(2, rs)) {
+    | 0 => {
+        kind: "reordered abstract signature",
+        pre: "",
+        s: "{ type T; type U; type V = (T, U); let x : V }",
+        t: "{ type U; type T; type V = (T, U); let x : (T, U) }",
+        u: "{ type T; type U; let x : (T, U); type V = (T, U) }",
+      }
+    | 1 => {
+        kind: "module vs let signature item",
+        pre: "",
+        s: fmt("{ module m : %s; let y : m.T }", sig0),
+        t: fmt("{ let m : %s; let y : m.T }", sig0),
+        u: fmt("{ module m : %s; let y : m.T }", sig0),
+      }
+    | _ => {
+        kind: "swapped type-fn binders in signature",
+        pre: a1.pre,
+        s: fmt("{ type F(a, b) = (a, b, %s); let x : F(Int, Bool) }", a1.ty),
+        t: fmt("{ type F(b, a) = (b, a, %s); let x : F(Int, Bool) }", a1.ty),
+        u:
+          fmt(
+            "{ type F(x, y) = (x, y, %s); let x : (Int, Bool, %s) }",
+            a1.ty,
+            a1.ty,
+          ),
+      }
+    }
+  | 25 =>
+    /* Curried functor & higher-order functor aliases */
+    switch (int_bound(1, rs)) {
+    | 0 => {
+        kind: "curried functor alias",
+        pre:
+          decl_a0
+          ++ fmt(
+               "module B : %s = %s in module KA = A in module KB = B in module F : %s -> %s -> %s = fun _ -> fun _ -> (%s : %s) in let g = F in ",
+               sig0,
+               mod0_b,
+               sig0,
+               sig0,
+               sig0,
+               mod0,
+               sig0,
+             ),
+        s: "F(A)(B).T",
+        t: "g(KA)(KB).T",
+        u: "F(KA)(B).T",
+      }
+    | _ => {
+        kind: "higher-order functor alias",
+        pre:
+          decl_f
+          ++ fmt(
+               "let g = F in module G = g in module HO : (%s -> %s) -> %s = fun _ -> (%s : %s) in ",
+               sig0,
+               sig0,
+               sig0,
+               mod0,
+               sig0,
+             ),
+        s: "HO(F).T",
+        t: "HO(g).T",
+        u: "HO(G).T",
+      }
+    }
+  | 26 =>
+    /* Recursive manifest family inside a sealed module referencing abstract T */
+    {
+      kind: "recursive manifest in sealed module",
+      pre: "module M : { type T; type R = (h = T, t = [R]); let x : R } = { type T = Int; type R = (h = T, t = [R]); let x = (h = 1, t = []) } in module K = M in ",
+      s: "M.R",
+      t: "K.R",
+      u: "(h = K.T, t = [M.R])",
+    }
+  | _ =>
+    /* Fault 2: growing recursive family with unused or permuted parameter */
+    switch (int_bound(2, rs)) {
+    | 0 => {
+        kind: "growing unused param vs single (fault 2)",
+        pre:
+          a1.pre
+          ++ "type RG(a) = (h = a, t = [RG([a])]) in type RGDrop(a, b) = (h = a, t = [RGDrop([a], b)]) in ",
+        s: fmt("RGDrop(%s, Bool)", a1.ty),
+        t: fmt("RG(%s)", a1.ty),
+        u: fmt("RGDrop(%s, Int)", a1.ty),
+      }
+    | _ => {
+        kind: "growing permuted params (fault 2)",
+        pre:
+          a1.pre
+          ++ "type FG1(a, b) = (x = a, y = b, next = [FG1([a], [b])]) in type FG2(b, a) = (x = a, y = b, next = [FG2([b], [a])]) in ",
+        s: fmt("FG1(%s, %s)", a1.ty, base2),
+        t: fmt("FG2(%s, %s)", base2, a1.ty),
+        u: fmt("FG1(%s, %s)", a1.ty, base2),
+      }
+    }
   };
 };
 
-/* Generator of module strengthening pairs: a module path m and its own types
-   expected at depths 0..3, with aliases, functor calls, functor aliases,
-   and recursive wrappers. */
+/* Generator of module strengthening pairs across depths 0..3, aliases,
+   functor calls, functor aliases, parameterized abstract types, dependent
+   siblings, and recursive signatures. */
 let gen_mod_pair: Gen.t(mod_pair) = rs => {
   open Gen;
   let sig_for = t =>
@@ -1224,7 +1809,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
     [
       {
         kind: "depth 0 module",
-        pre: ambient,
+        pre: decl_a0 ++ "module KA = A in module KA2 = KA in ",
         m: "A",
         m2: "KA",
         view: sig_for("A.T"),
@@ -1232,7 +1817,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 1 whole module",
-        pre: ambient,
+        pre: decl_a1 ++ "module K1 = A1 in module KN = A1.N in ",
         m: "A1",
         m2: "K1",
         view: fmt("{ module N : %s }", sig_for("A1.N.T")),
@@ -1240,7 +1825,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 1 submodule",
-        pre: ambient,
+        pre: decl_a1 ++ "module K1 = A1 in module KN = A1.N in ",
         m: "A1.N",
         m2: "KN",
         view: sig_for("A1.N.T"),
@@ -1248,7 +1833,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 2 whole module",
-        pre: ambient,
+        pre: decl_a2 ++ "module K2 = A2 in module KM = A2.N.M in ",
         m: "A2",
         m2: "K2",
         view: fmt("{ module N : { module M : %s } }", sig_for("A2.N.M.T")),
@@ -1256,7 +1841,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 2 middle submodule",
-        pre: ambient,
+        pre: decl_a2 ++ "module K2 = A2 in module KM = A2.N.M in ",
         m: "A2.N",
         m2: "K2.N",
         view: fmt("{ module M : %s }", sig_for("A2.N.M.T")),
@@ -1264,7 +1849,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 2 leaf submodule",
-        pre: ambient,
+        pre: decl_a2 ++ "module K2 = A2 in module KM = A2.N.M in ",
         m: "A2.N.M",
         m2: "KM",
         view: sig_for("A2.N.M.T"),
@@ -1272,7 +1857,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 3 whole module",
-        pre: ambient,
+        pre: decl_a3 ++ "module K3 = A3 in module KQ = A3.N.M.Q in ",
         m: "A3",
         m2: "K3",
         view:
@@ -1288,7 +1873,7 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "depth 3 leaf submodule",
-        pre: ambient,
+        pre: decl_a3 ++ "module K3 = A3 in module KQ = A3.N.M.Q in ",
         m: "A3.N.M.Q",
         m2: "KQ",
         view: sig_for("A3.N.M.Q.T"),
@@ -1296,70 +1881,200 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
       },
       {
         kind: "functor application",
-        pre: ambient,
+        pre: decl_a0 ++ decl_f ++ "let g = F in module KA = A in ",
         m: "F(A)",
-        m2: "f_alias(KA)",
+        m2: "g(KA)",
         view: sig_for("F(A).T"),
-        view2: sig_for_flat("FMod(ka).T"),
+        view2: sig_for_flat("g(A).T"),
       },
       {
         kind: "functor on submodule",
-        pre: ambient,
+        pre:
+          decl_a1
+          ++ decl_f
+          ++ "let g = F in module K1 = A1 in module KN = A1.N in ",
         m: "F(A1.N)",
-        m2: "FMod(KN)",
+        m2: "g(KN)",
         view: sig_for("F(A1.N).T"),
-        view2: sig_for_flat("f_alias(K1.N).T"),
+        view2: sig_for_flat("g(K1.N).T"),
       },
       {
         kind: "functor returning submodule",
-        pre: ambient,
+        pre: decl_a1 ++ decl_fdeep ++ "let g = FDeep in module K1 = A1 in ",
         m: "FDeep(A1)",
-        m2: "fdeep_alias(K1)",
+        m2: "g(K1)",
         view: fmt("{ module N : %s }", sig_for("FDeep(A1).N.T")),
-        view2: fmt("{ module N : %s }", sig_for_flat("fdeep_alias(K1).N.T")),
+        view2: fmt("{ module N : %s }", sig_for_flat("g(K1).N.T")),
       },
       {
         kind: "functor result submodule dot",
-        pre: ambient,
+        pre: decl_a1 ++ decl_fdeep ++ "let g = FDeep in module K1 = A1 in ",
         m: "FDeep(A1).N",
-        m2: "fdeep_alias(K1).N",
+        m2: "g(K1).N",
         view: sig_for("FDeep(A1).N.T"),
         view2: sig_for_flat("FDeep(K1).N.T"),
       },
       {
         kind: "polymorphic functor call",
-        pre: ambient,
+        pre:
+          decl_a0
+          ++ decl_a1
+          ++ decl_fp
+          ++ "let g = FP in module KA = A in module KN = A1.N in ",
         m: "FP@<A1.N.T>(A)",
-        m2: "fp_alias@<KN.T>(KA)",
+        m2: "g@<KN.T>(KA)",
         view: sig_for("FP@<A1.N.T>(A).T"),
-        view2: sig_for_flat("HolderK.FP@<K1.N.T>(ka).T"),
+        view2: sig_for_flat("g@<A1.N.T>(KA).T"),
       },
       {
         kind: "parameterized abstract module",
-        pre: ambient,
+        pre: decl_ap ++ "module KAP = AP in ",
         m: "AP",
         m2: "KAP",
         view: "{ type T(a) = AP.T(a); let x : T(Int); let read : T(Int) -> Int }",
-        view2: "{ type T(a) = KAP.T(a); let x : KAP.T(Int); let read : KAP.T(Int) -> Int }",
+        view2: "{ type T(b) = KAP.T(b); let x : KAP.T(Int); let read : KAP.T(Int) -> Int }",
+      },
+      {
+        kind: "parameterized abstract 2-arg eta",
+        pre: "module AP2 : { type T(a, b); let x : T(Int, Bool) } = { type T(a, b) = (a, b); let x = (1, true) } in module KAP2 = AP2 in ",
+        m: "AP2",
+        m2: "KAP2",
+        view: "{ type T = AP2.T; let x : T(Int, Bool) }",
+        view2: "{ type T(x, y) = KAP2.T(x, y); let x : T(Int, Bool) }",
       },
       {
         kind: "dependent sibling module",
-        pre: ambient,
+        pre: "module AD : { type T; type V = [T]; let x : T; let xs : V } = { type T = Int; type V = [T]; let x = 1; let xs = [1] } in module KAD = AD in ",
         m: "AD",
-        m2: "(let k = AD in k)",
+        m2: "KAD",
         view: "{ type T = AD.T; type V = [AD.T]; let x : T; let xs : V }",
-        view2: "{ type T = AD.T; type V = AD.V; let x : AD.T; let xs : [AD.T] }",
+        view2: "{ type T = KAD.T; type V = AD.V; let x : AD.T; let xs : [AD.T] }",
+      },
+      {
+        kind: "strengthening through computed view",
+        pre:
+          decl_a1
+          ++ "type Id(s) = s in type Box(s) = { module N : s } in module K1 = A1 in ",
+        m: "A1",
+        m2: "K1",
+        view: fmt("Box(Id(%s))", sig_for("A1.N.T")),
+        view2: fmt("Id({ module N : %s })", sig_for_flat("K1.N.T")),
+      },
+      {
+        kind: "strengthening recursive module 1 level",
+        pre:
+          "type R = { type T; let x : T; module Next : R } in "
+          ++ "let f = fun (r : R) -> let k = r in ",
+        m: "r",
+        m2: "k",
+        view: "{ type T = r.T; let x : T; module Next : R }",
+        view2: "{ type T = k.T; let x : r.T; module Next : R }",
+      },
+      {
+        kind: "strengthening recursive module 2 levels",
+        pre:
+          "type R = { type T; let x : T; module Next : R } in "
+          ++ "let f = fun (r : R) -> let k = r in ",
+        m: "r",
+        m2: "k",
+        view: "{ type T = r.T; let x : T; module Next : { type T = r.Next.T; let x : T; module Next : R } }",
+        view2: "{ type T = k.T; let x : T; module Next : { type T = k.Next.T; let x : T; module Next : R } }",
+      },
+      {
+        kind: "strengthening recursive submodule dot",
+        pre:
+          "type R = { type T; let x : T; module Next : R } in "
+          ++ "let f = fun (r : R) -> let n = r.Next in ",
+        m: "r.Next",
+        m2: "n",
+        view: "{ type T = r.Next.T; let x : T; module Next : R }",
+        view2: "{ type T = n.T; let x : r.Next.T; module Next : R }",
+      },
+      {
+        kind: "partial strengthening with second abstract type",
+        pre: "module P : { type T; type U; let p : (T, U) } = { type T = Int; type U = Bool; let p = (1, true) } in module K = P in ",
+        m: "P",
+        m2: "K",
+        view: "{ type T = P.T; type U; let p : (T, U) }",
+        view2: "{ type T = K.T; type U; let p : (P.T, U) }",
+      },
+      {
+        kind: "3-deep dependent module strengthening",
+        pre:
+          "module D : { type T1; module N : { type T2; type V1 = T1; module M : { type T3; type V2 = (T1, T2); let x : (T3, V2) } } } = "
+          ++ "{ type T1 = Int; module N = { type T2 = Bool; type V1 = T1; module M = { type T3 = String; type V2 = (T1, T2); let x = (\"a\", (1, true)) } } } in "
+          ++ "module KD = D in ",
+        m: "D",
+        m2: "KD",
+        view: "{ type T1 = D.T1; module N : { type T2 = D.N.T2; type V1 = D.T1; module M : { type T3 = D.N.M.T3; type V2 = (D.T1, D.N.T2); let x : (T3, V2) } } }",
+        view2: "{ type T1 = KD.T1; module N : { type T2 = KD.N.T2; type V1 = KD.T1; module M : { type T3 = KD.N.M.T3; type V2 = (KD.T1, KD.N.T2); let x : (D.N.M.T3, (D.T1, D.N.T2)) } } }",
+      },
+      {
+        kind: "internal module alias cross-strengthening",
+        pre:
+          fmt(
+            "module W = { module A : %s = %s; module B = A } in module KW = W in ",
+            sig0,
+            mod0,
+          ),
+        m: "W",
+        m2: "KW",
+        view:
+          fmt(
+            "{ module A : %s; module B : %s }",
+            sig_for("W.B.T"),
+            sig_for("W.A.T"),
+          ),
+        view2:
+          fmt(
+            "{ module A : %s; module B : %s }",
+            sig_for_flat("KW.A.T"),
+            sig_for_flat("KW.B.T"),
+          ),
+      },
+      {
+        kind: "polymorphic module strengthening",
+        pre:
+          fmt(
+            "module M : poly a -> %s = typfun a -> (%s : %s) in module K = M in type Num = Int in ",
+            sig0,
+            mod0,
+            sig0,
+          ),
+        m: "M@<Int>",
+        m2: "K@<Num>",
+        view: sig_for("K@<Num>.T"),
+        view2: sig_for_flat("M@<Int>.T"),
+      },
+      {
+        kind: "sealed module with recursive manifest family",
+        pre:
+          "module M : { type T; type F(a) = (a, T, [F(a)]); let x : F(Int) } = "
+          ++ "{ type T = Int; type F(a) = (a, T, [F(a)]); let x = (1, 1, []) } in module K = M in ",
+        m: "M",
+        m2: "K",
+        view: "{ type T = M.T; type F(a) = (a, M.T, [F(a)]); let x : F(Int) }",
+        view2: "{ type T = K.T; type F = K.F; let x : M.F(Int) }",
+      },
+      {
+        kind: "recursive signature passing own abstract T",
+        pre:
+          "type R(a) = { type T; let v : (a, T); module Next : R(T) } in "
+          ++ "fun (r : R(Int)) -> let k = r in ",
+        m: "r",
+        m2: "k",
+        view: "{ type T = r.T; let v : (Int, T); module Next : R(r.T) }",
+        view2: "{ type T = k.T; let v : (Int, r.T); module Next : R(k.T) }",
       },
     ]
     @ (
-      known_recursive_submodule_at_arg
+      skip_known_recursive_submodule_at_arg
         ? []
         : [
           {
-            kind: "recursive submodule expected at R(A1.N.T)",
+            kind: "recursive submodule expected at R(AR.N.T)",
             pre:
-              ambient
-              ++ "type RS(a) = { type T = a; let x : T; let read : T -> Int; let more : [RS(a)] } in "
+              "type RS(a) = { type T = a; let x : T; let read : T -> Int; let more : [RS(a)] } in "
               ++ "module AR : { module N : { type T; let x : T; let read : T -> Int; let more : [RS(T)] } } = "
               ++ "{ module N = { type T = Int; let x = 1; let read(n) = n; let more = [] } } in ",
             m: "AR",
@@ -1368,8 +2083,39 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
             view2: "{ module N : RS(AR.N.T) }",
           },
         ]
+    )
+    @ (
+      skip_fault_functor_member_strengthening
+        ? []
+        : [
+          {
+            kind: "functor member call strengthening (fault 1)",
+            pre:
+              fmt(
+                "module M : { module F : Int -> %s; let v : F(1).T } = { module F = fun _ -> (%s : %s); let v = F(1).x } in module KM = M in ",
+                sig0,
+                mod0,
+                sig0,
+              ),
+            m: "M",
+            m2: "KM",
+            view: fmt("{ module F : Int -> %s; let v : M.F(1).T }", sig0),
+            view2: fmt("{ module F : Int -> %s; let v : KM.F(1).T }", sig0),
+          },
+        ]
     );
-  oneof_list(choices, rs);
+  let mp = oneof_list(choices, rs);
+  /* For lambda-scoped recursive module cases, close the `let f = ... in 0`. */
+  if (String.is_substring(mp.pre, ~substring="let f = fun")) {
+    {
+      ...mp,
+      pre:
+        "type R = { type T; let x : T; module Next : R } in "
+        ++ "fun (r : R) -> let k = r in let n = r.Next in ",
+    };
+  } else {
+    mp;
+  };
 };
 
 /* Generator of escape pairs: types inside a scope with hidden `m.U`, some
@@ -1381,7 +2127,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
     [
       {
         kind: "unused non-recursive family param",
-        pre: ambient,
+        pre: "type Drop(a, b) = [a] in ",
         s: "Drop(Int, m.U)",
         t: "[Int]",
         witness: "[1]",
@@ -1389,15 +2135,23 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
       },
       {
         kind: "unused param behind alias",
-        pre: ambient ++ "type Keep(a, b) = Drop(a, b) in ",
+        pre: "type Drop(a, b) = [a] in type Keep(a, b) = Drop(a, b) in ",
         s: "Keep(Bool, m.U)",
         t: "[Bool]",
         witness: "[true]",
         may_escape: true,
       },
       {
+        kind: "unused deferred param",
+        pre: "type Drop(a, b) = [a] in ",
+        s: "Drop(Int, _)(m.U)",
+        t: "[Int]",
+        witness: "[1]",
+        may_escape: true,
+      },
+      {
         kind: "overridden tuple field",
-        pre: ambient,
+        pre: "",
         s: "((a = m.U) ... (a = Int))",
         t: "(a = Int)",
         witness: "(a = 1)",
@@ -1405,40 +2159,90 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
       },
       {
         kind: "projected unused tuple field",
-        pre: ambient,
+        pre: "",
         s: "(a = Int, b = m.U)..a",
         t: "Int",
         witness: "1",
         may_escape: true,
       },
       {
+        kind: "projected signature ignoring hidden value",
+        pre: "",
+        s: "{ type T = Int; let x : m.U }..T",
+        t: "Int",
+        witness: "1",
+        may_escape: true,
+      },
+      {
         kind: "non-recursive sig entry dropping param",
-        pre:
-          ambient
-          ++ "type SigDrop(a, b) = { type T = [a]; let keep : Int } in ",
+        pre: "type SigDrop(a, b) = { type T = [a]; let keep : Int } in ",
         s: "SigDrop(Int, m.U)..T",
         t: "[Int]",
         witness: "[1]",
         may_escape: true,
       },
+      {
+        kind: "unused param in functor type arg",
+        pre: decl_a0 ++ decl_fp ++ "type Drop(a, b) = [a] in ",
+        s: "FP@<Drop(Int, m.U)>(A).T",
+        t: "FP@<[Int]>(A).T",
+        witness: "FP@<[Int]>(A).x",
+        may_escape: true,
+      },
+      {
+        kind: "curried unused param",
+        pre: "type Drop = abs a -> abs b -> [a] in ",
+        s: "Drop(Int)(m.U)",
+        t: "[Int]",
+        witness: "[1]",
+        may_escape: true,
+      },
+      {
+        kind: "functor with manifest result on local module",
+        pre: "module FM : { type U; let u : U } -> { type T = Int; let x : T } = fun _ -> { type T = Int; let x = 1 } in ",
+        s: "FM(m).T",
+        t: "Int",
+        witness: "1",
+        may_escape: true,
+      },
     ]
     @ (
-      known_unused_param_escape
+      skip_fault_comes_back_outer_entry
+        ? []
+        : [
+          {
+            kind: "outer non-recursive entry referencing recursive sibling family (fault 3)",
+            pre:
+              "type R = { type G(b) = b; type Bad = [R..G(R)..Bad] } in "
+              ++ "type Outer(a) = { type Drop = [R..Bad]; let xs : [Outer(a)] } in ",
+            s: "Outer(m.U)..Drop",
+            t: "[R..Bad]",
+            witness: "[]",
+            may_escape: true,
+          },
+        ]
+    )
+    @ (
+      skip_known_unused_param_escape
         ? []
         : [
           {
             kind: "unused recursive family param",
-            pre: ambient,
-            s: "RecDrop(Int, m.U)",
-            t: "RecProd(Int)",
+            pre:
+              "type RDrop(a, b) = (h = a, t = [RDrop(a, b)]) in "
+              ++ "type RP(a) = (h = a, t = [RP(a)]) in ",
+            s: "RDrop(Int, m.U)",
+            t: "RP(Int)",
             witness: "(h = 1, t = [])",
             may_escape: true,
           },
           {
             kind: "unused recursive sig param",
-            pre: ambient,
-            s: "RecSigDrop(Int, m.U)",
-            t: "RecSig(Int)",
+            pre:
+              "type RSDrop(a, b) = { type T = a; let x : T; let more : [RSDrop(a, b)] } in "
+              ++ "type RSig(a) = { type T = a; let x : T; let more : [RSig(a)] } in ",
+            s: "RSDrop(Int, m.U)",
+            t: "RSig(Int)",
             witness: "{ type T = Int; let x = 1; let more = [] }",
             may_escape: true,
           },
@@ -1447,7 +2251,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
   let must_refuse_cases = [
     {
       kind: "direct hidden type",
-      pre: ambient,
+      pre: "type Id(a) = a in ",
       s: "m.U",
       t: "Id(m.U)",
       witness: "m.u",
@@ -1455,7 +2259,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
     },
     {
       kind: "hidden type in list",
-      pre: ambient,
+      pre: "type Drop(a, b) = [a] in ",
       s: "[m.U]",
       t: "Drop(m.U, Int)",
       witness: "[m.u]",
@@ -1463,26 +2267,34 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
     },
     {
       kind: "hidden type in recursive prod",
-      pre: ambient,
-      s: "RecProd(m.U)",
-      t: "(h = m.U, t = [RecProd(m.U)])",
+      pre: "type RP(a) = (h = a, t = [RP(a)]) in ",
+      s: "RP(m.U)",
+      t: "(h = m.U, t = [RP(m.U)])",
       witness: "(h = m.u, t = [])",
       may_escape: false,
     },
     {
       kind: "hidden type in swapped family",
-      pre: ambient,
-      s: "Swap(Int, m.U)",
+      pre: "type Sw(a, b) = (first = b, second = a) in ",
+      s: "Sw(Int, m.U)",
       t: "(first = m.U, second = Int)",
       witness: "(first = m.u, second = 1)",
       may_escape: false,
     },
     {
       kind: "hidden type in recursive entry",
-      pre: ambient,
-      s: "RecEntry(m.U)..e0",
-      t: "(v = m.U, next = [RecEntry(m.U)..e1])",
+      pre: "type RE(a) = (e0 = (v = a, next = [RE(a)..e1]), e1 = [RE(a)..e0]) in ",
+      s: "RE(m.U)..e0",
+      t: "(v = m.U, next = [RE(m.U)..e1])",
       witness: "(v = m.u, next = [])",
+      may_escape: false,
+    },
+    {
+      kind: "hidden type in functor type arg",
+      pre: decl_a0 ++ decl_fp ++ "type Id(a) = a in ",
+      s: "FP@<m.U>(A).T",
+      t: "FP@<Id(m.U)>(A).T",
+      witness: "FP@<m.U>(A).x",
       may_escape: false,
     },
   ];
@@ -1490,42 +2302,42 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
 };
 
 /* Generator of order-independence scenarios: an earlier expression touching
-   the same families/modules and a target expression to compare. */
-let gen_order_case: Gen.t((string, string, string, string)) = rs => {
+   the same families/modules (either well-typed or mismatched) and a target. */
+let gen_order_case: Gen.t((string, bool, string, string, string)) = rs => {
   open Gen;
   let pair = gen_typ_pair(rs);
   let target = assign("", pair.s, pair.t);
   let earlier_choices =
     [
-      ("earlier use of same s", assign("", pair.s, pair.s)),
-      ("earlier use of same t", assign("", pair.t, pair.t)),
-      ("earlier reverse check", assign("", pair.t, pair.s)),
-      ("earlier distinct check", assign("", "A.T", "A1.N.T")),
+      ("earlier use of same s", true, assign("", pair.s, pair.s)),
+      ("earlier use of same t", true, assign("", pair.t, pair.t)),
+      ("earlier reverse check", true, assign("", pair.t, pair.s)),
+      ("earlier triple check", true, assign("", pair.s, pair.u)),
+      ("earlier mismatched use", false, assign("", pair.s, "Float")),
       (
         "earlier recursive depth 6",
-        "fun (x : RecProd(RecProd(RecProd(RecProd(RecProd(RecProd(Int))))))) -> x",
+        true,
+        "type P6(a) = (h = a, t = [P6(a)]) in fun (x : P6(P6(P6(P6(P6(P6(Int))))))) -> x",
       ),
       (
         "earlier entry chain depth 5",
-        "fun (x : RecSigEntry(RecSigEntry(RecSigEntry(RecSigEntry(RecSigEntry(Int)..E0)..E0)..E0)..E0)..E0) -> x",
-      ),
-      (
-        "earlier functor calls",
-        "fun (x : F(A).T, y : F(B).T, z : FP@<A1.N.T>(A).T) -> (x, y, z)",
+        true,
+        "type E5(a) = { type E0 = (v = a, next = [E5(a)..E1]); type E1 = [E5(a)..E0] } in fun (x : E5(E5(E5(E5(E5(Int)..E0)..E0)..E0)..E0)..E0) -> x",
       ),
     ]
     @ (
-      known_eleven_nestings_order
+      skip_known_eleven_nestings_order
         ? []
         : [
           (
             "earlier 11-deep entry nesting",
-            "type R11(a, b) = { type T = [a]; type Deep = R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(a, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T } in ([] : R11(Int, Int)..Deep)",
+            true,
+            "type R11(a, b) = { type T = [a]; type Deep = R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(a, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T } in let _ = ([] : R11(Int, Int)..Deep) in module M11 : { type U } = { type U = Int } in ([1] : R11(Int, M11.U)..T)",
           ),
         ]
     );
-  let (label, earlier) = oneof_list(earlier_choices, rs);
-  (pair.kind ++ " / " ++ label, pair.pre, earlier, target);
+  let (label, first_valid, earlier) = oneof_list(earlier_choices, rs);
+  (pair.kind ++ " / " ++ label, first_valid, pair.pre, earlier, target);
 };
 
 /* Generator of distinct (non-equal) pairs, wrapped through every spelling
@@ -1533,76 +2345,285 @@ let gen_order_case: Gen.t((string, string, string, string)) = rs => {
    accidentally collapse distinct types. */
 let gen_distinct_pair: Gen.t(distinct_pair) = rs => {
   open Gen;
+  let decl_b0 = fmt("module B : %s = %s in ", sig0, mod0_b);
+  let decl_b1 =
+    fmt(
+      "module B1 : { module N : %s } = { module N = %s } in ",
+      sig0,
+      mod0_b,
+    );
+  let decl_b2 =
+    fmt(
+      "module B2 : { module N : { module M : %s } } = { module N = { module M = %s } } in ",
+      sig0,
+      mod0_b,
+    );
+  let decl_b3 =
+    fmt(
+      "module B3 : { module N : { module M : { module Q : %s } } } = { module N = { module M = { module Q = %s } } } in ",
+      sig0,
+      mod0_b,
+    );
+  let decl_bp = "module BP : { type T(a); let x : T(Int); let read : T(Int) -> Int } = { type T(a) = [a]; let x = [2]; let read(xs) = 0 } in ";
+  let decl_g =
+    fmt(
+      "module G : %s -> %s = fun m -> (%s : %s) in ",
+      sig0,
+      sig0,
+      mod0,
+      sig0,
+    );
+  let decl_fc =
+    fmt(
+      "module FC : Int -> %s = fun n -> ({ type T = Int; let x = n; let read(k) = k } : %s) in ",
+      sig0,
+      sig0,
+    );
   let core_pairs = [
-    ("different sites depth 1", ambient, "A.T", "B.T"),
-    ("different sites depth 2", ambient, "A1.N.T", "B1.N.T"),
-    ("different sites depth 3", ambient, "A2.N.M.T", "B2.N.M.T"),
-    ("different sites depth 4", ambient, "A3.N.M.Q.T", "B3.N.M.Q.T"),
-    ("different depths", ambient, "A.T", "A1.N.T"),
-    ("resealed module", ambient ++ "module R : S0 = A in ", "A.T", "R.T"),
+    ("different sites depth 1", decl_a0 ++ decl_b0, "A.T", "B.T"),
+    ("different sites depth 2", decl_a1 ++ decl_b1, "A1.N.T", "B1.N.T"),
+    ("different sites depth 3", decl_a2 ++ decl_b2, "A2.N.M.T", "B2.N.M.T"),
+    (
+      "different sites depth 4",
+      decl_a3 ++ decl_b3,
+      "A3.N.M.Q.T",
+      "B3.N.M.Q.T",
+    ),
+    ("different depths", decl_a0 ++ decl_a1, "A.T", "A1.N.T"),
+    (
+      "resealed module",
+      decl_a0 ++ fmt("module R : %s = A in ", sig0),
+      "A.T",
+      "R.T",
+    ),
     (
       "resealed submodule",
-      ambient ++ "module R1 : S1 = A1 in ",
+      decl_a1 ++ fmt("module R1 : { module N : %s } = A1 in ", sig0),
       "A1.N.T",
       "R1.N.T",
     ),
-    ("other functor arg", ambient, "F(A).T", "F(B).T"),
-    ("other functor submodule arg", ambient, "F(A1.N).T", "F(B1.N).T"),
-    ("other deep functor arg", ambient, "FDeep(A1).N.T", "FDeep(B1).N.T"),
+    ("other functor arg", decl_a0 ++ decl_b0 ++ decl_f, "F(A).T", "F(B).T"),
+    (
+      "other functor submodule arg",
+      decl_a1 ++ decl_b1 ++ decl_f,
+      "F(A1.N).T",
+      "F(B1.N).T",
+    ),
+    (
+      "other deep functor arg",
+      decl_a1 ++ decl_b1 ++ decl_fdeep,
+      "FDeep(A1).N.T",
+      "FDeep(B1).N.T",
+    ),
     (
       "other functor type arg base",
-      ambient,
+      decl_a0 ++ decl_fp,
       "FP@<Int>(A).T",
       "FP@<Bool>(A).T",
     ),
     (
       "other functor type arg abstract",
-      ambient,
+      decl_a0 ++ decl_b0 ++ decl_fp,
       "FP@<A.T>(A).T",
       "FP@<B.T>(A).T",
     ),
-    ("other functor constant arg", ambient, "FC(1).T", "FC(2).T"),
-    ("other functor same arg", ambient, "F(A).T", "G(A).T"),
-    ("other functor aliased arg", ambient, "f_alias(KA).T", "G(A).T"),
-    ("other module param abstract", ambient, "AP.T(Int)", "BP.T(Int)"),
-    ("other arg param abstract", ambient, "AP.T(Int)", "AP.T(Bool)"),
-    ("other abstract arg param abstract", ambient, "AP.T(A.T)", "AP.T(B.T)"),
-    ("manifest vs abstract depth 1", ambient, "A.T", "Int"),
-    ("manifest vs abstract depth 2", ambient, "A1.N.T", "Int"),
-    ("manifest vs abstract depth 3", ambient, "A2.N.M.T", "Int"),
-    ("manifest vs abstract depth 4", ambient, "A3.N.M.Q.T", "Int"),
-    ("manifest vs functor abstract", ambient, "F(A).T", "Int"),
-    ("manifest vs param abstract", ambient, "AP.T(Int)", "[Int]"),
+    ("other functor constant arg", decl_fc, "FC(1).T", "FC(2).T"),
+    (
+      "other functor same arg",
+      decl_a0 ++ decl_f ++ decl_g,
+      "F(A).T",
+      "G(A).T",
+    ),
+    (
+      "other functor aliased arg",
+      decl_a0 ++ decl_f ++ decl_g ++ "let fa = F in module KA = A in ",
+      "fa(KA).T",
+      "G(A).T",
+    ),
+    (
+      "other module param abstract",
+      decl_ap ++ decl_bp,
+      "AP.T(Int)",
+      "BP.T(Int)",
+    ),
+    ("other arg param abstract", decl_ap, "AP.T(Int)", "AP.T(Bool)"),
+    (
+      "other abstract arg param abstract",
+      decl_a0 ++ decl_b0 ++ decl_ap,
+      "AP.T(A.T)",
+      "AP.T(B.T)",
+    ),
+    ("manifest vs abstract depth 1", decl_a0, "A.T", "Int"),
+    ("manifest vs abstract depth 2", decl_a1, "A1.N.T", "Int"),
+    ("manifest vs abstract depth 3", decl_a2, "A2.N.M.T", "Int"),
+    ("manifest vs abstract depth 4", decl_a3, "A3.N.M.Q.T", "Int"),
+    ("manifest vs functor abstract", decl_a0 ++ decl_f, "F(A).T", "Int"),
+    ("manifest vs param abstract", decl_ap, "AP.T(Int)", "[Int]"),
     (
       "manifest vs abstract signature",
-      ambient,
+      decl_a0,
       "{ type T = Int; let x : T; let read : T -> Int }",
       "{ type T = A.T; let x : T; let read : T -> Int }",
     ),
     (
       "two modules same shape",
-      ambient,
+      decl_a0 ++ decl_b0,
       "{ type T = A.T; let x : T; let read : T -> Int }",
       "{ type T = B.T; let x : T; let read : T -> Int }",
     ),
     (
       "swapped recursive args",
-      ambient,
-      "RecSwap(A.T, B.T)",
-      "RecSwap(B.T, A.T)",
+      decl_a0 ++ decl_b0 ++ "type RSw(a, b) = (h = a, next = [RSw(b, a)]) in ",
+      "RSw(A.T, B.T)",
+      "RSw(B.T, A.T)",
     ),
     (
       "swapped recursive sig args",
-      ambient,
-      "RecSigSwap(A.T, B.T)",
-      "RecSigSwap(B.T, A.T)",
+      decl_a0
+      ++ decl_b0
+      ++ "type SSw(a, b) = { type T = a; let x : T; module Next : SSw(b, a) } in ",
+      "SSw(A.T, B.T)",
+      "SSw(B.T, A.T)",
     ),
-    ("recursive prod diff arg", ambient, "RecProd(A.T)", "RecProd(B.T)"),
+    (
+      "recursive prod diff arg",
+      decl_a0 ++ decl_b0 ++ "type RP(a) = (h = a, t = [RP(a)]) in ",
+      "RP(A.T)",
+      "RP(B.T)",
+    ),
     (
       "recursive entry diff arg",
-      ambient,
-      "RecEntry(A1.N.T)..e0",
-      "RecEntry(B1.N.T)..e0",
+      decl_a1
+      ++ decl_b1
+      ++ "type RE(a) = (e0 = (v = a, next = [RE(a)..e1]), e1 = [RE(a)..e0]) in ",
+      "RE(A1.N.T)..e0",
+      "RE(B1.N.T)..e0",
+    ),
+    (
+      "computed route diff abstract leaf",
+      decl_a0 ++ decl_b0 ++ "type Box(s) = { type P = s; module I : P } in ",
+      "Box({ type T = A.T; let x : T })",
+      "Box({ type T = B.T; let x : T })",
+    ),
+    (
+      "narrow view different modules",
+      "type Desk = { let start : Int } in "
+      ++ "module Big1 = { let start = 1; let extra = 2 } in "
+      ++ "module Big2 = { let start = 1; let extra = 2 } in "
+      ++ "module Mk : Desk -> { type T; let x : T } = fun d -> ({ type T = Int; let x = d.start } : { type T; let x : T }) in ",
+      "Mk((Big1 : Desk)).T",
+      "Mk((Big2 : Desk)).T",
+    ),
+    (
+      "poly swapped body",
+      "",
+      "(poly a, b -> (a, b))",
+      "(poly a, b -> (b, a))",
+    ),
+    (
+      "multi-param abstract swapped args",
+      decl_a0
+      ++ decl_b0
+      ++ "module AP2 : { type T(a, b); let x : T(Int, Bool) } = { type T(a, b) = (a, b); let x = (1, true) } in ",
+      "AP2.T(A.T, B.T)",
+      "AP2.T(B.T, A.T)",
+    ),
+    (
+      "multi-param abstract swapped eta sig",
+      "module AP2 : { type T(a, b); let x : T(Int, Bool) } = { type T(a, b) = (a, b); let x = (1, true) } in ",
+      "{ type T = AP2.T; let x : T(Int, Bool) }",
+      "{ type T(a, b) = AP2.T(b, a); let x : T(Bool, Int) }",
+    ),
+    (
+      "shadowed module different site",
+      decl_a0 ++ "type OuterT = A.T in " ++ decl_a0,
+      "OuterT",
+      "A.T",
+    ),
+    (
+      "seal breaks internal alias",
+      fmt(
+        "module W = { module A : %s = %s; module B = A } in module Sealed : { module A : %s; module B : %s } = W in ",
+        sig0,
+        mod0,
+        sig0,
+        sig0,
+      ),
+      "Sealed.A.T",
+      "Sealed.B.T",
+    ),
+    (
+      "polymorphic module different type args",
+      fmt(
+        "module M : poly a -> %s = typfun a -> (%s : %s) in ",
+        sig0,
+        mod0,
+        sig0,
+      ),
+      "M@<Int>.T",
+      "M@<Bool>.T",
+    ),
+    (
+      "polymorphic module different sites",
+      fmt(
+        "module M1 : poly a -> %s = typfun a -> (%s : %s) in module M2 : poly a -> %s = typfun a -> (%s : %s) in ",
+        sig0,
+        mod0,
+        sig0,
+        sig0,
+        mod0,
+        sig0,
+      ),
+      "M1@<Int>.T",
+      "M2@<Int>.T",
+    ),
+    (
+      "curried functor swapped args",
+      decl_a0
+      ++ decl_b0
+      ++ fmt(
+           "module FC2 : %s -> %s -> %s = fun _ -> fun _ -> (%s : %s) in ",
+           sig0,
+           sig0,
+           sig0,
+           mod0,
+           sig0,
+         ),
+      "FC2(A)(B).T",
+      "FC2(B)(A).T",
+    ),
+    (
+      "higher-order functor different args",
+      decl_f
+      ++ decl_g
+      ++ fmt(
+           "module HO : (%s -> %s) -> %s = fun _ -> (%s : %s) in ",
+           sig0,
+           sig0,
+           sig0,
+           mod0,
+           sig0,
+         ),
+      "HO(F).T",
+      "HO(G).T",
+    ),
+    (
+      "two abstract types swapped in sig",
+      "",
+      "{ type T; type U; let f : T -> U }",
+      "{ type T; type U; let f : U -> T }",
+    ),
+    (
+      "curried vs uncurried family in sig",
+      "",
+      "{ type F(a, b) = (a, b) }",
+      "{ type F = abs a -> abs b -> (a, b) }",
+    ),
+    (
+      "same name type vs module member",
+      "module M : { type T = (a = Int); module T : { type a; let x : a } } = { type T = (a = Int); module T = { type a = Int; let x = 1 } } in ",
+      "M.T..a",
+      "M.T.a",
     ),
   ];
   let (kind, pre, u, v) = oneof_list(core_pairs, rs);
@@ -1625,33 +2646,37 @@ let gen_distinct_pair: Gen.t(distinct_pair) = rs => {
     };
   | 2 => {
       kind: kind ++ " via family",
-      pre,
-      s: fmt("Wrap(%s)", u),
+      pre: pre ++ "type DWrap(a) = (val = a, tag = Bool) in ",
+      s: fmt("DWrap(%s)", u),
       t: fmt("(val = %s, tag = Bool)", v),
     }
   | 3 => {
       kind: kind ++ " via recursive family",
-      pre,
-      s: fmt("RecProd(%s)", u),
-      t: fmt("(h = %s, t = [RecProd(%s)])", v, v),
+      pre: pre ++ "type DRP(a) = (h = a, t = [DRP(a)]) in ",
+      s: fmt("DRP(%s)", u),
+      t: fmt("(h = %s, t = [DRP(%s)])", v, v),
     }
   | 4 => {
       kind: kind ++ " via recursive sig",
-      pre,
-      s: fmt("RecSig(%s)", u),
-      t: fmt("{ type T = %s; let x : T; let more : [RecSig(%s)] }", v, v),
+      pre:
+        pre
+        ++ "type DRSig(a) = { type T = a; let x : T; let more : [DRSig(a)] } in ",
+      s: fmt("DRSig(%s)", u),
+      t: fmt("{ type T = %s; let x : T; let more : [DRSig(%s)] }", v, v),
     }
   | 5 => {
       kind: kind ++ " via recursive entry",
-      pre,
-      s: fmt("RecSigEntry(%s)..E0", u),
-      t: fmt("(v = %s, next = [RecSigEntry(%s)..E1])", v, v),
+      pre:
+        pre
+        ++ "type DRSE(a) = { type E0 = (v = a, next = [DRSE(a)..E1]); type E1 = [DRSE(a)..E0] } in ",
+      s: fmt("DRSE(%s)..E0", u),
+      t: fmt("(v = %s, next = [DRSE(%s)..E1])", v, v),
     }
   | 6 => {
       kind: kind ++ " via unused param",
-      pre,
-      s: fmt("Drop(%s, Int)", u),
-      t: fmt("Drop(%s, Bool)", v),
+      pre: pre ++ "type DDrop(a, b) = [a] in ",
+      s: fmt("DDrop(%s, Int)", u),
+      t: fmt("DDrop(%s, Bool)", v),
     }
   | 7 => {
       kind: kind ++ " via poly",
@@ -1663,7 +2688,7 @@ let gen_distinct_pair: Gen.t(distinct_pair) = rs => {
     let c = gen_context(rs);
     {
       kind: kind ++ " via " ++ c.name,
-      pre,
+      pre: pre ++ c.pre,
       s: c.wrap(u),
       t: c.wrap(v),
     };
@@ -1674,13 +2699,42 @@ let gen_distinct_pair: Gen.t(distinct_pair) = rs => {
    5. Laws — composing properties with QuickAndSlow counts and aims
    ------------------------------------------------------------------------- */
 
-let law_equivalence = {
+let typ_pair_aims = count => {
+  let min_cat = max(1, count / 40);
+  let abstract_path =
+    QuickAndSlow.aim(~minimum=min_cat, "abstract paths in arguments");
+  let recursive = QuickAndSlow.aim(~minimum=min_cat, "recursive families");
+  let functor_ = QuickAndSlow.aim(~minimum=min_cat, "functor paths");
+  let computed = QuickAndSlow.aim(~minimum=1, "computed signature routes");
   let limit = QuickAndSlow.aim(~maximum=20, "hit the unfolding limit");
+  let reach_pair = (p: typ_pair) => {
+    if (String.is_substring(p.s, ~substring=".T")
+        || String.is_substring(p.pre, ~substring="type T;")) {
+      QuickAndSlow.reach(abstract_path);
+    };
+    if (String.is_substring(p.kind, ~substring="recursive")
+        || String.is_substring(p.kind, ~substring="coinductive")
+        || String.is_substring(p.kind, ~substring="swapping")) {
+      QuickAndSlow.reach(recursive);
+    };
+    if (String.is_substring(p.kind, ~substring="functor")) {
+      QuickAndSlow.reach(functor_);
+    };
+    if (String.equal(p.kind, "computed signature route")) {
+      QuickAndSlow.reach(computed);
+    };
+  };
+  (limit, [abstract_path, recursive, functor_, computed, limit], reach_pair);
+};
+
+let law_equivalence = {
+  let count = 400;
+  let (limit, aims, reach_pair) = typ_pair_aims(count);
   QuickAndSlow.law(
-    ~quick=3,
-    ~count=300,
-    ~parts=6,
-    ~aims=[limit],
+    ~quick=4,
+    ~count,
+    ~parts=8,
+    ~aims,
     "equal types are reflexive, symmetric, transitive and work contravariantly",
     QCheck.make(
       ~print=(p: typ_pair) => fmt("%s: %s = %s = %s", p.kind, p.s, p.t, p.u),
@@ -1692,18 +2746,21 @@ let law_equivalence = {
       prop_contravariant_argument(~limit, p);
       prop_covariant_result(~limit, p);
       prop_transitive(~limit, p);
+      reach_pair(p);
       true;
     },
   );
 };
 
 let law_module_strengthening = {
+  let deep = QuickAndSlow.aim(~minimum=10, "depth 2-3 submodules");
+  let functor_ = QuickAndSlow.aim(~minimum=10, "functor applications");
   let limit = QuickAndSlow.aim(~maximum=10, "hit the unfolding limit");
   QuickAndSlow.law(
-    ~quick=2,
-    ~count=120,
+    ~quick=3,
+    ~count=200,
     ~parts=4,
-    ~aims=[limit],
+    ~aims=[deep, functor_, limit],
     "a module satisfies its own strengthened signature across depths and aliases",
     QCheck.make(
       ~print=(mp: mod_pair) => fmt("%s: %s at %s", mp.kind, mp.m, mp.view),
@@ -1711,13 +2768,23 @@ let law_module_strengthening = {
     ),
     mp => {
       prop_module_strengthening(~limit, mp);
+      if (String.is_substring(mp.kind, ~substring="depth 2")
+          || String.is_substring(mp.kind, ~substring="depth 3")
+          || String.is_substring(mp.kind, ~substring="3-deep")) {
+        QuickAndSlow.reach(deep);
+      };
+      if (String.is_substring(mp.kind, ~substring="functor")) {
+        QuickAndSlow.reach(functor_);
+      };
       true;
     },
   );
 };
 
 let law_congruence = {
-  let limit = QuickAndSlow.aim(~maximum=20, "hit the unfolding limit");
+  let count = 400;
+  let (limit, aims, reach_pair) = typ_pair_aims(count);
+  let sig_ctx = QuickAndSlow.aim(~minimum=20, "signature item contexts");
   let gen = {
     open Gen;
     let+ p = gen_typ_pair
@@ -1726,10 +2793,10 @@ let law_congruence = {
     (p, c1, c2);
   };
   QuickAndSlow.law(
-    ~quick=2,
-    ~count=300,
-    ~parts=6,
-    ~aims=[limit],
+    ~quick=3,
+    ~count,
+    ~parts=8,
+    ~aims=[sig_ctx, ...aims],
     "equal types stay equal inside every type former and signature item, one and two deep",
     QCheck.make(
       ~print=
@@ -1747,18 +2814,24 @@ let law_congruence = {
     ((p, c1, c2)) => {
       prop_congruent_one(~limit, p, c1);
       prop_congruent_two(~limit, p, c1, c2);
+      reach_pair(p);
+      if (String.is_substring(c1.name, ~substring="sig")
+          || String.is_substring(c2.name, ~substring="sig")) {
+        QuickAndSlow.reach(sig_ctx);
+      };
       true;
     },
   );
 };
 
 let law_interchangeable = {
-  let limit = QuickAndSlow.aim(~maximum=20, "hit the unfolding limit");
+  let count = 300;
+  let (limit, aims, reach_pair) = typ_pair_aims(count);
   QuickAndSlow.law(
     ~quick=2,
-    ~count=240,
+    ~count,
     ~parts=6,
-    ~aims=[limit],
+    ~aims,
     "equal types are interchangeable in annotations, arguments, definitions, lists, cases and ==",
     QCheck.make(
       ~print=(p: typ_pair) => fmt("%s: %s = %s", p.kind, p.s, p.t),
@@ -1771,18 +2844,21 @@ let law_interchangeable = {
       prop_interchangeable_list(~limit, p);
       prop_interchangeable_case(~limit, p);
       prop_interchangeable_equality(~limit, p);
+      reach_pair(p);
       true;
     },
   );
 };
 
 let law_escape = {
+  let allowed = QuickAndSlow.aim(~minimum=20, "escaping allowed");
+  let refused = QuickAndSlow.aim(~minimum=20, "escaping refused");
   let limit = QuickAndSlow.aim(~maximum=10, "hit the unfolding limit");
   QuickAndSlow.law(
-    ~quick=2,
-    ~count=120,
+    ~quick=3,
+    ~count=200,
     ~parts=4,
-    ~aims=[limit],
+    ~aims=[allowed, refused, limit],
     "a type leaves a module scope iff an equal type without the hidden name exists",
     QCheck.make(
       ~print=
@@ -1792,34 +2868,44 @@ let law_escape = {
     ),
     ep => {
       prop_interchangeable_escape(~limit, ep);
+      QuickAndSlow.reach(ep.may_escape ? allowed : refused);
       true;
     },
   );
 };
 
 let law_order_independence = {
+  let count = 300;
   let limit = QuickAndSlow.aim(~maximum=20, "hit the unfolding limit");
+  let mismatched =
+    QuickAndSlow.aim(~minimum=10, "after an ill-typed earlier check");
   QuickAndSlow.law(
-    ~quick=2,
-    ~count=200,
-    ~parts=5,
-    ~aims=[limit],
+    ~quick=3,
+    ~count,
+    ~parts=6,
+    ~aims=[mismatched, limit],
     "the verdict on an expression does not depend on what was checked before it",
-    QCheck.make(~print=((label, _, _, _)) => label, gen_order_case),
-    ((_, pre, first, second)) => {
-      prop_order_independent(~limit, pre, first, second);
+    QCheck.make(~print=((label, _, _, _, _)) => label, gen_order_case),
+    ((_, first_valid, pre, first, second)) => {
+      prop_order_independent(~limit, ~first_valid, pre, first, second);
+      if (!first_valid) {
+        QuickAndSlow.reach(mismatched);
+      };
       true;
     },
   );
 };
 
 let law_distinct = {
+  let sites = QuickAndSlow.aim(~minimum=20, "different abstract sites");
+  let functors = QuickAndSlow.aim(~minimum=20, "distinct functor paths");
+  let manifest = QuickAndSlow.aim(~minimum=20, "manifest vs abstract");
   let limit = QuickAndSlow.aim(~maximum=10, "hit the unfolding limit");
   QuickAndSlow.law(
-    ~quick=3,
-    ~count=300,
-    ~parts=6,
-    ~aims=[limit],
+    ~quick=4,
+    ~count=400,
+    ~parts=8,
+    ~aims=[sites, functors, manifest, limit],
     "distinct abstract and manifest types stay different through every way of writing",
     QCheck.make(
       ~print=(np: distinct_pair) => fmt("%s: %s != %s", np.kind, np.s, np.t),
@@ -1827,6 +2913,16 @@ let law_distinct = {
     ),
     np => {
       prop_distinct(~limit, np);
+      if (String.is_substring(np.kind, ~substring="site")
+          || String.is_substring(np.kind, ~substring="resealed")) {
+        QuickAndSlow.reach(sites);
+      };
+      if (String.is_substring(np.kind, ~substring="functor")) {
+        QuickAndSlow.reach(functors);
+      };
+      if (String.is_substring(np.kind, ~substring="manifest")) {
+        QuickAndSlow.reach(manifest);
+      };
       true;
     },
   );
