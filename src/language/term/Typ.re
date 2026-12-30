@@ -6210,10 +6210,12 @@ and normalize_term =
     | Some(`Open(definition, names)) =>
       normalize(ctx, definition) |> named(~by=by_itself() @ names)
     | None =>
-      let rec reduced = () => {
+      let rec reduced = (~tries) => {
         blocked := false;
         unfolded := [];
-        let reduct = head(Defined);
+        /* A type that is another object each time it is looked up forgets
+           what was found out about its entries. Fold those by their path. */
+        let reduct = head(tries > 0 ? Defined : Kept);
         /* Preserve the blocked path, including all of its labels, but
            do not bring back fields discarded on the way to it. In
            (x=A.b, y=A.a).x, A.b might be circular while A.a is the
@@ -6252,11 +6254,11 @@ and normalize_term =
         let is_known = ({ of_, key, _ }) =>
           Hashtbl.find(of_.recursive, key) |> Option.value(~default=false);
         if (List.exists(entries, ~f=comes_back(forms.unfolding))) {
-          reduced();
+          reduced(~tries=tries - 1);
         } else {
           let normal = normal();
           if (List.exists(entries, ~f=is_known)) {
-            reduced();
+            reduced(~tries=tries - 1);
           } else {
             if (Option.is_some(shared) && apply) {
               List.iter(entries, ~f=({ of_, key, _ }) =>
@@ -6267,7 +6269,7 @@ and normalize_term =
           };
         };
       };
-      reduced();
+      reduced(~tries=2);
     };
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap

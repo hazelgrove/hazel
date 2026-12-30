@@ -1078,6 +1078,76 @@ type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J
     Runs("[]"),
   ),
   line(
+    "an entry returns through an identity",
+    {|type R = { type G(b) = b; type F = [R..G(R)..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a type function that gives a module",
+    {|type R = { type G(b) = { module J : b }; type F = [R..G(R)..J..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a type function that gives a type member",
+    {|type R = { type G(b) = { type J = b }; type F = [R..G(R)..J..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a type function that gives a tuple field",
+    {|type R = { type G(b) = (j = b); type F = [R..G(R)..j..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a deferred type function",
+    {|type R = { type G(x, y) = y; type F = [R..G(Int, _)(R)..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through two type functions",
+    {|type R = { type G(b) = { type H(c) = c }; type F = [R..G(Int)..H(R)..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through an identity to a signature with a parameter",
+    {|type R(a) = { type G(b) = b; type F = [R(a)..G(R(a))..F] } in ([] : R(Int)..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through an identity at a growing argument",
+    {|type R(a) = { type G(b) = b; type F = [R(a)..G(R([a]))..F] } in ([] : R(Int)..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a module of another entry",
+    {|type R = { type A(x) = { module K : x }; type B = { type F = [R..A(R..B)..K..F] } } in ([] : R..B..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "two entries return to each other through an identity",
+    {|type R = { type G(b) = b; type F = [R..G(R)..H]; type H = [R..G(R)..F] } in (([] : R..F) : [R..H])|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry of a module's type returns through an identity",
+    {|module M = { type R = { type G(b) = b; type F = [R..G(R)..F] } } in type T = M.R in ([] : T..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry that returns through an identity keeps the types of its fields",
+    {|type R = { type G(b) = b; type F = (Int, [R..G(R)..F]) } in (1, [("x", [])]) : R..F|},
+    Errors(["\"x\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "a module that returns to itself through an identity keeps the types of its values",
+    {|type R = { type G(b) = b; module M : { module N : G(R)..M; let x : Int } } in fun (r : R) -> (r.M.N.N.x : Bool)|},
+    Errors(["r.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module that returns to itself by its name keeps the types of its values",
+    {|type R = { module M : { module N : R..M; let x : Int } } in fun (r : R) -> (r.M.N.N.x : Bool)|},
+    Errors(["r.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
     "a recursive family beside a parameter module keeps the types of its fields",
     {|type H = { type T = Int } in
 type R(a) = { module P : { type F(b) = (b, [R(a)..P..F(b)]); module J : a } } in

@@ -1144,6 +1144,103 @@ let supplied = d => {
   );
 };
 
+/* What G gives back in the signature [root], when that is its argument: how G is
+   declared, and the way from [at], where it is, back to the signature. */
+let given_back = (d, ~at, ~root) => {
+  let (j, item) = d.shadow ? ("type J", "=") : ("module J", ":");
+  switch (d.head) {
+  | Simple => ("type G(b)=b", fmt("%sG(%s)", at, root))
+  | Apply => ("type G(x,y)=y", fmt("%sG(Int,_)(%s)", at, root))
+  | Field => ("type G(b)=(j=b)", fmt("%sG(%s)%sj", at, root, type_dot))
+  | Family => (
+      "type G(b)={type H(c)=c}",
+      fmt("%sG(Int)%sH(%s)", at, type_dot, root),
+    )
+  | Member => (
+      fmt("type G(b)={%s%sb}", j, item),
+      fmt("%sG(%s)%sJ", at, root, type_dot),
+    )
+  | Both => ("type G(b)=b", fmt("%sG(%sG(%s))", at, at, root))
+  };
+};
+
+/* An entry that needs itself below a constructor is a type, and any other
+   depends on itself, also where it returns through an applied entry: G(R) is
+   R if G gives back its argument. */
+let returns_applied = d => {
+  let at = root => from_type(d, root);
+  /* The parameter of R can stay the same on the way back, or grow. */
+  let (binder, here, back, used) =
+    d.other_first
+      ? (
+        "R(a)",
+        "R(a)",
+        d.int_ ? "R(a)" : "R([a])",
+        "R(" ++ ground(d) ++ ")",
+      )
+      : ("R", "R", "R", "R");
+  let (give, through) = given_back(d, ~at=at(here), ~root=back);
+  let guard = ty =>
+    switch (d.alias) {
+    | Direct
+    | Match => fmt("[%s]", ty)
+    | Parens => fmt("(Int,%s)", ty)
+    | Block => fmt("(Int -> %s)", ty)
+    | Pair => fmt("{let x:%s}", ty)
+    | Lift => fmt("+N+C(%s)", ty)
+    };
+  let program = (guard, body) => {
+    let entry = name => guard(at(through) ++ name);
+    let entries =
+      switch (d.alias) {
+      | Match => fmt("type F=%s; type E=%s", entry("E"), entry("F"))
+      | _ => fmt("type F=%s", entry("F"))
+      };
+    fmt(
+      "type %s=%s in %s",
+      binder,
+      subviews(d, fmt("{%s; %s}", give, entries)),
+      body,
+    );
+  };
+  let f = at(used) ++ "F";
+  ignore(clean(program(guard, fmt("fun (x:%s) -> (x:%s)", f, f))));
+  marked(
+    program(
+      guard,
+      fmt("type W=%s in fun (x:%s) -> (x:W)", guard("String"), f),
+    ),
+    "expected the type of the entry",
+    text =>
+    word(text, "inconsistent")
+  );
+  marked(
+    program(Fun.id, "1"), "expected a cycle through the application", text =>
+    word(text, "itself")
+  );
+};
+
+/* A module that returns to itself, by its name or through an applied entry,
+   can be followed any number of times. */
+let returns_as_module = d => {
+  let (give, through) =
+    d.other_first
+      ? ("type G(b)=b", "R") : given_back(d, ~at="R" ++ type_dot, ~root="R");
+  let follow = ty =>
+    fmt(
+      "type R={%s; module M:{module N:%s%sM; let x:%s}} in fun (r:R) -> (r.M.N.N.N.x:%s)",
+      give,
+      through,
+      type_dot,
+      ground(d),
+      ty,
+    );
+  ignore(clean(follow(ground(d))));
+  marked(follow(opposite(d)), "expected the type of the value", text =>
+    word(text, "inconsistent")
+  );
+};
+
 /* The difference between a function type declaration and a function
    value is observable even when a member reaches its type through
    the signature's recursive name. */
@@ -2036,6 +2133,34 @@ let entries = [
     ],
     "a module supplied by an argument is that argument",
     supplied,
+  ),
+  law(
+    ~count=96,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("identity", d => Poly.(d.head == Simple)),
+      ("deferred slot", d => Poly.(d.head == Apply)),
+      ("tuple field", d => Poly.(d.head == Field)),
+      ("two families", d => Poly.(d.head == Family)),
+      ("type or module member", d => Poly.(d.head == Member)),
+      ("applied twice", d => Poly.(d.head == Both)),
+      ("parameter", d => d.other_first),
+      ("mutual recursion", d => Poly.(d.alias == Match)),
+    ],
+    "an entry returns to itself through an applied entry as by its name",
+    returns_applied,
+  ),
+  law(
+    ~count=48,
+    ~parts=1,
+    ~paths=false,
+    ~more=[
+      ("by its name", d => d.other_first),
+      ("applied", d => !d.other_first),
+    ],
+    "a module that returns to itself can be followed for ever",
+    returns_as_module,
   ),
   law(
     ~count=96,
