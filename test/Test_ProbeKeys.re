@@ -73,9 +73,12 @@ let probe = (): H.t => {
   let term = Test_MakeTerm.parse_exp("1");
   let id = Language.Exp.rep_id(term);
   let syntax =
-    List.hd_exn(ProjectorInfo.utility.term_to_seg(~inline=true, Exp(term)));
+    List.hd_exn(
+      ProjectorInfo.utility_shown.term_to_seg(~inline=true, Exp(term)),
+    );
   let p_info =
     ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=false,
       ProjectorCore.mk(~id, Probe, syntax, ""),
       ~sample_focus=Language.Sample.Focus.init,
       ~statics=Test_ExplainThis.statics(term),

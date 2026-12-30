@@ -169,9 +169,15 @@ let at_width = (width, z) =>
     |> SpaceNormalize.go_with_comments
     |> PrettySegment.try_prettify(~width)
   );
+let reindent = z =>
+  PrettySegment.try_layout(
+    ~segment=MakeTerm.semantic_source,
+    Perform.reindent_zipper,
+    z,
+  );
 /* A refused program stays as it is. */
 let or_same = (format, z) => Option.value(format(z), ~default=z);
-let pretty = or_same(command(Pretty));
+let pretty = or_same(command(Reformat));
 
 /* === The programs === */
 
@@ -396,10 +402,10 @@ let keeps_program = ((input, width)) => {
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
   let finished = Segment.deep_tile_complete(MakeTerm.semantic_source(z));
   let formats = [
-    command(Pretty),
+    command(Reformat),
     at_width(width),
-    command(Indent),
-    command(Spacing),
+    reindent,
+    command(TidySpacing),
   ];
   let refused = List.exists(formats, ~f=format => Option.is_none(format(z)));
   if (!finished) {
@@ -686,7 +692,7 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~format=or_same(command(Indent)),
+        ~format=or_same(reindent),
         ~expected="let x =  (1;\n   2 in x",
         "Indent keeps the second line inside an unfinished pair",
         "let x =  (1;\n   2 in x",
@@ -891,7 +897,7 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~format=or_same(command(Indent)),
+        ~format=or_same(reindent),
         ~expected="case\n  y | )\n  _ =>\n    1\nend",
         "a line that is outside an unfinished part stays outside",
         "case\ny | )\n _ =>\n1\nend",
