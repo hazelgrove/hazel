@@ -827,7 +827,9 @@ let signature_module_item =
         |> List.filter_map(~f=(info: Info.t) =>
              switch (info) {
              | InfoSig({ cls: Sig(SigModule), _ }) =>
-               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               switch (
+                 ET.decide(~docs, ~indicated=None, ~projector=None, Some(info))
+               ) {
                | Doc(d) =>
                  Some(Web.ExplainThisForm.show_group_id(d.group.id))
                | Prose(_)
