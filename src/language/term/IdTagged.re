@@ -119,6 +119,20 @@ module IdTag = {
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
 
+  /* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
+     sum) are a node that MakeTerm makes up, so they follow the id rule at
+     `derived`: an id derived from the paren tile's, distinct from the hole's
+     (statics keys its info by id), printed under the paren tile's id.
+     Copies replace the two ids independently. Keep the opening token on
+     this synthetic node so postfix parens still differ from grouping. */
+  let hole_parens = (id: Id.t): t => {
+    ...mk_internal([Id.derive(~salt="hole-parens", id)]),
+    lexeme: Some("("),
+  };
+
+  let is_hole_parens = (ann: t) =>
+    Option.equal(String.equal, ann.lexeme, Some("("));
+
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
      stuck-application semantics) and shard-provenance masks (typing the
@@ -243,6 +257,16 @@ let unwrap = (x: t('a)) => (
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
+let elab_ascription_salt = "elab-ascription";
+let elab_ascription = (inner, term) =>
+  derived(~salt=elab_ascription_salt, rep_id(inner), term);
+
+let is_elab_ascription = (outer, inner) =>
+  Id.equal(
+    rep_id(outer),
+    Id.derive(~salt=elab_ascription_salt, rep_id(inner)),
+  );
+
 /* Copy term with a new id, discarding secondary.
    Note: This discards secondary (formatting) information. If preserving
    formatting through evaluation becomes important, this would need to
@@ -264,6 +288,23 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 };
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
+
+let own_ids = (ids: list(Id.t)): list(Id.t) =>
+  switch (ids) {
+  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | []
+  | [_, ..._] => ids
+  };
+
+let place_of_id = (id: Id.t): option(Id.t) =>
+  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
+
+let place = ({ annotation: { ids, _ }, _ }: t('a)): option(Id.t) =>
+  switch (ids) {
+  | [id, place, ..._] when Id.is_implicit(id) => place_of_id(place)
+  | [id, ..._] => place_of_id(id)
+  | [] => None
+  };
 
 let is_temp = ({ annotation, _ }: t('a)): bool =>
   IdTag.is_temp(annotation);

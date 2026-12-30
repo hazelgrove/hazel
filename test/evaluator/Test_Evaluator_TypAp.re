@@ -667,6 +667,16 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
           |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
           |> EditingPrelude.print_seg,
         );
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        let compact = String.filter(~f=c => !Char.equal(c, ' '));
+        check(
+          string,
+          "the a in `a Int` still refers to the inner binder",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
+        );
       },
     ),
     /* Elaboration erases the aliases, so a result that named them could not
@@ -915,11 +925,11 @@ let g = fun (y : T) -> y in
             "Cons",
           ),
           /* This one takes no argument, and has no cast of its own. */
-          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
+          ("type T = + N in fun x -> (N : T)", "fun x:? -> (N : (+ N))"),
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
@@ -1004,7 +1014,7 @@ let g = fun (y : T) -> y in
         [
           (
             "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
-            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+            "\"1\" : (rec F -> abs a -> a -> F(a))(Int)",
           ),
           (
             "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
@@ -1012,7 +1022,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
-            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+            "[2 : (rec F -> abs a -> a -> [F(a)])(Int)]",
           ),
         ],
         ~f=((src, value)) => {
@@ -1060,7 +1070,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
-            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1)",
+            "typfun b, b1 -> (fun x : ? -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {

@@ -59,7 +59,8 @@ let introduced = (before: string): (option(string), option(bool)) => {
       let* (zip, statics, _) = at_hole;
       let+ introduced =
         Introduce.introduce(Indicated.ci_of(zip, statics), zip);
-      let zip = Settle.go(~was=zip, introduced, ~root=Exp);
+      let zip =
+        Settle.go(~was=zip, ~merge_tokens=false, introduced, ~root=Exp);
       Printer.of_zipper(~holes="?", zip);
     },
     {
@@ -299,8 +300,8 @@ let tests =
               );
             check(
               option(exp),
-              "Duplicate labels should introduce single label",
-              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
+              "An entry each, without the label",
+              Some(Exp.(tuple([empty_hole(), empty_hole()]))),
               introduce_expression(duplicate_prod),
             );
           },

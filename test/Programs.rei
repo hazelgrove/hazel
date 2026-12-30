@@ -19,6 +19,8 @@ open Language;
      its place or its label, and `option_bind`,
    - the operators of Int, Float, String, Bool and lists, `string_length`,
      tuple extension, `|>`, and entries that get two labels from an annotation,
+   - ^slider, ^emotion and ^js with literal models, and variables of the same
+     names with shadowing,
    - tests, with a hint or without, that run once or several times: in a
      function, or for each entry of a list,
    - functions from Void, the most of them a `case` without rules,
@@ -39,18 +41,17 @@ type options = {
      scope, and variables, modules, types and the constructors of the recursive
      type hide each other. Not inside a module with a signature. */
   shadows: bool,
-  /* parts that never get a value: holes, unbound names, divisions by zero and
-     casts that fail. Unbound names are static errors, and so are a sum with a
-     constructor twice, a type function whose field is read, and some that leave
-     their quantifier out. Without this there is a hole only as a value of a
+  /* parts that never get a value: holes, unbound names, operations outside
+     their domains, universal propositions, casts that fail,
+     and generated livelit models that may not expand. Unbound names
+     are static errors, and so are a sum with a constructor twice, a type
+     function whose field is read, and some that leave their quantifier out.
+     Without this there is a hole only as a value of a
      type function's parameter, of the recursive type where modules hide its
      constructors, or of Void in a function that is never called. */
   stuck: bool,
   /* derivation terms */
   quotations: bool,
-  /* a member of a module can have the name of the only field of its value, and
-     a module that of the module around it */
-  own_label: bool,
   /* the type that a module defines is used after it, as `M.T` */
   module_types: bool,
   /* definitions that leave their quantifiers out. Not in `gen_typed`, which does
@@ -70,8 +71,9 @@ type options = {
 let running: options;
 
 /* The text, over several lines. Parser.to_term does not know the derivation
-   terms, `parse` reads all, and at once where it can. */
-let gen: options => QCheck.Gen.t(string);
+   terms, `parse` reads all, and at once where it can. With `one_result`
+   it shows one of the results, chosen at random. */
+let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
 
 /* Read, printed over several lines, and shrunk */
@@ -98,17 +100,19 @@ let has_vacant_slot: Exp.t => bool;
 
 /* An expression in the program replaced by a part of it (so, a definition left
    out) or by a literal of its type, or one entry, arm or module item less, if
-   that gives no more static errors than before and the program still ends. For
-   any expression. */
+   that gives no more static errors than before and the program still ends. If
+   statics raises, the smaller program must also make statics raise. */
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
 
 /* Whether an expression anywhere in the program has this form. */
 let has: (Exp.term => bool, Exp.t) => bool;
 
-/* Whether a `case` without rules is in it, or a test, for the aims of laws */
+/* Forms relevant to the coverage of laws. */
+let has_quotation: Exp.t => bool;
 let has_empty_case: Exp.t => bool;
 let has_test: Exp.t => bool;
+let has_module: Exp.t => bool;
 
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);

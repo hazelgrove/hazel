@@ -93,6 +93,9 @@ let rec unwrap_parens = (tp: t): t =>
   | MultiHole(_) => tp
   };
 
+let place_of_name = (tp: t): option(Id.t) =>
+  IdTagged.place(unwrap_parens(tp));
+
 let rec head_name_of = (tpat: t): option(TyVar.t) =>
   switch (tpat.term) {
   | Var(name) => Some(name)
@@ -116,19 +119,6 @@ let head_of = (tpat: t): option((TyVar.t, t, list(t))) => {
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
-  };
-};
-
-let rec rename_head = (x: TyVar.t, params: list(t), tp: t): t => {
-  let (term, rewrap) = IdTagged.unwrap(tp);
-  switch (term) {
-  | Parens(inner) => (Parens(rename_head(x, params, inner)): term) |> rewrap
-  | Param(head, _) => (Param(rename(x, head), params): term) |> rewrap
-  | Var(_)
-  | Tuple(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => rename(x, tp)
   };
 };
 
