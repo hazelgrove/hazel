@@ -47,6 +47,21 @@ let sealed = name =>
   "module "
   ++ name
   ++ " : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n }";
+/* Two functions in a list, that give a module each. [made]: a new counter. */
+let two_functions = (one, other, use) => {
+  let made = "({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter)";
+  let gives = body =>
+    "fun (u : Int) -> ("
+    ++ String.substr_replace_all(body, ~pattern="made", ~with_=made)
+    ++ ")";
+  "let fs = ["
+  ++ gives(one)
+  ++ ", "
+  ++ gives(other)
+  ++ "] in\ncase fs | [f, _] => let r = f(1) in "
+  ++ use
+  ++ " | _ => 1 end";
+};
 let local = "module M : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in ";
 let other = "module N : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = if b then 1 else 0 } in ";
 let ordering = "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet makeSet = fun (o : Ord) ->\n  module S : { type S; let empty : S; let add : (o.T, S) -> S; let size : S -> Int } =\n    { type S = [o.T]; let empty = []; let add(x, s) = x :: s; let size(s) = case s | [] => 0 | _ :: _ => 1 end } in\n  S in\n";
@@ -1158,6 +1173,58 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         Gives({
           ty: "Int",
           value: "2",
+        }),
+      ),
+      row(
+        "a name that ends around a module, and in it",
+        counter
+        ++ two_functions(
+             "let a = made in { module K = { module N = a; let v = a.start } }",
+             "{ module K = (let a = made in { module N = a; let v = a.start }) }",
+             "r.K.N.read(r.K.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a name that ends two modules outside, and in the inner one",
+        counter
+        ++ two_functions(
+             "let a = made in { module J = { module K = { module N = a; let v = a.start } } }",
+             "{ module J = { module K = (let a = made in { module N = a; let v = a.start }) } }",
+             "r.J.K.N.read(r.J.K.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a name that ends two modules outside, and one",
+        counter
+        ++ two_functions(
+             "let a = made in { module J = { module K = { module N = a; let v = a.start } } }",
+             "{ module J = (let a = made in { module K = { module N = a; let v = a.start } }) }",
+             "r.J.K.N.read(r.J.K.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a name that ends around a module, and two members of it",
+        counter
+        ++ two_functions(
+             "let a = made in { module Z = a; module B = a; let v = a.start }",
+             "{ module Z = made; module B = Z; let v = Z.start }",
+             "r.Z.read(r.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
         }),
       ),
       row(

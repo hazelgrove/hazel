@@ -535,46 +535,6 @@ let common = (~joining=no_branches, ctx, typ, ks: list(Known.t)) =>
   List.reduce(ks, ~f=(acc, k) => join_two(~joining, ctx, typ, k, acc))
   |> Option.value(~default=Known.nothing);
 
-/* RULE (the page, §6, members). A module that is written out says `m : ρ@m′` of each
-   member, and in the types of its members `m′` is always written `ζ.m`: by the first
-   place, if more than one is `m′`. So the name that a type has does not depend on
-   what else the module has. [siblings]: the names of the members, where [ty] is. */
-let of_members = (ctx, ~siblings, k, ty) => {
-  let places = lazy(places(ctx, k));
-  let owners =
-    lazy({
-      let owners = Hashtbl.Poly.create();
-      Ctx.TyVarMap.iteri(siblings, ~f=(~key, ~data) =>
-        Hashtbl.set(owners, ~key=data, ~data=key)
-      );
-      owners;
-    });
-  let sibling = label =>
-    Hashtbl.find(Lazy.force(owners), Grammar.ValueRoot(label))
-    |> Option.map(~f=x => Typ.temp(Var(x)));
-  let place_of = h =>
-    List.find_map(Lazy.force(places), ~f=((path, place)) =>
-      switch (path.term, place) {
-      | (Path(Hidden({ name, _ })), [first, ...rest])
-          when TyVar.equal(name, h) =>
-        Option.map(sibling(first), ~f=owner =>
-          Typ.project(~last=ModuleStep, owner, rest)
-        )
-      /* Another thing, or the module itself, which has no name in it. */
-      | _ => None
-      }
-    );
-  ty
-  |> TypWalk.map_roots(path =>
-       switch (path.term) {
-       | Path(Hidden({ name, _ })) =>
-         Option.value(place_of(name), ~default=path)
-       | _ => path
-       }
-     )
-  |> Typ.bind_paths(~siblings);
-};
-
 let bind = (~ctx, ~scope, names) =>
   List.fold(names, ~init=Ctx.TyVarMap.empty, ~f=(map, (x, k)) =>
     switch (Ctx.lookup_var_named(scope, x)) {
@@ -606,6 +566,177 @@ let rec forget = (ctx, own, ty: Typ.t): Typ.t => {
   };
 };
 
+/* RULE (the page, §3 on holes and §6, two ends). How a thing with a name that is not
+   there any more is written in a type of [whole], of whose parts [k] is known: by a
+   member that is it. [in_type], for a type at a place, and [of_path] go through the
+   types that are written there, and [lost] has those for which there is no member.
+
+   This is asked wherever a scope ends in a type: at the end of a module that is
+   written out, whose members had names, and of a function or an element of a list.
+   Where a `let` ends, the thing keeps its hidden name, and is known by it. So a
+   spelling depends on what the members are, and not on where the name ended: it is
+   by the first place, and from the signature around it that is nearest and has that
+   place ([named_within]).
+
+   [own]: the hidden names that have ended. [thing]: a path in which the names of
+   members stand for these. */
+let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
+  let places = places(ctx, k);
+  let self = TyVar.at("", PathRoot(Id.invalid));
+  let scope =
+    Ctx.extend(
+      ctx,
+      VarEntry({
+        name: self,
+        id: Id.invalid,
+        typ: whole,
+        custom_statics: None,
+        known: k,
+      }),
+    );
+  let at = place =>
+    Typ.project(~last=ModuleStep, Typ.temp(Var(self)), place);
+  let takes_argument = (fn, place) =>
+    switch (
+      Option.map(Typ.path_value_type(scope, fn), ~f=ty =>
+        Typ.term_of(Typ.head(scope, ty))
+      ),
+      Typ.path_value_type(scope, at(place)),
+    ) {
+    | (Some(Arrow(expected, _)), Some(given)) =>
+      Compare.fits(
+        ~seal=false,
+        ~holes=Sig.no_holes,
+        scope,
+        Known.at(at(place)),
+        given,
+        expected,
+      )
+      |> Compare.does_fit
+    /* What is no function, or no thing, is an error of its own. */
+    | _ => true
+    };
+  /* `σ′@ζ.K` shows T if T is abstract in `σ′`. One that comes back to itself
+     through its module is a definition, and is shown by the same one. */
+  let shows = (path, name, place) => {
+    let member = Typ.project(at(place), [name]);
+    Option.is_some(Typ.hidden_path(scope, member))
+    || (
+      switch (
+        Typ.folded_member(scope, path),
+        Typ.member_definition(scope, member),
+      ) {
+      | (Some(_), Some(definition)) =>
+        !speaks_of(own, definition)
+        && Typ.equal_up_to_aliases(scope, definition, path)
+      | (Some(_) | None, _) => false
+      }
+    );
+  };
+  let lost = ref([]);
+  let rec in_type = (around, place: option(place), ty: Typ.t): Typ.t =>
+    if (!speaks_of(own, thing(ty))) {
+      ty;
+    } else {
+      let ty =
+        Typ.map_names(
+          ~paths=true,
+          ~keep=(name, _) => !speaks_of(own, name),
+          ~f=in_type(around, None),
+          ty,
+        );
+      switch (ty.term) {
+      | Path(Select(owner, TypeStep, { term: Label(name), _ }))
+          when speaks_of(own, thing(owner)) =>
+        let owner = thing(owner);
+        let owner =
+          Typ.needs_owner(owner) ? owner : by_first_name(ctx, owner);
+        let direct =
+          places_of(ctx, ~places, owner)
+          |> List.filter(~f=shows(thing(ty), name))
+          |> List.find_map(~f=named_within(around, ~typ=name));
+        /* `F(n).T`: what F gives shows it, at a member that is n. */
+        let made = () =>
+          of_path(around, ~takes=_ => false, owner)
+          |> Option.map(~f=owner => Typ.project(owner, [name]));
+        switch (Option.first_some(direct, made())) {
+        | Some(member) => member
+        | None =>
+          lost := [ty, ...lost^];
+          ty;
+        };
+      | Sig(Closed(items)) =>
+        let around = {
+          ...around,
+          signatures: [place, ...around.signatures],
+        };
+        let of_item = item => {
+          let place =
+            switch (place, Sig.declared_value(item)) {
+            | (Some(place), Some((name, _))) => Some(place @ [name])
+            | (Some(_) | None, _) => None
+            };
+          Sig.map_typ(in_type(around, place), item);
+        };
+        {
+          ...ty,
+          term: Sig(Closed(ClosedSig.map(of_item, items))),
+        };
+      | Parens(_)
+      | Projector(_) => TypWalk.map_parts(in_type(around, place), ty)
+      | _ => TypWalk.map_parts(in_type(around, None), ty)
+      };
+    }
+  and of_path = (around, ~takes=?, path) =>
+    at_places(
+      ctx,
+      ~own,
+      ~places,
+      ~takes_argument,
+      ~takes?,
+      ~at=named_within(around),
+      ~in_type=in_type(around, None),
+      path,
+    );
+  (scope, in_type, of_path, lost);
+};
+
+/* The place of the whole, in no signature. */
+let nowhere = {
+  signatures: [],
+  is_known: false,
+};
+
+/* RULE (the page, §6, members). A module that is written out says `m : ρ@m′` of each
+   member, and in the types of its members `m′` is always written `ζ.m`. So the name
+   that a type has does not depend on what else the module has. [siblings]: the
+   names of the members where [ty] is. */
+let of_members = (ctx, ~siblings, k: Known.t, ty) => {
+  let thing =
+    TypWalk.map_roots(path =>
+      switch (path.term) {
+      | Var(x) =>
+        switch (Ctx.TyVarMap.find(siblings, x)) {
+        | Some(Grammar.ValueRoot(label)) =>
+          Option.value(Known.member(k, label).at, ~default=path)
+        | Some(TypeRoot(_))
+        | None => path
+        }
+      | _ => path
+      }
+    );
+  let own =
+    List.filter_map(Known.places(k), ~f=((path, _)) =>
+      switch (path.term) {
+      | Path(Hidden({ name, _ })) => Some(name)
+      | _ => None
+      }
+    );
+  let closed = Typ.bind_paths(~siblings);
+  let (_, in_type, _, _) = naming(ctx, ~own, ~thing, k, closed(ty));
+  closed(in_type(nowhere, Some([]), ty));
+};
+
 type lost = {
   path: Typ.t,
   owner: TyVar.t,
@@ -619,143 +750,12 @@ let result = (~ctx, ~ana, ~typ as whole, k: Known.t): ending => {
   let from_inside = from_inside(ctx, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
-  let places = lazy(places(ctx, k));
-  let self = TyVar.at("", PathRoot(Id.invalid));
-  /* The result by a name, and what holds of its members. */
-  let with_result = ty => {
-    let scope =
-      Ctx.extend(
-        ctx,
-        VarEntry({
-          name: self,
-          id: Id.invalid,
-          typ: ty,
-          custom_statics: None,
-          known: k,
-        }),
-      );
-    let at = place =>
-      Typ.project(~last=ModuleStep, Typ.temp(Var(self)), place);
-    (scope, at);
-  };
-  /* A type and a path with a member of the result for each of [own] in it, and the
-     types where one has none. */
-  let naming = (~own, ty) => {
-    let (scope, at) = with_result(ty);
-    let places = Lazy.force(places);
-    let takes_argument = (fn, place) =>
-      switch (
-        Option.map(Typ.path_value_type(scope, fn), ~f=ty =>
-          Typ.term_of(Typ.head(scope, ty))
-        ),
-        Typ.path_value_type(scope, at(place)),
-      ) {
-      | (Some(Arrow(expected, _)), Some(given)) =>
-        Compare.fits(
-          ~seal=false,
-          ~holes=Sig.no_holes,
-          scope,
-          Known.at(at(place)),
-          given,
-          expected,
-        )
-        |> Compare.does_fit
-      /* What is no function, or no thing, is an error of its own. */
-      | _ => true
-      };
-    /* `σ′@ζ.K` shows T if T is abstract in `σ′`. One that comes back to itself
-       through its module is a definition, and is shown by the same one. */
-    let shows = (path, name, place) => {
-      let member = Typ.project(at(place), [name]);
-      Option.is_some(Typ.hidden_path(scope, member))
-      || (
-        switch (
-          Typ.folded_member(scope, path),
-          Typ.member_definition(scope, member),
-        ) {
-        | (Some(_), Some(definition)) =>
-          !speaks_of(own, definition)
-          && Typ.equal_up_to_aliases(scope, definition, path)
-        | (Some(_) | None, _) => false
-        }
-      );
-    };
-    let lost = ref([]);
-    let rec in_type = (around, place: option(place), ty: Typ.t): Typ.t =>
-      if (!speaks_of(own, ty)) {
-        ty;
-      } else {
-        let ty =
-          Typ.map_names(
-            ~paths=true,
-            ~keep=(name, _) => !speaks_of(own, name),
-            ~f=in_type(around, None),
-            ty,
-          );
-        switch (ty.term) {
-        | Path(Select(owner, TypeStep, { term: Label(name), _ }))
-            when speaks_of(own, owner) =>
-          let owner =
-            Typ.needs_owner(owner) ? owner : by_first_name(ctx, owner);
-          let direct =
-            places_of(ctx, ~places, owner)
-            |> List.filter(~f=shows(ty, name))
-            |> List.find_map(~f=named_within(around, ~typ=name));
-          /* `F(n).T`: what F gives shows it, at a member that is n. */
-          let made = () =>
-            of_path(around, ~takes=_ => false, owner)
-            |> Option.map(~f=owner => Typ.project(owner, [name]));
-          switch (Option.first_some(direct, made())) {
-          | Some(member) => member
-          | None =>
-            lost := [ty, ...lost^];
-            ty;
-          };
-        | Sig(Closed(items)) =>
-          let around = {
-            ...around,
-            signatures: [place, ...around.signatures],
-          };
-          let of_item = item => {
-            let place =
-              switch (place, Sig.declared_value(item)) {
-              | (Some(place), Some((name, _))) => Some(place @ [name])
-              | (Some(_) | None, _) => None
-              };
-            Sig.map_typ(in_type(around, place), item);
-          };
-          {
-            ...ty,
-            term: Sig(Closed(ClosedSig.map(of_item, items))),
-          };
-        | Parens(_)
-        | Projector(_) => TypWalk.map_parts(in_type(around, place), ty)
-        | _ => TypWalk.map_parts(in_type(around, None), ty)
-        };
-      }
-    and of_path = (around, ~takes=?, path) =>
-      at_places(
-        ctx,
-        ~own,
-        ~places,
-        ~takes_argument,
-        ~takes?,
-        ~at=named_within(around),
-        ~in_type=in_type(around, None),
-        path,
-      );
-    (scope, in_type, of_path, lost);
-  };
   let typ = ty => {
     let own = own_in([ty]);
     if (List.is_empty(own)) {
       (ty, None);
     } else {
-      let (scope, in_type, _, lost) = naming(~own, ty);
-      let nowhere = {
-        signatures: [],
-        is_known: false,
-      };
+      let (scope, in_type, _, lost) = naming(ctx, ~own, k, ty);
       let ty = in_type(nowhere, Some([]), ty);
       let needed = {
         let s = Definition.scope(scope);
@@ -793,7 +793,7 @@ let result = (~ctx, ~ana, ~typ as whole, k: Known.t): ending => {
     if (List.is_empty(own)) {
       k;
     } else {
-      let (_, _, of_path, _) = naming(~own, whole);
+      let (_, _, of_path, _) = naming(ctx, ~own, k, whole);
       let from_this = {
         signatures: [],
         is_known: true,
