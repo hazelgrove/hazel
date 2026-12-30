@@ -12,48 +12,89 @@ let shard =
 /* Whether any case was started. */
 let ran_a_case = ref(false);
 
-let note_run = ((name, speed, run)) => (
+/* The processor time each case that ran took, latest first, for
+   bench/test_times.py: Alcotest's report has no times. Processor time, as
+   the shards and whatever else the machine does would stretch any other. */
+let times = ref([]);
+
+let cpu_seconds = () => {
+  open Js_of_ocaml.Js;
+  let usage =
+    Unsafe.meth_call(Unsafe.pure_js_expr("process"), "cpuUsage", [||]);
+  let field = name => float_of_number(Unsafe.get(usage, name));
+  (field("user") +. field("system")) /. 1e6;
+};
+
+let note_run = (title, (name, speed, run)) => (
   name,
   speed,
   () => {
     ran_a_case := true;
-    run();
+    let before = cpu_seconds();
+    Exn.protect(~f=run, ~finally=() =>
+      times := [(title, name, cpu_seconds() -. before), ...times^]
+    );
   },
 );
 
-/* How to rerun each case that failed in this shard, latest first. */
+/* One line per case: its suite, its name and the seconds, separated by tabs. */
+let write_times = file => {
+  let plain = String.map(~f=c => Char.is_whitespace(c) ? ' ' : c);
+  Stdlib.Out_channel.with_open_text(file, out =>
+    List.iter(List.rev(times^), ~f=((title, name, seconds)) =>
+      Stdlib.Printf.fprintf(
+        out,
+        "%s\t%s\t%.4f\n",
+        plain(title),
+        plain(name),
+        seconds,
+      )
+    )
+  );
+};
+
+/* How to rerun each case that failed, latest first. */
 let reruns = ref([]);
 
 let note_failure = (title, (index, (name, speed, run))) => (
   name,
   speed,
-  () =>
+  () => {
+    QuickAndSlow.here := (title, index);
     try(run()) {
     | Alcotest_engine.V1.Core.Skip as exn => raise(exn)
-    /* Any other exception is a failure, whatever its type: note how to rerun
-       the case and re-raise it unchanged for Alcotest to report. */
+    | QuickAndSlow.Missed_aim(command, message) =>
+      reruns := [command, ...reruns^];
+      Alcotest.fail(message);
     | exn =>
-      reruns :=
-        [
-          SuiteShard.rerun_command(
-            ~getenv=Stdlib.Sys.getenv_opt,
-            ~title,
-            ~index,
-          ),
-          ...reruns^,
-        ];
-      raise(exn);
-    },
+      let command =
+        SuiteShard.rerun_command(
+          ~getenv=Stdlib.Sys.getenv_opt,
+          ~title,
+          ~index,
+        )
+        ++ (QuickAndSlow.is_quick_run ? " -q" : "");
+      /* Alcotest normally shows just the first failing case. Keep
+         each law's replay with its command, outside the captured log. */
+      switch (exn) {
+      | QuickAndSlow.Counterexample(replay, message) =>
+        reruns := [command ++ "\n" ++ replay, ...reruns^];
+        Alcotest.fail(message);
+      | _ =>
+        reruns := [command, ...reruns^];
+        raise(exn);
+      };
+    };
+  },
 );
 
 let keep_shard = suites =>
   switch (shard) {
-  | None => suites
-  | Some(shard) =>
-    SuiteShard.select(shard, suites)
-    |> List.map(~f=((title, cases)) =>
-         (title, List.map(cases, ~f=note_failure(title)))
-       )
+  | None =>
+    List.map(suites, ~f=((title, cases)) =>
+      (title, List.mapi(cases, ~f=(i, case) => (i, case)))
+    )
+  | Some(shard) => SuiteShard.select(shard, suites)
   };
 
 let name = "HazelTests";
@@ -62,7 +103,14 @@ type t = list((string, list(Alcotest.test_case(unit))));
 
 let prepare = suites =>
   keep_shard(suites)
-  |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
+  |> List.map(~f=((title, cases)) =>
+       (
+         title,
+         List.map(cases, ~f=case =>
+           note_run(title, note_failure(title, case))
+         ),
+       )
+     );
 
 let run = suites => {
   let run_suites = () => {
@@ -71,18 +119,22 @@ let run = suites => {
        function exit with the test status rather than raise Test_error. */
     let (suite, exit_with_test_status) =
       run_and_report(~and_exit=true, ~argv=Stdlib.Sys.argv, name, suites);
-    Junit.to_file(
-      Junit.make([suite]),
+    let report =
       /* Empty counts as unset, as in run_node.sh. */
       switch (Stdlib.Sys.getenv_opt("HAZEL_JUNIT_PATH")) {
       | None
       | Some("") => "junit_tests.xml"
       | Some(path) => path
-      },
-    );
+      };
+    /* A complete shard report includes its law counts. */
+    QuickAndSlow.print_reports(QuickAndSlow.reports^);
+    Junit.to_file(Junit.make([suite]), report);
+    write_times(Stdlib.Filename.remove_extension(report) ++ ".times");
     if (!List.is_empty(reruns^)) {
       Stdlib.print_endline(
-        "\nThe numbers above count this shard's cases only. To rerun a failure:",
+        Option.is_some(shard)
+          ? "\nThe numbers above count this shard's cases only. To rerun a failure:"
+          : "\nTo rerun a failure:",
       );
       List.iter(List.rev(reruns^), ~f=command =>
         Stdlib.print_endline("  " ++ command)

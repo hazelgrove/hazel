@@ -1,0 +1,13 @@
+; What a plain `dune build` builds: each directory's default. Without this, dune
+; takes every target in the tree, whatever a directory's own default says, and
+; the test reports are targets (test/dune), so it would run the suite. A new
+; top-level directory with a dune file belongs here.
+
+(alias
+ (name default)
+ (deps
+  hazel.opam
+  (alias_rec bench/default)
+  (alias_rec scripts/default)
+  (alias_rec src/default)
+  (alias_rec test/default)))
