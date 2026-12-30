@@ -154,15 +154,64 @@ let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
        }
      );
 
-let rec find_tiles = (ids: Id.Map.t(unit), seg: Segment.t): list(Tile.t) =>
+let rec collect_plans =
+        (
+          ~full: Segment.t,
+          ~completed: Id.Map.t(unit),
+          ~parent_shift: int,
+          seg: Segment.t,
+        )
+        : list((Id.t, list(child_plan))) =>
   List.concat_map(
     ~f=
       (p: Piece.t) =>
         switch (p) {
         | Tile(t) =>
-          (Id.Map.mem(ids, t.id) ? [t] : [])
-          @ List.concat_map(~f=find_tiles(ids), t.children)
-        | _ => []
+          if (Id.Map.mem(completed, t.id)) {
+            let raw = plan_tile(full, t);
+            /* MapSegment runs apply_plans top-down, so a descendant
+               inside a shifted child has already moved by parent_shift. */
+            let adjusted =
+              List.map(
+                raw,
+                ~f=
+                  fun
+                  | Shift(d) => {
+                      let net = d - parent_shift;
+                      net == 0 ? Leave : Shift(net);
+                    }
+                  | (Fix | Leave) as p => p,
+              );
+            let here =
+              List.exists(
+                ~f=
+                  fun
+                  | Leave => false
+                  | Fix
+                  | Shift(_) => true,
+                adjusted,
+              )
+                ? [(t.id, adjusted)] : [];
+            let nested =
+              List.concat_map(
+                List.zip_exn(raw, t.children), ~f=((plan, ch)) =>
+                switch (plan) {
+                | Fix => []
+                | Shift(d) =>
+                  collect_plans(~full, ~completed, ~parent_shift=d, ch)
+                | Leave => collect_plans(~full, ~completed, ~parent_shift, ch)
+                }
+              );
+            here @ nested;
+          } else {
+            List.concat_map(
+              ~f=collect_plans(~full, ~completed, ~parent_shift),
+              t.children,
+            );
+          }
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => []
         },
     seg,
   );
@@ -307,19 +356,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
       z;
     } else {
       let plans =
-        find_tiles(completed, full)
-        |> List.filter_map(~f=(t: Tile.t) => {
-             let child_plans = plan_tile(full, t);
-             List.exists(
-               ~f=
-                 fun
-                 | Leave => false
-                 | Fix
-                 | Shift(_) => true,
-               child_plans,
-             )
-               ? Some((t.id, child_plans)) : None;
-           })
+        collect_plans(~full, ~completed, ~parent_shift=0, full)
         |> Id.Map.of_list;
       let indent_map = lazy(Indentation.level_map(full));
       Id.Map.is_empty(plans)

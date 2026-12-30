@@ -133,6 +133,19 @@ let paste_tests = [
     },
   ),
   test_case(
+    "completing nested unsettled tiles together does not double-shift",
+    `Quick,
+    () => {
+      let got = run([Action.Paste("(\n(\nlet y =\n1"), Action.Paste("))")]);
+      check(
+        string,
+        "outer shifts +2 and inner reaches +4, not +6",
+        "(\n  (\n    let y =\n    1))",
+        got,
+      );
+    },
+  ),
+  test_case(
     "a copied fragment's absolute indentation is re-derived on paste",
     `Quick,
     () => {
