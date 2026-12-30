@@ -545,8 +545,10 @@ let kids_namespace = (~encoding=?, ns: namespace, tag: string): parent =>
 
 /* A keyed widget owns its rows. virtual_dom sees just the shell, so it
    patches the attributes without first detaching children for reordering. */
-let patch = (previous, current, el) =>
-  Node.Patch.apply_js_of_ocaml(Node.Patch.create(~previous, ~current), el);
+let patch = (previous, current, el) => {
+  let diff = Node.Patch.create(~previous, ~current);
+  Node.Patch.is_empty(diff) ? el : Node.Patch.apply_js_of_ocaml(diff, el);
+};
 
 /* An editing host can be outside this list. Keep the whole selected
    interval and the active row if their relative order survives. Otherwise
@@ -554,7 +556,8 @@ let patch = (previous, current, el) =>
 let pinned_rows = (parent, rows) => {
   open Js_of_ocaml;
   let inside = node =>
-    List.find(rows, ~f=el => Js.to_bool(el##contains(node)));
+    Js.to_bool(parent##contains(node))
+      ? List.find(rows, ~f=el => Js.to_bool(el##contains(node))) : None;
   let active =
     Option.bind(Js.Opt.to_option(Dom_html.document##.activeElement), ~f=el =>
       inside((el :> Js.t(Dom.node)))
@@ -563,8 +566,10 @@ let pinned_rows = (parent, rows) => {
     HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
   let range = {
     let* s = Option.bind(selection, ~f=Js.Opt.to_option);
-    let+ anchor = Js.Opt.to_option(s##.anchorNode);
-    (s, anchor);
+    let* anchor = Js.Opt.to_option(s##.anchorNode);
+    Js.to_bool(parent##contains(anchor))
+    || Js.to_bool(s##containsNode(parent, Js._true))
+      ? Some((s, anchor)) : None;
   };
   switch (range) {
   | None => Option.to_list(active)
@@ -607,31 +612,36 @@ let order_rows = (parent, rows) => {
   );
 };
 
+/* The virtual_dom map compares JS strings by value. Use the key bytes
+   directly for both duplicate detection and matching. */
+module Keys = Virtual_dom.Js_map;
 let patch_rows = (parent, old, rows) => {
   open Js_of_ocaml;
-  let current = String.Table.create();
-  let children =
+  let previous = Keys.create();
+  List.iter(old, ~f=((key, pair)) => Keys.set(previous, key, pair));
+  let current =
     List.map(
       rows,
       ~f=((key, node)) => {
+        let key = Js.bytestring(key);
         let el =
-          switch (Hashtbl.find_and_remove(old, key)) {
+          switch (Keys.get(previous, key)) {
           | Some((previous, el)) => patch(previous, node, el)
           | None => Node.to_dom_js_of_ocaml(node)
           };
-        Hashtbl.set(current, ~key, ~data=(node, el));
-        (el :> Js.t(Dom.node));
+        Keys.delete(previous, key);
+        (key, (node, el));
       },
     );
   /* A patch to empty text releases nested widgets and hooks. */
-  Hashtbl.iter(
-    old,
-    ~f=((previous, el)) => {
-      let empty = patch(previous, Node.text(""), el);
+  List.iter(old, ~f=((key, (node, el))) =>
+    if (Option.is_some(Keys.get(previous, key))) {
+      let empty = patch(node, Node.text(""), el);
       ignore(parent##removeChild((empty :> Js.t(Dom.node))));
-    },
+    }
   );
-  Hashtbl.clear(old);
+  let children =
+    List.map(current, ~f=((_, (_, el))) => (el :> Js.t(Dom.node)));
   if (!List.is_empty(children)) {
     order_rows((parent :> Js.t(Dom.node)), children);
   };
@@ -698,11 +708,9 @@ let mount = {
   open Js_of_ocaml;
   let id = Type_equal.Id.create(~name="HazelDOM", sexp_of_opaque);
   let clear = (el, old) =>
-    if (!Hashtbl.is_empty(old)) {
-      ignore(patch_rows(el, old, []));
-    };
+    List.is_empty(old) ? [] : patch_rows(el, old, []);
   let destroy = ((_, previous, old, _), el) => {
-    clear(el, old);
+    ignore(clear(el, old));
     ignore(patch(previous, Node.text(""), el));
   };
   (~root, { node, preview, math, rows, value }) => {
@@ -727,7 +735,7 @@ let mount = {
             );
           patch(Node.create(tag, []), node, el);
         };
-      finish(el, String.Table.create(), None);
+      finish(el, [], None);
     };
     let update = ((was_math, previous, old, last) as state, el) =>
       if (!Option.equal(String.equal, math, was_math)) {
@@ -753,15 +761,12 @@ let mount = {
                 ? None : Some((previous, text));
             },
           );
-        if (Option.is_none(rows)) {
-          clear(el, old);
-        };
+        let old = Option.is_none(rows) ? clear(el, old) : old;
         let next = patch(previous, node, el);
         if (phys_equal(el, next)) {
           finish(next, old, edit);
         } else {
-          clear(el, old);
-          finish(next, old, None);
+          finish(next, clear(el, old), None);
         };
       };
     if (root
@@ -898,7 +903,11 @@ let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
   let kids_of = (~keyed=false, ~parent, d) => {
     let render = render_in(dom, ~parent, ~key_again, ~log, ~root=false);
     let (kids, tail) = Unboxing.list_prefix(d);
-    let seen = String.Hash_set.create();
+    let seen = lazy(Keys.create());
+    let duplicate = key =>
+      Option.is_some(
+        Keys.get(Lazy.force(seen), Js_of_ocaml.Js.bytestring(key)),
+      );
     let unkeyed = ref(0);
     let free = node => {
       incr(unkeyed);
@@ -911,11 +920,11 @@ let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
       | Some((k, child)) =>
         switch (str(k)) {
         | None => [missing(), free(render(child))]
-        | Some(key) when Hash_set.mem(seen, key) =>
+        | Some(key) when duplicate(key) =>
           key_again(key);
           [free(render(child))];
         | Some(key) =>
-          Hash_set.add(seen, key);
+          Keys.set(Lazy.force(seen), Js_of_ocaml.Js.bytestring(key), ());
           [(":" ++ key, render(child))];
         }
       };
