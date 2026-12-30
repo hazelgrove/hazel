@@ -2072,12 +2072,14 @@ let rec complete_segment =
             end). The wrap machinery is for TRULY orphaned rules
             (case AND end both gone). */
          let has_incomplete_case = List.exists(~f=Tile.is_case, incomplete);
-         (
-           subseg,
-           incomplete,
-           has_incomplete_case || Option.is_some(only_tile)
-             ? [] : wraps_of(subseg),
-         );
+         let wraps =
+           has_incomplete_case
+             ? []
+             : wraps_of(subseg)
+               |> List.filter(~f=((_, _, wid)) =>
+                    Option.for_all(only_tile, ~f=Id.equal(wid))
+                  );
+         (subseg, incomplete, wraps);
        });
 
   let all_incomplete =
@@ -2652,17 +2654,16 @@ let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
 
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
-  let is_obligation =
-    Segment.incomplete_tiles_deep(seg)
-    |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
-  if (!is_obligation) {
-    None; /* not an incomplete tile here — nothing to discharge */
-  } else {
-    let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
-    Segment.incomplete_tiles_deep(result.completed_seg)
-    |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
-      ? None : Some(result.completed_seg);
-  };
+  let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
+  let discharged =
+    List.exists(result.shard_records, ~f=(r: shard_record) =>
+      Id.equal(r.tile_id, id)
+    )
+    && !(
+         Segment.incomplete_tiles_deep(result.completed_seg)
+         |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
+       );
+  discharged ? Some(result.completed_seg) : None;
 };
 
 /* === Diff-derived insertions (display) ===

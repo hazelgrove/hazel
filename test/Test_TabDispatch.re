@@ -421,6 +421,46 @@ let curated = [
     typed("let x = ((1)i"),
   ),
   check_sweep("if witness flush against closer", typed("if ((true)th")),
+  test_case(
+    "Tab on orphaned-rule case chip wraps the rule chain",
+    `Quick,
+    () => {
+      let z =
+        type_string(Zipper.init(), "case x | 1 => 2 end")
+        |> (
+          z =>
+            List.fold(
+              [
+                Action.Destruct(Local(Left, ByChar)),
+                Destruct(Local(Left, ByChar)),
+                Destruct(Local(Left, ByChar)),
+                Move(Start),
+                Destruct(Local(Right, ByChar)),
+                Destruct(Local(Right, ByChar)),
+                Destruct(Local(Right, ByChar)),
+                Destruct(Local(Right, ByChar)),
+              ],
+              ~init=z,
+              ~f=apply,
+            )
+        );
+      let action =
+        switch (CompletionQuery.tab_action(z)) {
+        | Some(a) => a
+        | None => fail("Expected case chip action at start of orphaned rule")
+        };
+      switch (go(z, action)) {
+      | Error(e) => fail("Tab failed: " ++ Action.Failure.show(e))
+      | Ok(z') =>
+        check(
+          string,
+          "wrapped in case ... end",
+          " case x | 1 => 2 end ",
+          Printer.of_zipper(~holes="?", ~caret="", z'),
+        )
+      };
+    },
+  ),
 ];
 
 /* Random editor-reachable states (the roundtrip fuzzer's action
