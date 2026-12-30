@@ -545,6 +545,10 @@ let ^pinball = {
 
   # ---- Drawing: the table as SVG, 600 by 1000 units, y down ---- #
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
+  # SVG accepts percentages. Tenths of a percent retain the ramp and strike fades. #
+  let opacity : Float -> String = fun a ->
+    let n = int_of_float(a *. 1000. +. 0.5) in
+    string_of_int(n / 10) ++ "." ++ string_of_int(int_mod((n, 10))) ++ "%";
   let at = fun (k : String, x : Float) -> Create(k, num(x));
   # a piece on a mezzanine (level 1) in bright gold, outlined dark brown, a cousin of the paler gold ball up there but not it; on the table, the board's own colours (Matthew: "color-code the obstacles depending on their level", "a variation of the ball that's different -- add stroked outlines at least", "like bright gold, with outlines") #
   let mez_fill : String = "#ffc400";
@@ -646,7 +650,7 @@ let ^pinball = {
   let rung_side = fun (x, y, nx, ny, a, d) : (Float, Float, Float, Float, Float, Float) -> use Float in
     Node("line", [at("x1", x + d * nx * 15), at("y1", y + d * ny * 15), at("x2", x + d * nx * 30), at("y2", y + d * ny * 30),
                        Create("stroke", "#7ef9ff"), Create("stroke-width", "3"), Create("stroke-linecap", "round"),
-                       Create("stroke-opacity", string_of_float(a))], []);
+                       Create("stroke-opacity", opacity(a))], []);
   let rung : (Float, Float, Float, Float, Float) -> [HTML] = fun (x, y, nx, ny, a) -> use Float in
     [rung_side(x, y, nx, ny, a, 1), rung_side(x, y, nx, ny, a, 0 - 1)];
   # the ball's fill, its opacity, its edge and the edge's dashes: on a mezzanine, under one, or elsewhere on the table. Three ways #
@@ -686,7 +690,7 @@ let ^pinball = {
       let r2 = r1 + 16 - a in
       Node("line", [at("x1", x + dx * r1), at("y1", y + dy * r1), at("x2", x + dx * r2), at("y2", y + dy * r2),
                          Create("stroke", "#ffffff"), Create("stroke-width", "3"), Create("stroke-linecap", "round"),
-                         Create("stroke-opacity", string_of_float(1 - a / 12))], [])
+                         Create("stroke-opacity", opacity(1 - a / 12))], [])
         :: strike_lines(x, y, nx, ny, a, rest)
     end;
   let draw_strikes : ([(Float, Float, Float, Float, Float)], Float) -> [HTML] = fun (ss, t) -> use Float in

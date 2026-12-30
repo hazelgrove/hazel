@@ -370,6 +370,38 @@ let check_finished_game = (value, model, id, action_t) => {
   newest_is_simulated(true);
 };
 
+/* The first robot launch creates a strike. Its fading lines require
+   opacity formatting that the resting board never evaluates. */
+let check_strike = (value, action_t, compiled) => {
+  let (model, _) = UserLivelitEval.init_effects(value) |> require_ok;
+  let send = a =>
+    ignore(
+      HazelJitValue.with_budget(() =>
+        HazelJitValue.call_update(compiled, model, a)
+      )
+      |> require_ok,
+    );
+  let frames = n =>
+    send(action("Frames", Some((F.float(n), T.float())), action_t));
+  frames(1.);
+  send(action("Robot", None, action_t));
+  frames(1.);
+  let state = ForeignStore.find(ref_id(model)) |> Option.value_exn;
+  switch (Exp.term_of(field(state, "strikes"))) {
+  | ListLit(([_, ..._], _)) => ()
+  /* A resting board would leave the opacity path untested. */
+  | _ => fail("expected a visible strike")
+  };
+  switch (
+    HazelJitValue.with_budget(() =>
+      HazelJitValue.call_view_why(compiled, model)
+    )
+  ) {
+  | Ok(_) => ()
+  | Error(Model(why) | Call(why)) => fail("drawing the strike: " ++ why)
+  };
+};
+
 /* Run init, then each action's update in order (each must change what
    the store holds under init's ref, and answer that ref), then the view. */
 let play = (~file: string, ~name: string, ~actions, ()) => {
@@ -446,6 +478,7 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
   };
   if (String.equal(name, "pinball")) {
     check_finished_game(value, model, id, action_t);
+    check_strike(value, action_t, compiled);
   };
 };
 
