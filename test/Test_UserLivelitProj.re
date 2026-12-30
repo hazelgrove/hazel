@@ -1429,6 +1429,61 @@ let jit_tests = {
       },
     ),
     test_case(
+      "variant changes preserve distinct instantiations of the same constructor",
+      `Quick,
+      () => {
+        let exercise = (model, initial, updated) => {
+          let src =
+            Printf.sprintf(
+              {|let ^choice = {
+            type Choice(a) = + Empty + Full(a);
+            type Model = %s; type Action = Int; type Expansion = Int;
+            let init = Pure(%s);
+            let update = fun m -> fun a -> Pure(%s);
+            let view = fun m -> Pure(Text("choice"));
+            let expand = fun m -> 0
+          } in ^^livelit(^choice(%s))|},
+              model,
+              initial,
+              updated,
+              initial,
+            );
+          let value = defined_value(src, "choice");
+          let v = compile_definition(src, "choice");
+          let initial =
+            fst(require_ok(UserLivelitEval.init_effects(value)));
+          let step = ((expected, actual), a) => {
+            let action = an_int(a);
+            let next =
+              fst(
+                require_ok(
+                  UserLivelitEval.update_effects(value, expected, action),
+                ),
+              );
+            let decoded =
+              require_ok(HazelJitValue.call_update(v, actual, action));
+            check(
+              Test_Evaluator_Prelude.testable_exp(
+                ~ignore_constructor_types=true,
+                (),
+              ),
+              "variant payload",
+              next,
+              decoded,
+            );
+            (next, decoded);
+          };
+          ignore(step(step((initial, initial), 1), 2));
+        };
+        exercise("Choice(Float)", "Empty", "Full(float_of_int(a))");
+        exercise(
+          "(Choice(Int), Choice(Float))",
+          "(Empty, Empty)",
+          "(Full(a), Full(float_of_int(a)))",
+        );
+      },
+    ),
+    test_case(
       "a nested Model cannot change the decoded type of an update", `Quick, () => {
       List.iter(
         [

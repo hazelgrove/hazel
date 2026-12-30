@@ -238,10 +238,12 @@ let types_of = (~env, c: HazelJit.compiled): types => {
 let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
   switch (t.term) {
   | Parens(t)
-  | Rec(_, t)
-  /* a parameterized alias applied (UpdateCmd(a), say): its body, the parameter unread */
-  | TypAbs(_, t) => shape(ts, depth, t)
-  | TypParamAp(t, _) when depth < 8 => shape(ts, depth + 1, t)
+  | Rec(_, t) => shape(ts, depth, t)
+  | TypParamAp(fn, arg) when depth < 8 =>
+    Option.bind(shape(ts, depth + 1, fn), ~f=fn =>
+      Option.bind(Typ.beta(fn, arg), ~f=shape(ts, depth + 1))
+    )
+  | TypParamAp(_) => None
   | Var(x) when depth < 8 =>
     switch (Stdlib.Hashtbl.find_opt(ts.aliases, x)) {
     | Some(t) => shape(ts, depth + 1, t)
@@ -253,6 +255,27 @@ let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
      Arrow, ...), and of_js reads it as such; one of_js does not know reads
      as no type at all would. */
   | _ => Some(t)
+  };
+
+/* A constructor's compiled annotation can be polymorphic or shared by
+   different sums. Prefer the actual variant at the expected model type. */
+let constructor_type = (ts, ty: option(Typ.t), name) =>
+  switch (ty) {
+  | Some({ term: Sum(variants), _ } as sum) =>
+    switch (ConstructorMap.get_entry(name, variants)) {
+    | Some(Some(arg)) => Some(G.Typ.arrow(arg, sum))
+    | Some(None) => Some(sum)
+    | None => unsupported("unexpected constructor " ++ name)
+    }
+  /* With no expected sum, only the compiler's annotation is available. */
+  | _ => Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name))
+  };
+
+let payload_type = (ts, annotation) =>
+  switch (Option.bind(annotation, ~f=shape(ts, 0))) {
+  | Some({ term: Arrow(arg, _), _ }) => Some(arg)
+  /* Only an arrow specifies the argument of a constructor application. */
+  | _ => None
   };
 
 /* (2026-11-07) a whole number that fits an int (31 bits under js_of_ocaml) directly; only a bigger one by its digits,
@@ -335,14 +358,10 @@ let rec of_js =
   | "object" when is_array(v) => of_tuple(~seen, ts, ty, v)
   | "object" when has(v, "c") =>
     let name = Js.to_string(Js.Unsafe.coerce(get(v, "c")));
-    let t = Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name));
+    let t = constructor_type(ts, ty, name);
     let ann = Option.map(t, ~f=t => Some(t));
     if (has(v, "v")) {
-      let arg_ty =
-        switch (Option.bind(t, ~f=shape(ts, 0))) {
-        | Some({ term: Arrow(a, _), _ }) => Some(a)
-        | _ => None
-        };
+      let arg_ty = payload_type(ts, t);
       G.Exp.ap(
         Forward,
         G.Exp.constructor(name, ann),
@@ -511,16 +530,7 @@ let rec patch =
       | Asc(e, _) => patch(ts, ty, e, d)
       | Ap(Forward, { term: Constructor(name, _), _ } as c, arg)
           when has(d, "c") =>
-        let arg_ty =
-          switch (
-            Option.bind(
-              Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name)),
-              ~f=shape(ts, 0),
-            )
-          ) {
-          | Some({ term: Arrow(a, _), _ }) => Some(a)
-          | _ => None
-          };
+        let arg_ty = payload_type(ts, constructor_type(ts, ty, name));
         G.Exp.ap(Forward, c, patch(ts, arg_ty, arg, get(d, "c")));
       | Tuple(items) when has(d, "t") =>
         let changes =
