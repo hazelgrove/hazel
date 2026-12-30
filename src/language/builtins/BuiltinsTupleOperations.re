@@ -189,7 +189,15 @@ let builtins: list(BuiltinsUtil.fn) = [
           elems,
         );
 
-      Some(Exp.to_tuple(tuple_entries));
+      /* Duplicate labels cannot form a well-formed tuple; leave indeterminate. */
+      if (List.exists(
+            tuple_entries,
+            ~f=TupleEntry.has_repeated_label(tuple_entries),
+          )) {
+        None;
+      } else {
+        Some(Exp.to_tuple(tuple_entries));
+      };
     },
     custom_statics: None,
   },
