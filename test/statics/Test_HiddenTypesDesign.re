@@ -1062,6 +1062,14 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
     "a module whose name has ended",
     [
       row(
+        "a module in each branch, of which one says what a member is",
+        "let r = (if false then (module M = { let s = 0 } in { module P = M; module Q = M }) else (module N : { let s : Int } = { let s = 1 } in { module P = N; module Q = N })) in r.P.s + r.Q.s",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
         "a value and the function for it, from each branch",
         counter
         ++ "let (x, r) = (if true then ("

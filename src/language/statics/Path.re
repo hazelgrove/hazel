@@ -473,7 +473,12 @@ and join_members = (~joining, ~joined, ctx, typ, a, b) => {
     let found =
       List.is_empty(place)
         ? None : path(thing(whole_a, place), thing(whole_b, place));
-    let at = Option.filter(found, ~f=path => !Typ.equal(path, implied));
+    /* Its own place says nothing of it: that comes first where the two are not one,
+       as `P.s` is for `P : {let s = 0}` and `P : {let s : Int}`. */
+    let at =
+      Option.filter(found, ~f=path =>
+        !Typ.equal(path, implied) && !Typ.equal(path, at(place))
+      );
     let implied = Option.value(at, ~default=implied);
     let names = (k: Known.t) =>
       switch (k.parts) {
