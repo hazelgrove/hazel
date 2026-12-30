@@ -985,5 +985,8 @@ let tests = (
         );
       })
     ),
+    replay("All probes on brownGetAcne (history 300884132)", `Slow, _ =>
+      draw(300884132)
+    ),
   ],
 );

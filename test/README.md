@@ -174,6 +174,9 @@ entry and wrap. The deadline fires if the live worker never answers.
 `Drain` fires any outstanding check and delivers the remaining answers.
 `FreshPage` starts with the same source zippers (including probe targets)
 and empty caches. A scripted failure is checked on both pages before retry.
+Both pages give the evaluator a deterministic deadline of one million
+transitions or 100,000 term nodes built per cell. Copying a large value
+into a probe can take many nodes in one transition.
 
 After each step a cell on Running must have a live request, a queued
 terminal reply, or a deferred check with a timer. We generate both

@@ -116,21 +116,25 @@ let start = page =>
    smaller first slice lets a short program show intermediate samples. */
 let evaluate = (v: WorkerServer.Request.value) => {
   open Language;
+  /* Play the worker's deadline in units of work. A single transition
+     can copy a whole term when closing a probe environment. Count nodes
+     as in Test_PerfBudgets and check often, independently of when the
+     worker would flush a stream. The fresh page uses this budget too. */
+  let before = IdTagged.built^;
   let rec run = (acc, evaluation) => {
     let drained = evaluation => {
       let stream = Evaluator.drain_streaming_outbox(evaluation);
       IncrEval.outbox_is_empty(stream) ? acc : [stream, ...acc];
     };
-    switch (
-      Evaluator.run_yielding_slice(
-        ~step_budget=
-          Evaluator.yielding_step_count(evaluation) == 0 ? 100 : 5000,
-        evaluation,
+    switch (Evaluator.run_yielding_slice(~step_budget=100, evaluation)) {
+    | _ when IdTagged.built^ - before >= 100_000 => (
+        acc,
+        Error(ProgramResult.Timeout),
       )
-    ) {
     | EvaluationYielded(next) =>
-      let acc = drained(next);
-      Evaluator.yielding_step_count(next) >= 1_000_000
+      let steps = Evaluator.yielding_step_count(next);
+      let acc = steps mod 5000 == 100 ? drained(next) : acc;
+      steps >= 1_000_000
         ? (acc, Error(ProgramResult.Timeout)) : run(acc, next);
     | EvaluationCompleted((value, state)) => (
         drained(evaluation),
