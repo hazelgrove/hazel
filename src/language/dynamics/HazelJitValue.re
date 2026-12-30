@@ -302,6 +302,8 @@ let rec of_js =
        Guessing Int for a whole Float changes how the handler evaluates. */
     | _ when !List.is_empty(seen) && Float.is_integer(f) =>
       unsupported("a captured whole number with no numeric type")
+    /* An untyped button message can carry either 2 or 2.0 as the same JS Number.
+       Let Hazel interpret it whenever the expected type leaves that choice open. */
     | _ when Float.is_integer(f) =>
       unsupported("a whole number with no numeric type")
     | _ => G.Exp.float(f)
@@ -318,6 +320,8 @@ let rec of_js =
     | Some(Atom(Nat)) => G.Exp.nat(n)
     | Some(Atom(SInt)) => G.Exp.sint(Bigint.to_int_exn(n))
     | Some(Atom(Int)) => G.Exp.big_int(n)
+    /* Int and Nat share the JS BigInt representation. Without a recognized
+       expected type, only the interpreter can recover the Hazel value. */
     | _ => unsupported("a whole number with no numeric type")
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
