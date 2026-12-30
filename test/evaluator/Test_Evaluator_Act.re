@@ -539,6 +539,45 @@ let errors_in = (program: string): int => {
 };
 let js_runs_only_in_a_livelit = [
   test_case(
+    "a private run cannot allocate an editor reference",
+    `Quick,
+    () => {
+      let p = "run_in@<ForeignRef>(typfun s -> lift_in@<s>@<ForeignRef>(foreign_new(1)))";
+      check(int, "accepted through JS consistency", 0, errors_in(p));
+      let before = BuiltinsAct.suspended_scopes();
+      let shown = Exp.show(parse_and_evaluate(p));
+      check(
+        bool,
+        "editor request remains pending",
+        true,
+        String.is_substring(shown, ~substring="NewForeign"),
+      );
+      check(
+        int,
+        "no private scope retained",
+        before,
+        BuiltinsAct.suspended_scopes(),
+      );
+    },
+  ),
+  test_case(
+    "js_number needs a JavaScript host",
+    `Quick,
+    () => {
+      let p = {|js_number("42")|};
+      check(int, "available signature", 0, errors_in(p));
+      check(
+        bool,
+        "interpreter leaves the call pending",
+        true,
+        String.is_substring(
+          Exp.show(parse_and_evaluate(p)),
+          ~substring="js_number",
+        ),
+      );
+    },
+  ),
+  test_case(
     "run_act is not a builtin a program can call",
     `Quick,
     () => {

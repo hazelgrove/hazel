@@ -78,7 +78,49 @@ module Replays =
   });
 let replays: Replays.t(scope) = Replays.create(4);
 
-let suspended_scopes = () => Stdlib.Hashtbl.length(scopes);
+/* A stepper may retain handles across clicks. Keep the store with its
+   cached, substituted expression. A fresh elaboration gets a new store,
+   and closing one stepper cannot clear a sibling or a host's handles. */
+type store = {
+  arrays: Stdlib.Hashtbl.t(int, (kind, array(float))),
+  objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))),
+  scopes: Stdlib.Hashtbl.t(int, scope),
+  replays: Replays.t(scope),
+};
+let current_store =
+  ref({
+    arrays,
+    objects,
+    scopes,
+    replays,
+  });
+module Steppers =
+  Stdlib.Ephemeron.K1.Make({
+    type t = DHExp.t;
+    let equal = phys_equal;
+    let hash = Stdlib.Hashtbl.hash;
+  });
+let steppers: Steppers.t(store) = Steppers.create(4);
+let with_stepper_store = (root, f) => {
+  let previous = current_store^;
+  let store =
+    switch (Steppers.find_opt(steppers, root)) {
+    | Some(store) => store
+    | None =>
+      let store = {
+        arrays: Stdlib.Hashtbl.create(4),
+        objects: Stdlib.Hashtbl.create(4),
+        scopes: Stdlib.Hashtbl.create(4),
+        replays: Replays.create(4),
+      };
+      Steppers.replace(steppers, root, store);
+      store;
+    };
+  current_store := store;
+  Stdlib.Fun.protect(~finally=() => current_store := previous, f);
+};
+
+let suspended_scopes = () => Stdlib.Hashtbl.length(current_store^.scopes);
 
 /* The store, as an evaluation sees it.
 
@@ -157,8 +199,8 @@ let dry_run = (f: unit => 'a): 'a => {
        handle since entry, including any created in a nested transaction.
        Leave the counter monotone so an old handle cannot be reused. */
     for (h in first to next^ - 1) {
-      Stdlib.Hashtbl.remove(arrays, h);
-      Stdlib.Hashtbl.remove(objects, h);
+      Stdlib.Hashtbl.remove(current_store^.arrays, h);
+      Stdlib.Hashtbl.remove(current_store^.objects, h);
     };
   };
   switch (f()) {
@@ -175,10 +217,10 @@ let dry_run = (f: unit => 'a): 'a => {
    (hazeljs) that holds a program's functions between calls does not, its handles kept. touches counted, so nothing
    kept from before is reused as if the old store were still there */
 let reset = (): unit => {
-  Stdlib.Hashtbl.reset(arrays);
-  Stdlib.Hashtbl.reset(objects);
-  Stdlib.Hashtbl.reset(scopes);
-  Replays.clear(replays);
+  Stdlib.Hashtbl.reset(current_store^.arrays);
+  Stdlib.Hashtbl.reset(current_store^.objects);
+  Stdlib.Hashtbl.reset(current_store^.scopes);
+  Replays.clear(current_store^.replays);
   incr(touches);
 };
 let transaction = (f: unit => 'a): 'a => {
@@ -249,7 +291,11 @@ let new_array = (k: kind, n: int): DHExp.t => {
   incr(touches);
   let h = next^;
   next := h + 1;
-  Stdlib.Hashtbl.replace(arrays, h, (k, Array.create(~len=max(n, 0), 0.)));
+  Stdlib.Hashtbl.replace(
+    current_store^.arrays,
+    h,
+    (k, Array.create(~len=max(n, 0), 0.)),
+  );
   Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None);
 };
 /* an existing array's contents under a new handle: a host's array, handed over (the host API, #2859; here only
@@ -258,7 +304,7 @@ let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
   incr(touches);
   let h = next^;
   next := h + 1;
-  Stdlib.Hashtbl.replace(arrays, h, (k, xs));
+  Stdlib.Hashtbl.replace(current_store^.arrays, h, (k, xs));
   (h, Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None));
 };
 
@@ -284,7 +330,7 @@ let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
   incr(touches);
   let h = next^;
   next := h + 1;
-  Stdlib.Hashtbl.replace(objects, h, Array.of_list(fs));
+  Stdlib.Hashtbl.replace(current_store^.objects, h, Array.of_list(fs));
   (h, Fresh.Exp.constructor(obj_prefix ++ string_of_int(h), None));
 };
 /* an object's fields as a record, a copy */
@@ -320,7 +366,14 @@ let lookup = (table, local, copy, scope, writing, h) =>
     };
   };
 let object_at = (scope, writing, h) =>
-  lookup(objects, s => s.local_objects, Array.copy, scope, writing, h);
+  lookup(
+    current_store^.objects,
+    s => s.local_objects,
+    Array.copy,
+    scope,
+    writing,
+    h,
+  );
 
 /* the field k of the object o: its object's fields and its index there */
 let field_at =
@@ -384,7 +437,7 @@ let at =
   | (Some(h), Some(i)) =>
     switch (
       lookup(
-        arrays,
+        current_store^.arrays,
         s => s.local_arrays,
         ((kind, xs)) => (kind, Array.copy(xs)),
         scope,
@@ -602,12 +655,12 @@ let scoped_step = d =>
       int_of(saved),
       ~f=id => {
         incr(touches);
-        let current = Stdlib.Hashtbl.find_opt(scopes, id);
+        let current = Stdlib.Hashtbl.find_opt(current_store^.scopes, id);
         let token = DHExp.term_of(saved);
         let prior =
           switch (current) {
           | Some(_) => current
-          | None => Replays.find_opt(replays, token)
+          | None => Replays.find_opt(current_store^.replays, token)
           };
         let scope =
           Option.value_or_thunk(prior, ~default=() =>
@@ -629,20 +682,20 @@ let scoped_step = d =>
               || Stdlib.Hashtbl.length(scope.local_objects) > 0 =>
           /* A resumed step moves from the replay table to the active
              one. A preview must undo both halves of that move. */
-          Replays.remove(replays, token);
-          Stdlib.Hashtbl.replace(scopes, id, scope);
+          Replays.remove(current_store^.replays, token);
+          Stdlib.Hashtbl.replace(current_store^.scopes, id, scope);
           on_undo(() => {
-            Stdlib.Hashtbl.remove(scopes, id);
+            Stdlib.Hashtbl.remove(current_store^.scopes, id);
             Option.iter(prior, ~f=old =>
-              Replays.replace(replays, token, old)
+              Replays.replace(current_store^.replays, token, old)
             );
           });
         | (Some(_), false, Some(_)) =>
-          Stdlib.Hashtbl.remove(scopes, id);
-          Replays.replace(replays, token, scope);
+          Stdlib.Hashtbl.remove(current_store^.scopes, id);
+          Replays.replace(current_store^.replays, token, scope);
           on_undo(() => {
-            Replays.remove(replays, token);
-            Stdlib.Hashtbl.replace(scopes, id, scope);
+            Replays.remove(current_store^.replays, token);
+            Stdlib.Hashtbl.replace(current_store^.scopes, id, scope);
           });
         /* A continuing run that already has copies keeps its entry.
            A blocked step can resume. A run without copies or a replay
@@ -685,7 +738,7 @@ let fns: list(fn) = [
       switch (handle_of(d)) {
       | Some(h) =>
         incr(touches);
-        switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
+        switch (Stdlib.Hashtbl.find_opt(current_store^.arrays, h)) {
         | Some((_, xs)) => Some(Fresh.Exp.int(Array.length(xs)))
         | None => None
         };
@@ -947,7 +1000,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* an action of no scope (an array made outside the run, read or written) as one of the scope s */
+    /* Lift store actions into scope s. UpdateCmd is consistent with JS, so an editor command such as foreign_new can type-check here. It stays stuck because the private runner has no editor. */
 
     name: "lift_in",
     arg: Named("JS", [var("a")]),

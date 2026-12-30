@@ -62,12 +62,14 @@ module Update = {
         elab |> Substitution.in_exp(Builtins.env_init) |> Exp.replace_all_ids;
       };
     let (root, _, _) =
-      StepperBase.Stepper.calculate(
-        ~settings,
-        ~ctx,
-        ~exp=elab_subst,
-        ~ana,
-        root,
+      BuiltinsAct.with_stepper_store(Calc.get_value(elab_subst), () =>
+        StepperBase.Stepper.calculate(
+          ~settings,
+          ~ctx,
+          ~exp=elab_subst,
+          ~ana,
+          root,
+        )
       );
     {
       cached_elab_subst: elab_subst |> Calc.save,

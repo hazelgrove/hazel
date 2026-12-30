@@ -30,6 +30,8 @@ let dry_run: (unit => 'a) => 'a;
 let reset: unit => unit;
 /* Number of suspended run_in actions retaining private copies. */
 let suspended_scopes: unit => int;
+/* Carry private stepper handles across clicks on one cached expression. */
+let with_stepper_store: (DHExp.t, unit => 'a) => 'a;
 /* f run as a transaction: if a run of an action stops in it, the store is
    left as it was */
 let transaction: (unit => 'a) => 'a;
