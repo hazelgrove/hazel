@@ -132,7 +132,37 @@ module Slider: BuiltinLivelit = {
 
   /* Drawn as a value of type Html(m): the range input,
      whose handler makes the SetModel action. */
-  let view = (model: model_t, _send_action) => Html(HtmlValue.range(model));
+  let view = (model: model_t, _send_action) => {
+    open HtmlValue;
+    open IdTagged.FreshGrammar.Exp;
+    let n = Bigint.to_string(model);
+    let field = name =>
+      tuple([
+        string(name),
+        ctr(
+          "Input",
+          list_lit([
+            ctr("Title", string(name)),
+            ctr("Value", string("")),
+            ctr("OnInput", set_model_of_text),
+          ]),
+        ),
+      ]);
+    let rows = Bigint.(equal(rem(model, of_int(2)), zero))
+      ? [field("a"), field("b"), field("c")]
+      : [field("c"), field("b"), field("a")];
+    Html(
+      elem(
+        "Div",
+        [],
+        [
+          range(model),
+          elem("Output", [ctr("Value", string(n))], []),
+          ctr("Keyed", tuple([string("div"), list_lit([]), list_lit(rows)])),
+        ],
+      ),
+    );
+  };
 
   let size: Util.ProjectorShape.t = {
     vertical: Inline,
