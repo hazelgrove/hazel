@@ -1330,6 +1330,72 @@ let jit_tests = {
       },
     ),
     test_case(
+      "float identity, IEEE comparisons and integer zeros",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        module F = IdTagged.FreshGrammar;
+        let evaluate = term =>
+          Js.Unsafe.eval_string(
+            "(function($R) {"
+            ++ compiled(term)
+            ++ "})("
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        let compare = (op, x, y) =>
+          Js.to_bool(
+            evaluate(
+              Exp.fresh(BinOp(op, F.Exp.float(x), F.Exp.float(y))),
+            ),
+          );
+        let matches = (x, y) => {
+          let fn =
+            evaluate(
+              F.Exp.fn(F.Pat.float(x), F.Exp.bool(true), None, None),
+            );
+          let accepts =
+            Js.Unsafe.eval_string(
+              "(f => n => {try {return f(n)} catch (e) {if (!String(e).includes('no pattern matched')) throw e; return false}})",
+            );
+          let test = Js.Unsafe.fun_call(accepts, [|Js.Unsafe.inject(fn)|]);
+          Js.to_bool(
+            Js.Unsafe.fun_call(
+              test,
+              [|Js.Unsafe.inject(Js.number_of_float(y))|],
+            ),
+          );
+        };
+        List.iter(
+          [
+            (Float.nan, Float.nan, false),
+            (0.0, (-0.0), true),
+            ((-0.0), (-0.0), true),
+            (1.5, 1.5, true),
+          ],
+          ~f=((x, y, ieee)) => {
+            let same = Atom.equal(Float(x), Float(y));
+            check(bool, "polymorphic", same, compare(Poly(Equals), x, y));
+            check(bool, "pattern", same, matches(x, y));
+            check(bool, "IEEE", ieee, compare(Float(Equals), x, y));
+          },
+        );
+        check(
+          bool,
+          "nested floats and canonical integer zero",
+          true,
+          Js.to_bool(
+            Js.Unsafe.eval_string(
+              {|(r => !r.eq([0], [-0]) && r.eq([NaN], [NaN])
+          && [r.imul(-1,0), r.idiv(1,-2), r.b.int_mod([-4,2]), r.b.int_of_float(-0.5)].every(n=>Object.is(n,0)))(|}
+              ++ HazelJit.Runtime.source
+              ++ ")",
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
       "to_lvs pairs replace a labeled field on extension",
       `Quick,
       () => {

@@ -148,10 +148,13 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Atom(Float(f)) => number(f)
   /* (^ticket(716)) a negative number as the syntax has it, a minus before it: a model read from the program's text, before
      its run has a value (current = -1, found by the browser check on the Polygons slide) */
-  | UnOp(Int(Minus) | SInt(Minus) | Float(Minus), e) =>
+  | UnOp((Int(Minus) | SInt(Minus) | Float(Minus)) as op, e) =>
     let v = to_js(e);
     typeof(v) == "number"
-      ? number(-. Js.float_of_number(Js.Unsafe.coerce(v)))
+      ? {
+        let n = -. Js.float_of_number(Js.Unsafe.coerce(v));
+        number(op != Float(Minus) && n == 0.0 ? 0.0 : n);
+      }
       : typeof(v) == "bigint"
           ? Js.Unsafe.fun_call(Js.Unsafe.js_expr("(x => -x)"), [|v|])
           : unsupported(

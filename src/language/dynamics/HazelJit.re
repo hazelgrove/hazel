@@ -120,7 +120,9 @@ const R = {
     return tup(vs, ls);
   },
   eq(a, b) {
-    if (a === b) return true;
+    /* Atom.equal canonicalizes NaNs and distinguishes signed zero.
+       Float-specific operators still use IEEE equality. */
+    if (Object.is(a, b)) return true;
     if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
     if (Array.isArray(a)) { if (!Array.isArray(b) || a.length !== b.length) return false;
       for (let i = 0; i < a.length; i++) if (!this.eq(a[i], b[i])) return false; return true; }
@@ -136,10 +138,10 @@ const R = {
   inorm: norm,
   iadd(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a + b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) + BigInt(b)); },
   isub(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a - b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) - BigInt(b)); },
-  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
+  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r === 0 ? 0 : r; } return this.inorm(BigInt(a) * BigInt(b)); },
   ineg(a) { return typeof a === "number" ? (a === 0 ? 0 : -a) : this.inorm(-a); },
   /* toward zero, as Bigint's and BigInt's; (a - a % b) / b is exact where Math.trunc(a / b) rounds */
-  idiv(a, b) { if (b === 0 || b === 0n) this.invalid("DivideByZero"); if (typeof a === "number" && typeof b === "number") return (a - a % b) / b; return this.inorm(BigInt(a) / BigInt(b)); },
+  idiv(a, b) { if (b === 0 || b === 0n) this.invalid("DivideByZero"); if (typeof a === "number" && typeof b === "number") return (a - a % b) / b || 0; return this.inorm(BigInt(a) / BigInt(b)); },
   ipow(a, b) { if (b < 0) this.invalid("NegativeExponent"); return this.inorm(BigInt(a) ** BigInt(b)); },
   /* An operation the interpreter stops at with an error (Error: Divide by Zero, a stuck term): the compiled run stops
      too, and its caller falls back to the interpreter, which makes the stuck term (^ticket(759)) */
@@ -188,7 +190,7 @@ const R = {
     string_of_int: n => String(n), string_of_sint: n => String(n), string_of_nat: n => String(n),
     string_of_bool: b => String(b),
     float_of_int: integerFloat, float_of_sint: integerFloat, float_of_nat: integerFloat,
-    int_of_float: f => { if (!Number.isFinite(f)) invalid("int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
+    int_of_float: f => { if (!Number.isFinite(f)) invalid("int_of_float"); const t = Math.trunc(f) || 0; return Number.isSafeInteger(t) ? t : BigInt(t); },
     int_of_sint: n => n,
     int_of_string: s => { let r; try { if (s.trim() === "") throw 0; r = BigInt(s); } catch (_) { invalid("InvalidOfString"); }
       return norm(r); },
@@ -278,7 +280,7 @@ const R = {
     atan2: ([y, x]) => Math.atan2(y, x),
     float_min: ([a, b]) => Math.min(a, b), float_max: ([a, b]) => Math.max(a, b),
     int_mod: ([a, b]) => { if (b === 0 || b === 0n) invalid("DivideByZero");
-      if (typeof a === "number" && typeof b === "number") return a % b; return norm(BigInt(a) % BigInt(b)); },
+      if (typeof a === "number" && typeof b === "number") return a % b || 0; return norm(BigInt(a) % BigInt(b)); },
     /* as the interpreter's: by zero, DivideByZero */
     float_mod: ([a, b]) => b === 0 ? invalid("DivideByZero") : a % b,
     fst: p => p[0], snd: p => p[1],
@@ -385,7 +387,7 @@ let js_float = (f: float): string =>
     "(-Infinity)";
   } else {
     let s = Printf.sprintf("%.17g", f);
-    f < 0. ? "(" ++ s ++ ")" : s;
+    Float.ieee_negative(f) ? "(" ++ s ++ ")" : s;
   };
 let js_bigint = (n: Bigint.t): string => {
   let s = Bigint.to_string(n);
@@ -556,7 +558,11 @@ let rec pat =
   | Atom(SInt(n)) => ([v ++ " === " ++ js_int(Bigint.of_int(n))], [], lex)
   | Atom(Int(n))
   | Atom(Nat(n)) => ([v ++ " === " ++ js_int(n)], [], lex)
-  | Atom(Float(f)) => ([v ++ " === " ++ js_float(f)], [], lex)
+  | Atom(Float(f)) => (
+      ["Object.is(" ++ v ++ ", " ++ js_float(f) ++ ")"],
+      [],
+      lex,
+    )
   | Atom(Bool(b)) => ([v ++ " === " ++ string_of_bool(b)], [], lex)
   | Atom(String(s)) => ([v ++ " === " ++ js_string(s)], [], lex)
   | ListLit(ps) =>
