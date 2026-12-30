@@ -277,6 +277,8 @@ let editor_ignores_keys = () => {
           focus: Some(),
         }),
       ~dynamics=Language.Dynamics.Map.empty,
+      ~lines=true,
+      ~shown=true,
       Test_FormatShortcuts.editor("1"),
     )
     |> H.unsafe_convert_exn;

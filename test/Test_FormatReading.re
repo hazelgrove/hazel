@@ -915,12 +915,14 @@ let tests = [
               z,
               [Test_Editing.move_point(~row=1, ~col=10, ())],
             );
-          List.iter([Action.Pretty, Indent, Spacing], ~f=kind =>
+          List.iter(
+            [command(Action.Reformat), reindent, command(TidySpacing)],
+            ~f=fmt =>
             check(
               int,
               "place of the caret",
               caret_place(z),
-              caret_place(or_same(command(kind), z)),
+              caret_place(or_same(fmt, z)),
             )
           );
         },
