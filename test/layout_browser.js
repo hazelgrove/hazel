@@ -529,11 +529,22 @@ async function switchCalls(page) {
   }
 }
 
+// While a paste is being checked, the previous answer can still be visible.
+// Start each gesture on the expected answer to this program.
+async function programSample(page, expected) {
+  await page.waitForFunction(want => {
+    const value = document.querySelector(".program-value .sample .value");
+    return value && !value.closest(".cell.running") &&
+      value.innerText.replaceAll(/\s|\u200b/g, "") === want;
+  }, expected.replaceAll(/\s/g, ""));
+  return page.locator(".program-value .sample").first();
+}
+
 // A key pressed in stepper settings belongs to the modal. It can neither
 // edit the program behind it nor close the drawer with the modal.
 async function stepSettings(page) {
   await scratch(page, "1 + 2", "2");
-  const sample = page.locator(".program-value .sample").first();
+  const sample = await programSample(page, "3");
   await sample.locator(".value").first().click({button: "right"});
   await showSteps(sample).click();
   const steps = page.locator(".steps-drawer");
@@ -578,8 +589,8 @@ async function escapeSteps(page) {
       await focus(page, "+");
       await press("Control+e");
     }
-    const sample = page.locator(manual ? ".projector:not(.after-code) .sample" :
-      ".program-value .sample").first();
+    const sample = manual ? page.locator(".projector:not(.after-code) .sample").first() :
+      await programSample(page, "3");
     await sample.click({button: "right"});
     await showSteps(sample).click();
     await steps.locator(".step-output").first().waitFor();
@@ -608,8 +619,7 @@ async function leaveDrawer(page) {
       await scratch(page, "theorem a = true in 1 + 2", "theorem");
     } else {
       await scratch(page, "1 + 2", "2");
-      const sample = page.locator(".program-value .sample").first();
-      await sample.locator(".value").filter({hasText: "3"}).first().waitFor();
+      const sample = await programSample(page, "3");
       await sample.click({button: "right"});
       await showSteps(sample).click();
     }
@@ -680,10 +690,10 @@ async function drag(page, subject, start, measure) {
 
 async function resizeDrawers({page, scrolls}) {
   await page.setViewportSize({width: 1024, height: 640});
-  await scratch(page, "[" + Array.from({length: 15}, (_, i) => i + 11).join(", ") + "]", "11");
-  const sample = page.locator(".program-value .sample").first();
+  const list = "[" + Array.from({length: 15}, (_, i) => i + 11).join(", ") + "]";
+  await scratch(page, list, "11");
+  const sample = await programSample(page, list);
   const value = sample.locator(".value").first();
-  await value.waitFor();
   scrolls.valueHeight = await withWidths(page, value, "value");
   // A tall value has a scrollport of its own. It must also stay in view.
   await page.setViewportSize({width: 420, height: 640});
@@ -727,7 +737,7 @@ async function resizeDrawers({page, scrolls}) {
     window.proofFrames = () => { cancelAnimationFrame(frame); return positions; };
   });
   await page.keyboard.press("2");
-  await page.locator(".program-value .sample .value").filter({hasText: "12"}).first().waitFor();
+  await programSample(page, "12");
   await settle(page);
   const paints = await page.evaluate(() => proofFrames());
   assert(paints.length > 1 && paints[0].every(Number.isFinite), "measure the proof and caret");
@@ -758,8 +768,7 @@ async function refit(page, drawer) {
 async function afterCode(page) {
   for (const source of ["1\n\n", "theorem a = true in 1"]) {
     await scratch(page, source, "1");
-    const value = page.locator(".program-value .sample .value").first();
-    await value.waitFor();
+    const value = (await programSample(page, "1")).locator(".value").first();
     if (source.includes("theorem")) await page.locator(".proof-drawer .step-output").first().waitFor();
     await settle(page);
     const {end, start, proof, text} = await value.evaluate(el => {
@@ -890,8 +899,7 @@ async function drawerFont(page) {
 async function panValue({page, scrolls}) {
   await page.setViewportSize({width: 370, height: 480});
   await scratch(page, 'theorem a = true in let _ = "abcdefghij" in 1', "1");
-  const value = page.locator(".program-value .sample .value").first();
-  await value.waitFor();
+  const value = (await programSample(page, "1")).locator(".value").first();
   await page.locator(".proof-drawer .steps-bar-controls").first().waitFor();
   await settle(page);
   const box = page.locator(".code-scroll").first();
