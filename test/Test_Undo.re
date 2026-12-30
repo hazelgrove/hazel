@@ -1412,7 +1412,7 @@ let tests = (
             string,
             label ++ " keeps the settings search",
             "abc",
-            m.current.globals.settings_filter,
+            m.current.globals.live.settings_filter,
           );
         };
         let m =
