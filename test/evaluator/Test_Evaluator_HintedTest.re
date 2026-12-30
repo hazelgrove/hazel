@@ -17,7 +17,7 @@ let elaborate = (code: string): Exp.t =>
 let hints = (code: string): list(option(string)) => {
   let (_, state) =
     Evaluator.evaluate(~env=Builtins.env_init, elaborate(code));
-  TestMap.hints(EvaluatorState.get_tests(state));
+  TestMap.hints(TestMap.to_list(EvaluatorState.get_tests(state)));
 };
 
 let evaluation_elab = (code: string, expected: Exp.t) =>

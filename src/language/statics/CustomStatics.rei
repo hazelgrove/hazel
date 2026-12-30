@@ -9,7 +9,8 @@
    Statics directly, because Statics is what calls them. */
 
 /* Both report a written label on an argument of a builtin that reads its
-   arguments by position. */
+   arguments by position. A partial application takes repeated labels away, so it
+   is also given its arguments `as_written`, with all the labels to mark. */
 let custom_statics_deferred_ap:
   (
     ~annotation: IdTagged.IdTag.t,
@@ -19,6 +20,7 @@ let custom_statics_deferred_ap:
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
     StaticsBase.Map.t,
+    ~as_written: list(TupleEntry.t(Exp.t)),
     list(TupleEntry.t(Exp.t))
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);

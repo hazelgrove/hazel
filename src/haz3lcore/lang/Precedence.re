@@ -24,6 +24,11 @@ let right_associative = (level: t) => {
 
 let max: t = 0;
 
+// `M.T` qualified access (and expression-level `m.x` field access)
+// must bind tighter than the type-level postfix application `T(Int)`,
+// so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`.
+let dot = 10 |> left_associative;
+
 // ========== TYPES ==========
 // _____.a
 let type_dot = 10 |> left_associative;
@@ -36,15 +41,11 @@ let type_arrow = 13 |> right_associative;
 // Int -> _____
 // String , _____ , String
 let type_prod = 14;
-let type_binder = 15;
-// poly t -> _____
-// rec t -> _____
 
 // ======== PATTERNS =========
 // ======= EXPRESSIONS =======
 
 // $_____
-let dot = 22 |> left_associative;
 let ap = 23;
 // _____(x)
 // 5 : _____
@@ -107,6 +108,10 @@ let let_ = 45;
 
 /* Rules looser than commas so can do `case a,b | _ => ... */
 let rule_sep = 46;
+
+/* A missing operator can end a declaration, but never takes in the
+   next item past a real semicolon. */
+let mod_gap = 46;
 
 /* Module-level semicolon: looser than let/type so that
    `let x = 1; let y = 2` parses as two separate module items,
