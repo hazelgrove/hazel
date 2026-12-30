@@ -75,31 +75,45 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
    would take quadratic work at every let around a module's exports. */
 let union = (co_ctxs: list(t)): t => {
   let has_hole = List.exists(co_ctxs, ~f=c => c.has_hole);
+  let non_empty =
+    List.filter_map(co_ctxs, ~f=c =>
+      switch (c.uses) {
+      | [] => None
+      | [_, ..._] as uses => Some(uses)
+      }
+    );
   let uses =
-    switch (List.concat_map(co_ctxs, ~f=c => c.uses)) {
-    | ([] | [_]) as ctx => ctx
-    | [_, _, ..._] as bindings =>
-      module Index = Stdlib.Hashtbl;
-      let groups = Index.create(List.length(bindings));
-      let names = ref([]);
-      List.iter(bindings, ~f=((name, entries)) =>
-        switch (Index.find_opt(groups, name)) {
-        | Some(uses) => uses := [entries, ...uses^]
-        | None =>
-          let uses = ref([entries]);
-          Index.add(groups, name, uses);
-          names := [(name, uses), ...names^];
-        }
-      );
-      List.map(names^, ~f=((name, uses)) =>
-        switch (uses^) {
-        | [entries] => (name, entries)
-        | ([] | [_, _, ..._]) as many => (
-            name,
-            List.concat(List.rev(many)),
-          )
-        }
-      );
+    switch (non_empty) {
+    | [] => []
+    /* Preserve physical identity for a single one-binding co-context so
+       IncrEval.extension can recognize shared tails across nested lets. */
+    | [[_] as single] => single
+    | [_, ..._] =>
+      switch (List.concat(non_empty)) {
+      | ([] | [_]) as ctx => ctx
+      | [_, _, ..._] as bindings =>
+        module Index = Stdlib.Hashtbl;
+        let groups = Index.create(List.length(bindings));
+        let names = ref([]);
+        List.iter(bindings, ~f=((name, entries)) =>
+          switch (Index.find_opt(groups, name)) {
+          | Some(uses) => uses := [entries, ...uses^]
+          | None =>
+            let uses = ref([entries]);
+            Index.add(groups, name, uses);
+            names := [(name, uses), ...names^];
+          }
+        );
+        List.map(names^, ~f=((name, uses)) =>
+          switch (uses^) {
+          | [entries] => (name, entries)
+          | ([] | [_, _, ..._]) as many => (
+              name,
+              List.concat(List.rev(many)),
+            )
+          }
+        );
+      }
     };
   {
     uses,
