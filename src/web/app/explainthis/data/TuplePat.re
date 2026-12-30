@@ -15,10 +15,7 @@ let tuple_pat = (~n: int): form => {
   syntactic_form: tuple_pat_form,
   colorings: [],
   expandable_id:
-    Some((
-      Piece.id(tuple_pat_comma),
-      [pat("p1"), comma_pat(), pat("…")],
-    )),
+    Some((Piece.id(tuple_pat_comma), [pat("p1"), comma_pat(), pat("…")])),
   explanation: tuple_pat_explanation(~n),
   examples: [],
 };

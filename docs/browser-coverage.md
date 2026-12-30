@@ -108,8 +108,20 @@ report the `make coverage-web-diff` output alongside its findings.
 ## How it works
 
 - Every library under `src/`, and the `main` and `worker` executables, declare
-  `(instrumentation (backend bisect_ppx))`, so `--instrument-with bisect_ppx`
-  instruments the web bundle too.
+  this stanza, so `--instrument-with bisect_ppx` instruments the web bundle too:
+
+  ```dune
+  (instrumentation
+   (backend bisect_ppx --exclusions scripts/bisect.exclude)
+   (deps %{project_root}/scripts/bisect.exclude))
+  ```
+
+  A new library or executable under `src/` needs the same one.
+- `scripts/bisect.exclude` is generated at build time by
+  `scripts/gen_bisect_exclude.ml`. It leaves the serializers that
+  `[@@deriving sexp]` and `[@@deriving yojson]` generate out of the numbers,
+  here and in `make coverage`. Handwritten functions with those names stay
+  instrumented.
 - Under js_of_ocaml, bisect writes nothing at exit. The page pulls the
   counters out itself through `CoverageHook` (`src/web/util/`).
   `HAZEL_WEB_COVERAGE=1` selects the variant that calls `Bisect.Runtime`. Every

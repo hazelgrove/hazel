@@ -1,0 +1,1 @@
+let self: string;

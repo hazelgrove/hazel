@@ -26,7 +26,7 @@ let extract_line_comments = (code: string): (string, list(option(string))) => {
     | Some(first_hash) =>
       /* Look for the closing # after the first one */
       let after_first = first_hash + 1;
-      switch (Stdlib.String.index_from_opt(line, after_first, '#')) {
+      switch (String.index_from(line, after_first, '#')) {
       | Some(second_hash) =>
         let clean_line =
           String.sub(line, ~pos=0, ~len=first_hash) |> String.strip;
@@ -90,7 +90,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       let (clean_code, expected_comments) = extract_line_comments(code);
 
       /* Filter out lines with no expected probe and extract expected strings */
-      let expected_probes = expected_comments |> List.filter_map(~f=Fn.id);
+      let expected_probes = expected_comments |> List.filter_opt;
 
       /* Parse the clean code into a zipper */
       let zipper =
@@ -105,12 +105,18 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
         Segment.root_id(Segment.skel(root_segment), root_segment);
 
       /* Compute statics */
-      let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+      let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
       let (info_map, _) =
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
 
       /* Build the syntax cache with statics */
-      let syntax = CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+      let syntax =
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=true,
+          zipper,
+          ~info_map,
+          ~dyn_map=Id.Map.empty,
+        );
 
       /* Call MultiProbe to get probe term IDs using the sophisticated version.
          Use target_subterm_ids to narrow the anchor (e.g. Let/Module → def),
@@ -129,7 +135,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                   info_map,
                 )
               ) {
-              | Some(ids) => List.filter_map(~f=Fn.id, ids)
+              | Some(ids) => List.filter_opt(ids)
               | None => fail("MultiProbe returned None")
               },
           target_ids,
@@ -335,6 +341,13 @@ x # no probe #|},
 x # no probe #|},
   ),
   test_probe_placement(
+    ~name="Multi-line record of one field - probe its value",
+    ~code={|let x = ( # x #
+  brush = "a" # "a" #
+) in
+x # no probe #|},
+  ),
+  test_probe_placement(
     ~name="Single-line record - probe values not tuplabels",
     ~code={|let x = (a = 1, b = 2) in # a = 1, b = 2 #
 x # no probe #|},
@@ -472,7 +485,7 @@ th ?     # ? #|},
 ];
 
 /* MODULE SPECIAL CASES - module body items.
- * Module declarations (ModLet, ModType, ModuleMod) are not expressions
+ * Module definitions (ModLet, ModType, ModuleMod) are not expressions
  * and have no runtime value, so multi-probe skips them in favor of
  * their definition subexpressions. */
 let module_tests = [
@@ -482,7 +495,7 @@ let module_tests = [
 m.x # no probe #|},
   ),
   test_probe_placement(
-    ~name="Multi-line module - probe definition expressions, not declarations",
+    ~name="Multi-line module - probe definition expressions, not items",
     ~code=
       {|let m = { # m #
   let x = 1 + 2; # 1 + 2 #
@@ -499,7 +512,7 @@ m.x + m.y # no probe #|},
 m.x # no probe #|},
   ),
   test_probe_placement(
-    ~name="Module with type declaration - probe definition expression",
+    ~name="Module with type definition - probe definition expression",
     ~code=
       {|let m = { # m #
   type T = Int;

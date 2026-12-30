@@ -8,18 +8,18 @@ open Util;
    and each has a side effect after evaluation */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type config_type =
     | ColorScheme
     | Shortcuts;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     configs: list((config_type, CellEditor.Model.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
     int,
     list((string, option(CellEditor.Model.persistent))),
@@ -83,10 +83,10 @@ module Model = {
 
   /* The built-in source for each config slide, used as both the initial
      buffer and the baseline for "has the user changed this?". */
-  let default_source = config_type => {
+  let default_source = (config_type: config_type): PersistentZipper.t => {
     switch (config_type) {
-    | ColorScheme => ("Colors", ColorConfiguration.source)
-    | Shortcuts => ("Shortcuts", ShortcutConfiguration.source)
+    | ColorScheme => ColorConfiguration.source
+    | Shortcuts => ShortcutConfiguration.source
     };
   };
 
@@ -97,6 +97,16 @@ module Model = {
     | Shortcuts => Some(ShortcutConfiguration.expected_type)
     };
 
+  let changed = {
+    let against = ct =>
+      PersistentZipper.changed_from_source(~root=Exp, default_source(ct));
+    let colors = against(ColorScheme);
+    let shortcuts = against(Shortcuts);
+    fun
+    | ColorScheme => colors
+    | Shortcuts => shortcuts;
+  };
+
   let persist = (model: t): persistent => (
     model.current,
     List.map(
@@ -104,25 +114,11 @@ module Model = {
         ((config_type: config_type, m: CellEditor.Model.t)) => {
           let name = persistence_key(config_type);
           let current_zipper = m.editor.editor.state.zipper;
-          /* Built-in sources are text-backed and mint fresh ids on every
-             parse, so id-sensitive segment equality can never match (same
-             reasoning as ScratchMode.Scratchpad.persist). Compare the text
-             projection instead, and store nothing for an untouched slide
-             so a later change to the default is picked up. */
-          let default_text =
-            default_source(config_type)
-            |> snd
-            |> ((z: PersistentZipper.t) => z.backup_text)
-            |> StringUtil.strip_final_newline;
-          let unchanged =
-            String.equal(
-              MarkerParse.seg_to_text(
-                ~refractors=current_zipper.refractors.manuals,
-                Zipper.zip(current_zipper),
-              ),
-              default_text,
-            );
-          (name, unchanged ? None : Some(CellEditor.Model.persist(m)));
+          (
+            name,
+            changed(config_type, current_zipper)
+              ? Some(CellEditor.Model.persist(m)) : None,
+          );
         },
       model.configs,
     ),
@@ -140,12 +136,9 @@ module Model = {
         };
       (
         config_type,
-        OptUtil.get(
-          () =>
-            default_source(config_type)
-            |> snd
-            |> CellEditor.Model.from_persistent_zipper(~root=Exp),
-          m,
+        Option.value_or_thunk(m, ~default=() =>
+          default_source(config_type)
+          |> CellEditor.Model.from_persistent_zipper(~root=Exp)
         )
         |> CellEditor.Model.unpersist(~settings),
       );
@@ -158,8 +151,7 @@ module Model = {
             List.nth_exn(slides, current) |> fst,
           )
         )
-        |> Option.map(~f=fst)
-        |> Option.value(~default=0),
+        |> Option.value_map(~default=0, ~f=fst),
       configs:
         List.map(
           ~f=
@@ -171,11 +163,10 @@ module Model = {
                       ? Some(get_persistent(s)) : None,
                 slides,
               )
-              |> OptUtil.get(() =>
+              |> Option.value_or_thunk(~default=() =>
                    (
                      config_type,
                      default_source(config_type)
-                     |> snd
                      |> CellEditor.Model.from_persistent_zipper(~root=Exp)
                      |> CellEditor.Model.unpersist(~settings),
                    )
@@ -188,19 +179,18 @@ module Model = {
 
 module StoreConfig =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
+    /* Every slide untouched, i.e. None, the same shape `Model.persist`
+       gives an unedited config. Storing the built-in source as Some(..)
+       here would read as an edit wherever this is saved (`reset`, or Export
+       All of a never-visited Configuration followed by Import All), pinning
+       that copy of the default so later changes to it never arrive. */
     let default = () => (
       0,
       List.map(
-        ~f=
-          x =>
-            Model.default_source(x)
-            |> PairUtil.map_snd(
-                 CellEditor.Model.from_persistent_zipper(~root=Exp),
-               )
-            |> PairUtil.map_snd(Option.some),
+        ~f=c => (Model.persistence_key(c), None),
         Model.all_of_config_type,
       ),
     );
@@ -215,11 +205,13 @@ module StoreConfig =
    on the next load. The theme therefore has to be established here, at
    startup, with no reference to which mode is active.
 
-   Cached because the slide is a ~500-line Hazel program: parse, statics and
-   evaluate cost ~170ms, and in the app the colors normally arrive with the
-   Web Worker's evaluation result, well after the first frame. On a cache miss
-   the slide is evaluated synchronously instead of being left unthemed — once,
-   and only when the slide or the contract has changed.
+   The committed slide is not evaluated at all: its theme is a committed
+   table (ColorConfiguration.theme_of_slide). A changed one is cached, because
+   the slide is a ~500-line Hazel program whose parse, statics and evaluation
+   take hundreds of milliseconds, and in the app the colors normally arrive
+   with the Web Worker's evaluation result, well after the first frame. On a
+   cache miss it is evaluated synchronously instead of being left unthemed —
+   once, and only when the slide or the contract has changed.
 
    The cache lives in localStorage, not the IndexedDB store, because an inline
    <head> script reads it to theme the loading screen before the first paint;
@@ -241,38 +233,32 @@ let colors_source = ((_, slides): Model.persistent): PersistentZipper.t =>
       ~equal=String.equal,
     )
   ) {
-  | Some(Some({editor: {zipper, _}, _}: CellEditor.Model.persistent)) => zipper
+  | Some(Some({ editor: { zipper, _ }, _ }: CellEditor.Model.persistent)) => zipper
   | Some(None)
   | None => ColorConfiguration.source
   };
 
-/* Keyed on the slide TEXT, plus the contract's variable names.
+/* Keyed on the committed table's stamp and the slide TEXT.
 
-   Text rather than the persisted slot because the two sides disagree on
-   shape: the store's `default()` carries the built-in source as `Some(..)`
-   while `Model.persist` collapses an untouched slide to `None`. Keying the
-   slot directly makes those hash differently, and since a stale key only
-   means "recompute", the cache would have silently never hit. The contract
-   goes in so a build that adds a variable does not serve a cache that never
-   defines it. */
+   The stamp changes with the contract's variable names and with the code that
+   computes colors, as far as that moves a committed color, so a cache written
+   by an older build is not taken for this one's. It comes first: the head
+   script in index.html compares it before painting anything.
+
+   Text rather than the persisted slot, so a slot holding the built-in text
+   as `Some(..)` (e.g. one stored by an older build) keys the same as an
+   untouched `None`: both paint the same colors, and since a stale key only
+   means "recompute", keying the slot would just miss the cache. */
 let theme_key = (persistent: Model.persistent): string =>
   Printf.sprintf(
-    "%d:%d",
-    Stdlib.Hashtbl.hash(colors_source(persistent).backup_text),
-    /* Joined into one string on purpose: `Hashtbl.hash` samples only the
-       first few nodes of a list, so a name added at the end of the
-       contract would not change the hash. */
-    /* The OUTPUT contract, not the slide's field names: a field can be
-       re-pointed at different properties without its name changing, and the
-       cache has to notice. */
-    Stdlib.Hashtbl.hash(
-      String.concat(~sep=",", ColorConfiguration.all_targets),
-    ),
+    "%s:%d",
+    Lazy.force(ColorConfiguration.table_stamp),
+    Hashtbl.hash(colors_source(persistent).backup_text),
   );
 
 let apply_colors = (vars: list((string, string))): unit =>
   List.iter(
-    ~f=((var, color)) => JsUtil.set_css_variable("--" ++ var, color),
+    ~f=((var, color)) => JsUtil.set_css_custom_property("--" ++ var, color),
     vars,
   );
 
@@ -308,28 +294,42 @@ let read_theme_cache = (): option((string, list((string, string)))) =>
   |> Option.map(~f=decode_theme)
   |> Option.join;
 
+/* Paint a theme and cache it. Nothing on failure -- deliberately. A slide
+   that does not satisfy the contract, on startup or in the middle of an edit,
+   leaves the last theme up and leaves the cache holding it, so the editor
+   stays in the colors the user chose while they go and fix the slide, across
+   a reload too. Snapping to the defaults instead would hand someone a bright
+   editor to repair a dark theme in. With no cache to fall back on there is
+   nothing painted, and the literal defaults in theme-generated.css show. */
+let paint_theme = (~key: string, vars: list((string, string))): unit =>
+  if (!List.is_empty(vars)) {
+    apply_colors(vars);
+    write_theme_cache(~key, vars);
+  };
+
 /* Called before the app starts, so the first frame is already themed. */
 let apply_theme_at_startup = (): unit => {
   let persistent = StoreConfig.load();
   let key = theme_key(persistent);
+  let source = colors_source(persistent);
+  let cached = read_theme_cache();
   let vars =
-    switch (read_theme_cache()) {
+    switch (cached) {
+    /* Not for the committed slide, whose table is as quick to read. */
     | Some((cached_key, vars))
-        when String.equal(cached_key, key) && !List.is_empty(vars) => vars
-    | _ => ColorConfiguration.vars_of_source(colors_source(persistent))
+        when
+          !ColorConfiguration.is_committed(source)
+          && String.equal(cached_key, key)
+          && !List.is_empty(vars) => vars
+    | Some(_)
+    | None => ColorConfiguration.theme_of_slide(source)
     };
-  /* Nothing on failure -- deliberately. A slide that does not satisfy the
-     contract leaves the last theme the inline <head> script painted, and
-     leaves the cache holding it, so the editor stays in the colors the user
-     chose while they go and fix the slide. Snapping to the defaults instead
-     would hand someone a bright editor to repair a dark theme in, and it
-     would disagree with the in-session behaviour: `perform_side_effect` only
-     fires on a SUCCESSFUL evaluation, so a mid-edit broken slide already
-     leaves the last good theme up. With no cache to fall back on there is
-     nothing painted, and the literal defaults in variables.css show. */
-  if (!List.is_empty(vars)) {
-    apply_colors(vars);
-    write_theme_cache(~key, vars);
+  switch (vars, cached) {
+  /* The slide is no theme. The cache may be from another build, which the
+     head script does not paint: old colors are still the user's, so paint
+     them here, and leave the cache as it is. */
+  | ([], Some((_, last))) => apply_colors(last)
+  | _ => paint_theme(~key, vars)
   };
 };
 
@@ -348,9 +348,10 @@ let apply_theme_at_startup = (): unit => {
 let applied_theme: ref(option(Language.Exp.t)) = ref(None);
 
 let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
-  let vars = ColorConfiguration.css_vars_of_value(value);
-  apply_colors(vars);
-  write_theme_cache(~key=theme_key(Model.persist(model)), vars);
+  paint_theme(
+    ~key=theme_key(Model.persist(model)),
+    ColorConfiguration.css_vars_of_value(value),
+  );
   applied_theme := Some(value);
 };
 
@@ -378,7 +379,7 @@ let perform_side_effect =
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
     | SwitchConfig(int)
@@ -397,7 +398,9 @@ module Update = {
     switch (action) {
     | CellAction(a) =>
       switch (a) {
-      | CellEditor.Update.ResultAction(UpdateResult(ResultOk({result, _}))) =>
+      | CellEditor.Update.ResultAction(
+          UpdateResult(ResultOk({ result, _ })),
+        ) =>
         let (config_type, _) = Model.get_current_config(model);
         perform_side_effect(~schedule_global, model, config_type, result);
       // Continue with normal cell update
@@ -422,7 +425,7 @@ module Update = {
       })
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
-      let (_, source) = Model.default_source(config_type);
+      let source = Model.default_source(config_type);
       Updated.return({
         ...model,
         configs:
@@ -488,14 +491,14 @@ module Update = {
         /* the Shortcuts slide is checked against the known action set */
         ~ana=?Model.expected_type(config_type),
         ~queue_worker,
-        ~stitch=x => x,
+        ~stitch=Fn.id,
         ed,
       );
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
     EvalRequest.request(
       worker_request^,
-      ~pos_of_key=key => key,
+      ~pos_of_key=Fn.id,
       ~dispatch,
       ~on_timeout=
         List.iter(~f=((key, _)) =>
@@ -525,7 +528,7 @@ module Update = {
 module Selection = {
   open Cursor;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CellEditor.Selection.t)
     | TextBox;
@@ -577,6 +580,7 @@ module View = {
           | _ => None
           },
         ~locked=false,
+        ~lines=true,
         List.nth_exn(model.configs, model.current) |> snd,
       ),
     ];
