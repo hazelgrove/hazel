@@ -944,6 +944,13 @@ let grout_tests = [
     ~acts=string_to_ltr_actions("1 1") @ mv_l(2),
     ~indicated="~ [R,S]",
   ),
+  /* 2770/F9: With the caret between an operand and concave grout (`1|⊔"a"`),
+     inward bias picks the inner operand `1` on the left, not the multi-hole. */
+  ind_acts(
+    ~name="Operand left, concave grout right (no space): operand indicated",
+    ~acts=string_to_ltr_actions("1\"a\"") @ mv_l(4),
+    ~indicated="1 [L,S]",
+  ),
   /* Between operator and operand: inward bias picks operand (Convex) */
   ind_acts(
     ~name="Operator left, operand right: inward picks operand",
