@@ -1843,7 +1843,7 @@ let take_in_before = (~has_first, before: t): option((Tile.t, t)) => {
     };
   /* `inside` is the form that is passed, from its last delimiter to its first. */
   let rec go = (~inside=None, passed, before) => {
-    incr(pieces_searched);
+
     switch (before, inside) {
     | ([Piece.Tile(t) as p, ...before], Some(id)) =>
       let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
