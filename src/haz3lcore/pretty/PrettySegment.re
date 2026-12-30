@@ -102,7 +102,7 @@ let rec piece_width = (p: Piece.t): int =>
        For complete tiles this is the full label; for single-shard
        pieces from decomposition it's just the shard's token. */
     let label_w =
-      List.sum((module Int), Tile.effective_label(t), ~f=Token.length);
+      List.sum((module Int), Tile.effective_label(t), ~f=Token.columns);
     /* Keyword-delimited children take a space on each side when flat;
        tight delimiters `(…)`, `[…]`, `{…}`, `@<…>` do not. */
     let child_pad =
@@ -116,7 +116,7 @@ let rec piece_width = (p: Piece.t): int =>
       );
     label_w + children_w;
   | Grout(_) => 1
-  | Secondary(s) => Secondary.length(s)
+  | Secondary(s) => Secondary.columns(s)
   | Projector(_) => 10
   }
 and segment_flat_width = (seg: Segment.t): int => {
@@ -779,10 +779,10 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
               && Tile.is_complete(ft) =>
           let prefix_w =
             2
-            + Token.length(Tile.token(t, 0))
+            + Token.columns(Tile.token(t, 0))
             + segment_flat_width(pat_child)
             + 2
-            + Token.length(Tile.token(t, 1))
+            + Token.columns(Tile.token(t, 1))
             + 2;
           let header_w = piece_width(Tile.to_piece(ft));
           prefix_w + header_w <= s.width - 12 ? Some((ft, fun_body)) : None;

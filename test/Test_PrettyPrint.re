@@ -194,6 +194,16 @@ z * 2|},
 + 5|},
     (),
   ),
+  test_format_seg(
+    ~name="Wide Unicode strings count display columns toward width",
+    ~width=40,
+    ~input={|("日本語日本語日本語日本語日本語", "日本語日本語日本語日本語日本語")|},
+    ~expected={|(
+  "日本語日本語日本語日本語日本語",
+  "日本語日本語日本語日本語日本語"
+)|},
+    (),
+  ),
 ];
 
 /* === Delimiters (parens, brackets) === */
