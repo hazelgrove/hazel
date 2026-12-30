@@ -37,6 +37,9 @@ type t = {
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s and `@<…>` that implicit quantification
+     inserts, dimmed; see ImplicitQuantification. */
+  show_implicit_quantifiers: bool,
   selection_chunkiness: bool,
   evaluation: Evaluation.t,
 };
