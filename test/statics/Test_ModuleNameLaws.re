@@ -1291,18 +1291,27 @@ let leads_back_between = d => {
   };
 };
 
-/* A type that comes to the limit of unfolding has an error, and no other
-   notices the limit. */
+/* A type that comes to the limit of unfolding has an error each time that it is
+   checked, and no other notices the limit. */
 let holds_at_any_limit = d => {
   let errors_at = (limit, source) => {
-    Unfolding.limit := limit;
     let before = Unfolding.stopped^;
     let errors =
-      Exn.protect(
-        ~f=() => check(source).errors,
-        ~finally=() => Unfolding.limit := Unfolding.default_limit,
-      );
-    (errors, Unfolding.stopped^ > before);
+      Test_Statics_Prelude.(
+        at_limit(limit, () =>
+          errors_each_time(Test_ModuleDesign.read(source))
+        )
+      )
+      |> List.map(~f=String.concat(~sep="\n"));
+    List.iteri(List.tl_exn(errors), ~f=(i, again) =>
+      expect(
+        source,
+        fmt("the same errors with a limit of %d at check %d", limit, i + 2),
+        List.hd_exn(errors),
+        again,
+      )
+    );
+    (List.hd_exn(errors), Unfolding.stopped^ > before);
   };
   List.iter(
     [
@@ -1317,21 +1326,15 @@ let holds_at_any_limit = d => {
         List.map([5, 10], ~f=limit => (limit, errors_at(limit, source)));
       let (usual, _) = errors_at(Unfolding.default_limit, source);
       List.iter(low, ~f=((limit, (errors, is_stopped))) =>
-        if (is_stopped) {
-          if (!
-                List.exists(
-                  errors,
-                  ~f=String.is_substring(~substring="come to an end"),
-                )) {
-            fail(source, fmt("no error at the limit of %d", limit));
-          };
-        } else {
+        if (!is_stopped) {
           expect(
             source,
             fmt("the same errors with a limit of %d", limit),
-            String.concat(~sep="\n", usual),
-            String.concat(~sep="\n", errors),
+            usual,
+            errors,
           );
+        } else if (!String.is_substring(errors, ~substring="come to an end")) {
+          fail(source, fmt("no error at the limit of %d", limit));
         }
       );
     },

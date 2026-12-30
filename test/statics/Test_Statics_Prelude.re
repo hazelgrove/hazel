@@ -870,3 +870,23 @@ let text_without_tag_ids = (text: string): string =>
     [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
     |> String.concat(~sep="~")
   };
+
+/* The errors of [term] each time it is checked, as the same objects in another
+   program, like what is around an edit. */
+let errors_each_time =
+    (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t): list(list(string)) =>
+  List.init(4, ~f=n =>
+    Seq(Exp.fresh(Atom(Int(Bigint.of_int(n)))), term)
+    |> Exp.fresh
+    |> Statics.mk(CoreSettings.on, ctx)
+    |> fst
+    |> Haz3lcore.ErrorPrint.all
+  );
+
+/* With another limit on how deep types are unfolded. */
+let at_limit = (limit: int, run: unit => 'a): 'a => {
+  Unfolding.limit := limit;
+  Exn.protect(~f=run, ~finally=() =>
+    Unfolding.limit := Unfolding.default_limit
+  );
+};

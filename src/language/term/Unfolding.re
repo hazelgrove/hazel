@@ -39,6 +39,9 @@ let one_more =
     : 'a =>
   if (limit^ <= of_^) {
     is_unmarked := true;
+    /* What is found with it unknown is not kept: it would come back without the
+       error. */
+    incr(refused);
     otherwise();
   } else if (is_over^) {
     incr(refused);

@@ -255,6 +255,195 @@ let has_no_errors = src =>
     List.length(errors(statics(parse_menhir_exp(src)))),
   );
 
+/* A type past the limit of unfolding, and a use of it. Its error has to come at
+   every check: what is found by taking it for unknown is not kept without it. */
+let past_the_limit = {
+  let chain =
+    List.init(20, ~f=i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i))
+    |> String.concat;
+  let definition = Printf.sprintf("type T = (c0=Int%s) in ", chain);
+  let at_each_check = (name, errors_each_time) =>
+    List.map(
+      [
+        ("right", "let f : T..c20 -> Int = fun _ -> 0 in let _ = f([]) in 1"),
+        (
+          "wrong",
+          "let f : T..c20 -> Int = fun _ -> 0 in let _ = f(true) in 1",
+        ),
+        ("wrong, of an entry before it", "let v : T..c18 = true in 1"),
+        (
+          "wrong, of an entry that takes it",
+          "let f : (T..c20, T..c2) -> Int = fun _ -> 0 in let _ = f((1, true)) in 1",
+        ),
+      ],
+      ~f=((use, text)) =>
+      Alcotest.test_case(
+        "a type past the limit, " ++ name ++ ": a use that is " ++ use,
+        `Quick,
+        () => {
+          let errors = at_limit(10, () => errors_each_time(text));
+          let first = List.hd_exn(errors);
+          Alcotest.(check(bool))(
+            String.concat(~sep="\n", first),
+            true,
+            List.exists(
+              first,
+              ~f=String.is_substring(~substring="come to an end"),
+            ),
+          );
+          Alcotest.(check(list(list(string))))(
+            text,
+            List.map(errors, ~f=_ => first),
+            errors,
+          );
+        },
+      )
+    );
+  let in_a_signature =
+    Alcotest.test_case(
+      "a signature with types past the limit, checked four times",
+      `Quick,
+      () => {
+        let entries =
+          List.init(20, ~f=i =>
+            Printf.sprintf(
+              "type c%d=[S..c%d]; let v%d : S..c%d",
+              i + 1,
+              i,
+              i + 1,
+              i + 1,
+            )
+          )
+          |> String.concat(~sep="; ");
+        List.iter(
+          ["[v, true]", "f(v)", "case v | [a] => a | _ => 1 end"],
+          ~f=text => {
+            let errors =
+              at_limit(
+                10,
+                () => {
+                  let (ctx, _) =
+                    annotation(
+                      Printf.sprintf(
+                        "type S = {type c0=Int; %s} in fun (f : S -> Int, v : S) -> ?",
+                        entries,
+                      ),
+                    );
+                  errors_each_time(~ctx, parse_menhir_exp(text));
+                },
+              );
+            Alcotest.(check(list(list(string))))(
+              text,
+              List.map(errors, ~f=_ => List.hd_exn(errors)),
+              errors,
+            );
+          },
+        );
+      },
+    );
+  [in_a_signature]
+  @ at_each_check("checked four times", text =>
+      errors_each_time(parse_menhir_exp(definition ++ text))
+    )
+  @ at_each_check("checked four times in one scope", text => {
+      let (ctx, _) = annotation(definition ++ "?");
+      errors_each_time(~ctx, parse_menhir_exp(text));
+    })
+  @ at_each_check("and three keys", text => {
+      let z =
+        Test_Editing.parse_zipper("let k = 1¦ in " ++ definition ++ text);
+      let typed =
+        List.folding_map(
+          ["2", "3", "4"],
+          ~init=z,
+          ~f=(z, key) => {
+            let z = EditorWork.perform(z, [Insert(key)]);
+            (z, z);
+          },
+        );
+      List.map([z, ...typed], ~f=z =>
+        Haz3lcore.ErrorPrint.all(EditorWork.statics(z).info_map)
+      );
+    });
+};
+
+/* Going through two types at once, or looking for a function in one, takes more
+   of the stack at each step than a normal form does. Their steps count for it:
+   the longer of these chains would come to the end of a browser's stack. */
+let levels_of_a_step = {
+  let chain = (name, last, n) =>
+    Printf.sprintf(
+      "type %s = (%s, s%d=([%s], %s..s0)) in ",
+      name,
+      List.init(n, ~f=i =>
+        Printf.sprintf("s%d=([%s..s%d], %s..s0)", i, name, i + 1, name)
+      )
+      |> String.concat(~sep=", "),
+      n,
+      last,
+      name,
+    );
+  let both = n => chain("A", "Int", n) ++ chain("B", "String", n);
+  let row = (~speed=`Quick, name, program, said) =>
+    Alcotest.test_case(name, speed, () =>
+      Alcotest.(check(bool))(
+        said,
+        true,
+        statics(parse_menhir_exp(program))
+        |> Haz3lcore.ErrorPrint.all
+        |> List.exists(~f=String.is_substring(~substring=said)),
+      )
+    );
+  /* [a] is used 24 calls further on, and [c] nowhere. */
+  let calls = (a, c) =>
+    Printf.sprintf(
+      "type R = {%s; type s24(a, c) = (a, R..s0(a, c))} in fun (x : R..s0(Int, Int)) -> (x : R..s0(%s, %s))",
+      List.init(24, ~f=i =>
+        Printf.sprintf("type s%d(a, c) = [R..s%d(a, c)]", i, i + 1)
+      )
+      |> String.concat(~sep="; "),
+      a,
+      c,
+    );
+  [
+    Alcotest.test_case(
+      "an argument that is used nowhere in 24 calls", `Slow, () =>
+      Alcotest.(check(list(string)))(
+        "no error",
+        [],
+        statics(parse_menhir_exp(calls("Int", "Bool")))
+        |> Haz3lcore.ErrorPrint.all,
+      )
+    ),
+    row(
+      ~speed=`Slow,
+      "an argument that is used after 24 calls",
+      calls("Bool", "Int"),
+      "inconsistent",
+    ),
+    row(
+      "two types that differ after 50 entries",
+      both(50) ++ "fun (x : A..s0) -> (x : B..s0)",
+      "inconsistent",
+    ),
+    row(
+      "two types that differ after 95 entries",
+      both(95) ++ "fun (x : A..s0) -> (x : B..s0)",
+      "come to an end",
+    ),
+    row(
+      "a function after 100 entries",
+      chain("A", "Int -> Int", 100) ++ "fun (x : A..s0) -> x == x",
+      "has no equality",
+    ),
+    row(
+      "a function after 200 entries",
+      chain("A", "Int -> Int", 200) ++ "fun (x : A..s0) -> x == x",
+      "come to an end",
+    ),
+  ];
+};
+
 let tests = (
   "Statics.TypeLoops",
   [
@@ -456,5 +645,7 @@ let x : mk(1).T = mk(1).cur in x|},
           )
         )
       ),
-    ]),
+    ])
+  @ past_the_limit
+  @ levels_of_a_step,
 );

@@ -5298,7 +5298,11 @@ and is_recursive = (of_: opened, key: entry_key): bool =>
           stack := [(start, key), ...stack^];
           let low = ref(start);
           let self = ref(false);
-          references(of_, key, next =>
+          /* All of them before any is followed, which takes less of the stack
+             than from within the type that they are in. */
+          let next = ref([]);
+          references(of_, key, key => next := [key, ...next^]);
+          List.iter(List.rev(next^), ~f=next =>
             if (equal_entry_key(next, key)) {
               self := true;
             } else {
@@ -7703,6 +7707,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
   let rested = ref(0);
   let rec go =
           (
+            ~level,
             ~mode,
             ~aliases,
             ~seen,
@@ -7716,7 +7721,17 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     on_visit(ty);
     let is_long = TypWalk.is_long(visits);
     let inspect = () =>
-      inspect(~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty);
+      inspect(
+        ~level,
+        ~mode,
+        ~aliases,
+        ~seen,
+        ~known,
+        ~visits,
+        ~resting,
+        ctx,
+        ty,
+      );
     let supplied =
       Option.bind(
         var_of(ty),
@@ -7745,11 +7760,14 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
       };
     };
   }
-  and inspect = (~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
-    let visit = go(~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx);
+  and inspect =
+      (~level, ~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
+    let go_inside = go(~level=level + 1);
+    let visit =
+      go_inside(~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx);
     let under = (tp, t) => {
       let (ctx, tp, t) = under_binder(ctx, tp, t);
-      go(
+      go_inside(
         ~mode,
         ~aliases,
         ~seen,
@@ -7786,7 +7804,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
           incr(rested);
           None;
         } else {
-          go(
+          go_inside(
             ~mode,
             ~aliases=Ctx.TyVarMap.set(aliases, ~key=x, ~data=()),
             ~seen,
@@ -7854,7 +7872,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
                   let x = TyVar.at("argument", Binder(Id.mk()));
                   let in_equation =
                     lazy(
-                      go(
+                      go_inside(
                         ~mode=`Equation,
                         ~aliases,
                         ~seen=[],
@@ -7884,9 +7902,13 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
             switch (unfold_once(inner, instance_at(instance, vars))) {
             | Some(body) =>
               Unfolding.one_more(
+                /* Three of them take as much of the stack as two of a normal
+                   form. */
+                ~levels=max(1, (2 * level + 2) / 3),
                 ~otherwise=() => None,
                 () =>
                   go(
+                    ~level=0,
                     ~mode,
                     ~aliases,
                     ~seen=[(head, flags), ...seen],
@@ -7975,7 +7997,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
           | `Equality =>
             /* In a declaration the predicate on an argument changes.
                Start its own cache and recursive call history. */
-            go(
+            go_inside(
               ~mode=`Equation,
               ~aliases,
               ~seen=[],
@@ -7991,6 +8013,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     };
   };
   go(
+    ~level=0,
     ~mode,
     ~aliases=Ctx.TyVarMap.empty,
     ~seen=[],
@@ -8049,7 +8072,12 @@ type demand = {
   definition: t,
   mutable used: usage,
   mutable round: int,
+  /* How often it was found to have other parameters than before. */
+  mutable grown: int,
 };
+/* How many calls are gone through inside one another, in what a browser's stack
+   has left below a long meet. */
+let max_calls_inside = 20;
 
 /* Which parameters of a recursive type or one of its entries matter.
 
@@ -8320,6 +8348,7 @@ let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
       definition,
       used: none,
       round: 0,
+      grown: 0,
     };
     let whole = demand(root.body);
     let entries = lazy(Hashtbl.Poly.create());
@@ -8345,12 +8374,25 @@ let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
       };
     let round = ref(0);
     let changed = ref(false);
+    /* How many calls this one is inside of, and those too deep for the stack:
+       they are read from the top, in the same round. If one is found to use
+       more than was said, that is a change like any other. */
+    let depth = ref(0);
+    let too_deep = ref([]);
+    /* How many of those nothing was known of yet. */
+    let unread = ref(0);
     let rec use = (path, args) => {
       let d = ask(path, args);
-      if (d.round >= 0 && d.round != round^) {
+      if (d.round >= 0 && d.round != round^ && depth^ >= max_calls_inside) {
+        too_deep := [(path, args), ...too_deep^];
+        if (d.round == 0) {
+          incr(unread);
+        };
+      } else if (d.round >= 0 && d.round != round^) {
         let first = d.round == 0;
         d.round = round^;
         let before = d.used;
+        incr(depth);
         let found =
           go(
             ~scope=root.scope,
@@ -8359,10 +8401,15 @@ let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
             ~visits=TypWalk.under([name], visits),
             d.definition,
           );
+        decr(depth);
         let found = outside(found, [name]);
-        /* A function that acquires more parameters on the next
-           round is a loop such as `rec T -> abs a -> T`. */
         if (!first && List.length(before.params) != List.length(found.params)) {
+          d.grown = d.grown + 1;
+        };
+        /* A function that acquires more parameters on the next
+           round is a loop such as `rec T -> abs a -> T`, unless they are of a
+           call that was not read before. */
+        if (d.grown > unread^) {
           d.round = (-1);
           d.used = none;
           changed := true;
@@ -8380,6 +8427,15 @@ let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
       incr(round);
       changed := false;
       let used = use(path, args);
+      let rec use_rest = () =>
+        switch (too_deep^) {
+        | [] => ()
+        | [(path, args), ...rest] =>
+          too_deep := rest;
+          ignore(use(path, args): usage);
+          use_rest();
+        };
+      use_rest();
       changed^ ? last() : used;
     };
     last();
@@ -8862,6 +8918,7 @@ let member_application = ty => {
    is gone through again, this time with nothing assumed to be so in it
    ([as_both]), so that all of it is made.
 
+   [level]: how many types it is inside of since the last step of unfolding.
    [at_top]: nothing recursive has been looked into yet. [bound]: the variables
    bound on the way, those that ctx grew by.
 
@@ -8874,6 +8931,7 @@ let rec meet_within =
           ~known: known,
           ~assumed: list(hypothesis),
           ~growing: int,
+          ~level: int,
           ~at_top: bool,
           ~as_both: bool,
           ~bound: list(TyVar.t),
@@ -8918,6 +8976,7 @@ let rec meet_within =
       ~known,
       ~assumed,
       ~growing,
+      ~level,
       ~at_top,
       ~as_both,
       ~bound,
@@ -8933,6 +8992,7 @@ and meet_terms =
       ~known: known,
       ~assumed: list(hypothesis),
       ~growing: int,
+      ~level: int,
       ~at_top: bool,
       ~as_both: bool,
       ~bound: list(TyVar.t),
@@ -8942,7 +9002,15 @@ and meet_terms =
     )
     : option(met) => {
   let meet_under =
-    meet_within(~work, ~known, ~assumed, ~growing, ~at_top, ~as_both);
+    meet_within(
+      ~work,
+      ~known,
+      ~assumed,
+      ~growing,
+      ~level=level + 1,
+      ~at_top,
+      ~as_both,
+    );
   let meet = meet_under(~bound);
   let spend = (cost: int) => work := work^ - cost;
   if (growing > 0) {
@@ -9328,6 +9396,7 @@ and meet_terms =
               ~as_both,
               ~assumed=[Instance(pair), ...assumed],
               ~growing,
+              ~level=0,
               ~bound,
               bind_apart(ctx, tp),
               ty1',
@@ -9339,6 +9408,9 @@ and meet_terms =
               growing > 0
                 ? meet_definitions()
                 : Unfolding.one_more(
+                    /* Each with one for the step: a meet of two types takes
+                       more of the stack than the normal form of one. */
+                    ~levels=level + 1,
                     /* The two are taken to agree. */
                     ~otherwise=
                       () => Some(is_first(temp(Unknown(Internal)))),
@@ -9440,6 +9512,7 @@ and meet_terms =
         ~known,
         ~assumed,
         ~growing,
+        ~level=level + 1,
         ~at_top=false,
         ~as_both,
         ~bound=TPat.tyvars_of(tp) @ bound,
@@ -9680,6 +9753,7 @@ and meet_terms =
                 ~as_both,
                 ~assumed=[Family(fn1, fn2, arities), ...assumed],
                 ~growing,
+                ~level=level + 1,
                 ~bound,
                 ctx,
                 def1,
@@ -10316,6 +10390,7 @@ let found_meet =
         ~known,
         ~assumed=[],
         ~growing=0,
+        ~level=0,
         ~at_top=true,
         ~as_both=true,
         ~bound=[],
