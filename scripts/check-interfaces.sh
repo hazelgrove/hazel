@@ -32,7 +32,7 @@ src/language/Id.re
 src/haz3lcore/Id.re
 src/haz3lcore/lang/Sort.re
 src/haz3lcore/lang/Token.re
-src/haz3lcore/tiles/Label.re
+src/haz3lcore/tiles/FormLabel.re
 src/language/derivation/Drv.re
 src/language/dynamics/DHPat.re
 src/language/term/TempGrammar.re

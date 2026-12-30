@@ -4,8 +4,8 @@ Piping the formatted program to another command must leave diagnostics behind.
   let x = f ⧖ y in
   x
 
-Tutorials can also log notes at startup. Match just the CLI note and allow
-the parser's explanation to change while keeping the excerpt on the same line.
+Match just the CLI note and allow the parser's explanation to change while
+keeping the excerpt on the same line.
 
   $ sed -n 's/^SLOW PARSE (cli, .* | head: /head: /p' notes
   head: let x = f y in\nx

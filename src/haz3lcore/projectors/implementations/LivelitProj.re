@@ -41,9 +41,7 @@ module Shape = {
     | Fun(_)
     | TypFun(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -107,6 +105,7 @@ module Shape = {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Label(_)
     | Drv(_)
     | Any () =>
       print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
@@ -132,6 +131,7 @@ module M: Projector = {
     | Some(InfoMod(_))
     | Some(InfoSig(_))
     | Some(InfoMPat(_))
+    | Some(InfoLabel(_))
     | Some(Secondary(_))
     | None => None
     };
@@ -156,6 +156,7 @@ module M: Projector = {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Label(_)
     | Drv(_)
     | Any () => None
     };

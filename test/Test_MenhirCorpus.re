@@ -8,16 +8,12 @@ open Language;
    reason; the goal is an empty list. Cases are `Slow: the editor parse
    dominates and the menhir side is negligible.
 
-   Parses via `Parser.to_segment`, not `Parser.to_zipper`. to_zipper is the
-   definitional editor parse — it replays what the editor does per keystroke —
-   and to_segment is an optimization over it, so this pins menhir against the
-   optimized path. They agree corpus-wide today; asserting that invariant costs
-   about as much as using to_zipper here would, so it belongs in a periodic run
-   rather than per-PR.
+   Compare loading, typing as a file and typing as a paste. Both typing
+   paths set settled pieces aside. Test_ParserPieces checks them against
+   settling the whole text after every key, on generated programs.
 
-   Runs when the corpus is reachable (repo root or test dir cwd, as with
-   `bash test/run_node.sh test MenhirCorpus`); skips silently otherwise
-   (sandboxed dune runtest). */
+   Run from the repository root or test directory. A missing corpus fails
+   the test. */
 
 /* The docs/B2T2 slide corpus shares Test_FastParseCorpus's ledger:
    those .hz files exercise grammar the menhir parser lacks yet (they
@@ -50,11 +46,7 @@ let corpus_roots = [
   "../../hazel-programs",
 ];
 
-/* Strict on parens: the two parsers agree on Parens placement (verified
-   corpus-wide — every previous loose-mode reliance was actually the
-   Projector-unwrap half of the old bundled flag). ignore_projectors
-   because the menhir grammar erases ^^triggers, so its terms never carry
-   the Projector wrappers MakeTerm produces for them. */
+/* Menhir erases projector wrappers. Keep ordinary parentheses significant. */
 let equal_terms =
   Equality.(
     equality({
@@ -64,16 +56,21 @@ let equal_terms =
       exp
   );
 
+let read_as_file = text =>
+  Parser.to_zipper(~loading=true, ~root=Exp, text)
+  |> Option.map(~f=z =>
+       MakeTerm.go(Zipper.unselect_and_zip(~erase_buffer=true, z)).term
+     );
+
+/* Menhir must agree with what loading reads and with what typing does. */
+let typed_as_file = (text, typed, file) =>
+  Option.exists(read_as_file(text), ~f=equal_terms(file))
+  && equal_terms(typed, file);
+
 let check_file = (path: string): unit => {
-  /* Normalize as the load path does, rather than String.trim: that is the
-     form the editor ever sees, and it lets ParsedCorpus share the parse with
-     DocSlides.ReparseBackuptext, which checks the same programs. */
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
-  let mk =
-    ParsedCorpus.to_segment(~root=Exp, txt)
-    |> Option.map(~f=seg => MakeTerm.go(seg).term);
   let mh =
-    switch (MenhirParser.Interface.parse_program(txt)) {
+    switch (FastParse.parse_program(txt)) {
     | ast =>
       Ok(
         Grammar.map_exp_annotation(
@@ -85,26 +82,64 @@ let check_file = (path: string): unit => {
     };
   let gap =
     List.Assoc.find(known_gaps, path |> Filename.basename, ~equal=Poly.equal);
-  switch (mk, mh, gap) {
-  | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
-  | (Some(mk), Ok(mh), None) =>
-    check(bool, "menhir == maketerm: " ++ path, true, equal_terms(mk, mh))
-  | (Some(_), Error(err), None) =>
-    fail("menhir rejects " ++ path ++ ": " ++ err)
-  | (None, _, None) => () /* editor parser rejects it too; out of scope */
+  let typed = () => Parser.to_segment(~root=Exp, txt);
+  switch (mh, gap) {
+  | (_, Some(_reason)) => ()
+  | (Ok(mh), None) =>
+    let loaded =
+      PersistentZipper.parse_text(~source=path, ~root=Exp, txt)
+      |> Option.value_exn;
+    check(
+      bool,
+      "menhir == loaded: " ++ path,
+      true,
+      equal_terms(MakeTerm.from_zip_for_sem(loaded, ~root=Exp).term, mh),
+    );
+    switch (typed()) {
+    | None => fail("typing rejects " ++ path)
+    | Some(seg) =>
+      check(
+        bool,
+        "menhir == maketerm: " ++ path,
+        true,
+        equal_terms(MakeTerm.go(seg).term, mh),
+      )
+    };
+  | (Error(err), None) =>
+    if (Option.is_some(read_as_file(txt)) || Option.is_some(typed())) {
+      fail("menhir rejects " ++ path ++ ": " ++ err);
+    }
   };
 };
 
+/* Only the invocation pair may differ between typing and reading a file. */
+let probe_parentheses =
+  test_case(
+    "a probe keeps explicit parentheses",
+    `Quick,
+    () => {
+      let text = "^^probe(1 + 2)";
+      let typed = Parser.to_term(text, ~root=Exp) |> Option.value_exn;
+      let agrees = file => typed_as_file(text, typed, AtOnce.exp(file));
+      check(bool, "invocation pair", true, agrees("1 + 2"));
+      check(bool, "extra pair inside", false, agrees("1 + (2)"));
+      check(bool, "different operand", false, agrees("1 + 3"));
+    },
+  );
+
 let tests = (
   "MenhirCorpus",
-  {
+  [probe_parentheses]
+  @ {
     let files =
       corpus_roots
       |> List.concat_map(~f=ParsedCorpus.find_hz)
       |> List.dedup_and_sort(~compare=Poly.compare);
     switch (files) {
     | [] => [
-        test_case("corpus unavailable (sandboxed run)", `Quick, () => ()),
+        test_case("corpus unavailable", `Quick, () =>
+          fail("no .hz file under hazel-programs")
+        ),
       ]
     | files =>
       List.map(

@@ -55,10 +55,6 @@ let fake_browser = {|
     };
     this.send = function (body) { request.body = String(body); requests.push(request); };
   };
-  /* An import paints the imported color scheme on the page. js_of_ocaml keeps
-     `document` as it was when the tests loaded, so add to it. */
-  var root = globalThis.document.documentElement;
-  globalThis.document.documentElement = { style: { setProperty: function () {} } };
   globalThis.__fake_browser = {
     log: function () { return log.join("\n"); },
     kv: function () { return JSON.stringify(kv); },
@@ -67,7 +63,6 @@ let fake_browser = {|
     requests: function () { return JSON.stringify(requests); },
     restore: function () {
       Object.assign(globalThis, before);
-      globalThis.document.documentElement = root;
       delete globalThis.__fake_browser;
     }
   };
@@ -157,28 +152,19 @@ let log_text = (): string => {
   log^;
 };
 
-/* What a mode's Export Submission writes to its file. The download itself
-   needs a DOM, so it fails here. */
-let submission =
-    (export: (~globals: Globals.t) => unit, model: Logged.Model.t): string => {
-  let exported = ref(None);
-  let globals: Globals.t = {
-    ...model.current.current.globals,
-    get_log_and: Log.get_and,
-    export_all: (~settings, ~instructor_mode, ~log) => {
-      let data = Export.export_all(~settings, ~instructor_mode, ~log);
-      exported := Some(Yojson.Safe.to_string(data));
-      data;
-    },
-  };
-  switch (export(~globals)) {
-  | () => ()
-  | exception exn when Option.is_none(exported^) => raise(exn)
-  | exception _ => ()
-  };
-  Option.value_exn(exported^);
+/* Exercises, Tutorial and Log Control all call Page.Store.export_submission.
+   Capture the JSON that goes to JsUtil.download_json. */
+let submission = (model: Logged.Model.t): string => {
+  let page = model.current.current;
+  Page.Store.save(page);
+  let settings = page.globals.settings;
+  Export.export_all(
+    ~settings=settings.core,
+    ~instructor_mode=settings.instructor_mode,
+    ~log=log_text(),
+  )
+  |> Yojson.Safe.to_string;
 };
-let exercise_submission = submission(ExercisesMode.Update.export_submission);
 
 let current_chat = (model: Logged.Model.t): Chat.Model.t =>
   switch (model.current.current.editors) {
@@ -283,7 +269,7 @@ let old_submission = (): string => {
   let model = reload() |> apply(_, set_key(key)) |> ask_for_key;
   let model = apply(model, Save);
   let exported =
-    exercise_submission(model)
+    submission(model)
     |> Yojson.Safe.from_string
     |> Export.all_of_yojson;
   let old =
@@ -376,11 +362,7 @@ let tests = (
           Chat.Utils.current_tail(current_chat(model)).content,
         );
 
-        check_absent("exercise submission", exercise_submission(model));
-        check_absent(
-          "tutorial submission",
-          submission(TutorialsMode.Update.export_submission, model),
-        );
+        check_absent("submission", submission(model));
         check_absent("log export", log_text());
         /* As stored: reading the log also cleans it */
         check_absent("stored log", ask_browser("log"));
@@ -709,7 +691,7 @@ let tests = (
           String.is_substring(log, ~substring="(Insert kept)"),
         );
         /* Before anything is saved over the old settings and chats */
-        check_absent("submission", exercise_submission(Logged.Model.load()));
+        check_absent("submission", submission(Logged.Model.load()));
         check(
           bool,
           "the chat is still there",
@@ -740,7 +722,7 @@ let tests = (
           check_key("nor after a reload", None, key_of(reload()));
           check_absent("stored log", ask_browser("log"));
           check_absent("stored state", ask_browser("kv"));
-          check_absent("submission", exercise_submission(model));
+          check_absent("submission", submission(model));
         });
         in_browser(() => {
           let model = reload() |> apply(_, set_key(other_key));

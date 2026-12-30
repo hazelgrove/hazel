@@ -328,7 +328,8 @@ let kv_clear: (~callback: unit => unit=?, unit) => unit;
 /* Has no result: nothing needs all that is saved, which includes the API key
    (ApiKeyStore). */
 let kv_load_all: (unit => unit) => unit;
-/* Runs `save` (which calls kv_save) with its writes going to the journal */
+/* Runs `save` (which calls kv_save) with its writes going to the journal,
+   after those still on their way to the database. */
 let kv_journal: (unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */
 let cache: ref(Util.Maps.StringMap.t(string));
