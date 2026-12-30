@@ -444,7 +444,7 @@ let suggest_variable =
  */
 
 let suggest_lookahead_variable =
-    (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~prefix=?, ~allow_bare_tuple=true, ci: Info.t): list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
@@ -475,7 +475,7 @@ let suggest_lookahead_variable =
     | Prod([entry]) =>
       let ty = TupleEntry.value(entry);
       exp_aps(~within=intro, ty) @ exp_refs(~within=intro, ty);
-    | Prod([entry, ...[_, ..._] as tys]) =>
+    | Prod([entry, ...[_, ..._] as tys]) when allow_bare_tuple =>
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
@@ -505,7 +505,7 @@ let suggest_lookahead_variable =
     | Prod([entry]) =>
       let ty = TupleEntry.value(entry);
       pat_aps(ty) @ pat_refs(ty);
-    | Prod([entry, ...[_, ..._] as tys]) =>
+    | Prod([entry, ...[_, ..._] as tys]) when allow_bare_tuple =>
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");

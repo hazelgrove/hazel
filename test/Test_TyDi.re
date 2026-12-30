@@ -304,6 +304,41 @@ let variable_tests = (
       ~expect=Some("m::"),
     ),
     tydi_test(
+      ~name="Tuple lookahead not offered in nested tuple position",
+      ~code="let val = 1 in let x : (Int, (Int, String)) = (1, va¦)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Tuple lookahead not offered before outer comma",
+      ~code="let val = 1 in let x : ((Int, String), Int) = (va¦, 1)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Tuple lookahead not offered inside list literal",
+      ~code="let val = 1 in let xs : [(Int, String)] = [va¦]",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Tuple lookahead not offered in bare fun body",
+      ~code="let val = 1 in let f : Int -> (Int, String) = fun _ -> va¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Tuple lookahead not offered in bare case branch",
+      ~code="let val = 1 in let x : (Int, String) = case 1 | 1 => va¦ end",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Tuple lookahead still offered inside parenthesized nested tuple",
+      ~code="let val = 1 in let x : (Int, (Int, String)) = (1, (va¦))",
+      ~expect=Some("l,"),
+    ),
+    tydi_test(
+      ~name="Pattern tuple lookahead not offered in nested tuple pattern",
+      ~code="let x : (Int, (Int, String)) = ? in let (a, va¦) = x in val + 1",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="Pattern co-ctx does not suggest sibling-bound tuple variable",
       ~code="let (ab¦, abc) = (1, 2) in abc",
       ~expect=None,

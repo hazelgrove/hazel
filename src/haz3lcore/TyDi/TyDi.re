@@ -147,6 +147,48 @@ let followed_by_parens = (z: Zipper.t): bool =>
     }
   };
 
+/* Whether inserting a bare `,` after the token left of the caret forms a
+   tuple at this position rather than extending an enclosing tuple/list or
+   escaping out of a tighter-binding operator (`fun`, `if`, `=`, `,`). */
+let can_form_bare_tuple = (z: Zipper.t): bool => {
+  let looser_than_comma = (nib: Nib.t): bool =>
+    switch (nib.shape) {
+    | Concave(p) => Precedence.compare(p, Precedence.comma) < 0
+    | Convex => false
+    };
+  let in_list =
+    switch (z.relatives.ancestors) {
+    | [(anc, _), ..._] =>
+      List.equal(String.equal, Ancestor.label(anc), ["[", "]"])
+    | [] => false
+    };
+  switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
+  | (Outer, [Tile(t), ...before]) when Tile.arity(t) == 1 && !in_list =>
+    let left_ok =
+      switch (List.find(before, ~f=p => !Piece.is_secondary(p))) {
+      | None => true
+      | Some(Tile(prev)) =>
+        !Tile.has_label(prev, ["[", "]"])
+        && !(
+             Tile.has_label(prev, ["|", "=>"]) && Tile.has_end(Right, prev)
+           )
+        && looser_than_comma(snd(Tile.nibs(prev)))
+      | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+      };
+    let right_ok =
+      switch (
+        List.find(snd(z.relatives.siblings), ~f=p => !Piece.is_secondary(p))
+      ) {
+      | None => true
+      | Some(Tile(next)) => looser_than_comma(fst(Tile.nibs(next)))
+      | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+      };
+    left_ok && right_ok;
+  | (Outer, _)
+  | (Inner(_), _) => false
+  };
+};
+
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
 let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
@@ -206,7 +248,11 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
       TyDiCtx.suggest_variable(~prefix?, ~is_ap_head, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      @ TyDiCtx.suggest_lookahead_variable(
+          ~prefix?,
+          ~allow_bare_tuple=can_form_bare_tuple(z),
+          ci,
+        )
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(ci)
