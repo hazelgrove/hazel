@@ -839,6 +839,7 @@ let signature_module_item =
                  Some(Web.ExplainThisForm.show_group_id(d.group.id))
                | Prose(_)
                | Markdown(_)
+               | Projected(_, _)
                | NoDoc
                | DrvSyntax(_) => None
                }
