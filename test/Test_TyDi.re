@@ -1215,39 +1215,42 @@ module ConstructorPruning = {
 
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
-  [
-    test_case("same suggestions kept, with and without", `Slow, () => {
-      List.iter(
-        ~f=code => ignore(prefix_pruning_is_exact(code)),
-        [
-          "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
-          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
-          math,
-          "true && On¦",
-          "1 + On¦",
-          "On¦",
-          "St¦",
-          "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
-          "let m = { type T = Int; let value = 1 } in m.va¦",
-          "let x : String = St¦",
-          "let x : Int = Str¦",
-          "let x : Bool = Li¦",
-          "let x : [Int] = Li¦",
-          "let x : Int = 12¦",
-          /* The variable hides the livelit. */
-          "let slider = 1 in let x : Int = ^sl¦",
-        ],
-      )
-    }),
-    test_case(
-      "each kind of name is kept",
-      `Slow,
-      () => {
-        let color = "type Color = + Red + Blue in ";
-        let box = "type Box = + Boxed(Int) in ";
-        List.iter(
-          ~f=
-            ((code, offered)) => {
+  /* A case for each program: together they take too long for a quick test. */
+  List.map(
+    ~f=
+      code =>
+        test_case("the same with and without: " ++ code, `Quick, () =>
+          ignore(prefix_pruning_is_exact(code))
+        ),
+    [
+      "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
+      "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      math,
+      "true && On¦",
+      "1 + On¦",
+      "On¦",
+      "St¦",
+      "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
+      "let m = { type T = Int; let value = 1 } in m.va¦",
+      "let x : String = St¦",
+      "let x : Int = Str¦",
+      "let x : Bool = Li¦",
+      "let x : [Int] = Li¦",
+      "let x : Int = 12¦",
+      /* The variable hides the livelit. */
+      "let slider = 1 in let x : Int = ^sl¦",
+    ],
+  )
+  @ {
+    let color = "type Color = + Red + Blue in ";
+    let box = "type Box = + Boxed(Int) in ";
+    List.map(
+      ~f=
+        ((code, offered)) =>
+          test_case(
+            "kept: " ++ offered ++ " in " ++ code,
+            `Quick,
+            () => {
               let kept = prefix_pruning_is_exact(code);
               if (!List.mem(kept, offered, ~equal=String.equal)) {
                 fail(
@@ -1259,29 +1262,27 @@ let prefix_pruning_tests = (
                 );
               };
             },
-          [
-            ("let number = 1 in let x : Int = nu¦", "number"),
-            (
-              "let foo : Int -> Int = fun x -> x in let y : Int = fo¦",
-              "foo(",
-            ),
-            ("let mm = (`a b`=1) in let x : Int = mm¦", "mm.`a b`"),
-            ("let x : Int = ^sl¦", "^slider"),
-            (color ++ "let c : Color = Re¦", "Red"),
-            (color ++ "let c : poly a -> Color = Re¦", "Red"),
-            (color ++ "let c : [Color] = Re¦", "Red::"),
-            (color ++ "let c : (Color, Int) = Re¦", "Red,"),
-            (box ++ "let b : Box = Bo¦", "Boxed("),
-            (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
-            (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
-            (color ++ "let c : Col¦", "Color"),
-            ("let x : Opt¦", "Option("),
-            (color ++ "let f = fun Re¦ : Color -> 1 in f", "Red"),
-            ("let nu¦ = 1 in number", "number"),
-          ],
-        );
-      },
-    ),
+          ),
+      [
+        ("let number = 1 in let x : Int = nu¦", "number"),
+        ("let foo : Int -> Int = fun x -> x in let y : Int = fo¦", "foo("),
+        ("let mm = (`a b`=1) in let x : Int = mm¦", "mm.`a b`"),
+        ("let x : Int = ^sl¦", "^slider"),
+        (color ++ "let c : Color = Re¦", "Red"),
+        (color ++ "let c : poly a -> Color = Re¦", "Red"),
+        (color ++ "let c : [Color] = Re¦", "Red::"),
+        (color ++ "let c : (Color, Int) = Re¦", "Red,"),
+        (box ++ "let b : Box = Bo¦", "Boxed("),
+        (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
+        (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
+        (color ++ "let c : Col¦", "Color"),
+        ("let x : Opt¦", "Option("),
+        (color ++ "let f = fun Re¦ : Color -> 1 in f", "Red"),
+        ("let nu¦ = 1 in number", "number"),
+      ],
+    );
+  }
+  @ [
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>

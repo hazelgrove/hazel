@@ -302,7 +302,8 @@ The fit compares successive increases. A final increase of at most 1% counts
 as flat. If only the preceding increase is flat, dividing by it magnifies small
 changes in map lookup depth. With five sizes available, the check then fits
 every other size (two quadruplings), keeping the exponent of the last
-doubling alone as a lower bound.
+doubling alone as a lower bound. Where the counts also fall from one size to
+the next by as much as they rose before, only the last doubling counts.
 A stage fails when `k` exceeds its expected exponent by more than
 `tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
 redo statics and the syntax cache for the whole program. A stage far past
