@@ -2170,10 +2170,82 @@ let color_steps_match_css = () => {
   );
 };
 
+let funap_let_and_pat_explanations = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let info_map = info_map_of("let f(x) = x * 2 in f(3)");
+  let render = (info: Info.t) =>
+    switch (doc_of(~docs, info)) {
+    | None => Alcotest.fail("expected doc")
+    | Some(d) =>
+      ET.mk_explanation(
+        ~globals,
+        ~inject=_ => Ui_effect.Ignore,
+        d.group.id,
+        d.form.id,
+        d.explanation,
+        docs,
+      )
+      |> fst
+      |> H.unsafe_convert_exn
+      |> H.inner_text
+    };
+  let let_texts =
+    Id.Map.data(info_map)
+    |> List.filter_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoExp({ user_term: { term: Let(_), _ }, _ }) =>
+           Some(render(info))
+         | InfoExp(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoDrv(_)
+         | InfoLabel(_)
+         | Secondary(_) => None
+         }
+       );
+  let pat_texts =
+    Id.Map.data(info_map)
+    |> List.filter_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoPat({ user_term: { term: Ap(_), _ }, _ }) =>
+           Some(render(info))
+         | InfoExp(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoDrv(_)
+         | InfoLabel(_)
+         | Secondary(_) => None
+         }
+       );
+  Alcotest.(check(list(string)))(
+    "let f(x) explanation",
+    ["Defines a function with arguments whose body is the definition ."],
+    let_texts,
+  );
+  Alcotest.(check(list(string)))(
+    "f(x) pattern explanation has no doubled word",
+    ["Defines a function with arguments ."],
+    pat_texts,
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "let f(x) and f(x) pattern have accurate explanations",
+      `Quick,
+      funap_let_and_pat_explanations,
+    ),
     Alcotest.test_case(
       "ColorSteps only assigns colors defined in explainthis.css",
       `Quick,

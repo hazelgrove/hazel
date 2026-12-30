@@ -743,10 +743,10 @@ let let_funap_exp = (~def_id: Id.t, ~x_id: Id.t, ~arg_id: Id.t): form => {
     Some((Piece.id(let_funap_exp_ap), [pat_fun, mk_ap_pat([[pat_arg]])])),
   explanation:
     sprintf(
-      "The only values for the [*definition*](%s) that match the *pattern* are the [*function*](%s) where the *argument* matches the [*argument pattern*](%s).",
-      Id.to_string(def_id),
+      "Defines a [*function*](%s) with [*arguments*](%s) whose body is the [*definition*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
+      Id.to_string(def_id),
     ),
   examples: [let_funap_ex],
 };
