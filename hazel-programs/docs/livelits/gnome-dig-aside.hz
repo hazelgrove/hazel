@@ -421,10 +421,12 @@ let ^dig = {
       [dot(g.px, g.py, 12., "#3366aa"), dot(g.px, g.py -. 0.3, 6., "#cc3333")]);
   let draw_state = fun m : State -> (
     let g = game_of(m) in
-    Div([Width("72ch"), Height("27lh"), Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+    # Clicking Step moves focus to the button. Catch releases from both #
+    # the ground and the controls so the gnome stops when you let go. #
+    Div([Width("72ch"), Height("27lh"), OnKeyUp(fun (e : KeyEvent) -> KeyUp(e.key)),
+         Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Div([Create("tabindex", "0"), Title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
-                OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key)),
-                OnKeyUp(fun (e : KeyEvent) -> KeyUp(e.key))], [ground_svg(g)]),
+                OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key))], [ground_svg(g)]),
       Div([Style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.4em")])], [
         Div([Style([("font-weight", "600")])], [Text("Gnome Dig, level " ++ num(g.level +. 1.))]),
         Div([], [Text("score " ++ num(g.score))]),

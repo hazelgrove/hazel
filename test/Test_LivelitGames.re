@@ -402,6 +402,47 @@ let check_strike = (value, action_t, compiled) => {
   };
 };
 
+/* Clicking Step transfers focus to a button. Its keyup bubbles to
+   the game container, bypassing the ground where the key went down. */
+let check_dig_release = (html, compiled, model, id) => {
+  let fields =
+    List.Assoc.add(
+      Test_HazelDOM.event_fields,
+      ~equal=String.equal,
+      "key",
+      Test_HazelDOM.Js.Unsafe.inject(Test_HazelDOM.Js.string("ArrowDown")),
+    );
+  let direction = () =>
+    field(ForeignStore.find(id) |> Option.value_exn, "dir");
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "moving down",
+    F.float(2.),
+    direction(),
+  );
+  let (sent, _) =
+    Test_HazelDOM.fire(html, (node, extra) =>
+      Test_HazelDOM.H.trigger(
+        node,
+        ~event_name="onkeyup",
+        ~extra_fields=extra @ fields,
+      )
+    );
+  let release = List.hd_exn(sent);
+  ignore(
+    HazelJitValue.with_budget(() =>
+      HazelJitValue.call_update(compiled, model, release)
+    )
+    |> require_ok,
+  );
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "release over Step clears the direction",
+    F.float(4.),
+    direction(),
+  );
+};
+
 /* Run init, then each action's update in order (each must change what
    the store holds under init's ref, and answer that ref), then the view. */
 let play = (~file: string, ~name: string, ~actions, ()) => {
@@ -470,7 +511,10 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
       | Some(("Div", _)) => true
       | _ => false
       },
-    )
+    );
+    if (String.equal(name, "dig")) {
+      check_dig_release(h, compiled, model, id);
+    };
   };
   if (String.equal(name, "pinball")) {
     check_finished_game(value, model, id, action_t);
