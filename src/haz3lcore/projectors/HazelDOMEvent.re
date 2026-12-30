@@ -77,8 +77,8 @@ let in_text_field = (~drop=false, evt) => {
            ~equal=String.equal,
          )
     );
-  /* Only a contenteditable surface takes text outside the controls. */
-  | _ => bool(target, "isContentEditable")
+  /* Rich editors keep shortcuts, but a handled drop belongs to Hazel. */
+  | _ => !drop && bool(target, "isContentEditable")
   };
 };
 

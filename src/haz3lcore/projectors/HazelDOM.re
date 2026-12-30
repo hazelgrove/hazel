@@ -362,6 +362,8 @@ let flag = (name, b) =>
   | "muted" => Attr.bool_property("muted", b)
   /* These say true or false, and any other value counts as neither. */
   | "draggable"
+  /* Rich edits in contenteditable can split a text node and insert
+     siblings that virtual_dom cannot see when patching that text. */
   | "contenteditable"
   | "spellcheck" => Attr.create(name, Bool.to_string(b))
   | lower when String.is_prefix(lower, ~prefix="aria-") =>
@@ -409,7 +411,7 @@ let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
     List.exists(events, ~f=((event, custom)) =>
       custom && String.equal(event, "dragover")
     );
-  /* Text editors handle links as content and stay on the page. */
+  /* Native text controls insert into their value without changing children. */
   let protect = (evt, _) =>
     HazelDOMEvent.in_text_field(~drop=true, evt)
       ? Effect.Ignore : Effect.Prevent_default;

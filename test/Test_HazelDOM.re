@@ -2840,7 +2840,10 @@ let drop_in_field_test = (~link) =>
     ++ (link ? "a link" : "text"),
     `Quick,
     () => {
-      let view = view_with({|OnDrop(fun d -> d.text)|});
+      let view =
+        Test_Evaluator_Prelude.parse_and_evaluate(
+          {|Div([OnDrop(fun d -> d.text), BoolAttr("contenteditable",true)],[Text("drop")])|},
+        );
       let text = link ? "https://example.org/" : "dropped";
       let data = transfer(text);
       if (link) {
@@ -2878,7 +2881,7 @@ let drop_in_field_test = (~link) =>
       check_target(
         "inside editor",
         [("isContentEditable", Js.Unsafe.inject(Js._true))],
-        false,
+        true,
       );
       check_target("beside editor", [], true);
       let input = (kind, selection, expected) =>
