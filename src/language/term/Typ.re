@@ -3882,9 +3882,10 @@ and opened = {
   asked: ref(list((entry_key, option(Id.t)))),
   /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(entry_key, bool),
-  /* Those whose normal form has been found or is being looked for, which
-     shows for certain that they are not recursive, or corrects it. */
-  unfolds: Hash_set.t(entry_key),
+  /* The arguments at which its normal form has been found or is being looked
+     for, which shows for certain that it is not recursive there, or corrects
+     it. At other arguments one of these can lead back. */
+  unfolds: Hashtbl.t(entry_key, list(list(t))),
   /* Each as a function of the parameters, with a type for [own]. */
   closed: t => Hashtbl.t(entry_key, t),
 }
@@ -4336,6 +4337,16 @@ let comes_back = (unfolding: list(found), found: found): bool => {
   };
   comes_back;
 };
+
+/* Whether the normal form of an entry is known at its arguments, and that it is
+   from now on. */
+let is_unfolded = ({ of_, key, args, _ }: found): bool =>
+  Hashtbl.find_multi(of_.unfolds, key)
+  |> List.exists(~f=List.equal(fast_equal, args));
+let set_unfolded = (found: found) =>
+  if (!is_unfolded(found)) {
+    Hashtbl.add_multi(found.of_.unfolds, ~key=found.key, ~data=found.args);
+  };
 
 /* What an argument of a recursive family stands for where only
    whether it hides something matters. */
@@ -4987,7 +4998,7 @@ and open_type =
       found: Hashtbl.Poly.create(),
       asked,
       recursive: Hashtbl.Poly.create(),
-      unfolds: Hash_set.Poly.create(),
+      unfolds: Hashtbl.Poly.create(),
       closed: closed_entries(),
     };
     ObjectTable.set(table, head, [opened, ...known]);
@@ -5308,11 +5319,11 @@ and references = (of_: opened, key: entry_key, f) => {
 /* The normal form of an entry that is recursive.
 
    RULE. An entry is taken for one that is not recursive only once its normal
-   form is found, without coming back to it ([comes_back]). [is_recursive]
-   reads the definition, and can miss a way back. Whoever then unfolds the
-   entry step by step, as [meet] does, would never end. Inside [normalize]
-   this is found out anyway, and while the head of an entry is looked for
-   (within a definition) no other question may be asked. */
+   form is found at the arguments it has here, without coming back to it
+   ([comes_back]). [is_recursive] reads the definition, and can miss a way back.
+   Whoever then unfolds the entry step by step, as [meet] does, would never end.
+   Inside [normalize] this is found out anyway, and while the head of an entry
+   is looked for (within a definition) no other question may be asked. */
 and recursive_entry =
     (
       ~recursive_names,
@@ -5323,10 +5334,10 @@ and recursive_entry =
     : option(t) => {
   if (List.is_empty(forms.within)
       && List.is_empty(forms.unfolding)
-      && !Hash_set.mem(of_.unfolds, key)
       && !is_recursive(of_, key)
-      && !is_recursive(of_, asked)) {
-    Hash_set.add(of_.unfolds, key);
+      && !is_recursive(of_, asked)
+      && !is_unfolded(found)) {
+    set_unfolded(found);
     let forms = {
       ...forms,
       unfolding: [found],
@@ -5530,6 +5541,10 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
   };
   let same_family = ((family, flags), (other, previous)) =>
     fast_equal(family, other) && List.equal(Bool.equal, flags, previous);
+  let is_open = (active, (family, path)) =>
+    List.exists(active, ~f=((other, query)) =>
+      List.equal(String.equal, path, query) && same_family(family, other)
+    );
   let rec visit = (active, ty, path) =>
     switch (signature_head(ctx, ty)) {
     | None => false
@@ -5541,10 +5556,18 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
         switch (ObjectTable.find(signatures^, items)) {
         | Some(hidden) => hidden
         | None =>
-          members(active, head, s, path)
-          |> answer(~remember=hidden =>
-               ObjectTable.set(signatures^, items, hidden)
-             )
+          /* A signature that is not recursive by its name can still come
+             back, through an argument: {module N:S(Q)..J..M} where J is Q. */
+          let question = ((head, []), path);
+          if (is_open(active, question)) {
+            recursive := true;
+            false;
+          } else {
+            members([question, ...active], head, s, path)
+            |> answer(~remember=hidden =>
+                 ObjectTable.set(signatures^, items, hidden)
+               );
+          };
         }
       | (None, _, _) => members(active, head, s, path)
       | (Some(({ head: fn, path: entry, _ }, after) as instance), _, _) =>
@@ -5559,13 +5582,10 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
             visit(active, arg, [])
           );
         let family = (entry_name(take_path(fn, entry), after), flags);
-        let is_open =
-          List.exists(active, ~f=((other, query)) =>
-            List.equal(String.equal, path, query)
-            && same_family(family, other)
-          );
-        let active = [(family, path), ...active];
-        if (is_open) {
+        let question = (family, path);
+        let was_open = is_open(active, question);
+        let active = [question, ...active];
+        if (was_open) {
           recursive := true;
           false;
         } else if (!List.is_empty(path)) {
@@ -6261,9 +6281,7 @@ and normalize_term =
             reduced(~tries=tries - 1);
           } else {
             if (Option.is_some(shared) && apply) {
-              List.iter(entries, ~f=({ of_, key, _ }) =>
-                Hash_set.add(of_.unfolds, key)
-              );
+              List.iter(entries, ~f=set_unfolded);
             };
             normal;
           };
