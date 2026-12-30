@@ -282,7 +282,7 @@ let scenarios = {
       "^^fold(1 + 2",
     ]);
   let* keys = oneof_list([type_keys(s), [Edit(Paste(s))]]);
-  let* open_ = oneof_list(["(", "[", "{"]);
+  let* open_ = oneof_list(EditorKeys.brackets);
   let* selection =
     oneof_list([
       [],

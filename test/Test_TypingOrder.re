@@ -1076,7 +1076,9 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
         check(Fn.id, expected);
       };
     };
-  | AdjustIndent(_)
+  /* With a selection Shift+Backspace deletes it (Perform.resolve). */
+  | AdjustIndent(_, AtBoundary) => check(Fn.id, "")
+  | AdjustIndent(_, Always)
   | Format(_) => check(words, selected(before))
   | _ => ()
   };
@@ -1777,18 +1779,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
       ],
     );
   /* What a type or a signature has in it is not what an expression has. */
-  let pasted =
-    oneof_list([
-      "Int",
-      "Int -> Int",
-      "1 : proof_of",
-      "1 : Int",
-      "(1 : A + B)",
-      "1 : {let x : Int; type t = Int}",
-      "{let x = 1; type t = Int}",
-      "type t = Int in 1",
-      "\"a b\"",
-    ]);
+  let pasted = oneof_list(["1 : proof_of", ...EditorKeys.code]);
   let suggested =
     oneof_list([
       "Int",
@@ -1834,7 +1825,9 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
             >|= (then_ => Folded(from, until, then_));
           },
         ),
-        here(oneof_list(["(", "[", "{"]) >|= (c => Wrap(from, until, c))),
+        here(
+          oneof_list(EditorKeys.brackets) >|= (c => Wrap(from, until, c)),
+        ),
         return((text, Cut(from, until))),
         here(
           {
@@ -1955,18 +1948,13 @@ let gen_actions = (~size) => {
         );
       },
     ]);
-  let+ edits = list_size(int_range(1, 8), int_bound(1000000));
-  (
-    root,
-    text,
-    /* A written probe is a command whose text disappears when it fires.
-       Paste ordinary text here and keep the probe keys in the sequence. */
-    first
-    @ List.map(
-        edits,
-        ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"),
-      ),
-  );
+  /* A written probe is a command whose text disappears when it fires. */
+  let+ edits =
+    list_size(
+      int_range(1, 8),
+      EditorKeys.action(~projected_pastes=false, ()),
+    );
+  (root, text, first @ edits);
 };
 
 /* Run the same observations on every prefix, including the one before
@@ -1977,13 +1965,14 @@ let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
   | Copy
   | Move(_)
   | Format(_)
-  | AdjustIndent(_)
+  | AdjustIndent(_, Always)
   | Select(_)
   | Unselect => true
   | Insert(c) =>
     !Selection.is_empty(before.selection)
     && !Zipper.has_char_selection(before)
     && Token.is_opening_bracket(c)
+  | AdjustIndent(_, AtBoundary)
   | Reparse
   | Buffer(_)
   | Paste(_)
@@ -2128,7 +2117,7 @@ let action_sequence = ((root, text, actions)) => {
    Offsets are those of the current text, so reuse steps and its oracle. */
 let gen_history = {
   open QCheck.Gen;
-  let* bracket = oneof_list(["(", "[", "{"]);
+  let* bracket = oneof_list(EditorKeys.brackets);
   let* word = oneof_list(["a", "x", "y"]);
   let* digit = oneof_list(["1", "2", "3"]);
   let* binder = oneof_list(["fun", "fix"]);
@@ -2377,7 +2366,15 @@ let action_sequences = {
       text,
       Test_RoundtripFuzz.show_actions(actions),
     );
-  let cases = size => QCheck.make(gen_actions(~size), ~print=show);
+  let cases = size =>
+    QCheck.make(
+      gen_actions(~size), ~print=show, ~shrink=((root, text, actions)) =>
+      QCheck.Iter.map(
+        smaller => (root, text, smaller),
+        QCheck.Shrink.list(actions),
+      )
+    );
+
   QuickAndSlow.law(
     ~quick=1,
     ~count=1000,

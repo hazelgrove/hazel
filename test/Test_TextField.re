@@ -376,25 +376,12 @@ let plain = {
       ? ["xy", "wx", "xyz", "y", "zxyx"] : ["12", "345", "9", "111", "564"];
   let name = oneof_list(names);
   let* initial = name;
-  let move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Line(Left),
-        Line(Right),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-        Vertical(Up, ByChar),
-        Vertical(Down, ByChar),
-      ],
-    );
+  let move = oneof_list(EditorKeys.moves);
   let one = key => [key];
   let point = int_bound(String.length(initial)) >|= at;
   let block =
     oneof_weighted([
+      (2, oneof_list(EditorKeys.focus) >|= (a => one(Edit(a)))),
       (5, move >|= (m => one(Edit(Move(m))))),
       (6, move >|= (m => one(shift(m)))),
       (2, point >|= (p => one(click(p)))),
@@ -413,17 +400,7 @@ let plain = {
           [Undo, Redo],
         ]),
       ),
-      (
-        4,
-        oneof_list([
-          backspace,
-          Edit(Destruct(Local(Right, ByChar))),
-          Edit(Destruct(Local(Left, ByToken))),
-          Edit(Destruct(Local(Right, ByToken))),
-          Edit(Destruct(Line(Left))),
-        ])
-        >|= one,
-      ),
+      (4, oneof_list(EditorKeys.text_deletes) >|= (a => one(Edit(a)))),
       (4, name >|= (s => one(Edit(Paste(s))))),
       (4, name >|= type_keys),
       (
@@ -457,20 +434,8 @@ let gestures = {
   let* backwards = bool;
   let (i, j) = backwards ? (b, a) : (a, b);
   let span = Edit(Select(PointToPoint((at(i), at(j)))));
-  let* l = oneof_list(["(", "[", "{"]);
-  let* move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Line(Left),
-        Line(Right),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-      ],
-    );
+  let* l = oneof_list(EditorKeys.brackets);
+  let* move = oneof_list(EditorKeys.horizontal);
   let+ edits =
     oneof_list([
       [span, backspace],

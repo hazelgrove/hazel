@@ -45,145 +45,14 @@ let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
     }
   );
 
-/* Character alphabet: enough to glom keywords (let/in/fun/case/end),
-   operators (incl. unknown-op fodder), delimiters, holes, literals.
-   No ^ (projectors) or drv keywords: declared property-domain
-   exclusions. */
-let chars = [|
-  "l",
-  "e",
-  "t",
-  "i",
-  "n",
-  "f",
-  "u",
-  "c",
-  "a",
-  "s",
-  "d",
-  "x",
-  "y",
-  "1",
-  "2",
-  "+",
-  "*",
-  "=",
-  ">",
-  "|",
-  "-",
-  ",",
-  "(",
-  ")",
-  "[",
-  "]",
-  "\"",
-  ":",
-  "?",
-  "{",
-  "}",
-|];
-
-let action_of = (n: int): Action.t => {
-  let n = n land 0x3fffffff;
-  switch (n mod 10) {
-  | 0
-  | 1
-  | 2
-  | 3
-  | 4 => Insert(chars[n / 10 mod Array.length(chars)])
-  | 5 => Insert(" ")
-  | 6 => Insert("\n")
-  | 7 => Move(Local(Left, ByChar))
-  | 8 => Move(Local(Right, ByChar))
-  | _ => Destruct(Local(Left, ByChar))
-  };
-};
-
-let select_of = (k: int): Action.t => {
-  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (k / 2 mod 5) {
-  | 0 => Select(All)
-  | 1 => Select(Resize(Local(d, ByToken)))
-  | 2 => Select(Resize(Line(d)))
-  /* often, as this one ends inside tokens */
-  | _ => Select(Resize(Local(d, ByChar)))
-  };
-};
-let deletions = (d: Util.Direction.t): list(Action.t) =>
-  List.map([Action.ByChar, ByToken, BySmart], ~f=chunk =>
-    Action.Destruct(Local(d, chunk))
-  );
-/* action_of's edits, and selecting, unselecting, deleting both ways and by
-   word, projecting and probing: for laws whose domain includes projectors. */
-let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
-  let k = n / 10;
-  switch (n mod 10) {
-  | 5 => select_of(k)
-  | 6 =>
-    List.nth_exn(
-      [
-        Action.Insert("("),
-        Insert("["),
-        Insert("{"),
-        Insert("x"),
-        Insert("="),
-      ],
-      k mod 5,
-    )
-  | 7 =>
-    List.nth_exn(
-      [
-        Action.Put_down,
-        ApplyCompletion(Next),
-        Paste("1"),
-        Paste(other_paste),
-        Probe(ToggleManual),
-        Probe(RemoveAll),
-      ],
-      k mod 6,
-    )
-  | 8 =>
-    List.nth_exn(
-      [
-        Action.Format(Indent),
-        Format(Spacing),
-        Format(Pretty),
-        AdjustIndent(Right, Always),
-        AdjustIndent(Left, Always),
-        ToggleLineComment,
-      ],
-      k mod 6,
-    )
-  | 0 => select_of(k)
-  | 1 =>
-    switch (k mod 6) {
-    | 0 => Project(SetIndicated(Specific(Fold)))
-    | 1 => Project(SetIndicated(Specific(TextArea)))
-    | 2 => Project(RemoveIndicated)
-    | 3 => Probe(ToggleManual)
-    | 4 => Probe(ToggleAuto)
-    | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
-    }
-  | 2 =>
-    let edits = [
-      Action.Unselect,
-      Cut,
-      ...deletions(Left) @ deletions(Right),
-    ];
-    List.nth_exn(edits, k mod List.length(edits));
-  | _ => action_of(k)
-  };
-};
-
-/* Edits of one of these programs: which, how many tokens from its end the
-   caret starts, and what each edit is drawn from. */
-let edits_of = (programs: array(string)) =>
+/* A source, a number of tokens to move left and a short sequence of edits. */
+let edits_of =
+    (
+      ~edits=EditorKeys.walk(~min=1, ~max=8, EditorKeys.burst),
+      programs: array(string),
+    ) =>
   QCheck.(
-    triple(
-      int_bound(Array.length(programs) - 1),
-      int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
-    )
+    triple(int_bound(Array.length(programs) - 1), int_bound(24), edits)
   );
 let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
@@ -192,8 +61,8 @@ let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
 
-let edited = (programs, ~edit, (start, left, ns)) =>
-  edit_program(programs[start], ~left, List.concat_map(ns, ~f=edit));
+let edited = (programs, (start, left, edits)) =>
+  edit_program(programs[start], ~left, edits);
 
 /* A term cannot return spaces held by holes. Compare the remaining text. */
 let print_g = (seg: Segment.t): string =>
@@ -250,35 +119,27 @@ let label_programs = [|
   "let t : { let a : (b=Int); type T = (c=Int) } = ? in t",
   "type T = (a=Int) in module M = { let (b=x) = ? } in ?",
 |];
-/* Those that make or unmake a label come often. */
-let label_chars =
-  Array.of_list(
-    List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
-    @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
-  );
-/* Edits for [edited]: text is typed and deleted around the caret, and parts are
-   selected and wrapped. */
-let label_edit = (n: int): list(Action.t) => {
-  let k = n / 14;
-  let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (n mod 14) {
-  | 0
-  | 1
-  | 2
-  | 3 => [Insert(label_chars[k mod Array.length(label_chars)])]
-  | 4 => [Insert(" ")]
-  | 5
-  | 6 => [Move(Local(d, ByToken))]
-  | 7 => [Move(Local(d, ByChar))]
-  | 8 => [Select(Resize(Local(d, ByToken)))]
-  | 9
-  | 10
-  | 11
-  | 12 =>
-    let opener = List.nth_exn(["(", "{", "["], k / 2 mod 3);
-    [Select(Resize(Local(d, ByToken))), Insert(opener)];
-  | _ => [Destruct(Local(d, ByChar))]
-  };
+/* Weight the general walk toward making, unmaking and wrapping labels. */
+let label_edits = programs => {
+  open QCheck.Gen;
+  let token =
+    oneof_list(EditorKeys.directions)
+    >|= ((d) => (Action.Local(d, ByToken): Action.move));
+  let wrap =
+    map2(
+      (m, c) => Action.[Select(Resize(m)), Insert(c)],
+      token,
+      oneof_list(EditorKeys.brackets),
+    );
+  let single =
+    oneof_weighted([
+      (3, EditorKeys.plain),
+      (2, map(c => Action.Insert(c), oneof_list(["=", ".", "(", ")"]))),
+      (2, map(m => Action.Move(m), token)),
+    ]);
+  let edit = oneof_weighted([(2, map(a => [a], single)), (1, wrap)]);
+  let edits = EditorKeys.walk(~min=1, ~max=8, edit);
+  edits_of(~edits, programs);
 };
 
 let show_actions = actions =>
@@ -288,9 +149,9 @@ let fuzz_labels =
   QCheck.Test.make(
     ~name="a tile molded as a label is read as one, up to an unmatched closer",
     ~count=800,
-    edits_of(label_programs),
+    label_edits(label_programs),
     ((start, _, _) as case) => {
-      let (actions, final) = edited(label_programs, ~edit=label_edit, case);
+      let (actions, final) = edited(label_programs, case);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
          `1 : ?)(e.b)` is a call there. What is before it is still checked. */
@@ -433,18 +294,13 @@ let fuzz_roundtrip = {
     ~quick=2,
     ~count=200,
     "a random walk comes back from its term",
-    QCheck.(
-      list_size(Gen.int_range(10, 60), int_bound(1000000))
-      |> set_shrink(Shrink.list)
-      |> set_print(ns => show_actions(List.map(ns, ~f=action_of)))
+    EditorKeys.walk(
+      ~min=10,
+      ~max=60,
+      QCheck.Gen.map(a => [a], EditorKeys.action()),
     ),
-    ns => {
-      let z =
-        List.fold_left(
-          ~f=(z, n) => apply(z, action_of(n)),
-          ~init=Zipper.init(),
-          ns,
-        );
+    actions => {
+      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       assume_one_lacking(left_out, seg);
       switch (lost_in_walk(seg)) {

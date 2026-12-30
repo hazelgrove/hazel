@@ -60,7 +60,7 @@ let without_selection = (z: Zipper.t) => {
 
 let deletions = [
   Action.Cut,
-  ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
+  ...EditorKeys.(local_deletes(Left) @ local_deletes(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
 let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
@@ -102,11 +102,7 @@ let preceding_projector = (z: Zipper.t, a) =>
       when
         !Selection.is_empty(z.selection)
         || Option.is_some(inner_caret(z))
-        || List.mem(
-             Test_RoundtripFuzz.deletions(Right),
-             a,
-             ~equal=Poly.equal,
-           ) =>
+        || List.mem(EditorKeys.local_deletes(Right), a, ~equal=Poly.equal) =>
     Some(id)
   | _ => None
   };
@@ -150,11 +146,8 @@ let faults = (z: Zipper.t) => {
 };
 
 /* Check carets, deletion and projectors before and after extending the selection. */
-let selection_edits = (((start, _, _) as case, last)) => {
-  let (actions, z) =
-    Test_RoundtripFuzz.(
-      edited(programs, ~edit=n => [wide_action_of(n)], case)
-    );
+let selection_edits = (((start, _, _) as case, select)) => {
+  let (actions, z) = Test_RoundtripFuzz.edited(programs, case);
   let check = (actions, z) =>
     switch (faults(z)) {
     | [] => true
@@ -167,7 +160,6 @@ let selection_edits = (((start, _, _) as case, last)) => {
         text(z),
       )
     };
-  let select = Test_RoundtripFuzz.select_of(last);
   check(actions, z)
   && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
 };
@@ -180,7 +172,7 @@ let law =
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
-      QCheck.int_bound(1000),
+      QCheck.make(~print=Action.show, EditorKeys.selection),
     ),
     selection_edits,
   );
