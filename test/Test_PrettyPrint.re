@@ -256,6 +256,22 @@ let case_tests = [
 end|},
     (),
   ),
+  test_format_seg(
+    ~name="Single-rule case with tuple scrutinee still breaks rules",
+    ~input="case (x, y) | (0, 0) => 1 end",
+    ~expected={|case (x, y)
+| (0, 0) => 1
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Single-rule case with call scrutinee still breaks rules",
+    ~input="case f(x) | 0 => 1 end",
+    ~expected={|case f(x)
+| 0 => 1
+end|},
+    (),
+  ),
   test_format(
     ~name="Case breaks rules",
     ~width=25,

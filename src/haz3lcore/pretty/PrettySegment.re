@@ -741,6 +741,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         },
       ])
     | [] => tile_doc
+    | [next, ..._] when Piece.is_case_rule(next) =>
+      cats([tile_doc, HardBreak, segment_to_doc(s, rest)])
     | [next, ..._] when is_standalone_comment(next) =>
       cats([tile_doc, HardBreak, Group(segment_to_doc(s, rest))])
     | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
@@ -945,6 +947,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       | [next, ..._] when is_paren_or_bracket(next) =>
         /* curried application: (f)(x) stays attached */
         cats([delim_doc, segment_to_doc(s, rest)])
+      | [next, ..._] when Piece.is_case_rule(next) =>
+        cats([delim_doc, HardBreak, segment_to_doc(s, rest)])
       | [next, ..._] when is_standalone_comment(next) =>
         cats([delim_doc, HardBreak, Group(segment_to_doc(s, rest))])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
@@ -963,6 +967,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       | [next, ..._] when is_paren_or_bracket(next) =>
         /* application args stay attached: f@<T>(x), f@<T>@<U> */
         cats([delim_doc, segment_to_doc(s, rest)])
+      | [next, ..._] when Piece.is_case_rule(next) =>
+        cats([delim_doc, HardBreak, segment_to_doc(s, rest)])
       | [next, ..._] when is_standalone_comment(next) =>
         cats([delim_doc, HardBreak, Group(segment_to_doc(s, rest))])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
