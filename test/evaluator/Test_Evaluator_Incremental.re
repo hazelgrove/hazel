@@ -4110,6 +4110,21 @@ let tests = (
   "Evaluator.Incremental",
   [
     test_case(
+      "only the same environment shares its clean bindings",
+      `Quick,
+      () => {
+        let clean = IncrEval.clean_reuse_map_of_env;
+        let base = Builtins.env_init;
+        let original = clean(base);
+        let more = Environment.extend(base, ("local", parse_exp("1")));
+        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        check(bool, "extended", true, has_local(more));
+        check(bool, "original", false, has_local(base));
+        check(bool, "empty", false, has_local(Environment.empty));
+        check(bool, "shared", true, phys_equal(original, clean(base)));
+      },
+    ),
+    test_case(
       "Editing a type application preserves specialization",
       `Quick,
       test_edit_type_application,
