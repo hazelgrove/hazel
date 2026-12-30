@@ -1056,6 +1056,69 @@ type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J
     Errors(["R..B..G: The type of entry R..B..G depends on itself"]),
   ),
   line(
+    "an entry that returns through a module argument stays folded",
+    {|type R(a) = { module J : a; type F = [R(R(a))..J..F] } in (([]: R(Int)..F) : [R(Int)..F])|},
+    Runs("[]"),
+  ),
+  line(
+    "an unguarded return through an argument in a nested signature is reported",
+    {|type R(a) = { type I = { module J : a; type F = R(R(a))..I..J..I..F } } in 1|},
+    Errors([
+      "R(R(a))..I..J..I..F: The type of entry R(R(a))..I..J..I..F depends on itself",
+    ]),
+  ),
+  line(
+    "an entry that returns through a type member's argument stays folded",
+    {|type R(a) = { type J = a; type F = [R(R(a))..J..F] } in (([]: R(Int)..F) : [R(Int)..F])|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry that returns through a tuple field's argument stays folded",
+    {|type R(a) = (j = a, f = [R(R(a))..j..f]) in (([]: R(Int)..f) : [R(Int)..f])|},
+    Runs("[]"),
+  ),
+  line(
+    "a recursive family beside a parameter module keeps the types of its fields",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = (b, [R(a)..P..F(b)]); module J : a } } in
+(("bad", []) : R(H)..P..F(Int))|},
+    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "mutually recursive submodule entries keep the types of their fields",
+    {|type R = { module A : { type F = (Int, [R..B..G]) }; module B : { type G = (Bool, [R..A..F]) } } in
+((1, [(2, [])]) : R..A..F)|},
+    Errors(["2: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a parameter reaches a module through a type function of the signature",
+    {|type H={type T=Int; let x:T} in
+type R(a)={type P(a)={type S=a}; module J:P(a)..S;let back:[R(a)] } in
+type Box(s)={module I:R(R(s)) } in let v:Box(H)..I..J..J..T="bad" in 1|},
+    Errors([
+      "\"bad\": Expecting type Box(H)..I..J..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a hidden type of a parameter stays hidden through a type function",
+    {|type H={type T; let x:T} in
+type R(a)={type P(a)={type S=a}; module J:P(a)..S;let back:[R(a)] } in
+type Box(s)={module I:R(R(s)) } in let v:Box(H)..I..J..J..T=3 in 1|},
+    Errors([
+      "T: The signature hides type T. Select it through a module instead",
+    ]),
+  ),
+  line(
+    "a parameter reaches a module through another recursive signature",
+    {|type H = { type T = Int } in
+type S(b) = { module K : b; type G = [S(b)..G] } in
+type R(a) = { module P : { module J : S(a); type F = [R(a)..P..F] } } in
+("bad" : R(H)..P..J..K..T)|},
+    Errors([
+      "\"bad\": Expecting type R(H)..P..J..K..T but got inconsistent type String",
+    ]),
+  ),
+  line(
     "a module in an applied entry wins over a type of the same name on the way to a sibling",
     {|type H = { type T = Int } in
 type R = { type Slot(a) = { type J = { type T = String }; module J : a; let back : [R..Slot(a)] } } in

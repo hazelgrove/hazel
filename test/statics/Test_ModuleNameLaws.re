@@ -1090,6 +1090,60 @@ let folded = d => {
   );
 };
 
+/* Where J is the parameter a, R(X)..J is X: its members are those of X, and
+   an entry that leads back to itself by X needs a guard like any other. */
+let supplied = d => {
+  let at = arg => from_type(d, fmt("R(%s)", arg));
+  let program = (entry, body) =>
+    fmt(
+      "type H={type T=%s} in type R(a)=%s in %s",
+      ground(d),
+      subviews(
+        d,
+        fmt(
+          "{%s; type F=%s}",
+          d.other_first ? "module J:a" : "type J=a",
+          entry,
+        ),
+      ),
+      body,
+    );
+  let back = at("R(a)") ++ from_type(d, "J") ++ "F";
+  let guarded = program("[" ++ back ++ "]");
+  let member =
+    from_type(
+      {
+        ...d,
+        inside: [],
+      },
+      at("H") ++ "J",
+    )
+    ++ "T";
+  let good = guarded(fmt("(%s:%s)", witness(d), member));
+  expect(good, "the argument's member", witness(d), value(clean(good)));
+  marked(
+    guarded(
+      fmt(
+        "(%s:%s)",
+        witness({
+          ...d,
+          int_: !d.int_,
+        }),
+        member,
+      ),
+    ),
+    "expected the type of the argument's member",
+    text =>
+    word(text, "inconsistent")
+  );
+  let entry = at(ground(d)) ++ "F";
+  let good = guarded(fmt("(([]:%s):[%s])", entry, entry));
+  expect(good, "a guarded return", "[]", value(clean(good)));
+  marked(program(back, "1"), "expected a cycle through the argument", text =>
+    word(text, "itself")
+  );
+};
+
 /* The difference between a function type declaration and a function
    value is observable even when a member reaches its type through
    the signature's recursive name. */
@@ -1970,6 +2024,18 @@ let entries = [
     ],
     "equality sees functions in a value through the recursive owner",
     recursive_comparison,
+  ),
+  law(
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("modules", d => d.other_first),
+      ("type members", d => !d.other_first),
+    ],
+    "a module supplied by an argument is that argument",
+    supplied,
   ),
   law(
     ~count=96,

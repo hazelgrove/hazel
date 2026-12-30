@@ -5195,14 +5195,29 @@ and is_recursive = (of_: opened, key: entry_key): bool =>
 and references = (of_: opened, key: entry_key, f) => {
   let refers = ty =>
     may_project(ty) && List.mem(free_vars(ty), of_.own, ~equal=TyVar.equal);
+  /* How many more entries to follow into their arguments, as those can
+     grow without end. */
+  let left = ref(max_family_unfoldings);
   let rec collect = ty =>
     if (refers(ty)) {
       switch (operand_and_path(ty)) {
       | (operand, [_, ..._] as path)
           when
             Option.exists(var_of(callee(operand)), ~f=TyVar.equal(of_.own)) =>
+        /* Ask by the written path before asking by the key, so that a
+           circle found on the way is reported at a written dot. */
+        let found = find_entry(of_.forms, of_.scope, ty);
         f(key_of(path));
         List.iter(snd(head_and_args(operand)), ~f=once);
+        switch (found) {
+        /* An entry can be one of its argument: R(R(a))..J..F is R(a)..F
+           where J is a. That is an edge too, seen at the arguments. */
+        | Ok(found) when left^ > 0 && !has_head(found.of_, found.head) =>
+          decr(left);
+          once(normalize(~forms=of_.forms, of_.scope, defined(found)));
+        | Ok(_)
+        | Error(_) => ()
+        };
       /* Only a projection from this definition is an edge. */
       | _ => List.iter(parts(ty), ~f=once)
       };
