@@ -1477,6 +1477,81 @@ let undo_first = () =>
     );
   });
 
+/* RefractorShift only measures a pane when its drawer heights change. */
+let drawer_heights = () =>
+  with_slide("let x = 1 + 2 in\nlet y = 3 + 4 in\ny", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let both = show(show(m, x), y);
+    let whole = code(both).editor;
+    let drawers = heights => {
+      let syntax =
+        Test_RefractorShift.syntax_with(
+          zipper(both),
+          Id.Map.of_alist_exn(heights),
+        );
+      {
+        ...whole,
+        editor: {
+          ...whole.editor,
+          editor: {
+            ...whole.editor.editor,
+            syntax,
+          },
+        },
+      };
+    };
+    let before = drawers([(x, 3), (y, 2)]);
+    let initial = CellStack.refresh(stack(both), before);
+    let local = (s: CellStack.t, id) =>
+      List.Assoc.find_exn(s.panes, id, ~equal=Id.equal).editor.syntax;
+    let check_pane = (id, s, heights) => {
+      let syntax = local(s, id);
+      let expected = Id.Map.of_alist_exn(heights);
+      check(
+        bool,
+        "only the local heights",
+        true,
+        Id.Map.equal((==), expected, syntax.refractor_rows),
+      );
+      /* Measured gives its synthetic final newline a fresh id. */
+      let positions = (layout: Measured.t) => (
+        layout.rows,
+        List.map(Segment.ids(syntax.segment), ~f=id =>
+          Measured.find_opt_by_id(id, layout)
+        ),
+      );
+      let fresh =
+        Measured.of_segment(syntax.segment, syntax.shape_map, expected);
+      check(
+        bool,
+        "same as a fresh layout",
+        true,
+        Poly.equal(positions(syntax.measured), positions(fresh)),
+      );
+      let old = local(initial, id).refractor_rows;
+      check(
+        bool,
+        "map identity signals a height change",
+        Id.Map.equal((==), old, expected),
+        phys_equal(old, syntax.refractor_rows),
+      );
+    };
+    List.iter(
+      [
+        (before, [(y, 2)]),
+        (drawers([(x, 3), (y, 2)]), [(y, 2)]),
+        (drawers([(x, 3), (y, 4)]), [(y, 4)]),
+        (drawers([(x, 3)]), []),
+      ],
+      ~f=((w, expected)) => {
+        let s = CellStack.refresh(initial, w);
+        check_pane(x, s, [(x, 3)]);
+        check_pane(y, s, expected);
+      },
+    );
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -1535,5 +1610,6 @@ let tests = (
       ),
     ),
     test_case("undo the first piece at a shared edge", `Quick, undo_first),
+    test_case("only remeasure a drawer that changed", `Quick, drawer_heights),
   ],
 );

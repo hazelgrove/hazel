@@ -36,6 +36,7 @@ let mk:
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
+let keep_rows: (t, Id.Map.t(int)) => Id.Map.t(int);
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:

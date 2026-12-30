@@ -37,6 +37,16 @@ let focus = () =>
 
 /* Layout is local. A name and its definition, or a projector and its
    index, still belong to the whole. Never parse or check the fragment. */
+let drawer_rows = (rows, segment) =>
+  Id.Map.is_empty(rows)
+    ? rows
+    : List.fold(Segment.ids(segment), ~init=Id.Map.empty, ~f=(acc, id) =>
+        switch (Id.Map.find(rows, id)) {
+        | None => acc
+        | Some(height) => Id.Map.set(acc, ~key=id, ~data=height)
+        }
+      );
+
 let layout =
     (
       whole: CachedSyntax.t,
@@ -45,15 +55,21 @@ let layout =
       prior: option(CodeEditable.Model.t),
     ) => {
   let selection_ids = Selection.selection_ids(z.selection);
+  let rows = drawer_rows(whole.refractor_rows, segment);
+  let prior = Option.map(prior, ~f=p => p.editor.syntax);
+  let refractor_rows =
+    Option.value_map(prior, ~default=rows, ~f=old =>
+      CachedSyntax.keep_rows(old, rows)
+    );
   let measured =
     switch (prior) {
-    | Some({ editor: { syntax: old, _ }, _ })
+    | Some(old)
         when
           phys_equal(old.shape_map, whole.shape_map)
-          && phys_equal(old.refractor_rows, whole.refractor_rows)
+          && phys_equal(old.refractor_rows, refractor_rows)
           && Segment.ptr_eq(old.segment, segment) =>
       old.measured
-    | _ => Measured.of_segment(segment, whole.shape_map, whole.refractor_rows)
+    | _ => Measured.of_segment(segment, whole.shape_map, refractor_rows)
     };
   let here = id => Option.is_some(Measured.find_opt_by_id(id, measured));
   {
@@ -61,7 +77,7 @@ let layout =
     segment,
     selection_ids,
     measured,
-    refractor_rows: Id.Map.filter_keys(whole.refractor_rows, ~f=here),
+    refractor_rows,
     missing_shards:
       List.filter(whole.missing_shards, ~f=(t: Tile.t) => here(t.id)),
   };
