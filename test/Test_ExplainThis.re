@@ -2237,10 +2237,33 @@ let funap_let_and_pat_explanations = () => {
   );
 };
 
+let let_str_example_message = () => {
+  let id = Id.mk_str("s");
+  let msgs =
+    Web.LetExp.lets_str(~def_id=id, ~pat_id=id, ~s="abc", ~body_id=id).forms
+    |> List.hd_exn
+    |> (
+      f =>
+        List.map(f.examples, ~f=(ex: Web.ExplainThisForm.example) =>
+          ex.message
+        )
+    );
+  Alcotest.(check(list(string)))(
+    "let string example refers to \"abc\", not true",
+    ["The \"abc\" is thrown away, so the expression evaluates to 2."],
+    msgs,
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "let string literal example describes \"abc\" not true",
+      `Quick,
+      let_str_example_message,
+    ),
     Alcotest.test_case(
       "let f(x) and f(x) pattern have accurate explanations",
       `Quick,

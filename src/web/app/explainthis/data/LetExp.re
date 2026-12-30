@@ -35,7 +35,7 @@ let let_bool_ex = {
 let let_str_ex = {
   sub_id: Let(StrLit),
   term: mk_example("let \"abc\" = \"abc\" in \n2"),
-  message: "The true is thrown away, so the expression evaluates to 2.",
+  message: "The \"abc\" is thrown away, so the expression evaluates to 2.",
 };
 let let_triv_ex = {
   sub_id: Let(Triv),
