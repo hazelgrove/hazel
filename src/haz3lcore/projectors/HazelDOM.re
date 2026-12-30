@@ -491,8 +491,9 @@ let in_text_field = (evt): bool =>
 
 /* The browser drops only where dragover is prevented, so an element that
    listens to drop prevents it, unless the program decides about dragover
-   itself. A text field takes a drop anyway, and only while dragover is not
-   prevented does it insert the text. */
+   itself. The browser's own reaction to that drop, which can be to open a
+   dropped link in place of the editor, is then prevented too. A text field
+   takes a drop anyway, and inserts the text only if neither is prevented. */
 let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
   let events = List.filter_map(attrs, ~f=event_of);
   let drops =
@@ -502,11 +503,13 @@ let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
       custom && String.equal(event, "dragover")
     );
   drops && !decides
-    ? [
-      listen("dragover", evt =>
-        in_text_field(evt) ? Effect.Ignore : Effect.Prevent_default
-      ),
-    ]
+    ? List.map(
+        ["dragover", "drop"],
+        ~f=
+          listen(_, evt =>
+            in_text_field(evt) ? Effect.Ignore : Effect.Prevent_default
+          ),
+      )
     : [];
 };
 

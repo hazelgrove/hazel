@@ -995,7 +995,7 @@ let named_laws =
           check(
             bool,
             "default prevented",
-            String.equal(name, "submit"),
+            List.mem(["submit", "drop"], name, ~equal=String.equal),
             prevented,
           );
           check(bool, "propagation stopped", false, stopped);
@@ -2418,7 +2418,7 @@ let mapping_laws = {
 };
 
 /* Whether a drag over an element with these attributes may drop there. */
-let drop_tests =
+let dragover_tests =
   List.map(
     [
       ({|OnDrop(fun d -> d.text)|}, true, []),
@@ -2459,12 +2459,58 @@ let drop_tests =
     )
   );
 
+/* Whether the browser is kept from its own reaction to a drop, as opening a
+   dropped link in place of the editor. */
+let drop_tests =
+  List.map(
+    [
+      ({|OnDrop(fun d -> d.text)|}, true, ["dropped"]),
+      ({|On("drop", fun e -> e.drag.text)|}, true, ["dropped"]),
+      /* A handler that fails sends nothing, and the link must not open. */
+      ({|OnDrop(fun d -> ?)|}, true, []),
+      (
+        {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
+        true,
+        ["dropped"],
+      ),
+      (
+        {|OnCustom("drop", fun e -> (message="own", preventDefault=false, stopPropagation=false))|},
+        true,
+        ["own"],
+      ),
+      ({|OnDragOver(fun d -> "over")|}, false, []),
+      /* The program decides what may be dropped there. */
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="yes", preventDefault=true, stopPropagation=false))|},
+        false,
+        ["dropped"],
+      ),
+    ],
+    ~f=((attrs, prevents, messages)) =>
+    test_case(
+      "drop with " ++ attrs,
+      `Quick,
+      () => {
+        let (sent, prevented, stopped) =
+          dispatch(view_with(attrs), "drop", sample());
+        check(bool, "prevented", prevents, prevented);
+        check(bool, "stopped", false, stopped);
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "messages",
+          List.map(messages, ~f=s => IdTagged.FreshGrammar.Exp.string(s)),
+          sent,
+        );
+      },
+    )
+  );
+
 let drop_in_field_test =
   test_case(
     "a text field in a drop target keeps taking text",
     `Quick,
     () => {
-      let over = field => {
+      let prevented = (event, field) => {
         let target =
           Js.Unsafe.obj([|
             (
@@ -2475,13 +2521,26 @@ let drop_in_field_test =
         let (_, prevented, _) =
           dispatch(
             view_with({|OnDrop(fun d -> d.text)|}),
-            "dragover",
-            [("target", Js.Unsafe.inject(target))],
+            event,
+            [
+              ("target", Js.Unsafe.inject(target)),
+              ("dataTransfer", transfer("dropped")),
+            ],
           );
         prevented;
       };
-      check(bool, "over the field", false, over(true));
-      check(bool, "beside it", true, over(false));
+      List.iter(
+        ["dragover", "drop"],
+        ~f=event => {
+          check(
+            bool,
+            event ++ " in the field",
+            false,
+            prevented(event, true),
+          );
+          check(bool, event ++ " beside it", true, prevented(event, false));
+        },
+      );
     },
   );
 
@@ -2894,6 +2953,7 @@ let tests = (
   @ payload_tests
   @ type_laws
   @ attribute_laws
+  @ dragover_tests
   @ drop_tests
   @ [drop_in_field_test]
   @ map_examples
