@@ -2130,10 +2130,33 @@ let folded_types = () =>
     },
   );
 
+let unit_exp_doc = () => {
+  let info_map = info_map_of("()");
+  let docs_found =
+    Id.Map.data(info_map)
+    |> List.filter_map(~f=doc_of(~docs))
+    |> List.map(~f=(d: ET.doc) =>
+         (
+           Web.ExplainThisForm.show_form_id(d.form.id),
+           Printer.of_segment(~holes="?", d.form.syntactic_form),
+         )
+       );
+  Alcotest.(check(list(pair(string, string))))(
+    "unit expression () uses TrivExp",
+    [("TrivExp", "()")],
+    docs_found,
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "unit expression () explains the trivial value",
+      `Quick,
+      unit_exp_doc,
+    ),
     Alcotest.test_case(
       "folded types explain the wrapped type",
       `Quick,

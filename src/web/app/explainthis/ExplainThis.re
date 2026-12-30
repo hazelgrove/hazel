@@ -1135,6 +1135,7 @@ let decide =
             ~tup_id=Exp.rep_id(tup),
           ),
         )
+      | Tuple([]) => get_message(TerminalExp.triv_exps)
       | Tuple(entries) =>
         switch (indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
