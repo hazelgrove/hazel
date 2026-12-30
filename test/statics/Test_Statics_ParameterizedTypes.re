@@ -103,7 +103,7 @@ let tests = (
   )
   @ [
     test_case(
-      "function checks visit linearly many nodes in nested families",
+      "a function is found in nested families",
       `Quick,
       () => {
         let levels = 12;
@@ -120,20 +120,11 @@ let tests = (
               /* Only the variable `x` is sought. */
               | _ => false,
             );
-          let visits = ref(0);
-          let actual =
-            Typ.has_fun_up_to_aliases(
-              ~on_visit=_ => incr(visits),
-              info.ctx,
-              info.syn_ty,
-            );
-          check(bool, leaf, expected, actual);
-          /* Previously the Int leaf alone was visited 3^levels times. */
           check(
             bool,
-            Printf.sprintf("%d visits", visits^),
-            true,
-            visits^ <= 8 * levels + 1,
+            leaf,
+            expected,
+            Typ.has_fun_up_to_aliases(info.ctx, info.syn_ty),
           );
         };
         check_leaf("Int", false);

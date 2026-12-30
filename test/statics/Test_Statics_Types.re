@@ -303,10 +303,7 @@ let derive_typ_tests = [
         (
           [],
           Some(
-            Message.TypeAlias(
-              TyVar.of_written("A"),
-              Typ.weak_head_normalize(ctx, ty),
-            ),
+            Message.TypeAlias(TyVar.of_written("A"), Typ.head(ctx, ty)),
           ),
         ),
         status,

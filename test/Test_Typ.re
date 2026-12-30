@@ -377,20 +377,14 @@ let fast_equal_tests = (
    and the aliases cycle. Statics never binds so (each binding is
    named by its site), but a cycle must still not hang normalization. */
 let alias_cycle_tests = {
-  /* Which name the cap stops on depends on its parity, so either is
-     stuck. */
+  /* A type that is only itself is `?`. */
   let check_stuck = (msg, ty) =>
-    switch (Typ.term_of(ty)) {
-    | Var(x)
-        when List.mem(["A", "B"], TyVar.written(x), ~equal=String.equal) =>
-      ()
-    | _ => failf("%s: expected A or B unexpanded, got %s", msg, Typ.show(ty))
-    };
+    check(string, msg, "?", Typ.pretty_print(ty));
   (
     "Typ alias cycles",
     [
       test_case(
-        "a raw alias cycle normalizes to a stuck alias rather than throwing",
+        "a raw alias cycle is no type, and ends",
         `Quick,
         () => {
           let ctx =
@@ -408,10 +402,7 @@ let alias_cycle_tests = {
                );
           let var_a = Var(TyVar.of_written("A")) |> Typ.temp;
           check_stuck("normalize", Typ.normalize(ctx, var_a));
-          check_stuck(
-            "weak_head_normalize",
-            Typ.weak_head_normalize(ctx, var_a),
-          );
+          check_stuck("head", Typ.head(ctx, var_a));
         },
       ),
       test_case(
@@ -3475,8 +3466,8 @@ let fun_in_tests = {
             F.Typ.prod_extension(left, F.Typ.prod([ti, to_int]));
           check(
             option(list(string)),
-            "function beside the blocked operand",
-            Some([]),
+            "its entries are not known, which is an error where it is written",
+            None,
             members(Typ.fun_in(ctx, extension)),
           );
         },
@@ -3823,19 +3814,14 @@ let unroll_tests = {
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
-      check(
-        option(typ),
-        name,
-        expected,
-        Typ.unfold_recursive(Ctx.empty, ty),
-      )
+      check(typ, name, expected, Typ.head(Ctx.empty, ty))
     );
   (
-    "Typ.unfold_recursive",
+    "Typ.head of a recursive type",
     [
       case(
         "a productive type unrolls one level",
-        Some(F.Typ.prod([F.Typ.int(), int_list])),
+        F.Typ.prod([F.Typ.int(), int_list]),
         int_list,
       ),
       {
@@ -3848,12 +3834,10 @@ let unroll_tests = {
           );
         case(
           "nested binders unroll to the first non-Rec head",
-          Some(
-            F.Typ.prod([
-              whole,
-              F.Typ.rec_(y, F.Typ.prod([whole, F.Typ.var("y")])),
-            ]),
-          ),
+          F.Typ.prod([
+            whole,
+            F.Typ.rec_(y, F.Typ.prod([whole, F.Typ.var("y")])),
+          ]),
           whole,
         );
       },
@@ -3868,15 +3852,11 @@ let unroll_tests = {
           );
         case(
           "a binder with a hole unrolls to its body",
-          Some(F.Typ.prod([F.Typ.int(), whole])),
+          F.Typ.prod([F.Typ.int(), whole]),
           whole,
         );
       },
-      case(
-        "a non-recursive type is unchanged",
-        Some(F.Typ.int()),
-        F.Typ.int(),
-      ),
+      case("a non-recursive type is unchanged", F.Typ.int(), F.Typ.int()),
     ],
   );
 };
@@ -4202,40 +4182,14 @@ let type_function_tests = {
           Typ.normalize(ctx, parse("(abs a, b -> (a, b))(Int, Bool)")),
         )
       ),
-      test_case(
-        "an application that is kept reduces within its callee and arguments",
-        `Quick,
-        () =>
-        check(
-          typ,
-          "only the outermost is left",
-          parse("[(abs a, b -> a)(Int, Bool)]"),
-          Typ.normalize(
-            ~apply=false,
-            ctx,
-            parse(
-              "[(abs a, b -> (abs c -> c)(a))((abs c -> c)(Int), (abs c, d -> d)(Int, Bool))]",
-            ),
-          ),
-        )
-      ),
       test_case("a single tuple argument is not two arguments", `Quick, () =>
         check(
           bool,
-          "stuck",
+          "an error, which is `?`",
           true,
-          switch (
-            Typ.weak_head_normalize(
-              ctx,
-              parse("(abs a, b -> (a, b))((Int, Bool))"),
-            ).
-              term
-          ) {
-          | TypParamAp(_) => true
-          /* Stuck means still an application, so any other form means it
-             reduced. */
-          | _ => false
-          },
+          Typ.is_unknown(
+            Typ.head(ctx, parse("(abs a, b -> (a, b))((Int, Bool))")),
+          ),
         )
       ),
       test_case("multi-binder substitution is simultaneous", `Quick, () =>
@@ -4312,7 +4266,7 @@ let type_function_tests = {
                 id: Id.invalid,
                 written_at: None,
                 kind: Abstract,
-                typ_kind: TypKind.Type,
+                typ_kind: Arrow([Type], Type),
               },
             );
           List.iter(
@@ -4329,7 +4283,6 @@ let type_function_tests = {
               "F((a=Int, b=Bool))",
               "F((a=Int))",
               "F((_=Int))",
-              "F(Int, Bool)",
             ],
           );
         },
@@ -4451,7 +4404,7 @@ let type_function_tests = {
             ["Bool", "q.x"],
             ~f=arg => {
               let family = nu_at(arg);
-              let unfolded = Option.value_exn(Typ.unfold_once(ctx, family));
+              let unfolded = Typ.head(ctx, family);
               check(
                 bool,
                 arg,

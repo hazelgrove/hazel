@@ -131,9 +131,9 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
   let rec finite = (seen, t) =>
     switch (Types.head(t)) {
     | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
-      switch (Typ.recursive_head(Typ.weak_head_normalize(Ctx.empty, t))) {
+      switch (Typ.recursive_site(Ctx.empty, t)) {
       | Some(h) =>
-        List.count(seen, ~f=Typ.fast_equal(h)) < 16
+        List.count(seen, ~f=Id.equal(h)) < 16
         && finite([h, ...seen], child)
       | None => finite(seen, child)
       }
@@ -294,14 +294,11 @@ let composes = (v, first, last) => {
     | Asc(x, t) => Typ.fast_equal(t, last) || earlier(x)
     | _ => false
     };
-  Option.is_some(Typ.unfold_recursive(ctx, last))
-  && (
-    switch (Typ.meet(~labels_known=true, ctx, last, first)) {
-    | Some(_) => settled(v) || keeps_lists(ctx, first, last)
-    /* A return to an earlier failed demand drops the intervening casts. */
-    | None => settled(v) && earlier(v)
-    }
-  );
+  switch (Typ.meet(~labels_known=true, ctx, last, first)) {
+  | Some(_) => settled(v) || keeps_lists(ctx, first, last)
+  /* A return to an earlier failed demand drops the intervening casts. */
+  | None => settled(v) && earlier(v)
+  };
 };
 
 /* A member is available when the last item of that name has run. A

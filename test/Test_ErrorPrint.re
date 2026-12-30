@@ -642,9 +642,9 @@ let tests = [
             tree
             ++ "type IntTree = Tree(Int) in let t : IntTree = Node(Leaf, 1, 5) in t",
           );
-          /* The name written, where it is another alias for the family. */
+          /* As the definition writes it, also by another alias for the family. */
           expects(
-            "T(Int)",
+            "Tree(Int)",
             tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, 5) in t",
           );
           expects("T", "type T = + A(T) + B in let t : T = A(5) in t");
@@ -929,7 +929,7 @@ let tests = [
         () =>
         check_has(
           "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in type T = M.G in (K : Bool)",
-          "got inconsistent type (+ N + C(Int)) -> T",
+          "got inconsistent type M.F(Int) -> T",
         )
       ),
       /* Matches the cursor inspector's message, without the dropped

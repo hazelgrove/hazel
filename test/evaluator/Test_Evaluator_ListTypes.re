@@ -267,7 +267,7 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
     TupleEntry.map(cast_each_part(_, TupleEntry.value(ty)), entry);
-  switch (term, Option.map(Ascriptions.unroll(ty), ~f=Typ.term_of)) {
+  switch (term, Typ.term_of(Ascriptions.head_of(ty))) {
   | (
       Ap(
         dir,
@@ -277,7 +277,7 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
         } as con,
         arg,
       ),
-      Some(Sum(ctrs)),
+      Sum(ctrs),
     ) =>
     switch (ConstructorMap.get_entry(name, ctrs)) {
     | Some(Some(ty)) =>
@@ -287,9 +287,9 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
     | Some(None)
     | None => Ascriptions.cast(d, ty)
     }
-  | (Tuple(es), Some(Prod(tys))) when List.length(es) == List.length(tys) =>
+  | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
     Tuple(List.map2_exn(es, tys, ~f=of_entry)) |> rewrap
-  | (ListLit((es, _)), Some(List(ty))) =>
+  | (ListLit((es, _)), List(ty)) =>
     ListLit((List.map(es, ~f=cast_each_part(_, ty)), ty)) |> rewrap
   /* It has no parts that are cast each by itself. */
   | _ => Ascriptions.cast(d, ty)

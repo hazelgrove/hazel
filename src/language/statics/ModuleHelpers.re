@@ -372,7 +372,7 @@ let left_in =
 /* Narrowing and the cast that implements it follow the same finite
    signature. Leave recursive references folded in its members. */
 let sig_inside = (ctx, ty) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  switch (Typ.folded_head(ctx, ty).term) {
   | Sig(s) => Some(s)
   | _ => None
   };
@@ -482,14 +482,13 @@ let realize =
               );
             let paths = through_member(against, paths, x);
             let* opened =
-              /* Of a name for one, as Id(R) is for R, only its head shows it. */
-              switch (Typ.recursive_head(Typ.weak_head_normalize(ctx, ty))) {
-              | Some(head) when List.mem(opened, head, ~equal=Typ.fast_equal) =>
+              switch (Typ.recursive_site(ctx, ty)) {
+              | Some(site) when List.mem(opened, site, ~equal=Id.equal) =>
                 Option.some_if(
                   is_written_out || !List.is_empty(paths),
                   opened,
                 )
-              | Some(head) => Some([head, ...opened])
+              | Some(site) => Some([site, ...opened])
               | None => Some(opened)
               };
             TypWalk.visit_pair(
@@ -861,14 +860,8 @@ let disputed_type = (ctx, ~declared, actual) => {
       switch (declared.term, actual.term) {
       | (TypAbs(p, t), TypAbs(q, u)) =>
         let* (p, t, u) = Typ.shared_binders(ctx, p, t, q, u);
-        /* As in narrowed, never unroll a recursive type again inside. */
         let ctx = Typ.bind_apart(ctx, p);
-        let+ body =
-          recover(
-            ctx,
-            Typ.weak_head_normalize(ctx, t),
-            Typ.weak_head_normalize(ctx, u),
-          );
+        let+ body = recover(ctx, Typ.head(ctx, t), Typ.head(ctx, u));
         Typ.temp(TypAbs(p, body));
       | _ =>
         let variants = t =>
@@ -907,8 +900,8 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
     TypWalk.visit_pair(visits, expected, ty, () =>
       parts(
         visits,
-        Typ.weak_head_normalize(ctx, expected),
-        Typ.weak_head_normalize(ctx, ty),
+        Typ.folded_head(ctx, expected),
+        Typ.folded_head(ctx, ty),
       )
     )
   and parts = (visits, expected, ty) =>

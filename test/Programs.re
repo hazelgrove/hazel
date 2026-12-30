@@ -3162,7 +3162,7 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   let ty =
     Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
     |> Option.map(~f=(info: Statics.Info.exp) =>
-         Typ.weak_head_normalize(info.ctx, info.elab_syn_ty)
+         Typ.head(info.ctx, info.elab_syn_ty)
        );
   let literals =
     switch (e.term, ty) {

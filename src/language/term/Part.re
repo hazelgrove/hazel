@@ -5,6 +5,7 @@ type t = {
   typ: Typ.t,
   form,
   around: list(binder),
+  names: named_around,
   mutable busy: bool,
 }
 and form =
@@ -25,7 +26,7 @@ and form =
   | Poly(option(int), t)
   | Rec(definition)
   | Apply(t, list(t))
-  | Project(t, string)
+  | Project(t, option(string))
   | Extend(t, t)
   | Sig(signature)
   | Member(path, string)
@@ -42,6 +43,7 @@ and tuple('a) = {
 and definition = {
   binder: TPat.t,
   body: Lazy.t(t),
+  whole: option(Lazy.t(t)),
 }
 and signature = {
   members: list((string, member)),
@@ -58,17 +60,26 @@ and member =
   | Manifest(definition)
   | Abstract(int)
 and binder =
-  | Params(int)
+  | Params(list(TPat.t))
   | Members(Lazy.t(t))
 and path =
   | Root(TyVar.t)
   | Sibling(int, string)
+  | Beyond(int, string)
   | Select(path, string)
   | Call(path, path)
   | Instantiate(path, list(t))
   | Narrow(path, t)
   | Literal(Atom.t)
-  | Unfinished(TermBase.type_provenance);
+  | Unfinished(TermBase.type_provenance)
+and named_around = {
+  depth: int,
+  bound: Ctx.TyVarMap.t((int, named)),
+  signatures: list(int),
+}
+and named =
+  | A_param(int)
+  | A_definition(definition);
 
 /* What the names mean at a place in a type. */
 type scope = {
@@ -80,10 +91,7 @@ type scope = {
   signatures: list((int, list((string, member)))),
   read: ObjectTable.t(Typ.t, t),
   paths: ObjectTable.t(Typ.t, option(path)),
-}
-and named =
-  | A_param(int)
-  | A_definition(definition);
+};
 
 /* What the form of a part rules out. A `?` instead would agree with every
    type, and so hide the mistake. */
@@ -106,6 +114,11 @@ let make = (scope, typ, form) => {
     typ,
     form,
     around: scope.binders,
+    names: {
+      depth: scope.depth,
+      bound: scope.names,
+      signatures: List.map(scope.signatures, ~f=fst),
+    },
     busy: false,
   };
 };
@@ -157,7 +170,7 @@ let under_params = (scope, tp) => {
   let binders = TPat.binders_of(tp);
   {
     ...scope,
-    binders: [Params(List.length(binders)), ...scope.binders],
+    binders: [Params(binders), ...scope.binders],
     depth: scope.depth + 1,
     names:
       List.foldi(binders, ~init=scope.names, ~f=(i, names, tp) =>
@@ -231,6 +244,7 @@ and form = (scope, ty: Typ.t): form => {
     let rec definition = {
       binder: tp,
       body: lazy(read(Lazy.force(inside), body)),
+      whole: Some(lazy(read(scope, ty))),
     }
     and inside =
       lazy(
@@ -251,7 +265,7 @@ and form = (scope, ty: Typ.t): form => {
       );
     Rec(definition);
   | TypParamAp(fn, arg) => Apply(here(fn), slots(scope, arg))
-  | ProdProjection(ty, label) => project(here(ty), label)
+  | ProdProjection(ty, label) => Project(here(ty), Label.name(label))
   | ProdExtension(a, b) => Extend(here(a), here(b))
   | Sig(Closed(s)) => signature(scope, ty, ClosedSig.items(s))
   | Sig(Open(_)) => raise(Sig.OpenSignature)
@@ -274,7 +288,7 @@ and form = (scope, ty: Typ.t): form => {
     switch (path(scope, owner), Label.name(label)) {
     | (Some(p), Some(name)) => Member(p, name)
     | (Some(_), None) => Unknown(Hole(EmptyHole))
-    | (None, _) => project(here(owner), label)
+    | (None, _) => Project(here(owner), Label.name(label))
     }
   | TypeMember({ root: ValueRoot(_), _ })
   | Path(
@@ -296,11 +310,6 @@ and form = (scope, ty: Typ.t): form => {
 }
 and slots = (scope, arg) =>
   List.map(TypDeferral.slots(arg), ~f=read(scope))
-and project = (ty, label): form =>
-  switch (Label.name(label)) {
-  | Some(name) => Project(ty, name)
-  | None => Unknown(Hole(EmptyHole))
-  }
 /* The first item of a name and kind is the member. */
 and signature = (scope, ty, items): form => {
   let rec whole = lazy(make(scope, ty, Sig(Lazy.force(it))))
@@ -320,6 +329,7 @@ and signature = (scope, ty, items): form => {
             Manifest({
               binder,
               body: lazy(read(Lazy.force(inside), def)),
+              whole: None,
             }),
           ));
         | Some(TypeAbstract(name, params)) =>
@@ -382,8 +392,12 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   | Projector(_, ty) => here(ty)
   | Var(x) => Some(Root(x))
   | TypeMember({ up, root: ValueRoot(name) }) =>
-    List.nth(scope.signatures, up)
-    |> Option.map(~f=((depth, _)) => Sibling(scope.depth - depth - 1, name))
+    Some(
+      switch (List.nth(scope.signatures, up)) {
+      | Some((depth, _)) => Sibling(scope.depth - depth - 1, name)
+      | None => Beyond(up - List.length(scope.signatures), name)
+      },
+    )
   | Path(Select(p, ModuleStep, label)) =>
     Option.map2(here(p), Label.name(label), ~f=(p, name) =>
       Select(p, name)
@@ -418,6 +432,33 @@ and path_form = (scope, ty: Typ.t): option(path) => {
 };
 
 let of_typ = read(nowhere);
+
+let operands = part =>
+  switch (part.form) {
+  | Apply(fn, args) => [fn, ...args]
+  | Project(e, _) => [e]
+  | Extend(a, b) => [a, b]
+  /* A name is reduced by what it stands for, and a head not at all. */
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Name(_)
+  | Param(_)
+  | Again(_)
+  | Own(_)
+  | Outside(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | Abs(_)
+  | Poly(_)
+  | Rec(_)
+  | Sig(_)
+  | Member(_)
+  | Type_of(_) => []
+  };
 
 let is_value =
   fun

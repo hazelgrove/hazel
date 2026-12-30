@@ -145,8 +145,8 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
   /* A tuple already has its shape even when a field is unfinished.
      A cast waiting for a label hole has not failed. */
   let ready = () =>
-    switch (v.term, Ascriptions.unroll(ana)) {
-    | (Tuple(es), Some({ term: Prod(ts), _ })) =>
+    switch (v.term, Ascriptions.head_of(ana)) {
+    | (Tuple(es), { term: Prod(ts), _ }) =>
       switch (
         TupleEntry.line_up_all(
           List.map(es, ~f=TupleEntry.value_claim),

@@ -90,14 +90,12 @@ let definitions_in =
       | Some(_) when List.exists(within, ~f=same_type(ctx, typ)) => []
       | Some(s) =>
         ObjectTable.set(seen, s, ());
-        let head = Typ.recursive_head(Typ.weak_head_normalize(ctx, typ));
+        let head = Typ.recursive_site(ctx, typ);
         /* The very same signature was excluded above. The same recursive
-           head at new arguments can have new definitions. Read those
+           definition at new arguments can have new definitions. Read those
            members once before stopping descent through its children. */
         let repeated =
-          Option.exists(head, ~f=h =>
-            List.exists(parents, ~f=Typ.fast_equal(h))
-          );
+          Option.exists(head, ~f=h => List.mem(parents, h, ~equal=Id.equal));
         let parents = Option.to_list(head) @ parents;
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
@@ -414,7 +412,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | None =>
       Option.first_some(
         Typ.member_definition(ctx, name),
-        Some(Typ.weak_head_normalize(ctx, name))
+        Some(Typ.head(ctx, name))
         |> Option.filter(~f=ty =>
              !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
            ),

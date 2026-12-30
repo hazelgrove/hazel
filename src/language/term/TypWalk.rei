@@ -36,20 +36,21 @@
      (what each pair became), Typ.to_member_refs and of_member_refs,
      Naming.called_here (each scope inside a type has a table), the types of a
      program in Statics (resolved_utyp_to_info_map), and by a table
-     of theirs Typ.reduce_within and size_up_to.
+     of theirs size_up_to.
    - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
      lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
-   - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
-     unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
-     TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
-     go through a whole type, by one of those above: beta, unfold and unroll
-     substitute, expand looks for the names in the arguments, and taking an
-     entry of a recursive tuple type can normalize its definition
-     (Typ.refers_to). Kind checking and elaboration share what they find
-     for each type scope (Typ.normal_forms_in). Finding the kind of an
+   - The head: Definition.look, which keeps what it found with each part and its
+     arguments and goes into no part that is not on the way to the head. Typ.head,
+     last_call, folded and get_sum_constructors, MatchedTyp and
+     ConstructorStaticsHelpers ask it. What is made of the answer for reading is a
+     type again, kept for each scope (Typ.normal_forms_in). Finding the kind of an
      application also takes the kinds of all its arguments.
+   - All parts of a type, reduced, each part once for each of its arguments:
+     Definition.needs, obstacle and hides, and Question.
+   - One substitution: Typ.beta, and TypDeferral.expand, which looks for the names
+     in the arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart (which passes over a type that names no

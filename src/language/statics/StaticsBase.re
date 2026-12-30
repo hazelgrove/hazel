@@ -812,12 +812,11 @@ let with_endless_marked = (e: Exp.t, find: unit => (Map.t, 'a)): (Map.t, 'a) => 
    otherwise, for products of one size (entry by entry, unless the two have
    different labels), arrows, lists, the arguments of the constructors two
    sums share, those of one type function applied twice, or the bodies of two
-   `poly`, two `abs` or two `rec` types read under one binder, each part
-   refined on its own; otherwise `syn`. A recursive type is read as its
-   unrolling beside a type of another form. So a binder that conflicts with
+   `poly` or two `abs` types read under one binder, each part refined on its
+   own; otherwise `syn`. So a binder that conflicts with
    `ana` in one part still has what `ana` expects of the others.
 
-   `seen` holds the pairs being refined through an unrolling on the way here.
+   `seen` holds the recursive types being refined on the way here.
    At a pair in it, the types only repeat, and `syn` is kept as it is. A type
    function that calls itself at an argument that grows, `P((a, a))` in `P(a)`,
    never repeats: `unrollings` is how many are left, in all.
@@ -835,6 +834,17 @@ let refined_where_consistent =
     switch (Typ.meet(ctx, ana, syn)) {
     | Some(ty) => only_conflicts ? syn : ty
     | None =>
+      let ana_call = Typ.folded(ctx, ana);
+      let syn_call = Typ.folded(ctx, syn);
+      let is_recursive =
+        Option.is_some(ana_call) || Option.is_some(syn_call);
+      let ana_call = Option.value(ana_call, ~default=ana);
+      let syn_call = Option.value(syn_call, ~default=syn);
+      let is_seen =
+        List.exists(seen, ~f=((ana, syn)) =>
+          Typ.fast_equal(ana, ana_call) && Typ.fast_equal(syn, syn_call)
+        );
+      let seen = is_recursive ? [(ana_call, syn_call), ...seen] : seen;
       let refine = go(~seen, ctx);
       let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
         switch (Typ.shared_binders(ctx, ana_tp, ana_body, syn_tp, syn_body)) {
@@ -869,7 +879,6 @@ let refined_where_consistent =
           },
         );
       };
-      let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
       let rec is_application = (ty: Typ.t) =>
         switch (ty.term) {
         | TypParamAp(_) => true
@@ -879,11 +888,7 @@ let refined_where_consistent =
         /* Every other form is none. */
         | _ => false
         };
-      let is_seen = (ana, syn) =>
-        List.exists(seen, ~f=((ana', syn')) =>
-          Typ.fast_equal(ana', ana) && Typ.fast_equal(syn', syn)
-        );
-      let unapplied = ty => Typ.weak_head_normalize(~apply=false, ctx, ty);
+      let unapplied = ty => Typ.last_call(ctx, ty);
       let by_arguments =
         switch (unapplied(ana).term, unapplied(syn).term) {
         | (TypParamAp(ana_fn, ana_arg), TypParamAp(syn_fn, syn_arg))
@@ -907,11 +912,19 @@ let refined_where_consistent =
         /* Any other two types have no arguments to compare. */
         | _ => None
         };
+      let has_arguments =
+        is_recursive
+        && (is_application(ana_call) || is_application(syn_call));
       switch (by_arguments) {
       | Some(ty) => ty
+      | None when is_seen || has_arguments && unrollings^ <= 0 =>
+        conflicting(syn)
       | None =>
-        let ana_head = Typ.weak_head_normalize(ctx, ana);
-        let syn_head = Typ.weak_head_normalize(ctx, syn);
+        if (has_arguments) {
+          unrollings := unrollings^ - 1;
+        };
+        let ana_head = Typ.head(ctx, ana);
+        let syn_head = Typ.head(ctx, syn);
         let refined =
           switch (ana_head.term, syn_head.term) {
           | (Prod(anas), Prod(syns))
@@ -976,58 +989,18 @@ let refined_where_consistent =
               (ana_tp, ana_body),
               (syn_tp, syn_body),
             )
-          | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
-            under_binders(
-              (tp, body) => Rec(tp, body),
-              (ana_tp, ana_body),
-              (syn_tp, syn_body),
-            )
-          /* A recursive type is its unrolling, whatever form the other type
-             has. */
-          | (Rec(_) | TypParamAp(_) | ProdProjection(_), _)
-          | (_, Rec(_) | TypParamAp(_) | ProdProjection(_))
-              when
-                (is_recursive(ana_head) || is_recursive(syn_head))
-                && !is_seen(ana_head, syn_head)
-                && (
-                  !(is_application(ana_head) || is_application(syn_head))
-                  || unrollings^ > 0
-                ) =>
-            if (is_application(ana_head) || is_application(syn_head)) {
-              unrollings := unrollings^ - 1;
-            };
-            switch (Typ.unroll(ctx, ana_head), Typ.unroll(ctx, syn_head)) {
-            | (Some(ana_unrolled), Some(syn_unrolled)) =>
-              let refined =
-                Unfolding.one_more(
-                  ~otherwise=() => syn_unrolled,
-                  () =>
-                    go(
-                      ~seen=[(ana_head, syn_head), ...seen],
-                      ctx,
-                      ana_unrolled,
-                      syn_unrolled,
-                    ),
-                );
-              Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
-            /* A type with no unrolling has no parts. */
-            | (None, _)
-            | (_, None) => conflicting(syn)
-            };
           /* Nothing of ana is lost by keeping syn here:
              - Two forms that differ conflict as a whole: no part of one answers
                to a part of the other. Nor do the entries of products of
                different sizes line up, or the arguments of two type functions.
-             - Atom, DrvQuoteTy, Label, Deferral, and a Var that is still
-               one once normalized have no parts.
+             - Atom, DrvQuoteTy, Label, Deferral, a type variable and an
+               abstract type have no parts.
              - Unknown meets every type, so it does not get here.
-             - Parens, Projector and ProdExtension are normalized away, and so is
-               a ProdProjection, unless the entry is a recursive type.
+             - Parens, Projector, ProdExtension, ProdProjection and Rec are no
+               heads.
              - Two signatures are kept apart whole: each is a module's type as it
                was written.
-             - TypTuple is only ever the arguments of an application.
-             - A recursive type gets here only where it repeats a pair in `seen`,
-               or once there are no `unrollings` left. */
+             - TypTuple is only ever the arguments of an application. */
           | (
               Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
               List(_) |
@@ -1505,8 +1478,7 @@ let prepend_pat_mark =
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
 let embedded_typ = (ctx, ty) =>
-  Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty)
-  |> Typ.erase_hidden(ctx);
+  Typ.normalize(ctx, ty) |> Typ.erase_hidden(ctx);
 
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =
@@ -2045,7 +2017,7 @@ let guard_pattern = (ctx: Ctx.t, ~ana: Typ.t, p: Pat.t, ty: Typ.t): Pat.t =>
 /* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
    or to its part of it, whatever `p` is matched on. */
 let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
-  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  switch (p.term, Typ.term_of(Typ.head(ctx, ty))) {
   | (_, Unknown(_)) => true
   | (Asc(_, t), _) => Typ.equal_up_to_aliases(ctx, t, ty)
   | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)

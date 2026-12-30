@@ -15,9 +15,23 @@ type value =
 and closure = {
   part: Part.t,
   env,
-  mutable found: option(head),
+  mutable found: option(seen),
   mutable needed: option((int, list(need))),
   mutable key: option((int, key)),
+  mutable typ: option((list(Ctx.entry), Typ.t)),
+}
+and seen = {
+  head,
+  at: value,
+  calls: list(closure),
+  stuck: option(stuck),
+}
+and stuck =
+  | Needs_itself(need_of_itself)
+  | Misapplied
+and need_of_itself = {
+  only_itself: list(Part.t),
+  circle: list(Part.t),
 }
 and env = list(frame)
 and frame =
@@ -46,9 +60,16 @@ and path = {
   steps: list(step),
   typ: Lazy.t(option(value)),
   in_scope: bool,
+  called,
   mutable needed_by: option((int, list(need))),
   mutable path_key: option((int, key)),
 }
+and called =
+  | Itself(root)
+  | Field_of(called, string)
+  | Call_of(called, called)
+  | Types_of(called, list(value))
+  | View_of(called, value)
 and root =
   | Module(TyVar.t)
   | The(unknown)
@@ -62,10 +83,12 @@ and step =
 and need = {
   what: needed,
   exact: bool,
+  member: option(string),
 }
 and needed =
   | An_unknown(unknown)
   | A_name(TyVar.t)
+  | Of_nobody
 and key = {
   id: int,
   vars: list(needed),
@@ -83,12 +106,19 @@ type looked_for =
   | Called(Part.definition)
   | Operand;
 
+type at_args = {
+  closures: ObjectTable.t(closure, at_args),
+  mutable unknowns: list((unknown, at_args)),
+  mutable made: option(value),
+};
+
 type facts = {
   mutable closed: option(value),
   mutable symbolic: option(value),
+  at_args,
   mutable needs: option(list(need)),
   mutable written: option(written),
-  mutable only_itself: bool,
+  mutable comes_back: option(bool),
 };
 
 type scope = {
@@ -155,6 +185,12 @@ let found_in: (scope, list(TyVar.t)) => found = {
   };
 };
 
+let no_args = (): at_args => {
+  closures: ObjectTable.create(),
+  unknowns: [],
+  made: None,
+};
+
 /* VALID for as long as the names in the part mean the same. So a definition in a
    chain is gone through once, and not again for each line below it. */
 let facts = (s, part: Part.t): facts =>
@@ -164,9 +200,10 @@ let facts = (s, part: Part.t): facts =>
       {
         closed: None,
         symbolic: None,
+        at_args: no_args(),
         needs: None,
         written: None,
-        only_itself: false,
+        comes_back: None,
       }
     )
   );
@@ -191,16 +228,44 @@ let is_variable =
   | Poly(_)
   | Sig(_) => false;
 
-let closure = (part, env) =>
-  Closure({
-    part,
-    env,
-    found: None,
-    needed: None,
-    key: None,
-  });
+let closure = (part, env): closure => {
+  part,
+  env,
+  found: None,
+  needed: None,
+  key: None,
+  typ: None,
+};
 
-/* [part] with [env] for the names in it, or what it only names. */
+/* Where [facts] has the part with [env]. None for what is made anew each time. */
+let place_of_env = (facts, env: env): option(at_args) => {
+  let next = (at, v) =>
+    switch (v) {
+    | Closure(c) => Some(ObjectTable.find_or_add(at.closures, c, no_args))
+    | Unknown_type(x) =>
+      switch (List.Assoc.find(at.unknowns, x, ~equal=equal_unknown)) {
+      | Some(at) => Some(at)
+      | None =>
+        let new_ = no_args();
+        at.unknowns = [(x, new_), ...at.unknowns];
+        Some(new_);
+      }
+    | Made(_) => None
+    };
+  List.fold(env, ~init=Some(facts.at_args), ~f=(at, frame) =>
+    switch (frame) {
+    | Args(args) =>
+      Array.fold(args, ~init=at, ~f=(at, v) =>
+        Option.bind(at, ~f=next(_, v))
+      )
+    | Self(_) => None
+    }
+  );
+};
+
+/* [part] with [env] for the names in it, or what it only names. The same at the
+   same arguments is one object, so `type G(a) = (F(a), F(a))` has what F(a) is
+   once, however long the chain of such types. */
 let value = (s, part: Part.t, env: env): value =>
   switch (part.form, part.around) {
   | (Param(up, i), _) =>
@@ -214,11 +279,20 @@ let value = (s, part: Part.t, env: env): value =>
     switch (facts.closed) {
     | Some(v) => v
     | None =>
-      let v = closure(part, []);
+      let v = Closure(closure(part, []));
       facts.closed = Some(v);
       v;
     };
-  | (_, [_, ..._]) => closure(part, env)
+  | (_, [_, ..._]) =>
+    let make = () => Closure(closure(part, env));
+    switch (place_of_env(facts(s, part), env)) {
+    | Some({ made: Some(v), _ }) => v
+    | Some(at) =>
+      let v = make();
+      at.made = Some(v);
+      v;
+    | None => make()
+    };
   };
 
 let of_typ = (s, ty: Typ.t) => value(s, Part.of_typ(ty), []);
@@ -228,6 +302,7 @@ let at_root = (~in_scope=true, root, typ) => {
   steps: [],
   typ,
   in_scope,
+  called: Itself(root),
   needed_by: None,
   path_key: None,
 };
@@ -236,8 +311,10 @@ let around = (s, part: Part.t): env => {
   let rec go = (up, binders: list(Part.binder)): env =>
     switch (binders) {
     | [] => []
-    | [Params(n), ...rest] => [
-        Args(Array.init(n, ~f=i => Unknown_type(Around(up, i)))),
+    | [Params(xs), ...rest] => [
+        Args(
+          Array.init(List.length(xs), ~f=i => Unknown_type(Around(up, i))),
+        ),
         ...go(up + 1, rest),
       ]
     | [Members(signature), ...rest] =>
@@ -261,7 +338,7 @@ let symbolic = (s, part: Part.t): value => {
   switch (facts.symbolic) {
   | Some(v) => v
   | None =>
-    let v = closure(part, around(s, part));
+    let v = Closure(closure(part, around(s, part)));
     facts.symbolic = Some(v);
     v;
   };
@@ -271,6 +348,12 @@ let step_into = (p: path, step, typ) => {
   root: p.root,
   steps: [step, ...p.steps],
   typ,
+  called:
+    switch (step) {
+    | Field(name) => Field_of(p.called, name)
+    | Argument(q) => Call_of(p.called, q.called)
+    | Types(args) => Types_of(p.called, args)
+    },
   in_scope:
     p.in_scope
     && (
@@ -284,16 +367,36 @@ let step_into = (p: path, step, typ) => {
   path_key: None,
 };
 
+/* Whether [v] was put in from outside, by a name that [env] has. */
+let is_argument = (env: env, v) =>
+  List.exists(
+    env,
+    ~f=
+      fun
+      | Args(args) => Array.exists(args, ~f=phys_equal(v))
+      | Self(_) => false,
+  );
+
 /* A definition of its head is another part, or an argument, which the caller
    can have still to look at. */
 type outcome =
-  | Done(head)
+  | Done(seen)
   | Is(value);
 
-/* [part] is needed for its own head. Each definition on the way around that was
-   come to by its name is not contractive. If it goes through what an `..l` is
-   of, as in `type A = A..x`, the error is there: it has no such entry. */
-let not_contractive = (s, part: Part.t) => {
+let made = head => {
+  head,
+  at: Made(head),
+  calls: [],
+  stuck: None,
+};
+/* An error on the way, or a hole. */
+let nothing = Done(made(unknown));
+
+/* What there is to say where [part] is needed for its own head. Each definition on
+   the way around that was come to by its name is not contractive. If it goes
+   through what an `..l` is of, as in `type A = A..x`, the error is there: it has
+   no such entry. */
+let not_contractive = (part: Part.t): need_of_itself => {
   let around =
     List.take_while(
       search.on_the_way,
@@ -303,21 +406,55 @@ let not_contractive = (s, part: Part.t) => {
         | Called(_)
         | Operand => true,
     );
-  let is_operand =
-    fun
-    | Operand => true
-    | Head(_)
-    | Called(_) => false;
-  if (!List.exists(around, ~f=is_operand)) {
-    List.iter(
+  let bodies =
+    List.filter_map(
       around,
       ~f=
         fun
-        | Called({ body, _ }) =>
-          facts(s, Lazy.force(body)).only_itself = true
+        | Called({ body, _ }) => Some(Lazy.force(body))
         | Head(_)
-        | Operand => (),
+        | Operand => None,
     );
+  let circle = [
+    part,
+    ...List.filter_map(
+         around,
+         ~f=
+           fun
+           | Head(p) when p.busy => Some(p)
+           | Head(_)
+           | Called(_)
+           | Operand => None,
+       ),
+  ];
+  let has_operand =
+    List.exists(
+      around,
+      ~f=
+        fun
+        | Operand => true
+        | Head(_)
+        | Called(_) => false,
+    );
+  let is_in_circle = body => List.exists(circle, ~f=phys_equal(body));
+  if (!has_operand) {
+    {
+      only_itself: bodies,
+      circle,
+    };
+  } else if (List.exists(bodies, ~f=is_in_circle)) {
+    {
+      /* A definition that asks for its own entries, as `type A = Id(A)..x` too: the
+         error is at that A (Mark.TypWantProduct). */
+
+      only_itself: [],
+      circle: [],
+    };
+  } else {
+    {
+      only_itself: [],
+      circle,
+    };
   };
 };
 /* [f] on the way through [step]. Of what [f] was for, an operand leaves nothing
@@ -354,133 +491,184 @@ let through = (step, f) => {
 
    It ends on the way back too: an argument was made before the part that it is
    put in, and the names in it stand for what was made before it. */
-let rec head_of = (s, v: value): head =>
+let rec look = (s, v: value): seen =>
   switch (v) {
-  | Made(head) => head
-  | Unknown_type(x) => Variable(Unknown_var(x))
-  | Closure({ found: Some(head), _ }) => head
-  | Closure({ part, env, _ } as c) =>
-    let head =
-      switch (find(s, part, env)) {
-      | Done(head) => head
-      | Is(v) => head_of(s, v)
+  | Made(head) => made(head)
+  | Unknown_type(x) => {
+      head: Variable(Unknown_var(x)),
+      at: v,
+      calls: [],
+      stuck: None,
+    }
+  | Closure({ found: Some(seen), _ }) => seen
+  | Closure(c) =>
+    let seen =
+      switch (find(s, c)) {
+      | Done(seen) => seen
+      | Is(v) => after(c, look(s, v))
       };
-    c.found = Some(head);
-    head;
+    c.found = Some(seen);
+    seen;
   }
-and find = (s, part: Part.t, env: env): outcome =>
+and head_of = (s, v) => look(s, v).head
+/* What was found of [c], on the way of which [seen] was. */
+and after = (c, seen) => {
+  ...seen,
+  calls: [c, ...seen.calls],
+}
+and find = (s, { part, _ } as c: closure): outcome =>
   if (part.busy) {
-    not_contractive(s, part);
-    Done(unknown);
+    Done({
+      ...made(unknown),
+      stuck: Some(Needs_itself(not_contractive(part))),
+    });
   } else {
     part.busy = true;
     Exn.protect(
-      ~f=() => through(Head(part), () => reduce(s, part, env)),
+      ~f=() => through(Head(part), () => reduce(s, c)),
       ~finally=() => part.busy = false,
     );
   }
 /* What [v] is, found inside of the part that it was put in, or, if it is put
    in from outside, for whoever asked for that part. */
-and inside = (s, env: env, v: value): outcome => {
-  let is_from_outside =
-    List.exists(
-      env,
-      ~f=
-        fun
-        | Args(args) => Array.exists(args, ~f=phys_equal(v))
-        | Self(_) => false,
-    );
-  if (is_from_outside) {
+and inside = (s, env: env, v: value): outcome =>
+  if (is_argument(env, v)) {
     Is(v);
   } else {
     switch (v) {
-    | Closure({ found: None, part, env: own, _ } as c) =>
-      switch (find(s, part, own)) {
-      | Done(head) =>
-        c.found = Some(head);
-        Done(head);
+    | Closure({ found: None, _ } as c) =>
+      switch (find(s, c)) {
+      | Done(seen) =>
+        c.found = Some(seen);
+        Done(seen);
       | Is(v) => inside(s, env, v)
       }
     | Closure({ found: Some(_), _ })
     | Unknown_type(_)
-    | Made(_) => Done(head_of(s, v))
+    | Made(_) => Done(look(s, v))
     };
-  };
-}
-and body = (s, up, d: Part.definition, env: env): outcome =>
-  switch (find(s, Lazy.force(d.body), List.drop(env, up))) {
-  | Done(_) as head => head
-  | Is(v) => inside(s, env, v)
   }
-/* How many types it takes, by its kind; None if that is not known. */
-and arity = (s, head): option(int) =>
+/* The head of a definition's body, whose arguments may come from [env]. */
+and body_head = (s, env: env, part: Part.t, own): outcome =>
+  switch (part.form, value(s, part, own)) {
+  | (Param(_), v) => inside(s, env, v)
+  | (_, Closure({ found: None, _ } as c)) =>
+    switch (find(s, c)) {
+    | Done(seen) as found =>
+      c.found = Some(seen);
+      found;
+    | Is(v) => inside(s, env, v)
+    }
+  | (_, v) => Done(look(s, v))
+  }
+/* The kind of a head that is no [Abs]: its own is found from its body ([kind]). */
+and kind_of_head = (s, head): TypKind.t =>
   switch (head) {
   | Variable(Named(x)) =>
-    switch (Ctx.lookup_tvar_typ_kind(s.ctx, x)) {
-    | Some(Arrow(params, _)) => Some(List.length(params))
-    | Some(Type) => Some(0)
-    | Some(Unknown)
-    | None => None
-    }
+    Option.value(
+      Ctx.lookup_tvar_typ_kind(s.ctx, x),
+      ~default=TypKind.Unknown,
+    )
   | Hidden(p, name) =>
     switch (
       Option.bind(signature_at(s, p), ~f=((signature, _)) =>
         Part.type_member(signature, name)
       )
     ) {
-    | Some(Abstract(n)) => Some(n)
+    | Some(Abstract(n)) => TypKind.of_param_count(n)
     /* A signature that is not in the type (Outside), or that lacks it. */
     | Some(Value(_) | Manifest(_))
-    | None => None
+    | None => Unknown
     }
-  | Unknown(_) => None
-  /* Parameters and results have kind `*`, and only [Abs] is a function else. */
-  | _ => Some(0)
+  | Applied(fn, _) =>
+    switch (kind_of_head(s, fn)) {
+    | Arrow(_, result) => result
+    | Unknown
+    /* Only what takes types is applied. */
+    | Type => Unknown
+    }
+  | Unknown(_)
+  | Abs(_) => Unknown
+  /* A parameter has kind `*`, and no other form is a type function. */
+  | Variable(Unknown_var(_))
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | Poly(_)
+  | Sig(_) => Type
   }
-and reduce = (s, part: Part.t, env: env): outcome => {
+/* How many types it takes, by its kind; None if that is not known. */
+and arity = (s, head): option(int) =>
+  switch (kind_of_head(s, head)) {
+  | Arrow(params, _) => Some(List.length(params))
+  | Type => Some(0)
+  | Unknown => None
+  }
+and reduce = (s, { part, env, _ } as c: closure): outcome => {
   let here = part => value(s, part, env);
-  let whole = part =>
-    switch (find(s, part, env)) {
-    | Done(head) => head
-    | Is(v) => head_of(s, v)
+  let whole = part => look(s, here(part));
+  /* It is a head as it is. */
+  let is = head =>
+    Done({
+      head,
+      at: Closure(c),
+      calls: [],
+      stuck: None,
+    });
+  /* What it is reduced to. */
+  let then_ = outcome =>
+    switch (outcome) {
+    | Done(seen) => Done(after(c, seen))
+    | Is(_) => outcome
     };
+  let give = head => then_(Done(made(head)));
+  let nothing = then_(nothing);
+  /* So is what is made of one that needs its own head. */
+  let nothing_of = (parts: list(seen)) =>
+    then_(
+      Done({
+        ...made(unknown),
+        stuck: List.find_map(parts, ~f=({ stuck, _ }) => stuck),
+      }),
+    );
   /* An operand of `..l` or an extension may not reduce to a type variable (§1).
      That is an error where it is written (Mark.TypWantProduct),
      and it is `?` there, at whatever arguments. What is written
      leads through no part that it does not lead through at arguments. */
   let operand = (part: Part.t) =>
     through(Operand, () =>
-      is_variable(head_of(s, symbolic(s, part))) ? unknown : whole(part)
+      is_variable(head_of(s, symbolic(s, part)))
+        ? made(unknown) : whole(part)
     );
   switch (part.form) {
-  | Unknown(p) => Done(Unknown(p))
-  | Atom(c) => Done(Atom(c))
-  | DrvQuoteTy(q) => Done(DrvQuoteTy(q))
-  | Label(l) => Done(Label(l))
-  | List(ty) => Done(List(here(ty)))
-  | Arrow(a, b) => Done(Arrow(here(a), here(b)))
-  | Prod(entries) => Done(Prod(Part.map_tuple(entries, ~f=here)))
-  | Sum(ctrs) => Done(Sum(ConstructorMap.map_preserving(here, ctrs)))
-  | Abs(n, body) => Done(Abs(n, body, env))
-  | Poly(n, body) => Done(Poly(n, body, env))
-  | Sig(signature) => Done(Sig(signature, env))
+  | Unknown(p) => is(Unknown(p))
+  | Atom(c) => is(Atom(c))
+  | DrvQuoteTy(q) => is(DrvQuoteTy(q))
+  | Label(l) => is(Label(l))
+  | List(ty) => is(List(here(ty)))
+  | Arrow(a, b) => is(Arrow(here(a), here(b)))
+  | Prod(entries) => is(Prod(Part.map_tuple(entries, ~f=here)))
+  | Sum(ctrs) => is(Sum(ConstructorMap.map_preserving(here, ctrs)))
+  | Abs(n, body) => is(Abs(n, body, env))
+  | Poly(n, body) => is(Poly(n, body, env))
+  | Sig(signature) => is(Sig(signature, env))
   | Param(_) => Is(here(part))
   | Name(x) =>
     switch (Ctx.lookup_tvar(s.ctx, x)) {
-    | Some(Singleton(ty)) =>
-      switch (find(s, Part.of_typ(ty), [])) {
-      | Done(_) as head => head
-      | Is(v) => inside(s, env, v)
-      }
-    | Some(Abstract | Called(_)) => Done(Variable(Named(x)))
+    | Some(Singleton(ty)) => then_(body_head(s, env, Part.of_typ(ty), []))
+    | Some(Abstract | Called(_)) => is(Variable(Named(x)))
     /* It is not in scope: an error where it is written (Mark.TypFreeTypeVariable).
        A program that runs has no aliases, and its casts to them do nothing. */
-    | None => Done(unknown)
+    | None => nothing
     }
-  | Rec(d) => body(s, 0, d, env)
+  | Rec(d) => then_(body_head(s, env, Lazy.force(d.body), env))
   | Again(up, d) =>
     search.on_the_way = [Called(d), ...search.on_the_way];
-    body(s, up, d, env);
+    then_(body_head(s, env, Lazy.force(d.body), List.drop(env, up)));
   | Own(up, name) =>
     switch (List.nth(env, up)) {
     | Some(Self(p)) =>
@@ -488,62 +676,88 @@ and reduce = (s, part: Part.t, env: env): outcome => {
       /* It was left out of the signature that still names it (Part.form). */
       | Some((signature, _))
           when Option.is_none(Part.type_member(signature, name)) =>
-        Done(Hidden(p, name))
+        is(Hidden(p, name))
       | Some(_)
-      | None => member(s, env, p, name)
+      | None => member(s, c, p, name)
       }
     | Some(Args(_))
     | None => Part.impossible("a member without its signature")
     }
   /* What its signature says is not known. */
   | Outside(up, TypeRoot(name) | ValueRoot(name)) =>
-    Done(Hidden(at_root(The(Self_outside(up)), lazy(None)), name))
+    is(Hidden(at_root(The(Self_outside(up)), lazy(None)), name))
   | Apply(fn, args) =>
     let fn = whole(fn);
     let args = List.map(args, ~f=here);
-    switch (apply(fn, args)) {
-    | Some((body, own)) =>
-      switch (find(s, body, own)) {
-      | Done(_) as head => head
-      | Is(v) => inside(s, env, v)
-      }
+    switch (apply(fn.head, args)) {
+    | Some((part, own)) => then_(body_head(s, env, part, own))
     | None
         when
-          is_variable(fn)
-          && Option.for_all(arity(s, fn), ~f=n => n == List.length(args)) =>
-      Done(Applied(fn, args))
+          is_variable(fn.head)
+          && Option.for_all(arity(s, fn.head), ~f=n =>
+               n == List.length(args)
+             ) =>
+      let head = Applied(fn.head, args);
+      List.is_empty(fn.calls) ? is(head) : give(head);
     /* No type function, or one that takes another number of types: an error
-       at the application (Mark.TypParamApplyNonArrowKind). */
-    | None => Done(unknown)
+       at the application (Mark.TypParamApplyNonArrowKind). Of an unknown one
+       nothing is known, and that is no error. */
+    | None =>
+      switch (fn.head) {
+      | Unknown(_) => nothing_of([fn])
+      /* Any other head is known, and does not take these. */
+      | _ =>
+        nothing_of([
+          {
+            ...fn,
+            stuck: Some(Misapplied),
+          },
+        ])
+      }
     };
   | Project(e, name) =>
-    switch (entry(s, operand(e), name)) {
-    | Some(v) => inside(s, env, v)
-    /* It has no such entry, which is an error at the name
+    let e = operand(e);
+    let is_value =
+      switch (e.head, name) {
+      | (Sig(signature, _), Some(name)) =>
+        Option.is_none(Part.type_member(signature, name))
+      | _ => false
+      };
+    switch (Option.bind(name, ~f=entry(s, e))) {
+    | Some(v) when is_value =>
+      switch (inside(s, env, v)) {
+      | (Done({ head: Sig(_), _ }) | Is(_)) as found => then_(found)
+      /* A parameter can be the type of a module. */
+      | Done({ head, _ }) as found when is_variable(head) => then_(found)
+      /* A value of any other type is no module: an error at the name
+         (Mark.ModuleTypeMemberNotFound). */
+      | Done(_) => nothing
+      }
+    | Some(v) => then_(inside(s, env, v))
+    /* The name is a hole, or an error: it has no such entry
        (Mark.TypDotOnType). */
-    | None => Done(unknown)
-    }
+    | None => nothing_of([e])
+    };
   | Extend(a, b) =>
-    switch (operand(a), operand(b)) {
+    let (a, b) = (operand(a), operand(b));
+    switch (a.head, b.head) {
     | (Prod({ entries: left, _ }), Prod({ entries: right, _ })) =>
       switch (extension(Lazy.force(left), Lazy.force(right))) {
-      | Some(entries) => Done(Prod(Part.tuple(entries)))
+      | Some(entries) => give(Prod(Part.tuple(entries)))
       /* A label that is a hole could be one of the other's. */
-      | None => Done(unknown)
+      | None => nothing
       }
     /* Only tuples extend each other: an error where it is written
        (Mark.TypWantProduct). */
-    | _ => Done(unknown)
-    }
-  | Member(p, name) =>
-    let p = path(s, p, env);
-    member(s, env, p, name);
+    | _ => nothing_of([a, b])
+    };
+  | Member(p, name) => member(s, c, path(s, p, env), name)
   | Type_of(p) =>
     switch (Lazy.force(path(s, p, env).typ)) {
-    | Some(v) => inside(s, env, v)
+    | Some(v) => then_(inside(s, env, v))
     /* The value is not in scope, or it is applied and is no function. The
        error is where it is written. */
-    | None => Done(unknown)
+    | None => nothing
     }
   };
 }
@@ -556,15 +770,15 @@ and apply = (fn: head, args): option((Part.t, env)) =>
   }
 /* An entry of a tuple, or what `..` finds in a signature: the type of that
    name first. */
-and entry = (s, e: head, name): option(value) =>
-  switch (e) {
+and entry = (s, e: seen, name): option(value) =>
+  switch (e.head) {
   | Prod({ named, is_open, _ }) =>
     switch (named(name)) {
     | Some(v) => Some(v)
     | None => Lazy.force(is_open) ? Some(Made(unknown)) : None
     }
   | Sig(signature, env) =>
-    let nobody = at_root(Nobody, lazy(Some(Made(e))));
+    let nobody = at_root(Nobody, lazy(Some(e.at)));
     let inside = [Self(nobody), ...env];
     switch (Part.type_member(signature, name)) {
     | Some(Manifest({ body, _ })) =>
@@ -625,35 +839,45 @@ and signature_at = (s, p: path): option((Part.signature, env)) =>
   | None => None
   }
 /* `P.T`: as the signature of P defines it, or an abstract type of P. */
-and member = (s, env, p: path, name): outcome =>
+and member = (s, { env, _ } as c: closure, p: path, name): outcome => {
+  let then_ =
+    fun
+    | Done(seen) => Done(after(c, seen))
+    | Is(_) as from_outside => from_outside;
+  let abstract =
+    Done({
+      head: Hidden(p, name),
+      at: Closure(c),
+      calls: [],
+      stuck: None,
+    });
+  let nothing = then_(nothing);
   switch (signature_at(s, p)) {
   | Some((signature, own)) =>
     switch (Part.type_member(signature, name)) {
     | Some(Manifest({ body, _ })) =>
-      switch (find(s, Lazy.force(body), own)) {
-      | Done(_) as head => head
-      | Is(v) => inside(s, env, v)
-      }
+      then_(body_head(s, env, Lazy.force(body), own))
     | Some(Abstract(_)) =>
       switch (p) {
-      | { root: Nobody, steps: [], _ } => Done(unknown)
+      | { root: Nobody, steps: [], _ } => nothing
       /* A type that names a module out of its scope is an error where that
          ends (Mark.HiddenType). */
-      | _ => Done(p.in_scope ? Hidden(p, name) : unknown)
+      | _ => p.in_scope ? abstract : nothing
       }
     /* `M.T` says that M has no type T (Mark.ModuleTypeMemberNotFound). */
     | Some(Value(_))
-    | None => Done(unknown)
+    | None => nothing
     }
   | None =>
     switch (p.root, type_at(s, p)) {
     /* A signature that is not in the type (Outside). */
-    | (The(_), None) => Done(Hidden(p, name))
+    | (The(_), None) => abstract
     /* It is no module, or not in scope: an error where it is written
        (Mark.TypWantModule). */
-    | (_, Some(_) | None) => Done(unknown)
+    | (_, Some(_) | None) => nothing
     }
-  }
+  };
+}
 /* A path by its first name. One object of it is read once. */
 and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
@@ -672,11 +896,17 @@ and path = (s, p: Part.path, env: env): path => {
       | Some(Args(_))
       | None => Part.impossible("a module without its signature")
       }
+    | Beyond(up, name) =>
+      field(s, at_root(The(Self_outside(up)), lazy(None)), name)
     | Select(p, name) => field(s, read(p), name)
-    | Narrow(p, signature) => {
-        ...read(p),
-        typ: known(part(signature)),
-      }
+    | Narrow(p, signature) =>
+      let p = read(p);
+      let signature = part(signature);
+      {
+        ...p,
+        typ: known(signature),
+        called: View_of(p.called, signature),
+      };
     | Call(f, x) =>
       let f = read(f);
       step_into(
@@ -730,6 +960,7 @@ and module_named = (s, x) =>
 and by_first_name = (s, stands_for, typ, p: path): path => {
   ...Option.bind(stands_for, ~f=path_of_typ(s)) |> Option.value(~default=p),
   typ,
+  called: p.called,
 }
 and path_of_typ = (s, ty: Typ.t) =>
   switch (Part.of_typ(ty)) {
@@ -799,8 +1030,10 @@ let equal_needed = (a, b) =>
   switch (a, b) {
   | (An_unknown(a), An_unknown(b)) => equal_unknown(a, b)
   | (A_name(a), A_name(b)) => TyVar.equal(a, b)
-  | (An_unknown(_), A_name(_))
-  | (A_name(_), An_unknown(_)) => false
+  | (Of_nobody, Of_nobody) => true
+  | (An_unknown(_), A_name(_) | Of_nobody)
+  | (A_name(_), An_unknown(_) | Of_nobody)
+  | (Of_nobody, An_unknown(_) | A_name(_)) => false
   };
 let equal_key = (a: key, b: key) =>
   a.id == b.id && List.equal(equal_needed, a.vars, b.vars);
@@ -845,6 +1078,7 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
       Variable_of({
         what,
         exact: true,
+        member: None,
       }),
     ],
   );
@@ -904,6 +1138,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
             | Unknown_var(x) => An_unknown(x)
             },
           exact: false,
+          member: None,
         }),
       ],
     )
@@ -1013,6 +1248,7 @@ let needs = (s, v: value): list(need) => {
     {
       what,
       exact: false,
+      member: None,
     },
   ];
   let union = lists => List.fold(List.concat(lists), ~init=[], ~f=add);
@@ -1041,12 +1277,13 @@ let needs = (s, v: value): list(need) => {
         }
       | An_unknown(Self_around(up)) =>
         switch (List.nth(env, up)) {
-        | Some(Self(p)) => of_path(p)
+        | Some(Self(p)) => of_member(p, need.member)
         | Some(Args(_))
         | None => [need]
         }
       | An_unknown(New(_) | Self_outside(_))
-      | A_name(_) => [need]
+      | A_name(_)
+      | Of_nobody => [need]
       }
     )
     |> union
@@ -1065,7 +1302,8 @@ let needs = (s, v: value): list(need) => {
         | An_unknown(Around(up, i)) => outside(Around(up - 1, i))
         | An_unknown(Self_around(up)) => outside(Self_around(up - 1))
         | An_unknown(New(_) | Self_outside(_))
-        | A_name(_) => Some(need)
+        | A_name(_)
+        | Of_nobody => Some(need)
         };
       },
     )
@@ -1083,13 +1321,56 @@ let needs = (s, v: value): list(need) => {
         | In_a_hole(part, env) => exactly(under(part, env)),
     )
     |> union
-  and of_head = head => of_parts(snd(parts_of(s, head)))
+  and of_head = head =>
+    switch (head) {
+    | Hidden(p, name) => of_member(p, Some(name))
+    | _ => of_parts(snd(parts_of(s, head)))
+    }
+  /* What a member of the module at [p] needs. */
+  and of_member = (p, member) => {
+    let fields =
+      List.map(
+        p.steps,
+        ~f=
+          fun
+          | Field(name) => Some(name)
+          | Argument(_)
+          | Types(_) => None,
+      )
+      |> Option.all;
+    let member =
+      switch (member, fields) {
+      | (Some(name), Some(fields)) =>
+        Some(String.concat(~sep=".", List.rev([name, ...fields])))
+      | (_, _) => member
+      };
+    List.map(of_path(p), ~f=need =>
+      {
+        ...need,
+        member: Option.first_some(need.member, member),
+      }
+    );
+  }
   and of_path = p =>
     switch (p.needed_by) {
     | Some((pass, needs)) when pass == search.pass => needs
     | Some(_)
     | None =>
-      let needs = of_parts(snd(parts_of_path(p)));
+      let root =
+        switch (p.root) {
+        | Nobody => [
+            {
+              what: Of_nobody,
+              exact: true,
+              member: None,
+            },
+          ]
+        | Module(_)
+        | The(_)
+        | Literal(_)
+        | Unfinished(_) => []
+        };
+      let needs = root @ of_parts(snd(parts_of_path(p)));
       p.needed_by = Some((search.pass, needs));
       needs;
     };
@@ -1127,14 +1408,23 @@ let needs = (s, v: value): list(need) => {
    [then_]: what is asked of it at the first [params], an entry `..l` for each
    name. As a parameter is a type and no function, one that comes to itself
    again on the way down, as `rec R -> abs a -> R`, takes parameters without an
-   end. It has no kind, and [on_endless] is told. */
+   end. It has no kind, and [on_endless] is told. [on_look]: is told each look. */
 let at_new =
-    (~on_endless=() => (), s, ~params=0, ~then_=[], v: value): (int, head) => {
-  let rec go = (~opened=[], n, then_, head) =>
+    (
+      ~on_endless=() => (),
+      ~on_look=(_: seen) => (),
+      s,
+      ~params=0,
+      ~then_=[],
+      v: value,
+    )
+    : (int, head) => {
+  let rec go = (~opened=[], n, then_, { head, _ } as seen) => {
+    on_look(seen);
     switch (then_) {
     | [name, ...then_] when n >= params =>
-      switch (entry(s, head, name)) {
-      | Some(v) => go(~opened, n, then_, head_of(s, v))
+      switch (entry(s, seen, name)) {
+      | Some(v) => go(~opened, n, then_, look(s, v))
       | None => (n, head)
       }
     | []
@@ -1150,22 +1440,99 @@ let at_new =
           ~opened=[body.id, ...opened],
           n + k,
           then_,
-          head_of(s, value(s, body, [Args(args), ...env])),
+          look(s, value(s, body, [Args(args), ...env])),
         );
       | _ => (n, head)
       }
     };
-  go(0, then_, head_of(s, v));
+  };
+  go(0, then_, look(s, v));
+};
+
+let on_the_way = (s, seen: seen): list(closure) => {
+  let been = Hash_set.create((module Int));
+  let rec of_seen = ({ calls, _ }: seen) =>
+    List.concat_map(calls, ~f=of_call)
+  and of_call = ({ part, env, _ } as c) =>
+    if (Hash_set.mem(been, part.id)) {
+      [];
+    } else {
+      Hash_set.add(been, part.id);
+      let below =
+        switch (part.form) {
+        | Apply(fn, _) => [fn]
+        | _ => Part.operands(part)
+        };
+      [
+        c,
+        ...List.concat_map(below, ~f=p =>
+             of_seen(look(s, value(s, p, env)))
+           ),
+      ];
+    };
+  of_seen(seen);
+};
+
+let circle = (s, v): list(Part.t) => {
+  let found = ref([]);
+  let on_look = ({ stuck, _ }: seen) =>
+    switch (stuck) {
+    | Some(Needs_itself({ circle, _ })) => found := found^ @ circle
+    | Some(Misapplied)
+    | None => ()
+    };
+  ignore(at_new(~on_look, s, v): (int, head));
+  let rec taken = (part: Part.t) =>
+    switch (part.form) {
+    | Project(_)
+    | Member(_) => [part]
+    | Apply(fn, _) => taken(fn)
+    /* An entry is taken by no other form. */
+    | _ => []
+    };
+  List.concat_map(found^, ~f=taken);
+};
+
+let is_unknown_applied = (s, v): bool => {
+  let is_endless = ref(false);
+  let why = ref(None);
+  let (_, head) =
+    at_new(
+      ~on_endless=() => is_endless := true,
+      ~on_look=({ stuck, _ }) => why := stuck,
+      s,
+      v,
+    );
+  switch (head, why^) {
+  | (Unknown(_), None | Some(Needs_itself({ only_itself: [], _ }))) =>
+    ! is_endless^
+  | (Unknown(_), Some(Needs_itself(_) | Misapplied)) => false
+  /* Any other head is known. */
+  | _ => false
+  };
 };
 
 let is_contractive = (ctx, ty: Typ.t): bool =>
   switch (Part.of_typ(ty)) {
   | { form: Rec({ body, _ }), _ } as part =>
     let s = scope(~casts=false, ctx);
-    let of_body = facts(s, Lazy.force(body));
-    let not_ = () => of_body.only_itself = true;
-    ignore(at_new(~on_endless=not_, s, value(s, part, [])): (int, head));
-    !of_body.only_itself;
+    let is_contractive = ref(true);
+    let not_ = () => is_contractive := false;
+    let on_look = ({ stuck, _ }: seen) =>
+      switch (stuck) {
+      | Some(Needs_itself({ only_itself, _ }))
+          when List.exists(only_itself, ~f=phys_equal(Lazy.force(body))) =>
+        not_()
+      | Some(Needs_itself(_) | Misapplied)
+      | None => ()
+      };
+    ignore(
+      at_new(~on_endless=not_, ~on_look, s, value(s, part, [])): (
+                                                                   int,
+                                                                   head,
+                                                                 ),
+    );
+    is_contractive^;
   /* Only a definition comes back to itself. */
   | _ => true
   };
@@ -1191,3 +1558,298 @@ let uses_of_parameters = (~casts, ctx, ~params, ~entry, fn: Typ.t): list(use) =>
     }
   );
 };
+
+let kind = (s, v: value): TypKind.t => {
+  let rec go = (opened, v) =>
+    switch (look(s, v)) {
+    | { head: Abs(Some(_), { id, _ }, _), _ }
+        when List.mem(opened, id, ~equal=Int.equal) => TypKind.Unknown
+    | { head: Abs(Some(n), body, env), _ } =>
+      let args = Args(Array.init(n, ~f=i => Unknown_type(New(i))));
+      TypKind.arrows(
+        List.init(n, ~f=_ => TypKind.Type),
+        go([body.id, ...opened], value(s, body, [args, ...env])),
+      );
+    | { head, _ } => kind_of_head(s, head)
+    };
+  switch (circle(s, v)) {
+  | [] => go([], v)
+  | [_, ..._] => Unknown
+  };
+};
+
+/* Whether [x] is not yet in [been], which it is from now on. */
+let is_new = (been, x) => {
+  let is_new = !Hash_set.mem(been, x);
+  Hash_set.add(been, x);
+  is_new;
+};
+
+/* The argument in [env] that [v], a part under it, is or has the head of, as
+   `F(a)` has that of `a` for `type F(b) = b`. */
+let argument_on_the_way = (s, env, v): option(value) => {
+  let { calls, at, _ } = look(s, v);
+  let args =
+    List.concat_map(
+      env,
+      ~f=
+        fun
+        | Args(args) => Array.to_list(args)
+        | Self(_) => [],
+    );
+  let is = (met, arg) =>
+    switch (met, arg) {
+    | (Closure(a), Closure(b)) => phys_equal(a, b)
+    | _ => phys_equal(met, arg)
+    };
+  List.find_map([v, ...List.map(calls, ~f=c => Closure(c))] @ [at], ~f=met =>
+    List.find(args, ~f=is(met))
+  );
+};
+
+/* The parts of a type that its values hold something of. [`Functions]: whether
+   there is a function; [`Equality]: or a type that is hidden; [`Equation]: the
+   same in what a signature says that a type is, which is no value. */
+type asked = [
+  | `Functions
+  | `Equality
+  | `Equation
+];
+type obstacle =
+  | A_function(value)
+  | A_hidden(value)
+  | An_abstract(string);
+
+/* RULE. `==` is an error where a value of a function or of an abstract type would
+   be compared, or a module that hides a type; in an equation `type T = τ` only
+   for an abstract type in τ.
+
+   This is a least set over the parts, as [needs] is. The same part need not be
+   gone through again where the same of its arguments have an obstacle: `F([a])`
+   grows without end, and what an argument says is only whether it has one. That
+   is asked of the argument alone: in `L(L(Int -> Int))` both are L at an
+   argument that has one, and the inner is not found by going through the outer. */
+type obstacles =
+  ObjectTable.t(
+    closure,
+    list((asked, option((list(string), obstacle)))),
+  );
+let rec obstacle_in =
+        (found: obstacles, s, asked: asked, v: value)
+        : option((list(string), obstacle)) => {
+  let been = Hash_set.Poly.create();
+  let obstacle = (asked, v) => obstacle_of(found, s, asked, v);
+  let flags = (asked, env) =>
+    List.map(
+      env,
+      ~f=
+        fun
+        | Args(args) =>
+          Array.to_list(args)
+          |> List.map(~f=v =>
+               switch (v) {
+               | Unknown_type(_) => (false, false)
+               | Closure(_)
+               | Made(_) => (
+                   Option.is_some(obstacle(asked, v)),
+                   Option.is_some(obstacle(`Equation, v)),
+                 )
+               }
+             )
+        | Self(_) => [],
+    );
+  let rec go = (asked: asked, v): option((list(string), obstacle)) => {
+    let { head, at, _ } = look(s, v);
+    let is_new =
+      switch (at) {
+      | Closure({ part, env, _ }) =>
+        is_new(been, (part.id, asked, flags(asked, env)))
+      | Made(_)
+      | Unknown_type(_) => true
+      };
+    is_new ? inside(asked, at, head) : None;
+  }
+  and part_of = (at, asked, v) => {
+    let from_outside =
+      switch (at) {
+      | Closure({ env, _ }) => argument_on_the_way(s, env, v)
+      | Made(_)
+      | Unknown_type(_) => None
+      };
+    switch (from_outside) {
+    | Some(argument) => obstacle(asked, argument)
+    | None => go(asked, v)
+    };
+  }
+  and under = (asked, body: Part.t, env) => {
+    let bound =
+      switch (body.around) {
+      | [Params(xs), ..._] => [
+          Args(Array.init(List.length(xs), ~f=i => Unknown_type(New(i)))),
+        ]
+      | [Members(_), ..._]
+      | [] => []
+      };
+    go(asked, value(s, body, bound @ env));
+  }
+  and inside = (asked, at, head) => {
+    let go = part_of(at);
+    let any = (asked, vs) => List.find_map(vs, ~f=go(asked));
+    switch (head) {
+    | Arrow(a, b) =>
+      switch (asked) {
+      | `Equation => any(asked, [a, b])
+      | `Functions
+      | `Equality => Some(([], A_function(at)))
+      }
+    | Poly(_, body, env) =>
+      switch (asked) {
+      | `Equation => under(asked, body, env)
+      | `Functions
+      | `Equality => Some(([], A_function(at)))
+      }
+    | Abs(_, body, env) => under(asked, body, env)
+    | List(v) => go(asked, v)
+    | Prod({ entries, _ }) =>
+      Lazy.force(entries)
+      |> List.find_map(~f=({ value, _ }: Part.entry(value)) =>
+           go(asked, TupleEntry.value(value))
+         )
+    | Sum(ctrs) =>
+      List.find_map(
+        ctrs,
+        ~f=
+          fun
+          | ConstructorMap.Variant(_, _, Some(v)) => go(asked, v)
+          | Variant(_, _, None)
+          | BadEntry(_) => None,
+      )
+    /* A type of the signature that is gone through. It is found there. */
+    | Hidden({ root: The(_) | Nobody, _ }, _)
+    | Applied(Hidden({ root: The(_) | Nobody, _ }, _), _) => None
+    | Hidden(_)
+    | Applied(Hidden(_), _) =>
+      switch (asked) {
+      | `Functions => None
+      | `Equality
+      | `Equation => Some(([], A_hidden(at)))
+      }
+    | Applied(_, args) => any(asked, args)
+    | Sig(signature, env) =>
+      let self = at_root(The(New(0)), lazy(Some(at)));
+      let inside = [Self(self), ...env];
+      List.find_map(signature.members, ~f=((name, member)) =>
+        switch (member, asked) {
+        | (Value(ty), _) =>
+          go(asked, value(s, ty, inside))
+          |> Option.map(~f=((names, found)) => ([name, ...names], found))
+        | (Abstract(_), `Equality) => Some(([], An_abstract(name)))
+        | (Abstract(_), `Functions | `Equation) => None
+        | (Manifest(_), `Functions) => None
+        | (Manifest({ body, _ }), `Equality | `Equation) =>
+          go(`Equation, value(s, Lazy.force(body), inside))
+        }
+      );
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Variable(_) => None
+    };
+  };
+  go(asked, v);
+}
+/* Each argument is asked once, however deep it is in others. */
+and obstacle_of = (found, s, asked, v) =>
+  switch (v) {
+  | Closure(c) =>
+    let before = Option.value(ObjectTable.find(found, c), ~default=[]);
+    switch (List.Assoc.find(before, asked, ~equal=Poly.equal)) {
+    | Some(it) => it
+    | None =>
+      let it = obstacle_in(found, s, asked, v);
+      let before = Option.value(ObjectTable.find(found, c), ~default=[]);
+      ObjectTable.set(found, c, [(asked, it), ...before]);
+      it;
+    };
+  | Made(_)
+  | Unknown_type(_) => obstacle_in(found, s, asked, v)
+  };
+let obstacle = (s, asked, v) =>
+  obstacle_of(ObjectTable.create(), s, asked, v);
+
+/* RULE. A signature hides a type if it has an abstract one, or a module of it
+   does. As for an [obstacle], of an argument it matters only whether it does. */
+let rec hides = (s, v: value): bool => {
+  let been = Hash_set.Poly.create();
+  let flags =
+    List.map(
+      ~f=
+        fun
+        | Args(args) => List.map(Array.to_list(args), ~f=hides(s))
+        | Self(_) => [],
+    );
+  let rec go = v =>
+    switch (look(s, v)) {
+    | { head: Sig(signature, env), at, _ } =>
+      is_new(been, (signature_id(at), flags(env)))
+      && {
+        let inside = [
+          Self(at_root(The(New(0)), lazy(Some(at)))),
+          ...env,
+        ];
+        List.exists(signature.members, ~f=((_, member)) =>
+          switch (member) {
+          | Abstract(_) => true
+          | Manifest(_) => false
+          | Value(ty) =>
+            let v = value(s, ty, inside);
+            switch (argument_on_the_way(s, env, v)) {
+            | Some(argument) => hides(s, argument)
+            | None => go(v)
+            };
+          }
+        );
+      }
+    /* No other type is a module's. */
+    | _ => false
+    }
+  and signature_id =
+    fun
+    | Closure({ part, _ }) => part.id
+    | Made(_)
+    | Unknown_type(_) => Part.impossible("a signature that is not written");
+  go(v);
+};
+
+let hidden_by = (~through=false, s, ty: Typ.t): option(string) =>
+  switch (Part.of_typ(ty)) {
+  | { form: Project(e, Some(name)), _ } =>
+    let e = look(s, value(s, e, []));
+    switch (e.head) {
+    | Sig(signature, _)
+        when
+          switch (Part.type_member(signature, name)) {
+          | Some(Abstract(_)) => true
+          | Some(Value(_) | Manifest(_))
+          | None => false
+          } =>
+      Some(name)
+    | Sig(signature, _)
+        when through && Option.is_none(Part.type_member(signature, name)) =>
+      None
+    | Sig(_) =>
+      Option.bind(entry(s, e, name), ~f=v =>
+        List.find(needs(s, v), ~f=({ what, _ }) =>
+          equal_needed(what, Of_nobody)
+        )
+      )
+      |> Option.map(~f=({ member, _ }) =>
+           Option.value(member, ~default=name)
+         )
+    /* Only a signature hides a type. */
+    | _ => None
+    };
+  /* Only a type is projected from. */
+  | _ => None
+  };

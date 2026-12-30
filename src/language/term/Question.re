@@ -27,12 +27,13 @@ let is_bound =
   fun
   | An_unknown(Around(up, _) | Self_around(up)) => up == bound
   | An_unknown(Self_outside(_) | New(_))
-  | A_name(_) => false;
+  | A_name(_)
+  | Of_nobody => false;
 
 let opened = (s, part: Part.t, env, ~by: int => unknown, ~self: unknown) => {
   switch (part.around) {
-  | [Params(n), ..._] =>
-    let args = Array.init(n, ~f=i => Unknown_type(by(i)));
+  | [Params(xs), ..._] =>
+    let args = Array.init(List.length(xs), ~f=i => Unknown_type(by(i)));
     value(s, part, [Args(args), ...env]);
   | [Members(signature), ..._] =>
     let typ = lazy(Some(value(s, Lazy.force(signature), env)));
@@ -106,7 +107,48 @@ let argument = (env, what): argument =>
     }
   | An_unknown((New(_) | Self_outside(_)) as x) => Type(Unknown_type(x))
   | A_name(x) => Type(Made(Variable(Named(x))))
+  | Of_nobody => Part.impossible("a parameter that is nobody's")
   };
+
+/* Those of [all] that lead back to themselves, each gone through once (Tarjan). */
+let on_circles = (all: list(int), ~next: int => list(int)): list(int) => {
+  let numbers = Hashtbl.create((module Int));
+  let waiting = Stack.create();
+  let is_waiting = Hash_set.create((module Int));
+  let found = ref([]);
+  let rec visit = at => {
+    let own = Hashtbl.length(numbers);
+    Hashtbl.set(numbers, ~key=at, ~data=own);
+    Stack.push(waiting, at);
+    Hash_set.add(is_waiting, at);
+    let after = next(at);
+    let lowest =
+      List.fold(after, ~init=own, ~f=(lowest, x) =>
+        switch (Hashtbl.find(numbers, x)) {
+        | None => min(lowest, visit(x))
+        | Some(n) => Hash_set.mem(is_waiting, x) ? min(lowest, n) : lowest
+        }
+      );
+    if (lowest == own) {
+      let rec group = () => {
+        let x = Stack.pop_exn(waiting);
+        Hash_set.remove(is_waiting, x);
+        x == at ? [x] : [x, ...group()];
+      };
+      switch (group()) {
+      | [_] when !List.mem(after, at, ~equal=Int.equal) => ()
+      | circle => found := circle @ found^
+      };
+    };
+    lowest;
+  };
+  List.iter(all, ~f=at =>
+    if (!Hashtbl.mem(numbers, at)) {
+      ignore(visit(at): int);
+    }
+  );
+  found^;
+};
 
 /* What is found of the parts by [written], which goes over the calls in each. */
 let rec key = (s, v: value): key =>
@@ -225,13 +267,17 @@ and calls = (s, v: value): list(closure) => {
   of_value(v);
   List.rev(seen^);
 }
-and needs_of_part = (s, part: Part.t) =>
-  switch (facts(s, part).needs) {
-  | Some(needs) => needs
-  | None =>
-    ignore(needs(s, symbolic(s, part)): list(need));
-    known(facts(s, part).needs);
-  }
+/* What may be given to it. That a signature around has nobody to be is none. */
+and needs_of_part = (s, part: Part.t) => {
+  let needs =
+    switch (facts(s, part).needs) {
+    | Some(needs) => needs
+    | None =>
+      ignore(needs(s, symbolic(s, part)): list(need));
+      known(facts(s, part).needs);
+    };
+  List.filter(needs, ~f=({ what, _ }) => !equal_needed(what, Of_nobody));
+}
 /* RULE. Definitions that are written alike, and name only such definitions, are
    one. What they are called says nothing, nor do parameters that are not needed,
    and the others are told by the order in which they come.
@@ -278,6 +324,158 @@ and written = (s, part: Part.t): written =>
     ignore(visit(part): int);
     known(facts(s, part).written);
   }
+/* RULE. A definition comes back to itself if its [body] is met again in what is
+   written out below it: on the way to the head of a part, or in the function or an
+   argument of a call on that way, needed or not. What an entry is taken of, or what is extended, is
+   written out only with a call that stays, which is one that comes back itself. So these are found
+   from none, in rounds, until one adds none.
+
+   The parts are those of the text, so this does not depend on arguments: what a
+   parameter stands for is an argument of a call that was met. */
+and comes_back = (s, body: Part.t): bool =>
+  switch (facts(s, body).comes_back) {
+  | Some(it) => it
+  | None =>
+    /* The parts that are written out below each. */
+    let below = Hashtbl.create((module Int));
+    /* Of these it is told once more is known. */
+    let waiting = ref([]);
+    let staying = Hash_set.create((module Int));
+    let rec visit = (part: Part.t) =>
+      if (!Hashtbl.mem(below, part.id)) {
+        Hashtbl.set(below, ~key=part.id, ~data=(part, []));
+        let seen = look(s, symbolic(s, part));
+        let on_the_way =
+          switch (seen.at) {
+          | Closure(head) => seen.calls @ [head]
+          | Unknown_type(_)
+          | Made(_) => seen.calls
+          };
+        let on_the_way =
+          List.filter_map(on_the_way, ~f=({ part: p, _ }) =>
+            phys_equal(p, part) ? None : Some(p)
+          );
+        waiting := [(part, seen), ...waiting^];
+        lead(
+          part,
+          on_the_way @ arguments(s, seen) @ parts_in(s, seen.head),
+        );
+      }
+    and lead = (part: Part.t, parts) => {
+      let (_, before) = Hashtbl.find_exn(below, part.id);
+      Hashtbl.set(
+        below,
+        ~key=part.id,
+        ~data=(part, List.map(parts, ~f=(p: Part.t) => p.id) @ before),
+      );
+      List.iter(parts, ~f=visit);
+    };
+    let is_staying = (part: Part.t) => Hash_set.mem(staying, part.id);
+    let rec settle = () => {
+      let more =
+        on_circles(Hashtbl.keys(below), ~next=at =>
+          snd(Hashtbl.find_exn(below, at))
+        );
+      List.iter(more, ~f=Hash_set.add(staying));
+      let (ready, rest) =
+        List.partition_tf(waiting^, ~f=((_, seen)) =>
+          Option.is_some(first_staying(~is_staying, s, seen))
+        );
+      waiting := rest;
+      List.iter(ready, ~f=((part, { calls, _ })) =>
+        lead(part, List.concat_map(calls, ~f=c => Part.operands(c.part)))
+      );
+      if (!List.is_empty(ready)) {
+        settle();
+      };
+    };
+    visit(body);
+    settle();
+    Hashtbl.iter(below, ~f=((part, _)) =>
+      facts(s, part).comes_back = Some(is_staying(part))
+    );
+    is_staying(body);
+  }
+/* The functions that are applied on the way to a head, and all arguments that were
+   given on it, also to what an entry is taken of: they can be in the head. */
+and arguments = (s, seen: seen): list(Part.t) =>
+  List.concat_map(on_the_way(s, seen), ~f=({ part, _ } as c) =>
+    switch (part.form) {
+    | Apply(fn, args) =>
+      List.mem(seen.calls, c, ~equal=phys_equal) ? [fn, ...args] : args
+    /* Nothing else has arguments. */
+    | _ => []
+    }
+  )
+and parts_in = (s, head): list(Part.t) =>
+  List.concat_map(
+    snd(parts_of(s, head)),
+    ~f=
+      fun
+      | Value(Closure({ part, _ }))
+      | In_a_path(Closure({ part, _ }))
+      | Under(part, _)
+      | In_a_hole(part, _) => [part]
+      | Value(Made(head))
+      | In_a_path(Made(head)) => parts_in(s, head)
+      | Value(Unknown_type(_))
+      | In_a_path(Unknown_type(_))
+      /* The path of an abstract type stays as it is. */
+      | An_argument(_)
+      | Variable_of(_) => [],
+  )
+/* The first call on the way to a head that comes back to itself. What a call is
+   reduced to next is the body of its definition. An application comes back if its
+   function does: the body of any other is gone through, as `F(T)` is for
+   `type T = F(T)`. So does an extension if what it extends does, or if
+   it is met again itself, as in `type T = (T ... (b=Int), x=Int)`. */
+and first_staying =
+    (~is_staying, s, { calls, at, _ }: seen): option(closure) => {
+  let stays = ({ part, env, _ }: closure, next) => {
+    let does = p =>
+      look(s, value(s, p, env))
+      |> first_staying(~is_staying, s)
+      |> Option.is_some;
+    switch (part.form) {
+    | Apply(fn, _) => does(fn)
+    | Extend(a, b) => is_staying(part) || does(a) || does(b)
+    | Rec(_)
+    | Again(_)
+    | Project(_)
+    | Member(_)
+    | Own(_) => Option.exists(next, ~f=is_staying)
+    /* They stand for another type and are no call, or are a head. */
+    | Name(_)
+    | Param(_)
+    | Type_of(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Outside(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Sum(_)
+    | Abs(_)
+    | Poly(_)
+    | Sig(_) => false
+    };
+  };
+  let rec first = (calls: list(closure)) =>
+    switch (calls) {
+    | [] => None
+    | [c, ...rest] =>
+      let next =
+        switch (rest, at) {
+        | ([next, ..._], _)
+        | ([], Closure(next)) => Some(next.part)
+        | ([], Unknown_type(_) | Made(_)) => None
+        };
+      stays(c, next) ? Some(c) : first(rest);
+    };
+  first(calls);
+}
 /* The needs in the order of [vars]. */
 and in_order = (s, part, vars) => {
   let needs = needs_of_part(s, part);
@@ -449,3 +647,5 @@ and grows = (s, heads: list((Part.t, head))): bool => {
   };
   List.exists(steps, ~f=((a, b, adds)) => adds && reaches(b, a));
 };
+
+let recursive_call = s => first_staying(~is_staying=comes_back(s), s);

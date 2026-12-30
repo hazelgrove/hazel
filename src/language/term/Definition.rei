@@ -27,11 +27,36 @@ type value =
 and closure = {
   part: Part.t,
   env,
-  mutable found: option(head),
+  mutable found: option(seen),
   /* What it needs, and in which pass of [needs] that was found. */
   mutable needed: option((int, list(need))),
   /* Its one form, and in which round of [written] that was found. */
   mutable key: option((int, key)),
+  /* Written as one type again (Typ), and in which scope (Ctx.normal_scope): by the names
+     that definitions have there. */
+  mutable typ: option((list(Ctx.entry), Typ.t)),
+}
+/* What was found on the way to a head: the type that has it as it is written,
+   and what was reduced before that came, the first first. The last of these is
+   what the type is called. */
+and seen = {
+  head,
+  at: value,
+  calls: list(closure),
+  /* Why it has no head but `?`, if that is by one of these errors in it or in
+     what it was reduced to. */
+  stuck: option(stuck),
+}
+and stuck =
+  /* It is needed for its own head. */
+  | Needs_itself(need_of_itself)
+  /* It is no type function, or takes another number of types. */
+  | Misapplied
+and need_of_itself = {
+  /* The bodies of the definitions that are not contractive for it. */
+  only_itself: list(Part.t),
+  /* The parts that each need the next, and the last the first. */
+  circle: list(Part.t),
 }
 /* For each binder around the part, innermost first. */
 and env = list(frame)
@@ -71,9 +96,17 @@ and path = {
   typ: Lazy.t(option(value)),
   /* Whether all the modules that it names are in scope. */
   in_scope: bool,
+  /* The same as it was written, for showing. */
+  called,
   mutable needed_by: option((int, list(need))),
   mutable path_key: option((int, key)),
 }
+and called =
+  | Itself(root)
+  | Field_of(called, string)
+  | Call_of(called, called)
+  | Types_of(called, list(value))
+  | View_of(called, value)
 and root =
   | Module(TyVar.t)
   | The(unknown)
@@ -89,10 +122,15 @@ and need = {
   what: needed,
   /* In a path, where a `?` is a constant. */
   exact: bool,
+  /* Of a signature or a module: the type of it that is meant, or the module in
+     it, for a message. */
+  member: option(string),
 }
 and needed =
   | An_unknown(unknown)
   | A_name(TyVar.t)
+  /* The signature itself, where it is no module's ([Nobody]). */
+  | Of_nobody
 /* A type but for how its variables are called: two have one [id] if they are
    written alike, with other variables. [vars]: the variables, as they come. */
 and key = {
@@ -120,14 +158,23 @@ type looked_for =
   /* What `..l`, an extension or a path is of. */
   | Operand;
 
+/* The part at arguments, one after the other. */
+type at_args = {
+  closures: ObjectTable.t(closure, at_args),
+  mutable unknowns: list((unknown, at_args)),
+  /* Where these are all the arguments. */
+  mutable made: option(value),
+};
+
 /* What is found of a part, for one meaning of the names in it. */
 type facts = {
   mutable closed: option(value),
   mutable symbolic: option(value),
+  at_args,
   mutable needs: option(list(need)),
   mutable written: option(written),
-  /* It is the body of a definition that is not contractive. */
-  mutable only_itself: bool,
+  /* Whether it is met again in what is written out below it. */
+  mutable comes_back: option(bool),
 };
 
 /* What the names mean. */
@@ -159,7 +206,10 @@ let symbolic: (scope, Part.t) => value;
 /* A path of no steps, for a module of this type. */
 let at_root: (~in_scope: bool=?, root, Lazy.t(option(value))) => path;
 
+let look: (scope, value) => seen;
 let head_of: (scope, value) => head;
+/* The module that a type names as a path, None if it is no path to one. */
+let path_of_typ: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */
 let arity: (scope, head) => option(int);
 
@@ -205,6 +255,23 @@ let for_good: int;
    been read has a head. */
 let is_contractive: (Ctx.t, Typ.t) => bool;
 
+/* The calls that led to a head, and those that led to the heads that these need:
+   of a type function that is applied, and of what an entry is taken of or that is
+   extended. Each part once. It would say the same again, at whatever arguments, as
+   what is found of an operand does not depend on them (§1). */
+let on_the_way: (scope, seen) => list(closure);
+
+/* The entries `T..l`, applied or not, that a type needs for its own head, or a
+   type function at new arguments for its, and that need themselves for theirs, as
+   in `type A = (x=A..y, y=A..x)` and `type R = {type F(a) = R..F(a)}`. */
+let circle: (scope, value) => list(Part.t);
+
+/* Whether it is `?` at whatever arguments, as a hole and an entry that needs
+   itself are. What is only itself, takes parameters without an end or is given
+   another number of types than it takes is none: that is a type function still,
+   with an error in it. */
+let is_unknown_applied: (scope, value) => bool;
+
 type use =
   /* It is not needed. */
   | Idle
@@ -219,3 +286,30 @@ type use =
 let uses_of_parameters:
   (~casts: bool, Ctx.t, ~params: int, ~entry: list(string), Typ.t) =>
   list(use);
+
+/* The kind of a type function: how many types it takes, group by group. An entry
+   that needs itself ([circle]) is an error and is `?`, so its kind is not known. */
+let kind: (scope, value) => TypKind.t;
+
+type asked = [
+  | `Functions
+  | `Equality
+  | `Equation
+];
+type obstacle =
+  | A_function(value)
+  | A_hidden(value)
+  /* A type of this name, by the signature of a module. */
+  | An_abstract(string);
+/* What keeps values of a type from being compared, the first there is, and the
+   names of the members that it is under. [`Functions]: a function only, as when a
+   program runs. [`Equation]: in what a signature says that a type is. */
+let obstacle: (scope, asked, value) => option((list(string), obstacle));
+
+/* Whether a module of this type hides a type, at any depth. */
+let hides: (scope, value) => bool;
+
+/* RULE. `Σ..l` is an error if its type needs the ζ of Σ, which has nothing to stand
+   for it: the abstract type of Σ that it needs, by its name in Σ. [through]: a
+   module `Σ..m` on the way to one of its types, which can need less. */
+let hidden_by: (~through: bool=?, scope, Typ.t) => option(string);

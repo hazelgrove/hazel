@@ -35,10 +35,7 @@ type said =
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
 
-let head = (ty: Typ.t): Typ.term =>
-  Typ.unfold_recursive(Ctx.empty, ty)
-  |> Option.value(~default=ty)
-  |> Typ.term_of;
+let head = (ty: Typ.t): Typ.term => Typ.term_of(Typ.head(Ctx.empty, ty));
 
 /* A definition that depends on a hidden sibling can be checked
    against this module's choice of representation. References to an

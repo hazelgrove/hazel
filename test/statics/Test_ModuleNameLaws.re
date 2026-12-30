@@ -4605,7 +4605,7 @@ module Computed = {
           ctx,
           _,
         }) =>
-        let head = Typ.weak_head_normalize(ctx, whnormalized);
+        let head = Typ.head(ctx, whnormalized);
         if (!Typ.equal(head, whnormalized)) {
           fail(
             source,

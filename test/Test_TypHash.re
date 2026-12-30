@@ -164,10 +164,7 @@ let twin = (ty: Typ.t): Typ.t =>
   );
 /* consistent_by_hash's question, asked with no memo */
 let consistent_directly = (x, y) =>
-  switch (Ascriptions.unroll(y)) {
-  | Some(y) => Ascriptions.unrolled_consistent(x, y)
-  | None => false
-  };
+  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
 
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(

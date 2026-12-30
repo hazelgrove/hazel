@@ -1565,7 +1565,7 @@ let tests = (
       {|type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) -> A("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Typ: Expecting type T but got inconsistent type + A(String, ?) + B(?)",
+        "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
     marks_by_sort(
@@ -1945,10 +1945,10 @@ let tests = (
       T.(poly(TP.var("b"), prod([bool(), var("b")]))),
     ),
     refines(
-      "Refinement reaches the body of a recursive type, under the binder syn is written with",
+      "Refinement goes through a recursive type by its head",
       ~ana=T.(rec_(TP.var("a"), prod([int(), var("a")]))),
       ~syn=T.(rec_(TP.var("b"), prod([bool(), unknown(Internal)]))),
-      T.(rec_(TP.var("b"), prod([bool(), var("b")]))),
+      T.(prod([bool(), rec_(TP.var("a"), prod([int(), var("a")]))])),
     ),
     refines_written(
       "Refinement pairs a sum's arguments by constructor, in the order syn is written in",

@@ -118,24 +118,14 @@ let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
 let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
-/* Unroll [ty] and unfold a higher-kinded recursive family applied at
-   arguments (`(rec L -> abs a -> …)(Int)`) until the head is neither, so
-   a value of a parameterized recursive type exposes its sum like any
-   other recursive type. As many unfoldings as statics takes to find the
-   sum (`Typ.get_sum_constructors`, through the same
-   `Typ.unfold_recursive`): `type T = F(T(Int), _)` with `F` recursive
-   unfolds at `Bool` to `F(T(Int), Bool)`, which unfolds again, so a match
-   statics accepts on a `T(Bool)` is not stuck. */
-let unroll = (ty: Typ.t): option(Typ.t) =>
-  Typ.unfold_recursive(with_variables([ty]), ty);
+/* What [ty] is, as statics finds it (Typ.head), so a match that statics accepts
+   at a type is not stuck at it. */
+let head_of = (ty: Typ.t): Typ.t => Typ.head(with_variables([ty]), ty);
 
 /* Direct counterpart to the constructor check in [refinement]. A
-   signature in a payload can defer a check to that payload's cast.
-   A self-loop has no unrolling and meets nothing. */
+   signature in a payload can defer a check to that payload's cast. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  Option.exists(unroll(ty_rec), ~f=ty_rec =>
-    Option.is_some(meet_with_payload(ty_rec, ty))
-  );
+  Option.is_some(meet_with_payload(head_of(ty_rec), ty));
 
 /* The answer to a question about two types in the empty context, remembered by
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
@@ -176,8 +166,9 @@ type refinement =
 let is_nullary = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
-    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(_) | Poly(_)) => false
+    switch (Typ.term_of(head_of(ty))) {
+    | Arrow(_)
+    | Poly(_) => false
     /* Its own type is that of the value. */
     | _ => true
     }
@@ -194,11 +185,10 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   /* No function: its cast has failed, and stays. */
   | Asc(d, _) when is_nullary(d) => None
   | Asc(d, ty) =>
-    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(t1, t2)) => Some((d, t1, t2))
+    switch (Typ.term_of(head_of(ty))) {
+    | Arrow(t1, t2) => Some((d, t1, t2))
     /* A cast to a type of any other form is no function's. */
-    | Some(_)
-    | None => None
+    | _ => None
     }
   /* Nothing else is a cast. */
   | _ => None
@@ -261,8 +251,7 @@ let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
       /* It may be under another cast. */
       | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
       };
-    let* ty = unroll(ty);
-    switch (Typ.term_of(ty)) {
+    switch (Typ.term_of(head_of(ty))) {
     | Poly(tp', body) =>
       let+ (tp, body) = binders_for_cast(tp, tp', body);
       (d, tp, body);
@@ -1001,13 +990,10 @@ let overrides = {
       | (Poly(_, first), Poly(_, last)) => go(~first, ~last)
       /* Another form, or one that is not written out */
       | _ =>
-        switch (
-          Option.map(unroll(first), ~f=Typ.term_of),
-          Option.map(unroll(last), ~f=Typ.term_of),
-        ) {
+        switch (Typ.term_of(head_of(first)), Typ.term_of(head_of(last))) {
         /* A constructor keeps what its types say together (refinement). */
-        | (Some(Sum(_)), Some(Sum(_))) => false
-        | (Some(_) | None, Some(_) | None) => true
+        | (Sum(_), Sum(_)) => false
+        | (_, _) => true
         }
       };
     go(~first, ~last);
@@ -1035,8 +1021,6 @@ type remembered =
 let refinement = {
   let remembered =
     by_hashes((ty_con, ty) => {
-      let* _ = unroll(ty);
-      let* _ = unroll(ty_con);
       let+ met = meet_with_payload(ty_con, ty);
       says_all(ty_con, ty)
         ? Its_own
@@ -1061,8 +1045,6 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
    None if they have to stay two: where they do not meet for good, and where the
    second overrides an element type of the first. */
 let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
-  /* A self-loop meets nothing. */
-  let* _ = unroll(first);
   let* met = meet_for_good(last, first);
   overrides(~first, ~last) ? None : Some(met);
 };
@@ -1302,9 +1284,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
      module. Only a real unknown can make the module forget members. */
   | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
   | Asc(e, t) =>
-    /* A self-loop ascribes nothing, so the ascription is stuck. */
-    let* t_unrolled = unroll(t);
-    switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+    let t_head = head_of(t);
+    switch (DHExp.term_of(e), Typ.term_of(t_head)) {
     /* The tuple is new, and the value keeps its id as the entry's. */
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
@@ -1324,9 +1305,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               );
         Some(Asc(raw, ty) |> DHExp.fresh);
       };
-      switch (Typ.term_of(t_unrolled)) {
+      switch (Typ.term_of(t_head)) {
       | Unknown(_) => forget()
-      | Sig(_) when Typ.is_any_module(t_unrolled) => forget()
+      | Sig(_) when Typ.is_any_module(t_head) => forget()
       | Sig(s) => seal(~recur, ~known=Some(known), ~assumed, e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
@@ -1335,7 +1316,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* What goes through a signature with a hole item forgets members there, and
        the two together would not say so: the inner one runs first. */
     | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
-      switch (Typ.term_of(t_unrolled)) {
+      switch (Typ.term_of(t_head)) {
       | Unknown(_) => Some(e)
       /* Repeating precisely the same view waits on the same filling. */
       | _ when same_cast(t', t) => Some(e)
@@ -1411,7 +1392,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
       Some(e)
     | (Module(items), Sig(s)) =>
-      switch (guard(t_unrolled)) {
+      switch (guard(t_head)) {
       | Some([]) when !Mod.has_hole_item(items) => Some(e)
       | Some(_) => None
       | None => seal(~recur, ~known=None, e, items, s)
@@ -1454,13 +1435,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ? e
           : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
       );
-    | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
+    | (Atom(_), Atom(_)) => has_type(e, t_head) ? Some(e) : None
     | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     | (DrvQuote(_, s), DrvQuoteTy(s')) when DrvSort.equal(s, s') => Some(e)
     /* A list's elements have been cast to the type it carries. Without
        ~recursive this is a step the stepper shows, on each element. */
-    | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>
-      Some(e)
+    | (ListLit(_), List(_)) when recursive && has_type(e, t_head) => Some(e)
     | (ListLit((ds, from)), List(ty))
         when recursive && leaves_as_is(~from, ty) =>
       Some(
@@ -1601,10 +1581,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+      switch (Typ.term_of(head_of(ty_con))) {
       /* The cast stays, and looks at the argument (cast_function), which the
          constructor does not. It is the constructor's own, or says more. */
-      | Some(Arrow(_) | Poly(_)) => None
+      | Arrow(_)
+      | Poly(_) => None
       /* A constructor without an argument is a value of the sum: it has what the
          two types say from here on. */
       | _ =>
@@ -1745,7 +1726,7 @@ let module_member = (d: DHExp.t, name) => {
      view in order. A view can drop members but cannot recover a name
      that an earlier one hid or strengthen an unchecked type member. */
   let rec select = (e, ty) => {
-    let* t = unroll(ty);
+    let t = head_of(ty);
     switch (DHExp.term_of(e), Typ.term_of(t)) {
     | (Module(items) | Closure(_, { term: Module(items), _ }), Sig(s)) =>
       let members = Typ.sig_members(s);

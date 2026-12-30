@@ -173,7 +173,10 @@ let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
         f(n);
         count^ - before;
       };
-      let (once, twice) = (work(n), work(2 * n));
+      /* The small one first: what is found of it can be in the large one, not
+         the other way round. */
+      let once = work(n);
+      let twice = work(2 * n);
       check(
         bool,
         Printf.sprintf(
@@ -354,10 +357,9 @@ let of_one: list((string, Typ.t => unit)) = [
   ),
   /* Those that say they look at the head and its arguments only. */
   ("a kind", ty => ignore(Kinding.kind_of_typ(bound, ty))),
-  ("a head", ty => ignore(Typ.weak_head_normalize(bound, ty))),
-  ("one unfolding", ty => ignore(Typ.unfold_once(bound, ty))),
-  ("an unrolling", ty => ignore(Typ.unroll(bound, ty))),
-  ("all unfoldings", ty => ignore(Typ.unfold_recursive(bound, ty))),
+  ("a head", ty => ignore(Typ.head(bound, ty))),
+  ("a last call", ty => ignore(Typ.last_call(bound, ty))),
+  ("a call that comes back", ty => ignore(Typ.folded(bound, ty))),
   ("constructors", ty => ignore(Typ.get_sum_constructors(bound, ty))),
   ("a function's type", ty => ignore(MatchedTyp.arrow(bound, ty))),
   ("a list's type", ty => ignore(MatchedTyp.list_tolerant(bound, ty))),
@@ -365,7 +367,7 @@ let of_one: list((string, Typ.t => unit)) = [
     "an entry",
     ty =>
       ignore(
-        Typ.weak_head_normalize(
+        Typ.head(
           bound,
           t(
             ProdProjection(
@@ -1098,8 +1100,8 @@ let lists = (depth, ty) =>
     t(List(ty))
   );
 
-/* Types nested past the limit of [normalize], which cuts them off at 1000 */
-let cut_off =
+/* Types that are nested deeply */
+let deep =
   List.concat_map(
     [(false, "names"), (true, "type functions")],
     ~f=((functions, name)) => {
@@ -1117,122 +1119,32 @@ let cut_off =
           },
         );
       [
-        /* Else the work is twice as much for each name past the limit. */
-        at_once("a type with the limit inside", (n, ty) =>
+        at_once("a type that many names lead to", (n, ty) =>
           lists(1000 - n, ty)
         ),
-        at_once("a type beside one past the limit", (_, ty) =>
+        at_once("a type beside a deep one", (_, ty) =>
           t(Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(ty)]))
-        ),
-        test_case(
-          "what is cut off is not kept for later, of " ++ name,
-          `Quick,
-          () => {
-            let n = 7;
-            let (ctx, named) = chained(~functions, n);
-            let types = List.init(n + 1, ~f=named);
-            let normal = List.map(types, ~f=Typ.normalize(ctx));
-            List.iter(
-              List.range(980, 1003),
-              ~f=depth => {
-                let forms = Typ.new_normal_forms();
-                /* Each beside the deep one too, where it can take over what was
-                   found there. */
-                let all =
-                  t(
-                    Prod(
-                      List.map([lists(depth, named(n)), ...types], ~f=ty =>
-                        Grammar.Unlabeled(ty)
-                      ),
-                    ),
-                  );
-                ignore(Typ.normal_form(~forms, ctx, all));
-                List.iteri(
-                  List.zip_exn(types, normal), ~f=(i, (ty, normal)) =>
-                  check(
-                    bool,
-                    Printf.sprintf("%d, after one %d deep", i, depth),
-                    true,
-                    Typ.fast_equal(Typ.normal_form(~forms, ctx, ty), normal),
-                  )
-                );
-              },
-            );
-          },
         ),
       ];
     },
   )
   @ [
-    /* `(abs f -> [[[[[f(Int)]]]]])(abs x -> (x, x))`: the function is known in full
-       from before, and only what it gives is cut off. */
     test_case(
-      "an application that is cut off is not kept for later",
-      `Quick,
-      () => {
-        let f = TyVar.of_written("f");
-        let fn =
-          t(
-            TypAbs(
-              Var(f) |> TPat.temp,
-              lists(5, t(TypParamAp(t(Var(f)), int_ty()))),
-            ),
-          );
-        let arg =
-          t(
-            TypAbs(binder, t(Prod([Unlabeled(var()), Unlabeled(var())]))),
-          );
-        let applied = () => t(TypParamAp(fn, arg));
-        let normal = Typ.normalize(ctx, applied());
-        List.iter(
-          List.range(980, 1003),
-          ~f=depth => {
-            let forms = Typ.new_normal_forms();
-            /* So many steps that applications are kept */
-            let many =
-              t(
-                Prod(
-                  List.init(60, ~f=_ => Grammar.Unlabeled(t(Prod([])))),
-                ),
-              );
-            ignore(Typ.normal_form(~forms, ctx, many));
-            ignore(Typ.normal_form(~forms, ctx, fn));
-            let later = applied();
-            let both =
-              t(
-                Prod([
-                  Unlabeled(lists(depth, applied())),
-                  Unlabeled(later),
-                ]),
-              );
-            ignore(Typ.normal_form(~forms, ctx, both));
-            check(
-              bool,
-              Printf.sprintf("after one %d deep", depth),
-              true,
-              Typ.fast_equal(Typ.normal_form(~forms, ctx, later), normal),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "a part that is not cut off is kept",
+      "a type is written out once",
       `Quick,
       () => {
         let (ctx, named) = chained(~functions=false, 8);
-        let forms = Typ.new_normal_forms();
         let both =
           t(
             Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(named(8))]),
           );
-        switch (Typ.term_of(Typ.normal_form(~forms, ctx, both))) {
+        switch (Typ.term_of(Typ.normalize(ctx, both))) {
         | Prod([_, Unlabeled(part)]) =>
           check(
             bool,
             "the same object",
             true,
-            phys_equal(part, Typ.normal_form(~forms, ctx, named(8))),
+            phys_equal(part, Typ.normalize(ctx, named(8))),
           )
         /* The normal form of a pair is one. */
         | _ => fail("no pair")
@@ -1365,7 +1277,7 @@ let tests = (
   @ shown_together
   @ resolved
   @ shared
-  @ cut_off
+  @ deep
   @ List.concat_map(shapes, ~f=((shape, make)) =>
       List.map(of_one, ~f=((name, f)) =>
         at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>

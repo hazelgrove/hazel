@@ -785,14 +785,6 @@ let empty_chain = {
   unfolded: [],
 };
 
-/* The recursive binder at the head of [ana], through all of its curried
-   argument groups (`R(Int)(Bool)`), not just the last one. */
-let recursive_binder = (ctx, ana) =>
-  Option.map(
-    Typ.recursive_binder(Typ.weak_head_normalize(ctx, ana)),
-    ~f=TPat.rep_id,
-  );
-
 /* Rule 2: the implicit `typfun` that an introduction form checked against
    [ana] gets, as its binders, the type the form is then checked against and
    the chain with it added. The binders are all names, distinct and none of a
@@ -804,16 +796,16 @@ let expected_typfun =
     : option((TPat.t, Typ.t, chain)) =>
   switch (MatchedTyp.poly_pair(ctx, ana)) {
   | Some((Some(tp), body)) =>
-    let binder = recursive_binder(ctx, ana);
+    let site = Typ.recursive_site(ctx, ana);
     let unfolds_again =
-      Option.exists(binder, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
+      Option.exists(site, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
     Typ.puts_under_typfun(tp, body) && !unfolds_again
       ? Some((
           tp,
           body,
           {
             depth: chain.depth + 1,
-            unfolded: Option.to_list(binder) @ chain.unfolded,
+            unfolded: Option.to_list(site) @ chain.unfolded,
           },
         ))
       : None;
@@ -862,7 +854,7 @@ let example_instantiation =
     };
   let rec arguments =
           (~unfolded: list(Id.t)=[], syn: Typ.t): option((int, string)) => {
-    let recursive = Option.to_list(recursive_binder(ctx, syn));
+    let recursive = Option.to_list(Typ.recursive_site(ctx, syn));
     let unfolds_again =
       List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
     switch (MatchedTyp.head(ctx, syn).term) {

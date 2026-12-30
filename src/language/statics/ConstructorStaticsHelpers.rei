@@ -2,10 +2,11 @@ include (module type of StaticsBase);
 let syn_marks_match:
   (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
-/* Parameters and constructors of a sum declaration, with its own
-   name still in scope at the binder [own], when given. */
+/* Parameters and constructors of a sum declaration. [disputed] (default true):
+   also those of a type member that is `?` for being declared in two ways. */
 let constructors:
-  (~own: Id.t=?, Ctx.t, Typ.t) => option((list(list(TPat.t)), Typ.sum_map));
+  (~disputed: bool=?, Ctx.t, Typ.t) =>
+  option((list(list(TPat.t)), Typ.sum_map));
 /* An exported constructor names its declaring type. The checked path
    supplies the family at the use, including any hidden siblings. */
 type qualified = {

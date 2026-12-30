@@ -36,13 +36,10 @@ module Gen = QCheck.Gen;
 let fmt = Printf.sprintf;
 
 /* Known faults being repaired elsewhere. Flip to false once repaired. */
-let skip_known_recursive_submodule_at_arg = true; /* f(A) where a submodule is expected at R(A.N.T) and R is recursive */
 let skip_known_unused_param_escape = true; /* L(Int, m.U) refused as escaping though its parameter is not used */
-let skip_known_eleven_nestings_order = true; /* a chain of eleven nestings changes later verdicts */
 
 /* Faults found by this suite at 38b0adb7ac. Flip to false once repaired. */
 let skip_fault_functor_member_strengthening = true; /* M : { module F : Int -> S; let v : F(1).T } refused at M.F(1).T */
-let skip_fault_comes_back_outer_entry = true; /* Outer(m.U)..Drop refused as escaping after comes_back poisons unfolding stack */
 
 /* -------------------------------------------------------------------------
    1. Checking helpers and verdict comparison (reusing Test_ModuleNameLaws)
@@ -2067,23 +2064,19 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
         view2: "{ type T = k.T; let v : (Int, r.T); module Next : R(k.T) }",
       },
     ]
-    @ (
-      skip_known_recursive_submodule_at_arg
-        ? []
-        : [
-          {
-            kind: "recursive submodule expected at R(AR.N.T)",
-            pre:
-              "type RS(a) = { type T = a; let x : T; let read : T -> Int; let more : [RS(a)] } in "
-              ++ "module AR : { module N : { type T; let x : T; let read : T -> Int; let more : [RS(T)] } } = "
-              ++ "{ module N = { type T = Int; let x = 1; let read(n) = n; let more = [] } } in ",
-            m: "AR",
-            m2: "AR",
-            view: "{ module N : RS(AR.N.T) }",
-            view2: "{ module N : RS(AR.N.T) }",
-          },
-        ]
-    )
+    @ [
+      {
+        kind: "recursive submodule expected at R(AR.N.T)",
+        pre:
+          "type RS(a) = { type T = a; let x : T; let read : T -> Int; let more : [RS(a)] } in "
+          ++ "module AR : { module N : { type T; let x : T; let read : T -> Int; let more : [RS(T)] } } = "
+          ++ "{ module N = { type T = Int; let x = 1; let read(n) = n; let more = [] } } in ",
+        m: "AR",
+        m2: "AR",
+        view: "{ module N : RS(AR.N.T) }",
+        view2: "{ module N : RS(AR.N.T) }",
+      },
+    ]
     @ (
       skip_fault_functor_member_strengthening
         ? []
@@ -2206,22 +2199,18 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
         may_escape: true,
       },
     ]
-    @ (
-      skip_fault_comes_back_outer_entry
-        ? []
-        : [
-          {
-            kind: "outer non-recursive entry referencing recursive sibling family (fault 3)",
-            pre:
-              "type R = { type G(b) = b; type Bad = [R..G(R)..Bad] } in "
-              ++ "type Outer(a) = { type Drop = [R..Bad]; let xs : [Outer(a)] } in ",
-            s: "Outer(m.U)..Drop",
-            t: "[R..Bad]",
-            witness: "[]",
-            may_escape: true,
-          },
-        ]
-    )
+    @ [
+      {
+        kind: "outer non-recursive entry referencing recursive sibling family (fault 3)",
+        pre:
+          "type R = { type G(b) = b; type Bad = [R..G(R)..Bad] } in "
+          ++ "type Outer(a) = { type Drop = [R..Bad]; let xs : [Outer(a)] } in ",
+        s: "Outer(m.U)..Drop",
+        t: "[R..Bad]",
+        witness: "[]",
+        may_escape: true,
+      },
+    ]
     @ (
       skip_known_unused_param_escape
         ? []
@@ -2325,17 +2314,13 @@ let gen_order_case: Gen.t((string, bool, string, string, string)) = rs => {
         "type E5(a) = { type E0 = (v = a, next = [E5(a)..E1]); type E1 = [E5(a)..E0] } in fun (x : E5(E5(E5(E5(E5(Int)..E0)..E0)..E0)..E0)..E0) -> x",
       ),
     ]
-    @ (
-      skip_known_eleven_nestings_order
-        ? []
-        : [
-          (
-            "earlier 11-deep entry nesting",
-            true,
-            "type R11(a, b) = { type T = [a]; type Deep = R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(a, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T } in let _ = ([] : R11(Int, Int)..Deep) in module M11 : { type U } = { type U = Int } in ([1] : R11(Int, M11.U)..T)",
-          ),
-        ]
-    );
+    @ [
+      (
+        "earlier 11-deep entry nesting",
+        true,
+        "type R11(a, b) = { type T = [a]; type Deep = R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(R11(a, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T, b)..T } in let _ = ([] : R11(Int, Int)..Deep) in module M11 : { type U } = { type U = Int } in ([1] : R11(Int, M11.U)..T)",
+      ),
+    ];
   let (label, first_valid, earlier) = oneof_list(earlier_choices, rs);
   (pair.kind ++ " / " ++ label, first_valid, pair.pre, earlier, target);
 };

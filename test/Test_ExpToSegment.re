@@ -6024,17 +6024,15 @@ let operator_hole_operand_tests = {
         ("1 : (fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
         ("1 : (f 1) -> Bool", "1:(f ⧖1) -> Bool"),
         ("1 : Int -> (f 1)", "1:Int -> (f ⧖1)"),
-        (
-          "1 : (rec t -> fun x -> x) -> Bool",
-          "1:(rec t -> fun x -> x) -> Bool",
-        ),
+        ("1 : (rec t -> fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
         ("1 : (f === 1) -> Bool", "1:(f === 1) -> Bool"),
         ("1 : f === 1", "1:f === 1"),
         ("fun x : (f 1) -> x", "fun x:(f ⧖1):? -> x"),
         ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):? -> x"),
         (
           "fun x : (rec t -> (f 1)) -> x",
-          "fun ((x:rec t -> f ⧖1):rec t -> f ⧖1) -> x",
+          /* It does not come back to itself, so it is its body. */
+          "fun x:(f ⧖1):(f ⧖1) -> x",
         ),
         (
           "fun x : (Int -> (fun y -> y)) -> x",

@@ -96,10 +96,7 @@ let cast_fits = (e: Exp.t, from, to_) => {
     || (
       switch (Typ.head_sig(ctx, from), Typ.head_sig(ctx, to_)) {
       | (Some(s), Some(t)) =>
-        let key = ty => {
-          let head = Typ.weak_head_normalize(ctx, ty);
-          Typ.recursive_head(head) |> Option.value(~default=head);
-        };
+        let key = ty => Typ.callee(Typ.folded_head(ctx, ty));
         let left = key(from);
         let right = key(to_);
         switch (
@@ -1603,9 +1600,8 @@ let recursive_labels = () => {
     n == 0 ? typ("Int") : Typ.temp(TypParamAp(family, nested(n - 1)));
   let cast = ty => Exp.fresh(Asc(Exp.fresh(Atom(Int(Bigint.one))), ty));
   check_cast(~steps=true, cast(nested(3)));
-  /* The outer field can wrap a chain of 16 further unfoldings. */
-  check_cast(~steps=true, cast(nested(17)));
-  check_cast(~steps=false, cast(nested(18)));
+  /* It does not come back to itself, so its labels end, however many. */
+  check_cast(~steps=true, cast(nested(18)));
   check_cast(~steps=false, cast(typ("rec R -> (x=R)")));
   let growing = typ("rec R -> abs a -> (x=R([a]))");
   check_cast(

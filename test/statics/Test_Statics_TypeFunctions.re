@@ -1029,8 +1029,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             /* Only the hole is sought. */
             | _ => false,
           );
-        let forms = ty => [ty, Typ.weak_head_normalize(ctx, ty)];
-        switch (Typ.weak_head_normalize(ctx, ana).term) {
+        let forms = ty => [ty, Typ.head(ctx, ty)];
+        switch (Typ.head(ctx, ana).term) {
         | Prod([Unlabeled(a), Unlabeled(b)]) =>
           List.iter(forms(a), ~f=a =>
             List.iter(

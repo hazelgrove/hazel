@@ -85,7 +85,7 @@ let make = (~contractive=false, name, prop) =>
           /* Only the hole is sought. */
           | _ => false,
         );
-      switch (Typ.weak_head_normalize(ctx, ana).term) {
+      switch (Typ.head(ctx, ana).term) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
         | [left, right, int, bool, string] =>
@@ -98,7 +98,7 @@ let make = (~contractive=false, name, prop) =>
     },
   );
 
-/* How a type is seen through recursion (Typ.unfold_recursive), over chains of
+/* How a type is seen through recursion (Typ.head), over chains of
    aliases that take their arguments in every way there is, and name entries of
    recursive tuples. */
 type style =
@@ -186,24 +186,20 @@ let exposed =
       /* It ends, which it would not if a projection were unfolded within
          the type it projects from. */
       ignore(Typ.normalize(ctx, ty): Typ.t);
-      switch (Typ.unfold_recursive(ctx, ty)) {
-      /* Every type that is read has a head. */
-      | None => false
-      | Some(shape) =>
-        Option.is_none(Typ.recursive_head(shape))
-        && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
-        && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
-        && (
-          switch (Typ.term_of(shape)) {
-          | TypParamAp(_)
-          | Path(_)
-          | ProdProjection(_)
-          | ProdExtension(_) => false
-          /* Any form that does not reduce is a shape. */
-          | _ => true
-          }
-        )
-      };
+      let shape = Typ.head(ctx, ty);
+      Typ.equal(shape, Typ.head(ctx, shape))
+      && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
+      && (
+        switch (Typ.term_of(shape)) {
+        | Rec(_)
+        | TypParamAp(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_) => false
+        /* Any form that does not reduce is a shape. */
+        | _ => true
+        }
+      );
     },
   );
 
@@ -261,9 +257,9 @@ let has_no_errors = src =>
     List.length(errors(statics(parse_menhir_exp(src)))),
   );
 
-/* A type past the limit of unfolding, and a use of it. Its error has to come at
-   every check: what is found by taking it for unknown is not kept without it. */
-let past_the_limit = {
+/* A type whose head is found through twenty entries, and a use of it. Every check
+   says the same, whatever was found of it before. */
+let through_entries = {
   let chain =
     List.init(20, ~f=i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i))
     |> String.concat;
@@ -271,43 +267,54 @@ let past_the_limit = {
   let at_each_check = (name, errors_each_time) =>
     List.map(
       [
-        ("right", "let f : T..c20 -> Int = fun _ -> 0 in let _ = f([]) in 1"),
+        (
+          "right",
+          "let f : T..c20 -> Int = fun _ -> 0 in let _ = f([]) in 1",
+          [],
+        ),
         (
           "wrong",
           "let f : T..c20 -> Int = fun _ -> 0 in let _ = f(true) in 1",
+          ["T..c20 but got inconsistent type Bool"],
         ),
-        ("wrong, of an entry before it", "let v : T..c18 = true in 1"),
+        (
+          "wrong, of an entry before it",
+          "let v : T..c18 = true in 1",
+          ["T..c18 but got inconsistent type Bool"],
+        ),
         (
           "wrong, of an entry that takes it",
           "let f : (T..c20, T..c2) -> Int = fun _ -> 0 in let _ = f((1, true)) in 1",
+          [
+            "T..c20 but got inconsistent type Int",
+            "T..c2 but got inconsistent type Bool",
+          ],
         ),
       ],
-      ~f=((use, text)) =>
+      ~f=((use, text, expected)) =>
       Alcotest.test_case(
-        "a type past the limit, " ++ name ++ ": a use that is " ++ use,
+        "a type through twenty entries, " ++ name ++ ": a use that is " ++ use,
         `Quick,
         () => {
-          let errors = at_limit(10, () => errors_each_time(text));
-          let first = List.hd_exn(errors);
-          Alcotest.(check(bool))(
-            String.concat(~sep="\n", first),
-            true,
-            List.exists(
-              first,
-              ~f=String.is_substring(~substring="come to an end"),
-            ),
-          );
+          let errors = errors_each_time(text);
           Alcotest.(check(list(list(string))))(
             text,
-            List.map(errors, ~f=_ => first),
+            List.map(errors, ~f=_ => List.hd_exn(errors)),
             errors,
+          );
+          let is_expected = (e, substring) =>
+            String.is_substring(e, ~substring);
+          Alcotest.(check(bool))(
+            String.concat(~sep="\n", List.hd_exn(errors)),
+            true,
+            List.equal(is_expected, List.hd_exn(errors), expected),
           );
         },
       )
     );
   let in_a_signature =
     Alcotest.test_case(
-      "a signature with types past the limit, checked four times",
+      "a signature with types through twenty entries, checked four times",
       `Quick,
       () => {
         let entries =
@@ -324,20 +331,16 @@ let past_the_limit = {
         List.iter(
           ["[v, true]", "f(v)", "case v | [a] => a | _ => 1 end"],
           ~f=text => {
-            let errors =
-              at_limit(
-                10,
-                () => {
-                  let (ctx, _) =
-                    annotation(
-                      Printf.sprintf(
-                        "type S = {type c0=Int; %s} in fun (f : S -> Int, v : S) -> ?",
-                        entries,
-                      ),
-                    );
-                  errors_each_time(~ctx, parse_menhir_exp(text));
-                },
-              );
+            let errors = {
+              let (ctx, _) =
+                annotation(
+                  Printf.sprintf(
+                    "type S = {type c0=Int; %s} in fun (f : S -> Int, v : S) -> ?",
+                    entries,
+                  ),
+                );
+              errors_each_time(~ctx, parse_menhir_exp(text));
+            };
             Alcotest.(check(list(list(string))))(
               text,
               List.map(errors, ~f=_ => List.hd_exn(errors)),
@@ -445,7 +448,7 @@ let levels_of_a_step = {
     row(
       "a function after 200 entries",
       chain("A", "Int -> Int", 200) ++ "fun (x : A..s0) -> x == x",
-      "come to an end",
+      "has no equality",
     ),
   ];
 };
@@ -468,7 +471,7 @@ let tests = (
             Alcotest.bool,
             src,
             true,
-            Option.is_some(Typ.recursive_head(Typ.normalize(ctx, ty))),
+            Option.is_some(Typ.folded(ctx, Typ.normalize(ctx, ty))),
           );
         },
       )
@@ -634,9 +637,6 @@ let x : mk(1).T = mk(1).cur in x|},
         List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
       ),
       exposed,
-      make("every type that is read has a head", (ctx, left, _, _) =>
-        Option.is_some(Typ.unfold_recursive(ctx, left))
-      ),
       make("consistency is symmetric", (ctx, left, right, _) =>
         Bool.equal(
           Typ.is_consistent(ctx, left, right),
@@ -656,6 +656,6 @@ let x : mk(1).T = mk(1).cur in x|},
         )
       ),
     ])
-  @ past_the_limit
+  @ through_entries
   @ levels_of_a_step,
 );

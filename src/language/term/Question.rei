@@ -21,6 +21,10 @@ let key_of_argument: (scope, argument) => key;
 /* The part as a definition. Those that are written alike have one code. */
 let written: (scope, Part.t) => written;
 
+/* The first call on the way to a head whose definition comes back to itself, at
+   whatever arguments, None if none does. */
+let recursive_call: (scope, seen) => option(closure);
+
 /* [part], right under a binder of a head, with [by] for what that binds. */
 let opened: (scope, Part.t, env, ~by: int => unknown, ~self: unknown) => value;
 

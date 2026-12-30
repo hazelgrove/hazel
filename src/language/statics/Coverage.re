@@ -1115,12 +1115,7 @@ module CheckMatrix: CheckMatrix = {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
-      /* A recursive type has the constructors of the type it unrolls to, which
-         need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
-         nothing, so nothing is known of its values. */
-      let first_col_ty =
-        Typ.unfold_recursive(ctx, first_col_ty)
-        |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+      let first_col_ty = Typ.head(ctx, first_col_ty);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) && !Ctr.open_sum(first_col_ty) =>
         /* No constructors (e.g. Void): no value of this type can exist, so

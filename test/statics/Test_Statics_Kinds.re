@@ -977,7 +977,7 @@ let judged = (info: Info.typ) => {
 /* No reduction of a hole-free type with no error introduces a hole. */
 let no_silent_unknown = (info: Info.typ) => {
   let t = judged(info);
-  !Typ.has_unknown(Typ.weak_head_normalize(info.ctx, t))
+  !Typ.has_unknown(Typ.head(info.ctx, t))
   && !Typ.has_unknown(Typ.normalize(info.ctx, t))
   || says(info, "reduced to a type containing ?");
 };
@@ -1034,15 +1034,14 @@ let recursive_arguments =
     )
   );
 
-/* Taking an entry commutes with unrolling its recursive operand once. */
-let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
-  let body = Option.value_exn(Typ.unroll(ctx, recursive));
-  let entry = t =>
-    Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
+/* An entry of a recursive type is the entry of its head. */
+let entry_is_entry_of_head = ((ctx, recursive, label)) => {
+  let body = Typ.head(ctx, recursive);
+  let entry = t => Typ.head(ctx, Typ.temp(ProdProjection(t, label)));
   let (a, b) = (entry(recursive), entry(body));
   same_type(ctx, a, b)
   || QCheck.Test.fail_reportf(
-       "entry_is_entry_of_unrolling: %s versus %s",
+       "entry_is_entry_of_head: %s versus %s",
        Typ.pretty_print(a),
        Typ.pretty_print(b),
      );
@@ -1069,19 +1068,20 @@ let entries = {
       List.filter_map(checked_types(items), ~f=info =>
         switch (judged(info).term) {
         | ProdProjection(operand, l) =>
-          let ty = Typ.weak_head_normalize(info.ctx, operand);
-          Option.map(Typ.recursive_head(ty), ~f=_ => (info.ctx, ty, l));
+          Option.map(Typ.folded(info.ctx, operand), ~f=ty =>
+            (info.ctx, ty, l)
+          )
         /* Only projections can witness the law. */
         | _ => None
         }
       );
     QCheck.assume(!List.is_empty(projections));
-    List.for_all(projections, ~f=entry_is_entry_of_unrolling);
+    List.for_all(projections, ~f=entry_is_entry_of_head);
   };
   QuickAndSlow.law(
     ~quick=6,
     ~count=500,
-    "entry_is_entry_of_unrolling",
+    "entry_is_entry_of_head",
     ~slow_cases=arb_program(with_entries(12)),
     arb_program(with_entries(5)),
     check,
@@ -1807,8 +1807,8 @@ let recursive_entries =
   check_type_errors(
     "An alias may contain a recursive field but cannot depend on it for its shape",
     [
-      /* Each rec and its parentheses report that t need not be a tuple.
-         Both uses of t demand A's entries, but A is written just once. */
+      /* Each rec and its parentheses report that t need not be a tuple. So
+         Twice is `?`, and its use has no error of its own. */
       (
         "type Twice(t) = (rec R -> t) ... (rec S -> t) in type A = Twice(A) in 1",
         [
@@ -1816,7 +1816,6 @@ let recursive_entries =
           "Parenthesized type: TypWantProduct",
           "Recursive type: TypWantProduct",
           "Recursive type: TypWantProduct",
-          "Type variable: TypWantProduct",
         ],
       ),
       ("type A = (a=A..b)..a in 1", ["Type variable: TypWantProduct"]),
@@ -2472,12 +2471,18 @@ let tests = (
           "type R={type F(a)=(a,Option(R..F(a)))} in let y:R..F(Int)=(1, None) in (y:R..F(Bool))",
           ["Variable reference: ExpectationMismatch"],
         ),
-        /* F is only itself and reads `?`. That is an error at F, which is still
-           to be said (Kinding.projection). */
-        ("type R={type F(a)=R..F(a)} in (true:R..F(Int))", []),
+        /* F is only itself and reads `?`, which is an error at F. */
+        (
+          "type R={type F(a)=R..F(a)} in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R={type F(a)=R..F(a)} in (true:R..F(Int))",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
         (
           "type R={type F(a)=R..G(a);type G(a)=R..F(a)} in (1 : R..F(Bool))",
-          [],
+          ["Module projection: TypEntryDependsOnItself"],
         ),
       ],
     ),
@@ -2576,7 +2581,7 @@ let tests = (
         (
           /* As above, F is only itself. */
           "type R={type F(a,b)=R..F(_,b)(a)} in let x:R..F(Int,Bool)=1 in x",
-          [],
+          ["Module projection: TypEntryDependsOnItself"],
         ),
       ],
     ),
@@ -3008,9 +3013,7 @@ let tests = (
         check(
           "if branches",
           "type A = (A ... (b = Int), x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
-          [
-            "Expecting type Int but got inconsistent type (A ... (b=Int), x=Int, c=Bool)",
-          ],
+          ["Expecting type Int but got inconsistent type A ... (c=Bool)"],
         );
         check(
           "list elements",

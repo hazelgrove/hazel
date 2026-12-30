@@ -72,42 +72,21 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Sig(_) => 0
   };
 
-/* The result of the arrow [ty] after at most [arrows] arrows. [ty] is
-   already unfolded toward [owner], as is the result. The bound matters
-   for a recursive arrow, `type T(a) = Int -> T((a, a))`, which has a
-   result for every unrolling, each larger than the last. */
-let rec result_of_arrow_to_owner =
-        (ctx: Ctx.t, ~owner: Typ.t, ~arrows: int, ty: Typ.t): Typ.t =>
-  switch (ty.term) {
-  | Arrow(_, out) when arrows > 0 =>
-    result_of_arrow_to_owner(
-      ctx,
-      ~owner,
-      ~arrows=arrows - 1,
-      Typ.unfold_to_family(ctx, ~owner, out),
-    )
-  | Arrow(_)
-  | Atom(_)
-  | Unknown(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | TypeMember(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => ty
+/* The arguments of [owner] in the result of [ty] after at most [arrows] arrows.
+   The bound matters for a recursive arrow, `type T(a) = Int -> T((a, a))`, which
+   has a result for every unrolling, each larger than the last. */
+let rec owner_args =
+        (ctx: Ctx.t, ~owner: Typ.t, ~arrows: int, ty: Typ.t)
+        : option(list(Typ.t)) =>
+  switch (Typ.called_by_family(ctx, ~owner, ty)) {
+  | Some(args) => Some(args)
+  | None =>
+    switch (Typ.head(ctx, ty).term) {
+    | Arrow(_, out) when arrows > 0 =>
+      owner_args(ctx, ~owner, ~arrows=arrows - 1, out)
+    /* Nothing else has a result. */
+    | _ => None
+    }
   };
 
 let is_poly = (ty: Typ.t): bool =>
@@ -171,39 +150,30 @@ let instantiation_args_for =
   switch (owner) {
   | None => allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
   | Some(owner) =>
-    let ana_head = Typ.unfold_to_family(ctx, ~owner, ana);
-    if (allow_poly && is_poly(ana_head)) {
-      [];
-    } else {
-      let target =
-        result_of_arrow_to_owner(
-          ctx,
-          ~owner,
-          ~arrows=schema_arrows(typ),
-          ana_head,
-        );
-      let (head, args) = Typ.head_and_args(target);
+    switch (owner_args(ctx, ~owner, ~arrows=schema_arrows(typ), ana)) {
+    | Some(args) =>
       /* `T(a, b)` and `T(a)(b)` give the same. */
       let args = List.concat_map(args, ~f=TypDeferral.slots);
-      List.length(args) == arity && Typ.equal(head, owner)
-        ? args : fallback();
-    };
+      List.length(args) == arity ? args : fallback();
+    | None => allow_poly && is_poly(Typ.head(ctx, ana)) ? [] : fallback()
+    }
   };
 };
 
 /* The constructors, each with its argument type, and the groups of
-   parameters that quantify them. Every binder on the way is abstract in ctx,
-   so a definition that leads back to itself ends at a variable. */
+   parameters that quantify them. [disputed]: also those of a type member that
+   is `?` for being declared in two ways. */
 let constructors =
-    (~own=?, ctx: Ctx.t, typ: Typ.t)
+    (~disputed=true, ctx: Ctx.t, typ: Typ.t)
     : option((list(list(TPat.t)), Typ.sum_map)) => {
+  open Util.OptUtil.Syntax;
   let rec go = (ctx: Ctx.t, ty: Typ.t) => {
-    let ty = Typ.weak_head_normalize(~apply=false, ctx, ty);
+    let* ty = Typ.written_head(ctx, ty);
     switch (Typ.term_of(ty)) {
     | Sum(ctrs) => Some(([], ctrs))
     /* A disputed member keeps its variants under its parameters. */
     | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })])))
-        when Option.is_none(own) =>
+        when disputed =>
       Some(([], ctrs))
     | TypAbs(params, body) =>
       let (ctx, params, body) = Typ.under_binder(ctx, params, body);
@@ -211,22 +181,6 @@ let constructors =
       |> Option.map(~f=((groups, ctrs)) =>
            ([TPat.binders_of(params), ...groups], ctrs)
          );
-    | Rec(binder, body) =>
-      let (ctx, binder, body) = Typ.under_binder(ctx, binder, body);
-      go(ctx, body)
-      |> Option.map(~f=((groups, ctrs)) => {
-           /* A family's own constructors refer to it by its name, which is
-              in scope wherever they are. */
-           let by_name =
-             !List.is_empty(groups)
-             && Option.exists(own, ~f=Id.equal(TPat.rep_id(binder)));
-           (
-             groups,
-             by_name
-               ? ctrs
-               : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
-           );
-         });
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -245,8 +199,8 @@ let constructors =
     | Sig(_)
     | TypeMember(_)
     | TypTuple(_)
-    /* Not reached for Parens and Projector: normalizing has gone through
-       them. */
+    /* It is never a head. */
+    | Rec(_)
     | TypParamAp(_) => None
     };
   };
@@ -362,9 +316,7 @@ let constructor_schema = (ctx, ~id, name, result) => {
     | Some(([], _))
     | None => None
     };
-  switch (
-    at(Typ.callee(Typ.weak_head_normalize(~apply=false, ctx, result)))
-  ) {
+  switch (at(Typ.callee(Typ.last_call(ctx, result)))) {
   | Some(_) as found => found
   | None => Typ.find_family(ctx, result, ~f=at)
   };
@@ -523,8 +475,6 @@ let pat_typ = (~is_ap_head, ~qualified=?, ctx, name, ana, ty) => {
      constructor that takes an argument needs one here, even when the
      scrutinee is itself a function (issue 1547). */
   let missing_arg =
-    !is_ap_head
-    && List.is_empty(marks)
-    && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
+    !is_ap_head && List.is_empty(marks) && Typ.is_arrow(Typ.head(ctx, syn));
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
 };

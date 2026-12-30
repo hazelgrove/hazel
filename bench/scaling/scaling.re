@@ -133,7 +133,7 @@ let known: list(exception_) = {
   ];
   List.concat([
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
-       all of them are gone through (Typ.weak_head_normalize). */
+       all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
     /* The edit of nested signatures no longer doubles back through the

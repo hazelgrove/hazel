@@ -733,7 +733,7 @@ let tests = (
               typ_kind: pair_to_type,
             },
           );
-        let whnf = Typ.weak_head_normalize(ctx);
+        let whnf = Typ.head(ctx);
         let f = var("F");
         let applied = (g, args) =>
           whnf(ap(whnf(ap(g, [List.hd_exn(args)])), List.tl_exn(args)));

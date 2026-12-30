@@ -621,7 +621,7 @@ let rec says_nothing = (typ: Typ.t): bool => {
     | _ => false
     };
   switch (Typ.term_of(typ)) {
-  | TypParamAp(_) => is_unknown(Typ.weak_head_normalize(Ctx.empty, typ))
+  | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
   | Parens(typ) => says_nothing(typ)
   /* As above. */
   | _ => is_unknown(typ)

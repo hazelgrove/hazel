@@ -1426,8 +1426,8 @@ let tests = (
           [
             ("typfun A B -> 1", "typfun A C -> 1"),
             (
-              "fun x : (rec A B -> Int) -> 1",
-              "fun x : (rec A C -> Int) -> 1",
+              "fun x : (poly A B -> Int) -> 1",
+              "fun x : (poly A C -> Int) -> 1",
             ),
           ],
         );

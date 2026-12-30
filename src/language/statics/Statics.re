@@ -48,12 +48,10 @@ module Written = {
    resolved_utyp_to_info_map. */
 type typ_infos = {
   infos: TypWalk.visits(list((bool, Info.typ))),
-  forms: Typ.normal_forms,
   pending: Written.t,
 };
-let new_typ_infos = ctx => {
+let new_typ_infos = () => {
   infos: TypWalk.visits(),
-  forms: Typ.normal_forms_in(ctx),
   pending: ref(None),
 };
 
@@ -63,7 +61,6 @@ let under_type_binder = (tp, seen: typ_infos) => {
   let names = TPat.tyvars_of(tp);
   {
     infos: TypWalk.under(names, seen.infos),
-    forms: Typ.under_names(names, seen.forms),
     pending: seen.pending,
   };
 };
@@ -650,9 +647,7 @@ and drv_to_info_map =
       /* Its type can be named by an alias. */
       let typ =
         Ctx.lookup_var(ctx, x)
-        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) =>
-             Typ.weak_head_normalize(ctx, typ)
-           );
+        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => Typ.head(ctx, typ));
       switch (typ) {
       | Some({ term: DrvQuoteTy(s), _ }) when DrvSort.equal(sort, s) =>
         m |> add(info)
@@ -1771,7 +1766,7 @@ and uexp_to_info_map_core =
       fn_shaped
       && {
         let rec_check_ty =
-          if (Typ.is_syn_switch(Typ.weak_head_normalize(ctx, def_ana))) {
+          if (Typ.is_syn_switch(Typ.head(ctx, def_ana))) {
             switch (ascription(~ctx=probe_ctx, def)) {
             | Some(ty) => ty
             /* The probe is right for every form, and only costs time. */
@@ -4506,7 +4501,7 @@ and uexp_to_info_map_core =
           m,
         );
       let use_mode: option(Operators.mode) =
-        switch (typ.ty |> Typ.weak_head_normalize(ctx) |> Typ.term_of) {
+        switch (typ.ty |> Typ.head(ctx) |> Typ.term_of) {
         | Atom(Nat) => Some(Nat)
         | Atom(Int) => Some(Int)
         | Atom(Float) => Some(Float)
@@ -7345,10 +7340,10 @@ and mark_own_entries = (m, def, operands) =>
   List.fold(
     operands,
     ~init=m,
-    ~f=(m, (ty, written)) => {
-      /* Expanding deferred slots can give the operand a temporary id. */
+    ~f=(m, written) => {
+      /* An operand that nobody wrote has no place of its own. */
       let site =
-        List.find_map([ty, written, def], ~f=t =>
+        List.find_map(written @ [def], ~f=t =>
           Map.lookup_typ(Typ.rep_id(t), m)
         );
       switch (site) {
@@ -7374,7 +7369,7 @@ and mark_own_entries = (m, def, operands) =>
    program, where each place is an object of its own. */
 and resolved_utyp_to_info_map =
     (~only_type, ~ctx, ~expects, ~ancestors, utyp: Typ.t, m: Map.t) => {
-  let seen = new_typ_infos(ctx);
+  let seen = new_typ_infos();
   let (info, m) =
     record_type(~only_type, ~ctx, ~expects, ~ancestors, ~seen, utyp, m);
   (info, Written.publish(seen.pending, m));
@@ -7463,7 +7458,7 @@ and resolved_utyp_to_info_map_once =
   };
   /* Only a well-kinded type is reduced (Kinding.erase_kind_errors). */
   let judged = (m, ty) =>
-    Kinding.erase_kind_errors(~known=known(m), ~forms=seen.forms, ctx, ty);
+    Kinding.erase_kind_errors(~known=known(m), ctx, ty);
   let shape = (m, ty) => product(seen, ctx, judged(m, ty)).head;
   /* The receiver is a value only at a single dot. A type
      member can itself be the receiver of a type projection. */
@@ -7479,34 +7474,34 @@ and resolved_utyp_to_info_map_once =
     | _ => None
     };
   /* The kind of this type, from those recorded in [m] of its parts. */
-  let kind = (m, ty) =>
-    Kinding.kind_of_typ(~known=known(m), ~forms=seen.forms, ctx, ty);
+  let kind = (m, ty) => Kinding.kind_of_typ(~known=known(m), ctx, ty);
   let ids = Typ.info_ids(utyp);
   let (term, rewrap) = Typ.unwrap(utyp);
   let path_is_module =
     Option.equal(Grammar.equal_selection, step, Some(ModuleStep));
   let path_member: TypExpectation.module_member =
     path_is_module ? SubModule : TypeMember;
-  let owner_needed =
-    Typ.projection_dependency(
+  /* On the way to R..B..U the enclosing signature can still bind other members
+     of B. Only a final selection must stand alone. */
+  let hidden_by = (m, ty) =>
+    Typ.hidden_by(
       ~through=TypExpectation.equal(expects, EntryExpected),
-      step,
+      ctx,
+      judged(m, ty),
     );
-  let path_members = (items: list(Sig.t)): list(Var.t) =>
+  let path_members = (m, ty, items: list(Sig.t)): list(Var.t) =>
     switch (step) {
     | Some(ModuleStep) => Typ.sig_module_member_names(ctx, items)
     | Some(TypeStep) => Sig.type_names(Sig.members(items))
     | None =>
       let members = Sig.members(items);
       let types = Sig.type_names(members);
-      List.filter(types, ~f=name =>
-        Option.is_none(owner_needed(members, name))
-      )
+      List.filter(types, ~f=name => Option.is_none(hidden_by(m, ty, name)))
       @ List.filter(
           Typ.sig_module_member_names(~allow_unknown=false, ctx, items),
           ~f=name =>
           !Sig.has_type(members, name)
-          && Option.is_none(owner_needed(members, name))
+          && Option.is_none(hidden_by(m, ty, name))
         );
     };
   /* On the closed type the node denotes, so that a signature literal in a
@@ -7557,7 +7552,7 @@ and resolved_utyp_to_info_map_once =
               signature: Sig(s) |> Typ.temp,
             }),
           )
-        | None when Typ.is_unknown(Typ.weak_head_normalize(ctx, typ)) =>
+        | None when Typ.is_unknown(Typ.head(ctx, typ)) =>
           ok(
             Message.ModulePath({
               path: ty,
@@ -7588,12 +7583,7 @@ and resolved_utyp_to_info_map_once =
         ProjectionExpected,
         ProdProjection(pty, l) | Path(Select(pty, _, l)),
       ) =>
-      let projection = () =>
-        Kinding.projection(
-          ~forms=seen.forms,
-          ctx,
-          Typ.reproject(ty, judged(m, pty), l),
-        );
+      let projection = Typ.reproject(ty, judged(m, pty), l);
       let circular = sites => {
         let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
         let seen =
@@ -7620,14 +7610,13 @@ and resolved_utyp_to_info_map_once =
             }),
           );
         | Some(ty') =>
-          let (_, _, sites) = projection();
+          let sites = Kinding.circle(ctx, projection);
           /* The definition is read through its owner, so I in
              {type F(a)=[a];type I=F(Int)} is M.F(Int) until reduced. */
           let message =
             Message.WHNormalizedTo({
               unnormalized: ty,
-              whnormalized:
-                Typ.weak_head_normalize(~forms=seen.forms, ctx, ty'),
+              whnormalized: Typ.head(ctx, ty'),
             });
           if (!List.is_empty(sites)) {
             circular(sites);
@@ -7645,9 +7634,10 @@ and resolved_utyp_to_info_map_once =
             s,
           );
         let members = Sig.members(items);
-        switch (owner_needed(members, l), step) {
-        | (Some(_), Some(TypeStep)) => ok_of_kind(Message.Type(ty))
-        | (Some(_), None) => ok(Message.Default)
+        switch (step, Sig.lookup(members, TypeRoot(l))) {
+        | (Some(TypeStep), Abstract(_)) => ok_of_kind(Message.Type(ty))
+        | (None, _) when Option.is_some(hidden_by(m, pty, l)) =>
+          ok(Message.Default)
         | _ =>
           let definition =
             switch (Typ.signature_selection(step, members, l)) {
@@ -7660,7 +7650,7 @@ and resolved_utyp_to_info_map_once =
               path_member,
               {
                 name: l,
-                members: path_members(items),
+                members: path_members(m, pty, items),
               },
             ),
           );
@@ -7671,7 +7661,7 @@ and resolved_utyp_to_info_map_once =
         let product = carrier(m, pty);
         switch (Typ.tuple_type(product.head), l.term) {
         | (Entries(tys), Label(l)) =>
-          let (_, whnormalized, sites) = projection();
+          let sites = Kinding.circle(ctx, projection);
           switch (Typ.project_type(tys, l), sites) {
           | (None, _) =>
             ok(
@@ -7683,7 +7673,7 @@ and resolved_utyp_to_info_map_once =
             let message =
               Message.WHNormalizedTo({
                 unnormalized: ty,
-                whnormalized,
+                whnormalized: Typ.folded_head(ctx, projection),
               });
             ok_of_kind(message);
           | (Some(_), [_, ..._]) => circular(sites)
@@ -7847,9 +7837,7 @@ and resolved_utyp_to_info_map_once =
         | true => ok_of_kind(Message.Type(Var(name) |> Typ.temp))
         }
       | true =>
-        ok_of_kind(
-          Message.TypeAlias(name, Typ.weak_head_normalize(ctx, ty)),
-        )
+        ok_of_kind(Message.TypeAlias(name, Typ.folded_head(ctx, ty)))
       }
     | (
         TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
@@ -8343,7 +8331,7 @@ and resolved_utyp_to_info_map_once =
               ~self=?Option.some_if(from_module, t.ty),
               s,
             );
-          let members = path_members(items);
+          let members = path_members(m, t.ty, items);
           let holes = Sig.holes(items);
           let may_name =
             switch (step) {
@@ -8354,8 +8342,7 @@ and resolved_utyp_to_info_map_once =
           let marks =
             switch (label.term) {
             | Label(name) when !List.mem(members, name, ~equal=String.equal) =>
-              let hidden =
-                from_module ? None : owner_needed(Sig.members(items), name);
+              let hidden = from_module ? None : hidden_by(m, t.ty, name);
               switch (hidden) {
               | Some(dependency) => [
                   Mark.HiddenType(SignatureOnly(dependency)),
@@ -8540,14 +8527,7 @@ and resolved_utyp_to_info_map_once =
       | Some(name) =>
         let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
         let (inside, checked, is_contractive) =
-          Kinding.recursive_body(
-            ~forms=seen.forms,
-            abstract,
-            utpat,
-            [],
-            typ_kind,
-            closed_body,
-          );
+          Kinding.recursive_body(abstract, utpat, [], typ_kind, closed_body);
         (
           inside,
           Some((abstract, name, checked)),

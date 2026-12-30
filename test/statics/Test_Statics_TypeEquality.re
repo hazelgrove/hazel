@@ -390,10 +390,7 @@ let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet =
     (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let ctx = ref(ctx);
-  let expose = ty =>
-    Typ.unfold_recursive(ctx^, ty)
-    |> Option.value(~default=ty)
-    |> Typ.term_of;
+  let expose = ty => Typ.term_of(Typ.head(ctx^, ty));
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {
@@ -1086,7 +1083,7 @@ let show_case = c =>
 
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  switch (Typ.head(ctx, ty).term) {
   | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")
@@ -1216,7 +1213,7 @@ let ordered = (~speed_level=`Quick, ~count=20, name) => {
         let (ctx, left, right) = pair_of(source(case));
         let types =
           List.concat_map([left, right], ~f=ty =>
-            [ty, Typ.weak_head_normalize(ctx, ty), Typ.normalize(ctx, ty)]
+            [ty, Typ.head(ctx, ty), Typ.normalize(ctx, ty)]
           );
         List.iter(
           List.cartesian_product(types, types),

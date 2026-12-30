@@ -56,7 +56,7 @@ let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
   | Constructor(_, Some(Some(ty))) =>
     /* An unknown can still declare the pattern's constructors, e.g. at
        a disputed type member. Use the same sum as for a payload below. */
-    let head = Typ.weak_head_normalize(ctx, ty);
+    let head = Typ.head(ctx, ty);
     switch (
       Typ.is_unknown(head) ? Typ.get_sum_constructors(ctx, head) : None
     ) {

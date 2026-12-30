@@ -657,7 +657,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       }
     )
   | ModulePath({ path, signature }) =>
-    switch (Typ.weak_head_normalize(ctx, signature).term) {
+    switch (Typ.head(ctx, signature).term) {
     | Unknown(_) => [
         view_type(path),
         text("is of unknown type, so it may be a module"),
@@ -943,7 +943,7 @@ let exp_mark_err_view =
   let common_from_core = () => div_err(from_core());
   switch (m) {
   | TypDoesNotEnd => common_from_core()
-  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
+  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) =>
     div_err([
       code("abs"),
       text("not found; for integer absolute value, use"),

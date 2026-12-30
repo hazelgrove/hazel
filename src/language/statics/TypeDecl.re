@@ -7,7 +7,7 @@ type t = {
   kind: TypKind.t,
   meaning: Typ.alias_def,
   is_contractive: bool,
-  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
+  needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
 };
@@ -44,48 +44,23 @@ type sig_item_closed =
   | NotAName
   | BaseType;
 
-/* Reduce just far enough to know the shape of the definition, while its
-   name is still abstract. Only a demand for its own entries blocks it.
-   In particular, (a=A.b) already has a shape, while (a=A.b).a needs A.
-   A type function has the shape of its body: `type A = abs q -> A(q).b` is
+/* The operands in [body] of an `..l` or an extension that ask for the head of
+   [name], while it is still abstract: only a demand for its own entries blocks a
+   definition. In particular, (a=A.b) already has a shape, while (a=A.b).a needs
+   A. A type function has the shape of its body: `type A = abs q -> A(q).b` is
    `type A(q) = A(q).b`. */
 let needs_entries_of_itself = (ctx, name, body) => {
-  let operands = ref([]);
-  let on_variable = ((x, ty, written)) =>
-    if (TyVar.equal(name, x)) {
-      operands := [(ty, written), ...operands^];
-    };
   let rec go = (ctx, ty) => {
-    let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
-    switch (Typ.term_of(ty)) {
-    | Rec(params, body)
+    let (operands, head) = Typ.operands_of_variable(ctx, name, ty);
+    switch (Typ.term_of(head)) {
     | TypAbs(params, body) =>
       let (ctx, _, body) = Typ.under_binder(ctx, params, body);
-      go(ctx, body);
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Poly(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
-    | Sig(_) => ()
+      operands @ go(ctx, body);
+    /* Any other head is a shape. */
+    | _ => operands
     };
   };
   go(ctx, body);
-  operands^;
 };
 
 type sig_item_scope = {
@@ -578,11 +553,7 @@ let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
 
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   switch (
-    ConstructorStaticsHelpers.constructors(
-      ~own=TPat.rep_id(decl.binder),
-      ctx,
-      decl.typ,
-    )
+    ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
   ) {
   | Some((param_groups, ctrs)) =>
     Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)

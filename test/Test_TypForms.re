@@ -424,32 +424,26 @@ let law_tests = [
   test_case("a type that is its own head has nothing to unfold", `Quick, () =>
     each((n, ty) =>
       if (Typ.is_own_head(ty)) {
-        same(n ++ " whnf", ty, Typ.weak_head_normalize(ctx(), ty));
-        check(bool, n, false, Option.is_some(Typ.recursive_head(ty)));
-        switch (Typ.unfold_recursive(ctx(), ty)) {
-        | Some(head) => same(n ++ " unfold_recursive", ty, head)
-        | None => failf("%s is a loop", n)
-        };
+        same(n ++ " head", ty, Typ.head(ctx(), ty));
+        check(bool, n, false, Option.is_some(Typ.folded(ctx(), ty)));
       }
     )
   ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
-      let whnf = Typ.weak_head_normalize(ctx(), ty);
-      same(n ++ " whnf", whnf, Typ.weak_head_normalize(ctx(), whnf));
+      let head = Typ.head(ctx(), ty);
+      same(n ++ " head", head, Typ.head(ctx(), head));
       let normal = Typ.normalize(ctx(), ty);
       same(n ++ " normalize", normal, Typ.normalize(ctx(), normal));
       ignore(TypeDecl.close(ctx(), ty): Typ.t);
       ignore(Typ.has_fun_up_to_aliases(ctx(), ty): bool);
-      ignore(Typ.unfold_recursive(ctx(), ty): option(Typ.t));
       ignore(Typ.get_sum_constructors(ctx(), ty): option(Typ.sum_map));
       ignore(Typ.beta(ty, int_()): option(Typ.t));
       ignore(
         Typ.beta(t(TypParamAp(var("F"), deferred())), ty): option(Typ.t),
       );
-      ignore(Typ.unroll(ctx(), ty): option(Typ.t));
-      ignore(Typ.unfold_once(ctx(), ty): option(Typ.t));
-      ignore(Typ.recursive_head(ty): option(Typ.t));
+      ignore(Typ.last_call(ctx(), ty): Typ.t);
+      ignore(Typ.folded(ctx(), ty): option(Typ.t));
       ignore(Definition.is_contractive(ctx(), ty): bool);
     })
   ),
@@ -608,17 +602,17 @@ let constructor_tests = [
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
       let payload = (ctr, name) => {
         let ctx = ctx_in(trees);
-        switch (Typ.unfold_once(ctx, Typ.resolve_vars(ctx, var(name)))) {
-        | Some({ term: Sum(sm), _ }) =>
+        switch (Typ.head(ctx, Typ.resolve_vars(ctx, var(name)))) {
+        | { term: Sum(sm), _ } =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
-        /* Each of these unfolds to its sum. */
+        /* Each of these is a sum. */
         | _ => "no sum"
         };
       };
       check(string, "a function's use", "(Int, T(Int))", payload("N", "B"));
-      /* A name for the type itself is as good as its own: the first is kept. */
-      check(string, "a type's", "P", payload("S", "P"));
+      /* As its definition writes it. */
+      check(string, "a type's", "R", payload("S", "P"));
     },
   ),
   test_case(
@@ -1584,7 +1578,7 @@ let coverage_tests =
                 applying(alias),
               );
               ignore(Typ.has_fun_up_to_aliases(ctx(), app): bool);
-              ignore(Typ.weak_head_normalize(ctx(), app): Typ.t);
+              ignore(Typ.head(ctx(), app): Typ.t);
               ignore(Kinding.kind_of_typ(ctx(), app): TypKind.t);
               ignore(Kinding.erase_kind_errors(ctx(), app): Typ.t);
               ignore(Typ.meet(ctx(), app, t(TypParamAp(var("F"), ty))));

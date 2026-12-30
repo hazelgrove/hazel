@@ -328,16 +328,16 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   ];
   /* A second dot helps only if this type supplies the requested
      entry. In particular a type variable need not be a tuple. */
-  switch (Typ.unfold_recursive(ctx, left), Label.name(label)) {
-  | (Some({ term: Prod(entries), _ }), Some(x))
+  switch (Typ.head(ctx, left), Label.name(label)) {
+  | ({ term: Prod(entries), _ }, Some(x))
       when Option.is_some(Typ.project_type(entries, x)) => [
       Code(name),
       Text(" is a type. Use "),
       projected,
     ]
-  | (Some({ term: Sig(s), _ }), Some(x)) =>
+  | ({ term: Sig(s), _ }, Some(x)) =>
     let members = Typ.sig_members(~ctx, s);
-    let hidden = Typ.projection_dependency(None, members, x);
+    let hidden = Typ.hidden_by(ctx, left, x);
     switch (Typ.signature_selection(None, members, x)) {
     | TypeStep =>
       let example =
@@ -658,7 +658,7 @@ let exp_mark_to_string =
     : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
+  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | TypDoesNotEnd => common_from_core()
   | InexhaustiveMatch(_) => "Match is not exhaustive"

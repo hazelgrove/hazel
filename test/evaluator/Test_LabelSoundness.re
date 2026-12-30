@@ -1747,15 +1747,12 @@ let cast_chain: Gen.t(string) = {
 /* Whether a part of a result is a value of another type than it says: one with
    a cast on it is not, as that shows. */
 let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
-  switch (
-    Exp.strip_wrappers(v).term,
-    Option.map(Typ.unfold_recursive(Ctx.empty, ty), ~f=Typ.term_of),
-  ) {
-  | (_, Some(Parens(ty))) => is_of_another_type(v, ty)
-  | (Atom(_), Some(Atom(_))) => !has_type(v, ty)
-  | (Atom(_), Some(Prod(_)))
-  | (Tuple(_), Some(Atom(_))) => true
-  | (Tuple(es), Some(Prod(tys))) =>
+  switch (Exp.strip_wrappers(v).term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  | (_, Parens(ty)) => is_of_another_type(v, ty)
+  | (Atom(_), Atom(_)) => !has_type(v, ty)
+  | (Atom(_), Prod(_))
+  | (Tuple(_), Atom(_)) => true
+  | (Tuple(es), Prod(tys)) =>
     List.length(es) != List.length(tys)
     || List.exists2_exn(es, tys, ~f=(e, ty) =>
          is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))

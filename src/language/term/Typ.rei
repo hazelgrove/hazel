@@ -525,11 +525,6 @@ let written_apart: t => t;
    from the body. */
 let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
 
-/* A recursive type by its definition, not reduced: `type T = Either(T, Int)`
-   unrolls to `Either(T, Int)`. For what has to see the definition as written;
-   to see what a type is, use unfold_recursive. */
-let unroll: (Ctx.t, t) => option(t);
-
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens). */
 let beta: (t, t) => option(t);
@@ -561,27 +556,6 @@ let operand_and_path: t => (t, list(step));
 /* Substitute the judged receiver at the same dot, preserving its selection. */
 let reproject: (t, t, Label.t) => t;
 
-/* What a type is an instance of, if it is recursive, without its arguments. It
-   has to be reduced: only then is an entry left that is a recursive type. */
-let recursive_head: t => option(t);
-
-/* The binder of that Rec, across every curried argument group:
-   `(rec R -> abs t -> abs u -> ...)(Int)(Bool)` gives `R`. */
-let recursive_binder: t => option(TPat.t);
-
-/* [ty], a recursive type or a recursive family at arguments, unfolded once and
-   reduced to its head, which may be recursive again: `F(T(Int), _)` at `Bool`
-   unfolds to `F(T(Int), Bool)`. None for a type that is not
-   recursive.
-
-   A recursive type is its definition with the type itself for the binder, so
-   any type equal to it may stand there. Where [ty] reaches it by a name, the
-   name does: `Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`
-   and not to its `rec`. The name is ctx's, so it means there what it means in
-   a type written there, and leaves its scope as that would. This is not so of
-   a member of a module: `M.Tree` unfolds to its `rec`. */
-let unfold_once: (Ctx.t, t) => option(t);
-
 /* Type Equality: This coincides with alpha equivalence for normalized types.
    Other types may be equivalent but this will not detect so if they are not normalized. */
 let fast_equal: (t, t) => bool;
@@ -608,46 +582,41 @@ let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let product_extension:
   (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
-/* The normal forms found on one way through types in one ctx, to be passed on
-   where many types there are reduced: reducing one that takes an entry of a
-   recursive tuple type normalizes what is in it. Under a binder of these
-   names, [under_names] are those to pass. */
-type normal_forms;
-let new_normal_forms: unit => normal_forms;
-/* Shared by kind checking and elaboration for one Ctx.normal_scope. */
-let normal_forms_in: Ctx.t => normal_forms;
-/* The unfolding needed to judge the kind of a folded projection,
-   if it could be a type function. */
-let folded_function: (~forms: normal_forms, Ctx.t, t) => option(t);
-let under_names: (list(TyVar.t), normal_forms) => normal_forms;
+/* RULE. `τ ⇓ ω`, the only normal form: [ty] reduced until no rule applies at the
+   head, with its parts as they are. Never a name, a call or a recursive type
+   (`rec`): it is seen through those, so whatever asks for the shape of a type
+   asks here. `?` for a type whose definition is not contractive, which is an
+   error where it is written. A type variable, an abstract type `P.T` and a
+   reference to a member of the signature around ([TypeMember]) are heads. */
+let head: (Ctx.t, t) => t;
+/* The last call of a definition on the way to the head, `Option(Int)` for a type
+   `type T = Option(Int)`: what it is called, by which constructors are looked
+   up. The head if there is none. */
+let last_call: (Ctx.t, t) => t;
+/* The calls on the way to the head of a type, the first first. */
+let calls: (Ctx.t, t) => list(t);
+/* The first call that comes back to itself (Question.recursive_call), None if none
+   does: a type that is written out no further than that ([normalize]). */
+let folded: (Ctx.t, t) => option(t);
+/* The one or, if there is none, the head. */
+let folded_head: (Ctx.t, t) => t;
+/* Where the definition is written that a type comes back to, None if it does
+   not. It is the same at whatever arguments. */
+let recursive_site: (Ctx.t, t) => option(Id.t);
+/* The head as the definition of a type writes it, through names and projections
+   only: None if a type function is applied on the way, as in `type T = Option(Int)`,
+   which declares no constructors of its own. */
+let written_head: (Ctx.t, t) => option(t);
 
-/* With [apply] false, only names and projections are followed to the head:
-   a type application is left as written, and so is a projection from one.
-   A projection `M.T` from a module, or from a type that is a signature, is the
-   definition of its type member `T`, read on its own ([sig_members]); from a
-   tuple type it is the entry. A reference to a member of the signature around
-   ([TypeMember]) is itself a head: nothing here says what it refers to.
-   With [recursive_names] true, a name for a recursive type is itself a head,
-   so `Tree(Int)` is left as it is. An entry of a recursive type is reduced to
-   its head too, unless it leads back to itself below a constructor, as `T.a` does
-   in `type T = (a=(T.a, T.a))`. Then it is a recursive type itself, which stays
-   folded and is seen through as one is (unfold_recursive). [on_variable] is called where a projection
-   from a type variable is taken for `?`: another type can come of it once the
-   variable is known. It receives the variable and the reduced
-   and written operands. [on_cycle] receives the projections in a cycle of
-   demands for the head of an entry. */
-let weak_head_normalize:
-  (
-    ~rec_counter: int=?,
-    ~apply: bool=?,
-    ~recursive_names: bool=?,
-    ~on_variable: ((TyVar.t, t, t)) => unit=?,
-    ~on_cycle: list(Id.t) => unit=?,
-    ~forms: normal_forms=?,
-    Ctx.t,
-    t
-  ) =>
-  t;
+/* The operands of `..l` and of extensions, on the way to the head of a type, that
+   come to this type variable, and that head. Each as the use of the variable that
+   it comes to, if it is written, and as the operand that it is. */
+let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
+
+/* A table for each meaning of the type names in scope (Ctx.normal_scope). */
+type normal_forms;
+let normal_forms_in: Ctx.t => normal_forms;
+
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
@@ -712,12 +681,13 @@ let map_dependencies:
    in the argument of a path that has yet to be applied. */
 let needs_owner: t => bool;
 let dependency: t => option(string);
-let projection_dependency:
-  (~through: bool=?, option(Grammar.selection), list(Sig.member), string) =>
-  option(string);
+/* The abstract type of a signature that its entry of this name needs, which no
+   type can name without a module (Definition.hidden_by). */
+let hidden_by: (~through: bool=?, Ctx.t, t, string) => option(string);
 let has_projection: t => bool;
 let erase_hidden: (Ctx.t, t) => t;
-let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
+/* An abstract type `P.T`: its module, its name and how many types it takes. */
+let hidden_path: (Ctx.t, t) => option((t, string, int));
 
 /* The signature of a module path, its items read on their own. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
@@ -730,27 +700,23 @@ let is_module: (Ctx.t, t) => bool;
 let member_definition: (Ctx.t, t) => option(t);
 
 /* What the path [ty] denotes: the definition of the type member it names, or,
-   for a path into a tuple type or to nothing, its weak head normal form,
-   unknown for nothing. */
+   for a path into a tuple type or to nothing, its head, unknown for nothing. */
 let path_definition: (Ctx.t, t) => t;
 
-/* ~expand restricts which alias names get expanded (default: all).
-   With ~apply false a type application is kept, though not those inside it:
-   its callee and arguments are normalized in full.
+/* RULE. [ty] written out: by its head, with its parts written out, unless a call
+   comes back to itself ([folded]). Then it stays that call, with its
+   arguments and its definition written out. For a program that runs, which has
+   no names of types, and for what is shown; no judgment asks for it.
 
-   Without it, what each name stands for is one object in the result, however
-   often the name is used. Records of records are small as such objects, and
-   huge as a tree: what goes through a normalized type should take each object
-   once (TypWalk), or look no further than it has to. */
-let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
+   What each name stands for is one object in the result, however often the name
+   is used, and a type written out twice is one object. Records of records are
+   small as such objects, and huge as a tree: what goes through a type that is
+   written out should take each object once (TypWalk), or look no further than it
+   has to. */
+let normalize: (Ctx.t, t) => t;
 /* The head of the left operand of a projection. A value can stand for
    its signature here, including a submodule within a longer path. */
 let projection_head: (Ctx.t, t) => t;
-
-/* The same with every name expanded, where `forms` has the normal forms found
-   before in ctx, or in another whose type names are the same objects
-   (Ctx.normal_scope). A type normalized twice is then one object. */
-let normal_form: (~forms: normal_forms, Ctx.t, t) => t;
 
 let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 
@@ -811,10 +777,10 @@ let comparison_error: (Ctx.t, t) => option(comparison_error);
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
    name, so bound occurrences don't re-expand through the outer context. */
-let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
+let has_fun_up_to_aliases: (Ctx.t, t) => bool;
 /* The first function in [ty], looked for as [has_fun_up_to_aliases] does.
    Functions have no equality, so a type with one in it cannot be compared. */
-let fun_in: (~on_visit: t => unit=?, Ctx.t, t) => option(fun_in);
+let fun_in: (Ctx.t, t) => option(fun_in);
 
 /* Type equality, including through aliases, projections, renamed binders
    and recursive unfolding. A `?` equals only a `?`. False too where the
@@ -887,27 +853,15 @@ let is_consistent: (Ctx.t, t, t) => bool;
    stopped. */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
-/* What [ty] is once it is seen through recursion: [ty] reduced to its head and
-   unfolded (unfold_once) until it is neither a recursive type nor a recursive
-   family at arguments, within a bound shared by statics and dynamics. None for
-   a loop or past the bound.
+/* The arguments of the family [owner], by the call of it on the way to the head of
+   [ty]; None if that way does not go through it. */
+let called_by_family: (Ctx.t, ~owner: t, t) => option(list(t));
 
-   INVARIANT: the head of the result is never recursive, and never an
-   application that reduces. Whatever asks for the shape of a type asks here,
-   statics through MatchedTyp.head, so that no place decides for itself how far
-   to unfold. */
-let unfold_recursive: (Ctx.t, t) => option(t);
-
-/* Unfold until reaching the family [owner]. Its name stands for it,
-   including where a different name or its definition was written. */
-let unfold_to_family: (Ctx.t, ~owner: t, t) => t;
-
-/* The first family encountered while unfolding whose definition [f]
-   recognizes, before its parameters are replaced by the arguments. */
+/* The first family on the way to the head of [ty] that [f] finds something of,
+   by its name, before its arguments are put in. */
 let find_family: (Ctx.t, t, ~f: t => option('a)) => option('a);
 
-/* Whether [ty] is certain, by its form alone, to be its own weak head normal
-   form and not recursive, so that there is nothing to unfold. False for a
+/* Whether [ty] is certain, by its form alone, to be its own [head]. False for a
    tuple, which can have repeated labels to take away. */
 let is_own_head: t => bool;
 
