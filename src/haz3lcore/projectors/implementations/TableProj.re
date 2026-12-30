@@ -29,13 +29,8 @@ let get =
  * checking membership guards against stale elaborated forms and
  * against splices belonging to a projector nested inside a cell. From
  * #2415. */
-let cell_splice_id = (splices: list(Base.splice), e: Exp.t): option(Id.t) =>
-  switch (first_splice_id(e)) {
-  | Some(id)
-      when List.exists(splices, ~f=(s: Base.splice) => Id.equal(s.id, id)) =>
-    Some(id)
-  | _ => None
-  };
+let cell_splice_id = (splices, e: Exp.t): option(Id.t) =>
+  Option.filter(first_splice_id(e), ~f=id => Id.Map.mem(splices, id));
 
 let table =
     (
@@ -46,6 +41,7 @@ let table =
       ~splice_view: View.splice_view,
       ~splices: list(Base.splice),
     ) => {
+  let splices = Segment.index_splices(splices);
   let numeric = numeric_columns(rows);
   let splice_cell = (e: Exp.t) =>
     cell_splice_id(splices, e)
@@ -160,7 +156,8 @@ module M: Projector = {
        * cell by 1.6ch on each side, and draws both in a font a little smaller
        * than the editor's. */
       let per_column_padding_chars = 3;
-      let splices = Segment.direct_splices(info.syntax);
+      let splices =
+        Segment.direct_splices(info.syntax) |> Segment.index_splices;
       let sizes =
         List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
 
@@ -200,24 +197,26 @@ module M: Projector = {
     switch (get(info)) {
     | None => Id.Map.empty
     | Some((_, rows)) =>
-      let splices = Segment.direct_splices(info.syntax);
+      let splices =
+        Segment.direct_splices(info.syntax) |> Segment.index_splices;
       let sizes =
         List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
       let heights = row_heights_of(sizes);
-      let scrolled =
-        block_height(heights) < List.sum((module Int), heights, ~f=Fn.id);
+      let block = block_height(heights);
+      let scrolled = block < List.sum((module Int), heights, ~f=Fn.id);
       let clamp = offset =>
-        scrolled ? min(offset, max(0, block_height(heights) - 1)) : offset;
+        scrolled ? min(offset, max(0, block - 1)) : offset;
       let (_, map) =
         List.fold2_exn(
           rows,
           heights,
           ~init=(1, Id.Map.empty),
           ~f=((offset, map), row, height) => {
+            let row_offset = clamp(offset);
             let map =
               List.fold(row, ~init=map, ~f=(map, e: Exp.t) =>
                 switch (cell_splice_id(splices, e)) {
-                | Some(id) => Id.Map.set(map, ~key=id, ~data=clamp(offset))
+                | Some(id) => Id.Map.set(map, ~key=id, ~data=row_offset)
                 | None => map
                 }
               );

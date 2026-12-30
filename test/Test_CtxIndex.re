@@ -261,7 +261,13 @@ let disagreements = (ctx: Ctx.t): list(string) => {
 
 let check_ctxs = (what, ctxs) => {
   check(bool, what ++ ": some ctxs", false, List.is_empty(ctxs));
-  List.iteri(ctxs, ~f=(i, ctx) =>
+  /* Many expressions on a slide share the very same immutable context.
+     Check every distinct object, including separately built equal ones. */
+  let distinct =
+    List.fold(ctxs, ~init=[], ~f=(seen, ctx) =>
+      List.mem(seen, ctx, ~equal=phys_equal) ? seen : [ctx, ...seen]
+    );
+  List.iteri(List.rev(distinct), ~f=(i, ctx) =>
     check(
       list(string),
       Printf.sprintf("%s: names looked up otherwise in ctx %d", what, i),

@@ -141,6 +141,71 @@ let rec splice_first_list = (seg: Segment.t): Segment.t =>
 
 let splice_tests = [
   test_case(
+    "scrolled rows share a clamp and tall cells restore full row offsets",
+    `Quick,
+    () => {
+      let syntax =
+        "["
+        ++ String.concat(~sep=", ", List.init(12, ~f=_ => "(a=1, b=2)"))
+        ++ "]"
+        |> parse_segment_exn
+        |> splice_of_segment_exn;
+      let exp =
+        switch (MakeTerm.for_projection(syntax)) {
+        | Some(Exp(e)) => e
+        /* Only a parsed expression can supply the table's cells. */
+        | _ => fail("expected a table expression")
+        };
+      let info: ProjectorBase.info = {
+        id: Util.Id.mk(),
+        syntax,
+        statics: None,
+        dynamics: None,
+        statics_at: _ => None,
+        dynamics_at: _ => None,
+        elaborated: Some(dhexp_of_uexp(exp)),
+        utility: ProjectorInfo.utility_shown,
+      };
+      let model = fst(TableProj.M.init(Exp(exp), []) |> Option.value_exn);
+      let cells = Segment.direct_splices(syntax);
+      check(int, "two cells per row", 24, List.length(cells));
+      let first = List.hd_exn(cells);
+      let run = (height, expected) => {
+        let size = (id): Util.Size.t => {
+          width: 1,
+          height: Util.Id.equal(first.id, id) ? height : 1,
+        };
+        let rows = TableProj.M.splice_rows(model, info, size);
+        List.iteri(cells, ~f=(i, cell: Haz3lcore.Base.splice) =>
+          check(
+            int,
+            "cell offset",
+            expected(i / 2),
+            Util.Id.Map.find_exn(rows, cell.id),
+          )
+        );
+      };
+      run(1, row => min(9, row + 1));
+      run(3, row => row == 0 ? 1 : row + 3);
+      let detached =
+        TableProj.M.splice_rows(
+          model,
+          {
+            ...info,
+            syntax: [],
+          },
+          _ =>
+          fail("measured a detached cell")
+        );
+      check(
+        bool,
+        "only this frame owns editors",
+        true,
+        Util.Id.Map.is_empty(detached),
+      );
+    },
+  ),
+  test_case(
     "a row that does not read as cells keeps the others' cells",
     `Quick,
     () => {

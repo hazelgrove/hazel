@@ -281,6 +281,8 @@ module M: Projector = {
       | Some((_, value)) =>
         switch (DHExp.strip_value_wrappers(value).term) {
         | EmptyHole => None
+        /* Only the empty hole signals that this run supplied no value.
+           Pass every other result through without interpreting it. */
         | _ => Some(value)
         }
       | None => None
@@ -326,14 +328,22 @@ module M: Projector = {
     | None =>
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
-    | Some(_) when !UserLivelit.closed_model(~ctx, ~model_t, model) =>
-      Error(Language.UserLivelit.closed_model_message)
     | Some(def) =>
       /* UserLivelit.expansion passes the entire elaborated model to
          expand. For a single SpliceRef the source id belongs to the
          code inside the generated reference, so looking up that id
          would pass the code alone to view and update. */
       switch (Exp.strip_wrappers(elab_term).term) {
+      | Ap(_, _, model_elab)
+          when
+            !
+              UserLivelit.closed_model(
+                ~elaborated=model_elab,
+                ~ctx,
+                ~model_t,
+                model,
+              ) =>
+        Error(Language.UserLivelit.closed_model_message)
       | Ap(_, _, model_elab) =>
         let view =
           UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
@@ -465,7 +475,7 @@ module M: Projector = {
       Error(
         "The model still refers to " ++ name ++ ". It needs a closed value.",
       )
-    | None when !UserLivelit.model_value(value) =>
+    | None when !UserLivelit.runtime_model_value(value) =>
       Error("The update did not return a value.")
     | None => Ok(value)
     };
@@ -542,16 +552,22 @@ module M: Projector = {
           };
         /* A splice of this use, by the id its ref names: its sub-editor, or
            the value it had, drawn as the projector draws a term. */
-        let render_splice = (id: string, value: option(Exp.t)) =>
+        let editor_ids =
+          lazy(
+            List.fold(
+              splices, ~init=Maps.StringMap.empty, ~f=(ids, s: Base.splice) =>
+              Maps.StringMap.set(ids, ~key=Id.to_string(s.id), ~data=s.id)
+            )
+          );
+        let render_splice = (~allowed, id: string, value: option(Exp.t)) =>
           switch (value) {
           | Some(v) =>
             let seg = info.utility.exp_to_seg(~inline=true, v);
             Some(view_seg(Sort.Exp, seg));
+          | None when !Hash_set.mem(allowed, id) => None
           | None =>
-            List.find(splices, ~f=(s: Base.splice) =>
-              String.equal(Id.to_string(s.id), id)
-            )
-            |> Option.map(~f=(s: Base.splice) => splice_view(s.id))
+            Maps.StringMap.find(Lazy.force(editor_ids), id)
+            |> Option.map(~f=splice_view)
           };
         /* What the box draws, and its class: a built-in's name, which its
            CSS styles, but never a defined livelit's, as a name chosen in a
@@ -592,7 +608,8 @@ module M: Projector = {
             |> Result.map(~f=((value, model_elab, html)) => {
                  /* The model an update answers, with the splices it makes
                     or sets written into the use (SpliceStore). */
-                 let existing = SpliceStore.splice_ids(model);
+                 let existing =
+                   UserLivelit.model_splice_ids(~ctx, ~model_t, model);
                  let inject = action =>
                    switch (
                      UserLivelitEval.update_effects(
@@ -611,6 +628,8 @@ module M: Projector = {
                    | Ok((new_model, effects)) =>
                      let written =
                        SpliceStore.write_model(
+                         ~ctx,
+                         ~model_t,
                          ~parse=info.utility.string_to_exp,
                          ~effects,
                          ~existing,
@@ -633,7 +652,11 @@ module M: Projector = {
                        HazelDOM.inject,
                        check_handler: _ => None,
                        no_msg: (_, err) => refuse(err),
-                       splice_view: render_splice,
+                       splice_view:
+                         render_splice(
+                           ~allowed=
+                             Hash_set.of_list((module String), existing),
+                         ),
                      },
                      html,
                    ),

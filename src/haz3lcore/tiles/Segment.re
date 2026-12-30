@@ -1843,6 +1843,12 @@ let rec direct_splices = (segment: t): list(Base.splice) =>
     segment,
   );
 
+/* As with a search in source order, the first occurrence owns an id. */
+let index_splices = splices =>
+  List.fold_right(splices, ~init=Id.Map.empty, ~f=(s: Base.splice, by_id) =>
+    Id.Map.set(by_id, ~key=s.id, ~data=s)
+  );
+
 /* Projectors visible in this segment's own frame: those in the segment or
  * inside tile children, but not across splice or projector boundaries
  * (those belong to other frames). */

@@ -1,10 +1,6 @@
 /* Where a defined livelit's splices live: in the program text, each
    written into its use's model where the ref to it is. See SpliceStore.re. */
 
-/* Code as text, parsed as an expression, for a module below the parser:
-   ProjectorInfo sets it. */
-let parse: ref(string => option(Language.Exp.t));
-
 /* The ids of the splices a use's model argument holds. */
 let splice_ids: Language.Exp.t => list(string);
 
@@ -23,6 +19,8 @@ let blank_refs: Language.Exp.t => Language.Exp.t;
    ids of the splices the use holds. */
 let write_model:
   (
+    ~ctx: Language.Ctx.t,
+    ~model_t: Language.Typ.t,
     ~parse: string => option(Language.Exp.t),
     ~effects: list(Language.UserLivelitEval.splice_effect),
     ~existing: list(string),

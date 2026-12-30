@@ -780,6 +780,16 @@ let effect_tests = {
     ++ "let expand = fun m -> case m | SpliceRef((_, v)) => v end "
     ++ "} in ^^livelit(^r((1)))";
   let value = () => defined_value(program, "r");
+  let splice_program = (~init, ~view, ()) =>
+    def(
+      ~name="r",
+      ~model="SpliceRef",
+      ~init,
+      ~update="fun m -> fun a -> Pure(m)",
+      ~view,
+      ~expand="fun m -> 0",
+      "^^livelit(^r((1)))",
+    );
   /* An init whose continuation answers a command forever. */
   let endless =
     "let k = fun u -> Bind((Pure(u), k)) in "
@@ -806,6 +816,36 @@ let effect_tests = {
           );
         | Ok(_) => fail("not one new splice")
         | Error(err) => fail(err)
+        };
+      },
+    ),
+    test_case(
+      "a continuation keeps the new ref and sets its splice in command order",
+      `Quick,
+      () => {
+        let src =
+          splice_program(
+            ~init=
+              {|Bind((new_splice((IntT, Some("1"))), fun r -> Bind((set_splice((r, "2")), fun u -> Bind((set_splice((r, "3")), fun v -> Pure(r)))))))|},
+            ~view={|fun m -> Pure(Text("n"))|},
+            (),
+          );
+        switch (UserLivelitEval.init_effects(defined_value(src, "r"))) {
+        | Error(err) => fail(err)
+        | Ok((model, effects)) =>
+          let (id, _) =
+            UserLivelitEval.of_splice_ref(model) |> Option.value_exn;
+          let show = List.map(~f=UserLivelitEval.show_splice_effect);
+          check(
+            list(string),
+            "effects",
+            show([
+              NewSplice(id, Some("1")),
+              SetSplice(id, "2"),
+              SetSplice(id, "3"),
+            ]),
+            show(effects),
+          );
         };
       },
     ),
@@ -856,6 +896,34 @@ let effect_tests = {
             "eval_splice is a view's command: update can't give it",
             err,
           )
+        };
+      },
+    ),
+    test_case(
+      "a nested init cannot change a view's timeout message",
+      `Quick,
+      () => {
+        let src =
+          "let k = fun u -> Bind((Pure(u), k)) in "
+          ++ splice_program(
+               ~init={|new_splice((IntT, Some("1")))|},
+               ~view="fun m -> Bind((eval_splice(m), k))",
+               (),
+             );
+        let value = defined_value(src, "r");
+        let handlers: UserLivelitEval.view_handlers = {
+          eval_splice: _ =>
+            Result.map(UserLivelitEval.init_effects(value), ~f=_ =>
+              IdTagged.FreshGrammar.Exp.int(1)
+            ),
+          editor: (_, _) => fail("unexpected editor"),
+          result_view: (_, _) => fail("unexpected result view"),
+        };
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(1));
+        switch (UserLivelitEval.view(~handlers, ~use=Id.mk(), value, model)) {
+        | Ok(_) => fail("the endless view answered")
+        | Error(err) => check(string, "view limit", too_long, err)
         };
       },
     ),
@@ -913,6 +981,19 @@ let splice_ref_type_tests = {
 /* A model an update answers, with the splices it makes or sets, written
    into the use (SpliceStore): a ref becomes the splice it names. */
 let splice_store_tests = {
+  let ctx =
+    lazy({
+      let (_, info) =
+        Test_LivelitProj.info_of_first_projector(
+          counter("^^livelit(^ctr(3))"),
+        );
+      Test_LivelitProj.exp_info(info).ctx;
+    });
+  let pair = second =>
+    IdTagged.FreshGrammar.Typ.prod([
+      IdTagged.FreshGrammar.Typ.var("SpliceRef"),
+      IdTagged.FreshGrammar.Typ.var(second),
+    ]);
   let id = Id.to_string(Id.mk());
   let model =
     IdTagged.FreshGrammar.Exp.tuple([
@@ -921,7 +1002,9 @@ let splice_store_tests = {
     ]);
   let written = (~existing, effects) =>
     SpliceStore.write_model(
-      ~parse=SpliceStore.parse^,
+      ~ctx=Lazy.force(ctx),
+      ~model_t=pair("Int"),
+      ~parse=SpliceCode.parse,
       ~effects,
       ~existing,
       model,
@@ -934,7 +1017,9 @@ let splice_store_tests = {
       UserLivelitEval.splice_ref(id, IdTagged.FreshGrammar.Exp.empty_hole());
     let answer =
       SpliceStore.write_model(
-        ~parse=SpliceStore.parse^,
+        ~ctx=Lazy.force(ctx),
+        ~model_t=pair("SpliceRef"),
+        ~parse=SpliceCode.parse,
         ~effects,
         ~existing,
         IdTagged.FreshGrammar.Exp.tuple([cell(), cell()]),
@@ -942,6 +1027,49 @@ let splice_store_tests = {
     check(bool, "reject both cells together", true, Result.is_error(answer));
   };
   [
+    test_case(
+      "only the labeled SpliceRef field owns an editor",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let ctx = Lazy.force(ctx);
+        let model_t =
+          F.Typ.prod_entries([
+            F.Typ.labeled("code", F.Typ.var("SpliceRef")),
+            F.Typ.labeled("n", F.Typ.int()),
+          ]);
+        let fields = (n, code) =>
+          F.Exp.tuple_entries([
+            F.Exp.labeled("n", n),
+            F.Exp.labeled("code", code),
+          ]);
+        let client = F.Exp.parens(AtOnce.exp("x + 2"));
+        let syntax = fields(F.Exp.parens(F.Exp.int(1)), client);
+        check(
+          list(string),
+          "only code is editable",
+          [Id.to_string(Exp.rep_id(client))],
+          UserLivelit.model_splice_ids(~ctx, ~model_t, syntax),
+        );
+        let ref_value = () =>
+          UserLivelitEval.splice_ref(id, F.Exp.empty_hole());
+        let answer =
+          SpliceStore.write_model(
+            ~ctx,
+            ~model_t,
+            ~parse=SpliceCode.parse,
+            ~effects=[],
+            ~existing=[id],
+            fields(ref_value(), ref_value()),
+          );
+        check(
+          list(string),
+          "the ordinary slot cannot duplicate an editor",
+          [id],
+          answer |> Result.ok |> Option.value_exn |> SpliceStore.splice_ids,
+        );
+      },
+    ),
     test_case("one new splice cannot occupy two cells", `Quick, () =>
       duplicate(~existing=[], [UserLivelitEval.NewSplice(id, Some("1"))])
     ),
@@ -1100,6 +1228,9 @@ let write_tests = {
     test_case("model with free x", `Quick, () =>
       invalid_model(page({|let x = "hello" in|}, "fun h -> Text(x)"))
     ),
+    test_case("model handler captures an outer livelit", `Quick, () =>
+      invalid_model(counter(page("", "fun h -> let _ = ^ctr(3) in h")))
+    ),
     test_case("model with free greet", `Quick, () =>
       invalid_model(page({|let greet = fun h -> Text("hello") in|}, "greet"))
     ),
@@ -1157,7 +1288,7 @@ let event_laws = {
           let model =
             Test_LivelitProj.model_of(Exp(AtOnce.exp(use)))
             |> Option.value_exn;
-          check(bool, use, true, UserLivelit.model_value(model));
+          check(bool, use, true, UserLivelit.runtime_model_value(model));
           check(list(string), "closed", [], Exp.free_vars(model));
           let result = shadow =>
             evaluate(elaborate(AtOnce.exp(source(shadow, use))));
