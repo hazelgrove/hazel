@@ -124,11 +124,13 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
-/* The type after any leading arrows, normalizing aliases without unrolling
+/* The type after any leading arrows, with its WHNF alongside so callers do
+   not normalize the same result twice. Normalizes aliases without unrolling
    recursive types (so a recursive arrow `rec t -> Int -> t` terminates). */
-let rec result = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
-  | Arrow(_, out) => result(ctx, out)
+let rec result_and_whnf = (ctx: Ctx.t, ty: Typ.t): (Typ.t, Typ.t) => {
+  let whnf = weak_head_normalize(ctx, ty);
+  switch (term_of(whnf)) {
+  | Arrow(_, out) => result_and_whnf(ctx, out)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -148,20 +150,26 @@ let rec result = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   | TypParamAp(_)
   | TypTuple(_)
   | Deferral
-  | Sig(_) => ty
+  | Sig(_) => (ty, whnf)
   };
+};
+
+let result = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  fst(result_and_whnf(ctx, ty));
 
 /* A constructor stands for a sum or takes one payload to a sum. Look
    through recursion once (for a recursive arrow) and any non-recursive
    leading arrows so that a constructor used without enough or with too many
    arguments is still found in the expected sum. */
-let constructor = (ctx, name, ana) => {
-  let res =
-    switch (head(ctx, ana).term) {
-    | Arrow(_, out) => result(ctx, out)
-    | _ => result(ctx, ana)
+let constructor = (~exposed=?, ctx, name, ana) => {
+  let exposed = Option.value_or_thunk(exposed, ~default=() => head(ctx, ana));
+  let (res, sums) =
+    switch (exposed.term) {
+    | Arrow(_, out) =>
+      let (res, whnf) = result_and_whnf(ctx, out);
+      (res, get_sum_constructors(ctx, whnf));
+    | _ => (ana, get_sum_constructors(ctx, exposed))
     };
-  let sums = get_sum_constructors(ctx, res);
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
     | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>

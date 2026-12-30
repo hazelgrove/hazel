@@ -253,13 +253,13 @@ let ap_head_ana = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): Typ.t => {
   let syn = Unknown(SynSwitch) |> Typ.temp;
   /* What the application is expected to be is what the constructor returns. */
   let head_ana = Arrow(syn, ana) |> Typ.temp;
-  switch (ctr_ana_typ(ctx, ana, name)) {
+  let exposed = MatchedTyp.head(ctx, ana);
+  switch (snd(MatchedTyp.constructor(~exposed, ctx, name, ana))) {
   | None => Arrow(syn, syn) |> Typ.temp
   | Some({ term: Arrow(_), _ } as ty) =>
     /* Where a function is expected, the application does not fit, and what the
        function returns says nothing of the constructor's type arguments. */
-    Typ.is_arrow(MatchedTyp.head(ctx, ana))
-      ? resolve(ctx, name, head_ana, None).typ : ty
+    Typ.is_arrow(exposed) ? resolve(ctx, name, head_ana, None).typ : ty
   | Some(_) => head_ana
   };
 };

@@ -38,7 +38,8 @@ type ana_ctr_decl =
 
 /* The declaration and type of the constructor expected here. */
 let constructor:
-  (Ctx.t, Constructor.t, Typ.t) => (ana_ctr_decl, option(Typ.t));
+  (~exposed: Typ.t=?, Ctx.t, Constructor.t, Typ.t) =>
+  (ana_ctr_decl, option(Typ.t));
 
 /* Whether the sum that the expected type [ana] (or its result, for
    `C(arg)`) denotes declares the constructor [name]. */
