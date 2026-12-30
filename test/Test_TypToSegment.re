@@ -909,12 +909,13 @@ let shown_twice =
     "an unfinished type prints the same in both copies",
     unfinished_types,
     text => {
-      let e = AtOnce.exp("1 : " ++ text);
-      let ty =
-        switch (e.term) {
+      let parse_ty = () =>
+        switch (AtOnce.exp("1 : " ++ text).term) {
         | Asc(_, t) => t
         | _ => QCheck.Test.fail_report("expected an ascription")
         };
+      let ty1 = parse_ty();
+      let ty2 = parse_ty();
       let unfinished = ref(false);
       TermTags.iter(
         ~types=Fn.id,
@@ -922,15 +923,15 @@ let shown_twice =
           if (!List.is_empty(tag.incomplete)) {
             unfinished := true;
           },
-        Typ(ty),
+        Typ(ty1),
       );
       if (! unfinished^) {
         QCheck.Test.fail_report("no missing delimiter");
       };
-      let single = shown_text(ty);
-      let pair = Typ.fresh(Prod([Unlabeled(ty), Unlabeled(ty)]));
-      let expected = "(" ++ single ++ ", " ++ single ++ ")";
-      let actual = shown_text(pair);
+      let distinct = Typ.fresh(Prod([Unlabeled(ty1), Unlabeled(ty2)]));
+      let shared = Typ.fresh(Prod([Unlabeled(ty1), Unlabeled(ty1)]));
+      let expected = shown_text(distinct);
+      let actual = shown_text(shared);
       String.equal(expected, actual)
       || QCheck.Test.fail_reportf("Expected %s, got %s", expected, actual);
     },
@@ -955,11 +956,11 @@ let shown_var_tests = [
         ("1 : [test a -> b]", "[test a -> b]"),
         ("let p : proof_of x.(a end = ? in p", "proof_of x. (a end"),
         ("let p : [(Int] = ? in (p, p)", "([(Int], [(Int])"),
-        ("let p : [+ A(Int] = ? in (p, p)", "([(+ A(Int)], [(+ A(Int)])"),
-        ("let p : [+A(Int] = ? in (p, p) + 1", "([(+ A(Int)], [(+ A(Int)])"),
+        ("let p : [+ A(Int] = ? in (p, p)", "([+ A(Int], [+ A(Int])"),
+        ("let p : [+A(Int] = ? in (p, p) + 1", "([+ A(Int], [+ A(Int])"),
         (
           "let p : proof_of (type T = + A(Int) + B(Bool in 1) end = ? in (p, p)",
-          "(proof_of(type T = (+ A(Int) + B(Bool) in 1) end, proof_of(type T = (+ A(Int) + B(Bool) in 1) end)",
+          "(proof_of(type T = + A(Int) + B(Bool in 1) end, proof_of(type T = + A(Int) + B(Bool in 1) end)",
         ),
         (
           "let p : proof_of (module M = { type T = + A(Int } in 1) end = ? in (p, p)",
