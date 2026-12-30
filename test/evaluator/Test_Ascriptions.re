@@ -309,7 +309,7 @@ let x : ? = (? |> C) in ((x : S) : S2)|},
   /* A type that is its own part two steps down, cast to the one between. */
   cast_case(
     "a recursive sum and its unrolling, on a hole",
-    ~expect="?:(+ C(rec A -> (+ C((+ C(A))))))",
+    ~expect="?:(+ C(rec A -> (+ C(+ C(A)))))",
     "type A = + C(+ C(A)) in type B = + C(A) in let x : ? = (? : A) in let y : B = x in y",
   ),
   cast_case(
@@ -427,9 +427,11 @@ let h2 : ? -> (S -> ?) = h1 in
 let f : ? = h2(0) in
 f(fun (r : R) -> 1)|},
   ),
+  /* The let casts the hole to R. The constructor takes its unrolling,
+     which is the same type, so it adds no second cast. */
   cast_case(
-    "a constructor's argument is cast to a type that says as much, unrolled",
-    ~expect="C(?:(a=(rec R -> (a=R -> Int)) -> Int))",
+    "a constructor taking the unrolling keeps the argument's cast to R",
+    ~expect="C(?:(rec R -> (a=R -> Int)))",
     {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
 let r : R = ? in C(r)|},
   ),
@@ -552,14 +554,14 @@ y == y|},
   cast_case(
     "a constructor between recursive types, one of a growing argument",
     ~expect=
-      "C(?:(rec S -> (N + C(S) + D((rec T -> (abs a -> (N + C(T(T(a))) + D(T(Int)))))([Int])))))",
+      "C(?:(rec S -> (N + C(S) + D((rec T -> abs a -> (N + C(T(T(a))) + D(T(Int))))([Int])))))",
     {|type T(a) = + N + C(T(T(a))) + D(T(Int)) in
 type S = + N + C(S) + D(T([Int])) in let v : ? = C(?) in (v : T(Bool))|},
   ),
   cast_case(
     "a tuple between recursive types, one of a growing argument",
     ~expect=
-      "?:(rec S -> (S, [Int])):(rec T -> (abs a -> (T(T(a)), [Int])))(Bool)",
+      "?:(rec S -> (S, [Int])):(rec T -> abs a -> (T(T(a)), [Int]))(Bool)",
     {|type T(a) = (T(T(a)), [Int]) in type S = (S, [Int]) in
 let v : S = ? in let u : ? = v in (u : T(Bool))|},
   ),

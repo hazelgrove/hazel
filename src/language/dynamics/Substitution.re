@@ -165,16 +165,26 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
 /* The derivation terms that `drv` quotes by name, put in place of the names,
  * for the evaluator (in Transition) and the stepper alike. A name that the
  * environment does not have stays: for the stepper it can still be bound
- * further out. So does one that stands for a variable, under the name of that:
- * a renamed binder, or a variable without a definition, which then is what is
- * not found. */
+ * further out. One that stands for a variable that can be quoted (`$y`) takes
+ * the name of that: a renamed binder, or a variable without a definition, which
+ * then is what is not found. One that stands for any other variable is not
+ * found: that has no definition, and its name would look like a variable of the
+ * derivation, or keep the quoted one, which the stepper may have renamed. */
 and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
   let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
     switch (d.term) {
     | DrvQuote(drv, _) => Term(drv)
-    | Var(y) => Name(y)
+    | Var(y) =>
+      String.is_prefix(y, ~prefix="$") ? Name(y) : NoTerm(AbbrNotFound)
     /* The evaluator has one around a variable without a definition. */
     | Closure(_, d) => unquoted(d)
+    /* Such a variable keeps the annotation of the name. A derivation term does
+       so only where it is not of that type. */
+    | Asc(d, _) =>
+      switch (unquoted(d)) {
+      | Term(_) => NoTerm(AbbrNotDrvTerm)
+      | (Name(_) | NoTerm(_)) as variable => variable
+      }
     /* Only what is final comes here, as the stepper does not offer to bind a
        quoted name before that (EvaluatorStep.binds_quoted). So any other form
        is no derivation term and does not become one. */
@@ -266,12 +276,9 @@ and in_pat =
   };
 }
 
-/* Only an expression in the type has anything to substitute for. */
+/* Only an expression in the type has anything to substitute for. Patterns
+   embedded in a type (a signature's SigLet or a malformed MultiHole) do not
+   scope over an outer body, so continue into them to substitute their
+   embedded expressions without renaming their names. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(
-    ~f_exp=_ => go(avoid, env),
-    ~f_pat=
-      (_, _) =>
-        failwith("patterns should be handled separately in substitution"),
-    typ,
-  );
+  Typ.map_term(~f_exp=_ => go(avoid, env), typ);

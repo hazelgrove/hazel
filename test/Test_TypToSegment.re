@@ -14,8 +14,18 @@ open Language;
 
 /* The settings the projector prints with. Testing any other configuration
    would test something the projector never runs. */
-let settings =
-  ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
+let settings = Web.CodeViewable.code_view_settings;
+
+let shown_diff = (~settings, ~ctx=Ctx.empty, ~against, typ) => {
+  let (segment, _, ids) =
+    TypToSegment.shown_with_diff_ids(
+      ~settings,
+      ~show=Typ.show_vars_in(~ctx, [typ]),
+      ~against=Some((ctx, against)),
+      typ,
+    );
+  (segment, ids);
+};
 
 let typ = (src: string): Typ.t =>
   switch (
@@ -243,12 +253,7 @@ let classify_regions =
     (~ctx: option(Ctx.t)=?, static_typ: Typ.t, dynamic_typ: Typ.t)
     : list((string, list(string))) => {
   let (segment, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~ctx?,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~ctx?, ~against=static_typ, dynamic_typ);
   let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
@@ -383,6 +388,7 @@ let alias_exact_match_test =
             name: TyVar.of_written("MyList"),
             in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
+            written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
           },
@@ -404,6 +410,7 @@ let alias_partial_diff_test =
             name: TyVar.of_written("Pair"),
             in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
+            written_at: None,
             typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -454,6 +461,7 @@ let alias_on_dynamic_side_test =
             name: TyVar.of_written("MyList"),
             in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
+            written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
           },
@@ -536,11 +544,7 @@ type printed = {
 let dynamic_ids_and_printed =
     (~static_typ: Typ.t, ~dynamic_typ: Typ.t): printed => {
   let (seg, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~against=static_typ, dynamic_typ);
   {
     dynamic_ids,
     emitted: Segment.ids(seg) |> Id.Set.of_list,
@@ -603,8 +607,34 @@ let qcheck_dynamic_ids_are_emitted =
     },
   );
 
-/* COMPLETENESS, in the case that needs no oracle: if statics knew nothing
-   then the whole type came from runtime, so every tile must be green. */
+/* COMPLETENESS, in the case that needs no oracle. If statics knew nothing, the
+   whole type came from runtime, and every tile of its print is green. */
+let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
+  let { dynamic_ids, tiles, _ } =
+    dynamic_ids_and_printed(
+      ~static_typ=Typ.fresh(Unknown(Internal)),
+      ~dynamic_typ,
+    );
+  Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+};
+
+/* Runtime learned nothing from an unknown type, nor from an application that is
+   one, `(abs t -> ?)(Int)`: nothing there should be green. */
+let rec says_nothing = (typ: Typ.t): bool => {
+  let is_unknown = (typ: Typ.t) =>
+    switch (Typ.term_of(typ)) {
+    | Unknown(_) => true
+    /* A name or a projection says something, whatever it stands for. */
+    | _ => false
+    };
+  switch (Typ.term_of(typ)) {
+  | TypParamAp(_) => is_unknown(Typ.weak_head_normalize(Ctx.empty, typ))
+  | Parens(typ) => says_nothing(typ)
+  /* As above. */
+  | _ => is_unknown(typ)
+  };
+};
+
 let qcheck_fully_dynamic_colours_everything =
   QuickAndSlow.law(
     ~quick=20,
@@ -613,21 +643,8 @@ let qcheck_fully_dynamic_colours_everything =
     "a wholly runtime-derived type has every tile green",
     quick_types,
     dynamic_typ => {
-      /* Only meaningful when runtime refined something: if the dynamic type
-         is itself unknown, nothing was learned and nothing should be green.
-         `(abs t -> ?)(Int)` is unknown too. */
-      QCheck.assume(
-        switch (Typ.term_of(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))) {
-        | Unknown(_) => false
-        | _ => true
-        },
-      );
-      let { dynamic_ids, tiles, _ } =
-        dynamic_ids_and_printed(
-          ~static_typ=Typ.fresh(Unknown(Internal)),
-          ~dynamic_typ,
-        );
-      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+      QCheck.assume(!says_nothing(dynamic_typ));
+      every_tile_is_green(dynamic_typ);
     },
   );
 
@@ -844,8 +861,8 @@ let applied_tests = [
                 implicit_poly(typ("a -> a")),
               ),
             ),
-            "((poly a -> a -> a), (poly a -> a -> a))",
-            "((poly a -> a -> a), (poly a -> a -> a))",
+            "(poly a -> a -> a, poly a -> a -> a)",
+            "(poly a -> a -> a, poly a -> a -> a)",
           ),
         ],
         ~f=((ty, hidden, shown)) => {
@@ -892,6 +909,7 @@ let shown_var_tests = [
               name,
               in_term: x,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -933,6 +951,7 @@ let shown_var_tests = [
               name,
               in_term: name,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -1016,6 +1035,7 @@ let shown_var_tests = [
                 name: x,
                 in_term: x,
                 id: outer,
+                written_at: IdTagged.place_of_id(outer),
                 kind: Abstract,
                 typ_kind: TypKind.Type,
               },
@@ -1076,6 +1096,7 @@ let shown_var_tests = [
               name,
               in_term: name,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -1173,6 +1194,38 @@ let labeled_singleton_sum_entry_ids_emitted =
     },
   );
 
+let repeated_written_parens_kept =
+  test_case(
+    "repeated written parens keep their parentheses when an incomplete tile is present",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let p1 = parse_ty("(Int)");
+      let p2 = parse_ty("(Int)");
+      let incomplete = parse_ty("[Int");
+      let mk = (a, b) =>
+        IdTagged.FreshGrammar.Typ.unknown(
+          Hole(MultiHole([Typ(a), Typ(b), Typ(incomplete)])),
+        );
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(~settings, ty),
+        );
+      check(
+        string,
+        "shared id prints like distinct ids",
+        print(mk(p1, p2)),
+        print(mk(p1, p1)),
+      );
+    },
+  );
+
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
@@ -1185,6 +1238,7 @@ let tests = [
       labeled_singleton_ids_emitted,
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
+      repeated_written_parens_kept,
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything

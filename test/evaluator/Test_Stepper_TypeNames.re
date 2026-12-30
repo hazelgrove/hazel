@@ -37,7 +37,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (~fuel, ~recursive_calls, random): string => {
+let program = (~compact, ~fuel, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -108,7 +108,7 @@ let program = (~fuel, ~recursive_calls, random): string => {
   };
 
   /* A type that has a value in [scope]. */
-  let rec some_type = (~size=2, scope) => {
+  let rec some_type = (~size=compact ? 0 : 2, scope) => {
     let smaller = () => some_type(~size=size - 1, scope);
     switch (below(size == 0 ? 4 : 8)) {
     | 0 => Int
@@ -184,7 +184,18 @@ let program = (~fuel, ~recursive_calls, random): string => {
           x,
         );
       };
-    switch (fuel == 0 ? below(2) : 2 + below(9)) {
+    /* The panel types the whole term at every step. In short examples
+       put two binders around one operation, keeping the depth at three
+       without expanding a tree of calls. */
+    let choice =
+      if (fuel == 0) {
+        below(2);
+      } else if (compact && fuel > 1) {
+        8 + below(2);
+      } else {
+        2 + below(9);
+      };
+    switch (choice) {
     | 0 => made()
     | 1 => List.is_empty(held) ? made() : pick(held)
     | 2
@@ -223,7 +234,7 @@ let program = (~fuel, ~recursive_calls, random): string => {
         inside(with_value(scope, x, ty_x), ty),
       );
     | _ =>
-      !recursive_calls || below(2) == 0
+      below(2) == 0
         ? with_poly_argument(~less, ~small, scope, ty)
         : recursive(~less, ~small, scope, ty)
     };
@@ -400,12 +411,23 @@ let program = (~fuel, ~recursive_calls, random): string => {
     types: [],
     values: [],
   };
-  Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(
-       ~fuel,
-       scope,
-       pick([Int, Bool, Float, Pair(Int, Bool), List(Int)]),
-     );
+  let body =
+    value(
+      ~fuel,
+      scope,
+      pick([Int, Bool, Float, Pair(Int, Bool), List(Int)]),
+    );
+  /* A declaration the body never uses still costs a step and a full
+     pass of statics on every state. */
+  if (!compact
+      || List.exists(["L(", "Nil", "Cons("], ~f=substring =>
+           String.is_substring(body, ~substring)
+         )) {
+    Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
+    ++ body;
+  } else {
+    body;
+  };
 };
 
 /* Takes the first step on offer until there is none, checking each term on
@@ -432,11 +454,11 @@ let no_step_is_marked = (elab: Exp.t): bool => {
   go(0, elab);
 };
 
-let generated = (~fuel, ~count, ~recursive_calls=true, name) =>
+let generated = (~fuel, ~count, ~compact=false, name) =>
   QCheck.Test.make(
     ~name,
     ~count,
-    QCheck.make(~print=Fn.id, program(~fuel, ~recursive_calls)),
+    QCheck.make(~print=Fn.id, program(~compact, ~fuel)),
     src => {
       let term = AtOnce.exp(src);
       ProgramEntries.check_in_full_run(term);
@@ -449,19 +471,21 @@ let generated = (~fuel, ~count, ~recursive_calls=true, name) =>
     },
   );
 
-/* The panel checks the whole term after every step. Leave nested calls
-   and recursion for the full run. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       generated(
-        ~fuel=1,
-        ~recursive_calls=false,
+        ~fuel=3,
+        ~compact=true,
         ~count=4,
         "No step of a well-typed program is marked",
       ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      generated(~fuel=3, ~count=4, "No step is marked, unrestricted"),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,

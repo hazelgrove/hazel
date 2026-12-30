@@ -71,11 +71,13 @@ let singleton_label_inferences =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type program = {
   program_term: Exp.t, /* The expression with this id there */
-  /* The casts and the fixpoint that statics put around it, outermost first.
-     Each has an id of its own that is in no syntax. So it has no Info, which
-     the lists of errors and the cursor would come upon, but is kept here. */
+  /* Casts, fixpoints and singleton tuples inserted around the expression,
+     outermost first. Each has a stable id for reuse. They have no Info
+     of their own for the cursor or the error list. */
   inserted: list(Exp.t),
-  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  /* At least the names that program_term depends on. Only the keys
+     matter here. For use sites, read the expression's own co_ctx. */
+  co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
 };
 
@@ -170,6 +172,7 @@ type sig_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -372,6 +375,17 @@ let ctx_of: t => Ctx.t =
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
+/* Statics puts the marks of a term on the term, and with them those of the
+   implicit `typfun` around it, which has nothing but a mismatch with [ana]. */
+let ctx_of_mark = ({ ctx, typ_ctx, ana, _ }: exp, m: Mark.t): Ctx.t =>
+  switch (m) {
+  | ExpectationMismatch({ ana: expected, _ })
+      when !phys_equal(ctx, typ_ctx) && Typ.fast_equal(expected, ana) => typ_ctx
+  /* The implicit `typfun` is a node of its own that only its type is checked of:
+     whatever else is marked, now or later, is marked on what is written. */
+  | _ => ctx
+  };
+
 let typ_ctx_of = (info: t): Ctx.t =>
   switch (info) {
   | InfoExp({ typ_ctx, _ }) => typ_ctx
@@ -388,7 +402,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
 
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
-   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+   mapped, and so neither can the whole. */
 let map_label_inference_ctx =
     (go: 'a => option('a), li: option(label_inference('a)))
     : option(option(label_inference('a))) =>
@@ -433,7 +447,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   let exp = map_exp_ctx(f);
   let pat = map_pat_ctx(f);
   switch (info) {
-  | InfoDrv(_) => Some(info)
+  | InfoDrv(i) =>
+    let+ ctx = f(i.ctx);
+    InfoDrv({
+      ...i,
+      ctx,
+    });
   | InfoExp(i) =>
     let+ i = exp(i);
     InfoExp(i);
@@ -522,11 +541,11 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
+  | InfoSig({ marks, _ })
   | InfoMPat({ marks, _ })
   | InfoLabel({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
-  | InfoSig(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own

@@ -128,9 +128,8 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
-   new one, at each run, to what it puts into the tuple of one labeled entry, and
-   a reused result has the one of the run before. */
+/* The ids of the expressions and patterns in `term`. Inserted terms
+   have ids of their own, which may differ between runs. */
 let written_ids = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
   let _ =
@@ -463,6 +462,22 @@ let step_limited =
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
+/* A reproducible path through the steps offered by the editor.
+   Count how often it takes an alternative to the first step. */
+let choose_step = (seed, others) => {
+  let state = Stdlib.Random.State.make([|seed|]);
+  steps =>
+    if (List.is_empty(steps)) {
+      None;
+    } else {
+      let n = Stdlib.Random.State.int(state, List.length(steps));
+      if (n > 0) {
+        incr(others);
+      };
+      List.nth(steps, n);
+    };
+};
+
 /* `choose` takes one of the steps that are offered. */
 let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =
@@ -516,11 +531,26 @@ let one_step_preserves = (program: string) =>
   | Some(types) => check_preserved(~program, types)
   };
 
+/* Whether `exp` has more than `limit` expressions in it, going no further. */
+let is_larger_than = (limit: int, exp: Exp.t): bool => {
+  let found = ref(0);
+  let f_exp = (continue, e) => {
+    incr(found);
+    found^ > limit ? e : continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  found^ > limit;
+};
+
+/* A term larger than `max_size` counts as too many steps: one that doubles
+   with every few of them fills the memory long before their limit. */
 let full_small_step_reduction =
-    (~step_limit=1000, ~choose=?, exp: TermBase.exp_t)
+    (~step_limit=1000, ~max_size=?, ~choose=?, exp: TermBase.exp_t)
     : Evaluator.limited_result => {
+  let is_too_large = exp =>
+    Option.exists(max_size, ~f=is_larger_than(_, exp));
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
-    if (steps_counter > step_limit) {
+    if (steps_counter > step_limit || is_too_large(exp)) {
       None;
     } else {
       switch (single_step(~choose?, exp)) {

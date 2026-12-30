@@ -434,12 +434,13 @@ module SelectLabels = {
     ),
     /* As in a written tuple (2782/F83) */
     test_case(
-      "select_labels marks a label each time it is repeated", `Quick, () =>
+      "select_labels marks a repeated label each time it is there", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
         prod_entries([
-          labeled("c", unknown(Internal)),
+          Unlabeled(int()),
           labeled("a", int()),
+          Unlabeled(int()),
         ]),
         FIError.Exp.(
           let repeated =
@@ -453,9 +454,31 @@ module SelectLabels = {
                 labeled("b", int(2)),
                 labeled("c", int(3)),
               ]),
-              label_lit("c"),
+              label_lit(~ann=repeated, "c"),
               label_lit("a"),
               label_lit(~ann=repeated, "c"),
+            ]),
+          )
+        ),
+      )
+    ),
+    test_case(
+      "select_labels gives no label where a repeated one is of an unknown type",
+      `Quick,
+      () =>
+      annotated_tree_test(
+        {|select_labels(?, `a`, `a`)|},
+        prod([no_label(unknown(Internal)), no_label(unknown(Internal))]),
+        FIError.Exp.(
+          let repeated =
+            Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          ap(
+            Forward,
+            var("select_labels"),
+            tuple([
+              empty_hole(),
+              label_lit(~ann=repeated, "a"),
+              label_lit(~ann=repeated, "a"),
             ]),
           )
         ),
@@ -1562,13 +1585,24 @@ module PositionalArguments = {
              ),
         )
       ),
-      test_case("Repeated argument labels are each marked once", `Quick, () =>
-        reports(
-          "project_labels(tup=(a=1), tup=`a`)",
+      test_case(
+        "Repeated argument labels are each marked once, in part too",
+        `Quick,
+        () =>
+        List.iter(
           [
-            "Unexpected label tup; no labels were expected",
-            "Unexpected label tup; no labels were expected",
+            "select_labels",
+            "project_labels",
+            "omit_labels",
+            "group_by_label",
           ],
+          ~f=name =>
+          List.iter(["?", "_"], ~f=data =>
+            reports(
+              Printf.sprintf("%s(tup=%s, tup=`a`)", name, data),
+              [unexpected("tup"), unexpected("tup")],
+            )
+          )
         )
       ),
       test_case("An unknown argument label is not reported", `Quick, () =>

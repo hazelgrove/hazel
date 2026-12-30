@@ -13,6 +13,13 @@ let refractor_to_invoke_text: (ProjectorCore.Kind.t, Segment.t) => Segment.t;
 let projector_to_invoke: Base.projector => Segment.t;
 let insert: (~ci: option(Language.Info.t), Zipper.t) => Zipper.t;
 let destruct: Zipper.t => option(Zipper.t);
+let refractor_seg_to_seg_recording:
+  (
+    ~on_entry: Refractors.entry => unit,
+    Zipper.Refractor.RefractorList.t,
+    Segment.t
+  ) =>
+  (Zipper.Refractor.RefractorList.t, Segment.t);
 let refractor_seg_to_seg:
   (Zipper.Refractor.RefractorList.t, Segment.t) =>
   (Zipper.Refractor.RefractorList.t, Segment.t);

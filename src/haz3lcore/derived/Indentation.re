@@ -196,7 +196,9 @@ let is_incrementor = (p: Piece.t): bool =>
   | Tile(t) =>
     switch (Tile.shapes(t)) {
     | _ when Tile.ends_with_in(t) => false
-    | (_, Concave(_)) when Tile.is_multidelimiter(t) => true
+    /* A leftover delimiter such as `->` after deleting `fun` opens no block. */
+    | (_, Concave(_)) when Tile.is_multidelimiter(t) =>
+      Tile.has_end(Left, t)
     | _ => false
     }
   | _ => false
@@ -205,8 +207,28 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
-/* Adds each linebreak's level in `seg` to `into`.
+/* On the first row of a child the partitioner counts from the child's
+   start, not from the column on the screen: a line after `( ` stays out of
+   the unfinished part only if it is no deeper than that. */
+let first_row_limit = (part: Segment.t): int => {
+  let (spaces, rest) = Segment.split_space_run(part);
+  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
+  List.for_all(row, ~f=Piece.is_complete)
+    ? Int.max_value : List.length(spaces);
+};
 
+/* The walk consumes the canonical completion's partitioner — the same
+   layout-intent reading that decides what the surfaced completion
+   absorbs — so indent suggestions agree with the completion about
+   which lines belong to an unclosed construct. Lines with content
+   partition by their actual layout; a contentless line is no evidence
+   (~absorb_empty_lines): the fresh line Enter just made stays inside
+   the open construct, where typing will land. Within a partition the
+   walk keeps its shallow absorb-reading rather than the completed
+   geometry: an owed closer's position is flexible, so it is not a
+   wall for next-line typing.
+
+   Adds each linebreak's level in `seg` to `into`.
    `~pending_close`: no typed shard follows `seg` (it is the last child
    of a tile completed by the indentation walk), so its trailing lines are
    inside the block, not the line of a closer. `~pending`: ids of tiles
@@ -238,18 +260,28 @@ let rec go =
       seg,
     );
   let last = List.length(parts) - 1;
-  List.foldi(parts, ~init=into, ~f=(i, into, (part, _)) =>
-    go_part(
-      ~not_top,
-      ~pending_close=pending_close || not_top && i < last,
-      ~pending,
-      ~ignore_indent?,
-      ~target_id?,
-      ~into,
-      base,
-      part,
-    )
-  );
+  List.foldi(
+    parts,
+    ~init=(into, None),
+    ~f=(i, (into, boundary), (part, incomplete)) => {
+      let first = List.hd(incomplete);
+      let (into, next) =
+        go_part(
+          ~not_top,
+          ~pending_close=pending_close || not_top && i < last,
+          ~pending,
+          ~ignore_indent?,
+          ~target_id?,
+          ~into,
+          ~boundary,
+          ~first,
+          base,
+          part,
+        );
+      (into, Option.map(next, ~f=min(first_row_limit(part))));
+    },
+  )
+  |> fst;
 }
 and go_part =
     (
@@ -259,9 +291,14 @@ and go_part =
       ~ignore_indent=?,
       ~target_id=?,
       ~into,
+      ~boundary,
+      ~first: option(Tile.t),
       base,
       seg,
     ) => {
+  /* A flush sibling must stay no deeper than the first unfinished
+     tile after indentation. Shallow completion preserves its id. */
+  let next_boundary = ref(None);
   let completed = ref([]);
   let trimmed = trim_non_content(seg);
   let complete_trimmed_seg =
@@ -370,6 +407,12 @@ and go_part =
               | (_, Some(_)) when not_top => max(level, base + 2)
               | (_, Some(_)) => level
               };
+            let indent =
+              switch (prev, effective_next, boundary) {
+              | (None, None, Some(_)) => base /* The closing shard owns the line. */
+              | (None, Some(_), Some(limit)) => min(indent, limit)
+              | _ => indent
+              };
             switch (target_id) {
             | Some(id) when Id.equal(w.id, id) =>
               raise(Found_indent(indent))
@@ -380,6 +423,16 @@ and go_part =
           | Grout(_)
           | Projector(_) => (level, map)
           | Tile(t) =>
+            switch (first) {
+            | Some(tile)
+                when
+                  Option.is_none(next_boundary^) && Id.equal(tile.id, t.id) =>
+              /* A blank line separates the parts regardless of depth. */
+              let blank =
+                Option.exists(List.last(trimmed), ~f=Piece.is_linebreak);
+              next_boundary := Some(blank ? base + 2 : level);
+            | _ => ()
+            };
             switch (target_id) {
             | Some(_) =>
               /* target mode: just recurse, don't accumulate */
@@ -418,14 +471,14 @@ and go_part =
                   children(t),
                 );
               (level, map);
-            }
+            };
           };
         },
       ~init=(base, into),
       complete_trimmed_seg,
       context,
     );
-  map;
+  (map, next_boundary^);
 };
 
 let level_map = (~ignore_indent=?, seg: Segment.t): Id.Map.t(int) =>

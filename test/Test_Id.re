@@ -61,6 +61,11 @@ let id_t = testable(Id.pp, Id.equal);
    and the to_string/of_string round trip. (l, h) is the counter of the id
    minted before the first one. */
 let check_run = (~l: int, ~h: int, ~n: int, next: unit => Id.t) => {
+  /* Alcotest writes a log line for each success, eight per id. */
+  let check = (t, name, want, got) =>
+    if (!Alcotest.equal(t, want, got)) {
+      Alcotest.check(t, name, want, got);
+    };
   let first = next();
   let tail = tail_of(first);
   let seen = Hash_set.create((module String));
@@ -91,6 +96,33 @@ let check_run = (~l: int, ~h: int, ~n: int, next: unit => Id.t) => {
 let tests = (
   "Id",
   [
+    test_case(
+      "A map built in bulk agrees with inserting the ids in order",
+      `Quick,
+      () => {
+        let table = Hashtbl.create((module Id));
+        let insert = (map, key, data) => {
+          Hashtbl.set(table, ~key, ~data);
+          Id.Map.set(map, ~key, ~data);
+        };
+        let same = map =>
+          check(
+            bool,
+            "same bindings",
+            true,
+            Id.Map.equal(Int.equal, map, Id.Map.of_table(table)),
+          );
+        same(Id.Map.empty);
+        let map = insert(Id.Map.empty, Id.invalid, 0);
+        same(map);
+        /* Include long common prefixes, ordinary ids and overwrites. */
+        let ids =
+          List.init(600, ~f=i => i mod 2 == 0 ? Id.mk() : Id.mk_implicit());
+        let map =
+          List.foldi(ids, ~init=map, ~f=(i, map, id) => insert(map, id, i));
+        same(insert(map, Id.invalid, -1));
+      },
+    ),
     test_case(
       "Id.mk mints v4 ids in the old layout, across suffix runs",
       `Quick,

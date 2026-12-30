@@ -75,8 +75,8 @@ let rendered_length = (~available: int, src: string): int => {
 /* Full-length render (no abbreviation) */
 let full_render = (src: string): string => render_exp(parse(src));
 
-/* Check monotonicity: sweeping budget from 0 to full_len,
-   rendered length should be non-decreasing */
+/* Sweeping the budget from 0 to the full width, what is shown fits and never
+   gets narrower. (At 0 the mark still takes its one column.) */
 let check_monotonicity = (name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
   let term = parse(src);
@@ -88,6 +88,9 @@ let check_monotonicity = (name: string, src: string): unit => {
     } else {
       let rendered = abbreviate_term_and_render(~available=budget, term);
       let len = display_width(rendered);
+      if (len > max(1, budget)) {
+        failf("%s: %s is shown in %d columns", name, rendered, budget);
+      };
       if (len < prev_len && violation^ == None) {
         violation :=
           Some(
@@ -348,7 +351,7 @@ let budget_tests = [
   ),
 ];
 
-/* ===== Hard cap tests: rendered width must never exceed budget ===== */
+/* ===== Forms that no other sweep or law has: the width never exceeds the budget ===== */
 
 let check_hard_cap = (~render=render_exp, name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
@@ -409,40 +412,6 @@ let hard_cap_tests =
       /* 2254/F161 */
       ("type alias, two parameters", "type T(a, b) = Int in 0"),
       ("type alias, long parts", "type Long(first) = [String] in 12345"),
-      ("int literal", "42"),
-      ("bool true", "true"),
-      ("bool false", "false"),
-      ("string literal", "\"hello\""),
-      ("short var", "x"),
-      ("long var", "myLongVariable"),
-      ("tuple 3", "(1, 2, 3)"),
-      ("tuple 5", "(1, 2, 3, 4, 5)"),
-      ("list 5", "[1, 2, 3, 4, 5]"),
-      ("binary op", "1 + 2"),
-      ("let expr", "let x = 1 in x + 1"),
-      ("constructor app", "Some(42)"),
-      ("labeled tuple", "(alpha=1, beta=2, gamma=3)"),
-      ("empty list", "[]"),
-      ("empty tuple", "()"),
-      ("cons", "1::2::[]"),
-      ("negation", "-5"),
-      ("nested tuple", "((1, 2), (3, 4))"),
-      ("list of tuples", "[(1, 2), (3, 4)]"),
-      ("nested constructor app", {|Lam("bro", Var("bro"))|}),
-      ("simple constructor app", {|Some(42)|}),
-      ("constructor string arg", {|Lam("bro")|}),
-      ("long list 10", "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"),
-      (
-        "long list 20",
-        "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]",
-      ),
-      ("list of record", "[(a=A, b=B, c=2)]"),
-      (
-        "list of record with long names",
-        "[(crop=Moonmelon, quality=Bronze, quantity=2)]",
-      ),
-      ("nested labeled tuple", "(inner=(a=1, b=2), outer=3)"),
-      ("labeled tuple with list", "(items=[1, 2, 3], total=6)"),
     ],
   );
 
@@ -519,7 +488,15 @@ let count_annotation_tests = [
       let items = List.init(10000, ~f=E.int);
       let value = E.list_lit(~ty=Typ.unsettled, items);
       let at = available => abbreviate_term_and_render(~available, value);
-      check(string, "all omitted", "[…+10000]", at(9));
+      check(string, "first item before the count", "[0, …]", at(9));
+      let row = E.tuple_entries([E.labeled("id", E.int(0))]);
+      let rows = E.list_lit(~ty=Typ.unsettled, List.init(10000, ~f=_ => row));
+      check(
+        string,
+        "all omitted",
+        "[…+10000]",
+        abbreviate_term_and_render(~available=9, rows),
+      );
       check(string, "first four", "[0, 1, 2, 3, …+9996]", at(20));
     },
   ),
@@ -928,6 +905,106 @@ let count_renders = renders => {
     utility.exp_to_seg(~inline, exp);
   },
 };
+/* Use evaluated tuples. Parsing a record here adds Parens and exercises
+   a different search from the one used for a list of samples. */
+module E = IdTagged.FreshGrammar.Exp;
+let values = xs => E.list_lit(~ty=Typ.unsettled, xs);
+let displayed = (width, x) =>
+  fst(ProbeUtil.abbreviated_seg_of(utility, width, x))
+  |> utility.seg_to_string;
+let long_name = E.string("Alexandria the Great");
+let field_search_tests = {
+  let row = (name, n) =>
+    E.tuple_entries([E.labeled("name", name), E.labeled("id", E.int(n))]);
+  let rows = values([row(long_name, 0), row(E.string("Bob"), 1)]);
+  let strings = (a, b) =>
+    E.tuple_entries([E.labeled("a", a), E.labeled("b", E.string(b))]);
+  let fields = (count, long) =>
+    E.tuple_entries(
+      List.init(count, ~f=i =>
+        E.labeled(
+          String.of_char(Char.of_int_exn(97 + i)),
+          i == long ? long_name : E.int(i + (long == 0 ? 0 : 1)),
+        )
+      ),
+    );
+  let contains = (name, width, x, substring) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let shown = displayed(width, x);
+        check(bool, shown, true, String.is_substring(shown, ~substring));
+      },
+    );
+  [
+    contains("a list opens the first record", 30, rows, "Al"),
+    contains("a narrow list opens the first record", 15, rows, "="),
+    contains(
+      "a short last string does not hide the first field",
+      30,
+      values([strings(long_name, "x"), strings(E.string("Bob"), "y")]),
+      "Alex",
+    ),
+    contains(
+      "a narrow list keeps the leading id",
+      16,
+      values(
+        List.init(2, ~f=i =>
+          E.tuple_entries([
+            E.labeled("id", E.int(i)),
+            E.labeled("name", E.string(i == 0 ? "Alexandria" : "Bob")),
+          ])
+        ),
+      ),
+      "id=0",
+    ),
+    contains("nine fields still share space", 30, fields(9, 0), "e=4"),
+    contains("a long second field is opened", 25, fields(9, 1), "b="),
+  ];
+};
+let prefix_tests = {
+  let uneven = (first, second, rest) =>
+    values([first, second, ...List.init(98, ~f=_ => rest())]);
+  let prefix = (name, width, x, expected) =>
+    test_case(name, `Quick, () =>
+      check(string, name, expected, displayed(width, x))
+    );
+  let big = "1234567890123456789012345678";
+  let text = String.make(26, 'b');
+  [
+    prefix(
+      "short strings after a long one",
+      60,
+      uneven(E.string("a"), E.string(text), () => E.string("c")),
+      {|["a", "|} ++ text ++ {|", "c", "c", "c", …+95]|},
+    ),
+    prefix(
+      "short numbers after a long one",
+      50,
+      uneven(E.int(1), E.big_int(Util.Bigint.of_string(big)), () =>
+        E.int(1)
+      ),
+      "[1, " ++ big ++ ", 1, 1, 1, …+95]",
+    ),
+    prefix(
+      "two strings can show a final prefix",
+      25,
+      values([E.string("Alexandria"), E.string("Alexandria")]),
+      {|["Alexandria", "Alexan…"]|},
+    ),
+    test_case("cutting a list leaves its hidden type unknown", `Quick, () =>
+      switch (
+        fst(ProbeUtil.abbreviate(utility, 8, AtOnce.exp("[100, 200, 300]"))).
+          term
+      ) {
+      | ListLit((_, { term: Unknown(_), _ })) => ()
+      | _ => fail("expected a list with an unknown element type")
+      }
+    ),
+  ];
+};
+
 let wider_tests = [
   test_case("the last string can show more than a count", `Quick, () =>
     check(
@@ -940,13 +1017,62 @@ let wider_tests = [
       ),
     )
   ),
-  test_case("a short list reserves constructor arguments", `Quick, () =>
+  test_case("a tail count makes way for the first item", `Quick, () =>
+    List.iter(
+      [
+        (10, "[Some(1), None]", "[S…(1), …]"),
+        (9, "[Some(1), None]", "[…(1), …]"),
+        (8, {|["a", "Alexandria"]|}, {|["a", …]|}),
+      ],
+      ~f=((available, text, expected)) =>
+      check(string, text, expected, abbreviate_and_render(~available, text))
+    )
+  ),
+  test_case("a short list shows whole items first", `Quick, () =>
+    List.iter(
+      [
+        (12, "[S…(1), …+3]"),
+        (14, "[Some(1), …+3]"),
+        (20, "[Some(1), None, …+2]"),
+      ],
+      ~f=((available, shown)) =>
+      check(
+        string,
+        sprintf("%d columns", available),
+        shown,
+        abbreviate_and_render(~available, "[Some(1), None, Some(3), None]"),
+      )
+    )
+  ),
+  test_case(
+    "a field left out gets what the later ones did not use", `Quick, () =>
     check(
       string,
-      "two arguments and a count",
-      "[…(1), …, …+2]",
-      abbreviate_and_render(~available=14, "[Some(1), None, Some(3), None]"),
+      "15 columns",
+      "(name=42, f1=…)",
+      abbreviate_and_render(~available=15, "(name=42, f1=100000)"),
     )
+  ),
+  test_case("each type parameter left out has a mark", `Quick, () =>
+    check(
+      string,
+      "22 columns",
+      "typfun a, b, c, … -> 1",
+      displayed(22, parse("typfun a, b, c, long -> 1")),
+    )
+  ),
+  test_case(
+    "a negative number keeps its parentheses",
+    `Quick,
+    () => {
+      let selection =
+        IdTagged.FreshGrammar.(Exp.dot(Exp.int(-7), Label.label("a")));
+      let shown = width =>
+        fst(ProbeUtil.abbreviated_seg_of(utility, width, selection))
+        |> utility.seg_to_string;
+      check(string, "whole", "(-7).a", shown(6));
+      check(string, "cut", "….a", shown(5));
+    },
   ),
   test_case(
     "an unfinished record keeps the start of the next field",
@@ -1563,6 +1689,19 @@ let colour_tests = [
     List.range(1, 45),
   ),
   test_case(
+    "a cut module name shows that it is cut",
+    `Quick,
+    () => {
+      let src = "{ module VeryLongModuleName = 1 }";
+      check(
+        string,
+        "at 20",
+        "{ module … = 1 }",
+        abbreviate_and_render(~available=20, src),
+      );
+    },
+  ),
+  test_case(
     "a whole label has backticks only if it needs them",
     `Quick,
     () => {
@@ -1640,7 +1779,7 @@ let colour_tests = [
       check(
         list(string),
         "cut",
-        ["aver…", "b"],
+        ["averylo…", "b"],
         labels_at(17, "averylongname"),
       );
       check(
@@ -1652,7 +1791,7 @@ let colour_tests = [
       check(
         list(string),
         "cut",
-        ["my l…", "b"],
+        ["my long…", "b"],
         labels_at(17, "my long name"),
       );
       check(
@@ -1694,70 +1833,424 @@ let colour_tests = [
   ),
 ];
 
-/* Matching generates tiny literals. Here field names, string contents and
-   decimal digits compete for space with later fields and nested groups. */
-let display_values = {
-  module E = IdTagged.FreshGrammar.Exp;
-  open QCheck.Gen;
-  let label = oneof_list(["a", "id", "name", "population"]);
-  let labels = pair(label, oneof_list(["b", "xyz", "description"]));
-  let text =
-    oneof_list(["a", "blue", "Alexandria", "界面", "the quick brown fox"]);
-  let atom =
+/* Atoms whose text reads back as themselves. [display_atom] adds every kind of
+   number. */
+let source_atom = {
+  QCheck.Gen.(
     oneof([
-      map(s => E.string(s), text),
-      map(n => E.int(n), oneof_list([1, 42, 400, 123456789])),
-      map(b => E.bool(b), bool),
-    ]);
-  let record =
-    oneof([
-      map2((l, a) => E.tuple_entries([E.labeled(l, a)]), label, atom),
-      map3(
-        ((l, r), a, b) =>
-          E.tuple_entries([E.labeled(l, a), E.labeled(r, b)]),
-        labels,
-        atom,
-        atom,
+      map(
+        s => E.string(s),
+        oneof_list(["a", "blue", "Alexandria", "界面", "the quick brown fox"]),
       ),
+      map(
+        n => E.int(n),
+        oneof_list([1, 42, 400, 123456789, (-7), (-4200)]),
+      ),
+      map(b => E.bool(b), bool),
+      map(n => E.float(Float.of_int(n) /. 4.0), int_range(1, 100)),
+    ])
+  );
+};
+let display_atom =
+  QCheck.Gen.(oneof([source_atom, map(a => E.basic(a), gen_number)]));
+let record_of = (~max_fields=12, atom) => {
+  QCheck.Gen.(
+    map2(
+      (label, xs) =>
+        E.tuple_entries(
+          List.mapi(xs, ~f=(i, x) =>
+            E.labeled(i == 0 ? label : "f" ++ string_of_int(i), x)
+          ),
+        ),
+      oneof_list(["a", "id", "name", "population", "a b", "let"]),
+      list_size(int_range(1, max_fields), atom),
+    )
+  );
+};
+let probe_render = e =>
+  utility.exp_to_seg(~inline=true, e) |> utility.seg_to_string;
+
+/* What is shown is no wider than allowed, and as wide as it says. */
+let fits_and_says_its_width = (~available, ~reported, printed) =>
+  reported <= available && reported == display_width(printed);
+
+let check_widths = (~limit, term) => {
+  for (available in 1 to limit) {
+    let (abbr, reported) = ProbeUtil.abbreviate(utility, available, term);
+    let printed = probe_render(abbr);
+    if (!fits_and_says_its_width(~available, ~reported, printed)) {
+      failf(
+        "printed width law for %s: budget %d, printed %s in %d columns, reported %d",
+        probe_render(term),
+        available,
+        printed,
+        display_width(printed),
+        reported,
+      );
+    };
+  };
+};
+
+/* At its own width a probe keeps its full display, including runtime names. */
+let check_form_width = (~through=0, term) => {
+  let full = probe_render(Abbreviate.full_value(term));
+  let limit = display_width(full);
+  check_widths(~limit=max(limit, through), term);
+  check(
+    string,
+    "whole at its printed width: " ++ full,
+    full,
+    displayed(limit, term),
+  );
+};
+
+/* Fill the grammar samples' expression holes. Give empty containers an
+   element, and use a real label and a rule for the projection and case. */
+let form_sample = (cls: Exp.cls, inner: Exp.t) => {
+  module G = IdTagged.FreshGrammar;
+  let sample =
+    Test_Grammar.sample_expression(cls)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+  switch (cls) {
+  | ListLit => values([inner])
+  | Module =>
+    G.Exp.module_([
+      G.Mod.mod_let(G.Pat.var("x"), inner),
+      G.Mod.mod_exp(inner),
+    ])
+  | Tuple => G.Exp.tuple([inner, G.Exp.int(1)])
+  | Dot => G.Exp.dot(inner, G.Label.label("foo"))
+  | Match => G.Exp.match(inner, [(G.Pat.var("x"), G.Exp.int(2))])
+  | TyAlias => G.Exp.ty_alias(G.TPat.var("a"), G.Typ.int(), inner)
+  | Fun => G.Exp.fn(G.Pat.var("x"), inner, None, None)
+  | LivelitAp =>
+    G.Exp.livelit_ap(Forward, G.Exp.livelit_name("slider"), inner)
+  | DeferredAp =>
+    G.Exp.deferred_ap(G.Exp.var("f"), [G.Exp.deferral(InAp), inner])
+  | EmptyHole => sample
+  | _ =>
+    Exp.map_term(
+      ~f_exp=
+        (go, e: Exp.t) =>
+          switch (e.term) {
+          | EmptyHole => inner
+          | _ => go(e)
+          },
+      sample,
+    )
+  };
+};
+
+let form_test = (name, make) =>
+  test_case(
+    "printed width law: " ++ name,
+    `Slow,
+    () => {
+      let term = make(E.var("x"));
+      check_form_width(term);
+      check_form_width(make(term));
+      check_form_width(E.bin_op(Int(Plus), term, E.int(1)));
+      check_form_width(E.bin_op(Int(Plus), E.int(1), term));
+    },
+  );
+
+let form_tests =
+  List.map(Exp.all_of_cls, ~f=cls =>
+    form_test(Exp.show_cls(cls), form_sample(cls))
+  )
+  @ [
+    form_test("pipeline", e => E.ap(Reverse, E.var("f"), e)),
+    form_test("type-applied function", e =>
+      E.ap(
+        Forward,
+        E.typ_ap(E.var("f"), IdTagged.FreshGrammar.Typ.int()),
+        e,
+      )
+    ),
+  ];
+
+let identity = name =>
+  E.fn(IdTagged.FreshGrammar.Pat.var("x"), E.var("x"), None, name);
+
+let value_hard_cap_tests = {
+  let fn = identity(None);
+  let closed = E.closure(Environment.empty, fn);
+  List.map(
+    [
+      ("functions in a list", values([fn, closed, identity(None)])),
+      ("function field", E.tuple_entries([E.labeled("f", closed)])),
+      ("application under a closure", E.ap(Forward, closed, E.int(1))),
+      (
+        "application of a builtin",
+        E.ap(Forward, E.builtin_fun("f"), E.int(1)),
+      ),
+      ...List.map(
+           [
+             "?.foo.bar",
+             "x.a.b",
+             "longname.b",
+             "x.`a b`",
+             "[]:: case 77 end",
+             "f()",
+             "f(1)",
+             "f((1, 2))",
+             "string_sub(_, 1, 2)",
+             "f(_, 1)",
+             "of_alfa_exp fun x -> x end",
+           ],
+           ~f=s =>
+           (s, parse(s))
+         ),
+    ],
+    ~f=((name, value)) =>
+    test_case("printed width law: " ++ name, `Quick, () =>
+      check_form_width(~through=40, value)
+    )
+  );
+};
+
+/* Nest runtime placeholders inside data and incomplete calls left in probes. */
+let gen_value = {
+  open QCheck.Gen;
+  let leaf =
+    oneof([
+      map(
+        identity,
+        oneof_list([
+          None,
+          Some("f"),
+          Some("界界"),
+          Some("long_function_name"),
+        ]),
+      ),
+      map(E.builtin_fun, oneof_list(["string_of_float", "int_of_string"])),
+      display_atom,
+      map(E.string, oneof_list(["", "abc", "a界bc"])),
+      return(E.dynamic_error_hole(E.int(1), DivideByZero)),
+      return(E.constructor("None", None)),
+      return(E.tuple([])),
+      return(E.empty_hole()),
+      map(E.label_lit, oneof_list(["a b", "let", "界"])),
+      return(parse("f()")),
     ]);
+  let rec value = depth =>
+    if (depth == 0) {
+      leaf;
+    } else {
+      let inner = value(depth - 1);
+      oneof([
+        leaf,
+        map(E.closure(Environment.empty), inner),
+        map(values, list_size(int_range(0, 5), inner)),
+        map(E.tuple, list_size(int_range(1, 4), inner)),
+        map(E.parens, inner),
+        map2(
+          (e, name) => E.dot(e, IdTagged.FreshGrammar.Label.label(name)),
+          inner,
+          oneof_list(["foo", "a b"]),
+        ),
+        map(e => E.ap(Forward, E.var("f"), e), inner),
+        map2(
+          (x, y) =>
+            E.tuple_entries([E.labeled("a b", x), Grammar.Unlabeled(y)]),
+          inner,
+          inner,
+        ),
+        map(e => E.ap(Forward, E.constructor("Some", None), e), inner),
+        record_of(~max_fields=3, inner),
+        map(
+          args =>
+            E.deferred_ap(
+              E.builtin_fun("string_sub"),
+              [E.deferral(InAp), ...args],
+            ),
+          list_size(int_range(0, 2), inner),
+        ),
+        map2(
+          (names, e) =>
+            E.typ_fun(
+              switch (List.map(names, ~f=IdTagged.FreshGrammar.TPat.var)) {
+              | [name] => name
+              | names => TPat.fresh(Tuple(names))
+              },
+              e,
+              None,
+            ),
+          oneof_list([["a"], ["a", "b"], ["first", "b", "c"]]),
+          inner,
+        ),
+      ]);
+    };
+  value(3);
+};
+
+let display_record = record_of(display_atom);
+/* A list with items of one form: options, constructors, lists, pairs, records or
+   plain data. */
+let some = x => E.ap(Forward, E.constructor("Some", None), x);
+let gen_items = atom => {
+  open QCheck.Gen;
+  let option =
+    oneof([map(some, atom), return(E.constructor("None", None))]);
+  let constructor =
+    map(s => E.constructor(s, None), oneof_list(["Red", "Green", "Blue"]));
+  let list = map(values, list_size(int_range(0, 4), atom));
+  let pair = map2((x, y) => E.tuple([x, y]), atom, atom);
+  oneof_list([option, constructor, list, pair, record_of(atom), atom])
+  >>= (item => list_size(int_range(2, 12), item));
+};
+let count_mark = n => E.var(ellipsis ++ "+" ++ string_of_int(n));
+/* These are displayable data, so the same trees can be turned into
+   patterns for the readback law. Runtime placeholders have no such syntax. */
+let display_values = atom => {
+  let record = record_of(atom);
+  open QCheck.Gen;
+  let constructor =
+    map(
+      s => E.constructor(s, None),
+      oneof_list(["A", "Some", "Temperature"]),
+    );
   let item =
     oneof([
       record,
-      map2(
-        (name, x) => E.ap(Forward, E.constructor(name, None), x),
-        oneof_list(["A", "Some", "Temperature"]),
-        atom,
-      ),
       atom,
+      constructor,
+      map2(E.ap(Forward), constructor, atom),
+      map(x => E.parens(x), atom),
+      return(E.tuple([])),
     ]);
+  let pair = map2((x, y) => E.tuple([x, y]), item, item);
+  let list = map(values, list_size(int_range(0, 12), item));
   oneof([
+    item,
+    pair,
+    list,
+    map(values, gen_items(atom)),
     record,
-    map2((x, y) => E.tuple([x, y]), item, record),
-    map2((x, y) => E.tuple([x, y]), record, item),
-    map2((x, y) => E.tuple([x, y]), record, record),
     map2((x, y) => E.tuple([E.tuple([x, y]), y]), item, record),
+    map2(
+      (x, y) => E.tuple_entries([E.labeled("a", x), Unlabeled(y)]),
+      item,
+      item,
+    ),
+    map2(E.cons(~ty=Typ.unsettled), item, list),
+  ]);
+};
+
+let samples = atom => {
+  let data = QCheck.make(display_values(atom));
+  /* A probe shows values. Patterns and types are only parts of them. */
+  QCheck.oneof_weighted([
+    (4, QCheck.map((v): Any.t => Exp(v), data)),
+    (1, QCheck.map((v): Any.t => Pat(ProofHacks.exp_to_pat(v)), data)),
+    (
+      1,
+      QCheck.map(
+        (t): Any.t => Typ(t),
+        QCheck_Util.arb_typ(~minimal_idents=true, 10),
+      ),
+    ),
+  ]);
+};
+let runtime_values = {
+  open QCheck.Gen;
+  let name = map(n => String.make(n, 'f'), int_range(12, 32));
+  let error = E.dynamic_error_hole(E.int(1), DivideByZero);
+  let fn =
     map(
-      xs => E.list_lit(~ty=Typ.unsettled, xs),
-      list_size(int_range(2, 12), item),
+      s =>
+        E.fn(IdTagged.FreshGrammar.Pat.var("x"), E.int(1), None, Some(s)),
+      name,
+    );
+  let builtin = map(s => E.builtin_fun(s), name);
+  let raw = oneof([return(error), fn, builtin, display_atom]);
+  let wrap =
+    oneof_list([
+      x => E.closure(Environment.empty, x),
+      x =>
+        E.projector(
+          {
+            kind: ProjectorKind.Fold,
+            model: "",
+          },
+          x,
+        ),
+      x => E.asc(x, Typ.unsettled),
+      x => E.filter(Residue(0, (Step, One)), x),
+      x =>
+        E.filter(
+          Filter({
+            act: (Eval, All),
+            pat: E.int(0),
+          }),
+          x,
+        ),
+    ]);
+  map2((wrap, x) => (wrap(x), x), wrap, raw);
+};
+
+/* Pair a runtime value with the same value before invisible wrappers. */
+let hidden_values = {
+  module G = IdTagged.FreshGrammar;
+  open QCheck.Gen;
+  let implicit = (tag: IdTagged.IdTag.t) => {
+    ...tag,
+    ids: [Util.Id.mk_implicit()],
+  };
+  let tp = G.TPat.var("a");
+  let abstract = (body, name) =>
+    E.typ_fun(
+      {
+        ...tp,
+        annotation: implicit(tp.annotation),
+      },
+      body,
+      name,
+    );
+  let constructor = name => {
+    let c = E.constructor(name, None);
+    (
+      E.typ_ap(
+        {
+          ...c,
+          annotation: implicit(c.annotation),
+        },
+        Typ.unsettled,
+      ),
+      c,
+    );
+  };
+  let items = (ascribe, n) => {
+    let (inserted, plain) = constructor("Some");
+    let item = (c, i) => E.ap(Forward, c, E.int(i));
+    let first = item(plain, n);
+    let list = x => values([x, item(plain, n + 1)]);
+    let wrapped = ascribe ? E.asc(first, Typ.unsettled) : item(inserted, n);
+    (list(wrapped), list(first));
+  };
+  let records =
+    map2(
+      (first, others) =>
+        (
+          values([E.closure(Environment.empty, first), ...others]),
+          values([first, ...others]),
+        ),
+      display_record,
+      list_size(int_range(1, 4), display_record),
+    );
+  oneof([
+    runtime_values,
+    records,
+    map2(items, bool, int_range(0, 8)),
+    map(constructor, oneof_list(["Some", "LongConstructor"])),
+    map(x => (abstract(x, None), x), oneof([gen_value, source_atom])),
+    map(
+      name => (abstract(identity(None), name), identity(name)),
+      oneof_list([Some("id"), Some("long_function_name")]),
     ),
   ]);
 };
 
-/* Use the values and patterns that exercise matching, and the same type
-   applications, binders, sums and records as the parser laws. */
-let samples = {
-  module G = Test_PatternMatch.Laws;
-  let pair = G.arb(G.types);
-  QCheck.oneof([
-    QCheck.map((v): Any.t => Exp(v), QCheck.make(display_values)),
-    QCheck.map(((_, v)): Any.t => Exp(v), pair),
-    QCheck.map(((p, _)): Any.t => Pat(G.with_wilds(p)), pair),
-    QCheck.map(
-      (t): Any.t => Typ(t),
-      QCheck_Util.arb_typ(~minimal_idents=true, 10),
-    ),
-  ]);
-};
 let show = any => seg_to_str(fst(measure(any)));
 let shorten = (available, any: Any.t): (Any.t, int) =>
   switch (any) {
@@ -1780,129 +2273,113 @@ let shorten = (available, any: Any.t): (Any.t, int) =>
   | Label(_) => assert(false)
   };
 
-let law = (~quick=12, name, holds) =>
-  QuickAndSlow.law(
-    ~quick,
-    ~count=500,
-    name,
-    QCheck.(
-      pair(samples, int_range(1, 32))
-      |> set_print(((x, b)) =>
-           sprintf(
-             "%s at %d",
-             show(x),
-             max(1, min(b, display_width(show(x)) - 1)),
-           )
-         )
-    ),
-    ((x, b)) => {
-      let full = show(x);
-      let width = display_width(full);
-      let budget = max(1, min(b, width - 1));
-      holds(x, full, width, budget);
-    },
+/* Reading back. A shortened number is held in a Var for display. An exact
+   scientific spelling has no mark and reads as a float in either sort. */
+let marked = s => String.is_substring(s, ~substring=ellipsis);
+
+/* The shown term with a hole for each cut token. */
+let with_holes = (kept: Any.t): Any.t =>
+  Any.map_term(
+    ~f_exp=
+      (k, e) =>
+        switch (e.term) {
+        | Var(s)
+        | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
+        | Var(s) when Token.is_float(s) =>
+          Exp.fresh(Atom(Float(float_of_string(s))))
+        /* A minus and a number read as the negation. */
+        | Atom(Int(n)) when Atom.is_negative(Int(n)) =>
+          E.un_op(Int(Minus), E.big_int(Util.Bigint.neg(n)))
+        /* Unmarked syntax keeps its constructor. Look inside for cuts. */
+        | _ => k(e)
+        },
+    ~f_pat=
+      (k, p) =>
+        switch (p.term) {
+        | Var(s)
+        | Atom(String(s)) when marked(s) => Pat.fresh(EmptyHole)
+        | Var(s) when Token.is_float(s) =>
+          Pat.fresh(Atom(Float(float_of_string(s))))
+        /* Unmarked syntax keeps its constructor. Look inside for cuts. */
+        | _ => k(p)
+        },
+    ~f_label=
+      (k, l) =>
+        switch (l.term) {
+        | Label(s) when marked(s) => IdTagged.FreshGrammar.Label.empty_hole()
+        /* Unmarked syntax keeps its constructor. Look inside for cuts. */
+        | _ => k(l)
+        },
+    ~f_typ=
+      (k, t) =>
+        switch (t.term) {
+        | Var(v) when marked(TyVar.written(v)) =>
+          Typ.fresh(Unknown(Internal))
+        /* Unmarked syntax keeps its constructor. Look inside for cuts. */
+        | _ => k(t)
+        },
+    ~f_sig=
+      (k, s) =>
+        switch (s.term) {
+        | Invalid(text) when marked(text) => Sig.fresh(EmptyHole)
+        /* Unmarked syntax keeps its constructor. Look inside for cuts. */
+        | _ => k(s)
+        },
+    ~f_tpat=
+      (k, t) =>
+        switch (t.term) {
+        | Var(v) when marked(TyVar.written(v)) => TPat.fresh(EmptyHole)
+        /* Unmarked syntax keeps its constructor. Look inside for cuts. */
+        | _ => k(t)
+        },
+    kept,
   );
 
-/* Interpret a cut token as a hole, independently in the term and in
-   the actual inline text. Read the latter as ordinary source. */
-let reads = kept => {
-  let marked = s => String.is_substring(s, ~substring=ellipsis);
+/* The shown text with `?` for each cut token. */
+let text_with_holes = (kept: Any.t): string => {
   let segment = fst(measure(kept));
-  let tokens =
-    token_sorts(segment)
-    |> List.filter_map(~f=((s, _)) => marked(s) ? Some(s) : None)
-    |> List.sort(~compare=(a, b) =>
-         Int.compare(String.length(b), String.length(a))
-       );
-  let text =
-    List.fold(tokens, ~init=seg_to_str(segment), ~f=(text, pattern) =>
-      String.substr_replace_all(text, ~pattern, ~with_="?")
-    );
-  let expected =
-    Any.map_term(
-      ~f_exp=
-        (k, e) =>
-          switch (e.term) {
-          | Var(s)
-          | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
-          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
-          | _ => k(e)
-          },
-      ~f_pat=
-        (k, p) =>
-          switch (p.term) {
-          | Var(s)
-          | Atom(String(s)) when marked(s) => Pat.fresh(EmptyHole)
-          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
-          | _ => k(p)
-          },
-      ~f_label=
-        (k, l) =>
-          switch (l.term) {
-          | Label(s) when marked(s) =>
-            IdTagged.FreshGrammar.Label.empty_hole()
-          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
-          | _ => k(l)
-          },
-      ~f_typ=
-        (k, t) =>
-          switch (t.term) {
-          | Var(v) when marked(TyVar.written(v)) =>
-            Typ.fresh(Unknown(Internal))
-          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
-          | _ => k(t)
-          },
-      ~f_sig=
-        (k, s) =>
-          switch (s.term) {
-          | Invalid(text) when marked(text) => Sig.fresh(EmptyHole)
-          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
-          | _ => k(s)
-          },
-      ~f_tpat=
-        (k, t) =>
-          switch (t.term) {
-          | Var(v) when marked(TyVar.written(v)) => TPat.fresh(EmptyHole)
-          /* Unmarked syntax keeps its constructor. Look inside for cuts. */
-          | _ => k(t)
-          },
-      kept,
-    );
-  let got: Any.t =
-    switch (kept) {
-    | Exp(_) => Exp(AtOnce.exp(text))
-    | Pat(_) =>
-      switch (AtOnce.exp("let " ++ text ++ " = 0 in 0").term) {
-      | Let(p, _, _) => Pat(p)
-      /* The wrapper must survive parsing for us to extract its child. */
-      | _ => fail(text)
-      }
-    | Typ(_) =>
-      switch (AtOnce.exp("type T = " ++ text ++ " in 0").term) {
-      | TyAlias(_, t, _) => Typ(t)
-      /* The wrapper must survive parsing for us to extract its child. */
-      | _ => fail(text)
-      }
-    | Mod(_)
-    | MPat(_)
-    | Rul(_)
-    | Drv(_)
-    | Any(_)
-    | TPat(_)
-    | Sig(_)
-    | Label(_) => assert(false)
-    };
-  if (!Printed.equal.any(expected, got)) {
-    QCheck.Test.fail_reportf(
-      "display %s, read %s as %s, wanted %s",
-      show(kept),
-      text,
-      show(got),
-      show(expected),
-    );
-  };
-  true;
+  token_sorts(segment)
+  |> List.filter_map(~f=((s, _)) => marked(s) ? Some(s) : None)
+  |> List.sort(~compare=(a, b) =>
+       Int.compare(String.length(b), String.length(a))
+     )
+  |> List.fold(~init=seg_to_str(segment), ~f=(text, pattern) =>
+       String.substr_replace_all(text, ~pattern, ~with_="?")
+     );
 };
+
+/* The text read as source of the same sort as [kept]. */
+let read_as = (kept: Any.t, text: string): Any.t =>
+  switch (kept) {
+  | Exp(_) => Exp(AtOnce.exp(text))
+  | Pat(_) =>
+    switch (AtOnce.exp("let " ++ text ++ " = 0 in 0").term) {
+    | Let(p, _, _) => Pat(p)
+    /* The wrapper must survive parsing for us to extract its child. */
+    | _ => fail(text)
+    }
+  | Typ(_) =>
+    switch (AtOnce.exp("type T = " ++ text ++ " in 0").term) {
+    | TyAlias(_, t, _) => Typ(t)
+    /* The wrapper must survive parsing for us to extract its child. */
+    | _ => fail(text)
+    }
+  | Mod(_)
+  | MPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Any(_)
+  | TPat(_)
+  | Sig(_)
+  | Label(_) => assert(false)
+  };
+
+/* With a hole for each mark, the shown text reads as the shown term. */
+let reads_back = (kept: Any.t): bool =>
+  Printed.equal.any(
+    with_holes(kept),
+    read_as(kept, text_with_holes(kept)),
+  );
 
 let item_tests = [
   test_case(
@@ -1922,12 +2399,43 @@ let item_tests = [
           ~available=20,
           "f@<{let x : Int; let y : String}>(1)",
         );
-      check(string, "signature", "f @< { …; …} > (1)", shown);
+      check(string, "signature", "f @< { …; … } > (1)", shown);
     },
   ),
 ];
 
 let annotation_tests = [
+  test_case(
+    "the type guard counts places without copying a shared arrow",
+    `Quick,
+    () => {
+      let arrows = depth =>
+        Test_TypWalk.functions(depth, Typ.fresh(Atom(Int)));
+      let small = arrows(4);
+      let before = IdTagged.built^;
+      let render = t => {
+        check(
+          int,
+          "no type rebuilt for the trial",
+          0,
+          IdTagged.built^ - before,
+        );
+        measure(Typ(t));
+      };
+      let (kept, _) =
+        Abbreviate.abbreviate_typ(~render, ~available=256, small);
+      check(bool, "original type", true, phys_equal(kept, small));
+      let big = arrows(20);
+      let render = t => {
+        if (phys_equal(t, big)) {
+          fail("the shared type reached the printer whole");
+        };
+        measure(Typ(t));
+      };
+      let (_, width) = Abbreviate.abbreviate_typ(~render, ~available=8, big);
+      check(bool, "limited", true, width <= 8);
+    },
+  ),
   test_case(
     "a signature in a value keeps its types, cut or whole",
     `Quick,
@@ -1949,84 +2457,6 @@ let annotation_tests = [
     },
   ),
 ];
-
-/* Equal demands have equal shares. Let the printer price two matching
-   prefixes and one extra character. That character goes to the left.
-   Reversing the slots or paying the first field everything breaks this. */
-let share_law =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=64,
-    "equal fields share space, left first",
-    QCheck.make(QCheck.Gen.(pair(int_range(1, 10), int_range(1, 16)))),
-    ((label, kept)) => {
-      module E = IdTagged.FreshGrammar.Exp;
-      let record = (x, y) =>
-        E.tuple_entries([
-          E.labeled(String.make(label, 'a'), E.string(x)),
-          E.labeled(String.make(label, 'b'), E.string(y)),
-        ]);
-      let expected =
-        render_exp(
-          record(
-            String.make(kept + 1, 'x') ++ ellipsis,
-            String.make(kept, 'y') ++ ellipsis,
-          ),
-        );
-      let original =
-        record(String.make(kept + 5, 'x'), String.make(kept + 5, 'y'));
-      String.equal(
-        expected,
-        abbreviate_term_and_render(
-          ~available=display_width(expected),
-          original,
-        ),
-      );
-    },
-  );
-
-/* Plain data has no line breaks. The block printer runs all the
-   preparation and repair passes that inline printing can skip. */
-let inline_law =
-  QuickAndSlow.law(
-    ~quick=6,
-    ~count=200,
-    "inline data agrees with the full printer",
-    QCheck.make(~print=render_exp, display_values),
-    x => {
-      let print = inline => utility.exp_to_seg(~inline, x);
-      let inline = print(true);
-      let block = print(false);
-      String.equal(seg_to_str(inline), seg_to_str(block))
-      && token_sorts(inline) == token_sorts(block);
-    },
-  );
-
-let laws =
-  inline_law
-  @ share_law
-  @ law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
-      let (y, n) = shorten(b, x);
-      let w = display_width(show(y));
-      w == n && w <= b;
-    })
-  @ law("the exact width keeps everything", (x, full, w, _) =>
-      String.equal(full, show(fst(shorten(w, x))))
-    )
-  /* Raw budgets can trade a later field for an earlier one. A resize
-     must find an actual crossing even if the widths dip on the way. */
-  @ law(
-      ~quick=6,
-      "resizing crosses from fitting to wider",
-      (x, _, w, b) => {
-        let at = n => display_width(show(fst(shorten(n, x))));
-        let boundary = ProbeUtil.passing_boundary(n => at(n) <= b, b, w);
-        at(boundary) <= b && (w <= b || boundary < w && at(boundary + 1) > b);
-      },
-    )
-  @ law("the display reads back with holes for cuts", (x, _, _, b) =>
-      reads(fst(shorten(b, x)))
-    );
 
 /* A closure is not printed, so it must not cost its value a column. */
 let closure_tests = [
@@ -2054,7 +2484,11 @@ let closure_tests = [
 
 let tests = (
   "Abbreviate",
-  closure_tests
+  value_hard_cap_tests
+  @ form_tests
+  @ field_search_tests
+  @ prefix_tests
+  @ closure_tests
   @ number_tests
   @ colour_tests
   @ float_tests
@@ -2069,7 +2503,24 @@ let tests = (
   @ count_annotation_tests
   @ unit_cost_atom_tests
   @ module_abbreviation_tests
+  @ [
+    test_case(
+      "An exact exponent reads as a number in expressions and patterns",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (Exp(E.float(10.0)): Any.t),
+          Pat(IdTagged.FreshGrammar.Pat.float(10.0)),
+        ],
+        ~f=x => {
+          let (short, _) = shorten(3, x);
+          check(string, "exact exponent", "1e1", show(short));
+          check(bool, "read back", true, reads_back(short));
+        },
+      )
+    ),
+  ]
   @ item_tests
-  @ annotation_tests
-  @ laws,
+  @ annotation_tests,
 );

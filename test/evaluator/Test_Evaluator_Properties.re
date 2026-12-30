@@ -6,9 +6,9 @@ open Poly;
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 let qcheck_evaluator_does_not_crash_test =
-  QCheck.Test.make(
-    ~name="Evaluator does not crash",
+  QuickAndSlow.law(
     ~count=10000,
+    "Evaluator does not crash",
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (
@@ -59,11 +59,27 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
+/* The result with every cast in it run as far as it goes. A branch of an if
+   that is never decided is not evaluated, so one form may have a cast there
+   that the other has already run. One that goes into the body of a let, a rule
+   or a sequence is left there, so what a cast gave is gone through again. */
+let rec with_casts_run = (result: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, d) => {
+        let d = continue(d);
+        let d' = Ascriptions.transition_multiple(d);
+        phys_equal(d', d) ? d : with_casts_run(d');
+      },
+    result,
+  );
+
 type stepped = {
   elaborated: Exp.t,
   /* None if the evaluator took too many steps */
   evaluated: option(Exp.t),
-  /* None if either did */
+  /* None if the stepper did, or the evaluator with no fault; alone if the
+     evaluator runs on where the stepper does not */
   stepped: option(Exp.t),
 };
 
@@ -71,36 +87,55 @@ type stepped = {
    most `max_steps`: the stepper takes far longer for each. */
 let evaluated_and_stepped = (~max_steps, ~choose=?, uexp: Exp.t): stepped => {
   let elaborated = elaborate(uexp);
-  /* The evaluator's limit is of its bounces, many for each step. */
-  let step_limit = 100 * max_steps;
-  switch (
+  let evaluate = (~step_limit) =>
     Evaluator.evaluate_and_limit(
       ~env=Builtins.env_init,
       ~step_limit,
       elaborated,
-    )
-  ) {
-  | LimitedCompleted((evaluated, { step_count, _ }))
-      when step_count <= max_steps =>
-    /* As StepperView does. The two do not count alike, but neither takes many
-       times as many. */
+    );
+  let step = (~max_size=?, ~step_limit, ()) => {
+    /* As StepperView does. */
     let program = Substitution.in_exp(Builtins.env_init, elaborated);
-    let step_limit = 10 * max_steps;
-    let stepped =
-      switch (full_small_step_reduction(~step_limit, ~choose?, program)) {
-      | LimitedCompleted((stepped, _)) => Some(stepped)
-      | StepLimitExceeded => None
-      };
-    {
+    switch (
+      full_small_step_reduction(~step_limit, ~max_size?, ~choose?, program)
+    ) {
+    | LimitedCompleted((stepped, _)) => Some(stepped)
+    | StepLimitExceeded => None
+    };
+  };
+  let too_long = {
+    elaborated,
+    evaluated: None,
+    stepped: None,
+  };
+  /* The evaluator's limit is of its bounces, many for each step. */
+  let step_limit = 100 * max_steps;
+  switch (evaluate(~step_limit)) {
+  | LimitedCompleted((evaluated, { step_count, _ }))
+      when step_count <= max_steps => {
       elaborated,
       evaluated: Some(evaluated),
-      stepped,
-    };
-  | LimitedCompleted(_)
-  | StepLimitExceeded => {
-      elaborated,
-      evaluated: None,
-      stepped: None,
+      /* The two do not count alike, but neither takes many times as many. */
+      stepped: step(~step_limit=10 * max_steps, ()),
+    }
+  | LimitedCompleted(_) => too_long
+  /* With CHOOSE the stepper may well finish where the evaluator does not, as a
+     definition that runs on may not be needed. */
+  | StepLimitExceeded when Option.is_some(choose) => too_long
+  | StepLimitExceeded =>
+    /* Fewer steps, as most of these programs have no end, and many grow. */
+    switch (step(~max_size=10000, ~step_limit=max_steps, ())) {
+    | None => too_long
+    | Some(_) as stepped =>
+      /* It may only have needed more bounces for a step than most. */
+      switch (evaluate(~step_limit=10 * step_limit)) {
+      | LimitedCompleted(_) => too_long
+      | StepLimitExceeded => {
+          elaborated,
+          evaluated: None,
+          stepped,
+        }
+      }
     }
   };
 };
@@ -112,11 +147,11 @@ type compared = {
   count: stepped => unit,
 };
 let count_compared = (): compared => {
-  let both = what => (
-    QuickAndSlow.aim(what),
+  let both = (~minimum=0, what) => (
+    QuickAndSlow.aim(~minimum, what),
     QuickAndSlow.aim(what ++ " with a quantifier left out"),
   );
-  let (compared, compared_left_out) = both("compared");
+  let (compared, compared_left_out) = both(~minimum=100, "compared");
   let (too_long, too_long_left_out) = both("too long");
   {
     aims: [compared, compared_left_out, too_long, too_long_left_out],
@@ -132,10 +167,13 @@ let count_compared = (): compared => {
   };
 };
 
-let check_same_result =
+/* With the casts that are left, once those in what is not evaluated are run. */
+let check_same_result = (~parts=Fn.id, stepped, evaluated) =>
   check(
-    testable_ignoring_ascriptions,
+    testable_core_exp,
     "Small step reduction and big step reduction are equal",
+    parts(with_casts_run(stepped)),
+    parts(with_casts_run(evaluated)),
   );
 
 /* The result without the parts that are not evaluated: the bodies of functions
@@ -144,9 +182,18 @@ let evaluated_parts = (result: Exp.t): Exp.t => {
   let not_run: Exp.t = Exp.fresh(EmptyHole);
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
     switch (e.term) {
-    | Fun(_)
-    | TypFun(_)
-    | FixF(_) => not_run
+    | Fun(p, _, t, name) => {
+        ...e,
+        term: Fun(p, not_run, t, name),
+      }
+    | TypFun(tp, _, name) => {
+        ...e,
+        term: TypFun(tp, not_run, name),
+      }
+    | FixF(p, _, env) => {
+        ...e,
+        term: FixF(p, not_run, env),
+      }
     | If(condition, _, _) =>
       continue({
         ...e,
@@ -211,7 +258,9 @@ let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
         check_result(evaluated);
       | { evaluated: Some(_), stepped: None, _ } =>
         fail("the stepper took too many steps")
-      | { evaluated: None, _ } => ()
+      | { evaluated: None, stepped: Some(_), _ } =>
+        fail("the evaluator took too many steps, and the stepper did not")
+      | { evaluated: None, stepped: None, _ } => ()
       };
       true;
     },
@@ -224,7 +273,8 @@ let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
    without these; `stepper_law` compares them. The steps are drawn from `seed`. */
 let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
   let compared = count_compared();
-  let other = QuickAndSlow.aim("took a step that is not the first");
+  let other =
+    QuickAndSlow.aim(~minimum=5, "took a step that is not the first");
   QuickAndSlow.law(
     ~quick,
     ~count,
@@ -234,18 +284,8 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
       pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
     ),
     ((exp, seed)) => {
-      let state = Stdlib.Random.State.make([|seed|]);
       let others = ref(0);
-      let choose = steps =>
-        if (List.is_empty(steps)) {
-          None;
-        } else {
-          let n = Stdlib.Random.State.int(state, List.length(steps));
-          if (n > 0) {
-            incr(others);
-          };
-          List.nth(steps, n);
-        };
+      let choose = choose_step(seed, others);
       let result = evaluated_and_stepped(~max_steps=300, ~choose, exp);
       compared.count(result);
       switch (result) {
@@ -253,10 +293,7 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
         if (others^ > 0) {
           QuickAndSlow.reach(other);
         };
-        check_same_result(
-          evaluated_parts(stepped),
-          evaluated_parts(evaluated),
-        );
+        check_same_result(~parts=evaluated_parts, stepped, evaluated);
         check_result(evaluated);
       /* What is put in many places before it has its value can take any number
          of steps. */
@@ -269,17 +306,31 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
-  /* Without the known faults below, for which a type function that is in a module
-     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
       size: 2,
     });
+  /* Without the known faults of a `theorem` that has no name and of `forall` */
+  let without_known_faults =
+    Exp.map_term(~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Theorem({ term: Var(_), _ }, _, _) => continue(e)
+      | Theorem(_, statement, body) =>
+        continue({
+          ...e,
+          term: Theorem(Pat.fresh(Var("t")), statement, body),
+        })
+      | Forall(_, body) => continue(body)
+      /* No other form has these faults. */
+      | _ => continue(e)
+      }
+    );
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  let expressions =
+    QCheck_Util.arb_exp(~minimal_idents=true, 10)
+    |> QCheck.map(~rev=Fn.id, without_known_faults);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -289,70 +340,72 @@ let stepper_laws = {
     "programs that run",
     programs,
   )
-  @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
+  @ stepper_law(~quick=30, ~count=10000, "any expressions", expressions)
   @ any_step_law(
-      ~quick=2,
+      ~quick=1,
       ~count=600,
       ~check_result=check_type_applications_taken,
       "programs that run",
       programs,
     )
-  @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
+  @ any_step_law(~quick=40, ~count=10000, "any expressions", expressions);
 };
 
 let known_faults = {
-  let gives = (expected, src) =>
-    Equality.ignoring_ascriptions.exp(
-      evaluate(elaborate(parse_exp(src))),
-      parse_exp(expected),
-    );
-  [
-    /* The member is matched with the field, as if by an annotation. Repaired by
-       the new modules. */
-    known_fault("a member with the name of its value's only field", () =>
-      gives("3", "module M = { let a = (a=3) } in M.a.a")
-    ),
-    /* Test_TypeSafety has the law that a step keeps the type, for programs
-       without `?`. */
-    known_fault(
-      "a step makes the type of a tuple with a hole less precise", () =>
-      List.for_all(["(_=?, ())", "[(), []].x"], ~f=src =>
-        switch (types_over_a_step(parse_exp(src))) {
-        | Some((before, after)) =>
-          Typ.is_more_precise(Ctx.empty, after, before)
-        | None => true
-        }
+  let steps_to_its_value = src =>
+    switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
+    | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+      Alcotest.equal(
+        testable_core_exp,
+        with_casts_run(stepped),
+        with_casts_run(evaluated),
       )
+    | { evaluated: None, _ }
+    | { stepped: None, _ } => false
+    };
+  [
+    /* TODO: the evaluator leaves these two as they are, without the
+       environment, so that `y` has no value there (Transition's Theorem and
+       Forall). The stepper has put it in. */
+    known_fault("a theorem without a name loses its variables", () =>
+      steps_to_its_value("let y = 1 in theorem _ = y in y")
     ),
-    /* So is a module that is the only member of one of its own name. Repaired
-       by the new modules. */
-    known_fault("a module in a module of the same name", () =>
-      gives("1", "module M = { module M = { let a = 1 } } in M.M.a")
+    known_fault("a forall loses its variables", () =>
+      steps_to_its_value("let y = 1 in forall x -> y")
     ),
   ];
 };
 
-/* The result with every cast in it run as far as it goes. A branch of an if
-   that is never decided is not evaluated, so one form may have a cast there
-   that the other has already run. One that goes into the body of a let, a rule
-   or a sequence is left there, so what a cast gave is gone through again. */
-let with_casts_run = (result: Evaluator.limited_result) => {
-  let rec run = d =>
-    Exp.map_term(
-      ~f_exp=
-        (continue, d) => {
-          let d = continue(d);
-          let d' = Ascriptions.transition_multiple(d);
-          phys_equal(d', d) ? d : run(d');
-        },
-      d,
-    );
-  switch (result) {
-  | LimitedCompleted((d, state)) =>
-    Evaluator.LimitedCompleted((run(d), state))
-  | StepLimitExceeded => StepLimitExceeded
-  };
-};
+/* Besides the type on the term itself, recheck what the editor
+   shows after a step on these incomplete programs. */
+let recheck_steps = [
+  test_case("a hole in a tuple keeps its explicit nonlabel", `Quick, () =>
+    List.iter(
+      [
+        "_=?, ()",
+        "_=?, _=1",
+        "_=?, _=?",
+        "_=?, a=1",
+        "_=1, ?",
+        "(_=?) ... (_=1)",
+        "(a=1) ... (_=?)",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+  test_case("a step keeps the list type in a column projection", `Quick, () =>
+    List.iter(
+      [
+        "[(), []].x",
+        "[(), [1]].x",
+        "[(), 1].x",
+        "[true, []].x",
+        "[(x=1), []].x",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+];
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -405,11 +458,17 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
     | (StepLimitExceeded as result, StepLimitExceeded)
     | (LimitedCompleted(_) as result, LimitedCompleted(_) | StepLimitExceeded) => result
     };
+  let casts_run = (result: Evaluator.limited_result) =>
+    switch (result) {
+    | LimitedCompleted((d, state)) =>
+      Evaluator.LimitedCompleted((with_casts_run(d), state))
+    | StepLimitExceeded => StepLimitExceeded
+    };
   {
     ascription,
     let_form,
-    ascription_result: with_casts_run(ascription_result),
-    let_result: with_casts_run(let_result),
+    ascription_result: casts_run(ascription_result),
+    let_result: casts_run(let_result),
   };
 };
 
@@ -471,9 +530,9 @@ let is_quantified_by_let = (typ: Typ.t): bool =>
   };
 
 let qcheck_pattern_equivalence_test =
-  QCheck.Test.make(
-    ~name="Pattern equivalence",
+  QuickAndSlow.law(
     ~count=1000,
+    "Pattern equivalence",
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
@@ -620,24 +679,18 @@ let pattern_equivalence_undecided_test =
    evaluator has no context to look an alias up in, so one left in a cast
    leaves the value stuck behind it. */
 let cast_to_alias_law = {
-  let compared = QuickAndSlow.aim("compared");
-  let named = QuickAndSlow.aim("with an alias in the type");
-  let of_module = QuickAndSlow.aim("with one of a module");
+  let compared = QuickAndSlow.aim(~minimum=100, "compared");
+  let named = QuickAndSlow.aim(~minimum=20, "with an alias in the type");
+  let of_module = QuickAndSlow.aim(~minimum=1, "with one of a module");
   /* One that is stuck, as at a label that is a hole, can have casts in it, and
      keeps another around it. */
-  let has_cast = (e: Exp.t): bool => {
-    let found = ref(false);
-    let f_exp = (continue, e: Exp.t) => {
-      switch (e.term) {
-      | Asc(_) => found := true
+  let has_cast =
+    Programs.has(
+      fun
+      | Asc(_) => true
       /* No other form is a cast. */
-      | _ => ()
-      };
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, e));
-    found^;
-  };
+      | _ => false,
+    );
   QuickAndSlow.law(
     ~quick=10,
     ~count=300,
@@ -650,8 +703,6 @@ let cast_to_alias_law = {
       Programs.gen_typed({
         ...Programs.running,
         shadows: true,
-        /* See the known faults. */
-        own_label: false,
         quantifiers: false,
       }),
     ),
@@ -725,7 +776,8 @@ let kinds_decided = (exp: Exp.t): list(string) => {
    `number`, and Float is written for Int, so a step puts literals where
    another type is expected of them. */
 let numbers_are_decided_once_test =
-    (~speed_level, ~count, ~number, ~steps, name, bodies) =>
+    (~speed_level, ~count, ~number, ~steps, name, bodies) => {
+  let number = lazy(parse_exp(number));
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -753,17 +805,21 @@ let numbers_are_decided_once_test =
           );
         let program =
           IdTagged.FreshGrammar.(
-            Exp.let_(Pat.var("n"), parse_exp(number), body)
+            Exp.let_(Pat.var("n"), Lazy.force(number), body)
           );
         let rec keeps_kinds = (~steps, term: Exp.t) => {
           let (_, again) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
-          check(
-            list(string),
-            "kinds in " ++ QCheck_Util.show_core_exp(term),
-            kinds_decided(term),
-            kinds_decided(again),
-          );
+          let before = kinds_decided(term);
+          let after = kinds_decided(again);
+          if (!List.equal(String.equal, before, after)) {
+            failf(
+              "kinds in %s changed from [%s] to [%s]",
+              QCheck_Util.show_core_exp(term),
+              String.concat(~sep=", ", before),
+              String.concat(~sep=", ", after),
+            );
+          };
           if (steps > 0) {
             Option.iter(
               single_step(term),
@@ -776,6 +832,7 @@ let numbers_are_decided_once_test =
       },
     ),
   );
+};
 
 /* The first draw of the deeper programs takes more than a second. */
 let numbers_are_decided_once_tests = [
@@ -830,15 +887,16 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* A written test keeps its id. As in perf_incr, a site absent from the
-   source has no stable key across runs (see written_ids). */
+/* Every report belongs to the written test, including after reuse. */
 let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
   result,
   tests:
     List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
       (
         {
-          SameResults.key: Id.Set.mem(ids, id) ? Id.show(id) : "none",
+          SameResults.key:
+            Id.Set.mem(ids, id)
+              ? Id.show(id) : fail("a test report has no source site"),
           name: () => "the test " ++ Id.show(id),
         },
         reports,
@@ -861,9 +919,8 @@ let check_incremental_runs =
          make a program that does not end: then neither way may come to a
          result, and the programs after it are not run. */
       ~may_diverge=false,
-      ~check_entries=true,
-      /* Called with what each run with a cache left, once it is compared */
-      ~on_compared: EvaluatorState.t => unit=ignore,
+      /* Adjacent programs, the elaboration and state actually compared. */
+      ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -885,12 +942,10 @@ let check_incremental_runs =
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      if (check_entries) {
-        ProgramEntries.check_in_full_run(exp);
-      };
+      ProgramEntries.check_in_full_run(exp);
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
-  /* `prev` is the cache of the run before, if there was one. */
+  /* The previous program and its cache, if there was a previous run. */
   let rec go = (~prev, runs) =>
     switch (runs) {
     | [] => ()
@@ -904,9 +959,9 @@ let check_incremental_runs =
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
         | Some(LimitedCompleted((_, state))) =>
-          go(~prev=Some(state.incr_eval), rest)
+          go(~prev=Some((exp, state.incr_eval)), rest)
         }
-      | (Some((eval_info, elab)), Some(prev)) =>
+      | (Some((eval_info, elab)), Some((before, prev))) =>
         switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
         | (
             Some(LimitedCompleted((_, state_fresh) as fresh)),
@@ -930,8 +985,8 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
-          on_compared(state_incr);
-          go(~prev=Some(state_incr.incr_eval), rest);
+          on_compared(before, exp, elab, state_incr);
+          go(~prev=Some((exp, state_incr.incr_eval)), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
           ()
@@ -1343,6 +1398,42 @@ let yielding_streaming_current_id_invalid_race_test =
     },
   );
 
+let list_label_hole_cast_test =
+  test_case(
+    "A list carrying a label hole keeps its cast in both evaluator and stepper",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?=\"s\")])",
+          "[(a=of_alfa_exp 2 + 1 end, ?=\"s\"):(a=ALFAExp, ?=String)]",
+        ),
+        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
+        (
+          "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
+          "[(a=1, ?=2):(a=?, ?=Int)]",
+        ),
+      ],
+      ~f=((src, expected)) => {
+        let { evaluated, stepped, _ } =
+          evaluated_and_stepped(~max_steps=300, parse_exp(src));
+        switch (evaluated, stepped) {
+        | (Some(evaluated), Some(stepped)) =>
+          check_same_result(stepped, evaluated);
+          check(
+            testable_core_exp,
+            "the stuck cast stays: " ++ src,
+            parse_exp(expected),
+            evaluated,
+          );
+        | (None, _)
+        | (Some(_), None) => fail("did not finish: " ++ src)
+        };
+      },
+    )
+  );
+
 let tests = (
   "Evaluator.Properties",
   [
@@ -1350,8 +1441,11 @@ let tests = (
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
-    QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+    list_label_hole_cast_test,
+  ]
+  @ qcheck_evaluator_does_not_crash_test
+  @ qcheck_pattern_equivalence_test
+  @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
@@ -1363,6 +1457,7 @@ let tests = (
   @ cast_to_alias_law
   @ stepper_laws
   @ known_faults
+  @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );
