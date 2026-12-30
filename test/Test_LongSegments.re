@@ -99,6 +99,7 @@ let remold_tests =
       (`Slow, Mod),
       (`Slow, Sig),
       (`Slow, MPat),
+      (`Slow, Hyp),
       (`Slow, Label),
       (`Slow, Drv(Exp)),
     ],

@@ -216,6 +216,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
             String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         ),
@@ -299,17 +300,7 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-/* The inspector's text with the caret at ¦ in [code] */
-let at_caret = (code: string): string => {
-  let z = Test_Editing.parse_zipper(code);
-  let { info_map, _ }: Haz3lcore.CachedStatics.t =
-    Haz3lcore.CachedStatics.init(
-      ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      z,
-    );
+let inspector_text = (z, info_map) => {
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
     {
@@ -323,6 +314,90 @@ let at_caret = (code: string): string => {
   |> String.split_on_chars(~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
   |> String.concat(~sep=" ");
+};
+
+let editor_statics =
+    (~settings=CoreSettings.on, ~is_dynamic_term=false, ~stitch=Fn.id, z) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings,
+    ~is_dynamic_term,
+    ~stitch,
+    ~root=Exp,
+    z,
+  );
+
+/* The inspector's text with the caret at ¦ in [code] */
+let at_caret = (code: string): string => {
+  let z = Test_Editing.parse_zipper(code);
+  inspector_text(z, editor_statics(z).info_map);
+};
+
+/* Inspect the ids actually printed in the name slot, including its children. */
+let check_name = (~wrong, code, z, cs: Haz3lcore.CachedStatics.t, cls, count) => {
+  open Haz3lcore;
+  let map = cs.info_map;
+  let theorem =
+    find(infos_in(map), ~f=info =>
+      switch (Info.cls_of(info)) {
+      | Exp(Theorem) => true
+      | _ => false
+      }
+    );
+  let name =
+    switch (Segment.find_ctx(Zipper.zip(z), Info.id_of(theorem))) {
+    | Some((_, _, Tile({ children: [name, _], _ }))) => name
+    | _ => failf("missing theorem in %s", code)
+    };
+  let ids = Segment.IDs.all(name) |> List.filter(~f=Id.Map.mem(map));
+  check(int, code ++ " name pieces", count, List.length(ids));
+  check(bool, code ++ " theorem marked", false, Info.is_error(theorem));
+  let root = Segment.root_id(Segment.skel(~sort=Hyp, name), name);
+  let sort = Info.sort_of(Id.Map.find_exn(map, root));
+  check(string, code ++ " name sort", "Hyp", Sort.to_string(sort));
+  let marked = List.mem(cs.error_ids, root, ~equal=Id.equal);
+  check(bool, code ++ " name marked", wrong, marked);
+  let message = wrong ? "Not a valid theorem name" : cls;
+  let expected = "Hyp / " ++ cls ++ " " ++ message;
+  List.iter(
+    ids,
+    ~f=id => {
+      let at = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
+      check(string, code, expected, inspector_text(at, map));
+    },
+  );
+};
+
+let theorem_name = (~prefix="", ~wrong=false, name, cls, count) => {
+  let code = prefix ++ "theorem " ++ name ++ " = true in 1";
+  test_case(
+    "code and result of " ++ code,
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_text(code);
+      let settings = {
+        ...CoreSettings.on,
+        evaluation: {
+          ...CoreSettings.on.evaluation,
+          show_fn_bodies: true,
+        },
+      };
+      let cs = editor_statics(~settings, z);
+      let (result, _) =
+        Evaluator.evaluate(~env=Builtins.env_init, cs.elaborated);
+      let display =
+        Web.CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp, result);
+      let out = display.editor.state.zipper;
+      let dynamic =
+        editor_statics(
+          ~settings,
+          ~is_dynamic_term=true,
+          ~stitch=_ => result,
+          out,
+        );
+      check_name(~wrong, "result " ++ code, out, dynamic, cls, count);
+      check_name(~wrong, code, z, cs, cls, count);
+    },
+  );
 };
 
 /* The inspector's text for the one expression or pattern of [code] that
@@ -390,6 +465,7 @@ let without_warnings = (info: Info.t): Info.t =>
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => fail("unexpected warning")
@@ -509,6 +585,14 @@ let tests = (
   "CursorInspector",
   warning_law
   @ [
+    theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
+    theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "_", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "t : Int", "Invalid theorem name", 3),
+    theorem_name("?", "Theorem name hole", 1),
+    /* A valid theorem survives evaluation in a function body. */
+    theorem_name(~prefix="fun _ -> ", "t", "Theorem name", 1),
     test_case(
       "an error hides the warning",
       `Quick,

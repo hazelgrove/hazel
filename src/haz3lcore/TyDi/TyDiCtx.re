@@ -28,7 +28,8 @@ let suggestible = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
        ~f=
          fun
          | Ctx.VarEntry({ name, _ })
-         | ConstructorEntry({ name, _ }) => could_start(~prefix, name)
+         | ConstructorEntry({ name, _ })
+         | TheoremEntry({ name, _ }) => could_start(~prefix, name)
          | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name)
          | TVarEntry({ name, _ }) =>
            could_start(~prefix, TyVar.written(name)),
@@ -76,6 +77,7 @@ let bound_variables =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -94,6 +96,7 @@ let bound_livelits =
       | LivelitEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | TVarEntry(_) => None,
     ctx.entries,
   );
@@ -142,6 +145,7 @@ let bound_constructors =
       | ConstructorEntry(_)
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -168,6 +172,7 @@ let bound_aps =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -199,6 +204,7 @@ let bound_constructor_aps =
         }
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -232,7 +238,6 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => []
@@ -255,6 +260,7 @@ let bound_qualified =
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -291,6 +297,7 @@ let bound_qualified_aps =
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -329,6 +336,7 @@ let bound_types =
         }
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -365,6 +373,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -462,6 +471,7 @@ let suggest_lookahead_variable =
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []

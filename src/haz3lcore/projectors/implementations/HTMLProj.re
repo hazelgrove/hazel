@@ -228,7 +228,6 @@ let prepare_handler = (info: info, handler: Exp.t) => {
           | LivelitName(_)
           | Var(_)
           | Theorem(_)
-          | ProofObject(_)
           | Forall(_)
           | FixF(_)
           | Use(_)

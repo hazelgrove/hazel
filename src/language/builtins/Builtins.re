@@ -54,7 +54,10 @@ let ctx_entries = {
             ...e,
             name: TyVar.at(TyVar.written(e.name), Builtin),
           })
-        | (VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_)) as entry => entry,
+        | (
+            VarEntry(_) | ConstructorEntry(_) | TheoremEntry(_) |
+            LivelitEntry(_)
+          ) as entry => entry,
       ctx_entries,
     );
   let resolve = Typ.resolve_vars(Ctx.of_entries(named));
@@ -76,7 +79,10 @@ let ctx_entries = {
           ...e,
           typ: resolve(e.typ),
         })
-      | (TVarEntry({ kind: Abstract | Called(_), _ }) | LivelitEntry(_)) as entry => entry,
+      | (
+          TVarEntry({ kind: Abstract | Called(_), _ }) | TheoremEntry(_) |
+          LivelitEntry(_)
+        ) as entry => entry,
     named,
   );
 };
