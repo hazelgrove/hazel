@@ -607,11 +607,17 @@ let frame = m => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   open Js_of_ocaml;
   let sent = ref([]);
+  let current = ref(m.History.Model.current);
+  let dispatch =
+    Page.View.dispatch(
+      ~current=Ui_effect.of_sync_fun(() => Some(current^), ()),
+      ~inject=Ui_effect.of_sync_fun(a => sent := [a, ...sent^]),
+    );
   let tree =
     ScratchMode.View.view(
       ~globals=m.History.Model.current.globals,
       ~signal=_ => Ui_effect.Ignore,
-      ~inject=Ui_effect.of_sync_fun(a => sent := [a, ...sent^]),
+      ~inject=a => dispatch(Editors(Scratch(a))),
       ~inject_explainthis=_ => Ui_effect.Ignore,
       ~selected=
         switch (m.current.selection) {
@@ -629,6 +635,7 @@ let frame = m => {
   let ignore = js(Js.wrap_callback(() => ()));
   (~on=".current", ~ctrl=false, ~shift=false, m, key) => {
     sent := [];
+    current := m.History.Model.current;
     H.trigger(
       H.select_first_exn(
         tree,
@@ -648,9 +655,7 @@ let frame = m => {
         ("stopPropagation", ignore),
       ],
     );
-    List.fold(List.rev(sent^), ~init=m, ~f=(m, a) =>
-      step(m, Page.Update.Editors(Scratch(a)))
-    );
+    List.fold(List.rev(sent^), ~init=m, ~f=step);
   };
 };
 
@@ -1595,6 +1600,73 @@ let drawer_heights = () =>
     );
   });
 
+/* Simulate just navigator.clipboard. Use the real listeners on the old
+   DOM node and finish every action in the live slide. */
+let clipboard = (read, run) => {
+  open Js_of_ocaml;
+  let writes = ref([]);
+  let write = text => writes := [Js.to_string(text), ...writes^];
+  let restore =
+    Js.Unsafe.fun_call(
+      Js.Unsafe.pure_js_expr(
+        {|(function (read,write) {
+      const hadNavigator = "navigator" in globalThis;
+      const nav = hadNavigator ? globalThis.navigator : (globalThis.navigator = {});
+      const previous = Object.getOwnPropertyDescriptor(nav, "clipboard");
+      const api = {writeText: write, readText: () => ({then: f => f(read)})};
+      Object.defineProperty(nav, "clipboard", {value:api, configurable:true});
+      return function () {
+        if (previous) Object.defineProperty(nav, "clipboard", previous);
+        else delete nav.clipboard;
+        if (!hadNavigator) delete globalThis.navigator;
+      };
+    })|},
+      ),
+      [|
+        Js.Unsafe.inject(Js.string(read)),
+        Js.Unsafe.inject(Js.wrap_callback(write)),
+      |],
+    );
+  let finally = () => ignore(Js.Unsafe.fun_call(restore, [||]));
+  let result = Exn.protect(~finally, ~f=run);
+  (result, List.rev(writes^));
+};
+let cross_to = (result, run) =>
+  with_slide(
+    "let x = 1 in\n" ++ result,
+    (m, rows) => {
+      let x = List.hd_exn(rows).id;
+      let y = List.last_exn(rows).id;
+      let at = click(show(show(m, y), x), x, 0, 12);
+      let send = frame(at);
+      let across = send(at, "ArrowRight");
+      check(bool, "second pane", true, CellStack.active(stack(across), y));
+      run(send, across);
+    },
+  );
+let fast_cut = () =>
+  cross_to("12", (send, at) => {
+    let selected = send(~shift=true, at, "ArrowRight");
+    let (after, writes) =
+      clipboard("", () => {
+        let copied = send(~ctrl=true, selected, "c");
+        send(~ctrl=true, copied, "x");
+      });
+    check(string, "cut one character", "let x = 1 in\n2", U.text_of(after));
+    check(list(string), "copied what was cut", ["1", "1"], writes);
+  });
+let fast_paste = () =>
+  cross_to("\"ab\"", (send, at) => {
+    let inside = send(at, "ArrowRight");
+    let (after, _) = clipboard("  hi", () => send(~ctrl=true, inside, "v"));
+    check(
+      string,
+      "kept spaces inside a string",
+      "let x = 1 in\n\"  hiab\"",
+      U.text_of(after),
+    );
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -1654,5 +1726,7 @@ let tests = (
     ),
     test_case("undo the first piece at a shared edge", `Quick, undo_first),
     test_case("only remeasure a drawer that changed", `Quick, drawer_heights),
+    test_case("copy and cut in the same frame as crossing", `Quick, fast_cut),
+    test_case("paste inside a string in the same frame", `Quick, fast_paste),
   ],
 );

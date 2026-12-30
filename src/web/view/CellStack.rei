@@ -32,7 +32,8 @@ type action =
   | Join
   | Close(Id.t)
   | In(Id.t, CodeEditable.Update.t)
-  | Here(CodeEditable.Update.t);
+  | Here(CodeEditable.Update.t)
+  | PasteClipboard(string);
 let update:
   (~settings: Settings.t, action, t, CellEditor.Model.t) =>
   Updated.t((t, CellEditor.Model.t));

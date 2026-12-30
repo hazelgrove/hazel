@@ -377,8 +377,19 @@ let start = default_model => {
   let%sub () = Bonsai.Edge.after_display(after_display);
 
   // View function
+  let%sub latest = Bonsai.yoink(app_model);
   let%arr app_model = app_model
+  and latest = latest
   and app_inject = app_inject;
+  let current =
+    Bonsai.Effect.map(
+      latest,
+      ~f=
+        fun
+        | Bonsai.Computation_status.Active(m) => Some(m.model.current.current)
+        | Inactive => None,
+    );
+  let app_inject = Page.View.dispatch(~current, ~inject=app_inject);
   try(
     CrashHandling.View.view(
       ~get_log_and=Log.get_and,

@@ -787,6 +787,41 @@ module View = {
     };
 
   let dispatch_key = dispatch(~handoff=bare_caret_handoff);
+  /* Editor-level clipboard helpers: Firefox won't dispatch native
+     clipboard events to a focused non-editable element (the editor
+     div has tabindex(0) but is not contenteditable). Shared by the
+     keyboard shortcuts and the context menu. */
+  let selection_has_refractors =
+      (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
+    if (List.is_empty(refractors.manuals)) {
+      false;
+    } else {
+      let ids = Haz3lcore.Segment.ids(selection);
+      List.exists(
+        ~f=
+          id =>
+            List.exists(
+              ~f=((id2, _)) => Id.equal(id, id2),
+              refractors.manuals,
+            ),
+        ids,
+      );
+    };
+  let copy_selection = (~shown, z: Zipper.t) => {
+    let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
+    /* Cache for paste reuse only when nothing was trimmed: a trimmed
+       sub-token string must re-parse on paste, not round-trip to the
+       full segment. */
+    let cache_for_paste =
+      is_whole && !selection_has_refractors(z.refractors, segment)
+        ? Effect.of_sync_fun(
+            () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
+            (),
+          )
+        : Effect.Ignore;
+    Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
+  };
+
   let view =
       (
         ~globals: Globals.t,
@@ -821,47 +856,17 @@ module View = {
       | ReadOnly => (_ => Ui_effect.Ignore)
       | Editable({ escape, _ }) => escape
       };
-    /* Editor-level clipboard helpers: Firefox won't dispatch native
-       clipboard events to a focused non-editable element (the editor
-       div has tabindex(0) but is not contenteditable). Shared by the
-       keyboard shortcuts and the context menu. */
-    let selection_has_refractors =
-        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
-      if (List.is_empty(refractors.manuals)) {
-        false;
-      } else {
-        let ids = Haz3lcore.Segment.ids(selection);
-        List.exists(
-          ~f=
-            id =>
-              List.exists(
-                ~f=((id2, _)) => Id.equal(id, id2),
-                refractors.manuals,
-              ),
-          ids,
-        );
-      };
-    let copy_selection = () => {
-      let z = model.editor.state.zipper;
-      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
-      /* Cache for paste reuse only when nothing was trimmed: a trimmed
-         sub-token string must re-parse on paste, not round-trip to the
-         full segment. */
-      let cache_for_paste =
-        is_whole && !selection_has_refractors(z.refractors, segment)
-          ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
-              (),
-            )
-          : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
-    };
-    let paste_from_clipboard = (inject: Update.t => Ui_effect.t(unit)) =>
+    let copy_selection = () =>
+      copy_selection(~shown, model.editor.state.zipper);
+    let paste_from_clipboard =
+        (~in_stack=false, inject: Update.t => Ui_effect.t(unit)) =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
           Perform(
             Haz3lcore.Action.Paste(
-              Parser.prepare_clipboard(model.editor.state.zipper, text),
+              in_stack
+                ? text
+                : Parser.prepare_clipboard(model.editor.state.zipper, text),
             ),
           ),
         )
@@ -1248,6 +1253,9 @@ module View = {
            belongs to the live caret, even after crossing a border
            within the same frame. */
         let inject = Option.value(stack_key, ~default=inject);
+        /* The queued copy must read the caret after the previous keys,
+           just like the deletion that follows it. */
+        let copy = () => in_stack ? inject(Perform(Copy)) : copy_selection();
         let handoff = (model, key) =>
           !selected
             ? None
@@ -1262,20 +1270,20 @@ module View = {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
           | Copy =>
             Effect.Many([
-              copy_selection(),
+              copy(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
           | Cut =>
             Effect.Many([
-              copy_selection(),
+              copy(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
               inject(Perform(Destruct(Local(Right, ByChar)))),
             ])
           | Paste =>
             Effect.Many([
-              paste_from_clipboard(inject),
+              paste_from_clipboard(~in_stack, inject),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])

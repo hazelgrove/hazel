@@ -150,6 +150,7 @@ module View: {
     | Ignore;
   let at_edge: (Util.Direction.t, Haz3lcore.Zipper.t) => bool;
   let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let copy_selection: (~shown: bool, Haz3lcore.Zipper.t) => Ui_effect.t(unit);
   let view:
     (
       ~globals: Globals.t,

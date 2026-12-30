@@ -343,7 +343,8 @@ type action =
   | Join
   | Close(Id.t)
   | In(Id.t, CodeEditable.Update.t)
-  | Here(CodeEditable.Update.t);
+  | Here(CodeEditable.Update.t)
+  | PasteClipboard(string);
 
 let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
   let w = whole.editor.editor;
@@ -836,6 +837,9 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   | Here(Perform(Move(Goal(TileId(id)))) as a) =>
     destination(id, w => Some(here(w, a)))
   | Here(a) => here(whole, a)
+  | PasteClipboard(text) =>
+    let z = whole.editor.editor.state.zipper;
+    here(whole, Perform(Paste(Parser.prepare_clipboard(z, text))));
   | In(id, a) =>
     switch (pane(s, id)) {
     | Some(local) => in_cell(~settings, s, whole, id, a, local)
@@ -906,7 +910,11 @@ module View = {
               ~inject=send,
               ~selected,
               ~cull=current,
-              ~stack_key=a => stack_action(Here(a)),
+              ~stack_key=
+                fun
+                | Perform(Paste(text)) =>
+                  stack_action(PasteClipboard(text))
+                | a => stack_action(Here(a)),
               ~result_kind=last ? `EvalResults : `TestSigilsOnly,
               {
                 ...whole,

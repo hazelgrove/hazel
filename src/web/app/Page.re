@@ -846,6 +846,31 @@ module Selection = {
 };
 
 module View = {
+  /* Copy is a view effect, never replayed. The page query runs in the
+     same queue as the moves and selections preceding the shortcut. */
+  let dispatch =
+      (~current: Ui_effect.t(option(Model.t)), ~inject, action: Update.t) =>
+    switch (action) {
+    | Editors(Scratch(Stack(Here(Perform(Copy))))) =>
+      Effect.bind(
+        current,
+        ~f=
+          fun
+          | None => Effect.Ignore
+          | Some(page: Model.t) => {
+              let live =
+                switch (Editors.Model.open_editors(page.editors)) {
+                | Some((_, editor, _)) => editor
+                | None => Update.get_editor(page)
+                };
+              CodeEditable.View.copy_selection(
+                ~shown=false,
+                live.editor.state.zipper,
+              );
+            },
+      )
+    | _ => inject(action)
+    };
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
