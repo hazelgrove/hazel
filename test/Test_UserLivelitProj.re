@@ -1301,7 +1301,44 @@ let foreign_tests = {
           int(3),
           P.parse_and_evaluate(q ++ "q.n"),
         );
+        /* Enumerate all eight ways to wrap a query in three aliases. */
+        let check_aliases = () =>
+          List.iter(
+            ["q.n", "case q | (n = a, m = b) => a + b end"],
+            ~f=expr => {
+              let expected = P.parse_and_evaluate(q ++ expr);
+              let rec wrap = (names, defs, ty) =>
+                switch (names) {
+                | [] =>
+                  let src =
+                    defs
+                    ++ "let q : "
+                    ++ ty
+                    ++ " = "
+                    ++ record
+                    ++ " in "
+                    ++ expr;
+                  check(
+                    P.dhexp_typ,
+                    src,
+                    expected,
+                    P.parse_and_evaluate(src),
+                  );
+                | [name, ...rest] =>
+                  let decl = defs ++ "type " ++ name;
+                  wrap(rest, decl ++ " = " ++ ty ++ " in ", name);
+                  wrap(rest, decl ++ "(a) = a in ", name ++ "(" ++ ty ++ ")");
+                };
+              wrap(
+                ["A", "B", "C"],
+                "type Live(a) = Query(a) in ",
+                "Live((n = Int, m = Int))",
+              );
+            },
+          );
+        check_aliases();
         ForeignStore.set("q-read", int(10));
+        check_aliases();
         check(
           P.dhexp_typ,
           "the field, after a write",
