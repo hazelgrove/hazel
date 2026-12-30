@@ -6732,6 +6732,7 @@ let upat_to_info_map =
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  TypHash.start_over();
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =

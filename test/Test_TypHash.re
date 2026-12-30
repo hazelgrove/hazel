@@ -49,6 +49,87 @@ let differ = (name, a, b) =>
     check(bool, "hash apart", false, Poly.equal(hash(a), hash(b)))
   );
 
+/* A run of statics or an evaluation starts over once more names were hashed than
+   are kept: both tables are forgotten, a live type hashed before still matches a
+   fresh copy hashed after, fresh numbers keep cross-run caches collision-free,
+   and a second run below the limit leaves the tables warm. */
+let start_over = (what, run: unit => unit) =>
+  test_case(
+    what ++ " forgets the names of a long session",
+    `Quick,
+    () => {
+      let var = x => t(Var(TyVar.of_written(x)));
+      let of_names = () => arrow(var("a"), sum([("Mark", None)]));
+      let before = of_names();
+      let old_hash = hash(before);
+      let s_before = sum([(what ++ "_BeforeOnly", None)]);
+      let s_other = sum([(what ++ "_OtherOnly", None)]);
+      check(
+        bool,
+        "consistent before reset",
+        true,
+        Ascriptions.consistent_by_hash(s_before, s_before),
+      );
+      check(
+        bool,
+        "inconsistent before reset",
+        false,
+        Ascriptions.consistent_by_hash(s_before, s_other),
+      );
+      for (i in 0 to TypHash.names_kept) {
+        let name = what ++ Int.to_string(i);
+        ignore(hash(i mod 2 == 0 ? var(name) : sum([(name, None)])));
+      };
+      check(bool, "many", true, TypHash.names_known() > TypHash.names_kept);
+      run();
+      check(bool, "few", true, TypHash.names_known() < TypHash.names_kept);
+      let after = hash(before);
+      check(triple(int, int, int), "hash alike", after, hash(of_names()));
+      check(
+        bool,
+        "fresh numbers after reset",
+        false,
+        Poly.equal(old_hash, after),
+      );
+      let s_after = sum([(what ++ "_AfterOnly", None)]);
+      check(
+        bool,
+        "no cross-reset collision with remembered true",
+        false,
+        Ascriptions.consistent_by_hash(s_before, s_after),
+      );
+      check(
+        bool,
+        "no cross-reset collision reversed",
+        false,
+        Ascriptions.consistent_by_hash(s_after, s_before),
+      );
+      check(
+        bool,
+        "fresh copy of pre-reset sum stays consistent",
+        true,
+        Ascriptions.consistent_by_hash(
+          s_before,
+          sum([(what ++ "_BeforeOnly", None)]),
+        ),
+      );
+      check(
+        bool,
+        "fresh copy of post-reset sum stays consistent",
+        true,
+        Ascriptions.consistent_by_hash(
+          s_after,
+          sum([(what ++ "_AfterOnly", None)]),
+        ),
+      );
+      /* Below the limit, a subsequent run keeps the tables warm. */
+      run();
+      check(triple(int, int, int), "warm below limit", after, hash(before));
+    },
+  );
+
+let one = () => Exp.fresh(Atom(Int(Bigint.one)));
+
 /* (^report(21), ^ticket(411)) Over the corpus and at random: the hash is a
    cache key for Ascriptions.consistent_by_hash, so equal hashes must mean
    types the consistency check cannot tell apart. */
@@ -506,6 +587,14 @@ let tests = (
         };
         check(bool, "hash apart", false, Poly.equal(h(1), h(2)));
       },
+    ),
+    start_over("a check", () =>
+      ignore(
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), one()),
+      )
+    ),
+    start_over("an evaluation", () =>
+      ignore(Evaluator.evaluate(~env=Builtins.env_init, one()))
     ),
     test_case(
       "a sum with a projector in it gets no hash, and is still answered",
