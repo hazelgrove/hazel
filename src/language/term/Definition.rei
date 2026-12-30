@@ -188,7 +188,11 @@ type facts = {
 type scope = {
   ctx: Ctx.t,
   casts: bool,
-  known: ObjectTable.t(Part.t, facts),
+  /* What is known of the parts in this scope. It is asked for only for a part that has
+     a name in it: to find the scope makes the index of the ctx. */
+  known: Lazy.t(ObjectTable.t(Part.t, facts)),
+  /* The same of the parts without a name, which mean the same in every scope. */
+  nameless: ObjectTable.t(Part.t, facts),
 };
 let facts: (scope, Part.t) => facts;
 

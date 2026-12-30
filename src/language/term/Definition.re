@@ -128,7 +128,11 @@ type facts = {
 type scope = {
   ctx: Ctx.t,
   casts: bool,
-  known: ObjectTable.t(Part.t, facts),
+  /* What is known of the parts in this scope. It is asked for only for a part that has
+     a name in it: to find the scope makes the index of the ctx. */
+  known: Lazy.t(ObjectTable.t(Part.t, facts)),
+  /* The same of the parts without a name, which mean the same in every scope. */
+  nameless: ObjectTable.t(Part.t, facts),
 };
 
 type search = {
@@ -149,20 +153,25 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
     ObjectTable.create(): ObjectTable.t(Part.t, facts),
     ObjectTable.create(): ObjectTable.t(Part.t, facts),
   );
-  let of_empty = tables();
+  let of_judgment = (~casts, (statics, dynamics)) =>
+    casts ? dynamics : statics;
+  let (of_empty, nameless) = (tables(), tables());
   let of_scope = ObjectTable.create();
   (~casts=false, ctx) => {
-    let (statics, dynamics) =
-      switch (Ctx.normal_scope(ctx)) {
-      | [] => of_empty
-      | [_, ..._] as entries =>
-        ObjectTable.find_or_add(of_scope, entries, tables)
-      };
-    {
-      ctx,
-      casts,
-      known: casts ? dynamics : statics,
-    };
+    ctx,
+    casts,
+    known:
+      lazy(
+        of_judgment(
+          ~casts,
+          switch (Ctx.normal_scope(ctx)) {
+          | [] => of_empty
+          | [_, ..._] as entries =>
+            ObjectTable.find_or_add(of_scope, entries, tables)
+          },
+        )
+      ),
+    nameless: of_judgment(~casts, nameless),
   };
 };
 
@@ -203,22 +212,30 @@ let no_args = (): at_args => {
   made: None,
 };
 
-/* VALID for as long as the names in the part mean the same. So a definition in a
-   chain is gone through once, and not again for each line below it. */
+let no_facts = () => {
+  closed: None,
+  symbolic: None,
+  at_args: no_args(),
+  needs: None,
+  written: None,
+  comes_back: None,
+};
+
+/* VALID for as long as the names in the part mean the same: always, if it has none.
+   So a definition in a chain is gone through once, and not again for each line below
+   it. */
 let facts = (s, part: Part.t): facts =>
-  ObjectTable.find_or_add(s.known, part, () =>
-    ObjectTable.find_or_add(
-      found_in(s, TypWalk.free_vars(part.typ)).of_part, part, () =>
-      {
-        closed: None,
-        symbolic: None,
-        at_args: no_args(),
-        needs: None,
-        written: None,
-        comes_back: None,
-      }
-    )
-  );
+  switch (ObjectTable.find(s.nameless, part)) {
+  | Some(facts) => facts
+  | None =>
+    switch (TypWalk.free_vars(part.typ)) {
+    | [] => ObjectTable.find_or_add(s.nameless, part, no_facts)
+    | [_, ..._] as names =>
+      ObjectTable.find_or_add(Lazy.force(s.known), part, () =>
+        ObjectTable.find_or_add(found_in(s, names).of_part, part, no_facts)
+      )
+    }
+  };
 
 let unknown: head = Unknown(Internal);
 
