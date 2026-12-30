@@ -981,7 +981,7 @@ let differing =
   Id.Map.iter(
     ~f=
       fun
-      | Info.InfoExp({ user_term, elab_term, elab_syn_ty, ctx, _ }) =>
+      | Info.InfoExp({ known, elab_term, elab_syn_ty, ctx, _ }) =>
         switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
         | None => ()
         /* An ascription that is written takes the place of the one that was
@@ -995,13 +995,7 @@ let differing =
             (
               switch (Typ.normalize(ctx, elab_syn_ty)) {
               | { term: Sig(_), _ } as ty when Typ.has_projection(ty) =>
-                ModuleNames.leaving(
-                  ~inner=ctx,
-                  ~outer=Ctx.empty,
-                  ~body=user_term,
-                  info_map,
-                  ty,
-                )
+                ModuleNames.leaving(~inner=ctx, ~outer=Ctx.empty, ~known, ty)
                 |> fst
               | ty => ty
               }

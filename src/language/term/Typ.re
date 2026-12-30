@@ -1623,8 +1623,7 @@ let bind_value =
       id,
       typ,
       custom_statics,
-      member_aliases: [],
-      stands_for: None,
+      known: Known.nothing,
     }),
   ),
   name,
@@ -2106,8 +2105,7 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
         id: Id.invalid,
         typ: Unknown(Internal) |> temp,
         custom_statics: None,
-        member_aliases: [],
-        stands_for: None,
+        known: Known.nothing,
       }),
     )
   );
@@ -2378,32 +2376,51 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | TypeMember(_) => None
   };
 
+/* The parts of the module [owner] that are other modules, each with that one's
+   path. */
+let rec aliases_in = (~owner, known: Known.t): list((t, t)) =>
+  switch (known.parts) {
+  | Members(ks) =>
+    List.concat_map(
+      ks,
+      ~f=((name, k)) => {
+        let part = project(~last=ModuleStep, owner, [name]);
+        switch (k.at) {
+        | Some(first) => [(part, first)]
+        | None => aliases_in(~owner=part, k)
+        };
+      },
+    )
+  /* A path goes through modules only. */
+  | Nothing
+  | Entries(_)
+  | Result(_)
+  | Elements(_) => []
+  };
 let member_aliases = (ctx, path) =>
   long_path_root(path)
   |> Option.bind(~f=Ctx.lookup_var_named(ctx))
-  |> Option.value_map(~default=[], ~f=(entry: Ctx.var_entry) =>
-       entry.member_aliases
+  |> Option.value_map(~default=[], ~f=({ name, known, _ }: Ctx.var_entry) =>
+       Option.is_some(known.at)
+         ? [] : aliases_in(~owner=temp(Var(name)), known)
      );
 
-/* Identity of a stable expression in a type. Each binder already
-   holds its first name. A transparent signature view only changes
-   the spelling needed when checking the expression. */
+/* The name that a path was written by, where it can still be read. */
 let alias_spelling = (scope, alias) =>
   List.find_map(IdTagged.called(alias), ~f=({ name, _ }) =>
     Option.some_if(List.for_all(free_vars(name), ~f=is_bound(scope)), name)
   )
   |> Option.value(~default=alias);
 
-let path_by_aliases = (~spelling, ctx: Ctx.t, path: t): t => {
+/* For reading the same path back: by the first names of the modules in it, with
+   the views that its arguments need to be passed. */
+let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
-    switch (alias, spelling) {
-    | (
-        Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias),
-        Some(scope),
-      ) =>
-      alias_spelling(scope, alias)
-    | (Some(alias), _) => alias
-    | (None, _) => p
+    switch (alias) {
+    | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
+      alias_spelling(at, alias)
+    | Some(alias) => alias
+    | None => p
     };
   TypWalk.map_value_path(
     (below, p) => {
@@ -2411,25 +2428,20 @@ let path_by_aliases = (~spelling, ctx: Ctx.t, path: t): t => {
       switch (p.term) {
       | Parens(p)
       | Projector(_, p) => p
-      | Path(Narrow(p, _)) when Option.is_none(spelling) => p
       /* A view is required at an argument. Adding it at the root
          of an ordinary selection changes the preferred spelling
          and can keep inserting another view under the last one. */
       | Path(Call(f, x)) =>
-        switch (spelling) {
-        | None => p
-        | Some(scope) =>
-          let arg = alias_spelling(scope, x);
-          phys_equal(x, arg)
-            ? p
-            : {
-              ...p,
-              term: Path(Call(f, arg)),
-            };
-        }
+        let arg = alias_spelling(at, x);
+        phys_equal(x, arg)
+          ? p
+          : {
+            ...p,
+            term: Path(Call(f, arg)),
+          };
       | Var(x) =>
         Ctx.lookup_var_named(ctx, x)
-        |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
+        |> Option.bind(~f=(entry: Ctx.var_entry) => entry.known.at)
         |> by(p)
       | Path(Select(_, ModuleStep, _)) =>
         List.Assoc.find(member_aliases(ctx, p), p, ~equal) |> by(p)
@@ -2439,9 +2451,6 @@ let path_by_aliases = (~spelling, ctx: Ctx.t, path: t): t => {
     path,
   );
 };
-let canonical_path = path_by_aliases(~spelling=None);
-let spelled_path = (ctx, path) =>
-  path_by_aliases(~spelling=Some(ctx), ctx, path);
 
 type shown_var = {
   var: TyVar.t,
@@ -3681,7 +3690,7 @@ let rebase = (~find, ~in_type=Fn.id, path: t): option(t) => {
 /* What a type is called that is written as [name] where ctx is in scope: that,
    and the path that stays where another name of the module ends. */
 let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
-  let canonical = spelled_path(ctx, name);
+  let canonical = spelled_path(~at=ctx, ctx, name);
   List.map(
     phys_equal(canonical, name) ? [name] : [name, canonical], ~f=name =>
     {
@@ -3879,6 +3888,36 @@ and typ_of_head = (s, head: Definition.head): t => {
   | Abs(_)
   | Poly(_)
   | Sig(_) => Part.impossible("a binder that is not written")
+  };
+};
+
+/* The one path to a thing (Definition.path), whatever names lead to it. */
+let canonical_path = (ctx: Ctx.t, path: t): t => {
+  let s = Definition.scope(ctx);
+  /* A path can have one argument in many places, as `f(p, p)` for p that is such a
+     call too. It stays one object. */
+  let paths = ObjectTable.create();
+  let rec written = ({ root, steps, _ } as p: Definition.path) =>
+    ObjectTable.find_or_add(paths, p, () =>
+      List.fold_right(
+        steps, ~init=typ_of_path(s, Itself(root)), ~f=(step, p) =>
+        switch (step) {
+        | Field(name) => project(~last=ModuleStep, p, [name])
+        | Argument(x) => temp(Path(Call(p, written(x))))
+        | Types(args) =>
+          temp(
+            Path(
+              Instantiate(p, argument_group(List.map(args, ~f=typ_of(s)))),
+            ),
+          )
+        }
+      )
+    );
+  let first = Option.map(Definition.path_of_typ(s, path), ~f=written);
+  switch (first) {
+  | Some(first) when !equal(first, path) => first
+  | Some(_)
+  | None => path
   };
 };
 
@@ -4460,12 +4499,14 @@ let signature_head =
     };
   };
 
-let hides_members = (ctx, ty) =>
-  Ctx.may_be_module(ty)
-  && {
-    let s = Definition.scope(ctx);
-    Definition.hides(s, Definition.of_typ(s, ty));
-  };
+let hides_members = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Definition.hides(s, Definition.of_typ(s, ty));
+};
+let may_have_module = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Definition.may_have_module(s, Definition.of_typ(s, ty));
+};
 
 /* Reading a prefix substitutes its own earlier type definitions. Only
    selecting through a sibling module (K.S) asks the surrounding scope
@@ -5277,20 +5318,22 @@ let close_paths =
         switch (term_of(p)) {
         | Var(x) when escapes(p) =>
           let* v = Ctx.lookup_var_named(inner, x);
-          let+ alias = v.stands_for;
+          let+ alias = v.known.at;
           alias_spelling(outer, alias);
         | _ => None
         };
       switch (rebase(~find, path)) {
       | Some(p) when !escapes(p) => p
-      | _ => path_by_aliases(~spelling=Some(outer), inner, path)
+      | _ =>
+        let spelled = spelled_path(~at=outer, inner, path);
+        escapes(spelled) ? canonical_path(inner, path) : spelled;
       };
     };
     let leaves = path =>
       switch (term_of(path)) {
-      | Path(_)
+      | Path(_) => escapes(path) && escapes(canonical_path(inner, path))
       | ProdProjection(_) =>
-        escapes(path) && escapes(canonical_path(inner, path))
+        escapes(path) && escapes(spelled_path(~at=outer, inner, path))
       /* No other form is a path. */
       | _ => false
       };

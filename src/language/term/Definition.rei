@@ -94,6 +94,8 @@ and path = {
   /* The last one first. */
   steps: list(step),
   typ: Lazy.t(option(value)),
+  /* What is known of its parts, and of what it gives (Known). */
+  about: Known.t,
   /* Whether all the modules that it names are in scope. */
   in_scope: bool,
   /* The same as it was written, for showing. */
@@ -301,13 +303,15 @@ type obstacle =
   | A_hidden(value)
   /* A type of this name, by the signature of a module. */
   | An_abstract(string);
-/* What keeps values of a type from being compared, the first there is, and the
+/* What keeps values of a type from being compared, the nearest there is, and the
    names of the members that it is under. [`Functions]: a function only, as when a
    program runs. [`Equation]: in what a signature says that a type is. */
 let obstacle: (scope, asked, value) => option((list(string), obstacle));
 
-/* Whether a module of this type hides a type, at any depth. */
+/* Whether a module or tuple of this type hides a type, at any depth. */
 let hides: (scope, value) => bool;
+/* Whether a module is in a value of this type, or in what a function of it gives. */
+let may_have_module: (scope, value) => bool;
 
 /* RULE. `Σ..l` is an error if its type needs the ζ of Σ, which has nothing to stand
    for it: the abstract type of Σ that it needs, by its name in Σ. [through]: a

@@ -24,9 +24,6 @@ type theorem_entry = {
   prop: TermBase.exp_t,
 };
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
-
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -38,13 +35,11 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
-  /* Canonical path of a second name. A maker and its arguments have
-     identities too. For instance after let f = make and module B = A,
-     f(B) stands for make(A). None for a fresh owner. */
-  stands_for: option(TermBase.typ_t),
-  /* P.I -> A after module P = { module I = A }. Both sides are
-     checked module paths. An alias of P shares these through P. */
-  member_aliases: module_aliases,
+  /* Which thing it is, if that has another name, a first one: after
+     `let f = make and module B = A`, f(B) is make(A). What is a thing of its own
+     says nothing here ([at] is None), but can say it of its parts: P.I is A after
+     `module P = { module I = A }`. The paths can be used where the name can. */
+  known: Known.t,
 };
 
 type tvar_entry = {
@@ -119,10 +114,8 @@ let constructor_schema:
 let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
-/* ctx where each of these names, the newest bound, is known to stand for that
-   module. */
-let note_modules:
-  (TyVarMap.t((option(TermBase.typ_t), module_aliases)), t) => t;
+/* ctx where this is known of each of these names, the newest bound. */
+let note_known: (TyVarMap.t(Known.t), t) => t;
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */

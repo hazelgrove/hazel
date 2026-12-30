@@ -27,9 +27,6 @@ type theorem_entry = {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -41,13 +38,11 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
-  /* Canonical path of a second name. A maker and its arguments have
-     identities too. For instance after let f = make and module B = A,
-     f(B) stands for make(A). None for a fresh owner. */
-  stands_for: option(TermBase.typ_t),
-  /* P.I -> A after module P = { module I = A }. Both sides are
-     checked module paths. An alias of P shares these through P. */
-  member_aliases: module_aliases,
+  /* Which thing it is, if that has another name, a first one: after
+     `let f = make and module B = A`, f(B) is make(A). What is a thing of its own
+     says nothing here ([at] is None), but can say it of its parts: P.I is A after
+     `module P = { module I = A }`. The paths can be used where the name can. */
+  known: Known.t,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -724,8 +719,7 @@ let add_ctrs_with_params =
           id: List.hd_exn(ann.ids),
           typ: schema(typ),
           custom_statics: None,
-          member_aliases: [],
-          stands_for: None,
+          known: Known.nothing,
         }),
       )
     | ConstructorMap.BadEntry(_) => ctx
@@ -733,18 +727,17 @@ let add_ctrs_with_params =
   );
 };
 
-let note_modules = (notes, ctx: t): t => {
+let note_known = (notes, ctx: t): t => {
   let rec go = (notes, entries) =>
     switch (entries) {
     | [] => []
     | _ when TyVarMap.is_empty(notes) => entries
     | [VarEntry(entry), ...rest] =>
       switch (TyVarMap.find(notes, entry.name)) {
-      | Some((stands_for, member_aliases)) => [
+      | Some(known) => [
           VarEntry({
             ...entry,
-            stands_for,
-            member_aliases,
+            known,
           }),
           ...go(TyVarMap.remove(notes, entry.name), rest),
         ]

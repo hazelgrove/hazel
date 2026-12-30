@@ -90,8 +90,7 @@ let ctx_signed_zero = (~from, ~to_) =>
             id,
             typ: type_hole(x),
             custom_statics: None,
-            member_aliases: [],
-            stands_for: None,
+            known: Known.nothing,
           }),
         );
       let run = x => {

@@ -1619,8 +1619,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ: ty,
           custom_statics: None,
-          member_aliases: [],
-          stands_for: None,
+          known: Known.nothing,
         }),
       );
     check(
@@ -1640,8 +1639,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ,
           custom_statics: None,
-          member_aliases: [],
-          stands_for: None,
+          known: Known.nothing,
         }),
       );
     let m = (ty: Typ.t) =>

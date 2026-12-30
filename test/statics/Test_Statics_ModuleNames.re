@@ -28,11 +28,11 @@ let notes_test = (name, binding, expected: list((string, option(string)))) =>
       let ctx = ctx_at_here(statics(parse_exp(source)));
       List.iter(expected, ~f=((x, module_)) =>
         switch (Ctx.lookup_var(ctx, x)) {
-        | Some({ stands_for, _ }) =>
+        | Some({ known, _ }) =>
           Alcotest.(check(option(string)))(
             x ++ " in " ++ source,
             module_,
-            Option.map(stands_for, ~f=show_path),
+            Option.map(known.at, ~f=show_path),
           )
         | None => Alcotest.fail(x ++ " is not bound in " ++ source)
         }
@@ -157,9 +157,14 @@ let note_tests = [
     [("b", a), ("c", a)],
   ),
   notes_test(
-    "A named call and computations with no path",
+    "A named call, and what all branches or all elements are",
     "let f = fun m -> m in let b = f(A) in let c = (if true then A else A) in let [d] = [A] in let e = (case 1 | _ => A end) in",
-    [("b", Some("f(A)")), ("c", None), ("d", None), ("e", None)],
+    [("b", Some("f(A)")), ("c", a), ("d", a), ("e", a)],
+  ),
+  notes_test(
+    "Branches or elements of two modules",
+    "let f = fun m -> m in let c = (if true then A else f(A)) in let [d] = [f(A), A] in let e = (case 1 | 1 => A | _ => f(A) end) in",
+    [("c", None), ("d", None), ("e", None)],
   ),
   notes_test(
     "Constants and projections can stand in an argument",
@@ -167,7 +172,7 @@ let note_tests = [
     [("y", Some("1")), ("n", Some("1"))],
   ),
   notes_test(
-    "Duplicate pattern variable does not carry earlier binding's stands_for",
+    "Duplicate pattern variable does not carry earlier binding's path",
     "let (x, x) = (A, { type T = String; let x : T = \"hi\" }) in",
     [("x", None)],
   ),
@@ -230,12 +235,7 @@ let note_tests = [
          literal, these members are unknown to later items. They must
          not see an alias for A. */
       let b = Ctx.lookup_var(w_info.ctx, "B") |> Option.value_exn;
-      check(
-        bool,
-        "B has no second name",
-        true,
-        Option.is_none(b.stands_for),
-      );
+      check(bool, "B has no second name", true, Option.is_none(b.known.at));
       let members =
         Typ.head_sig(w_info.ctx, b.typ) |> Option.value_exn |> Typ.sig_members;
       check(
@@ -492,10 +492,10 @@ let laws =
           let is_right =
             List.filter_map(binding.names, ~f=x =>
               switch (Ctx.lookup_var(ctx, x)) {
-              | Some({ typ, stands_for, _ })
+              | Some({ typ, known, _ })
                   when Option.is_some(Typ.head_sig(ctx, typ)) =>
                 Some(
-                  switch (stands_for) {
+                  switch (known.at) {
                   | Some(path) =>
                     Printf.sprintf("(%s.id == %s.id)", x, show_path(path))
                   | None =>

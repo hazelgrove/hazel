@@ -528,8 +528,11 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
-          member_aliases: [],
-          stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
+          known:
+            List.nth(stands_for, i)
+            |> Option.value_map(~default=Known.nothing, ~f=x =>
+                 Known.at(path(x))
+               ),
         }),
       )
     );
@@ -708,8 +711,7 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
-              member_aliases: [],
-              stands_for: None,
+              known: Known.nothing,
             }),
           );
         let leaf =
@@ -1255,8 +1257,7 @@ let shown_together = {
           ctx,
           VarEntry({
             name: TyVar.of_written("x" ++ Int.to_string(i)),
-            member_aliases: [],
-            stands_for: None,
+            known: Known.nothing,
             id: Id.mk(),
             typ,
             custom_statics: None,

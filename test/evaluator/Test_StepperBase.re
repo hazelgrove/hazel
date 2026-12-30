@@ -826,8 +826,7 @@ let tests = (
             id: Id.invalid,
             typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
             custom_statics: None,
-            member_aliases: [],
-            stands_for: None,
+            known: Known.nothing,
           });
         let ctx_with_xs =
           Ctx.extend(Builtins.ctx_init(Some(Int)), xs_entry);

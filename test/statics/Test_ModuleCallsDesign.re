@@ -54,6 +54,7 @@ let shifts =
 let boxes =
   counters_of
   ++ "type Box(a) = { type T; let wrap : a -> T; let unwrap : T -> a } in\nlet box : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\n";
+let passes = "module F(m : Counter) : Counter = { type T = m.T; let start = m.start; let next = m.next; let read = m.read } in\n";
 let equal = "type Eq(a) = { let equal : (a, a) -> Bool } in\nmodule IntEq : Eq(Int) = { let equal = fun (x, y) -> x == y } in\nlet pair_eq : poly a, b -> (Eq(a), Eq(b)) -> Eq((a, b)) = typfun a, b -> fun (e, f) -> { let equal = fun ((x, y), (z, w)) -> e.equal(x, z) && f.equal(y, w) } in\nlet list_eq : poly a -> Eq(a) -> Eq([a]) = typfun a -> fun e -> { let equal : ([a], [a]) -> Bool = fun (xs, ys) -> case (xs, ys) | ([], []) => true | (x :: xs, y :: ys) => e.equal(x, y) && equal(xs, ys) | _ => false end } in\nlet option_eq : poly a -> Eq(a) -> Eq(Option(a)) = typfun a -> fun e -> { let equal = fun (o, p) -> case (o, p) | (None, None) => true | (Some(x), Some(y)) => e.equal(x, y) | _ => false end } in\nlet eq : poly a -> Eq(a) -> (a, a) -> Bool = typfun a -> fun e -> e.equal in\n";
 let showing = "type Show(a) = { let show : a -> String } in\nmodule IntShow : Show(Int) = { let show = fun n -> string_of_int(n) } in\nmodule BoolShow : Show(Bool) = { let show = fun b -> if b then \"yes\" else \"no\" } in\nlet pair_show : poly a, b -> (Show(a), Show(b)) -> Show((a, b)) = typfun a, b -> fun (s, t) -> { let show = fun (x, y) -> s.show(x) ++ \"&\" ++ t.show(y) } in\nlet list_show : poly a -> Show(a) -> Show([a]) = typfun a -> fun s -> { let show : [a] -> String = fun l -> case l | [] => \".\" | x :: rest => s.show(x) ++ \",\" ++ show(rest) end } in\nlet option_show : poly a -> Show(a) -> Show(Option(a)) = typfun a -> fun s -> { let show = fun o -> case o | None => \"none\" | Some(x) => \"some \" ++ s.show(x) end } in\nlet show : poly a -> Show(a) -> a -> String = typfun a -> fun s -> s.show in\n";
 let sorting =
@@ -347,6 +348,12 @@ f@<{ type T; ? }>(1).v + 1|},
         "in an if",
         boxes
         ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        "in an if, with another module in the other branch",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>({ type T = A.T; let start = A.start; let next = A.next; let read = A.read }) in\nA.read(a.unwrap(b.wrap(A.start)))",
         Errors([
           "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
         ]),
@@ -358,6 +365,50 @@ f@<{ type T; ? }>(1).v + 1|},
         int("0"),
       ),
     ],
+  ),
+  /* What counts is what is known of the function and the argument, not how they
+     are written. */
+  (
+    "how the call is written",
+    {
+      let accepted = (name, call) =>
+        row(name, two ++ passes ++ call, int("1"));
+      let argument = (name, e) =>
+        accepted(
+          "the argument: " ++ name,
+          Printf.sprintf("F(O).read(F(%s).start)", e),
+        );
+      let fn = (name, e) =>
+        accepted(
+          "the function: " ++ name,
+          Printf.sprintf("%s(O).read(F(O).start)", e),
+        );
+      [
+        argument("its name", "O"),
+        argument("in a let", "let x = O in x"),
+        argument("in all branches", "if true then O else O"),
+        argument("in a case", "case 1 | _ => O end"),
+        argument("a name that ends", "module N = O in N"),
+        argument("in a module", "{ module I = O }.I"),
+        argument("by a pattern", "let (x, y) = (O, 1) in x"),
+        fn("in a let", "(let g = F in g)"),
+        fn("in all branches", "(if true then F else F)"),
+        row(
+          "another module in one branch",
+          two ++ passes ++ "F(O).read(F(if true then O else A).start)",
+          Errors([
+            "F(if true then O else A).start: Type T is hidden. Give its module a name with let first",
+          ]),
+        ),
+        row(
+          "sealed again",
+          two ++ passes ++ "F(O).read(F((O : Counter)).start)",
+          Errors([
+            "F((O:Counter)).start: Type T is hidden. Give its module a name with let first",
+          ]),
+        ),
+      ];
+    },
   ),
   (
     "what the argument is",

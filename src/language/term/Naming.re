@@ -155,7 +155,7 @@ let aliases_in = (ctx, definitions) =>
          (
            other,
            {
-             IdTagged.IdTag.name: Typ.spelled_path(ctx, name),
+             IdTagged.IdTag.name: Typ.spelled_path(~at=ctx, ctx, name),
              args,
            },
          )
@@ -179,7 +179,7 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
     Typ.rebase(~find=name => Option.some_if(matches(name), to_), path)
     |> Option.bind(~f=written_name);
   };
-  let canonical = Typ.spelled_path(ctx, called.name);
+  let canonical = Typ.spelled_path(~at=ctx, ctx, called.name);
   let first =
     phys_equal(canonical, called.name)
       ? []
@@ -194,14 +194,17 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
       Ctx.type_scope(ctx),
       ~f=
         fun
-        | Ctx.VarEntry({ name, stands_for, member_aliases, _ }) =>
-          Option.bind(stands_for, ~f=from => via(from, Typ.temp(Var(name))))
-          |> Option.to_list
-          |> List.append(
-               List.filter_map(member_aliases, ~f=((alias, from)) =>
-                 via(from, alias)
-               ),
-             )
+        | Ctx.VarEntry({ name, known, _ }) => {
+            let name = Typ.temp(Var(name));
+            List.filter_map(
+              switch (known.at) {
+              | Some(first) => [(name, first)]
+              | None => Typ.aliases_in(~owner=name, known)
+              },
+              ~f=((alias, from)) =>
+              via(from, alias)
+            );
+          }
         | TVarEntry(_)
         | ConstructorEntry(_)
         | TheoremEntry(_)

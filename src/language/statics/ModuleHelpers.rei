@@ -1,13 +1,9 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-/* Checked value paths and the expression spelling of a call in a type. */
-let path_of:
-  (~cls: Cls.t=?, Ctx.t, StaticsBase.Map.t, Exp.t) => option(Typ.t);
 let named_member:
   (Ctx.t, ~expected: list(Sig.t), ~label: string, Typ.t, Typ.t) => Typ.t;
 let argument_type:
-  (~cls: Cls.t, Ctx.t, StaticsBase.Map.t, Exp.t, ~ana: Typ.t, Typ.t) =>
-  option(Typ.t);
+  (Ctx.t, ~known: Known.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
 let as_expression:
   (Ctx.t, Typ.t) =>
   result((Ctx.t, Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);

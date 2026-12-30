@@ -439,6 +439,9 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 /* The written signature hides members, or supplies a transparent view
    of a value path. The latter can be needed to check its spelling. */
 let hides_members: (Ctx.t, t) => bool;
+/* Whether a module is in a value of this type, or in what a function of it gives:
+   only then can a type depend on which value it is. */
+let may_have_module: (Ctx.t, t) => bool;
 let value_view: (Ctx.t, t, t) => t;
 /* The type of a stable value, including the maker in an application.
    This need not itself be a module. */
@@ -451,19 +454,19 @@ let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 let long_path_root: t => option(TyVar.t);
 /* Whether a path in this type applies a function. */
 let has_call: t => bool;
-/* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where
-   `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
-   module are one path then. */
+/* A path by the first name of each module in it, `A.I` for `B.I` after
+   `module B = A` (Ctx.var_entry's known). Two paths to one thing are one then. */
 let canonical_path: (Ctx.t, t) => t;
-/* For reading the same path back, retain the explicit views
-   required to pass arguments to calls. */
-let spelled_path: (Ctx.t, t) => t;
+/* The same for reading it back [at] another scope: with the views that its
+   arguments need to be passed. */
+let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings
    can close the types inside its remaining steps at the same time. */
 let rebase: (~find: t => option(t), ~in_type: t => t=?, t) => option(t);
-let member_aliases: (Ctx.t, t) => Ctx.module_aliases;
+let member_aliases: (Ctx.t, t) => list((t, t));
+let aliases_in: (~owner: t, Known.t) => list((t, t));
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */

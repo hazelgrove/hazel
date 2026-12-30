@@ -3840,7 +3840,7 @@ let type_shown =
 /* `module B = A` and `let b = A` make no new module, nor does a third name: a
    value by one name is of a type by another as it is by one name for both. That
    the types are known would do for this; that the name is one for `A`
-   (Ctx.var_entry's stands_for) shows where it is hidden, as its types go by `A`
+   (Ctx.var_entry's known) shows where it is hidden, as its types go by `A`
    then. */
 let second_names =
   QuickAndSlow.law(

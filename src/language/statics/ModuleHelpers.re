@@ -2,77 +2,12 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* Only a checked module selection extends a path. A dot through a tuple
-   can yield another module, but its fields do not name submodules. */
+/* Whether the dot [id] takes a member of a module. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection), _ }) => true
   | _ => false
   };
-
-/* [cls]: that of [e], as [m] does not have it while [e] is being checked. */
-let path_of = (~cls=?, ctx, m, e) => {
-  let is_module_dot = (dot: Exp.t) =>
-    switch ((cls: option(Cls.t))) {
-    | Some(cls) when phys_equal(dot, e) =>
-      Poly.(cls == Cls.Exp(ModuleProjection))
-    | Some(_)
-    | None => is_module_dot(m, Exp.rep_id(dot))
-    };
-  open Util.OptUtil.Syntax;
-  /* The checker has closed the written type argument. The elaboration
-     can already have erased some of its hidden members. */
-  let read = t =>
-    /* Elaborated arguments share a temporary id. An entry under it
-       can belong to some other argument or even the implementation. */
-    switch (StaticsBase.Map.lookup_typ(Typ.rep_id(t), m)) {
-    | Some(info) when !IdTagged.is_temp(t) => info.ty
-    | _ => TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
-    };
-  let rec go = (e: Exp.t): option(Typ.t) =>
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e) => go(e)
-    /* Capitalized names can refer to variables or constructors. */
-    | Var(x)
-    | Constructor(x, None) =>
-      switch (Ctx.lookup_value(ctx, x)) {
-      | Some(Variable(v)) => Some(Typ.temp(Var(v.name)))
-      | Some(Constructor(_))
-      | None => None
-      }
-    | Dot(left, label) when is_module_dot(e) =>
-      let* prefix = go(left);
-      let+ name = Label.name(label);
-      Typ.project(~last=ModuleStep, prefix, [name]);
-    | Atom(written) =>
-      /* The parameter or a [use] may have decided its numeric kind. */
-      let a =
-        switch (StaticsBase.Map.lookup_exp(Exp.rep_id(e), m)) {
-        | Some({ elab_term: { term: Atom(value), _ }, _ })
-            when !IdTagged.is_temp(e) => value
-        | _ => written
-        };
-      Some(Typ.temp(Path(Literal(a))));
-    | Ap(_, f, x) =>
-      let* fn = go(f);
-      let+ arg = go(x);
-      Typ.temp(Path(Call(fn, arg)));
-    | TypAp(f, t) =>
-      let+ fn = go(f);
-      Typ.temp(Path(Instantiate(fn, read(t))));
-    | Asc(x, t) =>
-      let ty = read(t);
-      if (Typ.hides_members(ctx, ty)) {
-        None;
-      } else {
-        let+ p = go(x);
-        Typ.value_view(ctx, p, ty);
-      };
-    | _ => None
-    };
-  go(e);
-};
 
 /* Check calls with the expression rule. Keep every occurrence id, so
    a mismatch belongs to the argument, including inside a nested call.
@@ -96,7 +31,7 @@ let as_expression = (ctx, path: Typ.t) => {
             VarEntry({
               ...v,
               name: TyVar.at(written, Binder(id)),
-              stands_for: Some(Typ.temp(Var(x))),
+              known: Known.at(Typ.temp(Var(x))),
             }),
           )
       )
@@ -577,9 +512,9 @@ let named_member = (ctx, ~expected, ~label, path, ty) => {
   | _ => ty
   };
 };
-let argument_type = (~cls, ctx, m, e, ~ana, ty) =>
+let argument_type = (ctx, ~known, ~ana, ty) =>
   Typ.hides_members(ctx, ty) && Typ.is_module(ctx, ana)
-    ? Option.map(path_of(~cls, ctx, m, e), ~f=path =>
+    ? Option.map(Path.here(ctx, known), ~f=path =>
         named_type(~ana, ~argument=true, ctx, path, ty)
       )
     : None;

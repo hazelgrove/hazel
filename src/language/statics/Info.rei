@@ -44,6 +44,8 @@ type exp = {
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
   disputed: option((Typ.t, Typ.t)),
+  /* Which thing it is, and which its parts are (Path). */
+  known: Known.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
   marks: list(Mark.t),
@@ -109,8 +111,6 @@ type mod_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  /* Module identities at the point their owner and aliases are in scope. */
-  exported_modules: list((string, Typ.t, Ctx.module_aliases)),
   ty: option(Typ.t), /* of the binder a let or module item declares; a type item's definition */
   co_ctx: CoCtx.t, /* of the item and the items after it, its bindings consumed */
   scope_co_ctx: CoCtx.t /* of the items after it, which its bindings scope over */

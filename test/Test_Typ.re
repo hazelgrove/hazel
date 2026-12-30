@@ -1284,8 +1284,7 @@ let bind_tvar_tests = {
                 /* The expression in this hole uses only type names. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
-                member_aliases: [],
-                stands_for: None,
+                known: Known.nothing,
               }),
             );
           let reused = (ctx, resolved) =>
@@ -1607,8 +1606,7 @@ let bind_tvar_tests = {
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
-                member_aliases: [],
-                stands_for: None,
+                known: Known.nothing,
               }),
             );
           let root = Id.mk();

@@ -312,14 +312,21 @@ and type_provenance = (acc, prov: TermBase.type_provenance) =>
   | Hole(MultiHole(l)) => list(any, acc, l)
   };
 
+let rec known = (acc, { at, parts }: Known.t) => {
+  let acc = Option.fold(at, ~init=acc, ~f=typ);
+  switch (parts) {
+  | Nothing => acc
+  | Entries(ks) => list(known, acc, ks)
+  | Members(ks) => list(known, acc, List.map(ks, ~f=snd))
+  | Result(k)
+  | Elements(k) => known(acc, k)
+  };
+};
+
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
   | TheoremEntry({ prop, _ }) => exp(acc, prop)
-  | VarEntry({ typ: t, stands_for, member_aliases, _ }) =>
-    let acc = Option.fold(stands_for, ~init=typ(acc, t), ~f=typ);
-    List.fold(member_aliases, ~init=acc, ~f=(acc, (a, b)) =>
-      typ(typ(acc, a), b)
-    );
+  | VarEntry({ typ: t, known: k, _ }) => known(typ(acc, t), k)
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => acc
