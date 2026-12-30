@@ -793,7 +793,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
+    /* obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
     name: "obj_with",
     arg: prod([q(), q()]).term,
     ret: Named("JS", [q()]),

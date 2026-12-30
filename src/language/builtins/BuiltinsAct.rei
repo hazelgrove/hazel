@@ -8,6 +8,9 @@ type kind =
   | I32;
 
 /* the interpreter's arrays and objects, by handle */
+/* Bound or index, if representable as a machine integer. */
+let int_of: DHExp.t => option(int);
+
 let arrays: Stdlib.Hashtbl.t(int, (kind, array(float)));
 let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t)));
 

@@ -389,12 +389,7 @@ let rec stopped = (v: Exp.t): bool =>
   | _ => false
   };
 
-let int_of = (d: Exp.t): option(int) =>
-  switch (Unboxing.unbox(Atom(Int), unwrap(d))) {
-  | Matches(n) => Bigint.to_int(n)
-  | IndetMatch
-  | DoesNotMatch => None
-  };
+let int_of = d => BuiltinsAct.int_of(unwrap(d));
 
 /* The command names other than Pure and Bind, which [step] answers: read
    from the command types' arms, so a new arm is walked here, and a step

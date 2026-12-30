@@ -1847,6 +1847,28 @@ let error_count = (code: string): int =>
 /* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
 let action_tests = [
   test_case(
+    "reusing a mixed bind runs its writes",
+    `Quick,
+    () => {
+      let value =
+        defined_value(
+          {|let ^counter = { type Model = Int; type Action = Int; type Expansion = Int; let init = pure(0); let update = fun m -> fun x -> let a = ints32(1) in let w = (set(cell(a, 0), 7); foreign_new(1)) in (w; get(cell(a, 0))); let view = fun m -> Pure(Text("counter")); let expand = fun m -> m } in ^^livelit(^counter(0))|},
+          "counter",
+        );
+      let zero = IdTagged.FreshGrammar.Exp.int(0);
+      switch (UserLivelitEval.update_effects(value, zero, zero)) {
+      | Error(err) => fail(err)
+      | Ok((v, _)) =>
+        check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "written value",
+          IdTagged.FreshGrammar.Exp.int(7),
+          v,
+        )
+      };
+    },
+  ),
+  test_case(
     "a refused final model rolls back the array write",
     `Quick,
     () => {

@@ -2944,10 +2944,22 @@ and uexp_to_info_map_core =
       let (e2, e2_elab, m) = go(~ana, e2, m);
       /* a bind when m is an action by its type, marked when e is not an
          action of its kind: StaticsBase.seq_elab and seq_marks */
+      /* A JS bind keeps the outer computation even if its continuation
+         returns an editor command. Otherwise a later sequence drops it. */
+      let result_type = ty =>
+        switch (Typ.weak_head_normalize(ctx, e1.elab_syn_ty).term) {
+        | Named("JS", [_]) =>
+          switch (Typ.update_cmd_payload(Typ.weak_head_normalize(ctx, ty))) {
+          | Some(answer) => Typ.temp(Named("JS", [answer]))
+          | None => ty
+          }
+        /* Ordinary and scoped sequences keep their last operand's type. */
+        | _ => ty
+        };
       add(
         ~elab_term=seq_elab(ctx, e1.elab_syn_ty, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~syn_ty=e2.syn_ty,
+        ~elab_syn_ty=result_type(e2.elab_syn_ty),
+        ~syn_ty=result_type(e2.syn_ty),
         ~marks=seq_marks(ctx, e1.elab_syn_ty, e2.elab_syn_ty),
         ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
         ~probe_targets=
