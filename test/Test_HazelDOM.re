@@ -454,74 +454,6 @@ let namespace_tests =
     )
   );
 
-/* The namespace each element of a drawing is made in, as virtual-dom's
-   own nodes keep it (render's, not namespace_of's): tag:SVG or tag:HTML,
-   with children in parentheses. */
-let rec namespaces = (node: Js_of_ocaml.Js.Unsafe.any): string => {
-  open Js_of_ocaml;
-  let get = (o, field): Js.Unsafe.any => Js.Unsafe.get(o, Js.string(field));
-  let is_string = v =>
-    String.equal(Js.to_string(Js.typeof(Obj.magic(v))), "string");
-  let tag = get(node, "tagName");
-  if (is_string(tag)) {
-    let kids =
-      List.map(
-        Array.to_list(Js.to_array(Obj.magic(get(node, "children")))),
-        ~f=namespaces,
-      );
-    String.lowercase(Js.to_string(Obj.magic(tag)))
-    ++ (is_string(get(node, "namespace")) ? ":SVG" : ":HTML")
-    ++ (
-      switch (kids) {
-      | [] => ""
-      | kids => "(" ++ String.concat(~sep=" ", kids) ++ ")"
-      }
-    );
-  } else {
-    "text";
-  };
-};
-
-/* Programs, and the namespaces of what render draws for them. */
-let drawn_namespace_table: list((string, string)) = [
-  ({|Node("svg", [], [Node("circle", [], [])])|}, "svg:SVG(circle:SVG)"),
-  (
-    {|Node("svg", [], [Node("g", [], [Node("a", [], [Text("t")])])])|},
-    "svg:SVG(g:SVG(a:SVG(text)))",
-  ),
-  (
-    {|Node("svg", [], [Node("foreignObject", [], [Div([], [Node("svg", [], [])])])])|},
-    "svg:SVG(foreignobject:SVG(div:HTML(svg:SVG)))",
-  ),
-  (
-    {|Node("svg", [], [Node("foreignObject", [], [Node("div", [], [])])])|},
-    "svg:SVG(foreignobject:SVG(div:HTML))",
-  ),
-  ({|Div([], [Node("x-widget", [], [])])|}, "div:HTML(x-widget:HTML)"),
-  ({|Div([], [Node("a", [], [])])|}, "div:HTML(a:HTML)"),
-];
-
-let drawn_namespace_tests =
-  List.map(drawn_namespace_table, ~f=((src, expected)) =>
-    test_case("drawn: " ++ src, `Quick, () =>
-      check(
-        string,
-        "namespaces",
-        expected,
-        namespaces(
-          Js_of_ocaml.Js.Unsafe.inject(
-            Virtual_dom.Vdom.Node.to_raw(
-              HazelDOM.render(
-                ignore_msgs,
-                Test_Evaluator_Prelude.parse_and_evaluate(src),
-              ),
-            ),
-          ),
-        ),
-      )
-    )
-  );
-
 /* Handlers, payloads, and the msgs they make. None: the handler makes no
    msg, so its event dispatches nothing. */
 let dispatch_table: list((string, DHExp.t, option(string))) =
@@ -653,24 +585,47 @@ let with_page = f => {
             if (opts === true || opts?.capture) k = "capture:" + k;
             if (this.listeners.has(k)) this.listeners.get(k).delete(f);
           },
+          value: "", selectionStart: 0, selectionEnd: 0,
           dispatchEvent(e) {
             if (!e.target) Object.defineProperty(e, "target", {value:this});
-            for (const k of ["capture:" + e.type, e.type])
-              for (const f of [...(this.listeners.get(k) || [])]) f(e);
+            e.preventDefault ??= () => {};
+            for (let n = this; n; n = e.bubbles && !e.cancelBubble ? n.parentNode : null) {
+              if (e.bubbles || !e.currentTarget) Object.defineProperty(e, "currentTarget", {value:n, configurable:true});
+              for (const k of ["capture:" + e.type, e.type])
+                for (const f of [...(n.listeners.get(k) || [])]) f(e);
+            }
           },
-          blur() {
+          commit() {
             if (this.dirty) {
               this.dirty = false;
-              this.dispatchEvent({type:"change"});
+              this.dispatchEvent({type:"change", bubbles:true});
             }
-            this.dispatchEvent({type:"blur"});
           },
-          focus() { document.activeElement = this; this.dispatchEvent({ type: "focus" }); },
+          blur() {
+            if (document.activeElement !== this) return;
+            this.commit();
+            this.selectionStart = this.selectionEnd;
+            document.activeElement = document.body;
+            this.dispatchEvent({type:"blur"});
+            this.dispatchEvent({type:"focusout", bubbles:true});
+          },
+          focus() {
+            if (document.activeElement === this) return;
+            document.activeElement?.blur?.();
+            document.activeElement = this;
+            this.dispatchEvent({type:"focus"});
+          },
+          get nextSibling() {
+            const kids = this.parentNode?.childNodes;
+            return kids?.[kids.indexOf(this)+1] ?? null;
+          },
           contains(n) {
             for (; n; n = n.parentNode) if (this === n) return true;
             return false;
           },
           insertBefore(n, next) {
+            if (next === n) return;
+            n.parentNode?.removeChild(n);
             this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, n);
             n.parentNode = this;
             if (tagName.toUpperCase() === "SELECT" && this.options.length) {
@@ -681,25 +636,39 @@ let with_page = f => {
           appendChild(n) { this.insertBefore(n, null); },
           removeChild(n) {
             const field = document.activeElement;
-            for (let p = field; p; p = p.parentNode) {
-              if (p === n) {
-                document.activeElement = document.body;
-                field.blur();
-                const s = document.getSelection?.();
-                if (s && n.contains(s.anchorNode)) s.setBaseAndExtent(this,0,this,0);
-                let root = this;
-                while (root.parentNode) root = root.parentNode;
-                if (document.activeElement === document.body) root.focus();
-                break;
-              }
+            const s = document.getSelection?.();
+            if (s && n.contains(s.anchorNode)) s.setBaseAndExtent(this,0,this,0);
+            if (field && n.contains(field)) {
+              if (field.selectionStart !== field.selectionEnd) field.queuedSelection = true;
+              field.blur();
+              let root = this;
+              while (root.parentNode) root = root.parentNode;
+              if (document.activeElement === document.body) root.focus();
             }
             this.childNodes.splice(this.childNodes.indexOf(n), 1);
             n.parentNode = null;
           },
-          replaceChild(n, old) { this.childNodes[this.childNodes.indexOf(old)] = n; n.parentNode = this; },
-          setAttribute(k,v) { this[k] = v; },
+          replaceChild(n, old) {
+            const next = old.nextSibling;
+            this.removeChild(old);
+            this.insertBefore(n, next);
+          },
+          setAttribute(k,v) {
+            this[k] = v;
+            if (k === "type" && v === "checkbox") this.dirty = false;
+          },
           removeAttribute(k) { delete this[k]; }
         };
+        if (tagName.toUpperCase() === "INPUT") {
+          let value = "";
+          Object.defineProperty(el, "value", {
+            get() { return value; },
+            set(v) {
+              if (this.type === "file" && v) throw Error("nonempty file value");
+              value = this.type === "range" ? String(Math.min(+v, +(this.max ?? 100))) : v;
+            }
+          });
+        }
         // A select matches against its populated options. An option's
         // value property reflects the attribute, falling back to its text.
         const descendants = n => [n, ...(n.childNodes || []).flatMap(descendants)];
@@ -746,7 +715,11 @@ let with_page = f => {
       (
         "createTextNode",
         Js.Unsafe.pure_js_expr(
-          {|(function(text) { return { nodeType: 3, data: text, length: text.length }; })|},
+          {|(function(text) { return {
+          nodeType: 3, data: text, length: text.length, contains(n) { return n === this; },
+          get nextSibling() { const a=this.parentNode?.childNodes; return a?.[a.indexOf(this)+1] ?? null; },
+          set nodeValue(t) { this.data=t; this.length=t.length; }
+        }; })|},
         ),
       ),
       (
@@ -764,6 +737,74 @@ let with_page = f => {
     f,
   );
 };
+
+/* Inspect the namespace of each mounted element on the fake page. */
+let rec namespaces = (node: Js_of_ocaml.Js.Unsafe.any): string => {
+  open Js_of_ocaml;
+  let get = (o, field): Js.Unsafe.any => Js.Unsafe.get(o, Js.string(field));
+  let is_string = v =>
+    String.equal(Js.to_string(Js.typeof(Obj.magic(v))), "string");
+  let tag = get(node, "tagName");
+  if (is_string(tag)) {
+    let kids =
+      List.map(
+        Array.to_list(Js.to_array(Obj.magic(get(node, "childNodes")))),
+        ~f=namespaces,
+      );
+    String.lowercase(Js.to_string(Obj.magic(tag)))
+    ++ (is_string(get(node, "namespaceURI")) ? ":SVG" : ":HTML")
+    ++ (
+      switch (kids) {
+      | [] => ""
+      | kids => "(" ++ String.concat(~sep=" ", kids) ++ ")"
+      }
+    );
+  } else {
+    "text";
+  };
+};
+
+/* Programs, and the namespaces of what render draws for them. */
+let drawn_namespace_table: list((string, string)) = [
+  ({|Node("svg", [], [Node("circle", [], [])])|}, "svg:SVG(circle:SVG)"),
+  (
+    {|Node("svg", [], [Node("g", [], [Node("a", [], [Text("t")])])])|},
+    "svg:SVG(g:SVG(a:SVG(text)))",
+  ),
+  (
+    {|Node("svg", [], [Node("foreignObject", [], [Div([], [Node("svg", [], [])])])])|},
+    "svg:SVG(foreignobject:SVG(div:HTML(svg:SVG)))",
+  ),
+  (
+    {|Node("svg", [], [Node("foreignObject", [], [Node("div", [], [])])])|},
+    "svg:SVG(foreignobject:SVG(div:HTML))",
+  ),
+  ({|Div([], [Node("x-widget", [], [])])|}, "div:HTML(x-widget:HTML)"),
+  ({|Div([], [Node("a", [], [])])|}, "div:HTML(a:HTML)"),
+];
+
+let drawn_namespace_tests =
+  List.map(drawn_namespace_table, ~f=((src, expected)) =>
+    test_case("drawn: " ++ src, `Quick, () =>
+      with_page(() =>
+        check(
+          string,
+          "namespaces",
+          expected,
+          namespaces(
+            Js_of_ocaml.Js.Unsafe.inject(
+              Virtual_dom.Vdom.Node.to_dom_js_of_ocaml(
+                HazelDOM.render(
+                  ignore_msgs,
+                  Test_Evaluator_Prelude.parse_and_evaluate(src),
+                ),
+              ),
+            ),
+          ),
+        )
+      )
+    )
+  );
 
 /* Selection is a property of the mounted select after insertion. */
 let select_tests = {
@@ -1600,25 +1641,21 @@ let offset_tests = [
 
 /* A property of what html draws, after a redraw over an element where the
    user has set it to `now`. */
-let redrawn = (html: string, prop: string, ~now: bool): bool => {
-  let get = (o, field) => Js.Unsafe.get(o, Js.string(field));
-  let drawn =
-    Virtual_dom.Vdom.Node.to_raw(
-      HazelDOM.render(
-        ignore_msgs,
-        Test_Evaluator_Prelude.parse_and_evaluate(html),
-      ),
-    );
-  let element = Js.Unsafe.obj([|(prop, Js.Unsafe.inject(Js.bool(now)))|]);
-  let hook = get(get(drawn, "properties"), prop);
-  let _: Js.Unsafe.any =
-    Js.Unsafe.meth_call(
-      hook,
-      "hook",
-      [|Js.Unsafe.inject(element), Js.Unsafe.inject(Js.string(prop))|],
-    );
-  Js.to_bool(get(element, prop));
-};
+let redrawn = (html: string, prop: string, ~now: bool): bool =>
+  with_page(() => {
+    module Node = Virtual_dom.Vdom.Node;
+    let value = Test_Evaluator_Prelude.parse_and_evaluate(html);
+    let view = () => HazelDOM.render(ignore_msgs, value);
+    let previous = view();
+    let el = Node.to_dom_js_of_ocaml(previous);
+    Js.Unsafe.set(el, Js.string(prop), Js.bool(now));
+    let next =
+      Node.Patch.apply_js_of_ocaml(
+        Node.Patch.create(~previous, ~current=view()),
+        el,
+      );
+    Js.to_bool(Js.Unsafe.get(next, Js.string(prop)));
+  });
 
 /* virtual_dom sets a plain property only when the drawing changes, so these
    would keep what the user did against the model. */
@@ -2922,6 +2959,340 @@ let map_examples = {
   ];
 };
 
+/* A form with a keyed list and a replaceable field beside it. Key 0
+   belongs to the latter. Other numbers are the keys of the list. */
+module FormHistory = {
+  open IdTagged.FreshGrammar;
+  module Node = Virtual_dom.Vdom.Node;
+  type step =
+    | Focus(int)
+    | Click(int)
+    | Type
+    | Select
+    | Enter
+    | Blur
+    | View(list(int));
+  let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+  let app = (name, arg) =>
+    Exp.ap(Forward, Exp.constructor(name, None), arg);
+  let handler = n => Exp.fn(Pat.var("e"), Exp.int(n), None, None);
+  let on = (name, n) =>
+    app("On", Exp.tuple([Exp.string(name), handler(n)]));
+  let view = (dom, ids, version) => {
+    let field = i =>
+      app(
+        "Input",
+        list([
+          app("Id", Exp.string(Int.to_string(i))),
+          app("OnChange", handler(version + i)),
+          app("OnBlur", Exp.int(10 + i)),
+          app("OnClick", Exp.int(20 + i)),
+          on("selectionchange", 30 + i),
+        ]),
+      );
+    let rows =
+      List.filter_map(ids, ~f=i =>
+        i == 0
+          ? None
+          : Some(Exp.tuple([Exp.string(Int.to_string(i)), field(i)]))
+      );
+    let keyed =
+      app("Keyed", Exp.tuple([Exp.string("div"), list([]), list(rows)]));
+    let side =
+      List.mem(ids, 0, ~equal=Int.equal)
+        ? field(0) : Exp.constructor("Br", None);
+    let attrs = [
+      app("OnSubmit", Exp.int(40)),
+      app("OnChange", handler(41)),
+      on("focusout", 42),
+    ];
+    HazelDOM.render(
+      dom,
+      app("Form", Exp.tuple([list(attrs), list([keyed, side])])),
+    );
+  };
+
+  type model = {
+    mutable ids: list(int),
+    mutable version: int,
+    mutable focus: option(int),
+    edits: array(int),
+    mutable dirty: bool,
+    mutable selected: bool,
+  };
+  let has = (m, i) => List.mem(m.ids, i, ~equal=Int.equal);
+  /* Enter and blur commit the current edit before any later message. */
+  let commit = (m, i) => {
+    let messages = m.dirty ? [m.version + i, 41] : [];
+    m.dirty = false;
+    messages;
+  };
+  let blur = m =>
+    switch (m.focus) {
+    | None => []
+    | Some(i) =>
+      m.focus = None;
+      m.selected = false;
+      commit(m, i) @ [10 + i, 42];
+    };
+  /* A patch discards deleted fields without a commit. Surviving edits
+     belong to the same key and go to the new handler. */
+  let update = (m, ids) => {
+    m.ids = ids;
+    m.version = m.version + 100;
+    Array.iteri(m.edits, ~f=(i, _) =>
+      if (!has(m, i)) {
+        m.edits[i] = 0;
+      }
+    );
+    if (Option.exists(m.focus, ~f=i => !has(m, i))) {
+      m.focus = None;
+      m.dirty = false;
+      m.selected = false;
+    };
+    [];
+  };
+  let predict = (m, step) =>
+    switch (step) {
+    | View(ids) => update(m, ids)
+    | Focus(i)
+    | Click(i) when has(m, i) =>
+      let before = Option.equal(Int.equal, m.focus, Some(i)) ? [] : blur(m);
+      m.focus = Some(i);
+      before @ (Poly.equal(step, Click(i)) ? [20 + i] : []);
+    | Focus(_)
+    | Click(_) => []
+    | Blur => blur(m)
+    | Type
+    | Select
+    | Enter =>
+      switch (m.focus) {
+      | None => []
+      | Some(i) =>
+        switch (step) {
+        | Type =>
+          m.dirty = true;
+          m.edits[i] = m.selected ? 1 : m.edits[i] + 1;
+          m.selected = false;
+          [];
+        | Select =>
+          m.selected = true;
+          [30 + i];
+        | Enter => commit(m, i) @ [40]
+        /* The outer match handles every other action. */
+        | _ => assert(false)
+        }
+      }
+    };
+
+  let fields = form => {
+    let child = (el, i) =>
+      Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), i);
+    let rows =
+      Js.to_array(Js.Unsafe.get(child(form, 0), "childNodes"))
+      |> Array.to_list;
+    let side = child(form, 1);
+    String.Caseless.equal(
+      Js.to_string(Js.Unsafe.get(side, "tagName")),
+      "input",
+    )
+      ? [side, ...rows] : rows;
+  };
+  let id = el => Int.of_string(Js.to_string(Js.Unsafe.get(el, "id")));
+  let active = () => Js.Unsafe.get(FakePage.document(), "activeElement");
+  let fire = (el, name) => {
+    let _: unit = Js.Unsafe.meth_call(el, name, [||]);
+    ();
+  };
+  let event = (el, name) => {
+    let _: unit =
+      Js.Unsafe.meth_call(
+        el,
+        "dispatchEvent",
+        [|
+          Js.Unsafe.inject(
+            Js.Unsafe.obj([|
+              ("type", Js.Unsafe.inject(Js.string(name))),
+              ("bubbles", Js.Unsafe.inject(Js._true)),
+            |]),
+          ),
+        |],
+      );
+    ();
+  };
+  let value = el => Js.to_string(Js.Unsafe.get(el, "value"));
+  let act = (form, step) => {
+    let inputs = fields(form);
+    let current = f =>
+      Option.iter(List.find(inputs, ~f=phys_equal(active())), ~f);
+    switch (step) {
+    | Focus(i)
+    | Click(i) =>
+      Option.iter(
+        List.find(inputs, ~f=el => id(el) == i),
+        ~f=el => {
+          fire(el, "focus");
+          if (Poly.equal(step, Click(i))) {
+            event(el, "click");
+          };
+        },
+      )
+    | Type =>
+      current(el => {
+        let start = Js.Unsafe.get(el, "selectionStart");
+        Js.Unsafe.set(
+          el,
+          "value",
+          Js.string(String.prefix(value(el), start) ++ "x"),
+        );
+        Js.Unsafe.set(el, "dirty", Js._true);
+        let n = String.length(value(el));
+        Js.Unsafe.set(el, "selectionStart", n);
+        Js.Unsafe.set(el, "selectionEnd", n);
+        event(el, "input");
+      })
+    | Select =>
+      current(el => {
+        Js.Unsafe.set(el, "selectionStart", 0);
+        event(el, "selectionchange");
+      })
+    | Enter =>
+      current(el => {
+        fire(el, "commit");
+        event(form, "submit");
+      })
+    | Blur => current(el => fire(el, "blur"))
+    | View(_) => assert(false)
+    };
+  };
+  /* Deliver pending selection notifications after the synchronous patch. */
+  let drain = form =>
+    List.iter(fields(form), ~f=el =>
+      if (Js.to_bool(Js.Unsafe.get(el, "queuedSelection"))) {
+        Js.Unsafe.set(el, "queuedSelection", Js._false);
+        event(el, "selectionchange");
+      }
+    );
+  /* Check the whole order, all live strings and the active selection. */
+  let page_agrees = (form, m) => {
+    let inputs = fields(form);
+    check(Alcotest.list(int), "order", m.ids, List.map(inputs, ~f=id));
+    let focused = List.find(inputs, ~f=phys_equal(active()));
+    check(option(int), "focus", m.focus, Option.map(focused, ~f=id));
+    List.iter(
+      inputs,
+      ~f=el => {
+        let len = m.edits[id(el)];
+        check(string, "live text", String.make(len, 'x'), value(el));
+        if (m.selected && phys_equal(active(), el)) {
+          check(int, "start", 0, Js.Unsafe.get(el, "selectionStart"));
+          check(int, "end", len, Js.Unsafe.get(el, "selectionEnd"));
+        };
+      },
+    );
+  };
+  /* The program sees exactly the model's messages, in order, after every step. */
+  let agrees = steps =>
+    with_page(() => {
+      let sent = ref([]);
+      let dom: HazelDOM.t = {
+        inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      };
+      let m = {
+        ids: [0, 1, 2],
+        version: 100,
+        focus: None,
+        edits: Array.create(~len=5, 0),
+        dirty: false,
+        selected: false,
+      };
+      let node = ref(view(dom, m.ids, m.version));
+      let form = ref(Node.to_dom_js_of_ocaml(node^));
+      let app = Node.to_dom_js_of_ocaml(Node.div([]));
+      let _: unit =
+        Js.Unsafe.meth_call(
+          app,
+          "appendChild",
+          [|Js.Unsafe.inject(form^)|],
+        );
+      List.iter(
+        steps,
+        ~f=step => {
+          sent := [];
+          let expected = predict(m, step);
+          switch (step) {
+          | View(_) =>
+            let current = view(dom, m.ids, m.version);
+            form :=
+              Node.Patch.apply_js_of_ocaml(
+                Node.Patch.create(~previous=node^, ~current),
+                form^,
+              );
+            node := current;
+          /* Only a view change patches the page. */
+          | _ => act(form^, step)
+          };
+          drain(form^);
+          check(
+            Alcotest.list(Test_Evaluator_Prelude.dhexp_typ),
+            "messages after step",
+            List.map(expected, ~f=Exp.int),
+            List.rev(sent^),
+          );
+          page_agrees(form^, m);
+        },
+      );
+      true;
+    });
+  let show =
+    fun
+    | View(ids) => "view" ++ QCheck.Print.list(Int.to_string, ids)
+    | Type => "type"
+    | Focus(i) => "focus" ++ Int.to_string(i)
+    | Click(i) => "click" ++ Int.to_string(i)
+    | Blur => "blur"
+    | Enter => "enter"
+    | Select => "select";
+  let cases = {
+    open QCheck.Gen;
+    let move = View([0, 2, 1]);
+    let* start =
+      oneof_list([
+        [Focus(2), Type, move, Enter],
+        [Focus(2), Type, Select, move],
+        [Focus(0), Type, View([1, 2])],
+        [Click(1), Type, View([0, 2, 3])],
+      ]);
+    let change = {
+      let* order = shuffle_list([1, 2, 3, 4]);
+      let* n = int_bound(4);
+      let* side = bool;
+      pure(View((side ? [0] : []) @ List.take(order, n)));
+    };
+    let step =
+      oneof([
+        change,
+        change,
+        map(i => Focus(i), int_bound(4)),
+        map(i => Click(i), int_bound(4)),
+        oneof_list([Type, Type, Blur, Enter, Select]),
+      ]);
+    let* rest = list_size(pure(10), step);
+    pure(start @ rest);
+  };
+  let tests =
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=160,
+      "form edits, messages and focus agree after every action",
+      QCheck.make(~print=QCheck.Print.list(show), cases),
+      agrees,
+    );
+};
+
 /* Keep references to the actual page objects. The new order, DOM
    identities, out-of-band edits and focus must all agree. */
 let keyed_laws = {
@@ -3090,7 +3461,7 @@ let keyed_laws = {
     test_case(
       "an editable row keeps both ends of a backwards selection", `Quick, () =>
       with_page(() => {
-        let row = {|Div([BoolAttr("contenteditable",true)], [Text("abcdef")])|};
+        let row = {|Span([], [Text("abcdef")])|};
         let view = (a, b) =>
           HazelDOM.render(
             ignore_msgs,
@@ -3122,8 +3493,15 @@ let keyed_laws = {
             "setBaseAndExtent",
             [|text, Js.Unsafe.inject(4), text, Js.Unsafe.inject(1)|],
           );
-        Js.Unsafe.set(field, "isContentEditable", Js._true);
-        Js.Unsafe.set(FakePage.document(), "activeElement", field);
+        let host = Node.to_dom_js_of_ocaml(Node.div([]));
+        let _: unit =
+          Js.Unsafe.meth_call(
+            host,
+            "appendChild",
+            [|Js.Unsafe.inject(root)|],
+          );
+        Js.Unsafe.set(host, "isContentEditable", Js._true);
+        Js.Unsafe.set(FakePage.document(), "activeElement", host);
         FakePage.with_props(
           FakePage.document(),
           [
@@ -3169,8 +3547,52 @@ let keyed_laws = {
     test_case("a swap keeps focus on either field", `Quick, () =>
       List.iter([0, 1], ~f=i => ignore(reordering(([1, 0], i))))
     ),
+    test_case("a new checkbox cannot commit the previous text", `Quick, () =>
+      with_page(() => {
+        let sent = ref([]);
+        let dom: HazelDOM.t = {
+          inject: msg => {
+            sent := [msg, ...sent^];
+            Virtual_dom.Vdom.Effect.Ignore;
+          },
+        };
+        let start = view(dom, [0, 1], 100);
+        let el = Node.to_dom_js_of_ocaml(start);
+        let field = child(el, 1);
+        Js.Unsafe.set(FakePage.document(), "activeElement", field);
+        Js.Unsafe.set(field, "dirty", Js._true);
+        let patch = (previous, current, el) =>
+          Node.Patch.apply_js_of_ocaml(
+            Node.Patch.create(~previous, ~current),
+            el,
+          );
+        let moved = view(dom, [1, 0], 200);
+        let next = patch(start, moved, el);
+        let checkbox =
+          HazelDOM.render(
+            dom,
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|Keyed("div",[],[("__proto__",Input([Type("checkbox"), OnCheck(fun b -> 2), OnBlur(1)])),("",Br)])|},
+            ),
+          );
+        let last = patch(moved, checkbox, next);
+        check(
+          bool,
+          "same control",
+          true,
+          phys_equal(field, child(last, 0)),
+        );
+        FormHistory.fire(field, "blur");
+        check(
+          Alcotest.list(Test_Evaluator_Prelude.dhexp_typ),
+          "only blur",
+          [Exp.int(1)],
+          sent^,
+        );
+      })
+    ),
     test_case(
-      "html_map preserves keys while changing nested messages",
+      "html_map changes nested messages in a keyed row",
       `Quick,
       () => {
         let html =
@@ -3178,7 +3600,7 @@ let keyed_laws = {
             {|html_map(Keyed("div", [], [("a", Button([OnClick(4)], [])), ("b", Br)]), fun x -> x + 1) : Html(Int)|},
           );
         let (root, events) = observe(html);
-        check(string, "keys", "div(button:a br:b)", shape(root));
+        check(string, "children", "div(button br)", shape(root));
         check(
           Alcotest.list(int),
           "messages",
@@ -3493,6 +3915,7 @@ let tests = (
   @ [drop_in_field_test(~link=false), drop_in_field_test(~link=true)]
   @ map_examples
   @ mapping_laws
+  @ FormHistory.tests
   @ keyed_laws
   @ equal_key_tests
   @ other_event_tests,

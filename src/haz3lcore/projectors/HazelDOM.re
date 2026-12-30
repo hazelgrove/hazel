@@ -161,14 +161,13 @@ module Listener =
 
 let listener_id = Listener.For_testing.type_id;
 
-/* While a keyed list is patched. A row that is moved loses focus and gets
-   it back, which is no news to the program: a message for it could move the
-   rows again, without end. */
-let moving = ref(false);
+/* Native events caused synchronously by a patch are not user actions. */
+let patching = ref(false);
 
 let listen = (name, f) => {
   let handle = (evt, answered) =>
-    moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt), answered);
+    patching^
+      ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt), answered);
   Attr.create_hook("hazel-event-" ++ name, Listener.create((name, handle)));
 };
 
@@ -569,266 +568,235 @@ let kids_namespace = (~attrs=?, ns: namespace, tag: string): parent =>
   | MathML => In(ns)
   };
 
-/* Removing a focused input commits an edit even when we immediately
-   restore focus. Catch that change during the patch, then deliver one
-   bubbling change to the current view before the real blur. A further
-   native change supersedes it, including one during a second move. */
-let watch_change = field => {
-  open Js_of_ocaml;
-  let changed = ref(None);
-  let listeners = ref([]);
-  let clear = () => {
-    List.iter(listeners^, ~f=Dom_html.removeEventListener);
-    listeners := [];
-  };
-  let capture = (name, f) => {
-    let id =
-      Dom_html.addEventListenerWithOptions(
-        field,
-        Dom.Event.make(name),
-        ~capture=Js._true,
-        Dom.handler(e => {
-          f(e);
-          Js._true;
-        }),
-      );
-    listeners := [id, ...listeners^];
-  };
-  capture("change", e => changed := Some(e));
-  () => {
-    clear();
-    Option.iter(
-      changed^,
-      ~f=change => {
-        capture("change", _ => clear());
-        capture("blur", _ =>
-          if (! moving^) {
-            clear();
-            ignore(field##dispatchEvent(change));
-          }
-        );
-      },
-    );
-  };
-};
+/* A keyed widget owns its rows. virtual_dom sees just the shell, so it
+   patches the attributes without first detaching children for reordering. */
+let patch = (previous, current, el) =>
+  Node.Patch.apply_js_of_ocaml(Node.Patch.create(~previous, ~current), el);
 
-/* A Range is live and follows a removed node back to its old parent.
-   Save the actual endpoints and direction. Restore only if both nodes
-   survived in the refocused host, and the offsets still fit. */
-let save_selection = field => {
+/* Walk backwards from the end, then from the row in use. Moving even
+   temporarily commits the browser's pending edit and collapses ranges.
+   An editing host can be outside this list, with its selection inside. */
+let order_rows = (parent, rows) => {
   open Js_of_ocaml;
-  let* _ =
-    Js.Optdef.to_option(Js.Unsafe.get(field, "isContentEditable"))
-    |> Option.filter(~f=Js.to_bool);
-  let* selection =
-    HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
-  let get = key => HazelDOMEvent.get(selection, key);
-  let anchor = get("anchorNode");
-  let focus = get("focusNode");
-  let inside = () =>
-    Js.to_bool(field##contains(anchor))
-    && Js.to_bool(field##contains(focus));
-  if (inside()) {
-    let endpoints = [|
-      Js.Unsafe.inject(anchor),
-      get("anchorOffset"),
-      Js.Unsafe.inject(focus),
-      get("focusOffset"),
-    |];
-    Some(
-      () =>
-        if (inside()) {
-          /* setBaseAndExtent refuses an offset past edited text. */
-          ignore(
-            HazelDOMEvent.call(selection, "setBaseAndExtent", endpoints),
-          );
-        },
-    );
-  } else {
-    None;
-  };
-};
-
-/* A keyed move in virtual_dom removes the child, then reinserts the
-   same object. Removal leaves focus on the body, or on the root of the
-   app, where Bonsai at once puts a focus that is lost. Give it back only
-   if the old field survived and nothing beside the list took focus. */
-let patch_with_focus =
-    (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
-  open Js_of_ocaml;
-  let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
-  let before =
-    Option.filter(active(), ~f=field =>
-      Js.to_bool(el##contains((field :> Js.t(Dom.node))))
-    );
-  let restore = Option.bind(before, ~f=save_selection);
-  /* Nested patches are already covered by the outer watcher. */
-  let finish = moving^ ? None : Option.map(before, ~f=watch_change);
-  let outer = moving^;
-  moving := true;
-  Exn.protect(
-    ~finally=
-      () => {
-        moving := outer;
-        Option.iter(finish, ~f=f => f());
+  let inside = node =>
+    List.find(rows, ~f=el => Js.to_bool(el##contains(node)));
+  let pinned =
+    switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
+    | Some(active) => inside((active :> Js.t(Dom.node)))
+    | None => None
+    };
+  let pinned =
+    Option.first_some(
+      pinned,
+      {
+        let* selection =
+          HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
+        inside(HazelDOMEvent.get(selection, "anchorNode"));
       },
-    ~f=
-      () => {
-        let el = Node.Patch.apply_js_of_ocaml(patch, el);
-        Option.iter(
-          before,
-          ~f=field => {
-            let vacant =
-              switch (active()) {
-              | None => true
-              | Some(now) =>
-                Js.to_bool(now##contains((el :> Js.t(Dom.node))))
-              };
-            if (vacant
-                && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
-              let _: unit =
-                Js.Unsafe.coerce(field)##focus(
-                  Js.Unsafe.obj([|
-                    ("preventScroll", Js.Unsafe.inject(Js._true)),
-                  |]),
-                );
-              Option.iter(restore, ~f=f => f());
-            };
-          },
-        );
-        el;
+    );
+  ignore(
+    List.fold_right(
+      rows,
+      ~init=Js.null,
+      ~f=(el, next) => {
+        if (!Option.exists(pinned, ~f=phys_equal(el))
+            && !(
+                 phys_equal(el##.parentNode, Js.some(parent))
+                 && phys_equal(el##.nextSibling, next)
+               )) {
+          ignore(parent##insertBefore(el, next));
+        };
+        Js.some(el);
       },
+    ),
   );
 };
 
-/* MathML needs createElementNS, a keyed list preserves focus and a
-   select sets its value after insertion. In each case virtual_dom
-   reconciles attributes, listeners and children. */
-let element = {
+let patch_rows = (parent, old, rows) => {
+  open Js_of_ocaml;
+  let current = String.Table.create();
+  let children =
+    List.map(
+      rows,
+      ~f=((key, node)) => {
+        let el =
+          switch (Hashtbl.find_and_remove(old, key)) {
+          | Some((previous, el)) => patch(previous, node, el)
+          | None => Node.to_dom_js_of_ocaml(node)
+          };
+        Hashtbl.set(current, ~key, ~data=(node, el));
+        (el :> Js.t(Dom.node));
+      },
+    );
+  /* A patch to empty text releases nested widgets and hooks. */
+  Hashtbl.iter(
+    old,
+    ~f=((previous, el)) => {
+      let empty = patch(previous, Node.text(""), el);
+      ignore(parent##removeChild((empty :> Js.t(Dom.node))));
+    },
+  );
+  Hashtbl.clear(old);
+  if (!List.is_empty(children)) {
+    order_rows((parent :> Js.t(Dom.node)), children);
+  };
+  current;
+};
+
+type drawing = {
+  node: Node.t,
+  preview: Lazy.t(Node.t),
+  rows: option(list((string, Node.t))),
+  math: option(string),
+  value: option(string),
+};
+let plain = node => {
+  node,
+  preview: lazy(node),
+  rows: None,
+  math: None,
+  value: None,
+};
+
+/* A DOM object can carry only one virtual_dom widget state. The root
+   therefore uses the same widget as MathML, keyed lists and controls. */
+let mount = {
   open Js_of_ocaml;
   let id = Type_equal.Id.create(~name="HazelDOM", sexp_of_opaque);
-  let empty = (ns, tag) =>
-    switch (ns) {
-    | Html
-    | MathML => Node.create(tag, [])
-    | Svg => Node.create_svg(tag, [])
+  let clear = (el, old) =>
+    if (!Hashtbl.is_empty(old)) {
+      ignore(patch_rows(el, old, []));
     };
-  let destroy = ((ns, tag, node), el) =>
-    ignore(
-      Node.Patch.apply_js_of_ocaml(
-        Node.Patch.create(~previous=node, ~current=empty(ns, tag)),
-        el,
-      ),
-    );
-  (~keyed=false, ~selection=None, ns, tag, attrs, children) => {
-    /* Select after insertion and after every patch. Setting .value asks
-       the browser for the first matching option, or no selection. */
-    let finish = el => {
-      Option.iter(selection, ~f=s =>
-        Js.Unsafe.set(el, "value", Js.string(s))
-      );
-      el;
+  let destroy = ((_, previous, old), el) => {
+    clear(el, old);
+    ignore(patch(previous, Node.text(""), el));
+  };
+  (~root, { node, preview, math, rows, value }) => {
+    let finish = (el, old) => {
+      let current = patch_rows(el, old, Option.value(rows, ~default=[]));
+      Option.iter(value, ~f=s => Js.Unsafe.set(el, "value", Js.string(s)));
+      ((math, node, current), el);
     };
-    let node =
-      switch (ns) {
-      | Html => html_element(tag, attrs, children)
-      | Svg => Node.create_svg(tag, ~attrs, children)
-      | MathML => Node.create(tag, ~attrs, children)
-      };
-    if (!keyed
-        && !Poly.equal(ns, MathML)
-        && !(Poly.equal(ns, Html) && String.Caseless.equal(tag, "select"))) {
-      node;
-    } else {
-      let state = (ns, tag, node);
-      let init = () => {
-        let el =
-          switch (ns) {
-          | MathML =>
-            let el =
-              Dom_html.document##createElementNS(
-                Js.string("http://www.w3.org/1998/Math/MathML"),
-                Js.string(tag),
-              );
-            Node.Patch.apply_js_of_ocaml(
-              Node.Patch.create(~previous=empty(ns, tag), ~current=node),
-              el,
+    let init = () => {
+      let el =
+        switch (math) {
+        | None => Node.to_dom_js_of_ocaml(node)
+        | Some(tag) =>
+          let el =
+            Dom_html.document##createElementNS(
+              Js.string("http://www.w3.org/1998/Math/MathML"),
+              Js.string(tag),
             );
-          | Html
-          | Svg => Node.to_dom_js_of_ocaml(node)
-          };
-        (state, finish(el));
+          patch(Node.create(tag, []), node, el);
+        };
+      finish(el, String.Table.create());
+    };
+    let update = ((was_math, previous, old) as state, el) =>
+      if (!Option.equal(String.equal, math, was_math)) {
+        let result = init();
+        /* Replace inside the guard, before virtual_dom returns to its caller. */
+        Option.iter(Js.Opt.to_option(el##.parentNode), ~f=p =>
+          ignore(
+            p##replaceChild(
+              (snd(result) :> Js.t(Dom.node)),
+              (el :> Js.t(Dom.node)),
+            ),
+          )
+        );
+        destroy(state, el);
+        result;
+      } else {
+        if (Option.is_none(rows)) {
+          clear(el, old);
+        };
+        let next = patch(previous, node, el);
+        if (!phys_equal(el, next)) {
+          clear(el, old);
+        };
+        finish(next, old);
       };
+    if (root
+        || Option.is_some(rows)
+        || Option.is_some(math)
+        || Option.is_some(value)) {
       Node.widget_js_of_ocaml(
         ~id,
-        ~vdom_for_testing=lazy(node),
+        ~vdom_for_testing=preview,
         ~init,
         ~update=
-          ((old_ns, old_tag, previous) as old, el) =>
-            if (Poly.equal(old_ns, ns) && String.equal(old_tag, tag)) {
-              let patch = Node.Patch.create(~previous, ~current=node);
-              let apply =
-                keyed ? patch_with_focus : Node.Patch.apply_js_of_ocaml;
-              (state, finish(apply(patch, el)));
+          (state, el) =>
+            if (root) {
+              patching := true;
+              Exn.protect(
+                ~finally=() => patching := false,
+                ~f=() => update(state, el),
+              );
             } else {
-              destroy(old, el);
-              init();
+              update(state, el);
             },
         ~destroy,
         (),
       );
+    } else {
+      node;
     };
   };
 };
 
-/* Prefix keys, including "" and "__proto__", for virtual_dom's JS
-   object index. A thunk can carry a key for a text node or a widget
-   without introducing a wrapper element. */
-let with_key = (key, node: Node.t): Node.t => {
-  let key = ":" ++ key;
-  switch (node) {
-  | Element(el) => Element(Node.Element.with_key(el, key))
-  | Text(_)
-  | Widget(_)
-  | Lazy(_)
-  | None
-  | Fragment(_) => Node.lazy_(~key, lazy(node))
+let element = (~keyed=false, ~selection=None, ns, tag, attrs, kids) => {
+  let make = children =>
+    switch (ns) {
+    | Html => html_element(tag, attrs, children)
+    | Svg => Node.create_svg(tag, ~attrs, children)
+    | MathML => Node.create(tag, ~attrs, children)
+    };
+  let preview = lazy(make(List.map(kids, ~f=snd)));
+  {
+    node: keyed ? make([]) : Lazy.force(preview),
+    preview,
+    rows: keyed ? Some(kids) : None,
+    math: Poly.equal(ns, MathML) ? Some(tag) : None,
+    value: selection,
   };
 };
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (~parent): Node.t => {
+let error_node = (~parent): drawing => {
   switch (namespace_of(~parent, "span")) {
   | Html =>
-    Node.span(
-      ~attrs=[
-        Attr.classes(["hazel-dom-error"]),
-        Attr.title("Expected a value of type Html(?)"),
-      ],
-      [Node.text("?")],
+    plain(
+      Node.span(
+        ~attrs=[
+          Attr.classes(["hazel-dom-error"]),
+          Attr.title("Expected a value of type Html(?)"),
+        ],
+        [Node.text("?")],
+      ),
     )
   | MathML =>
     element(
       MathML,
       "mtext",
       [Attr.class_("hazel-dom-error")],
-      [Node.text("?")],
+      [("", Node.text("?"))],
     )
   /* A span is inert inside an svg: there the mark is SVG text, its
      title a child, as SVG has it. Text sits above its y, which is 0 unless
      given: a line down, the mark is inside the svg and not cut off. */
   | Svg =>
-    Node.create_svg(
-      "text",
-      ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.create("y", "1em")],
-      [
-        Node.create_svg(
-          "title",
-          [Node.text("Expected a value of type Html(?)")],
-        ),
-        Node.text("?"),
-      ],
+    plain(
+      Node.create_svg(
+        "text",
+        ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.create("y", "1em")],
+        [
+          Node.create_svg(
+            "title",
+            [Node.text("Expected a value of type Html(?)")],
+          ),
+          Node.text("?"),
+        ],
+      ),
     )
   };
 };
@@ -886,44 +854,44 @@ let attributes = (dom, ~select=false, tag, d) => {
 
 let rec read_elem =
         (dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t)
-        : option(Node.t) => {
+        : option(drawing) => {
   let attrs_of = (tag, d) => fst(attributes(dom, tag, d));
   let kids_of = (~keyed=false, ~parent, d) => {
-    let render = render_in(dom, ~parent, ~key_again);
+    let render = render_in(dom, ~parent, ~key_again, ~root=false);
     let (kids, tail) = Unboxing.list_prefix(d);
-    let nodes =
-      if (!keyed) {
-        List.map(kids, ~f=render);
-      } else {
-        let seen = String.Hash_set.create();
-        List.map(kids, ~f=pair =>
-          switch (Unboxing.read_pair(pair)) {
-          | Some((k, child)) =>
-            switch (str(k)) {
-            | None => error_node(~parent)
-            /* Only the first sibling with a given key owns that key. */
-            | Some(key) when Hash_set.mem(seen, key) =>
-              key_again(key);
-              render(child);
-            | Some(key) =>
-              Hash_set.add(seen, key);
-              with_key(key, render(child));
-            }
-          | None => error_node(~parent)
-          }
-        );
+    let seen = String.Hash_set.create();
+    let unkeyed = ref(0);
+    let free = node => {
+      incr(unkeyed);
+      (Int.to_string(unkeyed^), node);
+    };
+    let missing = () => free(mount(~root=false, error_node(~parent)));
+    let row = d =>
+      switch (Unboxing.read_pair(d)) {
+      | None => missing()
+      | Some((k, child)) =>
+        switch (str(k)) {
+        | None => missing()
+        | Some(key) when Hash_set.mem(seen, key) =>
+          key_again(key);
+          free(render(child));
+        | Some(key) =>
+          Hash_set.add(seen, key);
+          (":" ++ key, render(child));
+        }
       };
-    Option.is_some(tail) ? nodes @ [error_node(~parent)] : nodes;
+    let nodes = List.map(kids, ~f=d => keyed ? row(d) : ("", render(d)));
+    Option.is_some(tail) ? nodes @ [missing()] : nodes;
   };
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
   | (Text, Some(arg)) =>
     let+ text = str(arg);
-    Node.text(text);
-  | (Break, None) => Some(Node.br())
+    plain(Node.text(text));
+  | (Break, None) => Some(plain(Node.br()))
   | (Leaf(tag), Some(arg)) =>
-    Some(Node.create(tag, ~attrs=attrs_of(tag, arg), []))
+    Some(plain(Node.create(tag, ~attrs=attrs_of(tag, arg), [])))
   | ((Parent(_) | Select) as kind, Some(arg)) =>
     let* (a, k) = Unboxing.read_pair(arg);
     let tag =
@@ -939,12 +907,14 @@ let rec read_elem =
   | (Option, Some(arg)) =>
     let* (a, s) = Unboxing.read_pair(arg);
     let+ s = str(s);
-    Node.option(~attrs=attrs_of("option", a), [Node.text(s)]);
+    plain(Node.option(~attrs=attrs_of("option", a), [Node.text(s)]));
   | (TextArea, Some(arg)) =>
     let* (a, s) = Unboxing.read_pair(arg);
     let a = attrs_of("textarea", a);
     let+ s = str(s);
-    Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
+    plain(
+      Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []),
+    );
   | ((Custom | Keyed) as kind, Some(arg)) =>
     let keyed = Poly.equal(kind, Keyed);
     let* (tag, a, k) = Unboxing.read_triple(arg);
@@ -964,11 +934,15 @@ let rec read_elem =
   };
 }
 and render_in =
-    (dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~parent, ~key_again, d)) {
-  | Some(node) => node
-  | None => error_node(~parent)
-  };
+    (~root, dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t)
+    : Node.t =>
+  mount(
+    ~root,
+    switch (read_elem(dom, ~parent, ~key_again, d)) {
+    | Some(node) => node
+    | None => error_node(~parent)
+    },
+  );
 
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
@@ -983,7 +957,7 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
         ++ "\"; what is typed into them can change places",
       );
     };
-  render_in(dom, ~parent=In(Html), ~key_again, d);
+  render_in(~root=true, dom, ~parent=In(Html), ~key_again, d);
 };
 
 /* Keys typed into the box around what a livelit or projector draws stay
