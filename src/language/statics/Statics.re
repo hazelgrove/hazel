@@ -4194,14 +4194,16 @@ and upat_to_info_map =
     };
     let (entry, entry_elab, m) =
       go(~ana=entry_ty, ~duplicate_bindings, original, m);
-    /* The cursor is on the pattern as written, whose marks are those of the
-       entry. They are recorded there, below, and not also on the entry. */
+    /* The cursor is on the pattern as written, whose marks and warnings are
+       those of the entry. They are recorded there, below, and not also on
+       the synthetic entry. */
     let m =
       add_info(
         Pat.info_ids(original),
         InfoPat({
           ...entry,
           marks: [],
+          warnings: [],
         }),
         m,
       );
@@ -4213,6 +4215,7 @@ and upat_to_info_map =
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
+        ~warnings=entry.warnings,
         ~message=entry.message,
         ~probe_targets=entry.probe_targets,
         ~constraint_=
