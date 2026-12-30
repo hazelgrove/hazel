@@ -1161,6 +1161,16 @@ let jit_tests = {
     | Ok(js) => require_ok(HazelJitValue.answer_of(compiled, js))
     | Error(Model(why) | Call(why)) => fail(why)
     };
+  let compare_step = (value, v, testable, label, (expected, actual), a) => {
+    let action = an_int(a);
+    let next =
+      fst(
+        require_ok(UserLivelitEval.update_effects(value, expected, action)),
+      );
+    let decoded = require_ok(HazelJitValue.call_update(v, actual, action));
+    check(testable, label, next, decoded);
+    (next, decoded);
+  };
   let boundary = (ty, before, after) => {
     let decoded = HazelJitValue.For_tests.round_trip(ty, after);
     check(Test_Evaluator_Prelude.dhexp_typ, "round trip", after, decoded);
@@ -1339,24 +1349,13 @@ let jit_tests = {
         let value = defined_value(src, "stack");
         let v = compile_definition(src, "stack");
         let initial = fst(require_ok(UserLivelitEval.init_effects(value)));
-        let step = ((expected, actual), a) => {
-          let action = an_int(a);
-          let next =
-            fst(
-              require_ok(
-                UserLivelitEval.update_effects(value, expected, action),
-              ),
-            );
-          let decoded =
-            require_ok(HazelJitValue.call_update(v, actual, action));
-          check(
+        let step =
+          compare_step(
+            value,
+            v,
             Test_Evaluator_Prelude.dhexp_typ,
             "list model",
-            next,
-            decoded,
           );
-          (next, decoded);
-        };
         let after_push = step((initial, initial), 7);
         let (_, popped) = step(after_push, 0);
         switch (
@@ -1452,27 +1451,16 @@ let jit_tests = {
           let v = compile_definition(src, "choice");
           let initial =
             fst(require_ok(UserLivelitEval.init_effects(value)));
-          let step = ((expected, actual), a) => {
-            let action = an_int(a);
-            let next =
-              fst(
-                require_ok(
-                  UserLivelitEval.update_effects(value, expected, action),
-                ),
-              );
-            let decoded =
-              require_ok(HazelJitValue.call_update(v, actual, action));
-            check(
+          let step =
+            compare_step(
+              value,
+              v,
               Test_Evaluator_Prelude.testable_exp(
                 ~ignore_constructor_types=true,
                 (),
               ),
               "variant payload",
-              next,
-              decoded,
             );
-            (next, decoded);
-          };
           ignore(step(step((initial, initial), 1), 2));
         };
         exercise("Choice(Float)", "Empty", "Full(float_of_int(a))");
@@ -1481,6 +1469,108 @@ let jit_tests = {
           "(Empty, Empty)",
           "(Full(a), Full(float_of_int(a)))",
         );
+      },
+    ),
+    test_case(
+      "untyped whole Float button actions require fallback",
+      `Quick,
+      () => {
+        let src = {|let ^button = {
+        type Model = Int; type Action = Float; type Expansion = Int;
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(int_of_float(a));
+        let view = fun m -> Pure(Button([OnClick(2.0)], [Text("go")]));
+        let expand = fun m -> m
+      } in ^^livelit(^button(0))|};
+        let value = defined_value(src, "button");
+        ignore(
+          require_ok(UserLivelitEval.view(~use=Id.mk(), value, an_int(0))),
+        );
+        let v = compile_definition(src, "button");
+        switch (HazelJitValue.call_view_why(v, an_int(0))) {
+        | Error(Model(why) | Call(why)) => fail(why)
+        | Ok(js) =>
+          switch (HazelJitValue.answer_of(v, js)) {
+          | Ok(_) => fail("untyped button action decoded")
+          | Error(why) =>
+            check(
+              bool,
+              why,
+              true,
+              String.is_substring(why, ~substring="no numeric type"),
+            )
+          }
+        };
+        let old = HazelJitValue.enabled^;
+        Exn.protect(
+          ~finally=() => HazelJitValue.enabled := old,
+          ~f=
+            () => {
+              HazelJitValue.enabled := true;
+              check(
+                list(string),
+                "Float action writeback",
+                ["^button(2)"],
+                click(src),
+              );
+              check(
+                list(string),
+                "Int action writeback",
+                ["^ctr(4)"],
+                click(counter("^^livelit(^ctr(3))")),
+              );
+            },
+        );
+      },
+    ),
+    test_case(
+      "whole numbers with unresolved payload types agree or refuse",
+      `Quick,
+      () => {
+        let exercise = declarations => {
+          let src =
+            Printf.sprintf(
+              {|let ^floats = {
+          %s
+          type Action = Int; type Expansion = Int;
+          let init = Pure([]);
+          let update = fun m -> fun a -> Pure([float_of_int(a)]);
+          let view = fun m -> Pure(Text("floats"));
+          let expand = fun m -> 0
+        } in ^^livelit(^floats([]))|},
+              declarations,
+            );
+          let value = defined_value(src, "floats");
+          let initial =
+            fst(require_ok(UserLivelitEval.init_effects(value)));
+          let expected =
+            fst(
+              require_ok(
+                UserLivelitEval.update_effects(value, initial, an_int(2)),
+              ),
+            );
+          let v = compile_definition(src, "floats");
+          switch (HazelJitValue.call_update(v, initial, an_int(2))) {
+          | Ok(decoded) =>
+            check(
+              Test_Evaluator_Prelude.dhexp_typ,
+              declarations,
+              expected,
+              decoded,
+            )
+          | Error(why) =>
+            check(
+              bool,
+              why,
+              true,
+              String.is_substring(why, ~substring="no numeric type"),
+            )
+          };
+        };
+        exercise(
+          "type T0 = Float; type T1 = T0; type T2 = T1; type T3 = T2; type T4 = T3; type T5 = T4; type T6 = T5; type T7 = T6; type T8 = T7; type Model = [T8];",
+        );
+        exercise("module H = { type T = Float }; type Model = [H.T];");
       },
     ),
     test_case(
@@ -1636,10 +1726,18 @@ let jit_tests = {
       },
     ),
     test_case(
-      "compiled counter constructs Pure and updates without fallback",
+      "compiled text counter constructs Pure and updates without fallback",
       `Quick,
       () => {
-        let v = compile_definition(counter("^^livelit(^ctr(3))"), "ctr");
+        let v =
+          compile_definition(
+            def(
+              ~name="ctr",
+              ~view={|fun m -> Pure(Text(string_of_int(m)))|},
+              "^^livelit(^ctr(3))",
+            ),
+            "ctr",
+          );
         let m = an_int(3);
         HazelJitValue.with_budget(() => {
           ignore(compiled_view_command(v, m));

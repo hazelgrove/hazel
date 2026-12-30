@@ -12,7 +12,7 @@ open Poly;
    is read by the type expected where it sits. The types come from the compiled term (HazelJit.compiled): each
    constructor's type as elaboration gave it, so a constructor's argument is read at its argument's type, and the term's
    type aliases, so a type that names another is seen through. Where no type is known (Unknown, a type variable), a whole
-   number is an Int and any other a Float. A JS function in the answer (an event handler that takes a payload, say, or a
+   number requires fallback because JS cannot distinguish Int from Float. A JS function in the answer (an event handler that takes a payload, say, or a
    ViewCmd's continuation) comes back as a Hazel closure when the compiled code made it: each compiled function carries
    the index of its Hazel function and the values it captured ($R.fn), and comes back as that function closed over those
    values. A recursive one, or one hazel-jit did not make, is Unsupported, and the view runs on the interpreter. */
@@ -302,7 +302,9 @@ let rec of_js =
        Guessing Int for a whole Float changes how the handler evaluates. */
     | _ when !List.is_empty(seen) && Float.is_integer(f) =>
       unsupported("a captured whole number with no numeric type")
-    | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
+    | _ when Float.is_integer(f) =>
+      unsupported("a whole number with no numeric type")
+    | _ => G.Exp.float(f)
     };
   /* (^ticket(757)) an Int, a Nat or an SInt past a safe integer */
   | "bigint" =>
@@ -315,7 +317,8 @@ let rec of_js =
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Atom(Nat)) => G.Exp.nat(n)
     | Some(Atom(SInt)) => G.Exp.sint(Bigint.to_int_exn(n))
-    | _ => G.Exp.big_int(n)
+    | Some(Atom(Int)) => G.Exp.big_int(n)
+    | _ => unsupported("a whole number with no numeric type")
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
   | "boolean" => G.Exp.bool(Js.to_bool(Js.Unsafe.coerce(v)))
@@ -515,15 +518,7 @@ let rec patch =
     let ty = Option.bind(ty, ~f=shape(ts, 0));
     if (has(d, "n")) {
       let v = get(d, "n");
-      /* (^ticket(715)) a number with no type to read it by, where a number was: read as that one was, so a whole Float
-         stays a Float */
-      switch (ty, typeof(v), Exp.term_of(old)) {
-      | (None, "number", Atom(Float(_))) =>
-        G.Exp.float(Js.float_of_number(Js.Unsafe.coerce(v)))
-      | (None, "number", Atom(SInt(_))) =>
-        G.Exp.sint(int_of_float(Js.float_of_number(Js.Unsafe.coerce(v))))
-      | _ => of_js(ts, ty, v)
-      };
+      of_js(ts, ty, v);
     } else {
       switch (Exp.term_of(old)) {
       | Parens(e)
