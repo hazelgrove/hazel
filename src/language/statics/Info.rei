@@ -118,6 +118,17 @@ type mpat = {
   ancestors,
   marks: list(Mark.t),
 };
+
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Util.Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
   user_term: Label.t,
@@ -147,6 +158,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);

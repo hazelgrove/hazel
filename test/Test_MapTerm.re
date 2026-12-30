@@ -139,6 +139,7 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
     `Rul,
     `Mod,
     `Sig,
+    `Hyp,
     `MPat,
     `Label,
     `Eq,
@@ -161,6 +162,7 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
         ~f_mod=?on(`Mod, visit(add)),
         ~f_sig=?on(`Sig, visit(add)),
         ~f_mpat=?on(`MPat, visit(add)),
+        ~f_hyp=?on(`Hyp, visit(add)),
         ~f_label=?on(`Label, visit(add)),
         ~f_eq=?
           on(
@@ -221,6 +223,7 @@ let holds = (any: Any.t) => {
   | Rul(r) => check_core("Rul", Grammar.sexp_of_rul_t, Rul.map_term, r)
   | Mod(m) => check_core("Mod", Grammar.sexp_of_mod_t, Mod.map_term, m)
   | Sig(s) => check_core("Sig", Grammar.sexp_of_sig_t, Sig.map_term, s)
+  | Hyp(h) => check_core("Hyp", Grammar.sexp_of_hyp_t, Hyp.map_term, h)
   | MPat(mp) => check_core("MPat", Grammar.sexp_of_mpat_t, MPat.map_term, mp)
   | Label(l) =>
     check_core("Label", Grammar.sexp_of_label_t, Label.map_term, l)
@@ -291,6 +294,7 @@ let keeps_results = (any: Any.t) => {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_any,
         ~f_typ=?on(f),
         ~f_tpat=?on(f),
@@ -365,6 +369,7 @@ module Coverage = {
     | TPat(c) => ["TPat." ++ name(TPat.sexp_of_cls(c))]
     | Mod(c) => ["Mod." ++ name(Mod.sexp_of_cls(c))]
     | Sig(c) => ["Sig." ++ name(Sig.sexp_of_cls(c))]
+    | Hyp(c) => ["Hyp." ++ name(Hyp.sexp_of_cls(c))]
     | MPat(c) => ["MPat." ++ name(MPat.sexp_of_cls(c))]
     | Label(c) => ["Label." ++ name(Label.sexp_of_cls(c))]
     | Rul(Rule) => ["Rul.Invalid", "Rul.MultiHole", "Rul.Rules"]
@@ -431,6 +436,7 @@ module Coverage = {
       | Rul(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any () => ()
@@ -483,6 +489,7 @@ module Coverage = {
         ~f_tpat=note("TPat", Grammar.sexp_of_tpat_term(ignore_tag)),
         ~f_mod=note("Mod", Grammar.sexp_of_mod_term(ignore_tag)),
         ~f_sig=note("Sig", Grammar.sexp_of_sig_term(ignore_tag)),
+        ~f_hyp=note("Hyp", Grammar.sexp_of_hyp_term(ignore_tag)),
         ~f_mpat=note("MPat", Grammar.sexp_of_mpat_term(ignore_tag)),
         ~f_label=note("Label", Grammar.sexp_of_label_term(ignore_tag)),
       );

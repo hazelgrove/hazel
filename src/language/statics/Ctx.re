@@ -18,6 +18,14 @@ type kind =
      (ImplicitQuantification.call_otherwise). */
   | Called(string);
 
+/* A named fact. Its name shadows only other facts. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type theorem_entry = {
+  name: Var.t,
+  id: Util.Id.t,
+  prop: TermBase.exp_t,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   name: Var.t,
@@ -55,7 +63,8 @@ type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  | TheoremEntry(theorem_entry);
 
 module TyVarKey = {
   type t = TyVar.t;
@@ -131,6 +140,7 @@ let is_in_types: entry => bool =
   | TVarEntry(_)
   | ConstructorEntry(_) => true
   | VarEntry({ name, _ }) => Token.is_ctr(name)
+  | TheoremEntry(_)
   | LivelitEntry(_) => false;
 
 let add_name = (entry: entry, names: names): names => {
@@ -182,6 +192,7 @@ let add_name = (entry: entry, names: names): names => {
         tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
       }
     };
+  | TheoremEntry(_) => names
   | LivelitEntry(l) => {
       ...names,
       livelits: Maps.StringMap.set(names.livelits, ~key=l.name, ~data=l),
@@ -246,6 +257,9 @@ let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t =>
       use_mode,
     };
 
+let extend_theorem = (ctx: t, thm_entry: theorem_entry): t =>
+  extend(ctx, TheoremEntry(thm_entry));
+
 let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
@@ -304,6 +318,7 @@ let get_id: entry => Id.t =
   fun
   | VarEntry({ id, _ })
   | ConstructorEntry({ id, _ })
+  | TheoremEntry({ id, _ })
   | TVarEntry({ id, _ }) => id
   | LivelitEntry({ name, _ }) => Id.mk_str(name);
 
@@ -365,7 +380,6 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | Deferral
   | ProdProjection(_, _)
   | ProdExtension(_, _)
-  | ProofOf(_)
   | Sig(_) => None
   };
 
@@ -383,7 +397,8 @@ module PhysEntries =
       | [] => 0
       | [
           VarEntry({ id, _ }) | ConstructorEntry({ id, _ }) |
-          TVarEntry({ id, _ }),
+          TVarEntry({ id, _ }) |
+          TheoremEntry({ id, _ }),
           ..._,
         ] =>
         Id.hash(id)
@@ -548,6 +563,7 @@ let retype = (ctx: t, ~init: 'acc, ~f): t => {
               kind: Singleton(typ),
             })
           | TVarEntry({ kind: Abstract | Called(_), _ })
+          | TheoremEntry(_)
           | LivelitEntry(_) => e
           }
         };
@@ -576,28 +592,52 @@ let filter_shadowed = (ctx: t): t =>
   ctx.entries
   |> List.fold_left(
        ~f=
-         ((ctx, term_set, typ_set), entry) => {
+         ((ctx, term_set, typ_set, thm_set), entry) => {
            switch (entry) {
            | VarEntry({ name, _ })
            | ConstructorEntry({ name, _ }) =>
              Set.mem(term_set, name)
-               ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+               ? (ctx, term_set, typ_set, thm_set)
+               : (
+                 [entry, ...ctx],
+                 Set.add(term_set, name),
+                 typ_set,
+                 thm_set,
+               )
            | TVarEntry({ name, in_term, _ }) =>
              let written = TyVar.written(name);
              Option.is_none(TyVar.as_written(in_term))
              || Set.mem(typ_set, written)
-               ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], term_set, Set.add(typ_set, written));
+               ? (ctx, term_set, typ_set, thm_set)
+               : (
+                 [entry, ...ctx],
+                 term_set,
+                 Set.add(typ_set, written),
+                 thm_set,
+               );
+           | TheoremEntry({ name, _ }) =>
+             Set.mem(thm_set, name)
+               ? (ctx, term_set, typ_set, thm_set)
+               : (
+                 [entry, ...ctx],
+                 term_set,
+                 typ_set,
+                 Set.add(thm_set, name),
+               )
            | LivelitEntry({ name, _ }) =>
              Set.mem(term_set, name)
-               ? (ctx, term_set, typ_set)
-               : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+               ? (ctx, term_set, typ_set, thm_set)
+               : (
+                 [entry, ...ctx],
+                 Set.add(term_set, name),
+                 typ_set,
+                 thm_set,
+               )
            }
          },
-       ~init=([], String.Set.empty, String.Set.empty),
+       ~init=([], String.Set.empty, String.Set.empty, String.Set.empty),
      )
-  |> (((ctx, _, _)) => List.rev(ctx))
+  |> (((ctx, _, _, _)) => List.rev(ctx))
   |> of_entries(~use_mode=ctx.use_mode);
 
 let filter_stepper_filter_variables = (ctx: t): t =>
@@ -605,6 +645,7 @@ let filter_stepper_filter_variables = (ctx: t): t =>
     switch (entry) {
     | VarEntry({ name, _ })
     | ConstructorEntry({ name, _ })
+    | TheoremEntry({ name, _ })
     | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
     | TVarEntry({ name, _ }) =>
       !String.is_prefix(TyVar.written(name), ~prefix="$")
@@ -642,6 +683,19 @@ let get_var_entries = (ctx: t): list(var_entry) =>
       | VarEntry(v) => Some(v)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
+  );
+
+let get_theorem_entries = (ctx: t): list(theorem_entry) =>
+  List.filter_map(
+    ctx.entries,
+    ~f=
+      fun
+      | TheoremEntry(h) => Some(h)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
   );
