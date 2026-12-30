@@ -1420,6 +1420,28 @@ let uncomment = () => {
   );
 };
 
+/* Typing beyond a separator opens another pane. Its left edge and
+   its predecessor's right edge have the same program address. */
+let typed_pane = () => {
+  let source = OutlineHarness.seg("module M = {let x = 1; let y = 2} in M");
+  let next = Mixed.advance(Mixed.counts(), source);
+  let first = start(source, 2);
+  let x = List.hd_exn(ids(first.actual));
+  let typed = next(next(first, Move(End)), Insert("1"));
+  let panels = ids(typed.actual);
+  check(int, "the typed pane and x", 2, List.length(panels));
+  let crossing = next(typed, Move(Start));
+  let back = next(crossing, Move(Local(Left, ByChar)));
+  check(bool, "into x", true, CellStack.active(stack(back.actual), x));
+  let returned = next(back, Move(Local(Right, ByToken)));
+  check(
+    bool,
+    "back to the new item",
+    true,
+    CellStack.active(stack(returned.actual), List.last_exn(panels)),
+  );
+};
+
 /* Count the refresh after inserting a digit in the first member.
    Also stress the distribution of marks with one of each per item. */
 module Refresh = {
@@ -1783,5 +1805,6 @@ let tests = (
       `Quick,
       unwrap(false, End, AdjustIndent(Left, AtBoundary)),
     ),
+    test_case("cross a pane opened by typing", `Quick, typed_pane),
   ],
 );

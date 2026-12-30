@@ -1143,7 +1143,6 @@ module Mixed = {
       let (z, shown, _) = active(v);
       switch (a) {
       | _ when stops(z, a) => Ok(v.plain)
-      | Move(Local(d, _)) when edge(z, d) => Ok(v.plain)
       | Move(Goal(_)) => whole()
       | Move(_)
       | Select(_)
@@ -1161,8 +1160,52 @@ module Mixed = {
     };
   };
 
+  /* The control starts with only the visited item open. After a key
+     an item can stay closed only if all its pieces were hidden before. */
+  let still_hidden = (v, hidden) =>
+    switch (v.focus) {
+    | None => Id.Set.empty
+    | Some(id) =>
+      let (p, _) = cut(v);
+      Program.cells(p)
+      |> List.concat_map(~f=(c: Program.cell) => {
+           let ids = Segment.ids(Zipper.zip(c.zipper));
+           !Id.equal(c.id, id) && List.for_all(ids, ~f=Id.Set.mem(hidden))
+             ? ids : [];
+         })
+      |> Id.Set.of_list;
+    };
+
+  /* Address the next visible item by the first or last written
+     piece on the plain slide. A shared column still changes pane. */
+  let across = (v, hidden, d) => {
+    let (p, _) = cut(v);
+    let forward = Util.Direction.equal(d, Right);
+    let cells = Program.cells(~keep=(id, _) => !Id.Set.mem(hidden, id), p);
+    let ordered = forward ? cells : List.rev(cells);
+    let at = Program.active(p).id;
+    switch (
+      List.drop_while(ordered, ~f=(c: Program.cell) => !Id.equal(c.id, at))
+    ) {
+    | [_, c, ..._] =>
+      let (_, pieces, _) = Program.editor(p, c);
+      let piece = forward ? List.hd_exn(pieces) : List.last_exn(pieces);
+      let span =
+        Measured.find_p(piece, editor(v.plain).editor.syntax.measured);
+      let pos = forward ? span.origin : span.last;
+      {
+        ...v,
+        plain: key(v.plain, Move(Point(pos, None))),
+        focus: Some(c.id),
+      };
+    | [_] => v
+    | [] => QCheck.Test.fail_report("missing source pane")
+    };
+  };
+
   type state = {
     want: view,
+    hidden: Id.Set.t,
     actual: History.Model.t,
     saved: option(view),
     past: (list(Id.t), list(Id.t)),
@@ -1181,6 +1224,7 @@ module Mixed = {
     {
       want,
       actual,
+      hidden: still_hidden(want, Id.Set.of_list(Segment.ids(source))),
       saved: None,
       past: ([], []),
     };
@@ -1210,9 +1254,10 @@ module Mixed = {
     | Ok(m) => "accepted " ++ U.text_of(m)
     | Error(e) => e;
 
-  let succeeded = (c, source, { want, actual, saved, past }, a, plain, after) => {
+  let succeeded =
+      (c, source, { want, actual, saved, past, hidden }, a, next, after) => {
     let label = Action.show(a);
-    let next = destination(want, plain);
+    let plain = next.plain;
     let remember = (m, prior) =>
       Segment.IDs.all(Zipper.zip(zipper(m))) @ prior;
     let past = (
@@ -1235,6 +1280,7 @@ module Mixed = {
     let saved = historic ? Some(want) : saved;
     {
       want: next,
+      hidden: still_hidden(next, hidden),
       actual: after,
       saved,
       past,
@@ -1260,9 +1306,18 @@ module Mixed = {
   let advance = (c, source, state, a) => {
     let { want, actual, past, _ } = state;
     let label = Action.show(a);
-    switch (expected(want, a), attempt(actual, Globals(ActiveEditor(a)))) {
-    | (Ok(plain), Ok(after)) =>
-      succeeded(c, source, state, a, plain, after)
+    let reference =
+      switch (want.focus, a) {
+      | (Some(_), Move(Local(d, _)))
+          when {
+            let (z, _, _) = active(want);
+            edge(z, d);
+          } =>
+        Ok(across(want, state.hidden, d))
+      | _ => Result.map(expected(want, a), ~f=destination(want))
+      };
+    switch (reference, attempt(actual, Globals(ActiveEditor(a)))) {
+    | (Ok(next), Ok(after)) => succeeded(c, source, state, a, next, after)
     | (Error(x), Error(y)) when String.equal(x, y) && !required(want, a) =>
       QuickAndSlow.reach(c.refused);
       landed(~past, label, source, want, actual);
@@ -1270,7 +1325,7 @@ module Mixed = {
     | (expected, actual) =>
       QCheck.Test.fail_reportf(
         "expected %s, got %s for %s in %s",
-        outcome(expected),
+        outcome(Result.map(expected, ~f=v => v.plain)),
         outcome(actual),
         label,
         U.text_of(want.plain),
@@ -1280,7 +1335,7 @@ module Mixed = {
 
   /* History is checked against the snapshots immediately before the
      last undoable key and before undo. A visit is not an undo step. */
-  let check_history = (c, source, { want, actual, saved, past }) =>
+  let check_history = (c, source, { want, actual, saved, past, _ }) =>
     switch (saved) {
     | None =>
       if (!List.is_empty(actual.undo_stack)) {
