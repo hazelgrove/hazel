@@ -1164,13 +1164,6 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     | _ => seg_finish(acc_rev, piece_doc(p))
     }
 
-  /* Tile with children followed by semicolon: decompose the tile.
-     build_tile_doc handlers (test/end, case/end, etc.) handle the semi
-     in rest, so the tile gets proper Group wrapping for layout. */
-  | [Tile(t), semi, ...rest]
-      when !List.is_empty(t.children) && Piece.is_semi(semi) =>
-    seg_finish(acc_rev, build_tile_doc(s, t, [semi, ...rest]))
-
   /* Semicolon sequence with a multi-piece item: the item is an
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
@@ -1191,11 +1184,11 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     );
 
   /* Piece followed by semicolon: keep semi with left operand; break is
-     soft inside braces (soft_semis), hard at top level. A final semi-less
-     tail gets its own Group (semi_tail_doc, inlined to keep the semi
-     chain tail-recursive). */
+     soft inside braces (soft_semis), hard at top level. First piece via
+     segment_to_doc(s, [p]) so delimited/compound tiles decompose into a
+     Group instead of breaking before the semicolon. */
   | [p, semi, ...rest] when Piece.is_semi(semi) =>
-    let left = cats([piece_doc(p), piece_doc(semi)]);
+    let left = cats([segment_to_doc(s, [p]), piece_doc(semi)]);
     let brk = s.soft_semis ? Break : HardBreak;
     switch (rest) {
     | [] => seg_finish(acc_rev, left)

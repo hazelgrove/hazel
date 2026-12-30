@@ -736,6 +736,29 @@ test 3 + 3 == 6 end;
 5|},
     (),
   ),
+  test_format_seg(
+    ~name="Parenthesized expression keeps semicolon attached",
+    ~width=40,
+    ~input="(1 + 2); 3",
+    ~expected={|(1 + 2);
+3|},
+    (),
+  ),
+  test_format_seg(
+    ~name="List literal keeps semicolon attached",
+    ~width=40,
+    ~input="[1, 2]; 3",
+    ~expected={|[1, 2];
+3|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Soft semicolons stay inline after parenthesized item",
+    ~width=40,
+    ~input="((1 + 2); 3)",
+    ~expected="((1 + 2); 3)",
+    (),
+  ),
   /* Nested typfun waterfall (matches basic.hz polymorphic section) */
   test_format_seg(
     ~name="Nested typfun waterfall",
