@@ -227,7 +227,7 @@ let cuts = (s: CellStack.t, e: Editor.t) => {
   | Some(id) =>
     let (body, restore) = Option.value_exn(Program.within(id, z));
     let p =
-      CellStack.active(s, id)
+      CellStack.active(s, id) || List.is_empty(Zipper.zip(body))
         ? Program.single(id, body)
         : Program.divide(~root=Mod, ~prefer?, body);
     (p, restore);
@@ -723,13 +723,31 @@ let probe = () =>
 
 /* Compare the pane with a direct click in the uncut program. Starting
    either way the edit must succeed and change its one written operand. */
-let same_editor = (label, source, whole, cell) => {
-  let inspect =
-    Test_Program.observed(Id.Set.of_list(Segment.IDs.all(source)));
-  if (!Poly.equal(inspect(zipper(whole)), inspect(zipper(cell)))
-      || !Poly.equal(site(whole), site(cell))) {
+let same_editor = (~past=([], []), label, source, whole, cell) => {
+  let old = Id.Set.of_list(Segment.IDs.all(source));
+  let (a, b, c, d) =
+    Test_Program.observed(~past=fst(past), old, zipper(whole));
+  let (e, f, g, h) =
+    Test_Program.observed(~past=snd(past), old, zipper(cell));
+  let differs = (x, y) => !Poly.equal(x, y);
+  let field =
+    if (differs(a, e)) {
+      "program";
+    } else if (differs(b, f)) {
+      "caret or selection";
+    } else if (differs(c, g)) {
+      "piece ids";
+    } else if (differs(d, h)) {
+      "probes";
+    } else if (differs(site(whole), site(cell))) {
+      "editor point or column";
+    } else {
+      "";
+    };
+  if (!String.is_empty(field)) {
     QCheck.Test.fail_reportf(
-      "%s\nwhole %s\ncell %s",
+      "different %s after %s\nwhole %s\ncell %s",
+      field,
       label,
       OutlineHarness.text(Zipper.zip(zipper(whole))),
       OutlineHarness.text(Zipper.zip(zipper(cell))),
@@ -838,186 +856,435 @@ let attempt = (m, a) =>
   | update => Ok(Frames.finish(update))
   };
 
-/* Run a buffer command on the visible pieces alone. Use the cut
-   from the written program to put the result between its neighbours. */
-let in_view = (~settle=false, m, a) => {
-  let w = editor(m);
-  let prefer = List.hd_exn(stack(m).ids);
-  let (cut, restore) = cuts(stack(m), w.editor);
-  let (_, _, border) = Program.editor(cut, Program.active(cut));
-  let local = pane(m, prefer).editor;
-  switch (
-    Editor.Update.update(
-      ~settings=m.current.globals.settings.core,
-      a,
-      w.statics,
-      w.dynamics,
-      local,
-    )
-  ) {
-  | Error(e) => Error(Action.Failure.show(e))
-  | Ok(changed) =>
-    let z =
-      changed.state.zipper
-      |> border
-      |> Program.place(cut)
-      |> Option.value_exn
-      |> restore;
-    let z =
-      settle && List.length(Program.cells(cut)) > 1
-        ? Settle.go(~root=w.editor.root, ~was=zipper(m), z) : z;
-    let model = Editor.Model.mk(~root=w.editor.root, z);
-    Ok(
-      standalone({
-        ...model,
-        state: {
-          ...changed.state,
-          zipper: z,
-        },
-      }),
-    );
+/* A second slide starts with the same written pieces. It never opens a
+   pane. Keep the intended address separately so that a bad placement
+   cannot become the starting point of the next comparison. */
+module Mixed = {
+  type view = {
+    plain: History.Model.t,
+    zoom: option(Id.t),
+    focus: option(Id.t),
   };
-};
-
-/* A bare deletion has no operand at the edge. An inner caret always
-   has its own token, even when a projector shares its column. */
-let at_limit = (m, a: Action.t) => {
-  let z =
-    Zipper.clear_buffer(
-      pane(m, List.hd_exn(stack(m).ids)).editor.state.zipper,
+  let cut = v =>
+    cuts(
+      CellStack.restore(~zoom=?v.zoom, Option.to_list(v.focus)),
+      editor(v.plain).editor,
     );
-  let edge = d =>
+
+  let active = v => {
+    let (p, _) = cut(v);
+    Program.editor(p, Program.active(p));
+  };
+
+  /* The cut of the intended whole-program address tells us the local
+     selection, including which side of a shared edge owns it. */
+  let destination = (v, plain) => {
+    let gone =
+      Option.exists(v.zoom, ~f=id =>
+        Option.is_none(Program.within(id, zipper(plain)))
+      );
+    let closed = {
+      plain,
+      zoom: None,
+      focus: None,
+    };
+    if (gone || Option.is_none(v.focus)) {
+      closed;
+    } else {
+      let v = {
+        ...v,
+        plain,
+      };
+      let (p, _) = cut(v);
+      {
+        ...v,
+        focus: Some(Program.active(p).id),
+      };
+    };
+  };
+
+  /* The two runs can mint different ids. A new pane must start at
+     the same piece, and an old pane must still have its own identity. */
+  let position = (source, m, id) =>
+    List.mem(Segment.IDs.all(source), id, ~equal=Id.equal)
+      ? `Original(id)
+      : `New(
+          List.findi(Segment.IDs.all(Zipper.zip(zipper(m))), ~f=(_, p) =>
+            Id.equal(p, id)
+          )
+          |> Option.map(~f=fst),
+        );
+
+  /* A header without its continuation need not parse on its own. Measure
+     its written pieces afresh using the shapes from the control program. */
+  let measured = (v, segment) => {
+    let syntax = editor(v.plain).editor.syntax;
+    Measured.of_segment(segment, syntax.shape_map, syntax.refractor_rows);
+  };
+  /* The same program point can lie on the edge of two different panes. */
+  let focused = (label, source, v, actual) => {
+    let s = stack(actual);
+    let address = (m, focus) => Option.map(focus, ~f=position(source, m));
+    if (!Option.equal(Id.equal, v.zoom, s.zoom)
+        || !
+             Poly.equal(
+               address(v.plain, v.focus),
+               address(actual, List.hd(s.ids)),
+             )
+        || !
+             Poly.equal(
+               actual.current.selection,
+               Editors.Selection.Scratch(Cell(MainEditor)),
+             )) {
+      QCheck.Test.fail_reportf(
+        "%s wanted pane %s, got %s in %s",
+        label,
+        Option.value_map(v.focus, ~f=Id.str8, ~default="none"),
+        Option.value_map(List.hd(s.ids), ~f=Id.str8, ~default="none"),
+        U.text_of(actual),
+      );
+    };
+  };
+  let local_caret = (label, v, actual) => {
+    switch (v.focus, CellStack.current(stack(actual))) {
+    | (None, None) => ()
+    | (Some(_), Some(local)) =>
+      let (z, segment, _) = active(v);
+      let state = local.editor.state;
+      if (!
+            Poly.equal(
+              Test_Program.endpoints(measured(v, segment), z),
+              Test_Program.endpoints(
+                local.editor.syntax.measured,
+                state.zipper,
+              ),
+            )
+          || !Poly.equal(state.col_target, snd(site(v.plain)))) {
+        QCheck.Test.fail_reportf(
+          "%s left a different caret or selection in the pane of %s",
+          label,
+          U.text_of(actual),
+        );
+      };
+    | _ => QCheck.Test.fail_reportf("%s lost the focused editor", label)
+    };
+  };
+
+  /* The program, editor focus and visible selection all agree. */
+  let landed = (~past=?, label, source, v, actual) => {
+    same_editor(~past?, label, source, v.plain, actual);
+    focused(label, source, v, actual);
+    local_caret(label, v, actual);
+  };
+
+  let relocated = (v, z, col_target) => {
+    let model = Editor.Model.mk(~root=editor(v.plain).editor.root, z);
+    standalone({
+      ...model,
+      state: {
+        zipper: z,
+        col_target,
+      },
+    });
+  };
+  /* Run the command on a fresh buffer cut out of the control program.
+     Put the result at its own address, with no call to CellStack.update. */
+  let in_view = (~settle=false, v, a) => {
+    let w = editor(v.plain);
+    let (p, restore) = cut(v);
+    let (z, segment, border) = Program.editor(p, Program.active(p));
+    let here = Id.Set.mem(Id.Set.of_list(Segment.ids(segment)));
+    let syntax = w.editor.syntax;
+    let local = {
+      ...w.editor,
+      root: Option.is_none(v.zoom) ? w.editor.root : Sort.Mod,
+      syntax: {
+        ...syntax,
+        segment,
+        measured: measured(v, segment),
+        selection_ids: Selection.selection_ids(z.selection),
+        refractor_rows: Id.Map.filter_keys(syntax.refractor_rows, ~f=here),
+        missing_shards:
+          List.filter(syntax.missing_shards, ~f=(t: Tile.t) => here(t.id)),
+      },
+      state: {
+        ...w.editor.state,
+        zipper: z,
+      },
+    };
+    switch (
+      Editor.Update.update(
+        ~settings=v.plain.current.globals.settings.core,
+        a,
+        w.statics,
+        w.dynamics,
+        local,
+      )
+    ) {
+    | Error(e) => Error(Action.Failure.show(e))
+    | Ok(changed) =>
+      let z =
+        changed.state.zipper
+        |> border
+        |> Program.place(p)
+        |> Option.value_exn
+        |> restore;
+      let z =
+        settle && List.length(Program.cells(p)) > 1
+          ? Settle.go(~root=w.editor.root, ~was=zipper(v.plain), z) : z;
+      Ok(relocated(v, z, changed.state.col_target));
+    };
+  };
+
+  /* An inner caret has a token even when a projector shares its column. */
+  let edge = (z: Zipper.t, d) =>
     Selection.is_empty(z.selection)
     && Zipper.equal_caret(z.caret, Outer)
     && Option.is_none(Zipper.generalized_neighbor(d, z));
-  switch (a) {
-  | Destruct(Local(d, _) | Line(d)) => edge(d)
-  | Cut
-  | AdjustIndent(_, AtBoundary) => edge(Left)
-  | _ => false
-  };
-};
-let whole_key = (m, action) =>
-  attempt(standalone(editor(m).editor), action);
-let reference = (m, action: Page.Update.t) =>
-  switch (action) {
-  | Globals(ActiveEditor(a)) when !List.is_empty(ids(m)) =>
+  let stops = (z, a: Action.t) =>
     switch (a) {
-    | _ when at_limit(m, a) => Ok(m)
-    | Format(_)
-    | AdjustIndent(_, Always)
-    | ApplyCompletion(All | One(_)) => in_view(m, a)
-    | ToggleLineComment => in_view(~settle=true, m, a)
-    | Project(SetIndicated(_)) when Selection.is_empty(zipper(m).selection) =>
-      /* Projecting a let takes its body too. A target must fit in
-         the visible editor, even when it starts at the caret. */
-      let w = editor(m).editor;
-      switch (
-        Select.current_term(
-          w.syntax.term_data,
-          ~defs_exclude_bodies=false,
-          ~case_rules=false,
-          zipper(m),
-        )
-      ) {
-      | None => whole_key(m, action)
-      | Some(term) =>
-        let local = pane(m, List.hd_exn(stack(m).ids)).editor;
-        let visible = Segment.IDs.all(local.syntax.segment) |> Id.Set.of_list;
-        List.for_all(
-          Segment.IDs.all(term.selection.content),
-          ~f=Id.Set.mem(visible),
-        )
-          ? whole_key(m, action) : Error(Action.Failure.show(Cant_project));
+    | Destruct(Local(d, _) | Line(d)) => edge(z, d)
+    | Cut
+    | AdjustIndent(_, AtBoundary) => edge(z, Left)
+    | _ => false
+    };
+
+  /* A fold must fit in the view even if its first token is visible. */
+  let fits = (m, shown) => {
+    let w = editor(m).editor;
+    switch (
+      Select.current_term(
+        w.syntax.term_data,
+        ~defs_exclude_bodies=false,
+        ~case_rules=false,
+        zipper(m),
+      )
+    ) {
+    | None => true
+    | Some(term) =>
+      let visible = Segment.IDs.all(shown) |> Id.Set.of_list;
+      List.for_all(
+        Segment.IDs.all(term.selection.content),
+        ~f=Id.Set.mem(visible),
+      );
+    };
+  };
+
+  /* Only the pane's selection or indicated token can be probed. Probe
+     ranges still belong to terms of the original program. */
+  let probe = (v, action) => {
+    let w = editor(v.plain);
+    let (p, restore) = cut(v);
+    let (z, _, border) = Program.editor(p, Program.active(p));
+    let changed =
+      ProbePerform.go(~statics=w.statics, ~syntax=w.editor.syntax, action, z);
+    let placed =
+      changed |> border |> Program.place(p) |> Option.value_exn |> restore;
+    Ok(relocated(v, placed, None));
+  };
+
+  let expected = (v, a: Action.t) => {
+    let whole = () => attempt(v.plain, Globals(ActiveEditor(a)));
+    if (Option.is_none(v.focus)) {
+      whole();
+    } else {
+      let (z, shown, _) = active(v);
+      switch (a) {
+      | _ when stops(z, a) => Ok(v.plain)
+      | Move(Local(d, _)) when edge(z, d) => Ok(v.plain)
+      | Move(Goal(_)) => whole()
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Format(_)
+      | AdjustIndent(_, Always)
+      | ApplyCompletion(All | One(_)) => in_view(v, a)
+      | ToggleLineComment => in_view(~settle=true, v, a)
+      | Probe((ToggleManual | ToggleAuto) as which) => probe(v, which)
+      | Project(SetIndicated(_))
+          when Selection.is_empty(z.selection) && !fits(v.plain, shown) =>
+        Error(Action.Failure.show(Cant_project))
+      | _ => whole()
       };
-    | _ => whole_key(m, action)
-    }
-  | Globals(ActiveEditor(_)) => whole_key(m, action)
-  | _ =>
-    attempt(
-      step(m, act(Option.is_some(stack(m).zoom) ? ZoomOut : Join)),
-      action,
-    )
+    };
   };
 
-let compare = (accepted, refused, action, m) => {
-  switch (reference(m, action), attempt(m, action)) {
-  | (Ok(expected), Ok(actual)) =>
-    same_editor(
-      Page.Update.show(action),
-      MakeTerm.semantic_source(zipper(m)),
-      expected,
+  type state = {
+    want: view,
+    actual: History.Model.t,
+    saved: option(view),
+    past: (list(Id.t), list(Id.t)),
+  };
+  let initial = (~zoom=?, source, focus, plain, actual) => {
+    let want =
+      destination(
+        {
+          plain,
+          zoom,
+          focus: Some(focus),
+        },
+        plain,
+      );
+    landed("opening", source, want, actual);
+    {
+      want,
       actual,
-    );
-    retained(m, actual);
-    QuickAndSlow.reach(accepted);
-    actual;
-  | (Error(a), Error(b)) when String.equal(a, b) =>
-    QuickAndSlow.reach(refused);
-    m;
-  | (expected, actual) =>
-    let outcome = (
-      fun
-      | Ok(m) => "accepted " ++ U.text_of(m)
-      | Error(e) => e
-    );
-    QCheck.Test.fail_reportf(
-      "expected %s, got %s for %s in %s",
-      outcome(expected),
-      outcome(actual),
-      Page.Update.show(action),
-      OutlineHarness.text(Zipper.zip(zipper(m))),
-    );
+      saved: None,
+      past: ([], []),
+    };
   };
-};
+  type counts = {
+    accepted: QuickAndSlow.aim,
+    changed: QuickAndSlow.aim,
+    refused: QuickAndSlow.aim,
+    moves: QuickAndSlow.aim,
+    undos: QuickAndSlow.aim,
+  };
+  let counts = () => {
+    accepted: QuickAndSlow.aim(~minimum=50, "accepted keys"),
+    changed:
+      QuickAndSlow.aim(~minimum=50, "keys changing the written program"),
+    refused: QuickAndSlow.aim("paired refusals"),
+    moves:
+      QuickAndSlow.aim(
+        ~minimum=1,
+        "positions compared after moves or selections",
+      ),
+    undos: QuickAndSlow.aim(~minimum=1, "undo and redo"),
+  };
+  let aims = c => [c.accepted, c.changed, c.refused, c.moves, c.undos];
+  let outcome =
+    fun
+    | Ok(m) => "accepted " ++ U.text_of(m)
+    | Error(e) => e;
 
-/* Moving and selecting have local coordinates. Start each edit at the
-   resulting whole-program site, also with all panes closed. */
-let history = {
-  let accepted = QuickAndSlow.aim(~minimum=50, "accepted keys");
-  let refused = QuickAndSlow.aim("paired refusals");
-  let moves = QuickAndSlow.aim("local moves or selections");
-  let undos = QuickAndSlow.aim(~minimum=1, "undo and redo");
-  let step = (m, a: Action.t) => {
-    let action = Page.Update.Globals(ActiveEditor(a));
+  let succeeded = (c, source, { want, actual, saved, past }, a, plain, after) => {
+    let label = Action.show(a);
+    let next = destination(want, plain);
+    let remember = (m, prior) =>
+      Segment.IDs.all(Zipper.zip(zipper(m))) @ prior;
+    let past = (
+      remember(want.plain, fst(past)),
+      remember(actual, snd(past)),
+    );
+    landed(~past, label, source, next, after);
+    retained(actual, after);
+    QuickAndSlow.reach(c.accepted);
+    if (!String.equal(U.text_of(want.plain), U.text_of(plain))) {
+      QuickAndSlow.reach(c.changed);
+    };
     switch (a) {
     | Move(_)
     | Select(_)
-    | Unselect =>
-      QuickAndSlow.reach(moves);
-      switch (attempt(m, action)) {
-      | Ok(next) => next
-      | Error(_) => m
-      };
-    | _ => compare(accepted, refused, action, m)
+    | Unselect => QuickAndSlow.reach(c.moves)
+    | _ => ()
+    };
+    let historic = Action.is_historic(a) && !phys_equal(plain, want.plain);
+    let saved = historic ? Some(want) : saved;
+    {
+      want: next,
+      actual: after,
+      saved,
+      past,
     };
   };
+
+  /* The border always accepts a stop. These actions need no operand and
+     must succeed even if both editors otherwise give the same error. */
+  let required = (v, a: Action.t) =>
+    switch (a) {
+    | Move(Start | End)
+    | Select(All)
+    | Unselect
+    | AdjustIndent(_, Always)
+    | Probe(_) => true
+    | _ when Option.is_some(v.focus) =>
+      let (z, _, _) = active(v);
+      stops(z, a);
+    | _ => false
+    };
+
+  /* Check both addresses after every action, including a refusal. */
+  let advance = (c, source, state, a) => {
+    let { want, actual, past, _ } = state;
+    let label = Action.show(a);
+    switch (expected(want, a), attempt(actual, Globals(ActiveEditor(a)))) {
+    | (Ok(plain), Ok(after)) =>
+      succeeded(c, source, state, a, plain, after)
+    | (Error(x), Error(y)) when String.equal(x, y) && !required(want, a) =>
+      QuickAndSlow.reach(c.refused);
+      landed(~past, label, source, want, actual);
+      state;
+    | (expected, actual) =>
+      QCheck.Test.fail_reportf(
+        "expected %s, got %s for %s in %s",
+        outcome(expected),
+        outcome(actual),
+        label,
+        U.text_of(want.plain),
+      )
+    };
+  };
+
+  /* History is checked against the snapshots immediately before the
+     last undoable key and before undo. A visit is not an undo step. */
+  let check_history = (c, source, { want, actual, saved, past }) =>
+    switch (saved) {
+    | None =>
+      if (!List.is_empty(actual.undo_stack)) {
+        QCheck.Test.fail_report("an unexpected undo step");
+      }
+    | Some(old) =>
+      let back = step(actual, Globals(Undo));
+      let prior =
+        Option.is_none(want.focus)
+          ? {
+            ...want,
+            plain: old.plain,
+          }
+          : old;
+      landed(~past, "undo", source, prior, back);
+      retained(actual, back);
+      let redo = step(back, Globals(Redo));
+      landed(~past, "redo", source, want, redo);
+      retained(back, redo);
+      QuickAndSlow.reach(c.undos);
+    };
+};
+
+/* Every key must reach the independent whole-program and pane addresses.
+   Undo returns to the position before the last edit, redo to the last visit. */
+let history = {
+  let counts = Mixed.counts();
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
     ~slow_cases=EditorPrograms.edits(~root=Exp, `Slow),
-    ~aims=[accepted, refused, moves, undos],
-    "mixed keys in a pane keep the whole edit and all visible pieces",
+    ~aims=Mixed.aims(counts),
+    "mixed keys in a pane keep the edit, both carets and the focused pane",
     EditorPrograms.edits(~root=Exp, `Quick),
     ((source, offset, actions)) => {
-      let initial = page(source);
-      let rows = Outline.build(Outline.create(), source);
-      let start =
-        switch (rows) {
+      let id =
+        switch (Outline.build(Outline.create(), source)) {
         | [] =>
-          show(
-            initial,
-            Program.active(Program.divide(~root=Exp, zipper(initial))).id,
-          )
-        | _ =>
-          show(initial, List.nth_exn(rows, offset mod List.length(rows)).id)
+          Program.active(Program.divide(~root=Exp, zipper(page(source)))).
+            id
+        | rows => List.nth_exn(rows, offset mod List.length(rows)).id
         };
-      let after = List.fold(actions, ~init=start, ~f=step);
-      if (!List.is_empty(after.undo_stack)) {
-        let prior = compare(accepted, refused, Globals(Undo), after);
-        ignore(compare(accepted, refused, Globals(Redo), prior));
-        QuickAndSlow.reach(undos);
-      };
+      let plain = key(page(source), Move(Goal(TileId(id))));
+      let first = Mixed.initial(source, id, plain, show(page(source), id));
+      let after =
+        List.fold(
+          [
+            Action.Move(End),
+            Move(Start),
+            ...(offset mod 2 == 0 ? [Action.Move(Goal(TileId(id)))] : [])
+               @ actions,
+          ],
+          ~init=first,
+          ~f=Mixed.advance(counts, source),
+        );
+      Mixed.check_history(counts, source, after);
       true;
     },
   );

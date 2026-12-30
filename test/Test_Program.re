@@ -88,9 +88,20 @@ let probes = (old, ids, z: Zipper.t) => {
   );
 };
 
+/* Both ends of a selection are addresses in one measured buffer. */
+let endpoints = (measured, z: Zipper.t) => (
+  Zipper.Caret.point(measured, z),
+  Zipper.selection_anchor_point(measured, z),
+  z.selection.focus,
+  z.selection.mode,
+  z.selection.anchor_caret,
+  z.selection.smart_rounded,
+  z.caret,
+);
+
 /* Compare both executions. A fresh id may change, an old one may not.
    The two ends and direction of a selection are observable. */
-let observed = (old, z: Zipper.t) => {
+let observed = (~past=[], old, z: Zipper.t) => {
   /* Measure the caret before converting projectors to text for the comparison. */
   let syntax = CachedSyntax.init(z);
   let ids = Segment.IDs.all(Zipper.zip(z));
@@ -101,15 +112,11 @@ let observed = (old, z: Zipper.t) => {
       ~refractors=z.refractors.manuals,
       syntax.segment,
     ),
-    Zipper.Caret.point(syntax.measured, z),
-    Zipper.selection_anchor_point(syntax.measured, z),
-    z.selection.focus,
-    z.selection.mode,
-    z.selection.anchor_caret,
-    z.selection.smart_rounded,
-    z.caret,
+    endpoints(syntax.measured, z),
     List.filter(ids, ~f=Id.Set.mem(old)),
-    probes(old, ids, z),
+    /* A probe can still refer to a newly minted piece after it is
+       deleted. Keep its last position in the earlier programs. */
+    probes(old, ids @ past, z),
   );
 };
 

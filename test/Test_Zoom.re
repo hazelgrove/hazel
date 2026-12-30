@@ -597,11 +597,10 @@ let reference = (m, a: Action.t) =>
 
 /* Judge line commands on the visible members and put the result
    back in the original context to compare the entire written source. */
-let on_members = (m, body, a) => {
+let on_members = (m, body, a, next) => {
   let (members, put) = Option.value_exn(Program.within(body, zipper(m)));
-  let actual = attempt(m, Globals(ActiveEditor(a)));
-  switch (Comment.go(members, ~root=Mod), actual) {
-  | (Some(changed), Ok(next)) =>
+  switch (Comment.go(members, ~root=Mod)) {
+  | Some(changed) =>
     let expected = put(changed);
     let text = z => MakeTerm.semantic_source(z) |> OutlineHarness.text;
     let location = z => {
@@ -622,97 +621,99 @@ let on_members = (m, body, a) => {
         text(expected),
       );
     };
-    retained(m, next);
-    next;
-  | (None, Error(msg))
-      when String.equal(Action.Failure.show(Cant_destruct), msg) => m
-  | _ =>
+  | None when phys_equal(m, next) => ()
+  | None =>
     QCheck.Test.fail_reportf(
       "different refusal of bounded %s",
       Action.show(a),
     )
   };
 };
+/* The reference visit is a point just inside the written brace, or a
+   direct jump in the plain program. Check each subsequent setup move too. */
 let start = (source, offset) => {
   let entry = List.hd_exn(Outline.build(Outline.create(), source));
   let md = offset mod 2 == 0 ? entry : List.last_exn(entry.children);
-  let (_, z) = enter(page(source), md);
-  let z = offset mod 4 < 2 ? z : snd(open_one(z, md));
-  let move = m =>
-    switch (attempt(m, Globals(ActiveEditor(Move(Local(Left, ByToken)))))) {
-    | Ok(next) => next
-    | Error(_) => m
-    };
-  offset mod 3 == 0
-    ? z : Fn.apply_n_times(~n=offset mod 7, move, key(z, Move(End)));
+  let (body, z) = enter(page(source), md);
+  let whole = page(source);
+  let origin = span(whole, body).origin;
+  let at =
+    key(
+      whole,
+      Move(
+        Point(
+          {
+            ...origin,
+            col: origin.col + 1,
+          },
+          None,
+        ),
+      ),
+    );
+  let first = Mixed.initial(~zoom=body, source, body, at, z);
+  if (offset mod 4 < 2) {
+    first;
+  } else {
+    let (id, opened) = open_one(z, md);
+    Mixed.initial(
+      ~zoom=body,
+      source,
+      id,
+      key(whole, Move(Goal(TileId(id)))),
+      opened,
+    );
+  };
 };
 
-/* Apply every edit or exact refusal to a second editor outside the
-   zoom. Use the measured limits above for the two bounded commands. */
+/* A zoomed edit, selection or move has the same address in a second
+   program. The measured braces also check the extent of the view. */
 let histories = {
-  let accepted = QuickAndSlow.aim(~minimum=50, "accepted whole edits");
-  let refused = QuickAndSlow.aim("paired refusals");
+  let counts = Mixed.counts();
   let stops = QuickAndSlow.aim("brace stops");
   let comments = QuickAndSlow.aim("bounded comments");
-  let moves = QuickAndSlow.aim("moves and selections");
-  let compare = Test_CellStack.compare(accepted, refused);
-  let single = (m, a: Action.t) => {
-    let action = Page.Update.Globals(ActiveEditor(a));
-    let next =
-      switch (a) {
-      | Move(_)
-      | Select(_)
-      | Unselect =>
-        QuickAndSlow.reach(moves);
-        switch (attempt(m, action)) {
-        | Ok(next) => next
-        | Error(_) => m
-        };
-      | _ =>
-        switch (reference(m, a)) {
-        | `Program => compare(action, m)
-        | `Stop =>
-          QuickAndSlow.reach(stops);
-          let after = key(m, a);
-          if (!Poly.equal(zipper(m), zipper(after))) {
-            QCheck.Test.fail_reportf(
-              "crossed a brace with %s in %s to %s, left %s, right %s",
-              Action.show(a),
-              U.text_of(m),
-              U.text_of(after),
-              Option.value(
-                Zipper.neighbor_token(Left, zipper(m)),
-                ~default="none",
-              ),
-              Option.value(
-                Zipper.neighbor_token(Right, zipper(m)),
-                ~default="none",
-              ),
-            );
-          };
-          after;
-        | `Members(body) =>
-          QuickAndSlow.reach(comments);
-          on_members(m, body, a);
-        }
+  let single = (source, state: Mixed.state, a) => {
+    let m = state.actual;
+    let next = Mixed.advance(counts, source, state, a);
+    switch (reference(m, a)) {
+    | `Program => ()
+    | `Stop =>
+      QuickAndSlow.reach(stops);
+      if (!Poly.equal(zipper(m), zipper(next.actual))) {
+        QCheck.Test.fail_reportf(
+          "%s crossed a brace in %s",
+          Action.show(a),
+          U.text_of(m),
+        );
       };
-    Option.iter(stack(m).zoom, ~f=body => scope(body, next));
+    | `Members(body) =>
+      QuickAndSlow.reach(comments);
+      on_members(m, body, a, next.actual);
+    };
+    Option.iter(stack(m).zoom, ~f=body => scope(body, next.actual));
     next;
   };
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
     ~slow_cases=EditorPrograms.in_module(`Slow),
-    ~aims=[accepted, refused, stops, comments, moves],
-    "mixed edits agree with the full program up to each measured brace",
+    ~aims=[stops, comments, ...Mixed.aims(counts)],
+    "mixed edits agree on the full program, both carets and the focused member",
     EditorPrograms.in_module(`Quick),
     ((source, offset, actions)) => {
       let first = start(source, offset);
-      let last = List.fold(actions, ~init=first, ~f=single);
-      if (!List.is_empty(last.undo_stack)) {
-        let back = compare(Globals(Undo), last);
-        ignore(compare(Globals(Redo), back));
-      };
+      let approach =
+        offset mod 3 == 0
+          ? [Action.Move(Start)]
+          : List.init(offset mod 7, ~f=_ =>
+              Action.Move(Local(Left, ByToken))
+            );
+      let last =
+        List.fold(
+          [Action.Move(End), ...approach @ actions],
+          ~init=first,
+          ~f=single(source),
+        );
+      Mixed.check_history(counts, source, last);
       true;
     },
   );
