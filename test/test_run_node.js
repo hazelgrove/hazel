@@ -876,6 +876,14 @@ test('a case\'s time is written beside the report, one line per case', runner, (
   assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
 });
 
+test('the Actions group includes the cases and their summary', runner, () => {
+  const env = { CI: 'true', GITHUB_ACTIONS: 'true' };
+  for (const [group, status] of [['Passes', 0], ['Fails', 1]]) {
+    const { stdout } = expectStatus(status, ['test', '^' + group + '$'], env);
+    assert.match(stdout, /^::group::.*\[(OK|FAIL)\].*tests? run\.\n::endgroup::$/ms);
+  }
+});
+
 // merge_junit.js passes reports that count failures, so CI depends on this.
 test('a failing test fails the runner', runner, () => {
   for (const env of [{}, { HAZEL_TEST_SHARD: '0/2' }]) {

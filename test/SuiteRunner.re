@@ -147,14 +147,29 @@ let run_and_report = suites => {
         (title, List.map(cases, ~f=wrap));
       },
     );
+  /* Alcotest closes its Actions group as soon as it constructs the steps.
+     Keep CI error reporting, but group the execution of those steps here. */
+  let actions =
+    List.for_all(["CI", "GITHUB_ACTIONS"], ~f=key =>
+      Option.exists(Stdlib.Sys.getenv_opt(key), ~f=value =>
+        String.equal(value, "true") || String.equal(value, "True")
+      )
+    );
+  let ci = Option.some_if(actions, `Unknown);
+  if (actions) {
+    Alcotest_engine.Formatters.pr("::group::{%s}\n", name);
+  };
   let status =
     switch (
-      Runner.run(~and_exit=false, ~argv=Stdlib.Sys.argv, name, tests)
+      Runner.run(~ci?, ~and_exit=false, ~argv=Stdlib.Sys.argv, name, tests)
       |> Language.Trampoline.run
     ) {
     | () => 0
     | exception Runner.Test_error => 1
     };
+  if (actions) {
+    Alcotest_engine.Formatters.pr("::endgroup::\n");
+  };
   (Junit.Testsuite.add_testcases(results^, suite), status);
 };
 
