@@ -562,10 +562,14 @@ let types =
       a: TermBase.Typ.t,
       b: TermBase.Typ.t,
     )
-    : answer => {
-  let s = scope(~casts, ctx);
-  run(~of_branches?, s, Types(judgment, of_typ(s, a), of_typ(s, b)));
-};
+    : answer =>
+  switch (a.term, b.term) {
+  /* Most types that are compared: one word, twice. */
+  | (Atom(c), Atom(d)) when Atom.equal_cls(c, d) => Yes(lazy(false))
+  | _ =>
+    let s = scope(~casts, ctx);
+    run(~of_branches?, s, Types(judgment, of_typ(s, a), of_typ(s, b)));
+  };
 
 let paths = (~of_branches=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   let s = scope(ctx);
