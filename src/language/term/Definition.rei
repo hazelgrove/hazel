@@ -207,6 +207,10 @@ let value: (scope, Part.t, env) => value;
 let symbolic: (scope, Part.t) => value;
 /* A path of no steps, for a module of this type. */
 let at_root: (~in_scope: bool=?, root, Lazy.t(option(value))) => path;
+/* The value of type [typ] that is at [root], or at the path that is known of it. */
+let at_known: (scope, root, Known.t, value) => path;
+/* The module that a value member of the one at the path is. */
+let field: (scope, path, string) => path;
 
 let look: (scope, value) => seen;
 let head_of: (scope, value) => head;

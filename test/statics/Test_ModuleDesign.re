@@ -2212,7 +2212,9 @@ f({ module I = (m : Wider); let y = I.h })|},
     (
       "a recursive signature inside, with a wider one written",
       "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
-      Errors(["W: Expecting type S but got inconsistent type W"]),
+      Runs(
+        "{ module P = { let x = 2; let self = fun s:(rec S -> { let x:Int; let self:S -> Int }):(rec S -> { let x:Int; let self:S -> Int }) -> s.x:Int } }",
+      ),
     ),
     /* A type member that stays keeps its name. */
     (

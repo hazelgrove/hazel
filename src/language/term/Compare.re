@@ -404,8 +404,8 @@ let form = (judgment, a: key, b: key): string => {
 
    It ends if no definition grows, as there are finitely many questions. If one
    does, it stops after [max_heads] of such definitions. */
-let run = (s, judgment, a: value, b: value): answer => {
-  let queue = Queue.singleton(Types(judgment, a, b));
+let run = (s, question): answer => {
+  let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
   let next = ref(0);
   let heads = ref(0);
@@ -508,7 +508,235 @@ let types =
     (~casts=false, judgment, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t)
     : answer => {
   let s = scope(~casts, ctx);
-  run(s, judgment, of_typ(s, a), of_typ(s, b));
+  run(s, Types(judgment, of_typ(s, a), of_typ(s, b)));
+};
+
+type fit =
+  | As_it_is
+  | Entries(list(fit))
+  | Members({
+      values: list((string, fit)),
+      others_fit: bool,
+    })
+  | Misfit;
+
+let rec does_fit =
+  fun
+  | As_it_is => true
+  | Entries(fits) => List.for_all(fits, ~f=does_fit)
+  | Members({ values, others_fit }) =>
+    others_fit && List.for_all(values, ~f=((_, fit)) => does_fit(fit))
+  | Misfit => false;
+
+/* RULE (the page, §5). `σ` fits `ρ`, for a thing of type σ of which something is
+   known. If `σ ~ ρ`, every `@` forgotten, it fits. If not, by parts: a tuple
+   against a tuple; `Σ` without a path against `Σ′`, where the types agree as in
+   §4 at a new `ζ`; and `Σ@P` against `Σ′`, both read at `P`: the same names, where
+   one that is missing is done at a hole; for `T(ā) = τ′` of `Σ′`, `P.T(ā) ~ τ′`;
+   for an abstract `T` of `Σ′`, `P.T(ā)` is abstract and `P`'s own, `P′.T(ā)` with
+   `P′ ≡ P`; and `m`'s type fits `m`'s, at `P.m`.
+
+   [seal]: the same, but `Σ` may have more members, and an abstract `T` takes any
+   definition of its arity. `Σ′` is read at the definitions of `Σ` here.
+
+   In both, a name of `Σ′` is read with what is known of the parts of `Σ`, so
+   `{ module I = A; let x = A.x }` has an `x : I.T`.
+
+   Coming back to a signature counts for the limit, as it is at a longer path each
+   time. A thing that is not all of its type's finite parts is none that fits: a
+   seal takes finitely many members away.
+
+   [holes]: those of the module itself, where it is written out. */
+let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
+  let s = scope(ctx);
+  let is_yes = question =>
+    switch (run(s, question)) {
+    | Yes => true
+    | No
+    | Stopped => false
+    };
+  let is_consistent = (a, b) => is_yes(Types(Consistent, a, b));
+  /* The selves are apart from what [parts] makes, which starts at -1 and goes up. */
+  let next = ref(-1);
+  let at_new = (known, a) => {
+    next := next^ - 1;
+    at_known(s, The(New(next^)), known, a);
+  };
+  let is_a_path = (p: path) =>
+    switch (p.root) {
+    | The(New(_)) => false
+    | The(Around(_) | Self_around(_) | Self_outside(_))
+    | Module(_)
+    | Literal(_)
+    | Unfinished(_)
+    | Nobody => true
+    };
+  let returns = Hashtbl.Poly.create();
+  let returned = ref(0);
+  let comes_back = (a, b) =>
+    switch (look(s, a).at, look(s, b).at) {
+    | (Closure(a), Closure(b)) =>
+      let pair = (a.part.id, b.part.id);
+      if (Hashtbl.mem(returns, pair)) {
+        incr(returned);
+      } else {
+        Hashtbl.set(returns, ~key=pair, ~data=());
+      };
+    | (Closure(_) | Made(_) | Unknown_type(_), _) => ()
+    };
+  /* Whether a definition is a type of [p]'s own that it hides, by any name. */
+  let is_own = (p, n, definition) => {
+    let is_hidden_at_p =
+      fun
+      | Hidden(q, _) => is_yes(Paths(p, q))
+      | _ => false;
+    switch (head_of(s, definition)) {
+    | Abs(Some(m), body, env) when n == m =>
+      let args = Array.init(n, ~f=i => Unknown_type(New(i)));
+      switch (head_of(s, value(s, body, [Args(args), ...env]))) {
+      | Applied(fn, given) =>
+        is_hidden_at_p(fn)
+        && List.for_alli(given, ~f=(i, v) =>
+             switch (look(s, v).at) {
+             | Unknown_type(New(j)) => i == j
+             | Unknown_type(_)
+             | Closure(_)
+             | Made(_) => false
+             }
+           )
+      | _ => false
+      };
+    | head => Poly.equal(arity(s, head), Some(n)) && is_hidden_at_p(head)
+    };
+  };
+  let is_erased = definition => {
+    let head =
+      switch (head_of(s, definition)) {
+      | Abs(Some(n), body, env) =>
+        let args = Array.init(n, ~f=i => Unknown_type(New(i)));
+        head_of(s, value(s, body, [Args(args), ...env]));
+      | head => head
+      };
+    switch (head) {
+    | Unknown(Erased(_)) => true
+    | _ => false
+    };
+  };
+  let rec fit = (~holes, p, a, b) =>
+    switch (run(s, Types(Consistent, a, b))) {
+    | Yes => As_it_is
+    | No => by_parts(~holes, p, a, b)
+    /* No difference was found up to the limit. By parts the same is asked, at a
+       path, and it would be stopped there too, once for each level. */
+    | Stopped =>
+      returned := max_heads;
+      Misfit;
+    }
+  and by_parts = (~holes, p, a, b) => {
+    comes_back(a, b);
+    switch (head_of(s, a), head_of(s, b)) {
+    | _ when returned^ >= max_heads => Misfit
+    | (Prod(xs), Prod(ys)) =>
+      let (xs, ys) = (Lazy.force(xs.entries), Lazy.force(ys.entries));
+      switch (
+        TupleEntry.line_up_all(
+          List.map(xs, ~f=claim),
+          List.map(ys, ~f=claim),
+        )
+      ) {
+      | Misfit => Misfit
+      | Fit(_)
+      | MayFit(_) =>
+        List.map2_exn(
+          xs, ys, ~f=(x: Part.entry(value), y: Part.entry(value)) =>
+          (TupleEntry.value(x.value), TupleEntry.value(y.value))
+        )
+        |> List.mapi(~f=(i, (a, b)) =>
+             fit(
+               ~holes=Sig.no_holes,
+               at_new(Known.entry(p.about, i), a),
+               a,
+               b,
+             )
+           )
+        |> (fits => Entries(fits))
+      };
+    | (Sig(x, env1), Sig(y, env2)) =>
+      members(~holes, p, (x, env1), b, (y, env2))
+    /* Nothing else has a module as its part. */
+    | _ => Misfit
+    };
+  }
+  and members = (~holes, p, (x, env1), b, (y, env2)) => {
+    let read = (p, part: Part.t, env) =>
+      value(s, part, List.is_empty(part.around) ? [] : [Self(p), ...env]);
+    let of_a = part => read(p, part, env1);
+    /* As in §4 each signature is read at its own definitions. */
+    let as_declared = seal || is_a_path(p);
+    let of_b = {
+      let p =
+        as_declared
+          ? p
+          : {
+            ...p,
+            typ: lazy(Some(b)),
+          };
+      part => read(p, part, env2);
+    };
+    let covers = (holes: Sig.holes, member) =>
+      Part.is_value(member) ? holes.values : holes.types;
+    let body = ({ body, _ }: Part.definition) => Lazy.force(body);
+    let type_fits = (name, x: Part.member, y: Part.member) =>
+      switch (x, y) {
+      | (Manifest(t), Manifest(u)) =>
+        is_consistent(of_a(body(t)), of_b(body(u)))
+      | (Abstract(n), Abstract(m)) => n == m
+      | (Manifest(t), Abstract(n)) =>
+        let definition = of_a(body(t));
+        seal
+          ? TypKind.consistent(
+              kind(s, definition),
+              TypKind.of_param_count(n),
+            )
+          : is_a_path(p) && is_own(p, n, definition);
+      | (Abstract(_), Manifest(u)) =>
+        let expected = of_b(body(u));
+        is_a_path(p)
+        && is_consistent(Made(Hidden(p, name)), expected)
+        /* The signature remembers a type that is hidden no longer, once the
+           module has run (the page, §7). */
+        || is_erased(expected);
+      | (Value(_), _)
+      | (_, Value(_)) => Part.impossible("a value and a type by one name")
+      };
+    let found =
+      List.map(
+        by_name(in_one_order(x.members), in_one_order(y.members)),
+        ~f=((name, found)) => {
+          let name = String.drop_prefix(name, 1);
+          switch (found) {
+          | `Left(member) => Either.Second(seal || covers(y.holes, member))
+          | `Right(member) =>
+            Second(covers(x.holes, member) || covers(holes, member))
+          | `Both(Part.Value(t), Part.Value(u)) =>
+            let (a, b) = (of_a(t), of_b(u));
+            First((
+              name,
+              fit(~holes=Sig.no_holes, field(s, p, name), a, b),
+            ));
+          | `Both(x, y) => Second(type_fits(name, x, y))
+          };
+        },
+      );
+    let (values, others) = List.partition_map(found, ~f=Fn.id);
+    Members({
+      values,
+      others_fit: List.for_all(others, ~f=Fn.id),
+    });
+  };
+  let (a, b) = (of_typ(s, a), of_typ(s, b));
+  let found = fit(~holes, at_new(known, a), a, b);
+  returned^ >= max_heads ? Misfit : found;
 };
 
 /* The one form of the question whether two types are consistent, and what the

@@ -410,6 +410,72 @@ f@<{ type T; ? }>(1).v + 1|},
       ];
     },
   ),
+  /* A module fits by its parts, and so does a tuple with a module in it. */
+  (
+    "what fits by its parts",
+    {
+      let own = "module A : { type T; type U = T; let x : U; let read : T -> Int } = { type T = Int; type U = T; let x = 3; let read(n) = n } in\nlet f = fun (m : { type T; type U; let x : U; let read : T -> Int }) -> 1 in\n";
+      let wide = "module B = { let x = 1; let y = 2 } in\nlet p = (B, 5) in\n";
+      let of_a = "{ type T = A.T; let start : T; let next : T -> T; let read : T -> Int }";
+      [
+        row(
+          "a tuple with a module in it, by the module's own type",
+          two
+          ++ Printf.sprintf(
+               "let f = fun ((m, n) : (%s, Int)) -> m.read(A.next(m.start)) + n in\nlet p = (A, 5) in f(p)",
+               of_a,
+             ),
+          int("6"),
+        ),
+        row(
+          "the same with another module",
+          two
+          ++ Printf.sprintf(
+               "let f = fun ((m, n) : (%s, Int)) -> n in\nlet p = (O, 5) in f(p)",
+               of_a,
+             ),
+          Errors([
+            "p: Expecting type ({ type T = A.T; let start:T; let next:T -> T; let read:T -> Int }, Int) but got inconsistent type ({ type T; let start:T; let next:T -> T; let read:T -> Int }, Int)",
+          ]),
+        ),
+        row(
+          "a tuple where fewer members are written",
+          wide ++ "let (m, n) = (p : ({ let x : Int }, Int)) in m.x + n",
+          int("6"),
+        ),
+        row(
+          "but not as an argument",
+          wide
+          ++ "let f = fun ((m, n) : ({ let x : Int }, Int)) -> m.x + n in f(p)",
+          Errors([
+            "p: Expecting type ({ let x:Int }, Int) but got inconsistent type ({ let x:Int; let y:Int }, Int); to leave out its other members, write the signature at the module, e.g. (m : S)",
+          ]),
+        ),
+        row(
+          "a second name of a type that is hidden",
+          own ++ "f(A)",
+          int("1"),
+        ),
+        row(
+          "but of no module that has a name",
+          own
+          ++ "let same = fun (n : Int) -> (A : { type T; type U = T; let x : U; let read : T -> Int }) in f(same(1 + 1))",
+          Errors([
+            "same(1 + 1): Expecting type { type T; type U; let x:U; let read:T -> Int } but got inconsistent type { type T; type U = T; let x:U; let read:T -> Int }. To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
+          ]),
+        ),
+        row(
+          "a module that shows another's type",
+          two
+          ++ Printf.sprintf(
+               "module B : %s = A in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in f(B)",
+               of_a,
+             ),
+          int("1"),
+        ),
+      ];
+    },
+  ),
   (
     "what the argument is",
     [

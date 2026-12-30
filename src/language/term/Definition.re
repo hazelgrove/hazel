@@ -1013,6 +1013,15 @@ and field = (s, p: path, name) => {
   step_into(p, Field(name), typ) |> by_first_name(s, typ);
 };
 
+let at_known = (s, root, known, typ) => {
+  let typ = lazy(Some(typ));
+  {
+    ...at_root(root, typ),
+    about: known,
+  }
+  |> by_first_name(s, typ);
+};
+
 let equal_needed = (a, b) =>
   switch (a, b) {
   | (An_unknown(a), An_unknown(b)) => equal_unknown(a, b)

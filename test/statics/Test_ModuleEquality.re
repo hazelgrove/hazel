@@ -1,6 +1,6 @@
 /* Equational laws for Hazel's module system.
 
-   Five laws over pairs (s, t) of types, signatures or modules written in two
+   Laws over pairs (s, t) of types, signatures or modules written in two
    ways, over all types and signatures the generators draw (aliases, chains,
    `poly` up to renaming, applied families vs one-step bodies for types,
    signatures, recursive ones, coinductively equal recursive definitions,
@@ -24,9 +24,11 @@
    5. Non-equivalence: abstract types of different sites, other arguments,
       other functors, another module's T of the same shape, and a manifest
       type for an abstract one stay different through every way of writing.
+   6. No subtyping: where no module is known by a path, a type is taken exactly
+      if it is equal.
+   7. Names: `let y = Q in y` is `Q`, as a function and as an argument.
 
-   Left out (not faults): subtyping (a module showing more members than the
-   parameter is refused), functor application at a module literal in place of
+   Left out (not faults): functor application at a module literal in place of
    a path, results that name the parameter (#3838), programs with holes, and
    the known faults gated by flags below. */
 
@@ -37,9 +39,6 @@ let fmt = Printf.sprintf;
 
 /* Known faults being repaired elsewhere. Flip to false once repaired. */
 let skip_known_unused_param_escape = true; /* L(Int, m.U) refused as escaping though its parameter is not used */
-
-/* Faults found by this suite at 38b0adb7ac. Flip to false once repaired. */
-let skip_fault_functor_member_strengthening = true; /* M : { module F : Int -> S; let v : F(1).T } refused at M.F(1).T */
 
 /* -------------------------------------------------------------------------
    1. Checking helpers and verdict comparison (reusing Test_ModuleNameLaws)
@@ -600,6 +599,48 @@ let prop_distinct = (~limit=?, { pre, s, t, _ }: distinct_pair) => {
     refuse(~property="distinct result s != t", as_result(pre, s, t));
     refuse(~property="distinct result t != s", as_result(pre, t, s));
   };
+};
+
+/* Law 6: There is no subtyping. Where no module is known by a path, a value is
+   taken at a type exactly if its own type is equal to it: an argument that is
+   the result of a call, and what a function takes or gives, or a list holds. */
+let prop_no_subtyping = (~limit=?, ~equal, pre, s, t) => {
+  let taken = (label, source) =>
+    equal
+      ? ignore(accept(~property=label, ~limit?, source))
+      : refuse(~property=label, source);
+  taken(
+    "the result of a call as an argument",
+    fmt(
+      "%sfun (gives : Int -> (%s)) -> fun (takes : (%s) -> Int) -> takes(gives(1 + 1))",
+      pre,
+      s,
+      t,
+    ),
+  );
+  taken("a function's argument", as_arg(pre, s, t));
+  taken("a function's result", as_result(pre, s, t));
+  taken(
+    "a list's element",
+    fmt("%sfun (x : [%s]) -> (let y : [%s] = x in y)", pre, s, t),
+  );
+};
+
+/* Law 7: A name for a module, and nothing else, changes no verdict and no type:
+   neither for the function of a call nor for its argument. */
+let prop_named_module = (~limit=?, pre, client, f, arg) => {
+  let named = q => fmt("(let y = %s in y)", q);
+  let same = (f2, arg2) =>
+    same_client(
+      ~property="a name for a module",
+      ~limit?,
+      pre,
+      client(f, arg),
+      client(f2, arg2),
+    );
+  same(named(f), arg);
+  same(f, named(arg));
+  same(named(f), named(arg));
 };
 
 /* -------------------------------------------------------------------------
@@ -2076,27 +2117,21 @@ let gen_mod_pair: Gen.t(mod_pair) = rs => {
         view: "{ module N : RS(AR.N.T) }",
         view2: "{ module N : RS(AR.N.T) }",
       },
-    ]
-    @ (
-      skip_fault_functor_member_strengthening
-        ? []
-        : [
-          {
-            kind: "functor member call strengthening (fault 1)",
-            pre:
-              fmt(
-                "module M : { module F : Int -> %s; let v : F(1).T } = { module F = fun _ -> (%s : %s); let v = F(1).x } in module KM = M in ",
-                sig0,
-                mod0,
-                sig0,
-              ),
-            m: "M",
-            m2: "KM",
-            view: fmt("{ module F : Int -> %s; let v : M.F(1).T }", sig0),
-            view2: fmt("{ module F : Int -> %s; let v : KM.F(1).T }", sig0),
-          },
-        ]
-    );
+      {
+        kind: "functor member call strengthening (fault 1)",
+        pre:
+          fmt(
+            "module M : { module F : Int -> %s; let v : F(1).T } = { module F = fun _ -> (%s : %s); let v = F(1).x } in module KM = M in ",
+            sig0,
+            mod0,
+            sig0,
+          ),
+        m: "M",
+        m2: "KM",
+        view: fmt("{ module F : Int -> %s; let v : M.F(1).T }", sig0),
+        view2: fmt("{ module F : Int -> %s; let v : KM.F(1).T }", sig0),
+      },
+    ];
   let mp = oneof_list(choices, rs);
   /* For lambda-scoped recursive module cases, close the `let f = ... in 0`. */
   if (String.is_substring(mp.pre, ~substring="let f = fun")) {
@@ -2680,6 +2715,117 @@ let gen_distinct_pair: Gen.t(distinct_pair) = rs => {
   };
 };
 
+/* Two signatures of which one says more than the other: each pair would be in
+   order one way if there were subtyping. */
+let gen_wider_pair: Gen.t(typ_pair) = rs => {
+  open Gen;
+  let { pre, ty } = gen_arg(rs);
+  let (kind, s, t) =
+    oneof_list(
+      [
+        (
+          "a member more",
+          fmt("{ let x : %s; let y : Int }", ty),
+          fmt("{ let x : %s }", ty),
+        ),
+        (
+          "a type more",
+          fmt("{ type T; let x : %s }", ty),
+          fmt("{ let x : %s }", ty),
+        ),
+        (
+          "a definition more",
+          fmt("{ type T = %s; let x : T }", ty),
+          "{ type T; let x : T }",
+        ),
+        (
+          "a submodule's member more",
+          fmt("{ module M : { let x : %s; let y : Int } }", ty),
+          fmt("{ module M : { let x : %s } }", ty),
+        ),
+        (
+          "a submodule's definition more",
+          fmt("{ module M : { type T(a) = (a, %s) } }", ty),
+          "{ module M : { type T(a) } }",
+        ),
+      ],
+      rs,
+    );
+  let around =
+    oneof_list(
+      [
+        ty => ty,
+        fmt("(%s, Int)"),
+        fmt("[%s]"),
+        fmt("(+ Has(%s) + None)"),
+        fmt("(Int -> %s)"),
+        fmt("{ let m : %s }"),
+      ],
+      rs,
+    );
+  let (s, t) = bool(rs) ? (s, t) : (t, s);
+  {
+    kind,
+    pre,
+    s: around(s),
+    t: around(t),
+    u: around(t),
+  };
+};
+
+/* A function, an argument, and a program with both. */
+let gen_call = rs => {
+  open Gen;
+  let at_a = "{ type T = A.T; let x : T; let read : T -> Int }";
+  let pre =
+    decl_a0
+    ++ decl_a1
+    ++ decl_f
+    ++ fmt("module G : %s -> %s = fun m -> (m : %s) in ", at_a, sig0, sig0)
+    ++ "module KA = A in ";
+  let f =
+    oneof_list(
+      [
+        "F",
+        "G",
+        fmt("(fun (p : %s) -> p)", sig0),
+        "(if true then F else F)",
+      ],
+      rs,
+    );
+  let arg =
+    oneof_list(
+      [
+        "A",
+        "KA",
+        "A1.N",
+        "F(A)",
+        "F(F(KA))",
+        "(if true then A else KA)",
+        fmt("(A : %s)", sig0),
+      ],
+      rs,
+    );
+  let (name, client) =
+    oneof_list(
+      [
+        ("the call", (f, arg) => fmt("%s(%s)", f, arg)),
+        ("a member", (f, arg) => fmt("%s(%s).x", f, arg)),
+        ("a call of it", (f, arg) => fmt("F(%s(%s))", f, arg)),
+        (
+          "two calls",
+          (f, arg) => fmt("%s(%s).read(%s(%s).x)", f, arg, f, arg),
+        ),
+        (
+          "beside the names",
+          (f, arg) => fmt("F(A).read(%s(%s).x)", f, arg),
+        ),
+      ],
+      rs,
+    );
+  (name, pre, client, f, arg);
+};
+
 /* -------------------------------------------------------------------------
    5. Laws — composing properties with QuickAndSlow counts and aims
    ------------------------------------------------------------------------- */
@@ -2913,6 +3059,62 @@ let law_distinct = {
   );
 };
 
+let law_no_subtyping = {
+  let count = 200;
+  let (limit, aims, reach_pair) = typ_pair_aims(count);
+  let wider = QuickAndSlow.aim(~minimum=40, "one says more");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count,
+    ~parts=4,
+    ~aims=[wider, ...aims],
+    "without a path a type is taken exactly if it is equal: there is no subtyping",
+    QCheck.make(
+      ~print=
+        ((equal, p: typ_pair)) =>
+          fmt("%s: %s %s %s", p.kind, p.s, equal ? "=" : "!=", p.t),
+      Gen.(
+        bool
+        >>= (
+          equal =>
+            map(p => (equal, p), equal ? gen_typ_pair : gen_wider_pair)
+        )
+      ),
+    ),
+    ((equal, p)) => {
+      prop_no_subtyping(~limit, ~equal, p.pre, p.s, p.t);
+      equal ? reach_pair(p) : QuickAndSlow.reach(wider);
+      true;
+    },
+  );
+};
+
+let law_named_module = {
+  let accepted = QuickAndSlow.aim(~minimum=20, "accepted");
+  let refused = QuickAndSlow.aim(~minimum=20, "refused");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=150,
+    ~parts=3,
+    ~aims=[accepted, refused],
+    "a name for a module changes no verdict, for the function and for the argument",
+    QCheck.make(
+      ~print=
+        ((name, _, client, f, arg)) => fmt("%s: %s", name, client(f, arg)),
+      gen_call,
+    ),
+    ((_, pre, client, f, arg)) => {
+      prop_named_module(pre, client, f, arg);
+      switch (verdict_of(pre ++ client(f, arg))) {
+      | Clean(_) => QuickAndSlow.reach(accepted)
+      | Limit
+      | Refused(_) => QuickAndSlow.reach(refused)
+      };
+      true;
+    },
+  );
+};
+
 let tests = (
   "Module equality laws",
   List.concat([
@@ -2923,5 +3125,7 @@ let tests = (
     law_escape,
     law_order_independence,
     law_distinct,
+    law_no_subtyping,
+    law_named_module,
   ]),
 );

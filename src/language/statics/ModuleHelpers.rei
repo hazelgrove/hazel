@@ -1,9 +1,5 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-let named_member:
-  (Ctx.t, ~expected: list(Sig.t), ~label: string, Typ.t, Typ.t) => Typ.t;
-let argument_type:
-  (Ctx.t, ~known: Known.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
 let as_expression:
   (Ctx.t, Typ.t) =>
   result((Ctx.t, Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);
@@ -32,39 +28,44 @@ let annotated_names: Pat.t => list(Var.t);
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
-let realized: (Ctx.t, list(Sig.t), ~by: list(Sig.member)) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-/* A module may have more members than the signature it is checked against in two
-   cases, and the others are then left out, values and types alike: one that is
-   written out, as nothing else can use them, and any module at which the
-   signature is written: `(m : S)`, `let a : S = m`, `module M : S = m`.
+/* How an expression of type [ty], of which this is [known], fits [ana] (Compare.fits).
 
-   The type [ty] of a module without the members that the signature [ana] does not
-   list, and without those of the modules in it. One with a hole item that is left
-   out, or that is written out with one ([~holes]), is assumed to have those
-   that it lacks. [~is_inside]: as a module in another is asked about, whose
-   recursive type is not unfolded. */
-let narrowed:
+   A module may have more members than the signature it is checked against in two
+   cases ([seal]), and the others are then left out, values and types alike: one
+   that is written out, as nothing else can use them, and any module at which the
+   signature is written: `(m : S)`, `let a : S = m`, `module M : S = m`. One with a
+   hole item that is left out, or that is written out with one ([holes]), is
+   assumed to have those that it lacks. */
+let fits:
   (
-    ~self: Typ.t=?,
-    ~is_inside: bool=?,
+    ~seal: bool,
     ~holes: Sig.holes=?,
     Ctx.t,
+    ~known: Known.t=?,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
+  Compare.fit;
+/* What [ty] is as one of [ana], which it fits like that: the signature, where it has
+   to be read by its parts, with what the module has for each `?` in it.
+   [keep_definitions]: and for each type that it hides. [self]: the module. */
+let at_expected:
+  (
+    ~keep_definitions: bool,
+    ~self: Typ.t=?,
+    Ctx.t,
+    Compare.fit,
     ~ana: Typ.t,
     Typ.t
   ) =>
   Typ.t;
-/* The same if it then fits the signature. */
-let at_written_signature:
-  (
-    ~self: Typ.t=?,
-    ~is_inside: bool=?,
-    ~holes: Sig.holes=?,
-    Ctx.t,
-    ~ana: Typ.t,
-    Typ.t
-  ) =>
-  option(Typ.t);
+/* What a message shows of one that does not fit: its hidden types by the path
+   [self] where the signature says what they are, and with [seal] not the members
+   that the signature does not list, as it is not because of these. */
+let at_odds:
+  (~seal: bool, ~self: Typ.t=?, Ctx.t, Compare.fit, ~ana: Typ.t, Typ.t) =>
+  Typ.t;
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.
    The cast says nothing new of a member that stays as it is. One with a module in

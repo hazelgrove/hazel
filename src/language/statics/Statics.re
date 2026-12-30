@@ -820,7 +820,7 @@ and uexp_to_info_map =
          always right, and only costs time. */
       ~only_type=false,
       /* Whether ana is written at UEXP, as S is in `(UEXP : S)`. Then a module
-         may have more members than S (ModuleHelpers.at_written_signature). */
+         may have more members than S (ModuleHelpers.fits). */
       ~ana_written=false,
       /* The enclosing signature can guide a nested literal without
          sealing it before the rest of the module has been checked. */
@@ -933,17 +933,16 @@ and uexp_to_info_map_core =
   let ids = Exp.info_ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
   let leaves_out_at_ana: leaves_out = ana_written ? At_signature : Nothing;
-  /* [ty] without the members that ana does not list, if some are left out and
-     it then fits. */
-  let without_others = (~known, ~leaves_out: leaves_out, ~ctx, ~ana, ty) =>
-    switch (leaves_out) {
-    | Nothing => None
-    | At_signature =>
-      let self = Path.here(ctx, known);
-      ModuleHelpers.at_written_signature(~self?, ctx, ~ana, ty);
-    | If_written_out(holes) =>
-      ModuleHelpers.at_written_signature(~holes, ctx, ~ana, ty)
-    };
+  /* How what is known of an expression of type [ty] lets it fit ana. */
+  let fit_at = (~known, ~leaves_out: leaves_out, ~ctx, ~ana, ty) => {
+    let (seal, holes) =
+      switch (leaves_out) {
+      | Nothing => (false, Sig.no_holes)
+      | At_signature => (true, Sig.no_holes)
+      | If_written_out(holes) => (true, holes)
+      };
+    ModuleHelpers.fits(~seal, ~holes, ctx, ~known, ~ana, ty);
+  };
   let add =
       (
         ~user_term=uexp,
@@ -981,33 +980,27 @@ and uexp_to_info_map_core =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
-    /* If a path witnesses a sharing equation, include the equation
-       in the elaboration too. A tuple builds its type from these
-       parts, and a part checked by itself must still say as much. */
     let casts = casts(program_term);
-    let (casts, elab_syn_ty, syn_ty, met) =
-      switch (met, leaves_out) {
-      | (None, Nothing) =>
-        switch (ModuleHelpers.argument_type(ctx, ~known, ~ana, elab_syn_ty)) {
-        | Some(named) =>
-          let met = Typ.meet(ctx, ana, named);
-          (
-            add_cast(
-              ascribe(ctx, Option.map(met, ~f=_ => named), _, elab_syn_ty),
-              program_term,
-              casts,
-            ),
-            named,
-            named,
-            met,
-          );
-        | None => (casts, elab_syn_ty, syn_ty, met)
-        }
-      | _ => (casts, elab_syn_ty, syn_ty, met)
-      };
+    /* It can still fit by what is known of it and by its parts. Then it is one of
+       ana from here on, in the elaboration too. */
+    let fit = fit_at(~known, ~leaves_out, ~ctx, ~ana);
     let coerced =
-      Option.is_none(met)
-        ? without_others(~known, ~leaves_out, ~ctx, ~ana, elab_syn_ty) : None;
+      switch (met) {
+      | Some(_) => None
+      | None =>
+        let fit = fit(elab_syn_ty);
+        Option.some_if(
+          Compare.does_fit(fit),
+          ModuleHelpers.at_expected(
+            ~keep_definitions=false,
+            ~self=?Path.here(ctx, known),
+            ctx,
+            fit,
+            ~ana,
+            elab_syn_ty,
+          ),
+        );
+      };
     let (casts, elab_syn_ty, syn_ty, met) =
       switch (coerced) {
       | Some(kept) => (
@@ -1026,8 +1019,17 @@ and uexp_to_info_map_core =
        fit. */
     let reported = ty =>
       switch (met, leaves_out) {
-      | (None, If_written_out(holes)) =>
-        ModuleHelpers.narrowed(~holes, ctx, ~ana, ty)
+      | (None, If_written_out(_)) =>
+        ModuleHelpers.at_odds(~seal=true, ctx, fit(ty), ~ana, ty)
+      | (None, Nothing) when Typ.hides_members(ctx, ty) =>
+        ModuleHelpers.at_odds(
+          ~seal=false,
+          ~self=?Path.here(ctx, known),
+          ctx,
+          fit(ty),
+          ~ana,
+          ty,
+        )
       | (None, At_signature | Nothing)
       | (Some(_), _) => ty
       };
@@ -1241,7 +1243,7 @@ and uexp_to_info_map_core =
   /* Whether [add] finds that an expression of type [ty] fits ana. */
   let fits = (~known=Known.nothing, ~leaves_out=leaves_out_at_ana, ty) =>
     Typ.is_consistent(ctx, ana, ty)
-    || Option.is_some(without_others(~known, ~leaves_out, ~ctx, ~ana, ty));
+    || Compare.does_fit(fit_at(~known, ~leaves_out, ~ctx, ~ana, ty));
   /* Replacing the node itself keeps the ancestors of the original. */
   let outer_ancestors = ancestors;
   /* A program may end in a value of a local abstract type. Inside
@@ -1587,13 +1589,8 @@ and uexp_to_info_map_core =
     let rec for_binding = (p: Pat.t, def, own: Typ.t, expected: Typ.t) => {
       let at_ascription = own =>
         !Typ.is_consistent(ctx, expected, own)
-        && Option.is_some(
-             ModuleHelpers.at_written_signature(
-               ~is_inside=true,
-               ctx,
-               ~ana=expected,
-               own,
-             ),
+        && Compare.does_fit(
+             ModuleHelpers.fits(~seal=true, ctx, ~ana=expected, own),
            )
           ? None : Some(expected);
       switch (Pat.strip_wrappers(p).term, own.term, expected.term) {
@@ -5196,20 +5193,10 @@ and uexp_to_info_map_core =
                     lifted,
                     TyVar.written(entry.name),
                     ~equal=String.equal,
-                  ),
-                  entry.known.at,
-                  ana_items,
-                ) {
-                | (Some((_, ty)), _, _) => ty
-                | (None, Some(path), Some(expected)) =>
-                  ModuleHelpers.named_member(
-                    ctx,
-                    ~expected,
-                    ~label,
-                    path,
-                    entry.typ,
                   )
-                | (None, _, _) => entry.typ
+                ) {
+                | Some((_, ty)) => ty
+                | None => entry.typ
                 };
               member(
                 ~label,
@@ -5819,19 +5806,22 @@ and uexp_to_info_map_core =
           let expected =
             switch (written) {
             | Some(s) when Typ.hides_members(ctx, Typ.temp(Sig(s))) =>
-              let own =
-                Typ.sig_members(
-                  ~ctx,
-                  Closed(ClosedSig.of_items(have_items)),
-                );
-              let filled =
-                ModuleHelpers.realized(ctx, Sig.items(s), ~by=own);
-              available(
-                Typ.resolved_items(
-                  ~ctx,
-                  Closed(ClosedSig.of_items(filled)),
-                ),
-              );
+              let have = as_sig(have_items);
+              let ana = Typ.temp(Sig(s));
+              let fit = fit_at(~known, ~leaves_out, ~ctx, ~ana, have);
+              switch (
+                ModuleHelpers.at_expected(
+                  ~keep_definitions=true,
+                  ctx,
+                  fit,
+                  ~ana,
+                  have,
+                )
+                |> Typ.head_sig(ctx)
+              ) {
+              | Some(s) => available(Typ.resolved_items(~ctx, s))
+              | None => available(ana_items)
+              };
             | _ => available(ana_items)
             };
           let sealed =

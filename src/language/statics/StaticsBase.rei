@@ -168,7 +168,7 @@ let fold_patterns_with_modes:
     list(Pat.t),
   );
 /* Whether a module's members that the expected signature does not list are left
-   out ([ModuleHelpers.narrowed]). */
+   out ([ModuleHelpers.fits]). */
 type leaves_out =
   | Nothing
   | At_signature

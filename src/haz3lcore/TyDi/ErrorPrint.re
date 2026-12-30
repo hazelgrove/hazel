@@ -482,7 +482,7 @@ let expectation_message =
 
 /* Suggest a signature only if writing it would resolve the mismatch. */
 let signature_hint = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
-  if (Option.is_none(ModuleHelpers.at_written_signature(ctx, ~ana, syn))) {
+  if (!Compare.does_fit(ModuleHelpers.fits(~seal=true, ctx, ~ana, syn))) {
     None;
   } else if (Typ.hides_members(ctx, ana)) {
     Some(
