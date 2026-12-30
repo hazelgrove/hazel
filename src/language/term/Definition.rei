@@ -48,7 +48,7 @@ and head =
   | Variable(variable)
   | List(value)
   | Arrow(value, value)
-  | Prod(list(Part.entry(value)))
+  | Prod(Part.tuple(value))
   | Sum(ConstructorMap.ordered(value))
   | Abs(option(int), Part.t, env)
   | Poly(option(int), Part.t, env)
@@ -120,27 +120,35 @@ type looked_for =
   /* What `..l`, an extension or a path is of. */
   | Operand;
 
-/* What is found in one context. */
+/* What is found of a part, for one meaning of the names in it. */
+type facts = {
+  mutable closed: option(value),
+  mutable symbolic: option(value),
+  mutable needs: option(list(need)),
+  mutable written: option(written),
+  /* It is the body of a definition that is not contractive. */
+  mutable only_itself: bool,
+};
+
+/* What the names mean. */
 type scope = {
   ctx: Ctx.t,
   casts: bool,
-  closed: Hashtbl.t(int, value),
-  modules: Hashtbl.t(TyVar.t, path),
-  needs: Hashtbl.t(int, list(need)),
+  known: ObjectTable.t(Part.t, facts),
+};
+let facts: (scope, Part.t) => facts;
+
+/* Where the searches are that go on now. */
+type search = {
   mutable pass: int,
-  /* By the number of a part. */
-  symbolic: Hashtbl.t(int, value),
-  written: Hashtbl.t(int, written),
   mutable round: int,
   mutable settling: bool,
   /* What was looked for, the last first, back from where the search is. */
   mutable on_the_way: list(looked_for),
-  /* The definitions found not to be contractive, by their binders. */
-  not_contractive: Hash_set.t(Id.t),
 };
+let search: search;
 
-/* The one for a context: what is found holds as long as it does. [casts]: for a
-   running program, where a hole of a signature is one only at its place. */
+/* [casts]: for a running program, where a hole of a signature is one only at its place. */
 let scope: (~casts: bool=?, Ctx.t) => scope;
 
 let of_typ: (scope, Typ.t) => value;
@@ -174,8 +182,11 @@ type child =
    alike have one text, with their parts in one order. */
 let parts_of: (scope, head) => (string, list(child));
 let parts_of_path: path => (string, list(child));
+
+/* The members of a signature in one order, a value apart from a type of its
+   name. */
 let in_one_order:
-  list((string, Part.member)) => list(((string, bool), Part.member));
+  list((string, Part.member)) => list((string, Part.member));
 
 /* The names that a type needs: those that occur in it once it is written out. */
 let needs: (scope, value) => list(need);

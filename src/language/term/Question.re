@@ -14,6 +14,13 @@ let number = text =>
     Hashtbl.length(numbers) + 1
   );
 
+/* What was just found of a part. */
+let known = found =>
+  switch (found) {
+  | Some(it) => it
+  | None => Part.impossible("a part that was gone through is not known")
+  };
+
 /* What the binder of a head binds, in the parts right under it. */
 let bound = (-1);
 let is_bound =
@@ -108,7 +115,7 @@ let rec key = (s, v: value): key =>
   | Made(Variable(Named(x))) => variable(A_name(x))
   | Made(head) => key_of_head(s, head)
   | Closure({ key: Some((round, key)), _ })
-      when round == s.round || round == for_good => key
+      when round == search.round || round == for_good => key
   | Closure(c) =>
     let { code, params, is, _ } = written(s, c.part);
     let key =
@@ -130,7 +137,7 @@ let rec key = (s, v: value): key =>
           }
           : made_of("@" ++ Int.to_string(code), keys);
       };
-    c.key = Some((s.settling ? s.round : for_good, key));
+    c.key = Some((search.settling ? search.round : for_good, key));
     key;
   }
 and key_of_argument = (s, x: argument) =>
@@ -138,10 +145,10 @@ and key_of_argument = (s, x: argument) =>
   | Type(v) => key(s, v)
   | Module({ root: The(x), steps: [], _ }) => variable(An_unknown(x))
   | Module({ path_key: Some((round, key)), _ })
-      when round == s.round || round == for_good => key
+      when round == search.round || round == for_good => key
   | Module(p) =>
     let key = key_of_parts(s, parts_of_path(p));
-    p.path_key = Some((s.settling ? s.round : for_good, key));
+    p.path_key = Some((search.settling ? search.round : for_good, key));
     key;
   }
 and key_of_head = (s, head) => key_of_parts(s, parts_of(s, head))
@@ -219,11 +226,11 @@ and calls = (s, v: value): list(closure) => {
   List.rev(seen^);
 }
 and needs_of_part = (s, part: Part.t) =>
-  switch (Hashtbl.find(s.needs, part.id)) {
+  switch (facts(s, part).needs) {
   | Some(needs) => needs
   | None =>
     ignore(needs(s, symbolic(s, part)): list(need));
-    Hashtbl.find_exn(s.needs, part.id);
+    known(facts(s, part).needs);
   }
 /* RULE. Definitions that are written alike, and name only such definitions, are
    one. What they are called says nothing, nor do parameters that are not needed,
@@ -232,7 +239,7 @@ and needs_of_part = (s, part: Part.t) =>
    Definitions that lead to each other are taken together, after all that they
    lead to besides (Tarjan). */
 and written = (s, part: Part.t): written =>
-  switch (Hashtbl.find(s.written, part.id)) {
+  switch (facts(s, part).written) {
   | Some(it) => it
   | None =>
     let count = ref(0);
@@ -247,7 +254,7 @@ and written = (s, part: Part.t): written =>
       let next = calls(s, Made(head));
       let lowest =
         List.fold(next, ~init=own, ~f=(lowest, { part: p, _ }) =>
-          Hashtbl.mem(s.written, p.id)
+          Option.is_some(facts(s, p).written)
             ? lowest
             : min(
                 lowest,
@@ -269,7 +276,7 @@ and written = (s, part: Part.t): written =>
       lowest;
     };
     ignore(visit(part): int);
-    Hashtbl.find_exn(s.written, part.id);
+    known(facts(s, part).written);
   }
 /* The needs in the order of [vars]. */
 and in_order = (s, part, vars) => {
@@ -280,10 +287,8 @@ and in_order = (s, part, vars) => {
 }
 and settle_one = (s, part, head) => {
   let { id, vars } = key_of_head(s, head);
-  Hashtbl.set(
-    s.written,
-    ~key=part.id,
-    ~data={
+  facts(s, part).written =
+    Some({
       code: id,
       params: in_order(s, part, vars),
       is:
@@ -294,8 +299,7 @@ and settle_one = (s, part, head) => {
         | _ => None
         },
       grows: lazy(false),
-    },
-  );
+    });
 }
 /* Definitions that lead to each other. First the order of their parameters: in
    rounds, each of which adds those that come up with the orders found so far.
@@ -310,22 +314,19 @@ and settle = (s, group: list(Part.t)) => {
   let heads =
     List.map(group, ~f=part => (part, head_of(s, symbolic(s, part))));
   let set = (part: Part.t, code, vars) =>
-    Hashtbl.set(
-      s.written,
-      ~key=part.id,
-      ~data={
+    facts(s, part).written =
+      Some({
         code,
         params: in_order(s, part, vars),
         is: None,
         grows: lazy(grows(s, heads)),
-      },
-    );
+      });
   let so_far = (part: Part.t) => {
-    let { code, params, _ } = Hashtbl.find_exn(s.written, part.id);
+    let { code, params, _ } = known(facts(s, part).written);
     (code, List.map(params, ~f=({ what, _ }) => what));
   };
   let round = () => {
-    s.round = s.round + 1;
+    search.round = search.round + 1;
     List.map(heads, ~f=((part, head)) => (part, key_of_head(s, head)));
   };
   let rec find_orders = () => {
@@ -369,37 +370,49 @@ and settle = (s, group: list(Part.t)) => {
       );
     List.length(pairs) == classes ? pairs : find_codes(List.length(pairs));
   };
-  s.settling = true;
-  List.iter(group, ~f=part => set(part, 0, []));
-  find_orders();
-  let rounds =
-    find_codes(1)
-    |> List.map(~f=((before, code)) =>
-         Printf.sprintf("%d>%d", before, code)
-       )
-    |> String.concat(~sep=",");
-  List.iter(
-    group,
-    ~f=part => {
-      let (code, order) = so_far(part);
-      set(part, number(Printf.sprintf("%d in %s", code, rounds)), order);
-    },
-  );
-  /* What has the head of one of them is that one. */
-  let keys = round();
-  List.iter(
-    keys,
-    ~f=((part, { id, vars })) => {
-      let (code, order) = so_far(part);
-      Hashtbl.set(
-        unrolled,
-        ~key=id,
-        ~data=(code, places(order, ~among=vars)),
-      );
-    },
-  );
-  s.round = s.round + 1;
-  s.settling = false;
+  let go = () => {
+    search.settling = true;
+    List.iter(group, ~f=part => set(part, 0, []));
+    find_orders();
+    let rounds =
+      find_codes(1)
+      |> List.map(~f=((before, code)) =>
+           Printf.sprintf("%d>%d", before, code)
+         )
+      |> String.concat(~sep=",");
+    List.iter(
+      group,
+      ~f=part => {
+        let (code, order) = so_far(part);
+        set(part, number(Printf.sprintf("%d in %s", code, rounds)), order);
+      },
+    );
+    /* What has the head of one of them is that one. */
+    let keys = round();
+    List.iter(
+      keys,
+      ~f=((part, { id, vars })) => {
+        let (code, order) = so_far(part);
+        Hashtbl.set(
+          unrolled,
+          ~key=id,
+          ~data=(code, places(order, ~among=vars)),
+        );
+      },
+    );
+  };
+  let after = () => {
+    search.round = search.round + 1;
+    search.settling = false;
+  };
+  switch (go()) {
+  | () => after()
+  /* What was found so far is no answer. */
+  | exception e =>
+    List.iter(group, ~f=part => facts(s, part).written = None);
+    after();
+    raise(e);
+  };
 }
 /* RULE. A definition grows if a needed parameter comes back to itself with
    something around it, as `F(a)` calls `F([a])`, or a module as a member of

@@ -23,6 +23,13 @@ type question =
   | Types(judgment, value, value)
   | Paths(path, path);
 
+/* What each of two lists has by a name. The first of a name counts. */
+let by_name = (xs, ys) => {
+  let map = String.Map.of_alist_reduce(~f=(first, _) => first);
+  Map.merge(map(xs), map(ys), ~f=(~key as _, found) => Some(found))
+  |> Map.to_alist;
+};
+
 let when_ = (condition, questions) => condition ? Some(questions) : None;
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
@@ -118,7 +125,8 @@ let rec parts =
     when_(equal_unknown(x, y), [])
   | (List(x), List(y)) => Some([ask(x, y)])
   | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
-  | (Prod(xs), Prod(ys)) => entries(s, judgment, xs, ys)
+  | (Prod(xs), Prod(ys)) =>
+    entries(s, judgment, Lazy.force(xs.entries), Lazy.force(ys.entries))
   | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)
   | (Abs(n, x, env1), Abs(m, y, env2)) =>
     under((n, x, env1), (m, y, env2))
@@ -205,44 +213,37 @@ and entries = (s, judgment, xs, ys) => {
 }
 /* Constructors by name. An entry that is not finished stands for any. */
 and constructors = (judgment, xs, ys) => {
-  let named = ctrs =>
+  let named =
     List.filter_map(
-      ctrs,
       ~f=
         fun
         | ConstructorMap.Variant(c, _, payload) => Some((c, payload))
         | BadEntry(_) => None,
-    )
-    /* The first of a name is the constructor. */
-    |> List.stable_dedup(~compare=((c, _), (d, _)) => String.compare(c, d));
-  let find = (c, ctrs) =>
-    List.Assoc.find(named(ctrs), c, ~equal=Constructor.equal);
+    );
   let (open1, open2) = (
     ConstructorMap.has_bad_entry(xs),
     ConstructorMap.has_bad_entry(ys),
   );
-  let only_second =
-    List.exists(named(ys), ~f=((c, _)) => Option.is_none(find(c, xs)));
-  let may_lack =
+  let (second_may_lack, first_may_lack, holes_agree) =
     switch (judgment) {
     | Equal => (false, false, Bool.equal(open1, open2))
     | Consistent => (open2, open1, true)
     | More_precise => (open2, false, !open1 || open2)
     };
-  let (second_may, first_may, holes_agree) = may_lack;
-  !holes_agree || only_second && !first_may
-    ? None
-    : all(
-        List.map(named(xs), ~f=((c, payload)) =>
-          switch (payload, find(c, ys)) {
-          | (_, None) => when_(second_may, [])
-          | (None, Some(None)) => Some([])
-          | (Some(x), Some(Some(y))) => Some([Types(judgment, x, y)])
-          | (Some(_), Some(None))
-          | (None, Some(Some(_))) => None
+  holes_agree
+    ? all(
+        List.map(by_name(named(xs), named(ys)), ~f=((_, found)) =>
+          switch (found) {
+          | `Left(_) => when_(second_may_lack, [])
+          | `Right(_) => when_(first_may_lack, [])
+          | `Both(None, None) => Some([])
+          | `Both(Some(x), Some(y)) => Some([Types(judgment, x, y)])
+          | `Both(Some(_), None)
+          | `Both(None, Some(_)) => None
           }
         ),
-      );
+      )
+    : None;
 }
 /* Two signatures at one new self: the same names, a type with a definition
    against one with, a value against a value. A name that one lacks is done if
@@ -251,28 +252,20 @@ and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
   let at = (part, env) =>
     Question.opened(s, part, env, ~by=i => New(i), ~self);
   let ask = (one, two) => Types(judgment, at(one, env1), at(two, env2));
-  let (members1, members2) = (
-    in_one_order(x.members),
-    in_one_order(y.members),
-  );
-  let covers = (holes: Sig.holes, is_value) =>
-    !s.casts && (is_value ? holes.values : holes.types);
-  let find = (key, members) =>
-    List.Assoc.find(members, key, ~equal=Poly.equal);
-  let first = ((key, member: Part.member)) =>
-    switch (member, find(key, members2)) {
-    | (_, None) =>
-      when_(!Poly.equal(judgment, Equal) && covers(y.holes, snd(key)), [])
-    | (Value(t), Some(Part.Value(u))) => Some([ask(t, u)])
-    | (Manifest(t), Some(Manifest(u))) =>
+  let covers = (holes: Sig.holes, member) =>
+    !s.casts && (Part.is_value(member) ? holes.values : holes.types);
+  let ask_member = ((_, found)) =>
+    switch (found) {
+    | `Left(member) =>
+      when_(!Poly.equal(judgment, Equal) && covers(y.holes, member), [])
+    | `Right(member) =>
+      when_(Poly.equal(judgment, Consistent) && covers(x.holes, member), [])
+    | `Both(Part.Value(t), Part.Value(u)) => Some([ask(t, u)])
+    | `Both(Manifest(t), Manifest(u)) =>
       Some([ask(Lazy.force(t.body), Lazy.force(u.body))])
-    | (Abstract(n), Some(Abstract(m))) => when_(n == m, [])
-    | (Value(_) | Manifest(_) | Abstract(_), Some(_)) => None
+    | `Both(Abstract(n), Abstract(m)) => when_(n == m, [])
+    | `Both(Value(_) | Manifest(_) | Abstract(_), _) => None
     };
-  let second = ((key, _)) =>
-    Option.is_some(find(key, members1))
-    || Poly.equal(judgment, Consistent)
-    && covers(x.holes, snd(key));
   /* The first says all if its holes stand for no more than the second's. */
   let holes_agree =
     switch (judgment) {
@@ -306,9 +299,27 @@ and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
       | Unequal_lengths => None
       };
     };
-  holes_agree && List.for_all(members2, ~f=second)
-    ? all([holes, ...List.map(members1, ~f=first)]) : None;
+  holes_agree
+    ? all([
+        holes,
+        ...List.map(
+             by_name(in_one_order(x.members), in_one_order(y.members)),
+             ~f=ask_member,
+           ),
+      ])
+    : None;
 };
+
+/* (same) for two uses of one name, without their forms. */
+let is_one_name = (a: value, b: value) =>
+  switch (a, b) {
+  | (
+      Closure({ part: { form: Name(x), _ }, _ }),
+      Closure({ part: { form: Name(y), _ }, _ }),
+    ) =>
+    TyVar.equal(x, y)
+  | (Closure(_) | Unknown_type(_) | Made(_), _) => false
+  };
 
 /* A type as a definition at arguments, if it is not one of these itself. */
 let rec call = (s, v: value) =>
@@ -422,7 +433,8 @@ let run = (s, judgment, a: value, b: value): answer => {
   let rec go = () =>
     switch (Queue.dequeue(queue)) {
     | None => Yes
-    | Some(Types(_, a, b)) when phys_equal(a, b) => go()
+    | Some(Types(_, a, b)) when phys_equal(a, b) || is_one_name(a, b) =>
+      go()
     | Some(Types(judgment, a, b)) =>
       if (heads^ < heads_before_remembering) {
         by_heads(judgment, a, b);

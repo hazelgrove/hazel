@@ -19,7 +19,7 @@ and form =
   | Outside(int, Grammar.member_root)
   | List(t)
   | Arrow(t, t)
-  | Prod(list(entry(t)))
+  | Prod(tuple(t))
   | Sum(ConstructorMap.ordered(t))
   | Abs(option(int), t)
   | Poly(option(int), t)
@@ -33,6 +33,11 @@ and form =
 and entry('a) = {
   value: TupleEntry.t('a),
   closed: bool,
+}
+and tuple('a) = {
+  entries: Lazy.t(list(entry('a))),
+  named: string => option('a),
+  is_open: Lazy.t(bool),
 }
 and definition = {
   binder: TPat.t,
@@ -112,6 +117,37 @@ let is_closed_entry = (entry: TupleEntry.t(Typ.t)) =>
   | Written(_) => true
   };
 
+let is_open = ({ value, closed }: entry('a)) =>
+  !closed || TupleEntry.label_unknown(value);
+let tuple = (entries: list(entry('a))): tuple('a) => {
+  let by_name =
+    lazy(
+      List.filter_map(entries, ~f=({ value, _ }) =>
+        TupleEntry.known_label_name(value)
+        |> Option.map(~f=name => (name, TupleEntry.value(value)))
+      )
+      |> String.Map.of_alist_reduce(~f=(first, _) => first)
+    );
+  {
+    entries: Lazy.from_val(entries),
+    named: name => Map.find(Lazy.force(by_name), name),
+    is_open: lazy(List.exists(entries, ~f=is_open)),
+  };
+};
+let map_tuple = ({ entries, named, is_open }: tuple('a), ~f): tuple('b) => {
+  entries:
+    lazy(
+      List.map(Lazy.force(entries), ~f=({ value, closed }) =>
+        {
+          value: TupleEntry.map(f, value),
+          closed,
+        }
+      )
+    ),
+  named: name => Option.map(named(name), ~f),
+  is_open,
+};
+
 /* How many parameters a binder has, None if it does not say. */
 let count = tp =>
   TPat.binds_any_number(tp)
@@ -180,14 +216,13 @@ and form = (scope, ty: Typ.t): form => {
   | List(ty) => List(here(ty))
   | Arrow(a, b) => Arrow(here(a), here(b))
   | Prod(entries) =>
-    Prod(
-      List.map(TupleEntry.without_repeated_labels(entries), ~f=entry =>
-        {
-          value: TupleEntry.map(here, entry),
-          closed: is_closed_entry(entry),
-        }
-      ),
+    List.map(TupleEntry.without_repeated_labels(entries), ~f=entry =>
+      {
+        value: TupleEntry.map(here, entry),
+        closed: is_closed_entry(entry),
+      }
     )
+    |> (entries => Prod(tuple(entries)))
   | Sum(ctrs) => Sum(ConstructorMap.map_preserving(here, ctrs))
   | TypAbs(tp, body) =>
     Abs(count(tp), read(under_params(scope, tp), body))

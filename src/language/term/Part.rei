@@ -39,7 +39,7 @@ and form =
   | Outside(int, Grammar.member_root)
   | List(t)
   | Arrow(t, t)
-  | Prod(list(entry(t)))
+  | Prod(tuple(t))
   | Sum(ConstructorMap.ordered(t))
   /* `abs`, `poly` and an application take their binders and arguments
      together, as many as were written together; None if that is a hole. A `_`
@@ -61,6 +61,13 @@ and form =
 and entry('a) = {
   value: TupleEntry.t('a),
   closed: bool,
+}
+/* [named]: the first entry of each name. [is_open]: whether one of the entries
+   could still turn out to have any label. */
+and tuple('a) = {
+  entries: Lazy.t(list(entry('a))),
+  named: string => option('a),
+  is_open: Lazy.t(bool),
 }
 and definition = {
   binder: TPat.t,
@@ -117,3 +124,8 @@ let impossible: string => 'a;
 let is_value: member => bool;
 let type_member: (signature, string) => option(member);
 let value_member: (signature, string) => option(t);
+
+let is_open: entry('a) => bool;
+let tuple: list(entry('a)) => tuple('a);
+/* Each entry is only made when it is asked for. */
+let map_tuple: (tuple('a), ~f: 'a => 'b) => tuple('b);

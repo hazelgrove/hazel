@@ -133,6 +133,10 @@ let type_scope: t => list(entry);
 /* From the newest type, possible module or maker, or binding
    that hides a root. Normal forms of resolved types depend on these. */
 let normal_scope: t => list(entry);
+/* From the newest binding of one of these names on, none if no one is bound. What
+   a binding says names only what was bound before it. So a type with these names
+   means the same in two ctxs for which this is one object. */
+let scope_of: (t, list(TyVar.t)) => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and
    anything else to None. It is for repairing every ctx of an analyzed subtree

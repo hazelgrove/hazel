@@ -31,7 +31,7 @@ and head =
   | Variable(variable)
   | List(value)
   | Arrow(value, value)
-  | Prod(list(Part.entry(value)))
+  | Prod(Part.tuple(value))
   | Sum(ConstructorMap.ordered(value))
   | Abs(option(int), Part.t, env)
   | Poly(option(int), Part.t, env)
@@ -83,49 +83,93 @@ type looked_for =
   | Called(Part.definition)
   | Operand;
 
+type facts = {
+  mutable closed: option(value),
+  mutable symbolic: option(value),
+  mutable needs: option(list(need)),
+  mutable written: option(written),
+  mutable only_itself: bool,
+};
+
 type scope = {
   ctx: Ctx.t,
   casts: bool,
-  closed: Hashtbl.t(int, value),
-  modules: Hashtbl.t(TyVar.t, path),
-  needs: Hashtbl.t(int, list(need)),
+  known: ObjectTable.t(Part.t, facts),
+};
+
+type search = {
   mutable pass: int,
-  symbolic: Hashtbl.t(int, value),
-  written: Hashtbl.t(int, written),
   mutable round: int,
   mutable settling: bool,
   mutable on_the_way: list(looked_for),
-  not_contractive: Hash_set.t(Id.t),
+};
+let search = {
+  pass: 0,
+  round: 0,
+  settling: false,
+  on_the_way: [],
 };
 
-let scope = {
-  let make = (~casts, ctx) => {
-    ctx,
-    casts,
-    closed: Hashtbl.create((module Int)),
-    modules: Hashtbl.create((module TyVar)),
-    needs: Hashtbl.create((module Int)),
-    pass: 0,
-    symbolic: Hashtbl.create((module Int)),
-    written: Hashtbl.create((module Int)),
-    round: 0,
-    settling: false,
-    on_the_way: [],
-    not_contractive: Hash_set.create((module Id)),
-  };
-  let both = ctx => (make(~casts=false, ctx), make(~casts=true, ctx));
+let scope: (~casts: bool=?, Ctx.t) => scope = {
+  let tables = () => (
+    ObjectTable.create(): ObjectTable.t(Part.t, facts),
+    ObjectTable.create(): ObjectTable.t(Part.t, facts),
+  );
+  let of_empty = tables();
   let of_scope = ObjectTable.create();
-  let of_empty = both(Ctx.empty);
   (~casts=false, ctx) => {
     let (statics, dynamics) =
       switch (Ctx.normal_scope(ctx)) {
       | [] => of_empty
       | [_, ..._] as entries =>
-        ObjectTable.find_or_add(of_scope, entries, () => both(ctx))
+        ObjectTable.find_or_add(of_scope, entries, tables)
       };
-    casts ? dynamics : statics;
+    {
+      ctx,
+      casts,
+      known: casts ? dynamics : statics,
+    };
   };
 };
+
+/* What is found in the entries of a ctx from one on ([Ctx.scope_of]): of a part,
+   and of the module that this one binds. */
+type found = {
+  of_part: ObjectTable.t(Part.t, facts),
+  mutable module_: option(path),
+};
+let found_in: (scope, list(TyVar.t)) => found = {
+  let make = () => {
+    of_part: ObjectTable.create(),
+    module_: None,
+  };
+  let tables = () => (make(), ObjectTable.create());
+  let (statics, dynamics) = (tables(), tables());
+  ({ ctx, casts, _ }, names) => {
+    let (without_names, of_entries) = casts ? dynamics : statics;
+    switch (Ctx.scope_of(ctx, names)) {
+    | [] => without_names
+    | [_, ..._] as entries =>
+      ObjectTable.find_or_add(of_entries, entries, make)
+    };
+  };
+};
+
+/* VALID for as long as the names in the part mean the same. So a definition in a
+   chain is gone through once, and not again for each line below it. */
+let facts = (s, part: Part.t): facts =>
+  ObjectTable.find_or_add(s.known, part, () =>
+    ObjectTable.find_or_add(
+      found_in(s, TypWalk.free_vars(part.typ)).of_part, part, () =>
+      {
+        closed: None,
+        symbolic: None,
+        needs: None,
+        written: None,
+        only_itself: false,
+      }
+    )
+  );
 
 let unknown: head = Unknown(Internal);
 
@@ -166,7 +210,14 @@ let value = (s, part: Part.t, env: env): value =>
     | None => Part.impossible("a parameter without its binder")
     }
   | (_, []) =>
-    Hashtbl.find_or_add(s.closed, part.id, ~default=() => closure(part, []))
+    let facts = facts(s, part);
+    switch (facts.closed) {
+    | Some(v) => v
+    | None =>
+      let v = closure(part, []);
+      facts.closed = Some(v);
+      v;
+    };
   | (_, [_, ..._]) => closure(part, env)
   };
 
@@ -205,10 +256,16 @@ let around = (s, part: Part.t): env => {
 };
 
 /* A part with nothing known of the names in it. */
-let symbolic = (s, part: Part.t): value =>
-  Hashtbl.find_or_add(s.symbolic, part.id, ~default=() =>
-    closure(part, around(s, part))
-  );
+let symbolic = (s, part: Part.t): value => {
+  let facts = facts(s, part);
+  switch (facts.symbolic) {
+  | Some(v) => v
+  | None =>
+    let v = closure(part, around(s, part));
+    facts.symbolic = Some(v);
+    v;
+  };
+};
 
 let step_into = (p: path, step, typ) => {
   root: p.root,
@@ -239,7 +296,7 @@ type outcome =
 let not_contractive = (s, part: Part.t) => {
   let around =
     List.take_while(
-      s.on_the_way,
+      search.on_the_way,
       ~f=
         fun
         | Head(p) => !phys_equal(p, part)
@@ -256,8 +313,8 @@ let not_contractive = (s, part: Part.t) => {
       around,
       ~f=
         fun
-        | Called({ binder, _ }) =>
-          Hash_set.add(s.not_contractive, TPat.rep_id(binder))
+        | Called({ body, _ }) =>
+          facts(s, Lazy.force(body)).only_itself = true
         | Head(_)
         | Operand => (),
     );
@@ -265,30 +322,18 @@ let not_contractive = (s, part: Part.t) => {
 };
 /* [f] on the way through [step]. Of what [f] was for, an operand leaves nothing
    behind. A head leaves the definitions that it came by: a call needs its
-   function and then the body of that. */
-let through = (s, step, f) => {
-  let before = s.on_the_way;
-  s.on_the_way = [step, ...before];
-  let after = () => {
-    let left =
-      switch (step, before) {
-      | (Head(_), [_, ..._]) =>
-        List.take(
-          s.on_the_way,
-          List.length(s.on_the_way) - List.length(before),
-        )
-        |> List.filter(
-             ~f=
-               fun
-               | Called(_) => true
-               | Head(_)
-               | Operand => false,
-           )
-      | (Head(_), [])
-      | (Operand | Called(_), _) => []
-      };
-    s.on_the_way = left @ before;
-  };
+   function and then the body of that. The heads among them are found, and no
+   search ends at one: a part whose head is still looked for ([busy]) is not
+   looked for again, so the last [Head] of it is the one that waits. */
+let through = (step, f) => {
+  let before = search.on_the_way;
+  search.on_the_way = [step, ...before];
+  let after = () =>
+    switch (step, before) {
+    | (Head(_), [_, ..._]) => ()
+    | (Head(_), [])
+    | (Operand | Called(_), _) => search.on_the_way = before
+    };
   Exn.protect(~f, ~finally=after);
 };
 
@@ -330,7 +375,7 @@ and find = (s, part: Part.t, env: env): outcome =>
   } else {
     part.busy = true;
     Exn.protect(
-      ~f=() => through(s, Head(part), () => reduce(s, part, env)),
+      ~f=() => through(Head(part), () => reduce(s, part, env)),
       ~finally=() => part.busy = false,
     );
   }
@@ -404,7 +449,7 @@ and reduce = (s, part: Part.t, env: env): outcome => {
      and it is `?` there, at whatever arguments. What is written
      leads through no part that it does not lead through at arguments. */
   let operand = (part: Part.t) =>
-    through(s, Operand, () =>
+    through(Operand, () =>
       is_variable(head_of(s, symbolic(s, part))) ? unknown : whole(part)
     );
   switch (part.form) {
@@ -414,17 +459,7 @@ and reduce = (s, part: Part.t, env: env): outcome => {
   | Label(l) => Done(Label(l))
   | List(ty) => Done(List(here(ty)))
   | Arrow(a, b) => Done(Arrow(here(a), here(b)))
-  | Prod(entries) =>
-    Done(
-      Prod(
-        List.map(entries, ~f=({ value, closed }: Part.entry(Part.t)) =>
-          {
-            Part.value: TupleEntry.map(here, value),
-            closed,
-          }
-        ),
-      ),
-    )
+  | Prod(entries) => Done(Prod(Part.map_tuple(entries, ~f=here)))
   | Sum(ctrs) => Done(Sum(ConstructorMap.map_preserving(here, ctrs)))
   | Abs(n, body) => Done(Abs(n, body, env))
   | Poly(n, body) => Done(Poly(n, body, env))
@@ -444,7 +479,7 @@ and reduce = (s, part: Part.t, env: env): outcome => {
     }
   | Rec(d) => body(s, 0, d, env)
   | Again(up, d) =>
-    s.on_the_way = [Called(d), ...s.on_the_way];
+    search.on_the_way = [Called(d), ...search.on_the_way];
     body(s, up, d, env);
   | Own(up, name) =>
     switch (List.nth(env, up)) {
@@ -490,9 +525,9 @@ and reduce = (s, part: Part.t, env: env): outcome => {
     }
   | Extend(a, b) =>
     switch (operand(a), operand(b)) {
-    | (Prod(left), Prod(right)) =>
-      switch (extension(left, right)) {
-      | Some(entries) => Done(Prod(entries))
+    | (Prod({ entries: left, _ }), Prod({ entries: right, _ })) =>
+      switch (extension(Lazy.force(left), Lazy.force(right))) {
+      | Some(entries) => Done(Prod(Part.tuple(entries)))
       /* A label that is a hole could be one of the other's. */
       | None => Done(unknown)
       }
@@ -523,18 +558,10 @@ and apply = (fn: head, args): option((Part.t, env)) =>
    name first. */
 and entry = (s, e: head, name): option(value) =>
   switch (e) {
-  | Prod(entries) =>
-    switch (
-      List.find(entries, ~f=({ value, _ }: Part.entry(value)) =>
-        Option.equal(
-          String.equal,
-          TupleEntry.known_label_name(value),
-          Some(name),
-        )
-      )
-    ) {
-    | Some({ value, _ }) => Some(TupleEntry.value(value))
-    | None => List.exists(entries, ~f=is_open) ? Some(Made(unknown)) : None
+  | Prod({ named, is_open, _ }) =>
+    switch (named(name)) {
+    | Some(v) => Some(v)
+    | None => Lazy.force(is_open) ? Some(Made(unknown)) : None
     }
   | Sig(signature, env) =>
     let nobody = at_root(Nobody, lazy(Some(Made(e))));
@@ -551,13 +578,11 @@ and entry = (s, e: head, name): option(value) =>
     };
   | _ => None
   }
-and is_open = ({ value, closed }: Part.entry(value)) =>
-  !closed || TupleEntry.label_unknown(value)
 and extension = (left, right) => {
   let entries = List.map(~f=({ value, _ }: Part.entry(value)) => value);
   let is_open_entry = entry =>
     List.exists(left @ right, ~f=(e: Part.entry(value)) =>
-      phys_equal(e.value, entry) && is_open(e)
+      phys_equal(e.value, entry) && Part.is_open(e)
     );
   let (l, r) = (entries(left), entries(right));
   if (TupleEntry.extension_may_collide(~label_unknown=is_open_entry, l, r)) {
@@ -591,7 +616,7 @@ and extension = (left, right) => {
   };
 }
 and type_at = (s, p: path): option(head) =>
-  through(s, Operand, () => Option.map(Lazy.force(p.typ), ~f=head_of(s)))
+  through(Operand, () => Option.map(Lazy.force(p.typ), ~f=head_of(s)))
 /* The signature of the module at [p], read there. */
 and signature_at = (s, p: path): option((Part.signature, env)) =>
   switch (type_at(s, p)) {
@@ -687,18 +712,19 @@ and path = (s, p: Part.path, env: env): path => {
 }
 /* The module [x], or the one that it is a second name of. */
 and module_named = (s, x) =>
-  switch (Hashtbl.find(s.modules, x)) {
-  | Some(p) => p
-  | None =>
-    let p =
-      switch (Ctx.lookup_var_named(s.ctx, x)) {
-      | None => at_root(~in_scope=false, Module(x), lazy(None))
-      | Some({ typ, stands_for, _ }) =>
+  switch (Ctx.lookup_var_named(s.ctx, x)) {
+  | None => at_root(~in_scope=false, Module(x), lazy(None))
+  | Some({ typ, stands_for, _ }) =>
+    let found = found_in(s, [x]);
+    switch (found.module_) {
+    | Some(p) => p
+    | None =>
+      let p =
         at_root(Module(x), lazy(None))
-        |> by_first_name(s, stands_for, lazy(Some(of_typ(s, typ))))
-      };
-    Hashtbl.set(s.modules, ~key=x, ~data=p);
-    p;
+        |> by_first_name(s, stands_for, lazy(Some(of_typ(s, typ))));
+      found.module_ = Some(p);
+      p;
+    };
   }
 /* [p], or the path that it is a second name of. */
 and by_first_name = (s, stands_for, typ, p: path): path => {
@@ -854,18 +880,11 @@ let binder_text =
 /* The members of a signature in one order, whatever order they have. The first
    of a name is the member. */
 let in_one_order = (members: list((string, Part.member))) =>
-  List.dedup_and_sort(
-    List.mapi(members, ~f=(i, (name, member)) =>
-      ((name, Part.is_value(member)), (i, member))
-    ),
-    ~compare=((a, (i, _)), (b, (j, _))) =>
-    Poly.compare((a, i), (b, j))
+  List.map(members, ~f=((name, member)) =>
+    ((Part.is_value(member) ? "." : "=") ++ name, member)
   )
-  |> List.remove_consecutive_duplicates(
-       ~which_to_keep=`First, ~equal=((a, _), (b, _)) =>
-       Poly.equal(a, b)
-     )
-  |> List.map(~f=((key, (_, member))) => (key, member));
+  |> String.Map.of_alist_reduce(~f=(first, _) => first)
+  |> Map.to_alist;
 
 /* What a head is but for its parts and variables, and these, always in the same
    order. */
@@ -890,7 +909,8 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     )
   | List(v) => ("[]", [Value(v)])
   | Arrow(a, b) => ("->", [Value(a), Value(b)])
-  | Prod(entries) =>
+  | Prod({ entries, _ }) =>
+    let entries = Lazy.force(entries);
     let text = ({ value, closed }: Part.entry(value)) =>
       switch (value) {
       | Unlabeled(_) => closed ? "," : "?,"
@@ -927,11 +947,11 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
   | Abs(n, body, env) => ("abs" ++ binder_text(n), [Under(body, env)])
   | Poly(n, body, env) => ("poly" ++ binder_text(n), [Under(body, env)])
   | Sig({ members, holes, open_items }, env) =>
-    let of_member = (((name, _), member: Part.member)) =>
+    let of_member = ((name, member: Part.member)) =>
       switch (member) {
-      | Value(ty) => ("." ++ quoted(name), [Under(ty, env)])
+      | Value(ty) => (quoted(name), [Under(ty, env)])
       | Manifest({ body, _ }) => (
-          "=" ++ quoted(name),
+          "d" ++ quoted(name),
           [Under(Lazy.force(body), env)],
         )
       | Abstract(n) => (Int.to_string(n) ++ "t" ++ quoted(name), [])
@@ -980,7 +1000,7 @@ let needs = (s, v: value): list(need) => {
   let parts = ref([]);
   let changed = ref(false);
   let of_part = (part: Part.t): list(need) =>
-    switch (Hashtbl.find(s.needs, part.id), Hashtbl.find(so_far, part.id)) {
+    switch (facts(s, part).needs, Hashtbl.find(so_far, part.id)) {
     | (Some(needs), _)
     | (None, Some(needs)) => needs
     | (None, None) =>
@@ -1001,10 +1021,10 @@ let needs = (s, v: value): list(need) => {
     | Unknown_type(x) => named(An_unknown(x))
     | Made(head) => of_head(head)
     | Closure({ needed: Some((pass, needs)), _ })
-        when pass == s.pass || pass == for_good => needs
+        when pass == search.pass || pass == for_good => needs
     | Closure({ part, env, _ } as c) =>
       let needs = at(env, of_part(part));
-      c.needed = Some((s.pass, needs));
+      c.needed = Some((search.pass, needs));
       needs;
     }
   /* With what the names around a part stand for. */
@@ -1066,15 +1086,15 @@ let needs = (s, v: value): list(need) => {
   and of_head = head => of_parts(snd(parts_of(s, head)))
   and of_path = p =>
     switch (p.needed_by) {
-    | Some((pass, needs)) when pass == s.pass => needs
+    | Some((pass, needs)) when pass == search.pass => needs
     | Some(_)
     | None =>
       let needs = of_parts(snd(parts_of_path(p)));
-      p.needed_by = Some((s.pass, needs));
+      p.needed_by = Some((search.pass, needs));
       needs;
     };
   let rec settle = () => {
-    s.pass = s.pass + 1;
+    search.pass = search.pass + 1;
     changed := false;
     let found = of_value(v);
     List.iter(
@@ -1092,8 +1112,8 @@ let needs = (s, v: value): list(need) => {
     changed^ ? settle() : found;
   };
   let found = settle();
-  Hashtbl.iteri(so_far, ~f=(~key, ~data) =>
-    Hashtbl.set(s.needs, ~key, ~data)
+  List.iter(parts^, ~f=part =>
+    facts(s, part).needs = Hashtbl.find(so_far, part.id)
   );
   switch (v) {
   | Closure(c) => c.needed = Some((for_good, found))
@@ -1140,11 +1160,12 @@ let at_new =
 
 let is_contractive = (ctx, ty: Typ.t): bool =>
   switch (Part.of_typ(ty)) {
-  | { form: Rec({ binder, _ }), _ } as part =>
+  | { form: Rec({ body, _ }), _ } as part =>
     let s = scope(~casts=false, ctx);
-    let not_ = () => Hash_set.add(s.not_contractive, TPat.rep_id(binder));
+    let of_body = facts(s, Lazy.force(body));
+    let not_ = () => of_body.only_itself = true;
     ignore(at_new(~on_endless=not_, s, value(s, part, [])): (int, head));
-    !Hash_set.mem(s.not_contractive, TPat.rep_id(binder));
+    !of_body.only_itself;
   /* Only a definition comes back to itself. */
   | _ => true
   };

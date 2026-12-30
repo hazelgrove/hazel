@@ -113,6 +113,10 @@ type names = {
   type_scope: list(entry),
   /* From the newest binding that can affect a normal form. */
   normal_scope: list(entry),
+  /* These entries from the newest that binds a type or a value as this very name,
+     and how many they are. */
+  bound_at: TyVarMap.t((int, list(entry))),
+  depth: int,
 };
 
 type t = {
@@ -146,6 +150,8 @@ let no_names: names = {
   livelits: Maps.StringMap.empty,
   type_scope: [],
   normal_scope: [],
+  bound_at: TyVarMap.empty,
+  depth: 0,
 };
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
@@ -196,6 +202,9 @@ let unbound = {
 };
 
 let add_name = (~entries, entry: entry, names: names): names => {
+  let depth = names.depth + 1;
+  let bound_at = name =>
+    TyVarMap.set(names.bound_at, ~key=name, ~data=(depth, entries));
   let update = (index, name, f) =>
     Maps.StringMap.update_and_return(index, TyVar.written(name), ~f=previous =>
       f(Option.value(previous, ~default=unbound))
@@ -233,6 +242,8 @@ let add_name = (~entries, entry: entry, names: names): names => {
       type_scope: entries,
       normal_scope:
         shadows || may_supply_module(v.typ) ? entries : names.normal_scope,
+      bound_at: bound_at(v.name),
+      depth,
     };
   | ConstructorEntry(c) =>
     let (_, written) =
@@ -246,6 +257,7 @@ let add_name = (~entries, entry: entry, names: names): names => {
     {
       ...names,
       written,
+      depth,
     };
   | TVarEntry(v) =>
     let (_, written) = update(names.written, v.name, root);
@@ -259,11 +271,17 @@ let add_name = (~entries, entry: entry, names: names): names => {
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
       type_scope: entries,
       normal_scope: entries,
+      bound_at: bound_at(v.name),
+      depth,
     };
-  | TheoremEntry(_) => names
+  | TheoremEntry(_) => {
+      ...names,
+      depth,
+    }
   | LivelitEntry(l) => {
       ...names,
       livelits: Maps.StringMap.set(names.livelits, ~key=l.name, ~data=l),
+      depth,
     }
   };
 };
@@ -562,6 +580,17 @@ module PhysEntries =
    that a path starts at. What a type means in ctx depends on no others, so two
    ctxs for which this is one object read every type alike. */
 let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
+let scope_of = (ctx: t, xs: list(TyVar.t)): list(entry) => {
+  let { bound_at, _ } = names(ctx);
+  List.fold(xs, ~init=(0, []), ~f=((depth, _) as newest, x) =>
+    switch (TyVarMap.find(bound_at, x)) {
+    | Some((d, _) as at) when d > depth => at
+    | Some(_)
+    | None => newest
+    }
+  )
+  |> snd;
+};
 let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
