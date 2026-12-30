@@ -2344,10 +2344,53 @@ let function_labeled_markdown = () => {
   );
 };
 
+let no_raw_backticks_in_rendered_docs = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let rendered = (src: string) =>
+    info_map_of(src)
+    |> Id.Map.data
+    |> List.map(~f=(info: Info.t) =>
+         ET.view(
+           ~globals,
+           ~inject=_ => Ui_effect.Ignore,
+           ~explainThisModel=docs,
+           {
+             cursor: Some(info),
+             indicated: None,
+             deduction: None,
+           },
+         )
+         |> H.unsafe_convert_exn
+         |> H.inner_text
+       );
+  List.iter(
+    [
+      "let x : DrvJdmt = ? in x",
+      "type T(1a) = Int in 1",
+      "let f : Void -> Int = fun v -> case v end in f",
+      "let x : (_=Int) = (_=1) in x",
+      "(a=1) ... (b=2)",
+    ],
+    ~f=src =>
+    List.iter(rendered(src), ~f=txt =>
+      Alcotest.(check(bool))(
+        src ++ " renders no raw backticks: " ++ txt,
+        false,
+        String.contains(txt, '`'),
+      )
+    )
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "DrvQuoteTy, invalid type parameters, and example captions render no raw backticks",
+      `Quick,
+      no_raw_backticks_in_rendered_docs,
+    ),
     Alcotest.test_case(
       "labeled function explanation has valid markdown and no hardcoded names",
       `Quick,
