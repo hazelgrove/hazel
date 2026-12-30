@@ -11,9 +11,7 @@ type t = {inject: DHExp.t => Ui_effect.t(unit)};
    ends in something other than a value (a hole, an error hole). */
 let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
 
-/* The constructors drawn, by name: those of BuiltinsADT.HTML.t and
-   BuiltinsADT.HTML.attr. */
-let element_names: list(string);
+/* Attribute names recognized by the renderer. */
 let attr_names: list(string);
 
 /* The namespace an element is made in. */
@@ -31,9 +29,10 @@ type parent =
 let namespace_of: (~parent: parent, string) => namespace;
 
 /* The namespace an element makes its children in: its own, except that
-   foreignObject, MathML text elements and HTML-encoded annotation-xml hold
-   HTML. Other annotation-xml elements admit a direct SVG child. */
-let kids_namespace: (~attrs: Language.DHExp.t=?, namespace, string) => parent;
+   foreignObject, title and desc in SVG, MathML text elements and HTML-encoded
+   annotation-xml hold HTML. Other annotation-xml elements admit a direct
+   SVG child. */
+let kids_namespace: (~encoding: string=?, namespace, string) => parent;
 
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
    does a refused element. Node and Keyed exclude scripts, embedded
@@ -48,10 +47,6 @@ let kids_namespace: (~attrs: Language.DHExp.t=?, namespace, string) => parent;
    the DOM refuses, is left off its element, and logged to the console.
    ~log is told once if children of a Keyed have equal keys. */
 let render: (~log: string => unit=?, t, DHExp.t) => Node.t;
-
-/* A single attribute. Tests can collect diagnostics in place of stderr. */
-let render_attr:
-  (~log: string => unit=?, ~tag: string=?, t, DHExp.t) => Attr.t;
 
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after

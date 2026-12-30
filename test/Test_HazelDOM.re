@@ -24,19 +24,8 @@ let variant_names = (ty: Typ.t): list(string) =>
 
 let sorted = l => List.sort(l, ~compare=String.compare);
 
-/* The type and the renderer agree on the allowed elements: nothing the
-   type allows goes undrawn, and nothing is drawn that the type rules
-   out. */
 let allowed_tests = [
-  test_case("every HTML constructor is drawn, and only those", `Quick, () =>
-    check(
-      list(string),
-      "elements",
-      sorted(variant_names(BuiltinsADT.HTML.t)),
-      sorted(HazelDOM.element_names),
-    )
-  ),
-  test_case("every Attr constructor is drawn, and only those", `Quick, () =>
+  test_case("the attribute table covers the Attr constructors", `Quick, () =>
     check(
       list(string),
       "attributes",
@@ -486,6 +475,8 @@ let namespace_table: list((list(string), string)) = [
   (["div", "a"], "HTML"),
   (["title"], "HTML"),
   (["svg", "title"], "SVG"),
+  (["svg", "title", "b"], "HTML"),
+  (["svg", "desc", "div"], "HTML"),
   (["svg", "foreignObject"], "SVG"),
   (["svg", "foreignObject", "div"], "HTML"),
   (["svg", "foreignObject", "svg", "circle"], "SVG"),
@@ -811,6 +802,10 @@ let rec namespaces = (node: Js_of_ocaml.Js.Unsafe.any): string => {
 
 /* Programs, and the namespaces of what render draws for them. */
 let drawn_namespace_table: list((string, string)) = [
+  (
+    {|Node("svg",[],[Node("title",[],[Node("b",[],[Text("abc")])]),Node("desc",[],[Node("div",[],[])])])|},
+    "svg:SVG(title:SVG(b:HTML(text)) desc:SVG(div:HTML))",
+  ),
   ({|Node("svg", [], [Node("circle", [], [])])|}, "svg:SVG(circle:SVG)"),
   (
     {|Node("svg", [], [Node("g", [], [Node("a", [], [Text("t")])])])|},
@@ -2254,6 +2249,65 @@ let rec gen_value =
   };
 };
 
+/* Generate one shallow witness from each alternative of the actual type.
+   Apart from Anchor and custom tags the constructor spells the tag. */
+let element_test =
+  test_case(
+    "each Html constructor draws the expected node",
+    `Quick,
+    () => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let variants =
+        Typ.get_sum_constructors(Ctx.empty, BuiltinsADT.HTML.t)
+        |> Option.value_exn;
+      List.iter(
+        variants,
+        ~f=
+          fun
+          | BadEntry(_) => fail("hole in the Html type")
+          | ConstructorMap.Variant(name, _, _) as variant => {
+              let html =
+                gen_value(~fuel=0, ~shortest=0, Typ.temp(Sum([variant])))
+                |> QCheck.Gen.generate1(~rand)
+                |> Test_Evaluator_Prelude.evaluate;
+              let argument = () =>
+                Unboxing.read_data(Variant, html)
+                |> Option.value_exn
+                |> snd
+                |> Option.value_exn;
+              let text = d =>
+                Unboxing.read_data(Atom(String), d) |> Option.value_exn;
+              let node =
+                HazelDOM.render(ignore_msgs, html) |> H.unsafe_convert_exn;
+              switch (name, node) {
+              | ("Text", Text(s)) =>
+                check(string, name, text(argument()), s)
+              | (_, Element(e)) =>
+                let tag =
+                  switch (name) {
+                  | "Node"
+                  | "Keyed" =>
+                    let (tag, _, _) =
+                      Unboxing.read_triple(argument()) |> Option.value_exn;
+                    text(tag);
+                  | "Anchor" => "a"
+                  | name => String.lowercase(name)
+                  };
+                check(string, name, tag, e.tag_name);
+                check(
+                  bool,
+                  name,
+                  false,
+                  H.has_class(node, ~cls="hazel-dom-error"),
+                );
+              /* Widgets must also expose the element they draw. */
+              | _ => fail("unexpected node for " ++ name)
+              };
+            },
+      );
+    },
+  );
+
 let arb_value =
     (~fuel=3, ~shortest: int, ty: Typ.t): QCheck.arbitrary(DHExp.t) =>
   QCheck.make(
@@ -2441,9 +2495,8 @@ let attribute_laws = {
         let d = Exp.ap(Forward, Exp.constructor(name, None), arg);
         let refused = ref(false);
         let log = msg => refused := !String.is_empty(msg);
-        let attr = HazelDOM.render_attr(~log, ignore_msgs, d);
         let on_page =
-          Virtual_dom.Vdom.Node.span(~attrs=[attr], [])
+          HazelDOM.render(~log, ignore_msgs, span(d))
           |> H.unsafe_convert_exn
           |> changed;
         if (refused^) {
@@ -2483,8 +2536,7 @@ let attribute_laws = {
     );
 };
 
-/* The types and the renderer agree on what each constructor takes, where
-   allowed_tests compares only the names. */
+/* Check the generated arguments independently against the builtin types. */
 let well_typed = (name, term) => {
   let expected = Test_Statics_Prelude.parse_typ(name ++ "(Int)");
   let annotated = IdTagged.FreshGrammar.Exp.asc(term, expected);
@@ -4022,7 +4074,8 @@ let other_event_tests = [
 
 let tests = (
   "HazelDOM",
-  allowed_tests
+  [element_test]
+  @ allowed_tests
   @ typing_tests
   @ eval_tests
   @ [animation_test]

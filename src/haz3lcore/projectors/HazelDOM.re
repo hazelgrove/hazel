@@ -23,7 +23,6 @@ let constructor_of = d => unbox(Variant, d);
 let str = d => unbox(Atom(String), d);
 /* A missing attribute cannot be drawn as a child on a void element. */
 let missing_attr = Attr.create("data-hazel-dom-error", "?");
-let items = d => fst(Unboxing.list_prefix(d));
 let pair = d => {
   let* (k, v) = Unboxing.read_pair(d);
   let+ k = str(k)
@@ -163,6 +162,8 @@ let listener_id = Listener.For_testing.type_id;
 
 /* Native events caused synchronously by a patch are not user actions. */
 let patching = ref(false);
+let during_patch = (update, state, el) =>
+  Core.Ref.set_temporarily(patching, true, ~f=() => update(state, el));
 
 let listen = (name, f) => {
   let handle = (evt, answered) =>
@@ -378,39 +379,9 @@ let named_handler = arg => {
   String.is_empty(event) ? None : Some((event, handler));
 };
 
-/* The event an attribute listens to, and whether it decides about the
-   browser's own reaction. */
-let event_of = (d: DHExp.t): option((string, bool)) => {
-  let* (name, arg) = constructor_of(d);
-  let* arg = arg;
-  let* kind = lookup(attrs, name);
-  switch (kind) {
-  | Handler(event, _) => Some((event, false))
-  | General(custom) =>
-    let+ (event, _) = named_handler(arg);
-    (event, custom);
-  | Str(_)
-  | Value
-  | Flag(_)
-  | BoolProp(_)
-  | Num(_)
-  | Strs(_)
-  | Pair(_)
-  | Style
-  | NamedFlag => None
-  };
-};
-
 /* A custom dragover overrides automatic acceptance only if it actually
    replied. Prevent navigation independently of how a drop was accepted. */
-let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
-  let events = List.filter_map(attrs, ~f=event_of);
-  let drops =
-    List.exists(events, ~f=((event, _)) => String.equal(event, "drop"));
-  let decides =
-    List.exists(events, ~f=((event, custom)) =>
-      custom && String.equal(event, "dragover")
-    );
+let drop_target = (~drops, ~decides) => {
   /* Native text controls insert into their value without changing children. */
   let protect = (evt, _) =>
     HazelDOMEvent.in_text_field(~drop=true, evt)
@@ -428,22 +399,41 @@ let style_attr = kvs =>
   |> String.concat(~sep=";")
   |> Attr.create("style");
 
-let read_attr = (~style, ~tag, dom: t, d: DHExp.t): option(Attr.t) => {
+/* Only declarations that affect other parts of this element need
+   collecting. All its other attributes can be emitted immediately. */
+type declarations = {
+  mutable kind: option((string, Attr.t)),
+  mutable value: option(string),
+  mutable encoding: option(string),
+  mutable styles: list(list((string, string))),
+  mutable drops: bool,
+  mutable decides: bool,
+};
+
+let declare = (state, key, s, attr) =>
+  if (String.Caseless.equal(key, "type")) {
+    state.kind = Some((s, attr));
+    Attr.empty;
+  } else {
+    if (String.equal(key, "encoding")) {
+      state.encoding = Some(s);
+    };
+    attr;
+  };
+
+let read_attr = (state, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
   switch (kind) {
   | Str(mk) =>
     let* s = str(arg);
-    allowed_attribute(name, s) ? Some(mk(s)) : None;
+    allowed_attribute(name, s)
+      ? Some(declare(state, name, s, mk(s))) : None;
   | Value =>
-    /* Live text requires the property. For reflected values use the
-       attribute, so it is removed on update and the browser does any
-       numeric parsing (progress and meter). */
     let+ s = str(arg);
-    String.Caseless.equal(tag, "input")
-    || String.Caseless.equal(tag, "textarea")
-      ? Attr.string_property("value", s) : Attr.create("value", s);
+    state.value = Some(s);
+    Attr.empty;
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
@@ -458,14 +448,25 @@ let read_attr = (~style, ~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     let* (k, v) = pair(arg);
     /* Data's name goes after data-, so it too must be a name's rest. */
     let* key = named(String.equal(name, "Data") ? "data-" ++ k : k);
-    allowed_attribute(key, v) ? Some(mk((k, v))) : None;
-  | Style => Some(each(pair, style, arg))
+    allowed_attribute(key, v)
+      ? Some(declare(state, key, v, mk((k, v)))) : None;
+  | Style =>
+    let collect = pairs => {
+      state.styles = [pairs, ...state.styles];
+      Attr.empty;
+    };
+    Some(each(pair, collect, arg));
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
-    flag(k, b);
-  | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
+    let attr = flag(k, b);
+    b ? declare(state, k, k, attr) : attr;
+  | Handler(name, kind) =>
+    state.drops = state.drops || String.equal(name, "drop");
+    Some(named_event(name, kind, dom, arg));
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
+    state.drops = state.drops || String.equal(name, "drop");
+    state.decides = state.decides || custom && String.equal(name, "dragover");
     listen(
       name,
       (evt, answered) => {
@@ -483,9 +484,8 @@ let read_attr = (~style, ~tag, dom: t, d: DHExp.t): option(Attr.t) => {
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let attribute =
-    (~style, ~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(~style, ~tag, dom, d)) {
+let attribute = (~log, state, dom, d) =>
+  switch (read_attr(state, dom, d)) {
   | Some(attr) => attr
   | None =>
     log(
@@ -494,8 +494,6 @@ let attribute =
     );
     Attr.empty;
   };
-
-let render_attr = attribute(~style=style_attr);
 
 /* An HTML element of any tag. A form, as Form or as Node("form", ...),
    never does the browser's own submit, which reloads the page, OnSubmit or
@@ -511,7 +509,6 @@ let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
   );
 
 let elements = BuiltinsADT.HTML.elements;
-let element_names: list(string) = List.map(~f=fst, elements);
 
 /* The namespace an element is made in. */
 type namespace =
@@ -519,12 +516,7 @@ type namespace =
   | Svg
   | MathML;
 
-/* The namespace of Node(tag, attrs, children), from the namespace its
-   parent makes children in, as the browser's parser decides it: svg starts
-   SVG, and an SVG element's children are SVG. So a, title or script is SVG
-   inside an svg and HTML outside it, and every SVG tag (feBlend, animate,
-   ...) is SVG without a list of them. An element made in the wrong
-   namespace is inert and draws nothing. */
+/* The parent determines the namespace until a tag starts a new one. */
 type parent =
   | In(namespace)
   | AnnotationXml;
@@ -537,37 +529,18 @@ let namespace_of = (~parent, tag: string): namespace =>
   | (AnnotationXml, _) => MathML
   };
 
-/* Only HTML encodings make annotation-xml an HTML integration point. */
-let html_annotation = attrs => {
-  let encoding = d => {
-    let* arg =
-      switch (constructor_of(d)) {
-      | Some(("Create", arg)) => arg
-      /* Other constructors do not set the encoding attribute. */
-      | _ => None
-      };
-    let* (key, value) = pair(arg);
-    String.equal(key, "encoding") ? Some(value) : None;
-  };
-  Option.exists(
-    List.find_map(List.rev(items(attrs)), ~f=encoding), ~f=value =>
-    String.Caseless.equal(value, "text/html")
-    || String.Caseless.equal(value, "application/xhtml+xml")
-  );
-};
-
-let kids_namespace = (~attrs=?, ns: namespace, tag: string): parent =>
-  switch (ns) {
-  | Svg when String.equal(tag, "foreignObject") => In(Html)
-  | MathML when String.equal(tag, "annotation-xml") =>
-    Option.exists(attrs, ~f=html_annotation) ? In(Html) : AnnotationXml
-  | MathML
-      when
-        List.mem(["mi", "mo", "mn", "ms", "mtext"], tag, ~equal=String.equal) =>
-    In(Html)
-  | Html
-  | Svg
-  | MathML => In(ns)
+let kids_namespace = (~encoding=?, ns: namespace, tag: string): parent =>
+  switch (ns, tag) {
+  | (Svg, "foreignObject" | "title" | "desc") => In(Html)
+  | (MathML, "annotation-xml") =>
+    Option.exists(encoding, ~f=value =>
+      String.Caseless.equal(value, "text/html")
+      || String.Caseless.equal(value, "application/xhtml+xml")
+    )
+      ? In(Html) : AnnotationXml
+  | (MathML, "mi" | "mo" | "mn" | "ms" | "mtext") => In(Html)
+  /* All other elements pass on their own namespace. */
+  | _ => In(ns)
   };
 
 /* A keyed widget owns its rows. virtual_dom sees just the shell, so it
@@ -733,17 +706,7 @@ let mount = {
         ~id,
         ~vdom_for_testing=preview,
         ~init,
-        ~update=
-          (state, el) =>
-            if (root) {
-              patching := true;
-              Exn.protect(
-                ~finally=() => patching := false,
-                ~f=() => update(state, el),
-              );
-            } else {
-              update(state, el);
-            },
+        ~update=root ? during_patch(update) : update,
         ~destroy,
         (),
       );
@@ -820,23 +783,20 @@ let error_node = (~parent): drawing => {
   };
 };
 
-/* Last readable declaration wins. Keep the actual attributes for rendering
-   and the strings for decisions that must agree with them. */
-let control_attr = d =>
-  switch (constructor_of(d)) {
-  | Some(("Value", Some(arg))) => Option.map(str(arg), ~f=s => (`Value, s))
-  | Some(("Type", Some(arg))) => Option.map(str(arg), ~f=s => (`Type, s))
-  | Some(("Create", Some(arg))) =>
-    let* (key, s) = pair(arg);
-    String.Caseless.equal(key, "type") ? Some((`Type, s)) : None;
-  | Some(("BoolAttr", Some(arg))) =>
-    let* (key, b) = named_flag(arg);
-    b && String.Caseless.equal(key, "type") ? Some((`Type, key)) : None;
-  /* No other constructor declares a type or a live value. */
-  | _ => None
+/* Last readable Type and Value win. File inputs reject nonempty
+   assignment. Other live values wait for the patch, ordinary reflected
+   values go through virtual_dom so removing them removes the attribute. */
+let attributes = (~log, dom, ~ns=Html, tag, d) => {
+  let state = {
+    kind: None,
+    value: None,
+    encoding: None,
+    styles: [],
+    drops: false,
+    decides: false,
   };
-
-let attributes = (dom, ~ns=Html, tag, d) => {
+  let (items, tail) = Unboxing.list_prefix(d);
+  let drawn = List.map(items, ~f=attribute(~log, state, dom));
   let live =
     Poly.equal(ns, Html)
     && List.mem(
@@ -844,45 +804,31 @@ let attributes = (dom, ~ns=Html, tag, d) => {
          tag,
          ~equal=String.Caseless.equal,
        );
-  let (items, tail) = Unboxing.list_prefix(d);
-  let (kind, value, others) =
-    List.fold(items, ~init=(None, None, []), ~f=((kind, value, others), d) =>
-      switch (control_attr(d)) {
-      | Some((`Type, s)) => (Some((d, s)), value, others)
-      | Some((`Value, s)) => (kind, Some((d, s)), others)
-      | None => (kind, value, [d, ...others])
-      }
-    );
-  /* A file input rejects assignment. Set other live values after Type
-     and bounds so a range is not clipped to its default maximum. */
   let file =
     String.Caseless.equal(tag, "input")
-    && Option.exists(kind, ~f=((_, s)) => String.Caseless.equal(s, "file"));
-  let last = live ? [] : Option.to_list(Option.map(value, ~f=fst));
-  let ordered =
-    Option.to_list(Option.map(kind, ~f=fst)) @ List.rev_append(others, last);
-  let styles = ref([]);
-  let style = declarations => {
-    styles := [declarations, ...styles^];
-    Attr.empty;
-  };
-  let drawn = List.map(ordered, ~f=attribute(~style, ~tag, dom));
+    && Option.exists(state.kind, ~f=((k, _)) =>
+         String.Caseless.equal(k, "file")
+       );
   let attrs =
-    drawn
+    Option.to_list(Option.map(state.kind, ~f=snd))
+    @ drawn
     @ (
-      List.is_empty(styles^)
-        ? [] : [style_attr(List.concat(List.rev(styles^)))]
+      live
+        ? []
+        : Option.to_list(Option.map(state.value, ~f=Attr.create("value")))
     )
-    @ drop_target(items)
+    @ (
+      List.is_empty(state.styles)
+        ? [] : [style_attr(List.concat(List.rev(state.styles)))]
+    )
+    @ drop_target(~drops=state.drops, ~decides=state.decides)
     @ (Option.is_some(tail) ? [missing_attr] : []);
-  (attrs, live ? Some(file ? None : Option.map(value, ~f=snd)) : None);
+  (attrs, live ? Some(file ? None : state.value) : None, state.encoding);
 };
 
-let rec read_elem =
-        (dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t)
-        : option(drawing) => {
+let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
   let kids_of = (~keyed=false, ~parent, d) => {
-    let render = render_in(dom, ~parent, ~key_again, ~root=false);
+    let render = render_in(dom, ~parent, ~key_again, ~log, ~root=false);
     let (kids, tail) = Unboxing.list_prefix(d);
     let seen = String.Hash_set.create();
     let unkeyed = ref(0);
@@ -919,35 +865,29 @@ let rec read_elem =
     plain(Node.text(text));
   | (Break, None) => Some(plain(Node.br()))
   | (Leaf(tag), Some(arg)) =>
-    let (attrs, value) = attributes(dom, tag, arg);
+    let (attrs, value, _) = attributes(~log, dom, tag, arg);
     Some(element(~value, Html, tag, attrs, []));
   | ((Parent(_) | Select) as kind, Some(arg)) =>
     let* (a, k) = Unboxing.read_pair(arg);
     let tag =
       switch (kind) {
       | Parent(tag) => tag
-      /* This branch handles only parents and Select. */
+      /* Only Select remains. */
       | _ => "select"
       };
     let ns = namespace_of(~parent=In(Html), tag);
-    let (attrs, value) = attributes(dom, ~ns, tag, a);
+    let (attrs, value, _) = attributes(~log, dom, ~ns, tag, a);
     Some(element(~value, ns, tag, attrs, kids_of(~parent=In(ns), k)));
   | ((Option | TextArea) as control, Some(arg)) =>
     let* (a, s) = Unboxing.read_pair(arg);
     let option = Poly.equal(control, Option);
     let tag = option ? "option" : "textarea";
-    let (attrs, value) = attributes(dom, tag, a);
+    let (attrs, value, _) = attributes(~log, dom, tag, a);
     let text = str(s);
     let attrs = Option.is_some(text) ? attrs : [missing_attr, ...attrs];
     if (option) {
-      Some(
-        plain(
-          Node.option(
-            ~attrs,
-            [Node.text(Option.value(text, ~default="?"))],
-          ),
-        ),
-      );
+      let label = Node.text(Option.value(text, ~default="?"));
+      Some(plain(Node.option(~attrs, [label])));
     } else {
       let contents =
         Option.first_some(text, Option.join(value))
@@ -960,8 +900,9 @@ let rec read_elem =
     let* tag = str(tag);
     let* _ = valid_tag(tag) ? Some() : None;
     let ns = namespace_of(~parent, tag);
-    let (attrs, value) = attributes(dom, ~ns, tag, a);
-    let kids = kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), k);
+    let (attrs, value, encoding) = attributes(~log, dom, ~ns, tag, a);
+    let kids =
+      kids_of(~keyed, ~parent=kids_namespace(~encoding?, ns, tag), k);
     Some(element(~keyed, ~value, ns, tag, attrs, kids));
   | (
       Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom | Keyed,
@@ -970,12 +911,10 @@ let rec read_elem =
   | (Break, Some(_)) => None
   };
 }
-and render_in =
-    (~root, dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t)
-    : Node.t =>
+and render_in = (~root, dom, ~parent, ~key_again, ~log, d) =>
   mount(
     ~root,
-    switch (read_elem(dom, ~parent, ~key_again, d)) {
+    switch (read_elem(dom, ~parent, ~key_again, ~log, d)) {
     | Some(node) => node
     | None => error_node(~parent)
     },
@@ -994,7 +933,7 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
         ++ "\"; what is typed into them can change places",
       );
     };
-  render_in(~root=true, dom, ~parent=In(Html), ~key_again, d);
+  render_in(~root=true, dom, ~parent=In(Html), ~key_again, ~log, d);
 };
 
 /* Keys typed into the box around what a livelit or projector draws stay
