@@ -29,27 +29,22 @@ jobs:
       - name: Install NPM dependencies
         run: npm install
 
+      # The lock file is regenerated against these heads, and CI installs it
+      # from the same commits (see .github/opam-repositories.yml).
+      - name: Pin the opam repositories to their current heads
+        id: opam-repositories
+        run: |
+          scripts/bump-opam-repositories.sh
+          { echo 'repositories<<EOF'; scripts/fetch-opam-repositories.sh "$RUNNER_TEMP/opam-repositories"; echo EOF; } >> "$GITHUB_OUTPUT"
+
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
         with:
-          ocaml-compiler: 5.2.0
+          ocaml-compiler: 5.4.1
+          opam-repositories: ${{ steps.opam-repositories.outputs.repositories }}
           # Keyed on the run id, so never an exact hit, yet it uploads hundreds
           # of MB every run, crowding out the caches that do hit.
           dune-cache: false
-
-      - name: Install dune
-        run: |
-          eval $(opam env)
-          export OPAMYES=1
-          opam install dune
-  
-      # `make change-deps` does not configure this itself, so it has to happen
-      # here for the lock file to resolve against the archive.
-      - name: Add opam repository archive
-        run: |
-          eval $(opam env)
-          export OPAMYES=1
-          opam repo add archive git+https://github.com/ocaml/opam-repository-archive
 
       - name: Set up Git
         run: |
@@ -57,11 +52,18 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Run change-deps
+        env:
+          SKIP_OPAM_REPO_BUMP: 1  # keep the pins setup-ocaml solved against above
         run: |
            eval $(opam env)
            export OPAMYES=1
            make change-deps
            git diff --stat hazel.opam.locked
+           # The current pins already install an unchanged lock file; keep
+           # them rather than open a PR that only moves them.
+           if git diff --quiet hazel.opam.locked; then
+             git checkout -- .github/opam-repositories.yml
+           fi
 
       - name: Create or update PR
         uses: peter-evans/create-pull-request@v7

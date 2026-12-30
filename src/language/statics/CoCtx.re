@@ -27,7 +27,7 @@ open Util;
 
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   id: Id.t,
   expected_ty: Typ.t,
@@ -40,7 +40,7 @@ type entry = {
    deliberately keeps `has_hole` when it removes a binder's names from `uses`:
    the hole may be filled with any name, including the binder's own, so the
    hole stays visible to every enclosing binder too. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   uses: VarMap.t_(list(entry)),
   has_hole: bool,
@@ -63,40 +63,93 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
     uses:
       VarMap.filter(
         ((name, _)) =>
-          switch (Ctx.lookup_var(added_bindings, name)) {
-          | None => true
-          | Some(_) => false
-          },
+          Option.is_none(Ctx.lookup_var(added_bindings, name)),
         co_ctx.uses,
       ),
   };
 };
 
-/* Merge co-contexts, combining entry lists for the same variable name. */
-let union: list(t) => t =
-  co_ctxs => {
-    List.fold_left(
-      ~f=
-        (acc, co_ctx) =>
-          {
-            uses:
-              List.fold_left(
-                ~f=
-                  (acc, (name, entries)) =>
-                    if (VarMap.contains(acc, name)) {
-                      VarMap.update(acc, name, existing => existing @ entries);
-                    } else {
-                      VarMap.extend(acc, (name, entries));
-                    },
-                ~init=acc.uses,
-                co_ctx.uses,
-              ),
-            has_hole: acc.has_hole || co_ctx.has_hole,
-          },
-      ~init=empty,
-      co_ctxs,
-    );
+/* Use union when the caller needs all the use sites of each name.
+   Names in reverse order of first use, each name's uses in source order.
+   Index the groups for this union only. Looking up each name in the list
+   would take quadratic work at every let around a module's exports. */
+let union = (co_ctxs: list(t)): t => {
+  let has_hole = List.exists(co_ctxs, ~f=c => c.has_hole);
+  let uses =
+    switch (List.concat_map(co_ctxs, ~f=c => c.uses)) {
+    | ([] | [_]) as ctx => ctx
+    | [_, _, ..._] as bindings =>
+      module Index = Stdlib.Hashtbl;
+      let groups = Index.create(List.length(bindings));
+      let names = ref([]);
+      List.iter(bindings, ~f=((name, entries)) =>
+        switch (Index.find_opt(groups, name)) {
+        | Some(uses) => uses := [entries, ...uses^]
+        | None =>
+          let uses = ref([entries]);
+          Index.add(groups, name, uses);
+          names := [(name, uses), ...names^];
+        }
+      );
+      List.map(names^, ~f=((name, uses)) =>
+        switch (uses^) {
+        | [entries] => (name, entries)
+        | ([] | [_, _, ..._]) as many => (
+            name,
+            List.concat(List.rev(many)),
+          )
+        }
+      );
+    };
+  {
+    uses,
+    has_hole,
   };
+};
+
+/* For Info.program, collect just the names with empty use lists, sharing
+   the very same list tail across successive calls so IncrEval.project
+   can recognize it by physical equality. */
+let program_names = (extra: t) => {
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(16);
+  let names: ref(VarMap.t_(list(entry))) = ref([]);
+  let item = ref(0);
+  (local: t) => {
+    incr(item);
+    let missing = ref(Index.length(seen));
+    let visit = ((name, _)) =>
+      switch (Index.find_opt(seen, name)) {
+      | None =>
+        Index.add(seen, name, ref(item^));
+        names := [(name, []), ...names^];
+      | Some(last) =>
+        if (last^ != item^) {
+          last := item^;
+          decr(missing);
+        }
+      };
+    List.iter(extra.uses, ~f=visit);
+    List.iter(local.uses, ~f=visit);
+    if (missing^ != 0) {
+      names :=
+        List.filter(
+          names^,
+          ~f=((name, _)) => {
+            let keep = (Index.find(seen, name))^ == item^;
+            if (!keep) {
+              Index.remove(seen, name);
+            };
+            keep;
+          },
+        );
+    };
+    {
+      uses: names^,
+      has_hole: extra.has_hole || local.has_hole,
+    };
+  };
+};
 
 let singleton = (name, id, expected_ty): t => {
   uses: [
@@ -113,16 +166,15 @@ let singleton = (name, id, expected_ty): t => {
   has_hole: false,
 };
 
-let meet: (Ctx.t, list(entry)) => Typ.t =
-  (ctx, entries) => {
-    let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
-    switch (
-      Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
-    ) {
-    | None => Unknown(Internal) |> Typ.fresh
-    | Some(ty) => ty
-    };
+let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
+  let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
+  switch (
+    Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
+  ) {
+  | None => Unknown(Internal) |> Typ.fresh
+  | Some(ty) => ty
   };
+};
 
 let contains = (co_ctx: t, v: Var.t): bool =>
   VarMap.contains(co_ctx.uses, v);

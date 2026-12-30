@@ -2,19 +2,23 @@ open Util;
 open Transition;
 
 module EvalObj = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     env: Environment.t(Exp.t), // technically can be calculated from ctx
     d_loc: DHExp.t,
     ctx: EvalCtx.t,
     knd: step_kind,
+    /* A part that the evaluator would evaluate first still has steps. The
+       user may choose such a step, but it is not taken automatically. */
+    is_early: bool,
   };
 
-  let mk = (ctx, env, d_loc, knd) => {
+  let mk = (~is_early, ctx, env, d_loc, knd) => {
     ctx,
     env,
     d_loc,
     knd,
+    is_early,
   };
 
   let wrap = (f: EvalCtx.t => EvalCtx.t, obj: t) => {
@@ -22,7 +26,7 @@ module EvalObj = {
     ctx: obj.ctx |> f,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     exp_idx: int, // The index of the expression being stepped
     at_exp: Exp.t // The expression being stepped
@@ -52,7 +56,7 @@ let rec matches =
   let (mact, midx) = FilterMatcher.matches(~env, ~exp=composed, ~act, flt);
   let (act, idx) =
     switch (ctx) {
-    | Term({term: Filter(_, _), _}) => (pact, pidx)
+    | Term({ term: Filter(_, _), _ }) => (pact, pidx)
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -62,7 +66,7 @@ let rec matches =
   let (ract, ridx, rctx) =
     switch (ctx) {
     | Mark => (act, idx, EvalCtx.Mark)
-    | Term({term, ids}) =>
+    | Term({ term, ids }) =>
       let rewrap = term =>
         EvalCtx.Term({
           term,
@@ -118,9 +122,9 @@ let rec matches =
       | DeferredAp1(ctx, d2) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         DeferredAp1(ctx, d2) |> rewrap;
-      | DeferredAp2(d1, ctx, ds) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        DeferredAp2(d1, ctx, ds) |> rewrap;
+      | DeferredAp2(d1, entry, ds) =>
+        let+ ctx = matches(env, flt, TupleEntry.value(entry), exp, act, idx);
+        DeferredAp2(d1, TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
       | If1(ctx, d2, d3) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         If1(ctx, d2, d3) |> rewrap;
@@ -145,18 +149,12 @@ let rec matches =
       | TupleExtension2(d1, ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         TupleExtension2(d1, ctx) |> rewrap;
-      | Tuple(ctx, ds) =>
+      | Tuple(entry, ds) =>
+        let+ ctx = matches(env, flt, TupleEntry.value(entry), exp, act, idx);
+        Tuple(TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
+      | Dot(ctx, l) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Tuple(ctx, ds) |> rewrap;
-      | TupLabel(label, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        TupLabel(label, ctx) |> rewrap;
-      | Dot1(ctx, d2) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Dot1(ctx, d2) |> rewrap;
-      | Dot2(d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Dot2(d1, ctx) |> rewrap;
+        Dot(ctx, l) |> rewrap;
       | Test(ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Test(ctx) |> rewrap;
@@ -166,21 +164,21 @@ let rec matches =
       | Parens(ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Parens(ctx) |> rewrap;
-      | ListLit(ctx, ds) =>
+      | ListLit(ctx, ds, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListLit(ctx, ds) |> rewrap;
-      | Cons1(ctx, d2) =>
+        ListLit(ctx, ds, ty) |> rewrap;
+      | Cons1(ctx, d2, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons1(ctx, d2) |> rewrap;
-      | Cons2(d1, ctx) =>
+        Cons1(ctx, d2, ty) |> rewrap;
+      | Cons2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons2(d1, ctx) |> rewrap;
-      | ListConcat1(ctx, d2) =>
+        Cons2(d1, ctx, ty) |> rewrap;
+      | ListConcat1(ctx, d2, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat1(ctx, d2) |> rewrap;
-      | ListConcat2(d1, ctx) =>
+        ListConcat1(ctx, d2, ty) |> rewrap;
+      | ListConcat2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat2(d1, ctx) |> rewrap;
+        ListConcat2(d1, ctx, ty) |> rewrap;
       | MultiHole(ctx, (dl, dr)) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MultiHole(ctx, (dl, dr)) |> rewrap;
@@ -196,7 +194,7 @@ let rec matches =
       };
     };
   switch (ctx) {
-  | Term({term: Filter(_), _}) => (ract, ridx, rctx)
+  | Term({ term: Filter(_), _ }) => (ract, ridx, rctx)
   | _
       when
         midx == ridx
@@ -214,8 +212,11 @@ let rec matches =
 };
 
 let should_hide_eval_obj =
-    (~settings, x: EvalObj.t): (FilterAction.action, EvalObj.t) =>
-  if (should_hide_step_kind(~settings, x.knd)) {
+    (~settings: CoreSettings.t, x: EvalObj.t)
+    : (FilterAction.action, EvalObj.t) =>
+  if (should_hide_step_kind(~settings=settings.evaluation, x.knd)
+      || !settings.show_implicit_quantifiers
+      && ImplicitQuantification.is_implicit_typap(x.d_loc)) {
     (Eval, x);
   } else {
     let (act, _, ctx) =
@@ -237,6 +238,46 @@ let should_hide_eval_obj =
       )
     };
   };
+
+/* Whether the step at `d` puts something in place of a name that a derivation
+   term quotes. What is quoted has to be such a term by then: another expression
+   in its place would be an error for good, also one that still has steps. */
+let binds_quoted = (d: DHExp.t): bool => {
+  let quotes = (p, body) => {
+    let quoted = ref([]);
+    let f_exp = (continue, e: DHExp.t) => {
+      switch (e.term) {
+      | DrvQuote(drv, _) =>
+        quoted := DrvTermBase.Any.quoted_names(drv) @ quoted^
+      /* No other form quotes a name. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, body));
+    let has = (names, x) => List.mem(names, x, ~equal=String.equal);
+    switch (List.filter(Pat.bound_vars(p), ~f=has(quoted^))) {
+    | [] => false
+    | names => List.exists(names, ~f=has(Exp.free_vars(body)))
+    };
+  };
+  let rec is_quoting_function = (f: DHExp.t) =>
+    switch (DHExp.term_of(f)) {
+    | Fun(p, body, _, _) => quotes(p, body)
+    | Parens(f)
+    | Closure(_, f) => is_quoting_function(f)
+    /* No other form is applied by putting the argument in a body. */
+    | _ => false
+    };
+  switch (DHExp.term_of(d)) {
+  | Let(p, _, body) => quotes(p, body)
+  | Match(_, rules) =>
+    List.exists(rules, ~f=((p, body)) => quotes(p, body))
+  | Ap(_, f, _) => is_quoting_function(f)
+  /* A theorem binds a proof, and no other step binds a name of the user's. */
+  | _ => false
+  };
+};
 
 module Decompose = {
   module Result = {
@@ -263,17 +304,16 @@ module Decompose = {
     type result = Result.t;
     type inner_result = result;
 
-    let (&&&): (Result.t, Result.t) => Result.t =
-      (u, v) =>
-        switch (u, v) {
-        | (Step(ss1), Step(ss2)) => Step(ss1 @ ss2)
-        | (Step(ss), _)
-        | (_, Step(ss)) => Step(ss)
-        | (Indet, BoxedValue)
-        | (BoxedValue, Indet)
-        | (Indet, Indet) => Indet
-        | (BoxedValue, BoxedValue) => BoxedValue
-        };
+    let (&&&): (Result.t, Result.t) => Result.t = (u, v) =>
+      switch (u, v) {
+      | (Step(ss1), Step(ss2)) => Step(ss1 @ ss2)
+      | (Step(ss), _)
+      | (_, Step(ss)) => Step(ss)
+      | (Indet, BoxedValue)
+      | (BoxedValue, Indet)
+      | (Indet, Indet) => Indet
+      | (BoxedValue, BoxedValue) => BoxedValue
+      };
 
     let req_final = (cont, wr, d) => {
       (
@@ -300,34 +340,44 @@ module Decompose = {
       req_all_final'(cont, wr, [], ds);
     };
 
-    let (let.): (requirements('a, DHExp.t), 'a => rule) => result =
-      (rq, rl) => {
-        let (undo, r, env, v) = rq;
-        let rq_steps =
-          switch (r) {
-          | Result.Step(ss) => ss
-          | Result.BoxedValue
-          | Result.Indet => []
-          };
-        switch (rl(v)) {
-        | Constructor => r
-        | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
-        | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-        | Step(s)
-            when
-              Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
-          Result.Step(rq_steps)
-        | Step(s) =>
-          Result.Step([EvalObj.mk(Mark, env, undo, s.kind), ...rq_steps])
-        // TODO: Actually show these exceptions to the user!
-        | exception (EvaluatorError.Exception(_)) => Result.Indet
+    let (let.): (requirements('a, DHExp.t), 'a => rule) => result = (rq, rl) => {
+      let (undo, r, env, v) = rq;
+      let rq_steps =
+        switch (r) {
+        | Result.Step(ss) => ss
+        | Result.BoxedValue
+        | Result.Indet => []
         };
+      switch (rl(v)) {
+      | Constructor => r
+      | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
+      | Indet => List.is_empty(rq_steps) ? Result.Indet : r
+      /* A user who takes the cast before the function is evaluated can lose a
+         failure of it, or a cast of a parameter that goes into the function. */
+      | Step(s)
+          when
+            !List.is_empty(rq_steps)
+            && (Poly.equal(s.kind, AscriptionAp) || binds_quoted(undo)) => r
+      | Step(s) =>
+        let is_early = !List.is_empty(rq_steps);
+        Result.Step([
+          EvalObj.mk(~is_early, Mark, env, undo, s.kind),
+          ...rq_steps,
+        ]);
+      // TODO: Actually show these exceptions to the user!
+      | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
+    };
 
-    let (and.):
-      (requirements('a, 'c => 'b), requirement('c)) =>
-      requirements(('a, 'c), 'b) =
-      ((u, r1, env, v1), (r2, v2)) => (u(v2), r1 &&& r2, env, (v1, v2));
+    let (and.)
+        : (requirements('a, 'c => 'b), requirement('c)) =>
+          requirements(('a, 'c), 'b) =
+        ((u, r1, env, v1), (r2, v2)) => (
+      u(v2),
+      r1 &&& r2,
+      env,
+      (v1, v2),
+    );
 
     let otherwise = (env, o) => (o, Result.BoxedValue, env, ());
   };
@@ -354,7 +404,7 @@ module TakeStep = {
 
     let (let.) = (rq: requirements('a, DHExp.t), rl: 'a => rule) =>
       switch (rl(rq)) {
-      | Step({expr, _}) => Some(expr)
+      | Step({ expr, _ }) => Some(expr)
       | Constructor
       | Value
       | Indet => None
@@ -388,15 +438,15 @@ let decompose = (d: DHExp.t, env: Environment.t(Exp.t)) => {
 /* ========== PUBLIC METHODS ========== */
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step = EvalObj.t;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent = EvalObj.persistent;
 
 let persist = EvalObj.persist;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type status =
   | AutoStep(step)
   | AvailableSteps(list(step));
@@ -404,7 +454,10 @@ type status =
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
     decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.map(~f=should_hide_eval_obj(~settings))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.filter(~f=((action, step: EvalObj.t)) =>
+         !(step.is_early && FilterAction.equal_action(action, Eval))
+       );
   switch (
     List.find(~f=((x, _)) => FilterAction.equal_action(x, Eval), eos)
   ) {
@@ -419,16 +472,9 @@ let get_step_kind = (step: step): step_kind => step.knd;
 
 let take_step = (step: EvalObj.t) => {
   let+ next_expr = take_step(step.env, step.d_loc);
-  let next_expr = {
-    ...next_expr,
-    annotation:
-      IdTagged.IdTag.{
-        ids: step.d_loc |> IdTagged.ids,
-        secondary: empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      },
-  };
+  /* Preserve [next_expr]'s own implicit-id classification rather than
+     overwriting its ids with [step.d_loc]'s (e.g. stepping a `Let` to an
+     implicit `TypFun` or an implicit `TypAp` to a plain `Constructor`). */
   let next_expr =
     EvalCtx.compose(step.ctx, next_expr)
     |> Substitution.in_exp(Environment.empty)
@@ -444,8 +490,7 @@ let refresh_step =
       step: persistent,
     ) => {
   let eos =
-    decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    decompose(exp, env) |> List.map(~f=should_hide_eval_obj(~settings)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)
     |> Option.map(~f=IdTagged.ids);

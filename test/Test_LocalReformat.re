@@ -11,10 +11,7 @@ let settings = {
 };
 
 let type_all = (s: string): list(Action.t) =>
-  s
-  |> Stdlib.String.to_seq
-  |> Stdlib.List.of_seq
-  |> List.map(~f=c => Action.Insert(String.make(1, c)));
+  s |> String.to_list |> List.map(~f=c => Action.Insert(String.make(1, c)));
 
 let text_of = (z: Zipper.t): string =>
   Printer.of_segment(~holes="?", ~refractors=[], Zipper.unselect_and_zip(z));
@@ -23,6 +20,24 @@ let run = (actions: list(Action.t)): string =>
   Test_Editing.perform(~settings, Zipper.init(), actions) |> text_of;
 
 let reformat_tests = [
+  test_case(
+    "Automatic indentation keeps trailing spaces inside a completed form",
+    `Quick,
+    () => {
+      check(
+        string,
+        "body",
+        "let x = 1  \nin 2",
+        run(type_all("let x = 1  \nin 2")),
+      );
+      check(
+        string,
+        "parentheses",
+        "(\n  1  \n  + 2)",
+        run(type_all("(\n1  \n+ 2)")),
+      );
+    },
+  ),
   test_case(
     "closing paren re-indents multiline contents",
     `Quick,
