@@ -411,6 +411,16 @@ let curated = [
      the owned member's pin, not the group's leftmost — overlap must
      be judged there, or the redrawn bubble lands on a neighbor */
   check_sweep("overlap judged at the drawn pin", typed("(?:(?] 1")),
+  check_tab(
+    "witness flush against preceding closer: tab finishes witness",
+    ~expected="n",
+    typed("let x = ((1)i"),
+  ),
+  check_sweep(
+    "witness flush against preceding closer",
+    typed("let x = ((1)i"),
+  ),
+  check_sweep("if witness flush against closer", typed("if ((true)th")),
 ];
 
 /* Random editor-reachable states (the roundtrip fuzzer's action

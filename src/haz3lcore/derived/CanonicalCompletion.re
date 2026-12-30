@@ -2818,15 +2818,29 @@ let derive_insertions =
         | None => walkable(arr[j]) ? anchor_right(j + 1) : None
         }
       );
-  /* runs: [start, stop) of consecutive synthesized leaves */
+  let witness_id = (j: int): option(Id.t) =>
+    switch (fst(arr[j])) {
+    | LShard(t, i) =>
+      prefix_of(t, i)
+      |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
+           sp.token_id
+         )
+    | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => None
+    };
+  /* runs: [start, stop) of consecutive synthesized leaves, split at each
+     witness shard so a witness's visible-token anchor never hijacks
+     synthesized delimiters that landed before it (e.g. `((1)i` -> `)`
+     before `i`, `in` on `i`) or a second witness. */
   let rec runs = (j: int, acc) =>
     if (j >= n) {
       List.rev(acc);
     } else if (snd(arr[j])) {
       runs(j + 1, acc);
     } else {
-      let rec stop = k => k < n && !snd(arr[k]) ? stop(k + 1) : k;
-      let k = stop(j);
+      let rec stop = k =>
+        k < n && !snd(arr[k]) && Option.is_none(witness_id(k))
+          ? stop(k + 1) : k;
+      let k = stop(j + 1);
       runs(k, [(j, k), ...acc]);
     };
   runs(0, [])
@@ -2875,20 +2889,7 @@ let derive_insertions =
          None; /* pure grout: regrout debris */
        } else {
          /* witness runs anchor at the absorbed, still-visible token */
-         let witness_anchor =
-           List.init(b - a, ~f=k => a + k)
-           |> List.find_map(~f=j =>
-                switch (fst(arr[j])) {
-                | LShard(t, i) =>
-                  prefix_of(t, i)
-                  |> Option.map(~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
-                       sp.token_id
-                     )
-                | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
-                  None
-                }
-              );
-         switch (witness_anchor, anchor_left(a), anchor_right(b)) {
+         switch (witness_id(a), anchor_left(a), anchor_right(b)) {
          | (Some(tok), _, _) =>
            Some({
              adjacent_id: tok,
