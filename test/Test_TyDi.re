@@ -868,6 +868,46 @@ let type_tests = (
       ~code="type Alias = ab¦",
       ~expect=Some("s "),
     ),
+    tydi_test(
+      ~name=
+        "poly is offered in a let annotation despite implicit quantification",
+      ~code="let x : po¦",
+      ~expect=Some("ly "),
+    ),
+    tydi_test(
+      ~name=
+        "rec is offered in a let annotation despite implicit quantification",
+      ~code="let x : re¦",
+      ~expect=Some("c "),
+    ),
+    tydi_test(
+      ~name=
+        "proof_of is offered in a let annotation despite implicit quantification",
+      ~code="let x : pr¦",
+      ~expect=Some("oof_of "),
+    ),
+    tydi_test(
+      ~name="a poly-bound type variable completes in a let annotation",
+      ~code="let f : poly elem -> el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="an implicitly quantified type variable completes at a later use",
+      ~code="let f : elem -> el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name=
+        "an implicitly quantified type variable suppresses when typed in full",
+      ~code="let f : elem -> elem¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name=
+        "a typfun-bound type variable completes in an inner let annotation",
+      ~code="typfun elem -> let x : el¦",
+      ~expect=Some("em"),
+    ),
   ],
 );
 

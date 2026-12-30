@@ -302,7 +302,8 @@ let bound_qualified_aps =
    a type. Where any kind fits, as in an alias's definition, everything
    stands alone. */
 let bound_types =
-    (expects: TypExpectation.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+    (~here: option(Id.t), expects: TypExpectation.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) => {
   let suggest = content =>
     Some({
       content,
@@ -312,6 +313,13 @@ let bound_types =
     ~f=
       fun
       | Ctx.TVarEntry({ kind: Called(_), _ }) => None
+      /* An implicitly quantified type variable inserted for the very token
+         being typed is not already in scope; offering it as an exact match
+         suppresses keywords (`poly `, `rec `, `proof_of `) and bound type
+         variables (`let f : poly elem -> el¦`). */
+      | TVarEntry({ id, written_at: Some(at), _ })
+          when Id.is_implicit(id) && Option.equal(Id.equal, Some(at), here) =>
+        None
       | TVarEntry({ typ_kind, name, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
@@ -360,7 +368,8 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     free_variables(~scope, ~prefix?, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
-  | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
+  | InfoTyp({ expects, user_term, _ }) =>
+    bound_types(~here=IdTagged.place(user_term), expects, ctx)
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
