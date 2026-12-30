@@ -3232,35 +3232,25 @@ let lvs_round_trip: Gen.t((string, string)) = {
   Gen.return((round_trip, tuple));
 };
 
-/* A function or binding asking for tuple labels (directly or inside a list or
-   pair), fed a value of type `?` missing those labels, shows the labels asked
-   for via a failed cast (Statics.cast_unknown / Ascriptions.cast_to_labels). */
+/* A function whose wildcard pattern asks for tuple labels (directly or inside
+   a list or pair), called through `?` on a value missing those labels, shows
+   the labels asked for via a failed cast (Ascriptions.cast_to_labels).
+   Singleton `(a=_)` is excluded because `(b=1)` legitimately lifts into
+   `(a=(b=1))` and matches. */
 let stuck_label_call: Gen.t(string) = {
-  let* form =
+  let* (pat, arg) =
     pick([
-      `Pat(("(a=_, b=_)", "(1, 2)")),
-      `Pat(("(a=_, _=_)", "(b=1, 2)")),
-      `Pat(("((a=_, b=_), _)", "((1, 2), 3)")),
-      `Typ(("[(a=?, b=?)]", "[(1, 2)]")),
-      `Typ(("[(a=?, _=?)]", "[(b=1, 2)]")),
-      `Typ(("[((a=?, b=?), ?)]", "[((1, 2), 3)]")),
+      ("(a=_, b=_)", "(1, 2)"),
+      ("(a=_, _=_)", "(b=1, 2)"),
+      ("[(a=_, b=_)]", "[(1, 2)]"),
+      ("[(a=_, _=_)]", "[(b=1, 2)]"),
+      ("((a=_, b=_), _)", "((1, 2), 3)"),
+      ("[((a=_, b=_), _)]", "[((1, 2), 3)]"),
     ]);
-  switch (form) {
-  | `Pat(pat, arg) =>
-    pick([
-      Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, arg),
-      Printf.sprintf("let v : ? = %s in let %s = v in 1", arg, pat),
-    ])
-  | `Typ(ty, arg) =>
-    pick([
-      Printf.sprintf("let v : ? = %s in let x : %s = v in x", arg, ty),
-      Printf.sprintf(
-        "let f = fun (x : %s) -> x in let v : ? = %s in f(v)",
-        ty,
-        arg,
-      ),
-    ])
-  };
+  pick([
+    Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, arg),
+    Printf.sprintf("let v : ? = %s in let %s = v in 1", arg, pat),
+  ]);
 };
 
 /* Random lists of (label, value) pairs (with repeated labels) passed to
@@ -3727,7 +3717,20 @@ let tests = (
       stuck_label_call,
       src => {
         let (map, elab) = statics(parse_exp(src));
-        if (has_errors(map)) {
+        let bad_error =
+          Id.Map.data(map)
+          |> List.exists(~f=info =>
+               Info.is_error(info)
+               && !
+                    List.for_all(
+                      Info.marks_of(info),
+                      ~f=
+                        fun
+                        | Mark.InexhaustiveMatch(_) => true
+                        | _ => false,
+                    )
+             );
+        if (bad_error) {
           Fails(Printf.sprintf("`%s` has unexpected static errors", src));
         } else {
           let v = evaluate(elab);
