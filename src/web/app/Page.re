@@ -396,8 +396,7 @@ module Update = {
          and the range would hide its probes until the scroll position
          caught up. */
       let model =
-        Store.load()
-        |> Model.keep_environment(~live_rows=false, ~from=model);
+        Store.load() |> Model.keep_environment(~live_rows=false, ~from=model);
       /* In a Probes lesson, the choice to go back to on leaving it. */
       TutorialSlideInit.set_user_autoprobe(
         model.globals.settings.autoprobe_mode,
