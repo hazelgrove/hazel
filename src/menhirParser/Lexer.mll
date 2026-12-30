@@ -31,10 +31,10 @@ let last_token = ref ("", 0)
 let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0)
 
 (* Whether the editor reads two tokens otherwise for the gap between them.
-   Without one, it goes on with a token as long as it can: `x=-1` has the
-   operator `=-`, and `test$_$` is one name. With one, brackets hold a hole:
+   Without one, it goes on with a token as long as it can: `a|=>b` has the
+   operator `|=`, and `test$_$` is one name. With one, brackets hold a hole:
    `[ ]` is a list of one. *)
-let gap_matters ~gap last next =
+let gap_matters ~is_potential_token ~gap last next =
   if gap then
     match last, next with
     | "[", "]" | "{", "}" -> true
@@ -46,7 +46,10 @@ let gap_matters ~gap last next =
       let first =
         if Char.to_int next.[0] < 128 then String.prefix next 1
         else fst (Language.Token.split_nth next 1) in
-      Language.Token.is_potential_token (last ^ first)
+      (* A trigger separates its argument from its neighbours, even in
+         `in^^probe((x))`. Check here, before the weave removes the trigger. *)
+      is_potential_token (last ^ first)
+      && Option.is_none (Language.Token.of_projector_invoke next)
 
 (* Keywords matched after lexing an identifier rather than as rules of their
    own: one more literal rule per keyword overflows ocamllex's transition
@@ -64,7 +67,20 @@ let ident_or_keyword = function
   | "of_prop" | "of_ctx" | "of_jdmt"
   | "of_alfa_exp" | "of_alfa_typ" | "of_alfa_pat" | "of_alfa_tpat" as k ->
       raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
+  (* The byte classes overapproximate Unicode names, including spaces. *)
+  | i when Char.equal i.[0] '$' && not (Language.Token.is_unqualified_var i) ->
+      raise (Failure ("Lex error: invalid dollar name: '" ^ i ^ "'"))
   | i -> IDENT i
+
+(* A word, or `^` and a word, with a character outside ASCII, by what the editor
+   takes it for: `Ćtr` is a constructor, and a word with U+00A0 no name. *)
+let name ~ascii word =
+  let open Language.Token in
+  if String.for_all word ~f:(fun c -> Char.to_int c < 128) then ascii word
+  else if is_livelit word then LIVELIT_IDENT word
+  else if is_unqualified_var word then IDENT word
+  else if is_ctr word then CONSTRUCTOR_IDENT word
+  else raise (Failure ("Lex error: no name for the editor: '" ^ word ^ "'"))
 
 let advance_line lexbuf =
   let pos = lexbuf.lex_curr_p in
@@ -73,6 +89,30 @@ let advance_line lexbuf =
     pos_lnum = pos.pos_lnum + 1
   } in
   lexbuf.lex_curr_p <- pos'
+
+(* The lexer consumes a comment or a string at once. Keep diagnostics for the
+   following token on the correct line (including CRLF input). *)
+let advance_lines lexbuf text =
+  let n = String.length text in
+  let rec lines i count bol =
+    if i >= n then (count, bol) else
+    match text.[i] with
+    | '\r' when i + 1 < n && Char.equal text.[i + 1] '\n' ->
+        lines (i + 2) (count + 1) (i + 2)
+    | '\r' | '\n' -> lines (i + 1) (count + 1) (i + 1)
+    | _ -> lines (i + 1) count bol
+  in
+  let count, bol = lines 0 0 0 in
+  if count > 0 then begin
+    let pos = lexbuf.lex_curr_p in
+    lexbuf.lex_curr_p <- { pos with
+      pos_lnum = pos.pos_lnum + count;
+      pos_bol = pos.pos_cnum - n + bol }
+  end
+
+(* The editor has only `\n` for the end of a line. *)
+let between_quotes s =
+  Util.StringUtil.unix_linebreaks (String.sub s ~pos:1 ~len:(String.length s - 2))
 
 let parse_float_string s = 
   try
@@ -88,12 +128,9 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
-(* As Token.is_string: on one line, and a backslash is a character like any
-   other. The editor writes a line break in a string as `\n`, so a program with
-   a real one is no program that it made, and is left to its own parser. *)
-let string = '"' [^ '"' '\n' '\r']* '"'
-(* Quoted labels stay on one line, matching Token.quoted_label_regexp. *)
-let quoted_label = '`' ([^ '`' '\\' '\n' '\r'] | '\\' [''' '\\'])* '`'
+(* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
+let string = '"' [^ '"']* '"'
+let quoted_label = '`' [^ '`']* '`'
 
 let newline = '\r' | '\n' | "\r\n"
 
@@ -128,13 +165,9 @@ let whitespace = [' ' '\t']+
    the subtraction the fast path would lex that as one IDENT and silently
    disagree with the editor.
 
-   Known divergences, all rooted in the same limitation: ocamllex cannot
-   test the case of a multi-byte character, so a name starting with a
-   non-ASCII UPPERCASE letter is a constructor in the editor but lexes as an
-   identifier here (`Ćtr`), and `^Ć` lexes as a livelit here though the
-   editor requires a non-uppercase start. Unicode whitespace like U+00A0
-   likewise lexes as a name character here, where the editor puts it in
-   neither class. *)
+   ocamllex cannot test the case of a multi-byte character, nor whether it is
+   a blank like U+00A0. So `name` below asks the editor's Token what a word
+   with such a character is. *)
 let cont = ['\128'-'\191']
 let utf8_2 = ['\195'-'\223'] cont | '\194' (cont # ['\191'])
 let utf8_4 = ['\240'-'\244'] cont cont cont
@@ -150,7 +183,9 @@ let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
 (* `'` continues a name but does not start one, as in the editor. *)
 let var_rest = name_rest | '\''
-let identifier = name_start var_rest*
+(* Token.is_unqualified_var also accepts a dollar before a name of
+   either case, even outside derivation quotations. *)
+let identifier = (name_start | '$' (name_start | ['A'-'Z'])) var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
 let ints = ['0'-'9']+
@@ -169,34 +204,14 @@ rule raw_token =
     parse 
     | invalid_face as s { INVALID s }
     | whitespace { raw_token lexbuf }
-    | comment as text {
-        (* The lexer consumes the whole block at once. Keep diagnostics for
-           the following token on the correct line (including CRLF input). *)
-        let n = String.length text in
-        let rec lines i count bol =
-          if i >= n then (count, bol) else
-          match text.[i] with
-          | '\r' when i + 1 < n && Char.equal text.[i + 1] '\n' ->
-              lines (i + 2) (count + 1) (i + 2)
-          | '\r' | '\n' -> lines (i + 1) (count + 1) (i + 1)
-          | _ -> lines (i + 1) count bol
-        in
-        let count, bol = lines 0 0 0 in
-        if count > 0 then begin
-          let pos = lexbuf.lex_curr_p in
-          lexbuf.lex_curr_p <- { pos with
-            pos_lnum = pos.pos_lnum + count;
-            pos_bol = pos.pos_cnum - n + bol }
-        end;
-        raw_token lexbuf
-      }
+    | comment as text { advance_lines lexbuf text; raw_token lexbuf }
     | newline { advance_line lexbuf; raw_token lexbuf }
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
-    | string as s { STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
-    | quoted_label as l { QUOTED_LABEL (String.sub l ~pos:1 ~len:(String.length l - 2)) }
+    | string as s { advance_lines lexbuf s; STRING (between_quotes s) }
+    | quoted_label as l { advance_lines lexbuf l; QUOTED_LABEL (between_quotes l) }
     | projector_invoke as p { PROJECTOR_INVOKE p }
-    | livelit_ident as l { LIVELIT_IDENT l }
+    | livelit_ident as l { name l ~ascii:(fun l -> LIVELIT_IDENT l) }
     | "true" { TRUE }
     | "false" { FALSE }
     | "module" { MODULE }
@@ -299,8 +314,8 @@ rule raw_token =
     | "named_fun" {NAMED_FUN}
     | "poly" {POLY}
     | "rec" {REC}
-    | identifier as i { ident_or_keyword i }
-    | constructor_ident as i { CONSTRUCTOR_IDENT(i)}
+    | identifier as i { name i ~ascii:ident_or_keyword }
+    | constructor_ident as i { name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i) }
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
 
@@ -314,11 +329,11 @@ let spelling_lost text = function
 (* The parser's token, or a failure where a gap, or its lack, makes the editor
    read other tokens than these. After a dot is a label's place, where the
    editor keeps a number as it is spelled. *)
-let token lexbuf =
+let token ~is_potential_token lexbuf =
   let token = raw_token lexbuf in
   let text = lexeme lexbuf in
   let last, last_end = !last_token in
-  if gap_matters ~gap:(lexeme_start lexbuf > last_end) last text then
+  if gap_matters ~is_potential_token ~gap:(lexeme_start lexbuf > last_end) last text then
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
   if String.equal last "." && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));

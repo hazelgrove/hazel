@@ -696,11 +696,26 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | [_, ..._]
       | [] => Id.mk()
       };
-    IdTagged.IdTag.for_value(tag, id);
+    {
+      ...IdTagged.IdTag.for_value(tag, id),
+      ids: MPat.renamed_ids(tag.ids, id),
+    };
   };
   (
-    e => TermTags.exp(~types=TypWalk.once_in_term, fresh, e),
-    ty => TermTags.typ(~types=TypWalk.once, fresh, ty),
+    e =>
+      TermTags.exp(
+        ~types=TypWalk.once_in_term,
+        ~after_pat=Pat.keep_inserted_cast,
+        fresh,
+        e,
+      ),
+    ty =>
+      TermTags.typ(
+        ~types=TypWalk.once,
+        ~after_pat=Pat.keep_inserted_cast,
+        fresh,
+        ty,
+      ),
   );
 };
 
@@ -832,19 +847,13 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find_by_id = (id: Id.t, exp: t): option(t) => {
+let find_subterm = (~f: t => bool, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
   switch (
     map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(rep_id(exp), id)) {
-            raise(M.Found(exp));
-          } else {
-            cont(exp);
-          },
+      ~f_exp=(cont, exp) => f(exp) ? raise(M.Found(exp)) : cont(exp),
       exp,
     )
   ) {
@@ -852,6 +861,9 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   | _ => None
   };
 };
+
+let find_by_id = (id: Id.t): (t => option(t)) =>
+  find_subterm(~f=exp => Id.equal(rep_id(exp), id));
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {

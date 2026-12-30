@@ -452,11 +452,13 @@ module rec Exp: {
           Language.Grammar.Labeled(eq, l, in_ap(e))
         | Unlabeled(e) => Unlabeled(in_ap(e))
       );
-      switch (unmarked(arg).term) {
-      | Language.Grammar.Deferral(_) => deferred_ap(f, [in_ap(arg)])
+      let bare = unmarked(arg);
+      switch (bare.term) {
+      | Language.Grammar.Deferral(_) => deferred_ap(f, [in_ap(bare)])
+      /* The tuple disappears, so the application carries its indication. */
       | Tuple(entries) when List.exists(entries, ~f=entry_is_deferral) => {
           term: DeferredAp(f, List.map(entries, ~f=entry_in_ap)),
-          annotation: false,
+          annotation: bare.annotation,
         }
       | Tuple(_)
       | EmptyHole
@@ -863,7 +865,17 @@ and Typ: {
       | Internal => unknown(Internal)
       | EmptyHole => unknown(Hole(EmptyHole))
       }
-    | TypVar(s) => var(s)
+    /* The lexer gives derivation type names the same token as any
+       other capitalized name. Read them as MakeTerm does. */
+    | TypVar(s) =>
+      switch (Language.BaseAtom.typ_term_of(s)) {
+      | Some(term) =>
+        Language.Grammar.map_typ_annotation(
+          _ => false,
+          Language.Typ.temp(term),
+        )
+      | None => var(s)
+      }
     | ParenTyp(t) => parens(of_menhir_ast(t))
     | TupleType([]) => prod([])
     | TupleType([TupLabelType(_) as tl]) =>
@@ -1090,8 +1102,7 @@ and Typ: {
           constructors,
         );
       SumTyp(sumterms);
-    /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
-    | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
+    | DrvQuoteTy(sort) => TypVar(Language.DrvSort.to_string(sort))
     | Projector(_, t) => of_core(t)
     | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
     };

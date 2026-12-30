@@ -15,7 +15,8 @@ type traversal = {
   any: TermBase.Any.t => TermBase.Any.t,
 };
 
-let traversal = (~types, ~keep_singletons=false, change) => {
+let traversal =
+    (~types, ~keep_singletons=false, ~after_pat=?, ~on_any=?, change) => {
   /* A singleton tuple may be drawn by its only `=`. In that case the
      tuple and the `=` have the same ids. Keep that association only
      within this occurrence, even if another tuple is nested inside. */
@@ -53,7 +54,8 @@ let traversal = (~types, ~keep_singletons=false, change) => {
       }
     );
   let drv = DrvGrammar.map_any_annotation(change);
-  let f_any = (continue, any: TermBase.Any.t) =>
+  let f_any = (continue, any: TermBase.Any.t) => {
+    Option.iter(on_any, ~f=f => f(any));
     switch (any) {
     | Drv(d) => Grammar.Drv(drv(d))
     /* The core sorts have their own callbacks. */
@@ -68,6 +70,7 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     | Label(_)
     | Any () => continue(any)
     };
+  };
   let apply = (map_term, f_exp, f_pat, node) =>
     map_term(
       ~f_exp=?Some(f_exp),
@@ -161,34 +164,40 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     | ModuleExp(_) => e
     };
   }
-  and f_pat = (continue, p: Pat.t): Pat.t => {
+  and f_pat = (continue, original: Pat.t): Pat.t => {
     let p =
-      switch (p.term) {
-      | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
+      switch (original.term) {
+      | Tuple([Labeled(eq, _, _)]) =>
+        visit(continue, original, owns(original, eq))
       /* Only a singleton tuple can own its `=`. All forms are checked below. */
-      | _ => f(continue, p)
+      | _ => f(continue, original)
       };
-    switch (p.term) {
-    | Constructor(c, Some(Some(t))) => {
-        ...p,
-        term: Constructor(c, Some(Some(typ(t)))),
-      }
-    /* As in f_exp. */
-    | Constructor(_, None | Some(None))
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Cons(_)
-    | Var(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => p
+    let p: Pat.t =
+      switch (p.term) {
+      | Constructor(c, Some(Some(t))) => {
+          ...p,
+          term: Constructor(c, Some(Some(typ(t)))),
+        }
+      /* As in f_exp. */
+      | Constructor(_, None | Some(None))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) => p
+      };
+    switch (after_pat) {
+    | Some(after) => after(~original, p)
+    | None => p
     };
   };
   {
@@ -198,15 +207,16 @@ let traversal = (~types, ~keep_singletons=false, change) => {
   };
 };
 
-let exp = (~types, change, e) => traversal(~types, change).exp(e);
+let exp = (~types, ~after_pat=?, change, e) =>
+  traversal(~types, ~after_pat?, change).exp(e);
 
-let typ = (~types, ~keep_singletons=false, change, ty) =>
-  traversal(~types, ~keep_singletons, change).typ(ty);
+let typ = (~types, ~keep_singletons=false, ~after_pat=?, change, ty) =>
+  traversal(~types, ~keep_singletons, ~after_pat?, change).typ(ty);
 
-let iter = (~types, note, any) => {
+let iter = (~types, ~on_any=?, note, any) => {
   let keep = tag => {
     note(tag);
     tag;
   };
-  ignore(traversal(~types, keep).any(any): TermBase.Any.t);
+  ignore(traversal(~types, ~on_any?, keep).any(any): TermBase.Any.t);
 };

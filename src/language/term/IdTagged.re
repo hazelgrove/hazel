@@ -287,6 +287,16 @@ let unwrap = (x: t('a)) => (
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
+let elab_ascription_salt = "elab-ascription";
+let elab_ascription = (inner, term) =>
+  derived(~salt=elab_ascription_salt, rep_id(inner), term);
+
+let is_elab_ascription = (outer, inner) =>
+  Id.equal(
+    rep_id(outer),
+    Id.derive(~salt=elab_ascription_salt, rep_id(inner)),
+  );
+
 /* A value copy, as in Exp.replace_all_ids. */
 let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   incr(built);
@@ -297,6 +307,23 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 };
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
+
+let own_ids = (ids: list(Id.t)): list(Id.t) =>
+  switch (ids) {
+  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | []
+  | [_, ..._] => ids
+  };
+
+let place_of_id = (id: Id.t): option(Id.t) =>
+  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
+
+let place = ({ annotation: { ids, _ }, _ }: t('a)): option(Id.t) =>
+  switch (ids) {
+  | [id, place, ..._] when Id.is_implicit(id) => place_of_id(place)
+  | [id, ..._] => place_of_id(id)
+  | [] => None
+  };
 
 let is_temp = ({ annotation, _ }: t('a)): bool =>
   IdTag.is_temp(annotation);

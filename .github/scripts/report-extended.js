@@ -57,10 +57,15 @@ const kindOf = (tag, detail) => {
   if (/\braised\s+exception\b[\s\S]*\bon\b/.test(detail)) return 'exception';
   return 'crash';
 };
-// Two seeds can shrink to the same counterexample in a different
-// number of steps, which qcheck prints along with it.
+// QuickAndSlow.law splits a slow property into numbered parts "name (k/n)".
+// Strip the part suffix so all parts of one law share a single issue.
+const withoutPart = (name) => name.replace(/ \(\d+\/\d+\)$/, '');
+// Two seeds (or two parts of a split law) can shrink to the same
+// counterexample in a different number of steps, which qcheck prints
+// along with the part name.
 const essence = (detail) =>
   detail
+    .replace(/\b(test `[^`]*?) \(\d+\/\d+\)`/, '$1`')
     .replace(/\s+\(after\s+\d+\s+shrink\s+steps\)/g, '')
     .replace(/\bfailed\s+on\s+\u2265\s*\d+\s+cases/, '');
 const kinds = {
@@ -126,7 +131,7 @@ async function run({ github, context, core, env = process.env, results = 'result
       // the shrunk counterexample actually is.
       const detail = decode(result[2]).trim();
       const group = attr(m[1], 'classname');
-      const name = attr(m[1], 'name');
+      const name = withoutPart(attr(m[1], 'name'));
       const key = `${group} :: ${name}`;
       if (!failing.has(key)) failing.set(key, { group, name, runs: [], found: [] });
       const c = failing.get(key);

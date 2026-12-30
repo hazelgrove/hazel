@@ -2,8 +2,8 @@ open Util;
 
 /* What a correct print keeps of a term: two terms print and read back alike
    when these are the same. What it loses is dropped (parentheses that group, projectors,
-   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type), and what
-   prints alike is written one way. Parentheses that group need no trace of
+   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type, the
+   element type of a list), and what prints alike is written one way. Parentheses that group need no trace of
    their own, as the term's shape has the grouping. The type variables are
    named apart first, as the printer does it, so every name below is the one
    that prints.
@@ -13,7 +13,7 @@ open Util;
 
    Some forms that only elaboration or evaluation makes stay different from
    the form they read back as: the literal `Int(-1)` from the negation of 1,
-   the negation of a float x from `0.0 -. x`, and a constructor held as a
+   the negation of a float x from `-0.0 -. x`, and a constructor held as a
    variable from the constructor. A parser that mixes up two such forms must
    not go unnoticed, so a caller with elaborated or evaluated terms rewrites
    these first. */
@@ -68,19 +68,6 @@ let form = (any: Any.t): Any.t => {
       value,
     );
   };
-
-  let label = (continue, l: Label.t): Label.t =>
-    switch (l.term) {
-    | EmptyHole
-    | MultiHole(_) => continue(l)
-    | Invalid(_)
-    | Label(_)
-    | ExplicitNonlabel =>
-      continue({
-        ...l,
-        annotation: without_token(l.annotation),
-      })
-    };
 
   /* The parentheses of a hole's postfix `(…)` do not group: `A(Int)` is another
      program than `A` and `(Int)` side by side, so they stay. */
@@ -147,6 +134,28 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
+  let label = (continue, l: Label.t): Label.t =>
+    switch (l.term) {
+    | EmptyHole => continue(l)
+    | MultiHole(written) =>
+      let formed = continue(l);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* `continue` only goes to the parts, so it is still a MultiHole. */
+      | _ => formed
+      };
+    | Invalid(_)
+    | Label(_)
+    | ExplicitNonlabel =>
+      continue({
+        ...l,
+        annotation: without_token(l.annotation),
+      })
+    };
+
   let rec exp = (continue, e: Exp.t): Exp.t => {
     let rewrap = (term: Exp.term): Exp.t => {
       term,
@@ -171,8 +180,16 @@ let form = (any: Any.t): Any.t => {
     | TypFun(tp, body, _) => continue(rewrap(TypFun(tp, body, None)))
     | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
     | Constructor(c, _) => rewrap(Constructor(c, None))
+    /* All three list forms carry their element type after elaboration.
+       Only a separate ascription can say it in the text. */
+    | ListLit((xs, _)) => continue(rewrap(ListLit((xs, Typ.unsettled))))
+    | Cons(x, xs, _) => continue(rewrap(Cons(x, xs, Typ.unsettled)))
+    | ListConcat(xs, ys, _) =>
+      continue(rewrap(ListConcat(xs, ys, Typ.unsettled)))
     | BuiltinFun(f) => rewrap(Var(f))
-    | Deferral(_) => rewrap(Deferral(OutsideAp))
+    /* Statics numbers the slots. A `_` in parentheses is no slot. */
+    | Deferral(InAp | InApNth(_)) => rewrap(Deferral(InAp))
+    | Deferral(OutsideAp) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
@@ -190,7 +207,6 @@ let form = (any: Any.t): Any.t => {
     | Invalid(_)
     | Undefined
     | DrvQuote(_)
-    | ListLit(_)
     | Tuple(_)
     | LabelLit(_)
     | Dot(_)
@@ -210,8 +226,6 @@ let form = (any: Any.t): Any.t => {
     | Test(_)
     | HintedTest(_)
     | Filter(Filter(_), _)
-    | Cons(_)
-    | ListConcat(_)
     | Match(_)
     | TupleExtension(_)
     | Asc(_)
@@ -395,6 +409,42 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
+  let mod_ = (continue, m: Mod.t): Mod.t => {
+    let formed: Mod.t = continue(m);
+    switch (m.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
+  let sig_ = (continue, s: Sig.t): Sig.t => {
+    let formed: Sig.t = continue(s);
+    switch (s.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
+  let rul = (continue, r: Rul.t): Rul.t => {
+    let formed: Rul.t = continue(r);
+    switch (r.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
   any
   |> Any.written_apart
   |> Any.map_term(
@@ -403,6 +453,9 @@ let form = (any: Any.t): Any.t => {
        ~f_typ=typ,
        ~f_tpat=tpat,
        ~f_mpat=mpat,
+       ~f_mod=mod_,
+       ~f_sig=sig_,
+       ~f_rul=rul,
        ~f_label=label,
        ~f_eq=without_token,
      );
@@ -412,7 +465,7 @@ let form = (any: Any.t): Any.t => {
    correct print has all the digits it takes to read the same one back. Of the
    annotations, a hole's token counts, as part of what the hole is: `??` and
    `?a`, which are not `?`, and what joins its pieces, an operator
-   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
+   (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
    the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
 let equal: Equality.equality = {
   let hole_token = (ann: IdTagged.IdTag.t) =>

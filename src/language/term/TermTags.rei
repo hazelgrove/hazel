@@ -15,6 +15,8 @@ type type_callback =
 let exp:
   (
     ~types: type_callback => type_callback,
+    ~after_pat:
+      (~original: TermBase.Pat.t, TermBase.Pat.t) => TermBase.Pat.t=?,
     IdTagged.IdTag.t => IdTagged.IdTag.t,
     TermBase.Exp.t
   ) =>
@@ -23,6 +25,8 @@ let typ:
   (
     ~types: type_callback => type_callback,
     ~keep_singletons: bool=?,
+    ~after_pat:
+      (~original: TermBase.Pat.t, TermBase.Pat.t) => TermBase.Pat.t=?,
     IdTagged.IdTag.t => IdTagged.IdTag.t,
     TermBase.Typ.t
   ) =>
@@ -32,6 +36,7 @@ let typ:
 let iter:
   (
     ~types: type_callback => type_callback,
+    ~on_any: TermBase.Any.t => unit=?,
     IdTagged.IdTag.t => unit,
     TermBase.Any.t
   ) =>

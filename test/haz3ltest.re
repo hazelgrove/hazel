@@ -14,6 +14,10 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_EditSequence.tests,
+      Test_HistoryLaw.tests,
+      Test_TextField.tests,
+      Test_CompletionLaw.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
@@ -43,6 +47,7 @@ let suites =
       Test_FormId.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
@@ -70,6 +75,8 @@ let suites =
       Test_TypWalk.tests,
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
+      Test_CaretReveal.tests,
+      Test_AfterLayout.tests,
     ]
     @ Test_Menhir.tests
     @ Test_Unicode.tests
@@ -80,8 +87,12 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_ModulePrinting.tests]
+    @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
+    @ [Test_PrintReadsBack.tests]
     @ Test_ReadBack.tests
+    @ Test_ShownReadsBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests
@@ -105,6 +116,7 @@ let suites =
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
+    @ Test_FormatReading.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
@@ -118,6 +130,7 @@ let suites =
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
     @ Test_TypingOrder.tests
+    @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]

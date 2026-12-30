@@ -282,6 +282,24 @@ let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
     };
   };
 
+let test_printed_quote_sort = () => {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  List.iter(
+    [
+      ("of_alfa_typ $t end", Sort.Drv(Typ)),
+      ("of_alfa_tpat $a end", Sort.Drv(TPat)),
+    ],
+    ~f=((code, expected)) => {
+      let (_, drv) = parse_drv_quote(code);
+      switch (ExpToSegment.any_to_segment(~settings, Drv(drv))) {
+      | [Tile(tile)] =>
+        check(string, code, Sort.show(expected), Sort.show(tile.sort))
+      | _ => failf("expected one abbreviation tile for %s", code)
+      };
+    },
+  );
+};
+
 let test_quoted_vars = () => {
   let cases = [
     ("of_alfa_exp fun x -> (x, 1) end", []),
@@ -858,7 +876,7 @@ let same_program = (z, copy) => {
   String.equal(text(z), text(copy))
   && EditingPrelude.equal_segment(completion(z), completion(copy))
   || QCheck.Test.fail_reportf(
-       "same_program: %S became %S",
+       "same_program: %S became %S (was an unaccepted suggestion copied?)",
        text(z),
        text(copy),
      );
@@ -883,20 +901,14 @@ let same_live_probes = (z, copy: Zipper.t) => {
 let refresh_ids = ((root, text, probes, source)) => {
   let z = program_with(edited_source(~root, text), probes, source);
   let copy = copy_with_suggestion(~root, z, source);
-  (
-    !Selection.is_buffer(copy.selection)
-    || QCheck.Test.fail_report("no suggestion")
-  )
-  && same_program(z, copy)
-  && fresh_ids(z, copy)
-  && same_live_probes(z, copy);
+  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
 };
 
 let prop_refresh_ids =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    "a copy: same text and completion, fresh ids, same live probes, no suggestion",
+    "a copy: same accepted text and completion, fresh ids, same live probes",
     copy_cases,
     refresh_ids,
   );
@@ -1491,8 +1503,21 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("a quotation keeps its single dollar", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "of_jdmt $a end",
+        print_drv(parse_prop("$a")),
+      )
+    ),
     test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
+    test_case(
+      "Printed abbreviations keep their sort",
+      `Quick,
+      test_printed_quote_sort,
+    ),
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
       "parse $foo (longer name) as Quote",
