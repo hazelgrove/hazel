@@ -1980,7 +1980,6 @@ let rec gen_value =
   | Label(_)
   | Projector(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => failwith("gen_value: no values of the type " ++ Typ.show(ty))
