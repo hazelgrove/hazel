@@ -47,7 +47,6 @@ module Shape = {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -106,6 +105,7 @@ module Shape = {
     | Sig(_)
     | MPat(_)
     | Label(_)
+    | Hyp(_)
     | Drv(_)
     | Any () =>
       print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
@@ -132,6 +132,7 @@ module M: Projector = {
     | Some(InfoSig(_))
     | Some(InfoMPat(_))
     | Some(InfoLabel(_))
+    | Some(InfoHyp(_))
     | Some(Secondary(_))
     | None => None
     };
@@ -157,6 +158,7 @@ module M: Projector = {
     | Sig(_)
     | MPat(_)
     | Label(_)
+    | Hyp(_)
     | Drv(_)
     | Any () => None
     };

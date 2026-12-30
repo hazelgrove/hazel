@@ -28,4 +28,3 @@ let replace_exp:
 let find_refls:
   (~info_map: Statics.Map.t, ~env: Environment.t(Exp.t), Exp.t) =>
   list(TermBase.Exp.t);
-let strip_theorems: Exp.t => Exp.t;
