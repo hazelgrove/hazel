@@ -2499,10 +2499,45 @@ let forall_fix_use_sorts_and_wording = () => {
   );
 };
 
+let fun_and_let_invalid_pat = () => {
+  let check_form = (src, expected) => {
+    let groups =
+      info_map_of(src)
+      |> Id.Map.data
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoExp({ user_term: { term: Fun(_) | Let(_), _ }, _ }) =>
+             doc_of(~docs, info)
+             |> Option.map(~f=(d: ET.doc) =>
+                  Web.ExplainThisForm.show_form_id(d.form.id)
+                )
+           | InfoExp(_)
+           | InfoPat(_)
+           | InfoTyp(_)
+           | InfoTPat(_)
+           | InfoMod(_)
+           | InfoSig(_)
+           | InfoMPat(_)
+           | InfoDrv(_)
+           | InfoLabel(_)
+           | Secondary(_) => None
+           }
+         );
+    Alcotest.(check(list(string)))(src, [expected], groups);
+  };
+  check_form("fun 1a -> 1", "(FunctionExp MultiHole)");
+  check_form("let 1a = 1 in 1", "(LetExp MultiHole)");
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "fun and let with invalid patterns explain the invalid pattern",
+      `Quick,
+      fun_and_let_invalid_pat,
+    ),
     Alcotest.test_case(
       "ForallExp, FixFExp, and UseExp use matching child sorts and accurate wording",
       `Quick,

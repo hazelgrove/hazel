@@ -998,7 +998,8 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_empty_hole(~pat_id, ~body_id),
           )
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_multi_hole(~pat_id, ~body_id),
@@ -1121,7 +1122,6 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | Invalid(_)
         | Parens(_)
         | LabelLit(_)
         | Projector(_)
@@ -1191,7 +1191,8 @@ let decide =
            issue... */
         | EmptyHole =>
           leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_) =>
           leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
         | Wild =>
           leveled(
@@ -1318,8 +1319,7 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | LabelLit(_)
-        | Invalid(_) => NoDoc // Shouldn't get hit
+        | LabelLit(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
