@@ -663,6 +663,32 @@ x|},
     (),
   ),
   test_format_seg(
+    ~name="Standalone comment after code keeps its own line",
+    ~width=80,
+    ~input={|1
+# standalone #|},
+    ~expected={|1
+# standalone #|},
+    (),
+  ),
+  test_format_seg(
+    ~name=
+      "Standalone comment between case rules is not pulled onto previous rule",
+    ~width=80,
+    ~input={|case x
+| A => 1
+# about B #
+| B => 2
+end|},
+    ~expected={|case x
+| A =>
+  1
+  # about B #
+| B => 2
+end|},
+    (),
+  ),
+  test_format_seg(
     ~name="Inline comment after infix operator stays after operator",
     ~width=25,
     ~input="1 + # c # 2",

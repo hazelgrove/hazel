@@ -358,6 +358,9 @@ let is_comment = (p: Piece.t): bool =>
    lines (and hence their preceding blank lines). Set per format run. */
 let absorbable_comments: ref(Id.Map.t(unit)) = ref(Id.Map.empty);
 
+let is_standalone_comment = (p: Piece.t): bool =>
+  is_comment(p) && !Id.Map.mem(absorbable_comments^, Piece.id(p));
+
 let classify_trailing_comments = (seg: Segment.t): Id.Map.t(unit) => {
   let rec go = (acc, same_line, seg: Segment.t) =>
     switch (seg) {
@@ -723,6 +726,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
         },
       ])
     | [] => tile_doc
+    | [next, ..._] when is_standalone_comment(next) =>
+      cats([tile_doc, HardBreak, Group(segment_to_doc(s, rest))])
     | _ => cats([tile_doc, Break, Group(segment_to_doc(s, rest))])
     };
 
@@ -924,6 +929,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       | [next, ..._] when is_paren_or_bracket(next) =>
         /* curried application: (f)(x) stays attached */
         cats([delim_doc, segment_to_doc(s, rest)])
+      | [next, ..._] when is_standalone_comment(next) =>
+        cats([delim_doc, HardBreak, Group(segment_to_doc(s, rest))])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
       };
     | _ => fallback()
@@ -940,6 +947,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       | [next, ..._] when is_paren_or_bracket(next) =>
         /* application args stay attached: f@<T>(x), f@<T>@<U> */
         cats([delim_doc, segment_to_doc(s, rest)])
+      | [next, ..._] when is_standalone_comment(next) =>
+        cats([delim_doc, HardBreak, Group(segment_to_doc(s, rest))])
       | _ => cats([delim_doc, Break, Group(segment_to_doc(s, rest))])
       };
     | _ => fallback()
@@ -1311,6 +1320,11 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
       )
     | [next, ..._] when Piece.is_case_rule(next) =>
       seg_loop(s, [Cat(p_doc, HardBreak), ...acc_rev], rest_after)
+    | [next, ..._] when is_standalone_comment(next) =>
+      seg_finish(
+        acc_rev,
+        cats([p_doc, HardBreak, Group(segment_to_doc(s, rest_after))]),
+      )
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
       seg_loop(s, [p_doc, ...acc_rev], rest_after)
     | _ =>
