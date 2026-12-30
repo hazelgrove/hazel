@@ -30,13 +30,18 @@ module Print = {
     show_implicit_quantifiers: true,
   };
 
-  /* User-written terms: an empty hole is shown as nothing. */
+  /* User-written terms: an empty hole is shown as nothing. Use
+     any_to_segment so DynamicErrorHole and Filter(Residue(_)) are stripped
+     by the parenthesizer instead of raising in exp_to_pretty. */
   let term = (term: Any.t): string =>
     term
-    |> ImplicitQuantification.strip_any
-    |> Any.with_types_cut
-    |> Any.written_apart
-    |> ExpToSegment.any_to_pretty(~settings)
+    |> ExpToSegment.any_to_segment(
+         ~settings={
+           ...settings,
+           parenthesization: Structural,
+           show_ascriptions: true,
+         },
+       )
     |> seg(~holes="");
 
   /* [ty], shown in [ctx] among other types, [together] (see Typ.show_vars_in):
