@@ -54,10 +54,34 @@ let db = "module Db : { type T; let get : T -> Int; let put : Int -> T } = { typ
 let views =
   db
   ++ "type Reader(t) = { let get : t -> Int } in type Writer(t) = { let put : Int -> t } in module Read : Reader(Db.T) = Db in module Write : Writer(Db.T) = Db in ";
+let outer_alias = {|type S = { type T; type A = T; module K : { type T = Int; type V = A; let x : V } } in
+module M : S = { type T = Bool; type A = T; module K = { type T = Int; type V = Bool; let x = true } } in
+|};
+
 let programs: list((string, list(row))) = [
   (
     "computed signatures",
     [
+      row(
+        "a nested T cannot capture the T in a sibling alias",
+        outer_alias ++ "M.K.x + 1",
+        Errors(["M.K.x: Expecting type Int but got inconsistent type M.K.V"]),
+      ),
+      row(
+        "the nested alias still names the outer abstract type",
+        outer_alias ++ "let y : M.T = M.K.x in 3",
+        Gives({
+          ty: "Int",
+          value: "3",
+        }),
+      ),
+      row(
+        "the nested alias cannot expose the outer abstract type",
+        outer_alias ++ "let y : S..K..V = 1 in 3",
+        Errors([
+          "V: The signature hides type T. Select it through a module instead",
+        ]),
+      ),
       row(
         "a sibling tuple field supplies the signature argument",
         {|type Box(s) = { type P = (a = s); module I : P..a } in

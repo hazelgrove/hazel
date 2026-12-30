@@ -1023,7 +1023,7 @@ let map_member_refs = (~f: (Grammar.member_ref, t) => t): (t => t) =>
 /* An abstract type can stand directly in this signature (T) or
    behind a module that it binds (B.T). Read the latter as one
    selection, never as a substitution for B's type. */
-let map_dependencies = (~f) => {
+let map_dependencies_at = (~f) => {
   let rec owner = (~call=false, up, sel, labels) =>
     switch (term_of(sel)) {
     | TypeMember({ up: depth, root: ValueRoot(name) }) when depth >= up =>
@@ -1045,7 +1045,7 @@ let map_dependencies = (~f) => {
     ~f=
       (~out, member, ty) =>
         switch (member.root) {
-        | TypeRoot(x) => f(~out, ~call=false, [x], ty)
+        | TypeRoot(x) => f(~up=member.up - out, ~out, ~call=false, [x], ty)
         | ValueRoot(_) => ty
         },
     ~after=
@@ -1053,13 +1053,18 @@ let map_dependencies = (~f) => {
         switch (term_of(ty)) {
         | Path(Select(sel, TypeStep, { term: Label(name), _ })) =>
           switch (owner(up, sel, [name])) {
-          | Some((out, call, path)) => f(~out, ~call, path, ty)
+          | Some((out, call, path)) => f(~up, ~out, ~call, path, ty)
           | None => ty
           }
         | _ => ty
         },
   );
 };
+
+let map_dependencies = (~f) =>
+  map_dependencies_at(~f=(~up as _, ~out, ~call, path, ty) =>
+    f(~out, ~call, path, ty)
+  );
 
 /* Read on its own, an item can still depend on the signature that
    contains it. References bound inside a nested signature stay local. */
@@ -5476,7 +5481,12 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
     | `Supplied(members) => Sig.lookup(members)
     | _ => lookup
     };
-  let read = (~out, ~call, path, source: t) => {
+  let read = (~up, ~out, ~call, path, source: t) => {
+    /* A sibling's definition is in the prefix. Move its free references
+       under the signatures at the use, just as in substitution. Otherwise
+       in {type T; type A=T; module K:{type T=Int; type B=A}} the inner
+       T captures the outer T when A is replaced. */
+    let here = t => up == 0 || !needs_owner(t) ? t : further_in(~by=up, t);
     /* A sibling supplies a definition, never an identity for a
        hidden member. Leave a recursive selection folded at its owner
        or, if independent of that owner, at the signature itself. */
@@ -5536,7 +5546,7 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
     | [name] =>
       switch (owner) {
       | `Signature(self) =>
-        ProdProjection(self, Label.temp(Label(name))) |> temp
+        ProdProjection(here(self), Label.temp(Label(name))) |> temp
       | `Alone
       | `Supplied(_) =>
         switch (lookup(TypeRoot(name))) {
@@ -5544,21 +5554,21 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
         | Missing => source
         | Manifest({ term: ProdProjection(_), _ } as ty)
             when IdTagged.is_temp(ty) => {
-            ...ty,
+            ...here(ty),
             annotation: source.annotation,
           }
-        | Manifest(ty) => ty
+        | Manifest(ty) => here(ty)
         }
       }
     | [name, ...path] =>
       switch (lookup(ValueRoot(name))) {
-      | Manifest(ty) => select(ty, path)
+      | Manifest(ty) => select(here(ty), path)
       | Abstract(_)
       | Missing => source
       }
     };
   };
-  Sig.map_typ(map_dependencies(~f=read), item);
+  Sig.map_typ(map_dependencies_at(~f=read), item);
 }
 and read_items = (~owner, ctx, s): list(Sig.t) =>
   switch (owner) {
