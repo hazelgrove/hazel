@@ -267,6 +267,13 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
     true,
     Option.is_some(ForeignStore.find(id)),
   );
+  /* Reopen the program without the transient store. The first compiled
+     update has only the initializer carried in the reference. */
+  ForeignStore.replace_all(
+    List.filter(ForeignStore.snapshot(), ~f=((key, _)) =>
+      !String.equal(key, id)
+    ),
+  );
   List.iter(
     actions,
     ~f=((label, a)) => {

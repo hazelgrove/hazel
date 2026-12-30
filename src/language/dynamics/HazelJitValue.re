@@ -887,7 +887,16 @@ let prepare_update =
                     diff(to_js(old), value),
                   )
                 | None =>
-                  let old = of_js(~foreign=true, v.types, None, init);
+                  /* After reload the reference still carries a typed Hazel
+                     initializer. JS numbers alone lose the Float/Int distinction. */
+                  let old =
+                    switch (UserLivelitEval.of_foreign_ref(model)) {
+                    | Some((key, original))
+                        when
+                          String.equal(key, id)
+                          && phys_equal(snd(foreign_parts(before)), init) => original
+                    | _ => of_js(~foreign=true, v.types, None, init)
+                    };
                   patch(
                     ~foreign=true,
                     v.types,
