@@ -3,7 +3,7 @@ open Util;
 
 /* The slide owns the program. Panes are views of that program. Their
    order on screen is source order, their most recent focus comes first
-   in ids. A temporarily swallowed item retains its place in ids. */
+   in ids. The open ids name panes. A nested row opens its owner. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   zoom: option(Id.t),
@@ -130,7 +130,7 @@ let project = (w: CodeEditable.Model.t, root, p, s, c: Program.cell) => {
 /* Deleting a delimiter can join cells and typing it again can split
    them. What survives of the open editors, plus what the key inserted,
    must stay visible even when the first token of an item changes. */
-let visible = (s, ids) => {
+let visible = (s, open_) => {
   let shown =
     lazy(
       List.concat_map(s.panes, ~f=((_, p)) =>
@@ -138,7 +138,6 @@ let visible = (s, ids) => {
       )
       |> Id.Set.of_list
     );
-  let open_ = Id.Set.of_list(ids);
   (id, seg) =>
     Id.Set.mem(open_, id)
     || !List.is_empty(s.panes)
@@ -204,16 +203,20 @@ let refresh = (s, whole: CellEditor.Model.t) => {
       focus();
     };
     let wanted = select(s, id);
-    let cells = Program.cells(~keep=visible(s, wanted.ids), p);
-    let extra =
-      List.filter_map(cells, ~f=(c: Program.cell) =>
-        List.mem(wanted.ids, c.id, ~equal=Id.equal) ? None : Some(c.id)
-      );
+    let known = Id.Set.of_list(wanted.ids);
+    let cells = Program.cells(~keep=visible(s, known), p);
+    /* A row might be inside a definition, or two definitions might have
+       joined. Keep focus order only among the panes that actually exist.
+       The surviving pieces, above, reopen an item when it splits again. */
+    let present = List.map(cells, ~f=(c: Program.cell) => c.id);
+    let displayed = Id.Set.of_list(present);
+    let ordered = List.filter(wanted.ids, ~f=Id.Set.mem(displayed));
+    let extra = List.filter(present, ~f=id => !Id.Set.mem(known, id));
     let panes = List.map(cells, ~f=project(w, root, p, wanted));
     {
       layout: w.editor.syntax.measured,
       zoom: s.zoom,
-      ids: wanted.ids @ extra,
+      ids: ordered @ extra,
       panes,
     };
   };

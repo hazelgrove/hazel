@@ -241,7 +241,8 @@ let displayed = (~borders, m) => {
     |> List.filter_mapi(~f=(i, c: Program.cell) =>
          List.mem(s.ids, c.id, ~equal=Id.equal) ? Some((i, c)) : None
        );
-  if (List.length(raw) != List.length(s.panes)) {
+  if (List.length(raw) != List.length(s.panes)
+      || List.length(s.ids) != List.length(s.panes)) {
     QCheck.Test.fail_report("the open ids and displayed panes disagree");
   };
   if (List.is_empty(s.ids)) {
@@ -1153,6 +1154,36 @@ let key_work = () => {
     cells,
   );
 };
+/* Opening a nested row targets its containing pane. Persist that
+   pane once, even after visiting another row and closing it again. */
+let nested_open = (text, ()) =>
+  Test_SaveLeft.with_clean_store(
+    () =>
+      with_slide(
+        text,
+        (m, rows) => {
+          let owner = List.hd_exn(rows);
+          let nested = List.hd_exn(owner.children);
+          let next = List.nth_exn(rows, 1).id;
+          let opened = show(m, nested.id);
+          visible(opened, [owner.id]);
+          let back = step(show(opened, next), act(Close(next)));
+          visible(back, [owner.id]);
+          Editors.Store.save(~autosave=true, back.current.editors);
+          let restored = stack(History.Model.load());
+          List.iter([stack(opened), stack(back), restored], ~f=s =>
+            check(
+              list(string),
+              "only a pane id",
+              [Id.to_string(owner.id)],
+              List.map(s.ids, ~f=id => Id.to_string(id)),
+            )
+          );
+        },
+      ),
+    (),
+  );
+
 let tests = (
   "Cell stack",
   [
@@ -1196,5 +1227,19 @@ let tests = (
       indented,
     ),
     test_case("fold only a term that fits", `Quick, fold_edge),
+    test_case(
+      "open a member from the slide",
+      `Quick,
+      nested_open(
+        "module M = { let a = 1; let b = 2 } in\nlet z = M.a in\nz",
+      ),
+    ),
+    test_case(
+      "open a local let from the slide",
+      `Quick,
+      nested_open(
+        "let f = fun a ->\n  let inner = a + 1 in\n  inner * 2\nin\nf(3)",
+      ),
+    ),
   ],
 );
