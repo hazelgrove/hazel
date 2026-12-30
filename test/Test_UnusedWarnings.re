@@ -2,13 +2,21 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* Extract the set of variable names that have UnusedVar warnings */
+/* Extract all UnusedVar warning names across every node in the map,
+   keeping duplicates on the same node so double warnings are caught. */
 let unused_warnings = (s: Statics.Map.t): list(string) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
-    switch (Info.warnings_of(info)) {
-    | [Pat(UnusedVar(name))] => [name, ...acc]
-    | _ => acc
-    }
+  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    Id.equal(id, Info.id_of(info))
+      ? List.filter_map(
+          Info.warnings_of(info),
+          ~f=
+            fun
+            | Warning.Pat(UnusedVar(name)) => Some(name)
+            | Warning.TPat(_)
+            | Warning.Typ(_) => None,
+        )
+        @ acc
+      : acc
   )
   |> List.sort(~compare=String.compare);
 
@@ -44,6 +52,157 @@ let theorem_binder = (input, name): Info.pat => {
   | None => fail("no pattern info for " ++ name)
   };
 };
+
+/* A generated binding form with known binder names, references, and
+   whether a hole is present in scope. */
+type binding_case = {
+  src: string,
+  expected_unused: list(string),
+};
+
+let collect_all_ids = (exp: Exp.t): Id.Set.t => {
+  let ids = ref(Id.Set.empty);
+  Exp.each_tag(
+    ({ ids: node_ids, _ }) =>
+      ids := List.fold(node_ids, ~init=ids^, ~f=Id.Set.add),
+    exp,
+  );
+  ids^;
+};
+
+/* Every warning id in Statics.Map.warning_ids belongs to the user term. */
+let warnings_belong_to_user_term =
+    (info_map: Statics.Map.t, exp: Exp.t): bool => {
+  let user_ids = collect_all_ids(exp);
+  List.for_all(Statics.Map.warning_ids(info_map), ~f=id =>
+    Id.Set.mem(user_ids, id)
+    || QCheck.Test.fail_reportf(
+         "warning on phantom id %s not in user term",
+         Id.to_string(id),
+       )
+  );
+};
+
+/* No Info node carries the same warning twice. */
+let no_duplicate_warnings_on_a_node = (info_map: Statics.Map.t): bool =>
+  Id.Map.for_alli(info_map, ~f=(~key as id, ~data as info: Info.t) =>
+    if (!Id.equal(id, Info.id_of(info))) {
+      true;
+    } else {
+      let ws = Info.warnings_of(info);
+      let unique =
+        List.dedup_and_sort(ws, ~compare=(a, b) =>
+          String.compare(
+            Warning.show_list_item(a),
+            Warning.show_list_item(b),
+          )
+        );
+      List.length(ws) == List.length(unique)
+      || QCheck.Test.fail_reportf(
+           "duplicate warnings on %s: %s",
+           Id.to_string(id),
+           String.concat(
+             ~sep="; ",
+             List.map(ws, ~f=Warning.show_list_item),
+           ),
+         );
+    }
+  );
+
+let gen_binding_case: QCheck.Gen.t(binding_case) =
+  QCheck.Gen.(
+    let* var = oneof_list(["x", "y", "_x"]);
+    let* used = bool;
+    let* has_hole = bool;
+    let is_wild = String.is_prefix(var, ~prefix="_");
+    let body =
+      switch (used, has_hole) {
+      | (true, true) => Printf.sprintf("(%s, ?)", var)
+      | (true, false) => var
+      | (false, true) => "(1, ?)"
+      | (false, false) => "1"
+      };
+    let warn_var = !is_wild && !used && !has_hole ? [var] : [];
+    oneof_list([
+      /* Plain let */
+      {
+        src: Printf.sprintf("let %s = 1 in %s", var, body),
+        expected_unused: warn_var,
+      },
+      /* Singleton-lifted labeled tuple pattern */
+      {
+        src: Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body),
+        expected_unused: warn_var,
+      },
+      /* Function sugar (including curried + return annotation) */
+      {
+        src: Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body),
+        expected_unused: warn_var,
+      },
+      /* Theorem binder is exempt from unused warnings */
+      {
+        src: Printf.sprintf("theorem %s = true in %s", var, body),
+        expected_unused: [],
+      },
+      /* Invalid pattern application head binds nothing (including under theorem) */
+      {
+        src: Printf.sprintf("theorem %s(p) = true in 0", var),
+        expected_unused: [],
+      },
+      {
+        src:
+          Printf.sprintf(
+            "case 1 | %s(p) => %s | _ => 0 end",
+            var,
+            has_hole ? "?" : used ? "p" : "0",
+          ),
+        expected_unused: !used && !has_hole ? ["p"] : [],
+      },
+      /* Redundant branch keeps its unused-variable warning once */
+      {
+        src: Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body),
+        expected_unused: warn_var,
+      },
+    ]);
+  );
+
+/* UnusedVar warnings match the independent binding/hole specification. */
+let unused_warnings_match_spec = ({ src, expected_unused }: binding_case) => {
+  let exp = AtOnce.exp(src);
+  let map = statics(exp);
+  let actual = unused_warnings(map);
+  let expected = List.sort(~compare=String.compare, expected_unused);
+  warnings_belong_to_user_term(map, exp)
+  && no_duplicate_warnings_on_a_node(map)
+  && (
+    List.equal(String.equal, expected, actual)
+    || QCheck.Test.fail_reportf(
+         "expected unused [%s], got [%s]",
+         String.concat(~sep=", ", expected),
+         String.concat(~sep=", ", actual),
+       )
+  );
+};
+
+let warning_laws =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=300,
+    "unused-variable warnings match bindings, holes, and user-term ids",
+    QCheck.make(~print=c => c.src, gen_binding_case),
+    unused_warnings_match_spec,
+  )
+  @ QuickAndSlow.law(
+      ~quick=30,
+      ~count=400,
+      "every warning in an arbitrary expression lives on a user id without duplicates",
+      QCheck_Util.arb_exp_full(~fuel=3, ()),
+      exp => {
+        let map = statics(exp);
+        warnings_belong_to_user_term(map, exp)
+        && no_duplicate_warnings_on_a_node(map);
+      },
+    );
 
 let tests = (
   "Unused Variable Warnings",
@@ -437,5 +596,6 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
+    ...warning_laws,
   ],
 );

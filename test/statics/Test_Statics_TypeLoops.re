@@ -395,5 +395,87 @@ let tests = (
           )
         )
       ),
+      /* A type alias carries a NonContractive warning iff its recursive
+         definition loops. */
+      QuickAndSlow.law(
+        ~quick=30,
+        ~count=500,
+        "a type alias warns NonContractive iff it loops",
+        QCheck.make(chain, ~print=source),
+        c => {
+          let map = statics_unchecked(parse_menhir_exp(source(c)));
+          let final_ctx =
+            info_where(
+              map,
+              fun
+              | EmptyHole => true
+              /* Only the hole is sought. */
+              | _ => false,
+            ).
+              ctx;
+          let is_non_contractive_warning =
+            fun
+            | Warning.TPat(NonContractive(_)) => true
+            | Warning.Pat(_)
+            | Warning.Typ(_) => false;
+          Id.Map.for_alli(map, ~f=(~key as id, ~data as info) =>
+            switch (info) {
+            | Info.InfoTPat({ user_term, warnings, _ })
+                when Id.equal(id, Info.id_of(info)) =>
+              switch (user_term.term) {
+              | Param(head, _) =>
+                switch (TPat.head_name_of(head)) {
+                | None => true
+                | Some(name) =>
+                  switch (
+                    Ctx.lookup_in_term(final_ctx, name)
+                    |> Option.bind(~f=Ctx.lookup_tvar_entry(final_ctx))
+                  ) {
+                  | Some({ kind: Singleton(def), _ }) =>
+                    /* Only a recursive alias whose own binder is non-contractive
+                       gets the NonContractive warning; a plain alias referring to
+                       an earlier looping alias does not re-warn. */
+                    let rec is_own_rec = (t: Typ.t) =>
+                      switch (t.term) {
+                      | TypAbs(_, body) => is_own_rec(body)
+                      | Rec(tp, _) =>
+                        Option.equal(
+                          String.equal,
+                          Option.map(TPat.tyvar_of_utpat(tp), ~f=TyVar.written),
+                          Some(TyVar.written(name)),
+                        )
+                      | _ => false
+                      };
+                    let expected =
+                      is_own_rec(def)
+                      && Option.is_some(Typ.non_contractive(final_ctx, def));
+                    let actual =
+                      List.exists(warnings, ~f=is_non_contractive_warning);
+                    Bool.equal(expected, actual);
+                  | Some({ kind: Abstract | Called(_), _ })
+                  | None => true
+                  }
+                }
+              | Var(_)
+              | Tuple(_)
+              | Parens(_)
+              | EmptyHole
+              | Invalid(_)
+              | MultiHole(_) => true
+              }
+            | InfoExp(_)
+            | InfoPat(_)
+            | InfoTyp(_)
+            | InfoTPat(_)
+            | InfoMod(_)
+            | InfoSig(_)
+            | InfoMPat(_)
+            | InfoLabel(_)
+            | InfoDrv(_)
+            | Secondary(_) => true
+            }
+          );
+        },
+      ),
     ]),
 );

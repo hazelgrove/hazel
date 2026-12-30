@@ -200,6 +200,16 @@ let sugar_binds_as_fun =
         );
       let law = (what, holds) =>
         holds || QCheck.Test.fail_reportf("not the same: %s", what);
+      let warnings_of = (m: Statics.Map.t): list(string) =>
+        Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+          Id.equal(id, Info.id_of(info))
+            ? List.map(Info.warnings_of(info), ~f=Warning.show_list_item)
+              @ acc
+            : acc
+        )
+        |> List.sort(~compare=String.compare);
+      let m_sugar = statics(sugar);
+      let m_fn = statics(fn);
       law(
         "free_vars",
         List.equal(
@@ -212,6 +222,15 @@ let sugar_binds_as_fun =
       && law(
            "substitution",
            Equality.semantic.exp(substitute(sugar), substitute(fn)),
+         )
+      && law(
+           "statics warnings",
+           List.equal(String.equal, warnings_of(m_sugar), warnings_of(m_fn)),
+         )
+      && law(
+           "statics error count",
+           List.length(Statics.Map.error_ids(m_sugar))
+           == List.length(Statics.Map.error_ids(m_fn)),
          );
     },
   );
