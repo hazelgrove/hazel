@@ -63,7 +63,7 @@ let cls_of_term: Grammar.hyp_term('a) => cls =
 
 let show_cls: cls => string =
   fun
-  | Invalid => "Invalid fact name"
-  | MultiHole => "Broken fact name"
-  | EmptyHole => "Fact name hole"
-  | Var => "Fact name";
+  | Invalid
+  | MultiHole => "Invalid theorem name"
+  | EmptyHole => "Theorem name hole"
+  | Var => "Theorem name";

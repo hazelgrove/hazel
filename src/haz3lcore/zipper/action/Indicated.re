@@ -229,7 +229,7 @@ let ci_of =
    written yet, and what stands around a pattern where a signature needs a name
    (parentheses, projectors, annotations) presents that pattern, which has the
    error. */
-let presented =
+let presented_here =
     (info_map: Language.Statics.Map.t, ci: option(Language.Statics.Info.t))
     : option(Language.Statics.Info.t) =>
   switch (ci) {
@@ -318,6 +318,24 @@ let presented =
     )
   | None => ci
   };
+
+/* Inside a misplaced pattern, present the error on the enclosing theorem
+   name even when the indicated piece has its own pattern or type info. */
+let presented = (info_map, ci) => {
+  let name =
+    Option.bind(ci, ~f=info =>
+      List.find_map(Language.Info.all_ancestors_of(info), ~f=id =>
+        switch (Id.Map.find(info_map, id)) {
+        | Some(Language.Info.InfoHyp({ marks: [ExpectedTheoremName], _ })) as name => name
+        | _ => None
+        }
+      )
+    );
+  switch (name) {
+  | Some(_) => name
+  | None => presented_here(info_map, ci)
+  };
+};
 
 let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)

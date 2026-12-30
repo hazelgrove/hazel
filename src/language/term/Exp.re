@@ -745,6 +745,20 @@ let (replace_all_ids, replace_all_ids_typ) = {
     };
   let fresh_item = (continue, item: Sig.t) =>
     Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
+  /* A misplaced pattern and its theorem name share the same tiles. Keep
+     that link when freshening each occurrence of the result. */
+  let fresh_hyp = (continue, h: Hyp.t) => {
+    let copy: Hyp.t = continue(h);
+    switch (h.term, copy.term) {
+    | (MultiHole([Pat(p)]), MultiHole([Pat(q)]))
+        when Id.equal(Hyp.rep_id(h), Pat.rep_id(p)) =>
+      IdTagged.fast_copy(Pat.rep_id(q), copy)
+    | _ => {
+        ...copy,
+        annotation: fresh(h.annotation),
+      }
+    };
+  };
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
@@ -760,7 +774,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_sig=fresh_item,
         ~f_mpat=fresh_mpat,
         ~f_label=f,
-        ~f_hyp=f,
+        ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         e,
       ),
@@ -775,7 +789,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_sig=f,
         ~f_mpat=fresh_mpat,
         ~f_label=f,
-        ~f_hyp=f,
+        ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         ty,
       ),

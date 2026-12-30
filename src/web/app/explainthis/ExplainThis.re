@@ -928,7 +928,7 @@ let decide =
     ) =>
     message_single(SigModuleDecl.single)
   | Some(InfoMPat(_)) => Prose("Module name")
-  | Some(InfoHyp(_)) => Prose("Fact name")
+  | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
     | (Label(name), Exp(ModuleMember)) =>
