@@ -109,7 +109,13 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 /* The projector's view at the first projector in [source], reporting each
    segment it sends the editor to [on_syntax]. */
 let projector_view =
-    (~on_syntax, ~state=?, info: ProjectorBase.info, p: Piece.projector)
+    (
+      ~on_syntax,
+      ~state=?,
+      ~on_splice=_ => (),
+      info: ProjectorBase.info,
+      p: Piece.projector,
+    )
     : ProjectorBase.View.t => {
   let state =
     Option.value_or_thunk(state, ~default=() =>
@@ -152,7 +158,10 @@ let projector_view =
         _,
         _,
       ) => Virtual_dom.Vdom.Node.none,
-    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_view: id => {
+      on_splice(id);
+      Virtual_dom.Vdom.Node.none;
+    },
     splice_size: _ => Util.Size.zero,
     splices: Segment.direct_splices(p.syntax),
     status: {

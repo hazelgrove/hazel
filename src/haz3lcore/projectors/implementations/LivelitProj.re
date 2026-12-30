@@ -80,7 +80,7 @@ module Shape = {
       (model, seg: Base.segment): option(Base.segment) => {
     let ids = UserLivelit.splice_candidates(model);
     let made = ref(false);
-    let mark = (p: Base.piece) =>
+    let rec mark = (p: Base.piece) =>
       switch (p) {
       | Tile({ children: [inner], _ } as t)
           when Id.Set.mem(ids, t.id) && Tile.has_label(t, ["(", ")"]) =>
@@ -91,13 +91,18 @@ module Shape = {
           made := true;
           Base.Tile({
             ...t,
-            children: [[Piece.mk_splice(inner)]],
+            children: [[Piece.mk_splice(List.map(inner, ~f=mark))]],
           });
         }
-      /* Other pieces keep their syntax. Segment.map_deep visits tile children. */
+      | Tile(t) =>
+        Base.Tile({
+          ...t,
+          children: List.map(t.children, ~f=List.map(~f=mark)),
+        })
+      /* Existing editors and nested projectors own their contents. */
       | _ => p
       };
-    let marked = Segment.map_deep(List.map(~f=mark), seg);
+    let marked = List.map(seg, ~f=mark);
     made^ ? Some(marked) : None;
   };
 

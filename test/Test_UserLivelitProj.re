@@ -205,6 +205,34 @@ let draw_table: list((string, string, string)) = [
 ];
 
 let draw_tests = {
+  /* The outer and inner parens both have ids before statics. Check the
+     actual id requested from the editor, not just the number of cells. */
+  let check_owner = (src, select) => {
+    let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+    let candidates = Segment.direct_splices(p.syntax);
+    check(
+      bool,
+      "more than one candidate",
+      true,
+      List.length(candidates) > 1,
+    );
+    let expected: Base.splice = select(candidates);
+    let requested = ref([]);
+    ignore(
+      Test_LivelitProj.projector_view(
+        ~on_syntax=_ => (),
+        ~on_splice=id => requested := [Id.to_string(id), ...requested^],
+        info,
+        p,
+      ),
+    );
+    check(
+      list(string),
+      "requested exactly the typed slot",
+      [Id.to_string(expected.id)],
+      requested^,
+    );
+  };
   let source = {|let x = 1 in
 let ^r = {
   type Model = SpliceRef;
@@ -275,19 +303,24 @@ let ^rows = {
   let view = fun m -> case m | (r :: _) :: _ => Pure(Splice(r)) | _ => Pure(Text("empty")) end;
   let expand = fun m -> 0
 } in ^^livelit(^rows(([([(x + 2)])])))|};
-        let (p, _) = Test_LivelitProj.info_of_first_projector(src);
-        check(
-          int,
-          "one candidate",
-          1,
-          List.length(Segment.direct_splices(p.syntax)),
-        );
-        check(
-          int,
-          "one nested list editor",
-          1,
-          List.length(H.select(inline(src), ~selector=".livelit-splice")),
-        );
+        check_owner(src, List.last_exn);
+      },
+    ),
+    test_case(
+      "a single splice can hold a list containing parenthesized code",
+      `Quick,
+      () => {
+        let src =
+          String.substr_replace_first(
+            source,
+            ~pattern="^r((x + 2))",
+            ~with_="^r(([(x + 2)]))",
+          )
+          |> String.substr_replace_first(
+               ~pattern="fun m -> case m | SpliceRef((_, v)) => v end",
+               ~with_="fun m -> 0",
+             );
+        check_owner(src, List.hd_exn);
       },
     ),
     test_case(

@@ -399,9 +399,6 @@ let walk_splices = (~runtime=?, ~mk_ref, root, arg: Exp.t): Exp.t => {
       | _ => None
       }
     };
-  /* While reserving syntax, count both existing and newly found cells.
-     Grouping around a model must never cover a cell inside that model. */
-  let cells = ref(0);
   let rec expose = (slot, v: Exp.t): Exp.t =>
     switch (runtime) {
     | Some((strip, write)) =>
@@ -412,10 +409,13 @@ let walk_splices = (~runtime=?, ~mk_ref, root, arg: Exp.t): Exp.t => {
   and descend = (slot, v: Exp.t) =>
     switch (splice_id(v), v.term) {
     | (Some(id), _) when is_ref(slot) => mk_ref(id, v)
-    | (Some(_), _) =>
-      incr(cells);
-      v;
-    | (None, Parens(inner)) =>
+    /* A grouping candidate may itself contain a model. Only the declared
+       slot determines whether it owns the editor or we follow its children. */
+    | (Some(_), Splice(inner)) => {
+        ...v,
+        term: Splice(expose(slot, inner)),
+      }
+    | (_, Parens(inner)) =>
       switch (slot) {
       | ModelSlot(_) when is_ref(slot) => mk_ref(Exp.rep_id(v), v)
       | ModelSlot(_) => {
@@ -423,18 +423,18 @@ let walk_splices = (~runtime=?, ~mk_ref, root, arg: Exp.t): Exp.t => {
           term: Parens(expose(slot, inner)),
         }
       | BeforeTyping =>
-        let before = cells^;
+        /* The same syntax can mean a splice holding a list, or a list
+           holding splices. Keep both ids available until typing. */
         ignore(expose(slot, inner));
         switch (inner.term) {
-        /* A tuple's delimiters only group its fields. Other parens can
-           hold code if no nested or preexisting cell has claimed it. */
-        | Tuple(_) => v
-        | _ when cells^ > before => v
-        | _ =>
-          incr(cells);
-          mk_ref(Exp.rep_id(v), v);
+        | Tuple(_)
+        | Splice(_) => v
+        /* Any other parenthesized expression can be client code. */
+        | _ => mk_ref(Exp.rep_id(v), v)
         };
       }
+    /* splice_id succeeds only for splices and parentheses around them. */
+    | (Some(_), _) => v
     | (None, Tuple(entries)) =>
       switch (fields(slot, List.length(entries))) {
       | None => v
