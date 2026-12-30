@@ -1033,13 +1033,15 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Rule) =>
     switch (triples) {
     | [(_, pat_child, _)] =>
-      cats([
-        shard(0),
-        Space,
-        child_doc(s, pat_child),
-        Space,
-        shard(last_shard_idx),
-      ])
+      Group(
+        cats([
+          shard(0),
+          Space,
+          child_doc(s, pat_child),
+          Space,
+          shard(last_shard_idx),
+        ]),
+      )
     | _ => piece_doc(Tile.to_piece(t))
     }
 
@@ -1245,7 +1247,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
       | _ =>
         Nest(indent_unit, cats([Break, Group(segment_to_doc(s, body))]))
       };
-    let rule_doc = Group(cats([piece_doc(p), body_doc]));
+    let rule_doc = Group(cats([segment_to_doc(s, [p]), body_doc]));
     switch (remaining) {
     | [] => seg_finish(acc_rev, rule_doc)
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
@@ -1253,7 +1255,11 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
 
   /* Dot accessor: keep tight, no space or break */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
+    seg_loop(
+      s,
+      [Cat(segment_to_doc(s, [p]), piece_doc(op)), ...acc_rev],
+      rest,
+    )
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,

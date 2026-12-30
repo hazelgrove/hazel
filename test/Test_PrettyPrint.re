@@ -257,6 +257,28 @@ end|},
 end|},
     (),
   ),
+  test_format_seg(
+    ~name="Case rule pattern is formatted and wrapped",
+    ~width=20,
+    ~input="case x | (  a  ,   b  ) => 1 | (first = 1, second = 2) => 2 end",
+    ~expected=
+      {|case x
+| (a, b) => 1
+| (
+  first = 1,
+  second = 2
+) =>
+  2
+end|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Dot receiver tuple is formatted and wrapped",
+    ~width=20,
+    ~input="(  a = 1 ,  b = 2  ).a",
+    ~expected="(a = 1, b = 2).a",
+    (),
+  ),
 ];
 
 /* === Modules === */
@@ -1183,7 +1205,7 @@ let block_form_body_tests = [
     ~input="case xs | [] => [] | hd::tl => let x = 1 in x + y end",
     ~expected={|case xs
 | [] => []
-| hd::tl =>
+| hd :: tl =>
   let x = 1 in
   x + y
 end|},
