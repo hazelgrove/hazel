@@ -1918,19 +1918,55 @@ let action_tests = [
     "command casts check the result of a bind",
     `Quick,
     () => {
-      let run = (target, body) => {
+      let run = (~model="Int", ~initial="0", target, body) => {
         let value =
           defined_value(
-            {|let ^counter = { type Model = Int; type Action = Int; type Expansion = Int; let init = pure(0); let update = fun m -> fun x -> let hidden : ? = |}
+            {|let ^counter = { type Model = |}
+            ++ model
+            ++ {|; type Action = Int; type Expansion = Int; let init = pure(|}
+            ++ initial
+            ++ {|); let update = fun m -> fun x -> let hidden : ? = |}
             ++ body
             ++ " in let result : "
             ++ target
-            ++ {| = hidden in result; let view = fun m -> Pure(Text("counter")); let expand = fun m -> m } in ^^livelit(^counter(0))|},
+            ++ {| = hidden in result; let view = fun m -> Pure(Text("counter")); let expand = fun m -> 0 } in ^^livelit(^counter(|}
+            ++ initial
+            ++ {|))|},
             "counter",
           );
         let zero = IdTagged.FreshGrammar.Exp.int(0);
         UserLivelitEval.update_effects(value, zero, zero);
       };
+      List.iter(
+        [("JS", "Pure"), ("UpdateCmd", "pure")], ~f=((target, pure)) =>
+        List.iter(
+          [
+            ("(Int, Int)", "(1, 2)", "(1, true)"),
+            ("[Int]", "[1, 2]", "[1, true]"),
+          ],
+          ~f=((typ, good, bad)) => {
+            let attempt = arg =>
+              run(
+                ~model=typ,
+                ~initial=good,
+                target ++ "(" ++ typ ++ ")",
+                pure ++ "(" ++ arg ++ ")",
+              );
+            check(
+              bool,
+              target ++ " accepts " ++ good,
+              true,
+              Result.is_ok(attempt(good)),
+            );
+            check(
+              bool,
+              target ++ " rejects " ++ bad,
+              true,
+              Result.is_error(attempt(bad)),
+            );
+          },
+        )
+      );
       List.iter(
         [
           ("JS(Int)", "Pure(", ")"),

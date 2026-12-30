@@ -245,23 +245,14 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
         Some(model_default)
       | Defined(Some(def)) =>
         let finish = ((model, effects)) =>
-          SpliceStore.write_model(
+          SpliceStore.prepare_model(
             ~ctx,
             ~model_t=ll.model_t,
             ~parse=SpliceCode.parse,
             ~effects,
             ~existing=[],
             model,
-          )
-          |> Result.bind(~f=model =>
-               Language.UserLivelit.closed_model(
-                 ~ctx,
-                 ~model_t=ll.model_t,
-                 model,
-               )
-                 ? Ok(model)
-                 : Error("Initialization did not return a closed model.")
-             );
+          );
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
         |> Result.bind(~f=Language.UserLivelitEval.init_with(~finish))
         |> Result.ok;

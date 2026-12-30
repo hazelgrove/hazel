@@ -748,8 +748,8 @@ module M: Projector = {
                          write(model)
                        )
                      | (new_model, effects) =>
-                       Result.bind(
-                         SpliceStore.write_model(
+                       Result.map(
+                         SpliceStore.prepare_model(
                            ~ctx,
                            ~model_t,
                            ~parse=info.utility.string_to_exp,
@@ -757,12 +757,8 @@ module M: Projector = {
                            ~existing,
                            new_model,
                          ),
-                         ~f=model =>
-                         UserLivelit.closed_model(~ctx, ~model_t, model)
-                           ? Ok(() => write_term(model))
-                           : Error(
-                               "The update did not return closed model data.",
-                             )
+                         ~f=(model, ()) =>
+                         write_term(model)
                        )
                      };
                    switch (

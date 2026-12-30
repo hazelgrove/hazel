@@ -376,6 +376,23 @@ let js_node = (d: Exp.t): option((string, Exp.t)) =>
   | _ => None
   };
 
+/* A cast distributes into evaluated data. A residual ascription in a
+   payload still blocks the command, even inside a tuple or a list. Do
+   not inspect code inside closures, whose casts run on application. */
+let rec blocked_answer = (v: Exp.t) =>
+  switch (v.term) {
+  | Asc(_) => true
+  | Tuple(entries) =>
+    List.exists(entries, ~f=entry => blocked_answer(TupleEntry.value(entry)))
+  | ListLit((items, _)) => List.exists(items, ~f=blocked_answer)
+  | Ap(_, fn, arg) when Option.is_some(Exp.ctr_name(fn)) =>
+    blocked_answer(arg)
+  | Parens(inner)
+  | Closure(_, inner) => blocked_answer(inner)
+  /* Scalars, functions and other opaque values have no evaluated children. */
+  | _ => false
+  };
+
 /* A run of JS(T) that could not take its next step (at a hole): the
    evaluator leaves it as the builtin's call. */
 let rec stopped = (v: Exp.t): bool =>
@@ -487,7 +504,7 @@ let rec walk =
     | None => Error("Expected " ++ member ++ " to answer a command")
     /* A failed cast remains an ascription. Inspect it before unwrapping
        the command payload or applying the next continuation. */
-    | Some(("%Checked", { term: Asc(_), _ })) =>
+    | Some(("%Checked", v)) when blocked_answer(v) =>
       Error("The action returned a value of the wrong type.")
     | Some(("%Checked" | "%Pure", v)) => Ok(Answer(unwrap(v), [], waiting))
     | Some(("%Bind", body)) =>

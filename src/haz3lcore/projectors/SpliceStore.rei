@@ -27,3 +27,15 @@ let write_model:
     Language.Exp.t
   ) =>
   result(Language.Exp.t, string);
+
+/* Validate the assembled model before committing init or update effects. */
+let prepare_model:
+  (
+    ~ctx: Language.Ctx.t,
+    ~model_t: Language.Typ.t,
+    ~parse: string => option(Language.Exp.t),
+    ~effects: list(Language.UserLivelitEval.splice_effect),
+    ~existing: list(string),
+    Language.Exp.t
+  ) =>
+  result(Language.Exp.t, string);

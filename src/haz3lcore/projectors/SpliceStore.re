@@ -150,3 +150,11 @@ let write_model =
     ? Error("Each splice needs its own reference. The model uses one twice.")
     : Ok(written);
 };
+
+let prepare_model = (~ctx, ~model_t, ~parse, ~effects, ~existing, model) =>
+  write_model(~ctx, ~model_t, ~parse, ~effects, ~existing, model)
+  |> Result.bind(~f=model =>
+       UserLivelit.closed_model(~ctx, ~model_t, model)
+         ? Ok(model)
+         : Error("Expected a closed model after writing splices.")
+     );
