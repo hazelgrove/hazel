@@ -301,6 +301,8 @@ let rec of_js =
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Atom(Nat)) => G.Exp.nat(n)
     | Some(Atom(SInt)) => G.Exp.sint(Bigint.to_int_exn(n))
+    | Some(Atom(Int)) => G.Exp.big_int(n)
+    | _ when foreign => unsupported("foreign number needs its Hazel type")
     | _ => G.Exp.big_int(n)
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
