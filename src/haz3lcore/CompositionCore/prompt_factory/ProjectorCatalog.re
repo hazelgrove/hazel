@@ -25,7 +25,7 @@ let livelit_line = (k: ProjectorKind.t): option(string) =>
     )
   | HTML =>
     Some(
-      "Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program. A handler for an event with a payload (`OnInput`, `OnChange`, `OnKeyDown`, `OnClickAt` and the like) takes the payload first and returns such a function, as `OnInput(fun s -> fun h -> Div([], [Text(s)]))`.",
+      "Draws an `Html(m)` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that page to a new page; firing one writes the result back into the program. A handler for an event with a payload (`OnInput`, `OnChange`, `OnKeyDown`, `OnClickAt` and the like) takes the payload first and returns such a function, as `OnInput(fun s -> fun h -> Div([], [Text(s)]))`.",
     )
   | Keybinding =>
     Some(
@@ -43,13 +43,7 @@ let livelit_line = (k: ProjectorKind.t): option(string) =>
 /** The kinds [place_syntax_projector] accepts: what the editor's projector
     menu offers (fold, then [ProjectorKind.livelit_projectors]), by [ProjectorKind.name]. */
 let menu_kind_names: list(string) =
-  List.map(
-    ~f=ProjectorKind.name,
-    Util.ListUtil.dedup([
-      ProjectorKind.Fold,
-      ...ProjectorKind.livelit_projectors,
-    ]),
-  );
+  List.map(ProjectorKind.menu_kinds, ~f=ProjectorKind.name);
 
 let menu_kind_names_text: string = String.concat(~sep=", ", menu_kind_names);
 

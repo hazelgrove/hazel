@@ -291,6 +291,11 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
 let tests = (
   "SlideErrors",
   [
+    test_case(
+      "the projector counter adds no errors to the three intentional examples",
+      `Quick,
+      docs_have_the_errors_meant(~only="reference/projectors"),
+    ),
     /* One slide with a part for its errors: the folder takes over a second. */
     test_case(
       "the reference slide of tuples has the errors meant",

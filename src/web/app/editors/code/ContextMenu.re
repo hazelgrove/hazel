@@ -345,14 +345,10 @@ module Projectors = {
         ~elaborated: Language.Exp.t,
       )
       : list(ProjectorCore.Kind.t) => {
-    let fold_applicable =
-      is_applicable(z, info_map, ~elaborated, Fold) |> Option.to_list;
-    let livelit_applicable =
-      List.filter_map(
-        ~f=is_applicable(z, info_map, ~elaborated),
-        ProjectorCore.Kind.livelit_projectors,
-      );
-    ListUtil.dedup(fold_applicable @ livelit_applicable);
+    List.filter_map(
+      ProjectorCore.Kind.menu_kinds,
+      ~f=is_applicable(z, info_map, ~elaborated),
+    );
   };
 
   let actions_data =

@@ -37,6 +37,8 @@ let livelit_projectors: list(t) = [
   Color,
 ];
 
+let menu_kinds = Util.ListUtil.dedup([Fold, ...livelit_projectors]);
+
 /* Refractors are like probes - additive decorations, not syntax-replacing */
 let refractors: list(t) = [Probe, Statics];
 let is_refractor = (kind: t) => List.mem(refractors, kind, ~equal);

@@ -77,9 +77,28 @@ let program_names = (env, msg: Exp.t): list(string) =>
     Option.is_none(Environment.lookup(env, x))
   );
 
-/* Why a msg, or the handler that makes one, made nothing: the names only
-   the program defines, if it or the HTML it was applied to uses any, as
-   that is what to change; else err. */
+/* Applying a message evaluates computed labels in the page argument,
+   but creating a function does not run its body. Do not blame a name
+   used only by a dormant handler. Keep the surrounding scopes intact
+   for free_vars. A payload handler runs before it even receives a page. */
+let page_names = (env, html) =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Fun(_)
+        | TypFun(_) => {
+            ...e,
+            term: EmptyHole,
+          }
+        /* Only function bodies are opaque here. All other enclosing
+           expressions must let the traversal reach nested functions. */
+        | _ => continue(e)
+        },
+    html,
+  )
+  |> program_names(env);
+
 let failure =
     (
       ~env=Builtins.env_init,
@@ -91,9 +110,7 @@ let failure =
   switch (
     Util.ListUtil.dedup(
       program_names(env, code)
-      @ Option.value_map(html, ~default=[], ~f=html =>
-          program_names(env, html)
-        ),
+      @ Option.value_map(html, ~default=[], ~f=html => page_names(env, html)),
     )
   ) {
   | [] => err
@@ -102,29 +119,26 @@ let failure =
     ++ String.concat(~sep=", ", names)
   };
 
-/* A string of the new HTML as a literal can write it: a line break as \n,
-   as TextAreaProj writes it, and no double quote, which a string literal
-   cannot hold. Error names the first string that cannot be written. */
+/* Ordinary Hazel string tokens keep line breaks literally. Converting a
+   newline to backslash-n would change the value when the box redraws. */
 let writable_strings = (html: Exp.t): result(Exp.t, string) => {
   let quoted = ref(None);
-  let html =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Atom(String(s)) when String.contains(s, '"') =>
-            if (Option.is_none(quoted^)) {
-              quoted := Some(s);
-            };
-            e;
-          | Atom(String(s)) => {
-              ...e,
-              term: Atom(String(StringUtil.escape_linebreaks(s))),
-            }
-          | _ => continue(e)
-          },
-      html,
-    );
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Atom(String(s)) =>
+          if (Option.is_none(quoted^) && String.contains(s, '"')) {
+            quoted := Some(s);
+          };
+          e;
+        /* Only string atoms supply literal text. Every other form, including
+           future containers, must delegate so nested literals are checked. */
+        | _ => continue(e)
+        },
+    html,
+  )
+  |> ignore;
   switch (quoted^) {
   | None => Ok(html)
   | Some(s) =>
@@ -160,12 +174,59 @@ let builtin_issue = (statics, name) =>
     }
   };
 
-let check_handler = (info: info, handler: Exp.t) =>
-  List.find_map(Exp.free_vars(handler), ~f=name =>
-    builtin_issue(info.statics, name)
-  );
+/* All handlers here start as syntax. Elaborate only the one about to
+   fire, before either a payload or the page is applied. Local aliases are
+   resolved and recursive names bound by FixF before we inspect free names.
+   Livelit handlers, by contrast, have already run through elaboration. */
+let prepare_handler = (info: info, handler: Exp.t) => {
+  let ctx =
+    switch (info.statics) {
+    | Some(ci) => Info.ctx_of(ci)
+    | None => Builtins.ctx_init(Some(Int))
+    };
+  /* The page is a syntax value, so don't insert casts around its
+     destructuring patterns. Only a local type alias or a recursive
+     binding needs the elaborated form of its scope. */
+  let elaborated = lazy(fst(Statics.mk(CoreSettings.on, ctx, handler)));
+  let prepare = e =>
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), Lazy.force(elaborated))) {
+    | Some(ci) => ci.elab_term
+    | None => e
+    };
+  let prepared =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TyAlias(_) => prepare(e)
+          | Let(p, def, _) =>
+            let (p, def) = SugaredLet.desugar(p, def);
+            let names = Pat.bound_vars(p);
+            List.exists(Exp.free_vars(def), ~f=x =>
+              List.mem(names, x, ~equal=String.equal)
+            )
+              ? prepare(e) : continue(e);
+          /* Other syntax can already run as written. */
+          | _ => continue(e)
+          },
+      handler,
+    );
 
-/* A computed label runs while the page argument is evaluated. Remove
+  switch (
+    List.find_map(Exp.free_vars(prepared), ~f=name =>
+      builtin_issue(info.statics, name)
+    )
+  ) {
+  | Some(reason) => Error(reason)
+  | None => Ok(prepared)
+  };
+};
+
+/* Only this syntax projector lacks the enclosing runtime environment.
+   A livelit evaluating a program definition needs that definition's
+   lexical environment and must not inherit this builtin-only fallback.
+
+   A computed label runs while the page argument is evaluated. Remove
    shadowed builtins from that environment. A dormant handler may refer
    to one without reading it, so its neighbour can still fire. */
 let page_env = (statics, html) => {
@@ -184,11 +245,110 @@ let page_env = (statics, html) => {
   };
 };
 
+/* Init accepts incomplete source for editing. A rewrite must also draw
+   at the root. Reuse the renderer with inert callbacks so its acceptance
+   rules stay in sync, including its marked holes for individual children. */
+let drawable = result =>
+  Option.is_some(
+    HazelDOM.read(
+      {
+        inject: _ => Effect.Ignore,
+        no_msg: (_, _) => Effect.Ignore,
+        prepare_handler: h => Ok(h),
+      },
+      result,
+    ),
+  );
+
+/* Evaluation removes nested projectors. A part the handler returns still
+   has its source id until evaluation gives the result fresh ids. Carry its
+   wrappers with it, even if it moved. An equal literal written elsewhere
+   is a different part and must not acquire that projector. */
+let restore_projectors = (html: Exp.t) => {
+  let wrappers = ref(Id.Map.empty);
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        switch (e.term) {
+        | Projector(_) =>
+          let inner = Exp.strip_wrappers(e);
+          let key = Exp.rep_id(inner);
+          if (!Id.Map.mem(wrappers^, key)) {
+            wrappers := Id.Map.set(wrappers^, ~key, ~data=e);
+          };
+        /* Only a projector supplies a wrapper to carry over. */
+        | _ => ()
+        };
+        continue(e);
+      },
+    html,
+  )
+  |> ignore;
+  if (Id.Map.is_empty(wrappers^)) {
+    Fn.id;
+  } else {
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          /* Evaluation did not enter a dormant handler body. */
+          | Projector(_) => e
+          /* Restore only unchanged values originating in a wrapper. */
+          | _ =>
+            switch (Id.Map.find(wrappers^, Exp.rep_id(e))) {
+            | Some(source) when Exp.fast_equal_ignoring_list_types(source, e) => source
+            | Some(_)
+            | None => continue(e)
+            }
+          },
+      _,
+    );
+  };
+};
+
+/* A captured recursive function may have been substituted into a new
+   handler. Its internal fixpoint cannot be written as a source variable.
+   The fixpoint on a let definition stays in scope and prints as that let. */
+let escaped_fixpoints = html => {
+  let names = ref([]);
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | FixF(p, _, _) =>
+          names := Pat.bound_vars(p) @ names^;
+          e;
+        | Let(p, def, body) =>
+          continue({
+            ...e,
+            term: Let(p, Exp.unfix(def, p), body),
+          })
+        /* All other expressions may contain a captured function. */
+        | _ => continue(e)
+        },
+    html,
+  )
+  |> ignore;
+  Util.ListUtil.dedup(names^);
+};
+
 let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) => {
   let env = page_env(statics, html);
-  switch (HazelDOM.msg_of(~env, msg, html)) {
+  switch (
+    HazelDOM.msg_of(
+      ~env,
+      ~before_freshen=restore_projectors(html),
+      msg,
+      html,
+    )
+  ) {
   | Ok(result) when is_html(result) =>
-    switch (unbound_names(~statics, ~before=html, result)) {
+    switch (
+      escaped_fixpoints(result)
+      @ unbound_names(~statics, ~before=html, result)
+    ) {
+    | [] when !drawable(result) =>
+      Error("it made HTML the projector cannot draw")
     | [] => writable_strings(result)
     | names =>
       Error(
@@ -221,20 +381,7 @@ let not_html = (html: Exp.t): string =>
    edit that breaks it takes the projector off; None only if a
    non-expression got here. */
 let html_of = (info: info): option(Exp.t) =>
-  switch (info.utility.seg_to_term(info.syntax)) {
-  | Some(Exp(e)) => Some(e)
-  | Some(Pat(_))
-  | Some(Typ(_))
-  | Some(TPat(_))
-  | Some(Rul(_))
-  | Some(Mod(_))
-  | Some(Sig(_))
-  | Some(MPat(_))
-  | Some(Label(_))
-  | Some(Drv(_))
-  | Some(Any ())
-  | None => None
-  };
+  Option.bind(info.utility.seg_to_term(info.syntax), ~f=Any.is_exp);
 
 /* Why the box draws no HTML, or why the last msg wrote nothing. */
 let message = (text: string): Node.t =>
@@ -255,19 +402,10 @@ module M: Projector = {
     | Written;
 
   let init = (any: Any.t): option(model) =>
-    switch (any) {
-    | Exp(e) when is_html(e) => Some(None)
-    | Exp(_)
-    | Pat(_)
-    | Typ(_)
-    | TPat(_)
-    | Rul(_)
-    | Mod(_)
-    | Sig(_)
-    | MPat(_)
-    | Label(_)
-    | Drv(_)
-    | Any () => None
+    switch (Any.is_exp(any)) {
+    | Some(e) when is_html(e) => Some(None)
+    | Some(_)
+    | None => None
     };
 
   let focusable = Focusable.non;
@@ -293,29 +431,51 @@ module M: Projector = {
     switch (html_of(info)) {
     | None => View.mk(Node.none)
     | Some(html) =>
+      /* All listeners from one drawing share the writes they have sent.
+         A child and a parent may both handle one click before the next
+         drawing. Even two effects constructed together must read the
+         current HTML in dispatch order, when each effect runs. */
+      let current = ref(html);
+      let marked = ref(Option.is_some(model));
       let refuse = why =>
-        local(Refused("The handler put nothing in the program: " ++ why));
-      let inject = msg => {
-        switch (commit(~statics=?info.statics, msg, html)) {
-        | Ok(new_html) =>
-          let write =
-            parent(
-              SetSyntax(info.utility.exp_to_seg(~inline=true, new_html)),
-            );
-          switch (model) {
-          /* The message an earlier msg left goes once one writes. */
-          | Some(_) => Effect.Many([local(Written), write])
-          | None => write
-          };
-        | Error(why) => refuse(why)
-        };
-      };
+        Effect.lazy_(
+          lazy(
+            {
+              marked := true;
+              local(
+                Refused("The handler put nothing in the program: " ++ why),
+              );
+            }
+          ),
+        );
+      let inject = msg =>
+        Effect.lazy_(
+          lazy(
+            switch (commit(~statics=?info.statics, msg, current^)) {
+            | Ok(new_html) =>
+              let write =
+                parent(
+                  SetSyntax(
+                    info.utility.exp_to_syntax(~inline=true, new_html),
+                  ),
+                );
+              current := new_html;
+              if (marked^) {
+                marked := false;
+                Effect.Many([local(Written), write]);
+              } else {
+                write;
+              };
+            | Error(why) => refuse(why)
+            }
+          ),
+        );
       /* A payload handler is applied before its msg is: one that fails
          there says why in the box too. */
       let dom = {
         HazelDOM.inject,
-        check_handler: check_handler(info),
-        no_msg: (handler, err) => refuse(failure(~html, handler, err)),
+        prepare_handler: prepare_handler(info),
+        no_msg: (handler, err) => refuse(failure(handler, err)),
       };
       switch (HazelDOM.read(dom, html)) {
       | Some(drawn) =>

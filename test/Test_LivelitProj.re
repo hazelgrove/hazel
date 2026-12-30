@@ -111,36 +111,15 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
   let model =
     LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
-  LivelitProj.M.view({
-    model,
-    info,
-    local: _ => Ui_effect.Ignore,
-    parent: action => {
-      switch (action) {
-      | SetSyntax(segment) => on_syntax(segment)
-      | SampleFocus(_)
-      | Probe(_)
-      | Remove
-      | Escape(_)
-      | EscapeToLineEnd(_)
-      | JoinTextLines(_)
-      | FocusById(_) => fail("unexpected action from the livelit")
-      };
-      Ui_effect.Ignore;
-    },
-    view_typ: ProjectorStubs.view_typ,
-    view_seg: ProjectorStubs.view_seg,
-    status: {
-      kind: p.kind,
-      sort: Exp,
-      editor_active: true,
-      indication: None,
-      selected: false,
-      error: false,
-      warning: false,
-    },
-    core_settings: CoreSettings.on,
-  }).
+  LivelitProj.M.view(
+    ProjectorStubs.syntax_args(
+      ~kind=p.kind,
+      ~model,
+      ~info,
+      ~local=ignore,
+      ~on_syntax,
+    ),
+  ).
     inline
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
 };

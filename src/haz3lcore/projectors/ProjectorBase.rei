@@ -15,6 +15,8 @@ type utility = {
   /* Whether implicit quantifiers / type instantiations are shown */
   show_implicit_quantifiers: bool,
   exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
+  /* Write an expression back with its full type annotations. */
+  exp_to_syntax: (~inline: bool, Language.Exp.t) => Base.segment,
   label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
   seg_to_string: Base.segment => string,
   lift_syntax:

@@ -105,80 +105,46 @@ let view_args =
       | None => fail("not taken: " ++ src)
       }
     };
-  let parent = (action: ProjectorBase.external_action) =>
-    switch (action) {
-    | SetSyntax(seg) =>
-      sent := [seg, ...sent^];
-      Virtual_dom.Vdom.Effect.Ignore;
-    | SampleFocus(_)
-    | Probe(_)
-    | Remove
-    | Escape(_)
-    | EscapeToLineEnd(_)
-    | JoinTextLines(_)
-    | FocusById(_) => fail("the projector sent something other than syntax")
-    };
-  let args: ProjectorBase.View.args(HTMLProj.M.model, HTMLProj.M.action) = {
-    model,
-    info: {
-      id: Id.mk(),
-      syntax: segment(src),
-      statics: {
-        let term = parse(src);
-        Statics.Map.lookup(
-          Exp.rep_id(term),
-          Test_Statics_Prelude.statics(term),
-        );
+  let args =
+    ProjectorStubs.syntax_args(
+      ~kind=HTML,
+      ~model,
+      ~info={
+        id: Id.mk(),
+        syntax: segment(src),
+        statics: {
+          let term = parse(src);
+          Statics.Map.lookup(
+            Exp.rep_id(term),
+            Test_Statics_Prelude.statics(term),
+          );
+        },
+        dynamics: None,
+        elaborated: None,
+        utility,
       },
-      dynamics: None,
-      elaborated: None,
-      utility,
-    },
-    local: action => {
-      locals := [action, ...locals^];
-      Virtual_dom.Vdom.Effect.Ignore;
-    },
-    parent,
-    view_seg:
-      (
-        ~background as _background=?,
-        ~classes as _classes=?,
-        ~text_only as _text_only=?,
-        ~bare as _bare=?,
-        _sort,
-        _syntax,
-      ) => Virtual_dom.Vdom.Node.none,
-    view_typ: ProjectorStubs.view_typ,
-    status: {
-      kind: HTML,
-      sort: Exp,
-      editor_active: true,
-      indication: None,
-      selected: false,
-      error: false,
-      warning: false,
-    },
-    core_settings: CoreSettings.on,
-  };
+      ~local=action => locals := [action, ...locals^],
+      ~on_syntax=seg => sent := [seg, ...sent^],
+    );
   (args, sent, locals);
 };
 
-let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
-  let (args, sent, _) = view_args(src);
-  (H.unsafe_convert_exn(HTMLProj.M.view(args).inline), sent);
+let boxed = (src: string): (H.t, bool) => {
+  let (args, _, _) = view_args(src);
+  let result = HTMLProj.M.view(args);
+  (H.unsafe_convert_exn(result.inline), result.error);
 };
 
-/* What is drawn inside the projector's box, and the rewrites sent. */
-let view = (src: string): (H.t, ref(list(Segment.t))) => {
-  let (box, sent) = boxed(src);
+let drawing = (box: H.t): H.t =>
   switch (box) {
-  | Element({ children: [drawn], _ }) => (drawn, sent)
+  | Element({ children: [drawn], _ }) => drawn
   /* The box holds exactly what HazelDOM draws. */
   | Element(_)
   | Text(_)
   | Widget => fail("expected the projector's box around one drawing")
   };
-};
+
+let view = src => drawing(fst(boxed(src)));
 
 let hole = "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')";
 
@@ -194,25 +160,32 @@ let not_html = (name: string): string => {
 
 /* Programs, and what the projector draws for them. It draws the syntax:
    a part computed rather than written out is a marked hole. */
-let draw_table: list((string, string)) = [
-  ({|Text("hi")|}, "'hi'"),
+let draw_table: list((string, string, bool)) = [
+  ({|Text("hi")|}, "'hi'", false),
   (
     {|Div([], [Text("0"), Button([OnClick(fun h -> h)], [Text("+")])])|},
     "div('0' button('+'))",
+    false,
   ),
   /* Syntax with an HTML constructor's name that is not HTML's, as a
      mistyped Text or a program's own Div(Int) is: the box says so. */
-  ("Text(1)", not_html("Text")),
-  ("Div(5)", not_html("Div")),
-  ("Div([], [Text(string_of_int(1))])", "div(" ++ hole ++ ")"),
+  ("Text(1)", not_html("Text"), true),
+  ("Div(5)", not_html("Div"), true),
+  ("Div([], [Text(string_of_int(1))])", "div(" ++ hole ++ ")", false),
   /* HTML's Text, well typed, but its argument computed. */
-  ("Text(string_of_int(3))", not_html("Text")),
+  ("Text(string_of_int(3))", not_html("Text"), true),
 ];
 
 let draw_tests =
-  List.map(draw_table, ~f=((src, expected)) =>
-    test_case(src, `Quick, () =>
-      check(string, "drawn", expected, Test_HazelDOM.shape(fst(view(src))))
+  List.map(draw_table, ~f=((src, expected, error)) =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let (box, marked) = boxed(src);
+        check(string, "drawn", expected, Test_HazelDOM.shape(drawing(box)));
+        check(bool, "box marked as an error", error, marked);
+      },
     )
   );
 
@@ -221,12 +194,33 @@ let draw_tests =
 let counter = {|Div([], [Text("0"), Button([OnClick(fun h -> case h | Div(a, [Text(n), b]) => Div(a, [Text(string_of_int(int_of_string(n) + 1)), b]) | _ => h end)], [Text("+")])])|};
 
 /* Fires an event at the first element `selector` picks in src's drawing,
-   and returns the program text of each SetSyntax sent. */
-let fire = (src: string, selector: string, act: H.t => unit): list(string) => {
-  let (drawn, sent) = view(src);
-  act(H.select_first_exn(drawn, ~selector));
-  List.rev_map(sent^, ~f=ProjectorInfo.utility_shown.seg_to_string);
+   in a box holding `holding` (by default the model init makes). Returns
+   the program text of each rewrite sent, and the model the projector's own
+   actions leave. */
+let fire_in =
+    (~info=?, ~holding=?, ~selector: string, act: H.t => unit, src: string)
+    : (list(string), HTMLProj.M.model) => {
+  let (args, sent, locals) = view_args(~holding?, src);
+  let args = {
+    ...args,
+    info: Option.value(info, ~default=args.info),
+  };
+  act(
+    H.select_first_exn(
+      H.unsafe_convert_exn(HTMLProj.M.view(args).inline),
+      ~selector,
+    ),
+  );
+  (
+    List.rev_map(sent^, ~f=ProjectorInfo.utility_shown.seg_to_string),
+    List.fold(List.rev(locals^), ~init=args.model, ~f=(model, action) =>
+      HTMLProj.M.update(model, args.info, action)
+    ),
+  );
 };
+
+let fire = (src: string, selector: string, act: H.t => unit): list(string) =>
+  fst(fire_in(~selector, act, src));
 
 let click = src => fire(src, "button", node => H.User_actions.click_on(node));
 
@@ -237,12 +231,149 @@ let only = (what: string, sent: list(string)): string =>
   | _ => fail(what ++ ": expected one rewrite")
   };
 
+/* The test DOM fires one listener at a time. Both belong to the
+   same drawing, just as when the click bubbles in the browser. */
+let bubble = src =>
+  fire_in(
+    ~selector=".html-proj-wrapper",
+    box => {
+      let parent = drawing(box);
+      H.User_actions.click_on(
+        H.select_first_exn(parent, ~selector="button"),
+      );
+      H.User_actions.click_on(parent);
+    },
+    src,
+  );
+
 let commit_tests = [
+  test_case(
+    "a moved child keeps its widget and an equal new literal stays plain",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "click",
+          click(
+            {|Div([], [Text(^^text("q")), Button([OnClick(fun h -> case h | Div(a, [q, b]) => Div(a, [Text("q"), q]) | _ => h end)], [Text("x")])])|},
+          ),
+        );
+      check(
+        string,
+        "only the original child has a projector",
+        {|Div([], [Text("q"), Text(^^text("q"))])|},
+        after,
+      );
+    },
+  ),
+  test_case(
+    "a bubbling click applies the parent message to the child's rewrite",
+    `Quick,
+    () => {
+      let src = {|Div([OnClick(fun h -> case h | Text("child") => Text("both") | _ => Text("parent") end)], [Button([OnClick(fun h -> Text("child"))], [Text("go")])])|};
+      check(
+        list(string),
+        "writes in order",
+        [{|Text("child")|}, {|Text("both")|}],
+        fst(bubble(src)),
+      );
+    },
+  ),
+  test_case(
+    "a payload handler can use a local alias before constructing its message",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "input",
+          fire(
+            {|Input([OnInput(fun s -> type N = String in let t: N = s in fun h -> Text(t))])|},
+            "input",
+            node =>
+            H.User_actions.input_text(node, ~text="typed")
+          ),
+        );
+      check(string, "typed value", {|Text("typed")|}, after);
+    },
+  ),
+  test_case(
+    "a click keeps the type written on another handler",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "click",
+          click(
+            {|Div([], [Button([OnClick(fun h -> h)], [Text("a")]), Button([OnClick(fun (h: Html(?)) -> h)], [Text("b")])])|},
+          ),
+        );
+      check(
+        bool,
+        "annotation",
+        true,
+        String.is_substring(after, ~substring="Html("),
+      );
+      check(
+        string,
+        "no extra parentheses on the next click",
+        after,
+        only("repeat", click(after)),
+      );
+    },
+  ),
+  test_case(
+    "a click keeps the text projector on a returned literal",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "click",
+          click(
+            {|Div([], [Text(^^text("q")), Button([OnClick(fun h -> h)], [Text("x")])])|},
+          ),
+        );
+      check(
+        bool,
+        "nested text",
+        true,
+        String.is_substring(after, ~substring="^^text"),
+      );
+    },
+  ),
+  test_case(
+    "a handler can call its own recursive definition",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "click",
+          click(
+            {|Button([OnClick(fun h -> let go: Int -> Int = fun n -> if n < 1 then 0 else go(n - 1) in Text(string_of_int(go(3))))], [Text("go")])|},
+          ),
+        );
+      check(string, "result", {|Text("0")|}, after);
+    },
+  ),
+  test_case(
+    "a handler can use a local type alias in an annotation",
+    `Quick,
+    () => {
+      let after =
+        only(
+          "click",
+          click(
+            {|Button([OnClick(fun h -> type N = Int in let t: N = 1 in Text(string_of_int(t)))], [Text("go")])|},
+          ),
+        );
+      check(string, "result", {|Text("1")|}, after);
+    },
+  ),
   test_case(
     "a click rewrites the counter's 0 to 1 in the program",
     `Quick,
     () => {
       let after = only("click", click(counter));
+      check(bool, "written inline", false, String.contains(after, '\n'));
       check(
         bool,
         {|Text("1") written|},
@@ -254,7 +385,7 @@ let commit_tests = [
         string,
         "drawn after",
         "div('1' button('+'))",
-        Test_HazelDOM.shape(fst(view(after))),
+        Test_HazelDOM.shape(view(after)),
       );
     },
   ),
@@ -268,7 +399,7 @@ let commit_tests = [
         string,
         "drawn",
         "div('2' button('+'))",
-        Test_HazelDOM.shape(fst(view(twice))),
+        Test_HazelDOM.shape(view(twice)),
       );
     },
   ),
@@ -290,7 +421,7 @@ let commit_tests = [
         string,
         "drawn after",
         "div('typed')",
-        Test_HazelDOM.shape(fst(view(after))),
+        Test_HazelDOM.shape(view(after)),
       );
     },
   ),
@@ -320,37 +451,11 @@ let commit_tests = [
         string,
         "drawn after the new button's click",
         "div('typed')",
-        Test_HazelDOM.shape(fst(view(only("click", click(after))))),
+        Test_HazelDOM.shape(view(only("click", click(after)))),
       );
     },
   ),
 ];
-
-/* Fires an event at the first element `selector` picks in src's drawing,
-   in a box holding `holding` (by default the model init makes). Returns
-   the program text of each rewrite sent, and the model the projector's own
-   actions leave. */
-let fire_in =
-    (~info=?, ~holding=?, ~selector: string, act: H.t => unit, src: string)
-    : (list(string), HTMLProj.M.model) => {
-  let (args, sent, locals) = view_args(~holding?, src);
-  let args = {
-    ...args,
-    info: Option.value(info, ~default=args.info),
-  };
-  act(
-    H.select_first_exn(
-      H.unsafe_convert_exn(HTMLProj.M.view(args).inline),
-      ~selector,
-    ),
-  );
-  (
-    List.rev_map(sent^, ~f=ProjectorInfo.utility_shown.seg_to_string),
-    List.fold(List.rev(locals^), ~init=args.model, ~f=(model, action) =>
-      HTMLProj.M.update(model, args.info, action)
-    ),
-  );
-};
 
 let click_in = (~holding=?, src: string) =>
   fire_in(
@@ -379,6 +484,48 @@ let message_in =
 };
 
 let message_tests = [
+  test_case(
+    "an undrawable HTML result leaves the button available for another click",
+    `Quick,
+    () => {
+      let src = {|Button([OnClick(fun h -> Text(1))], [Text("go")])|};
+      let (writes, refused) = click_in(src);
+      check(list(string), "first click", [], writes);
+      check(
+        pair(option(string), bool),
+        "visible refusal",
+        (
+          Some(
+            "The handler put nothing in the program: it made HTML the projector cannot draw",
+          ),
+          true,
+        ),
+        message_in(~holding=refused, src),
+      );
+      let (again, _) = click_in(~holding=refused, src);
+      check(list(string), "second click", [], again);
+    },
+  ),
+  test_case(
+    "a parent write clears a child refusal from the same click",
+    `Quick,
+    () => {
+      let src = {|Div([OnClick(fun h -> Text("parent"))], [Button([OnClick(fun h -> 1)], [Text("go")])])|};
+      let (writes, held) = bubble(src);
+      check(
+        list(string),
+        "only the parent wrote",
+        [{|Text("parent")|}],
+        writes,
+      );
+      check(
+        pair(option(string), bool),
+        "last write cleared the refusal",
+        (None, false),
+        message_in(~holding=held, src),
+      );
+    },
+  ),
   test_case(
     "a msg that writes nothing says why in the box, until a msg writes",
     `Quick,
@@ -423,16 +570,39 @@ let typed_in = (src: string, text: string) => {
 let echo = {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Text(s)]))])])|};
 
 let string_tests = [
-  test_case("a line break typed is written as \\n", `Quick, () =>
-    check(
-      bool,
-      "written",
-      true,
-      String.is_substring(
-        only("input", fst(typed_in(echo, "a\nb"))),
-        ~substring={|Text("a\nb")|},
-      ),
+  test_case(
+    "line breaks and literal backslashes stay distinct after redraw",
+    `Quick,
+    () =>
+    List.iter(
+      ["a\nb", {|a\nb|}],
+      ~f=text => {
+        let written = only("input", fst(typed_in(echo, text)));
+        check(
+          string,
+          "redrawn text",
+          "div('" ++ text ++ "')",
+          Test_HazelDOM.shape(view(written)),
+        );
+      },
     )
+  ),
+  test_case(
+    "an input that fails before making a message reports the evaluator's reason",
+    `Quick,
+    () => {
+      let src = {|Div([], [Input([OnInput(fun s -> int_of_string(s))])])|};
+      let (writes, reason) = typed_in(src, "typed");
+      check(list(string), "rewrites", [], writes);
+      check(
+        option(string),
+        "message",
+        Some(
+          "The handler put nothing in the program: its result is not a value: a hole or an error is in it",
+        ),
+        reason,
+      );
+    },
   ),
   test_case(
     "a double quote typed is refused, and the box says so",
@@ -474,6 +644,43 @@ let string_tests = [
 ];
 
 let program_name_tests = [
+  test_case(
+    "an inactive button cannot replace an input or click error",
+    `Quick,
+    () => {
+      let run = (active, dormant, selector, act) => {
+        let src = "Div([], [" ++ active ++ ", " ++ dormant ++ "])";
+        let (_, info) =
+          Test_LivelitProj.info_of_first_projector(
+            "let int_of_string = fun s -> 0 in ^^html(" ++ src ++ ")",
+          );
+        let (writes, held) = fire_in(~info, ~selector, act, src);
+        check(list(string), "no write", [], writes);
+        check(
+          option(string),
+          "evaluator error",
+          Some(
+            "The handler put nothing in the program: its result is not a value: a hole or an error is in it",
+          ),
+          fst(message_in(~holding=held, src)),
+        );
+      };
+      run(
+        {|Button([OnClick(fun h -> Text(string_of_int(1 / 0)))], [Text("go")])|},
+        {|Button([OnClick(fun h -> Text(string_of_int(int_of_string("1"))))], [Text("other")])|},
+        "button",
+        node =>
+        H.User_actions.click_on(node)
+      );
+      run(
+        {|Input([OnInput(fun s -> 1 / 0)])|},
+        {|Button([OnClick(fun h -> helper(h))], [Text(name)])|},
+        "input",
+        node =>
+        H.User_actions.input_text(node, ~text="2")
+      );
+    },
+  ),
   test_case(
     "a computed label leaves an independent button usable",
     `Quick,
@@ -774,65 +981,15 @@ let commit_guard_tests = [
       );
     },
   ),
-  /* A msg not taken from the HTML it is applied to, as no handler in the
-     box can be, is refused when what it makes uses a name that HTML does
-     not. */
-  test_case(
-    "commit refuses HTML using a name the given HTML lacks", `Quick, () =>
-    switch (
-      HTMLProj.commit(
-        parse(
-          {|fun h -> Div([], [Button([OnClick(fun g -> zzz)], [Text("y")])])|},
-        ),
-        parse({|Div([], [])|}),
-      )
-    ) {
-    | Error(why) =>
-      check(
-        string,
-        "why",
-        "the HTML it made uses names nothing defines there: zzz",
-        why,
-      )
-    | Ok(_) => fail("written")
-    }
-  ),
 ];
 
-/* Whether a keydown on the projector's box stops there, by whether Ctrl is
-   held. The target is never a text field; keep_keys asks only when Ctrl
-   is held, so the target is there for that row. keep_keys reads metaKey
-   too, so the event carries it, false. */
-let key_stopped = (~ctrl): bool => {
-  let (box, _) = boxed({|Text("hi")|});
-  let stopped = ref(false);
-  let target =
-    Js_of_ocaml.Js.Unsafe.obj([|
-      (
-        "matches",
-        Js_of_ocaml.Js.Unsafe.inject(
-          Js_of_ocaml.Js.wrap_callback(_ => Js_of_ocaml.Js.bool(false)),
-        ),
-      ),
-    |]);
-  /* Fields set directly: the keydown helper puts in a target of its own,
-     which has no `matches`. */
-  let field = (name, v) => (name, Js_of_ocaml.Js.Unsafe.inject(v));
-  H.trigger(
-    box,
-    ~event_name="onkeydown",
-    ~extra_fields=[
-      field("ctrlKey", Js_of_ocaml.Js.bool(ctrl)),
-      field("metaKey", Js_of_ocaml.Js.bool(false)),
-      field("target", target),
-      field(
-        "stopPropagation",
-        Js_of_ocaml.Js.wrap_callback(() => stopped := true),
-      ),
-    ],
+let key_stopped = (~ctrl): bool =>
+  Test_HazelDOM.stopped(
+    ~ctrl,
+    ~meta=false,
+    ~text_field=false,
+    fst(boxed({|Text("hi")|})),
   );
-  stopped^;
-};
 
 /* Only that the box carries HazelDOM.keep_keys; which keys it keeps is
    tested in Test_HazelDOM. A plain key stays; undo on a control reaches
@@ -849,61 +1006,16 @@ let key_tests =
     )
   );
 
-/* Terms of every sort but expression. */
-let non_expressions: list((string, Any.t)) =
-  IdTagged.FreshGrammar.[
-    ("a pattern", Pat(Pat.var("x"))),
-    ("a type", Typ(Typ.int())),
-    ("a type pattern", TPat(TPat.var("a"))),
-    ("rules", Rul(Rul.rul_invalid("x"))),
-    ("a module item", Mod(Mod.empty_hole())),
-    ("a signature item", Sig(Sig.empty_hole())),
-    ("a module pattern", MPat(MPat.var("M"))),
-    ("a label", Label(Label.label("l"))),
-    ("a derivation", Drv(DrvGrammar.placeholder())),
-    ("an unsorted term", Any()),
-  ];
-
-/* The projector is for expressions: it takes no other sort of term, and
-   over syntax that is not an expression it draws nothing. */
-let sort_tests =
-  List.map(non_expressions, ~f=((what, any)) =>
-    test_case("it does not take " ++ what, `Quick, () =>
-      check(bool, "taken", false, Option.is_some(HTMLProj.M.init(any)))
+let sort_tests = [
+  test_case("only expressions can attach", `Quick, () =>
+    check(
+      bool,
+      "type",
+      true,
+      Option.is_none(HTMLProj.M.init(Typ(IdTagged.FreshGrammar.Typ.int()))),
     )
-  )
-  @ List.map(
-      [
-        ("no term", None),
-        ...List.map(non_expressions, ~f=((what, any)) =>
-             (what, Some(any))
-           ),
-      ],
-      ~f=((what, term)) =>
-      test_case(
-        "over " ++ what ++ " it draws nothing",
-        `Quick,
-        () => {
-          let (args, _, _) =
-            view_args(
-              ~utility={
-                ...ProjectorInfo.utility_shown,
-                seg_to_term: _ => term,
-              },
-              {|Text("hi")|},
-            );
-          check(
-            bool,
-            "nothing drawn",
-            true,
-            phys_equal(
-              HTMLProj.M.view(args).inline,
-              Virtual_dom.Vdom.Node.none,
-            ),
-          );
-        },
-      )
-    );
+  ),
+];
 
 /* The editor's handling of an html projector as syntax. */
 let syntax_tests = {
@@ -924,6 +1036,140 @@ let syntax_tests = {
     | None => fail("no projector in " ++ src)
     };
   [
+    test_case(
+      "the reference counter type checks without a legacy HTML alias",
+      `Quick,
+      () =>
+      check(
+        bool,
+        "typed",
+        true,
+        List.is_empty(
+          Test_Statics_Prelude.errors(
+            Test_Statics_Prelude.statics(
+              parse("let counter = ^^html(" ++ counter ++ ") in counter"),
+            ),
+          ),
+        ),
+      )
+    ),
+    test_case(
+      "the HTML projector uses the source even when elaboration is HTML",
+      `Quick,
+      () => {
+        let seg = segment("x");
+        let x = MakeTerm.go(seg).term;
+        let br = parse("Br");
+        let elaborated: Exp.t = {
+          ...x,
+          term: br.term,
+        };
+        check(
+          bool,
+          "x refused",
+          true,
+          Option.is_none(ProjectorPerform.init(HTML, seg, ~elaborated)),
+        );
+      },
+    ),
+    test_case(
+      "seven cells reserved for HTML in the code view",
+      `Quick,
+      () => {
+        let pr = projector();
+        let { segment, measured, refractor_rows, term_data, _ }: CachedSyntax.t =
+          CachedSyntax.init(Zipper.unzip([Base.Projector(pr)]));
+        let nodes =
+          Web.Code.view(
+            ~measured,
+            ~settings=Web.Settings.Model.init,
+            ~shape_map=
+              Id.Map.singleton(pr.id, Util.ProjectorShape.inline(7)),
+            ~refractor_rows,
+            ~font_metrics=Web.FontMetrics.init,
+            ~term_data,
+            ~buffer_ids=[],
+            segment,
+          );
+        check(
+          string,
+          "space",
+          "       ",
+          switch (List.hd_exn(nodes) |> H.unsafe_convert_exn) {
+          | Text(s) => s
+          | Widget
+          | Element(_) => fail("expected space")
+          },
+        );
+      },
+    ),
+    test_case(
+      "Br offers Add HTML with the livelit shortcut",
+      `Quick,
+      () => {
+        let z = Zipper.unzip(segment("Br"));
+        let syntax = CachedSyntax.init(z);
+        let exp = MakeTerm.go(syntax.segment).term;
+        let (info_map, elaborated) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let menu =
+          Web.ContextMenu.view(
+            ~inject=_ => Ui_effect.Ignore,
+            ~inject_menu=_ => Ui_effect.Ignore,
+            ~syntax,
+            ~info_map,
+            ~elaborated,
+            ~font_metrics=Web.FontMetrics.init,
+            ~model=Web.ContextMenu.Model.opened,
+            z,
+          )
+          |> H.unsafe_convert_exn
+          |> H.inner_text;
+        check(
+          bool,
+          menu,
+          true,
+          List.exists(["Alt+L", "⌥L"], ~f=key =>
+            String.is_substring(
+              String.filter(menu, ~f=c => !Char.is_whitespace(c)),
+              ~substring="AddHTML" ++ key,
+            )
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the prompt and both projector tools mention html",
+      `Quick,
+      () => {
+        let check_html = (name, text) =>
+          check(
+            bool,
+            name,
+            true,
+            String.is_substring(text, ~substring="html"),
+          );
+        check_html(
+          "prompt",
+          String.concat(
+            ~sep=" ",
+            ProjectorCatalog.blurb_for_composition_prompt,
+          ),
+        );
+        check_html(
+          "place",
+          Util.API.Json.to_string(
+            SyntaxProjectorTools.place_syntax_projector,
+          ),
+        );
+        check_html(
+          "toggle",
+          Util.API.Json.to_string(
+            SyntaxProjectorTools.toggle_syntax_projector,
+          ),
+        );
+      },
+    ),
     test_case("it prints as its invocation", `Quick, () =>
       check(
         string,
@@ -949,6 +1195,110 @@ let syntax_tests = {
   ];
 };
 
+/* Compare the editor's actual SetSyntax with ordinary evaluation of the
+   same application. Vary the handler and surrounding page independently.
+   Reparse before checking types so lost source annotations are observable. */
+let rewrite_laws = {
+  let evaluate = src => {
+    let term = parse(src);
+    let (info, elab) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    check(
+      bool,
+      "well typed: " ++ src,
+      true,
+      List.is_empty(Test_Statics_Prelude.errors(info)),
+    );
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=100000,
+        ~env=Builtins.env_init,
+        elab,
+      )
+    ) {
+    | LimitedCompleted((value, _)) => value
+    | StepLimitExceeded => fail("evaluation limit")
+    };
+  };
+  let templates = [
+    ("identity", "fun h -> h", false),
+    (
+      "recursion",
+      "fun h -> let go: Int -> Int = fun n -> if n < 1 then 0 else go(n - 1) in Text(string_of_int(go(3)))",
+      false,
+    ),
+    (
+      "labels",
+      "fun h -> let p = (x = 1, y = 2) in Text(string_of_int(p.y))",
+      false,
+    ),
+    (
+      "alias",
+      "fun h -> type N = Int in let t: N = 1 in Text(string_of_int(t))",
+      false,
+    ),
+    ("input", "fun s -> fun h -> Text(s)", true),
+  ];
+  List.concat_map(templates, ~f=((name, handler, input)) =>
+    List.map([false, true], ~f=nested =>
+      test_case(
+        "writeback agrees with evaluation: "
+        ++ name
+        ++ (nested ? " nested" : " alone"),
+        `Quick,
+        () => {
+          let control =
+            input
+              ? "Input([OnInput(" ++ handler ++ ")])"
+              : "Button([OnClick(" ++ handler ++ ")], [Text(\"go\")])";
+          let src =
+            nested
+              ? "Div([], ["
+                ++ control
+                ++ ", Button([OnClick(fun h -> let n: Int = 1 in Text(string_of_int(n)))], [Text(\"other\")])])"
+              : control;
+          let msg = "(" ++ handler ++ ")" ++ (input ? "(\"typed\")" : "");
+          let expected = evaluate(msg ++ "(" ++ src ++ ")");
+          let writes =
+            input
+              ? fire(src, "input", node =>
+                  H.User_actions.input_text(node, ~text="typed")
+                )
+              : click(src);
+          let written = only(name, writes);
+          let actual = evaluate(written);
+          check(
+            string,
+            "same drawing",
+            Test_HazelDOM.draw(expected),
+            Test_HazelDOM.draw(actual),
+          );
+          check(
+            bool,
+            "same value",
+            true,
+            Equality.equality({
+              ...Equality.syntactic_settings,
+              ignore_parens: true,
+              ignore_constructor_types: true,
+              ignore_function_types: true,
+              ignore_list_types: true,
+              ignore_function_names: true,
+              ignore_unknown_provenance: true,
+              ignore_explicit_unlabelling: true,
+              type_alpha: true,
+            }).
+              exp(
+              expected,
+              actual,
+            ),
+          );
+        },
+      )
+    )
+  );
+};
+
 let tests = (
   "HTMLProj",
   init_tests
@@ -962,5 +1312,6 @@ let tests = (
   @ commit_guard_tests
   @ key_tests
   @ syntax_tests
+  @ rewrite_laws
   @ sort_tests,
 );

@@ -15,6 +15,7 @@ type t =
   | Keybinding
   | Color;
 let livelit_projectors: list(t);
+let menu_kinds: list(t);
 let is_refractor: t => bool;
 let shows_samples_per_call: t => bool;
 let name: t => string;

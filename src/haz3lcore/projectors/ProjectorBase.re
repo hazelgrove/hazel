@@ -38,6 +38,8 @@ type utility = {
   /* Convert an expression to a segment that shows it. A long type in it can be
    * cut (Typ.cut_to_show), so syntax with types in it is set by lift_syntax. */
   exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
+  /* Write an expression back with its full type annotations. */
+  exp_to_syntax: (~inline: bool, Exp.t) => Base.segment,
   /* Convert a label to a segment, in backticks if its name needs them */
   label_to_seg: (~inline: bool, Label.t) => Base.segment,
   seg_to_string: Base.segment => string,

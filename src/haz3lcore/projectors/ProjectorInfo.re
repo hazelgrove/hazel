@@ -26,14 +26,17 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
   /* The same for syntax that goes into the program. */
-  let term_to_syntax = (inline, any) =>
+  let term_to_syntax = (~keep_ascriptions=false, inline, any) => {
+    let settings = seg_settings(~inline);
     ExpToSegment.any_to_segment(
       ~settings={
-        ...seg_settings(~inline),
+        ...settings,
         cut_types: false,
+        show_ascriptions: keep_ascriptions || settings.show_ascriptions,
       },
       any,
     );
+  };
   let lift_syntax =
       (inline, fn: Any.t => Any.t, seg: Base.segment): option(Base.segment) => {
     switch (seg |> seg_to_term) {
@@ -59,6 +62,8 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   {
     show_implicit_quantifiers,
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
+    exp_to_syntax: (~inline, exp) =>
+      term_to_syntax(~keep_ascriptions=true, inline, Exp(exp)),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),

@@ -60,7 +60,7 @@ let box: Int = ^^text("\nmalicious") in
 #    to new HTML; a click puts the new HTML in the   #
 #    program in its place. Click + to count:         #
 
-let counter: HTML = ^^html(Div([], [Text("0"),
+let counter = ^^html(Div([], [Text("0"),
   Button([OnClick(fun h -> case h
     | Div(a, [Text(n), b]) =>
       Div(a, [Text(string_of_int(int_of_string(n) + 1)), b])

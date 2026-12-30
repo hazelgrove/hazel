@@ -47,7 +47,10 @@ let evaluate_counting_work_limited:
   option(((Exp.t, EvaluatorState.t), int));
 
 let evaluate_and_limit:
+  /* Restore source information on a substituted result while its ids
+     still identify the original subterms. */
   (
+    ~before_freshen: Exp.t => Exp.t=?,
     ~step_limit: int,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,

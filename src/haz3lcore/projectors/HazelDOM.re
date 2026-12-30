@@ -16,8 +16,8 @@ open IdTagged.FreshGrammar;
 /* Where a fired handler's msg goes, and what a handler that makes none
    does, given the handler and why. */
 type t = {
-  /* Check the original handler before applying even its first argument. */
-  check_handler: DHExp.t => option(string),
+  /* Prepare the original handler before applying even its first argument. */
+  prepare_handler: DHExp.t => result(DHExp.t, string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
 };
@@ -64,17 +64,30 @@ let valid_message = msg =>
    program defines fails, though the statics, which see the program,
    accept it. */
 let msg_of =
-    (~env=Builtins.env_init, handler: DHExp.t, payload: DHExp.t)
-    : result(DHExp.t, string) =>
+    (
+      ~env=Builtins.env_init,
+      ~before_freshen=Fn.id,
+      handler: DHExp.t,
+      payload: DHExp.t,
+    )
+    : result(DHExp.t, string) => {
+  /* Check the evaluated value before restoring any source widgets.
+     A Projector itself is syntax that still has an evaluation step. */
+  let finished = ref(false);
   try(
     switch (
       Evaluator.evaluate_and_limit(
         ~step_limit=handler_step_limit,
+        ~before_freshen=
+          msg => {
+            finished := valid_message(msg);
+            finished^ ? before_freshen(msg) : msg;
+          },
         ~env,
         Exp.ap(Forward, handler, payload),
       )
     ) {
-    | LimitedCompleted((msg, _)) when valid_message(msg) => Ok(msg)
+    | LimitedCompleted((msg, _)) when finished^ => Ok(msg)
     | LimitedCompleted(_) =>
       Error("its result is not a value: a hole or an error is in it")
     | StepLimitExceeded =>
@@ -87,6 +100,7 @@ let msg_of =
   ) {
   | exn => Error(Exn.to_string(exn))
   };
+};
 
 /* As before, OnSubmit prevents navigation. Other listeners leave both
    browser actions alone unless a successful OnCustom asks otherwise. */
@@ -103,9 +117,9 @@ let response = d => {
 };
 
 let with_handler = (dom: t, handler, run) =>
-  switch (dom.check_handler(handler)) {
-  | Some(reason) => dom.no_msg(handler, reason)
-  | None => run()
+  switch (dom.prepare_handler(handler)) {
+  | Error(reason) => dom.no_msg(handler, reason)
+  | Ok(prepared) => run(prepared)
   };
 
 let send = (~custom=false, dom: t, name, handler, payload) => {
@@ -113,8 +127,8 @@ let send = (~custom=false, dom: t, name, handler, payload) => {
     prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
     dom.no_msg(handler, reason);
   };
-  with_handler(dom, handler, () =>
-    switch (msg_of(handler, payload)) {
+  with_handler(dom, handler, prepared =>
+    switch (msg_of(prepared, payload)) {
     | Error(reason) => error(reason)
     | Ok(msg) when !custom => dom.inject(msg)
     | Ok(result) =>
@@ -132,7 +146,7 @@ let send = (~custom=false, dom: t, name, handler, payload) => {
 };
 
 let on_msg = (dom: t, h: DHExp.t) =>
-  with_handler(dom, h, () =>
+  with_handler(dom, h, h =>
     if (valid_message(h)) {
       dom.inject(h);
     } else {

@@ -193,7 +193,7 @@ let rec shape = (node: H.t): string => {
 
 let ignore_msgs: HazelDOM.t = {
   HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
-  check_handler: _ => None,
+  prepare_handler: h => Ok(h),
   no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
 };
 
@@ -650,7 +650,7 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
           sent := [msg, ...sent^];
           Virtual_dom.Vdom.Effect.Ignore;
         },
-        check_handler: _ => None,
+        prepare_handler: h => Ok(h),
         no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
       },
       html,
@@ -1808,6 +1808,41 @@ let strip_tests = {
   );
 };
 
+let stopped = (~ctrl, ~meta, ~text_field, node) => {
+  let stopped = ref(false);
+  let target =
+    Js.Unsafe.obj([|
+      (
+        "matches",
+        Js.Unsafe.inject(
+          Js.wrap_callback(selector =>
+            Js.bool(
+              text_field
+              && String.equal(
+                   Js.to_string(selector),
+                   "textarea:read-write, input:read-write, [contenteditable]:read-write",
+                 ),
+            )
+          ),
+        ),
+      ),
+    |]);
+  H.trigger(
+    node,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("ctrlKey", Js.Unsafe.inject(Js.bool(ctrl))),
+      ("metaKey", Js.Unsafe.inject(Js.bool(meta))),
+      ("target", Js.Unsafe.inject(target)),
+      (
+        "stopPropagation",
+        Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+      ),
+    ],
+  );
+  stopped^;
+};
+
 /* The box's own keydown handler, fired with a fake event (no DOM): its
    target answers the selector in_text_field asks as the browser would, a
    slider (a range input) is not read-write and a text input is. So these
@@ -1816,50 +1851,16 @@ let strip_tests = {
    selector is pinned whole, so an edit to it fails here; whether a
    browser classifies it as meant is for a browser run. */
 let keep_keys_tests = {
-  let stopped = (~ctrl, ~meta, ~text_field) => {
-    let stopped = ref(false);
-    let target =
-      Js.Unsafe.obj([|
-        (
-          "matches",
-          Js.Unsafe.inject(
-            Js.wrap_callback(selector =>
-              Js.bool(
-                text_field
-                && String.equal(
-                     Js.to_string(selector),
-                     "textarea:read-write, input:read-write, [contenteditable]:read-write",
-                   ),
-              )
-            ),
-          ),
-        ),
-      |]);
-    let node =
-      Virtual_dom.Vdom.Node.div(~attrs=[HazelDOM.keep_keys], [])
-      |> H.unsafe_convert_exn;
-    H.trigger(
-      node,
-      ~event_name="onkeydown",
-      ~extra_fields=[
-        ("ctrlKey", Js.Unsafe.inject(Js.bool(ctrl))),
-        ("metaKey", Js.Unsafe.inject(Js.bool(meta))),
-        ("target", Js.Unsafe.inject(target)),
-        (
-          "stopPropagation",
-          Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
-        ),
-      ],
-    );
-    stopped^;
-  };
+  let node =
+    Virtual_dom.Vdom.Node.div(~attrs=[HazelDOM.keep_keys], [])
+    |> H.unsafe_convert_exn;
   let case = (what, ~ctrl, ~meta, ~text_field, expected) =>
     test_case(what, `Quick, () =>
       check(
         bool,
         "propagation stopped",
         expected,
-        stopped(~ctrl, ~meta, ~text_field),
+        stopped(~ctrl, ~meta, ~text_field, node),
       )
     );
   [
