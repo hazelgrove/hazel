@@ -45,8 +45,10 @@ let compute_context =
       let effective_next = find_effective_next(rest);
       let new_last_contentful =
         switch (x) {
-        | Secondary(s) when Secondary.is_linebreak(s) => last_contentful /* Skip linebreaks */
-        | _ => Some(x) /* Update for contentful pieces (incl. grout) */
+        | Secondary(_) => last_contentful /* Skip linebreaks and comments */
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => Some(x) /* Update for contentful pieces (incl. grout) */
         };
       go(
         [(effective_prev, next, effective_next), ...acc],
@@ -231,19 +233,20 @@ let rec go =
         : Id.Map.t(int) => {
   let complete_trimmed_seg = complete_segment(trim_non_content(seg));
   let context = compute_context(complete_trimmed_seg);
-  /* Mark pieces whose immediate predecessor (in the trimmed segment)
-     is a linebreak: a run of linebreaks must share one indent, not
-     staircase (each one's EFFECTIVE prev is still the incrementor) */
+  /* Mark linebreaks that are not the first since the last non-comment
+     piece: a run of linebreaks (including comment-only lines between
+     them) must share one indent, not staircase (each one's effective
+     prev is still the incrementor). */
   let prev_is_lb = {
-    let is_lb = (pc: Piece.t) =>
-      switch (pc) {
-      | Secondary(w) => Secondary.is_linebreak(w)
-      | _ => false
-      };
-    let rec mark = (acc, flag, xs) =>
+    let rec mark = (acc, seen_lb, xs) =>
       switch (xs) {
       | [] => List.rev(acc)
-      | [x, ...rest] => mark([flag, ...acc], is_lb(x), rest)
+      | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
+        mark([seen_lb, ...acc], true, rest)
+      | [Piece.Secondary(_), ...rest] =>
+        mark([seen_lb, ...acc], seen_lb, rest)
+      | [Tile(_) | Grout(_) | Projector(_), ...rest] =>
+        mark([seen_lb, ...acc], false, rest)
       };
     mark([], false, complete_trimmed_seg);
   };
