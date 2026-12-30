@@ -267,6 +267,23 @@ let variable_tests = (
       ~code="let x = 1 in let xy = 2 in x¦",
       ~expect=None,
     ),
+    /* One letter is completed to a delimiter that is expected, not to a name,
+     * and not where it is a name itself. */
+    tydi_test(
+      ~name="One letter: the delimiter that is missing",
+      ~code="let x = 1 i¦",
+      ~expect=Some("n"),
+    ),
+    tydi_test(
+      ~name="One letter: no names",
+      ~code="let xy = 1 in x¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="One letter: a variable where a delimiter is missing",
+      ~code="let i = 1 in let x = i¦",
+      ~expect=None,
+    ),
     /* Builtins are included in suggestions */
     tydi_test(
       ~name="Builtin variable: string_of_int",
