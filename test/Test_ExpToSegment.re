@@ -6686,6 +6686,7 @@ let shown_binding_tests = (
 let all = [
   shown_binding_tests,
   ("Round-Trip: Negative values", negative_numbers),
+  hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,
   Enclosed.tests,

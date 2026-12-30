@@ -10,10 +10,6 @@ Stdlib.Printexc.register_printer(exn => {
 let suites =
   SuiteRunner.prepare(
     [
-      /* Alcotest keeps frames even for skipped cases. Run the tests that
-         fill the stack before those frames can crowd out the test itself. */
-      Test_ExpToSegment.hole_operator_tests,
-      Test_LongSegments.tests,
       Test_LazyHydration.tests,
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
@@ -59,12 +55,14 @@ let suites =
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
       Test_ParserAgreement.tests,
+      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,
+      Test_SuiteRunner.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
       Test_HazelJson_JsonADT.tests,
