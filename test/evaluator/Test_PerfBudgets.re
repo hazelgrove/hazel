@@ -1049,7 +1049,10 @@ let middle_key_test = () => {
       ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 11900, Right, "8", [], [delete]),
+      /* The `in` that loses its opener looks back once: 13 steps, and one
+         pass over the items for the closers that have an opener. That pass
+         keeps many such searches from crossing the program each. */
+      ("a delimiter deleted", 12920, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
         23800,
