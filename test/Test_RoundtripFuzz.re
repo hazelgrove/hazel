@@ -545,6 +545,20 @@ let hole_turned =
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
+    /* Seed 27. The space typed between 1 and a belongs to a hole,
+       even after the selection becomes the syntax of a projector. */
+    actions_case(
+      "a hole that owes a space inside a projector",
+      [
+        Insert("a"),
+        Move(Start),
+        Paste("1"),
+        Insert(" "),
+        Insert("m"),
+        Select(All),
+        Project(SetIndicated(Specific(Statics))),
+      ],
+    ),
     /* From fuzz seeds 1, 19 and 7, and one of CI's: operators beside the holes
        of a type were lost */
     typed_case("| between the pieces of a type", "type t = l e?|? in 1"),
