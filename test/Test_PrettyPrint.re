@@ -1418,6 +1418,18 @@ f(2)",
     (),
   ),
   test_respace(
+    ~name="greater-than operator keeps space before it",
+    ~input="1 > 2 && a>b",
+    ~expected="1 > 2 && a > b",
+    (),
+  ),
+  test_respace(
+    ~name="type application closing > still hugs type",
+    ~input="f@< Int >",
+    ~expected="f@<Int>",
+    (),
+  ),
+  test_respace(
     ~name="parens operand after operator keeps its space",
     ~input="1 + (2)",
     ~expected="1 + (2)",

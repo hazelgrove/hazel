@@ -97,7 +97,8 @@ let joins = (prev, next) =>
  * to one). */
 let canonical_sep =
     (p1: Piece.t, a: Token.t, p2: Piece.t, b: Token.t): option(bool) =>
-  if (tight_junction(a, b)) {
+  /* `>` is in tight_before for `@<T>` closers, not the binary `>` op. */
+  if (tight_junction(a, b) && !(String.equal(b, ">") && is_infix_op(p2))) {
     Some(joins(a, b));
   } else if (is_ap_open(p2)) {
     Some(false);
