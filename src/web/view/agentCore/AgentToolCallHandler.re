@@ -168,7 +168,7 @@ let update =
       | _ =>
         Error(
           Failure.Info(
-            Action.Failure.show(err)
+            Action.Failure.message(err)
             ++ " (structural editor tool could not be applied)",
           ),
         )
@@ -402,7 +402,8 @@ let update =
                 z,
               )
             };
-          z_opt |> Option.map(~f=z' => (z', true));
+          z_opt
+          |> Option.map(~f=z' => (Settle.go(~was=z, z', ~root=Exp), true));
         },
       ~paths,
       ~agent,

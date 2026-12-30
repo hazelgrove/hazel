@@ -188,11 +188,7 @@ let let_base_fun_exp =
     ~body_id,
     let_base_fun_exp_explanation(~def_id, ~pat_id, ~x_id, ~body_id),
   );
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let exp_def = exp("e_def");
 let exp_body = exp("e_body");
 let let_empty_hole_exp_coloring_ids =
@@ -207,11 +203,7 @@ let let_empty_hole_exp_form = [
   linebreak(),
   exp_body,
 ];
-let let_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let let_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t, ~body_id: Id.t): form => {
   id: let_empty_hole_exp_id,
   syntactic_form: let_empty_hole_exp_form,
