@@ -1892,10 +1892,44 @@ let quoted_labels = () =>
     },
   );
 
+/* Evaluate an ExplainThis example and return (error_count, printed_result). */
+let eval_example = (ex: Web.ExplainThisForm.example): (int, string) => {
+  let seg = Lazy.force(ex.term);
+  let term = MakeTerm.go(seg).term;
+  let (info_map, elab) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Operators.default_mode)),
+      term,
+    );
+  let errs = List.length(Statics.Map.error_ids(info_map));
+  let (res, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  (errs, print_any(Exp(res)));
+};
+
+let bool_or_examples = () => {
+  let id = Id.mk_str("op");
+  let forms = Web.OpExp.bool_or(~left_id=id, ~right_id=id).forms;
+  let results =
+    List.concat_map(forms, ~f=(f: Web.ExplainThisForm.form) =>
+      List.map(f.examples, ~f=eval_example)
+    );
+  Alcotest.(check(list(pair(int, string))))(
+    "bool_or examples analyze error-free and evaluate to false and true",
+    [(0, "false"), (0, "true")],
+    results,
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "bool_or examples evaluate to their stated results",
+      `Quick,
+      bool_or_examples,
+    ),
     Alcotest.test_case(
       "quoted operator and keyword labels do not crash ExplainThis",
       `Quick,
