@@ -2749,6 +2749,16 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       ~speed=`Quick,
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R({type V=U;type T;let x:T})));let x:M.N.N.N.T}={module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type R(a) = { type Slot = { module J : a; let back : [R(a)..Slot] } } in
+type B = { module K : { type U; type S = { type W = U; type T } }; module I : R(K.S)..Slot } in
+module A : B = {
+  module K = { type U = Bool; type S = { type W = U; type T } };
+  module I = { module J = { type W = Bool; type T = Int }; let back = [] }
+} in 1|},
+    ),
     Alcotest.test_case(
       "a recursive let can keep stepping without returning",
       `Slow,

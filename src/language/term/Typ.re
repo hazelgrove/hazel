@@ -1471,7 +1471,10 @@ let at_args = (fn, args) =>
 
 /* A type selection through a signature has no owner to give to
    an abstract member, even indirectly through a visible definition. */
-let projection_dependency = (~through=false, step, members, name) =>
+let projection_dependency = (~through=false, step, members, name) => {
+  /* A private cast remembers the name of the representation as
+     evidence. That spelling is not a free reference in the type. */
+  let dependency = ty => needs_owner(ty) ? dependency(nameless(ty)) : None;
   switch (signature_selection(step, members, name)) {
   | TypeStep =>
     switch (Sig.lookup(members, TypeRoot(name))) {
@@ -1484,6 +1487,7 @@ let projection_dependency = (~through=false, step, members, name) =>
   | ModuleStep when through => None
   | ModuleStep => Option.bind(Sig.find_value(members, name), ~f=dependency)
   };
+};
 
 /* Whether `name` is bound in ctx: as a type, or as a value, which roots
    paths (`m` in `m.T`). Written types enter statics through
