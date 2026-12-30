@@ -995,6 +995,132 @@ let cls_label_tests = [
   ),
 ];
 
+/* A constructor declaration inside a sum type is its own binding site,
+   never a reference to an outer type alias or variable of the same name. */
+let constructor_decl_has_no_binding_site = (map: Statics.Map.t): bool =>
+  Id.Map.for_alli(map, ~f=(~key as id, ~data as info) =>
+    switch (info) {
+    | Info.InfoTyp(typ_info)
+        when
+          Id.equal(id, Info.id_of(info))
+          && Info.typ_is_constructor_expected(typ_info) =>
+      Option.is_none(Info.get_binding_site(info))
+      || QCheck.Test.fail_reportf(
+           "constructor declaration %s resolved to a binding site",
+           Typ.show(typ_info.user_term),
+         )
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | InfoDrv(_)
+    | Secondary(_) => true
+    }
+  );
+
+/* Every binding site returned by Info.get_binding_site exists in the info map
+   as a binder of a matching sort. */
+let binding_sites_resolve_to_valid_binders = (map: Statics.Map.t): bool =>
+  Id.Map.for_alli(map, ~f=(~key as id, ~data as info) =>
+    if (!Id.equal(id, Info.id_of(info))) {
+      true;
+    } else {
+      switch (Info.get_binding_site(info)) {
+      | None => true
+      | Some(target) =>
+        switch (Statics.Map.lookup(target, map)) {
+        | None =>
+          QCheck.Test.fail_reportf(
+            "binding site %s missing from info map",
+            Id.to_string(target),
+          )
+        | Some(target_info) =>
+          let ok =
+            switch (info, target_info) {
+            | (InfoTyp(_), InfoTPat(_)) => true
+            | (
+                InfoExp({ user_term: { term: Constructor(_), _ }, _ }),
+                InfoTyp(_) | InfoMPat(_) | InfoPat(_),
+              ) =>
+              true
+            | (
+                InfoPat({ user_term: { term: Constructor(_), _ }, _ }),
+                InfoTyp(_),
+              ) =>
+              true
+            | (InfoExp(_), InfoPat(_) | InfoMPat(_) | InfoExp(_)) => true
+            | _ => false
+            };
+          ok
+          || QCheck.Test.fail_reportf(
+               "binding site of %s pointed to %s",
+               Sort.show(Info.sort_of(info)),
+               Sort.show(Info.sort_of(target_info)),
+             );
+        }
+      };
+    }
+  );
+
+/* Programs mixing outer type aliases with sums whose constructors may share
+   those alias names, plus variable and constructor references. */
+let gen_binding_program: QCheck.Gen.t(string) =
+  QCheck.Gen.(
+    let* alias_name = oneof_list(["A", "B", "T"]);
+    let* c1 = oneof_list(["A", "B", "C"]);
+    let* c2 = oneof_list(["B", "C", "D"]);
+    let* c1_payload = bool;
+    let* c2_payload = bool;
+    let* use_alias = bool;
+    let* use_ctr = oneof_list([c1, c2]);
+    let v1 = c1_payload ? Printf.sprintf("%s(%s)", c1, alias_name) : c1;
+    let v2 = c2_payload ? Printf.sprintf("%s(Int)", c2) : c2;
+    let val_expr =
+      String.equal(use_ctr, c1) && c1_payload
+      || String.equal(use_ctr, c2) && c2_payload
+        ? Printf.sprintf("%s(1)", use_ctr) : use_ctr;
+    let+ body =
+      oneof_list([
+        Printf.sprintf("let x : S = %s in x", val_expr),
+        Printf.sprintf(
+          "let x : %s = 1 in case (%s : S) | %s => x | _ => 0 end",
+          use_alias ? alias_name : "Int",
+          val_expr,
+          c1_payload ? Printf.sprintf("%s(y)", c1) : c1,
+        ),
+        Printf.sprintf(
+          "typfun %s -> fun (x : %s) -> (x, (%s : S))",
+          alias_name,
+          alias_name,
+          val_expr,
+        ),
+      ]);
+    Printf.sprintf(
+      "type %s = Int in type S = + %s + %s in %s",
+      alias_name,
+      v1,
+      v2,
+      body,
+    );
+  );
+
+let binding_site_law =
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=300,
+    "get_binding_site resolves to a matching binder and skips constructor declarations",
+    QCheck.make(~print=Fn.id, gen_binding_program),
+    src => {
+      let map = statics(AtOnce.exp(src));
+      constructor_decl_has_no_binding_site(map)
+      && binding_sites_resolve_to_valid_binders(map);
+    },
+  );
+
 let tests = (
   "Statics.Info",
   sort_tests
@@ -1004,6 +1130,7 @@ let tests = (
   @ typable_tests
   @ label_tests
   @ binding_tests
+  @ binding_site_law
   @ typ_expectation_tests
   @ cls_label_tests,
 );

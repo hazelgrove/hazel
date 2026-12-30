@@ -354,6 +354,186 @@ let repeated_error_tests = (
   ),
 );
 
+/* Small type grammar for checking that type_arguments_message only suggests
+   instantiating a poly when some consistent assignment to its binders actually
+   fits the expected type. */
+type simple_ty =
+  | SInt
+  | SBool
+  | SUnknown
+  | SVar(string)
+  | SList(simple_ty)
+  | SPair(simple_ty, simple_ty)
+  | SArrow(simple_ty, simple_ty);
+
+let rec simple_to_typ = (t: simple_ty): Typ.t =>
+  switch (t) {
+  | SInt => Typ.temp(Atom(Int))
+  | SBool => Typ.temp(Atom(Bool))
+  | SUnknown => Typ.temp(Unknown(Internal))
+  | SVar(a) => Typ.temp(Var(TyVar.of_written(a)))
+  | SList(t) => Typ.temp(List(simple_to_typ(t)))
+  | SPair(a, b) =>
+    Typ.temp(
+      Prod([
+        Grammar.Unlabeled(simple_to_typ(a)),
+        Grammar.Unlabeled(simple_to_typ(b)),
+      ]),
+    )
+  | SArrow(a, b) => Typ.temp(Arrow(simple_to_typ(a), simple_to_typ(b)))
+  };
+
+let rec meet_simple = (a: simple_ty, b: simple_ty): option(simple_ty) =>
+  switch (a, b) {
+  | (SUnknown, x)
+  | (x, SUnknown) => Some(x)
+  | (SInt, SInt) => Some(SInt)
+  | (SBool, SBool) => Some(SBool)
+  | (SVar(x), SVar(y)) when String.equal(x, y) => Some(SVar(x))
+  | (SList(x), SList(y)) =>
+    Option.map(meet_simple(x, y), ~f=z => SList(z))
+  | (SPair(a1, b1), SPair(a2, b2)) =>
+    Option.map2(
+      meet_simple(a1, a2),
+      meet_simple(b1, b2),
+      ~f=(a, b) => SPair(a, b),
+    )
+  | (SArrow(a1, b1), SArrow(a2, b2)) =>
+    Option.map2(
+      meet_simple(a1, a2),
+      meet_simple(b1, b2),
+      ~f=(a, b) => SArrow(a, b),
+    )
+  | _ => None
+  };
+
+/* Whether some assignment to [binders] makes [body] consistent with [ana]
+   (independent check for non-linear occurrences like a -> a). */
+let exists_consistent_instantiation =
+    (binders: list(string), body: simple_ty, ana: simple_ty): bool => {
+  let env = Hashtbl.create((module String));
+  let rec unify = (b: simple_ty, a: simple_ty): bool =>
+    switch (b, a) {
+    | (SVar(v), _) when List.mem(binders, v, ~equal=String.equal) =>
+      switch (Hashtbl.find(env, v)) {
+      | None =>
+        Hashtbl.set(env, ~key=v, ~data=a);
+        true;
+      | Some(prev) =>
+        switch (meet_simple(prev, a)) {
+        | Some(met) =>
+          Hashtbl.set(env, ~key=v, ~data=met);
+          true;
+        | None => false
+        }
+      }
+    | (_, SUnknown)
+    | (SUnknown, _) => true
+    | (SInt, SInt)
+    | (SBool, SBool) => true
+    | (SList(b), SList(a)) => unify(b, a)
+    | (SPair(b1, b2), SPair(a1, a2)) => unify(b1, a1) && unify(b2, a2)
+    | (SArrow(b1, b2), SArrow(a1, a2)) => unify(b1, a1) && unify(b2, a2)
+    | _ => false
+    };
+  unify(body, ana);
+};
+
+let gen_simple = (~vars, fuel): QCheck.Gen.t(simple_ty) =>
+  QCheck.Gen.(
+    let rec go = fuel => {
+      let leaf =
+        oneof_list(
+          [SInt, SBool, SUnknown] @ List.map(vars, ~f=v => SVar(v)),
+        );
+      if (fuel <= 0) {
+        leaf;
+      } else {
+        oneof_weighted([
+          (3, leaf),
+          (2, map(t => SList(t), go(fuel - 1))),
+          (2, map2((a, b) => SPair(a, b), go(fuel - 1), go(fuel - 1))),
+          (3, map2((a, b) => SArrow(a, b), go(fuel - 1), go(fuel - 1))),
+        ]);
+      };
+    };
+    go(fuel);
+  );
+
+let gen_poly_and_ana =
+  QCheck.Gen.(
+    let* binders = oneof_list([["a"], ["a", "b"]]);
+    let* body =
+      oneof_weighted([
+        (
+          2,
+          map2(
+            (a, b) => SArrow(a, b),
+            gen_simple(~vars=binders, 1),
+            gen_simple(~vars=binders, 1),
+          ),
+        ),
+        (1, gen_simple(~vars=binders, 2)),
+      ]);
+    let+ ana = gen_simple(~vars=[], 2);
+    (binders, body, ana);
+  );
+
+let mk_poly = (binders: list(string), body: simple_ty): Typ.t => {
+  let tps =
+    List.map(binders, ~f=v => TPat.temp(Var(TyVar.of_written(v))));
+  let tp =
+    switch (tps) {
+    | [tp] => tp
+    | _ => TPat.temp(Tuple(tps))
+    };
+  Typ.temp(Poly(tp, simple_to_typ(body)));
+};
+
+/* A suggested @<...> instantiation is only offered when some consistent
+   instantiation of the poly binders actually fits ana. */
+let suggestion_fits_ana = ((binders, body, ana)) => {
+  let syn = mk_poly(binders, body);
+  let ana_ty = simple_to_typ(ana);
+  let e = Exp.fresh(Var("f"));
+  switch (
+    ImplicitQuantification.type_arguments_message(
+      Ctx.empty,
+      e,
+      ~with_subject=true,
+      ~ana=ana_ty,
+      ~syn,
+    )
+  ) {
+  | None => true
+  | Some(parts) =>
+    exists_consistent_instantiation(binders, body, ana)
+    || QCheck.Test.fail_reportf(
+         "false suggestion %S for %s against %s",
+         ErrorPrint.string_of_parts(Ctx.empty, parts),
+         Typ.pretty_print(syn),
+         Typ.pretty_print(ana_ty),
+       )
+  };
+};
+
+let type_argument_suggestion_law =
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=500,
+    "a suggested type argument can actually satisfy the expected type",
+    QCheck.make(
+      ~print=((binders, body, ana)) =>
+        Printf.sprintf(
+          "syn=%s, ana=%s",
+          Typ.pretty_print(mk_poly(binders, body)),
+          Typ.pretty_print(simple_to_typ(ana)),
+        ),
+      gen_poly_and_ana,
+    ),
+    suggestion_fits_ana,
+  );
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
@@ -835,6 +1015,7 @@ let tests = [
           "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
         )
       ),
+      ...type_argument_suggestion_law,
     ],
   ),
   (
