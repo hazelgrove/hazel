@@ -33,7 +33,9 @@ let constant_depth = () => {
   Alcotest.(check(int))("cases run", count, ran);
   switch (depths^) {
   | [last, first] => Alcotest.(check(int))("call depth", first, last)
-  | _ => Alcotest.fail("missing depth measurement")
+  | []
+  | [_] => Alcotest.fail("missing depth measurement")
+  | [_, _, _, ..._] => Alcotest.fail("extra depth measurement")
   };
 };
 
