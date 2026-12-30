@@ -262,6 +262,35 @@ let ^r = {
       },
     ),
     test_case(
+      "nested lists keep the editor on the splice under grouping",
+      `Quick,
+      () => {
+        let src = {|let x = 1 in
+let ^rows = {
+  type Model = [[SpliceRef]];
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure([]);
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> case m | (r :: _) :: _ => Pure(Splice(r)) | _ => Pure(Text("empty")) end;
+  let expand = fun m -> 0
+} in ^^livelit(^rows(([([(x + 2)])])))|};
+        let (p, _) = Test_LivelitProj.info_of_first_projector(src);
+        check(
+          int,
+          "one candidate",
+          1,
+          List.length(Segment.direct_splices(p.syntax)),
+        );
+        check(
+          int,
+          "one nested list editor",
+          1,
+          List.length(H.select(inline(src), ~selector=".livelit-splice")),
+        );
+      },
+    ),
+    test_case(
       "a single SpliceRef draws its editable cell",
       `Quick,
       () => {
