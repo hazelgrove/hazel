@@ -88,29 +88,53 @@ type box_path =
   | Direct
   | Alias
   | Identity
+  | NamedApplication
   | Deferred
   | Member
+  | NestedMember
   | AppliedMember
+  | DependentMember
   | Projection
   | Field
   | Extension;
+/* Where a recursive family keeps the signature that it wraps around
+   its argument: R(a), R(a)..slot, R(a)..Slot or R..Slot(a). */
 type entry =
-  | Plain
+  | Whole
   | TupleEntry
   | SignatureEntry
   | AppliedEntry;
+type family =
+  /* The family takes a step of its own to its argument, and is applied to
+     itself [depth] - 1 times. It has [cycle] entries that name one another. */
+  | Wraps({
+      entry,
+      inside: box_path,
+      depth: int,
+      cycle: int,
+    })
+  /* The argument reaches its place after so many calls, each at other
+     arguments. Only an unknown module has such a signature. */
+  | Shifts(int);
 type route = {
   steps: list(box_path),
-  entry,
+  family: option(family),
 };
+/* [suffix] leads from the instance to the module of the argument, and
+   [written] spells out the signature of the instance around another
+   signature in the argument's place. [hides_beside]: a step declares a
+   hidden type of its own. */
 type box = {
   intro: string,
   view: string,
-  impl: string,
+  impl: option(string),
   suffix: string,
+  hides_beside: bool,
+  written: string => string,
 };
 
-let gen_route: QCheck.Gen.t(route);
+/* [inhabited]: only routes to a signature that a module can have. */
+let gen_route: (~inhabited: bool) => QCheck.Gen.t(route);
 let describe: route => list(string);
 let route_aims: (~minimum: int) => list((string, QuickAndSlow.aim));
 let drawn:
@@ -118,9 +142,11 @@ let drawn:
 let computed_box:
   (~direct: bool=?, ~argument: string, ~body: string, route) => box;
 let gen_box: QCheck.Gen.t(box_path);
-/* A declaration of Box, the instance, and an implementation containing I. */
+/* A declaration of Box, the instance, an implementation, and the way to the
+   module of the argument. */
 let box:
-  (~argument: string, ~body: string, box_path) => (string, string, string);
+  (~argument: string, ~body: string, box_path) =>
+  (string, string, string, string);
 
 /* A law over complete clients using a hidden type through two names. */
 let hidden_law:

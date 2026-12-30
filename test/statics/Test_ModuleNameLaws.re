@@ -2307,7 +2307,7 @@ module Abstract = {
     let (ty, x, y, read) = encoding(e.repr);
     let (pre, argument) =
       e.d.shadow ? ("type H={type T} in ", "H") : ("", "{type T}");
-    let (box, view, body) =
+    let (box, view, body, _) =
       Programs.box(~argument, ~body=fmt("{type T=%s}", ty), box_path(e));
     let source = value =>
       pre
@@ -2330,7 +2330,7 @@ module Abstract = {
       by(e.d, "A", b => fmt("%s.read(p@<%s.T>(A.x,%s.y,A.step))", b, b, b));
     let pre =
       if (e.d.shadow) {
-        let (box, view, body) =
+        let (box, view, body, _) =
           Programs.box(
             ~argument="Id",
             ~body=implementation(e, repr, swap),
@@ -3767,123 +3767,352 @@ module Abstract = {
     );
 };
 
-/* Substitute a way of computing the same signature for its spelling
-   in one member of Box. All earlier declarations, the instance and
-   the implementation stay fixed. Check both spellings against the
-   declarations and uses the client is entitled to. */
-let computed_signatures = {
-  let routes = Programs.route_aims(~minimum=1);
-  let hidden = QuickAndSlow.aim(~minimum=1, "an abstract type");
-  let public = QuickAndSlow.aim(~minimum=1, "a manifest type");
-  let gen = {
-    open QCheck.Gen;
-    let+ route = Programs.gen_route
-    and+ hide = bool
-    and+ int_ = bool
-    and+ named = bool;
-    (route, hide, int_, named);
+/* LAW. A signature written in any way that computes to S hides what S
+   hides, declares what S declares, and has the errors that S has.
+
+   The way of writing is a route (Programs.route): one to three steps to
+   the signature, perhaps wrapped in a recursive family. Each property
+   below is asked of a module whose signature takes that route, and of the
+   same module with the signature written out. Both have to give the
+   answer that S itself decides, never just the same answer. */
+module Computed = {
+  type spelled = {
+    hides: bool, /* whether S keeps its type T abstract */
+    x: string, /* a value of type T */
+    types: string, /* the declarations before the module */
+    box: Programs.box, /* its signature, and an implementation */
+    leaf: string => string /* S with another definition of T */
   };
-  let sample = (~direct, (route, hide, int_, named)) => {
-    let (rep, x, read) =
-      int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
-    let sig_ =
-      fmt("{type T%s; let x:T; let read:T -> Int}", hide ? "" : "=" ++ rep);
-    let body = fmt("{type T=%s;let x=%s;let read(t:T)=%s}", rep, x, read);
-    let (pre, argument) =
-      named ? ("type H=" ++ sig_ ++ " in ", "H") : ("", sig_);
-    let b = Programs.computed_box(~direct, ~argument, ~body, route);
-    let prefix = pre ++ b.intro;
-    let client =
-      prefix ++ fmt("module A:%s=%s in let it=A in ", b.view, b.impl);
-    (prefix, b, client, x);
-  };
-  let check_view = (~direct, (_, hide, _, _) as d) => {
-    let (prefix, b, client, x) = sample(~direct, d);
-    let source = client ++ fmt("it%s.read(A%s.x)", b.suffix, b.suffix);
+
+  /* A program about the module A, which is a parameter where no module can
+     have the signature. */
+  let client = s =>
+    s.types
+    ++ (
+      switch (s.box.impl) {
+      | Some(impl) => fmt("module A:%s=%s in ", s.box.view, impl)
+      | None => fmt("fun (a:%s) -> module A=a in ", s.box.view)
+      }
+    );
+  let inner = s => "A" ++ s.box.suffix;
+  let hides_anything = s => s.hides || s.box.hides_beside;
+
+  /* The rest of the program after `client` gives this value. */
+  let gives = (s, rest, expected) => {
+    let source = client(s) ++ rest;
     let c = clean(~reader=Programs.parse, source);
-    expect(source, "the value", "3", value(c));
-    let (ctx, ty) = at_it(c);
-    let members = ty => {
-      if (!Bool.equal(Typ.hides_members(ctx, ty), hide)) {
-        fail(source, "wrong hiding in " ++ Typ.pretty_print(ty));
-      };
+    if (Option.is_some(s.box.impl)) {
+      expect(source, "the value", expected, value(c));
+    };
+  };
+
+  /* The signature of the module A, those on the way to S, and S. */
+  let signatures = s => {
+    let source = client(s) ++ "let it=A in it";
+    let (ctx, ty) = at_it(clean(source));
+    let members = ty =>
       switch (Typ.head_sig(ctx, ty)) {
       | Some(s) => Typ.sig_members(~ctx, s)
       | None => fail(source, "no signature for " ++ Typ.pretty_print(ty))
       };
-    };
-    let labels = String.split(b.suffix, ~on='.') |> List.tl_exn;
-    let inner =
-      List.fold(labels, ~init=members(ty), ~f=(ms, label) =>
-        switch (Sig.find_value(ms, label)) {
-        | Some(ty) => members(ty)
+    let labels = String.split(s.box.suffix, ~on='.') |> List.tl_exn;
+    let (last, before) =
+      List.fold(labels, ~init=(ty, []), ~f=((ty, before), label) =>
+        switch (Sig.find_value(members(ty), label)) {
+        | Some(next) => (next, [ty, ...before])
         | None => fail(source, "no declaration of " ++ label)
         }
       );
-    switch (Sig.lookup(inner, TypeRoot("T")), hide) {
-    | (Abstract(_), true)
-    | (Manifest(_), false) => ()
-    | _ => fail(source, "wrong declaration of T")
-    };
+    (source, ctx, List.rev([last, ...before]), members(last));
+  };
+
+  /* The declarations of S, with T abstract or not. */
+  let declares_the_same = s => {
+    let (source, _, _, members) = signatures(s);
     let names =
-      String.concat(
-        ~sep=" ",
-        List.sort(Sig.value_names(inner), ~compare=String.compare),
+      List.map(members, ~f=(m: Sig.member) =>
+        switch (m) {
+        | Val(x, _) => x
+        | TypeAbstract(x, _) => x ++ " abstract"
+        | TypeManifest(x, _) => x ++ " manifest"
+        }
+      )
+      |> List.sort(~compare=String.compare)
+      |> String.concat(~sep=", ");
+    expect(
+      source,
+      "declarations",
+      fmt(
+        "F manifest, T %s, U manifest, V manifest, read, u, x",
+        s.hides ? "abstract" : "manifest",
+      ),
+      names,
+    );
+  };
+
+  /* Every signature on the way to S is said to hide something exactly if S
+     does, or if it is the whole one and a step hides a type itself. */
+  let hides_the_same = s => {
+    let (source, ctx, all, _) = signatures(s);
+    List.iteri(all, ~f=(i, ty) =>
+      if (!
+            Bool.equal(
+              Typ.hides_members(ctx, ty),
+              i == 0 ? hides_anything(s) : s.hides,
+            )) {
+        fail(source, "wrong hiding in " ++ Typ.pretty_print(ty));
+      }
+    );
+  };
+
+  /* A client can use the module's own values at its own types, also at V,
+     which applies the type function F of the same module. */
+  let is_used_the_same = s => {
+    let m = inner(s);
+    let rest =
+      fmt(
+        "let v:%s.V=[%s.x] in case v | [y] => %s.read(y) | _ => 0 end",
+        m,
+        m,
+        m,
       );
-    expect(source, "declared values", "read x", names);
-    let sealed =
-      client
+    gives(s, rest, "3");
+  };
+
+  /* The constructors of its sum type cover the values of that type. */
+  let is_matched_the_same = s => {
+    let m = inner(s);
+    let rest =
+      fmt(
+        "case %s.u | %s.Nil => 0 | %s.Cons(y, _) => %s.read(y) end",
+        m,
+        m,
+        m,
+        m,
+      );
+    gives(s, rest, "3");
+  };
+
+  /* Where the inspector says that a type is equal to another, the other is
+     that type's head, reduced as far as a head goes. */
+  let says_a_head = s => {
+    let m = inner(s);
+    let source = client(s) ++ fmt("let v:%s.V=[%s.x] in 1", m, m);
+    let c = clean(source);
+    Id.Map.iter(c.infos, ~f=(info: Info.t) =>
+      switch (info) {
+      | InfoTyp({
+          message: Some(TypOk(WHNormalizedTo({ whnormalized, _ }))),
+          ctx,
+          _,
+        }) =>
+        let head = Typ.weak_head_normalize(ctx, whnormalized);
+        if (!Typ.equal(head, whnormalized)) {
+          fail(
+            source,
+            fmt(
+              "the inspector stops at %s, short of %s",
+              Typ.pretty_print(whnormalized),
+              Typ.pretty_print(head),
+            ),
+          );
+        };
+      /* Nothing else shows a head as such. */
+      | _ => ()
+      }
+    );
+  };
+
+  /* Sealing the module once more gives its hidden type a new identity, and
+     leaves a type that S publishes as it is. */
+  let is_sealed_the_same = s => {
+    let source =
+      client(s)
       ++ fmt(
-           "module N:%s=it in let v:A%s.T=N%s.x in 1",
-           b.view,
-           b.suffix,
-           b.suffix,
+           "module N:%s=A in let v:%s.T=N%s.x in 1",
+           s.box.view,
+           inner(s),
+           s.box.suffix,
          );
-    let entries = String.concat(~sep="..", [b.view, ...labels] @ ["T"]);
-    let projected = client ++ fmt("let v:%s=%s in 1", entries, x);
-    if (hide) {
-      read_mismatch("N" ++ b.suffix ++ ".T", sealed);
-      marked(
-        projected,
-        "a signature cannot supply the owner",
-        String.is_substring(~substring="hides type T"),
-      );
+    s.hides
+      ? read_mismatch("N" ++ s.box.suffix ++ ".T", source)
+      : ignore(clean(source));
+  };
+
+  /* Two calls with the module A have one hidden result. Two calls with a
+     module that is sealed for the call have it only if nothing is hidden. */
+  let is_called_the_same = s => {
+    let calls = argument =>
+      client(s)
+      ++ fmt(
+           "let f=fun (m:%s) -> ({type R=Int;let v=1}:{type R;let v:R}) in let r=f(%s) in let q=f(%s) in let v:r.R=q.v in 1",
+           s.box.view,
+           argument,
+           argument,
+         );
+    ignore(clean(calls("A")));
+    let sealed = calls("A:" ++ s.box.view);
+    hides_anything(s)
+      ? read_mismatch("q.R", sealed) : ignore(clean(sealed));
+  };
+
+  /* The module can be passed where its own type T is asked for by name. */
+  let is_shared_the_same = s => {
+    let own = s.box.written(s.leaf(inner(s) ++ ".T"));
+    gives(s, fmt("let f:%s -> Int=fun _ -> 3 in f(A)", own), "3");
+  };
+
+  /* The signature alone supplies T exactly if S publishes it. */
+  let is_projected_the_same = s => {
+    let entries =
+      String.split(s.box.suffix ++ ".T", ~on='.')
+      |> List.tl_exn
+      |> List.map(~f=label => ".." ++ label)
+      |> String.concat;
+    let source =
+      client(s) ++ fmt("let v:%s%s=%s in 1", s.box.view, entries, s.x);
+    s.hides
+      ? marked(
+          source,
+          "a signature cannot supply the owner",
+          String.is_substring(~substring="hides type T"),
+        )
+      : ignore(clean(source));
+  };
+
+  /* A module cannot implement x : T with a String. */
+  let refuses_the_same = s => {
+    let m = "M" ++ s.box.suffix;
+    let (before, impl) =
+      switch (s.box.impl) {
+      | Some(impl) => (s.types, impl)
+      | None => (client(s), "A")
+      };
+    let source =
+      before
+      ++ fmt(
+           {|module B:{module M:%s;let x:%s.T;let read:%s.T -> Int}={module M=%s;let x="bad";let read(t)=3} in B.read(B.x)|},
+           s.box.view,
+           m,
+           m,
+           impl,
+         );
+    read_mismatch("String", source);
+  };
+
+  /* Two such modules can be compared exactly if nothing is hidden and no
+     value is a function. */
+  let is_compared_the_same = (~with_function, s) => {
+    let refused = why =>
+      equality_error(client(s) ++ "A==A", String.is_substring(~substring=why));
+    if (hides_anything(s)) {
+      refused("hides type");
+    } else if (with_function) {
+      refused("function");
     } else {
-      ignore(clean(sealed));
-      ignore(clean(projected));
+      gives(s, "A==A", "true");
     };
-    /* A missed hidden declaration used to erase the type of x,
-       accepting a String even for a client that calls read on it. */
-    let bad =
-      prefix
-      ++ fmt(
-           {|module B:{module M:%s;let x:M%s.T;let read:M%s.T -> Int}={module M=%s;let x="bad";let read(t)=3} in B.read(B.x)|},
-           b.view,
-           b.suffix,
-           b.suffix,
-           b.impl,
-         );
-    read_mismatch("String", bad);
+  };
+};
+
+let computed_signatures = {
+  /* Each property, and whether S has a member that is a function */
+  let properties =
+    Computed.[
+      ("declarations", true, declares_the_same),
+      ("hiding", true, hides_the_same),
+      ("use", true, is_used_the_same),
+      ("case", true, is_matched_the_same),
+      ("the inspector", true, says_a_head),
+      ("a second seal", true, is_sealed_the_same),
+      ("calls", true, is_called_the_same),
+      ("sharing", true, is_shared_the_same),
+      ("projection", true, is_projected_the_same),
+      ("refusal", true, refuses_the_same),
+      ("a function", true, is_compared_the_same(~with_function=true)),
+      ("equality", false, is_compared_the_same(~with_function=false)),
+    ];
+  let asked =
+    List.map(properties, ~f=((name, _, _)) =>
+      (name, QuickAndSlow.aim(~minimum=1, "property: " ++ name))
+    );
+  let routes = Programs.route_aims(~minimum=1);
+  let shifting =
+    QuickAndSlow.aim(~minimum=1, "arguments that change at each call");
+  let hidden = QuickAndSlow.aim(~minimum=1, "an abstract type");
+  let public = QuickAndSlow.aim(~minimum=1, "a manifest type");
+  let gen = {
+    open QCheck.Gen;
+    let+ property = oneof_list(properties)
+    and+ route = Programs.gen_route(~inhabited=false)
+    and+ hide = bool
+    and+ int_ = bool
+    and+ named = bool;
+    (property, route, hide, int_, named);
+  };
+  let spelled =
+      (~direct, ((_, with_function, _), route, hide, int_, named))
+      : Computed.spelled => {
+    let (rep, x, read) =
+      int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
+    let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
+    let read_item = item => with_function ? "; " ++ item : "";
+    let signature = head =>
+      fmt(
+        "{type %s; %s; let x:T; let u:U%s}",
+        head,
+        types,
+        read_item("let read:T -> Int"),
+      );
+    let s = signature(hide ? "T" : "T=" ++ rep);
+    let body =
+      fmt(
+        "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
+        rep,
+        types,
+        x,
+        x,
+        read_item(fmt("let read(t:T)=%s", read)),
+      );
+    let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
+    let box = Programs.computed_box(~direct, ~argument, ~body, route);
+    {
+      hides: hide,
+      x,
+      types: pre ++ box.intro,
+      box,
+      leaf: t => signature("T=" ++ t),
+    };
   };
   QuickAndSlow.law(
     ~quick=2,
-    ~count=64,
-    ~parts=4,
-    ~aims=[hidden, public, ...List.map(routes, ~f=snd)],
+    ~count=960,
+    ~parts=8,
+    ~aims=[
+      hidden,
+      public,
+      shifting,
+      ...List.map(routes @ asked, ~f=snd),
+    ],
     "computing a signature preserves its declarations, hiding and errors",
     QCheck.make(
       ~print=
-        d => {
-          let (_, _, client, _) = sample(~direct=false, d);
-          client;
-        },
+        (((name, _, _), _, _, _, _) as d) =>
+          name ++ " of " ++ Computed.client(spelled(~direct=false, d)),
       gen,
     ),
-    ((route, hide, _, _) as d) => {
-      check_view(~direct=true, d);
-      check_view(~direct=false, d);
+    (((name, _, holds), route, hide, _, _) as d) => {
+      holds(spelled(~direct=true, d));
+      holds(spelled(~direct=false, d));
       List.iter(
-        [hide ? hidden : public, ...Programs.drawn(routes, route)],
+        [
+          hide ? hidden : public,
+          List.Assoc.find_exn(asked, name, ~equal=String.equal),
+          ...Programs.drawn(
+               [("arguments that change at each call", shifting), ...routes],
+               route,
+             ),
+        ],
         ~f=QuickAndSlow.reach,
       );
       true;

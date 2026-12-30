@@ -1,0 +1,7 @@
+(executable
+ (name zcost)
+ (flags (:standard -open Core -open HazelTests -w -a))
+ (libraries core hazelTests)
+ (modes js)
+ (js_of_ocaml (link_flags (:standard --no-source-map)))
+ (preprocess (pps ppx_fuse_fun)))
