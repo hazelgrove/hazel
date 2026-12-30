@@ -2970,9 +2970,8 @@ let keyed_laws = {
     );
   };
   let child = (el, i) => Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), i);
-  /* Move a dirty field while changing the message its handler returns. */
-  let move = (order, focus) => {
-    let n = List.length(order);
+  /* Patch a list with a dirty field, changing the surviving handlers. */
+  let move = (~size as n, order, focus) => {
     let sent = ref([]);
     let dom: HazelDOM.t = {
       inject: msg => {
@@ -3047,7 +3046,8 @@ let keyed_laws = {
   };
   let reordering = ((order, focus)) =>
     with_page(() => {
-      let (next, old, messages) = move(order, focus);
+      let (next, old, messages) =
+        move(~size=List.length(order), order, focus);
       silent_move(old[focus], messages);
       same_fields(order, next, old);
       current_commit(old[focus], focus, messages);
@@ -3066,6 +3066,27 @@ let keyed_laws = {
     reordering,
   )
   @ [
+    /* Chromium fires change then blur on removal. Before the listener
+       repair only the old OnChange reached Hazel (101 in this view). */
+    test_case("removing a dirty row sends neither change nor blur", `Quick, () =>
+      with_page(() => {
+        let (next, old, messages) = move(~size=2, [0], 1);
+        same_fields([0], next, old);
+        check(
+          bool,
+          "row attached",
+          false,
+          Js.Opt.test(Js.Unsafe.get(old[1], "parentNode")),
+        );
+        check(
+          bool,
+          "edit still pending after native change",
+          false,
+          Js.to_bool(Js.Unsafe.get(old[1], "dirty")),
+        );
+        messages("no commit or blur for the deleted row", []);
+      })
+    ),
     test_case(
       "an editable row keeps both ends of a backwards selection", `Quick, () =>
       with_page(() => {
