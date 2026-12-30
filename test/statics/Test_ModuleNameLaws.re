@@ -1221,23 +1221,120 @@ let returns_applied = d => {
 };
 
 /* A module that returns to itself, by its name or through an applied entry,
-   can be followed any number of times. */
-let returns_as_module = d => {
+   followed a few times to a value, taken to be of type [ty]. */
+let followed_back = (d, ty) => {
   let (give, through) =
     d.other_first
       ? ("type G(b)=b", "R") : given_back(d, ~at="R" ++ type_dot, ~root="R");
-  let follow = ty =>
-    fmt(
-      "type R={%s; module M:{module N:%s%sM; let x:%s}} in fun (r:R) -> (r.M.N.N.N.x:%s)",
-      give,
-      through,
-      type_dot,
-      ground(d),
-      ty,
-    );
-  ignore(clean(follow(ground(d))));
-  marked(follow(opposite(d)), "expected the type of the value", text =>
+  fmt(
+    "type R={%s; module M:{module N:%s%sM; let x:%s}} in fun (r:R) -> (r.M.N.N.N.x:%s)",
+    give,
+    through,
+    type_dot,
+    ground(d),
+    ty,
+  );
+};
+let returns_as_module = d => {
+  ignore(clean(followed_back(d, ground(d))));
+  marked(
+    followed_back(d, opposite(d)), "expected the type of the value", text =>
     word(text, "inconsistent")
+  );
+};
+
+/* The signature Q leads back to itself only through the argument of S, which
+   may be used at a harmless argument before. What it leads back to is a module
+   or a type, and has a [ty] in it. */
+let followed_between = (d, ty) => {
+  let is_module = !List.is_empty(d.inside);
+  let back = Poly.(d.head == Simple) ? "S(a)" : "S(S(a))";
+  let (entry, q, harmless, use) =
+    is_module
+      ? (
+        fmt("module M:{module N:%s..J..M; let x:%s}", back, ground(d)),
+        "module M:S(Q)..M",
+        fmt("{module M:{let x:%s}}", ground(d)),
+        fmt("fun (q:%s) -> (q.M.N.N.x:%s)", d.int_ ? "Q" : "S(Q)", ty),
+      )
+      : (
+        fmt("type F=(%s,[%s..J..F])", ground(d), back),
+        "type F=S(Q)..F",
+        fmt("{type F=%s}", ground(d)),
+        fmt("fun (q:Q..F) -> (q:(%s,[(%s,?)]))", ground(d), ty),
+      );
+  fmt(
+    "type S(a)={%s; %s} in type Q={%s} in %s%s",
+    d.other_first ? "module J:a" : "type J=a",
+    entry,
+    q,
+    d.shadow ? fmt("let _=(fun (p:S(%s)) -> p) in ", harmless) : "",
+    use,
+  );
+};
+/* J of the parameter a itself has no members to select, which is an error of
+   its own in S. */
+let leads_back_between = d => {
+  let mismatches = ty =>
+    List.filter(check(followed_between(d, ty)).errors, ~f=error =>
+      word(error, "inconsistent")
+    );
+  let source = followed_between(d, ground(d));
+  expect(
+    source,
+    "no mismatch",
+    "",
+    String.concat(~sep="\n", mismatches(ground(d))),
+  );
+  if (List.is_empty(mismatches(opposite(d)))) {
+    fail(followed_between(d, opposite(d)), "expected a mismatch");
+  };
+};
+
+/* A type that comes to the limit of unfolding has an error, and no other
+   notices the limit. */
+let holds_at_any_limit = d => {
+  let errors_at = (limit, source) => {
+    Unfolding.limit := limit;
+    let before = Unfolding.stopped^;
+    let errors =
+      Exn.protect(
+        ~f=() => check(source).errors,
+        ~finally=() => Unfolding.limit := Unfolding.default_limit,
+      );
+    (errors, Unfolding.stopped^ > before);
+  };
+  List.iter(
+    [
+      signature(d) |> fmt("fun (m:%s) -> m"),
+      followed_back(d, ground(d)),
+      followed_between(d, ground(d)),
+    ],
+    ~f=source => {
+      /* The low limits first: the types that are worked out at one are
+         remembered, and are not unfolded again at the next. */
+      let low =
+        List.map([5, 10], ~f=limit => (limit, errors_at(limit, source)));
+      let (usual, _) = errors_at(Unfolding.default_limit, source);
+      List.iter(low, ~f=((limit, (errors, is_stopped))) =>
+        if (is_stopped) {
+          if (!
+                List.exists(
+                  errors,
+                  ~f=String.is_substring(~substring="come to an end"),
+                )) {
+            fail(source, fmt("no error at the limit of %d", limit));
+          };
+        } else {
+          expect(
+            source,
+            fmt("the same errors with a limit of %d", limit),
+            String.concat(~sep="\n", usual),
+            String.concat(~sep="\n", errors),
+          );
+        }
+      );
+    },
   );
 };
 
@@ -2161,6 +2258,27 @@ let entries = [
     ],
     "a module that returns to itself can be followed for ever",
     returns_as_module,
+  ),
+  law(
+    ~count=48,
+    ~parts=1,
+    ~paths=false,
+    ~more=[
+      ("modules", d => !List.is_empty(d.inside)),
+      ("types", d => List.is_empty(d.inside)),
+      ("a harmless argument before", d => d.shadow),
+      ("the argument of an argument", d => Poly.(d.head != Simple)),
+    ],
+    "a signature leads back to itself through the argument of another",
+    leads_back_between,
+  ),
+  law(
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[],
+    "only a type that comes to the limit of unfolding notices it",
+    holds_at_any_limit,
   ),
   law(
     ~count=96,

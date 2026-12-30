@@ -118,13 +118,28 @@ let show_outcome =
   | Unread(errors)
   | Errors(errors) => errors;
 
+/* In levels, as the limit is. The deepest here is 76, at an identity whose
+   argument is a recursive type. */
+let far_from_the_limit = () =>
+  Alcotest.(check(bool))(
+    "at most half the limit of unfolding",
+    true,
+    Unfolding.deepest^ * 2 <= Unfolding.default_limit,
+  );
+
 let line = (name, program, expected: outcome) =>
-  Alcotest.test_case(name, `Quick, () =>
-    Alcotest.(check(list(string)))(
-      program,
-      show_outcome(expected),
-      show_outcome(gives(~expected, program)),
-    )
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      Unfolding.deepest := 0;
+      Alcotest.(check(list(string)))(
+        program,
+        show_outcome(expected),
+        show_outcome(gives(~expected, program)),
+      );
+      far_from_the_limit();
+    },
   );
 
 /* `Counter` in a program, by its name and written out. */
@@ -1146,6 +1161,114 @@ type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J
     "a module that returns to itself by its name keeps the types of its values",
     {|type R = { module M : { module N : R..M; let x : Int } } in fun (r : R) -> (r.M.N.N.x : Bool)|},
     Errors(["r.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module that a type member leads back to can be followed",
+    {|type S(a) = { type J = a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Int) in 1|},
+    Errors(["S(a)..J: Expected a signature or tuple type, found type a"]),
+  ),
+  line(
+    "and keeps the types of its values",
+    {|type S(a) = { type J = a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Bool) in 1|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "q.M.N.N.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a module that the argument of an argument leads back to can be followed",
+    {|type S(a) = { module J : a; module M : { module N : S(S(a))..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Int) in 1|},
+    Runs("1"),
+  ),
+  line(
+    "and keeps the types of its values, too",
+    {|type S(a) = { module J : a; module M : { module N : S(S(a))..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Bool) in 1|},
+    Errors(["q.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module that a module member leads back to can be followed",
+    {|type S(a) = { module J : a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : Q) -> (q.M.N.N.x : Int) in 1|},
+    Errors([
+      "J: Module has no type member J; its type members are M",
+      "S(a)..J: Expected a signature or tuple type, found type a",
+    ]),
+  ),
+  line(
+    "and keeps the types of its values, as well",
+    {|type S(a) = { module J : a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : Q) -> (q.M.N.N.x : Bool) in 1|},
+    Errors([
+      "J: Module has no type member J; its type members are M",
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "q.M.N.N.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a harmless argument first does not hide the way back",
+    {|type S(a) = { type J = a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (p : S({ module M : { let x : Int } }), q : S(Q)) -> (q.M.N.N.x : Bool) in 1|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "q.M.N.N.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a module is sealed by a signature that returns by another name",
+    {|type Id(b) = b in type R = { type T; let x : Int; module N : Id(R) } in let f = fun (r : R) -> module B : { module K : R } = { module K = r } in (B.K.N.N.x : Int) in 1|},
+    Runs("1"),
+  ),
+  line(
+    "and keeps the types of the values in it",
+    {|type Id(b) = b in type R = { type T; let x : Int; module N : Id(R) } in let f = fun (r : R) -> module B : { module K : R } = { module K = r } in (B.K.N.N.x : Bool) in 1|},
+    Errors(["B.K.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module is sealed by a signature that returns through its own type function",
+    {|type R = { type G(b) = b; type T; module N : G(R) } in let f = fun (r : R) -> module B : { module K : R } = { module K = r } in 0 in 1|},
+    Runs("1"),
+  ),
+  line(
+    "a module is sealed by a signature that returns, with a shared type",
+    {|type Id(b) = b in type R = { type T; let x : Int; module N : Id(R) } in let f = fun (r : R) -> module B : { module K : { type T = r.T; module N : R } } = { module K = r } in 0 in 1|},
+    Runs("1"),
+  ),
+  line(
+    "an annotated name is labeled once",
+    {|module M : { let x : (a=Int) } = { let (a=x : Int) = 1 } in M.x.a + 1|},
+    Runs("2"),
+  ),
+  line(
+    "an annotated name has the label of the signature",
+    {|module M : { let x : (b=Int) } = { let (a=x : Int) = 1 } in M.x.b + 1|},
+    Runs("2"),
+  ),
+  line(
+    "an annotated name without a label gets that of the signature",
+    {|module M : { let x : (a=Int) } = { let x : Int = 1 } in M.x.a + 1|},
+    Runs("2"),
+  ),
+  line(
+    "two annotated names are labeled once each",
+    {|module M : { let x : (a=Int); let y : (c=Int) } = { let (a=x : Int, b=y : Int) = (1, 2) } in M.x.a + M.y.c|},
+    Runs("3"),
+  ),
+  line(
+    "an annotated function is labeled once",
+    {|module M : { let f : (a=(Int -> Int)) } = { let (a=f : Int -> Int) = fun n -> n + 1 } in M.f.a(1)|},
+    Runs("2"),
+  ),
+  line(
+    "two annotated functions are labeled once each",
+    {|module M : { let f : (a=(Int -> Int)); let g : (c=(Int -> Int)) } = { let (a=f : Int -> Int, b=g : Int -> Int) = (fun n -> n + 1, fun n -> n * 2) } in M.f.a(M.g.c(3))|},
+    Runs("7"),
+  ),
+  line(
+    "an annotated name is without the label of the signature inside the module",
+    {|module M : { let x : (a=Int); let y : Int } = { let (a=x : Int) = 1; let y = x + 1 } in M.x.a + M.y|},
+    Runs("3"),
+  ),
+  line(
+    "an annotated name of another type does not fit with a label either",
+    {|module M : { let x : (a=Bool) } = { let (a=x : Int) = 1 } in M.x|},
+    Errors(["Int: Expecting type Bool but got inconsistent type Int"]),
   ),
   line(
     "a recursive family beside a parameter module keeps the types of its fields",
