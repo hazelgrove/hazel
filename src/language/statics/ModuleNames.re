@@ -62,9 +62,9 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
     Parts([named_at(m, e, Some(pre_labeled_info))])
   | (
       Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
-      Some({ ctx, marks: [], _ }),
+      Some({ cls, ctx, marks: [], _ }),
     ) =>
-    ModuleHelpers.path_of(ctx, m, e)
+    ModuleHelpers.path_of(~cls, ctx, m, e)
     |> Option.value_map(~default=Nothing, ~f=path => Value(path, ctx))
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |

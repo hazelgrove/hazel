@@ -936,12 +936,12 @@ and uexp_to_info_map_core =
   let (term, rewrap) = Exp.unwrap(uexp);
   let leaves_out_at_ana: leaves_out = ana_written ? At_signature : Nothing;
   /* [ty] without the members that ana does not list, if some are left out and
-     it then fits. */
-  let without_others = (~leaves_out: leaves_out, ~ctx, ~ana, ty) =>
+     it then fits. [m] has the parts of the expression, and [cls] is its own. */
+  let without_others = (~cls=?, ~leaves_out: leaves_out, ~ctx, ~ana, m, ty) =>
     switch (leaves_out) {
     | Nothing => None
     | At_signature =>
-      let self = ModuleHelpers.path_of(ctx, m, uexp);
+      let self = ModuleHelpers.path_of(~cls?, ctx, m, uexp);
       ModuleHelpers.at_written_signature(~self?, ctx, ~ana, ty);
     | If_written_out(holes) =>
       ModuleHelpers.at_written_signature(~holes, ctx, ~ana, ty)
@@ -988,7 +988,14 @@ and uexp_to_info_map_core =
       switch (met, leaves_out) {
       | (None, Nothing) =>
         switch (
-          ModuleHelpers.argument_type(ctx, m, user_term, ~ana, elab_syn_ty)
+          ModuleHelpers.argument_type(
+            ~cls,
+            ctx,
+            m,
+            user_term,
+            ~ana,
+            elab_syn_ty,
+          )
         ) {
         | Some(named) =>
           let met = Typ.meet(ctx, ana, named);
@@ -1008,7 +1015,7 @@ and uexp_to_info_map_core =
       };
     let coerced =
       Option.is_none(met)
-        ? without_others(~leaves_out, ~ctx, ~ana, elab_syn_ty) : None;
+        ? without_others(~cls, ~leaves_out, ~ctx, ~ana, m, elab_syn_ty) : None;
     let (casts, elab_syn_ty, syn_ty, met) =
       switch (coerced) {
       | Some(kept) => (
@@ -1236,9 +1243,9 @@ and uexp_to_info_map_core =
     };
   };
   /* Whether [add] finds that an expression of type [ty] fits ana. */
-  let fits = (~leaves_out=leaves_out_at_ana, ty) =>
+  let fits = (~leaves_out=leaves_out_at_ana, m, ty) =>
     Typ.is_consistent(ctx, ana, ty)
-    || Option.is_some(without_others(~leaves_out, ~ctx, ~ana, ty));
+    || Option.is_some(without_others(~leaves_out, ~ctx, ~ana, m, ty));
   /* Replacing the node itself keeps the ancestors of the original. */
   let outer_ancestors = ancestors;
   /* A program may end in a value of a local abstract type. Inside
@@ -2312,7 +2319,7 @@ and uexp_to_info_map_core =
          on the part of the written type that does not fit. Whether it fits
          is decided on the desugared type, which meets at least as much as
          the written one, so a misfit always has a written part. */
-      let misfit = !fits(t_ty);
+      let misfit = !fits(m, t_ty);
       let (marked_in_type, m) =
         misfit
           ? MisfitAscription.mark(ctx, ~ann=t.user_term, ~ana, m)
@@ -5777,7 +5784,11 @@ and uexp_to_info_map_core =
                   Typ.type_function(params, Typ.temp(Unknown(Internal))),
                 )
               );
-          (sealed, missing_marks, fits(~leaves_out, as_sig(with_missing)));
+          (
+            sealed,
+            missing_marks,
+            fits(~leaves_out, m, as_sig(with_missing)),
+          );
         };
       let marks =
         switch (lost) {

@@ -10,7 +10,15 @@ let is_module_dot = (m, id) =>
   | _ => false
   };
 
-let path_of = (ctx, m, e) => {
+/* [cls]: that of [e], as [m] does not have it while [e] is being checked. */
+let path_of = (~cls=?, ctx, m, e) => {
+  let is_module_dot = (dot: Exp.t) =>
+    switch ((cls: option(Cls.t))) {
+    | Some(cls) when phys_equal(dot, e) =>
+      Poly.(cls == Cls.Exp(ModuleProjection))
+    | Some(_)
+    | None => is_module_dot(m, Exp.rep_id(dot))
+    };
   open Util.OptUtil.Syntax;
   /* The checker has closed the written type argument. The elaboration
      can already have erased some of its hidden members. */
@@ -33,7 +41,7 @@ let path_of = (ctx, m, e) => {
       | Some(Constructor(_))
       | None => None
       }
-    | Dot(left, label) when is_module_dot(m, Exp.rep_id(e)) =>
+    | Dot(left, label) when is_module_dot(e) =>
       let* prefix = go(left);
       let+ name = Label.name(label);
       Typ.project(~last=ModuleStep, prefix, [name]);
@@ -566,9 +574,9 @@ let named_member = (ctx, ~expected, ~label, path, ty) => {
   | _ => ty
   };
 };
-let argument_type = (ctx, m, e, ~ana, ty) =>
+let argument_type = (~cls, ctx, m, e, ~ana, ty) =>
   Typ.hides_members(ctx, ty) && Typ.is_module(ctx, ana)
-    ? Option.map(path_of(ctx, m, e), ~f=path =>
+    ? Option.map(path_of(~cls, ctx, m, e), ~f=path =>
         named_type(~ana, ~argument=true, ctx, path, ty)
       )
     : None;
