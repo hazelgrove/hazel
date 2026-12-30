@@ -5,8 +5,10 @@ type judgment =
   | Consistent
   | More_precise;
 
+type used_a_hole = Lazy.t(bool);
+
 type answer =
-  | Yes
+  | Yes(used_a_hole)
   | No
   | Stopped;
 
@@ -411,6 +413,10 @@ let form = (judgment, a: key, b: key): string => {
      (head)  otherwise note it, take both heads, and ask the parts. Heads that
              differ: no.
 
+   A yes used a hole if a head had one, on either side, or if there is one in a type
+   that (same) or (one) did not go into. A question that comes back is in the same
+   queue, so it needs nothing.
+
    So nothing is tried and taken back. A yes is right, as all that was asked
    agrees to any depth: what is noted has its parts one deeper, and (one) asks
    for smaller types. A no comes from two heads, or from the arguments of one
@@ -422,6 +428,9 @@ let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
   let next = ref(0);
+  let used = ref(false);
+  let not_gone_into = ref([]);
+  let same = v => not_gone_into := [v, ...not_gone_into^];
   let heads = ref(0);
   /* Which definitions these heads were of, until they are too many. Only then
      it matters which of them grow. */
@@ -446,19 +455,24 @@ let run = (~of_branches=_ => false, s, question): answer => {
   };
   let rec go = () =>
     switch (Queue.dequeue(queue)) {
-    | None => Yes
+    | None =>
+      Yes(lazy(used^ || List.exists(not_gone_into^, ~f=has_a_hole(s))))
     | Some(Types(_, a, b)) when phys_equal(a, b) || is_one_name(a, b) =>
-      go()
+      same(a);
+      go();
     | Some(Types(judgment, a, b)) =>
       if (heads^ < heads_before_remembering) {
         by_heads(judgment, a, b);
       } else {
         let (key1, key2) = (Question.key(s, a), Question.key(s, b));
         if (equal_key(key1, key2)) {
+          same(a);
           go();
         } else {
           switch (one(s, judgment, a, b)) {
-          | Some(questions) => ask(questions)
+          | Some(questions) =>
+            same(a);
+            ask(questions);
           | None =>
             is_new(judgment, key1, key2) ? by_heads(judgment, a, b) : go()
           };
@@ -494,10 +508,13 @@ let run = (~of_branches=_ => false, s, question): answer => {
      place, which their heads do not tell. */
   and by_place = (judgment, a, b) =>
     if (equal_key(Question.key(s, a), Question.key(s, b))) {
+      same(a);
       go();
     } else {
       switch (one(s, judgment, a, b)) {
-      | Some(questions) => ask(questions)
+      | Some(questions) =>
+        same(a);
+        ask(questions);
       | None => No
       };
     }
@@ -508,16 +525,11 @@ let run = (~of_branches=_ => false, s, question): answer => {
     if (is_too_much()) {
       Stopped;
     } else {
-      switch (
-        parts(
-          s,
-          ~next,
-          ~of_branches,
-          judgment,
-          head_of(s, a),
-          head_of(s, b),
-        )
-      ) {
+      let (head1, head2) = (head_of(s, a), head_of(s, b));
+      if (is_a_hole(head1) || is_a_hole(head2)) {
+        used := true;
+      };
+      switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
       | None when s.casts => by_place(judgment, a, b)
       | None => No
@@ -599,9 +611,13 @@ and found =
    [holes]: those of the module itself, where it is written out. */
 let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
   let s = scope(ctx);
+  let used = ref([]);
+  let use = hole => used := [hole, ...used^];
   let is_yes = question =>
     switch (run(s, question)) {
-    | Yes => true
+    | Yes(hole) =>
+      use(hole);
+      true;
     | No
     | Stopped => false
     };
@@ -681,7 +697,9 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
   let look_at = (~go_on=true, ~holes=Sig.no_holes, p, a, b) => {
     let finding = { is: Settled(Misfit) };
     switch (run(s, Types(Consistent, a, b))) {
-    | Yes => finding.is = Settled(As_it_is)
+    | Yes(hole) =>
+      use(hole);
+      finding.is = Settled(As_it_is);
     | No when go_on => Queue.enqueue(queue, (finding, holes, p, a, b))
     | No => ()
     /* No difference was found up to the limit. By parts the same is asked, at a
@@ -789,15 +807,24 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       finding.is =
         returned^ >= max_heads
           ? Settled(Undecided)
-          : (
-            switch (head_of(s, a), head_of(s, b)) {
+          : {
+            let (head1, head2) = (head_of(s, a), head_of(s, b));
+            use(
+              lazy(
+                is_a_hole(head1)
+                || is_a_hole(head2)
+                || holes.values
+                || holes.types
+              ),
+            );
+            switch (head1, head2) {
             | (Prod(xs), Prod(ys)) => by_entries(p, xs, ys)
             | (Sig(x, env1), Sig(y, env2)) =>
               by_members(~holes, p, (x, env1), b, (y, env2))
             /* Nothing else has a module as its part. */
             | _ => Settled(Misfit)
-            }
-          );
+            };
+          };
       go();
     };
   let (a, b) = (of_typ(s, a), of_typ(s, b));
@@ -834,7 +861,10 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     }
   );
   /* A difference is one, whatever was not looked at. */
-  ! is_undecided^ ? settled(whole) : differs^ ? Misfit : Undecided;
+  (
+    ! is_undecided^ ? settled(whole) : differs^ ? Misfit : Undecided,
+    lazy(List.exists(used^, ~f=Lazy.force)),
+  );
 };
 
 /* The one form of the question whether two types are consistent, and what the

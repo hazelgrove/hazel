@@ -324,7 +324,8 @@ let fits = (~seal, ~holes=Sig.no_holes, ctx, ~known=Known.nothing, ~ana, ty) =>
     },
     ty,
     ana,
-  );
+  )
+  |> fst;
 
 /* [f] of each entry's type with the other's and its fit. */
 let map_entries = (~f, ctx, fits, ~ana, ty) =>

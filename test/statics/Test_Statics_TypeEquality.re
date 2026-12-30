@@ -1347,7 +1347,7 @@ let stopped = (name, defs, left, right) =>
       let is_stopped = (a, b) =>
         switch (Typ.compare(ctx, a, b)) {
         | Stopped => true
-        | Yes
+        | Yes(_)
         | No => false
         };
       check(bool, name, true, is_stopped(left, right));
@@ -1587,6 +1587,197 @@ let names_in_two_scopes =
       );
     },
   );
+
+/* ==================== To use a `?` ==================== */
+
+/* What two types agree on, and whether they do only because of a `?` or another hole
+   (Compare.used_a_hole). */
+let agreement = (ctx, a, b) =>
+  switch (Typ.compare(ctx, a, b)) {
+  | Yes(hole) => Lazy.force(hole) ? "yes, by a hole" : "yes"
+  | No => "no"
+  | Stopped => "stopped"
+  };
+
+let uses_a_hole = {
+  let row = (name, ~defs="", left, right, expected) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let source =
+          Printf.sprintf("%slet x : (%s, %s) = ? in 0", defs, left, right);
+        let (ctx, left, right) = pair_of(source);
+        check(string, source, expected, agreement(ctx, left, right));
+        check(string, "swapped", expected, agreement(ctx, right, left));
+      },
+    );
+  let constant = "type C(a) = Int in ";
+  let tree = "type Tree(a) = + L + N(a, Tree(a)) in ";
+  let tree_with_a_hole = "type Tree(a) = + L + N(?, a, Tree(a)) in ";
+  let modules = "type S = { type T; let n : Int; ? } in fun (m : S) -> ";
+  [
+    row("no hole", "(Int, [Bool])", "(Int, [Bool])", "yes"),
+    row(
+      "a hole and a type",
+      "(?, [Bool])",
+      "(Int, [Bool])",
+      "yes, by a hole",
+    ),
+    row(
+      "two holes, in one type written twice",
+      "(?, [Bool])",
+      "(?, [Bool])",
+      "yes, by a hole",
+    ),
+    row("a hole beside a difference", "(?, [Bool])", "(Int, [Int])", "no"),
+    row(
+      "a hole that is not needed",
+      ~defs=constant,
+      "C(?)",
+      "C(Bool)",
+      "yes",
+    ),
+    row(
+      "a definition used twice, without a hole",
+      ~defs=tree,
+      "Tree(Int)",
+      "Tree(Int)",
+      "yes",
+    ),
+    row(
+      "a hole in an argument",
+      ~defs=tree,
+      "Tree(?)",
+      "Tree(Int)",
+      "yes, by a hole",
+    ),
+    row(
+      "a hole in the definition that both use",
+      ~defs=tree_with_a_hole,
+      "Tree(Int)",
+      "Tree(Int)",
+      "yes, by a hole",
+    ),
+    row(
+      "a hole in one signature",
+      "{ let x : Int; ? }",
+      "{ let x : Int }",
+      "yes, by a hole",
+    ),
+    row(
+      "a hole in each signature",
+      "{ let x : Int; ? }",
+      "{ let x : Int; ? }",
+      "yes, by a hole",
+    ),
+    row(
+      "a type of one module, whose signature has a hole",
+      ~defs=modules,
+      "m.T",
+      "m.T",
+      "yes",
+    ),
+  ];
+};
+
+/* A type, with its holes. */
+type holed =
+  | A_hole
+  | Text(string)
+  /* What is written around these parts. A `C` does not need its own. */
+  | Made(string, list(holed), string);
+
+/* RULE. Two types that agree use a hole exactly if one of them has one that it
+   needs. And if they do not, they still agree when each hole is filled, by any
+   type and by another one on each side. */
+let law_uses_a_hole = {
+  let defs = "type C(a) = Int in type Two(a) = (a, [a]) in type Tree(a) = + L + N(a, Tree(a)) in ";
+  let without = QuickAndSlow.aim(~minimum=20, "without a use");
+  let with_one = QuickAndSlow.aim(~minimum=20, "by a hole");
+  let rec print =
+    fun
+    | A_hole => "?"
+    | Text(text) => text
+    | Made(before, parts, after) =>
+      before ++ String.concat(~sep=", ", List.map(parts, ~f=print)) ++ after;
+  let rec gen = (depth, rs) => {
+    let part = gen(depth - 1);
+    let pick = xs => List.nth_exn(xs, below(List.length(xs), rs));
+    depth == 0
+      ? pick([Text("Int"), Text("Bool"), Text("Int"), A_hole])
+      : (
+        switch (below(6, rs)) {
+        | 0 => part(rs)
+        | 1 => Made("[", [part(rs)], "]")
+        | 2 => Made("{ let x : ", [part(rs)], " }")
+        | 3 => Made("(Int, ", [part(rs), part(rs)], ")")
+        | n when n == 4 => Made("C(", [part(rs)], ")")
+        | _ => Made(pick(["Two(", "Tree("]), [part(rs)], ")")
+        }
+      );
+  };
+  let rec with_holes = (ty, rs) =>
+    switch (ty) {
+    | _ when below(8, rs) == 0 => A_hole
+    | Made(before, parts, after) =>
+      Made(before, List.map(parts, ~f=ty => with_holes(ty, rs)), after)
+    | A_hole
+    | Text(_) => ty
+    };
+  let rec needs_one =
+    fun
+    | A_hole => true
+    | Text(_)
+    | Made("C(", _, _) => false
+    | Made(_, parts, _) => List.exists(parts, ~f=needs_one);
+  let rec filled = (ty, rs) =>
+    switch (ty) {
+    | A_hole => List.nth_exn(["Int", "Bool", "[Int]"], below(3, rs))
+    | Text(text) => text
+    | Made(before, parts, after) =>
+      before
+      ++ String.concat(~sep=", ", List.map(parts, ~f=ty => filled(ty, rs)))
+      ++ after
+    };
+  let case = rs => {
+    let ty = gen(3, rs);
+    let (left, right) = (with_holes(ty, rs), with_holes(ty, rs));
+    let source = (left, right) =>
+      Printf.sprintf("%slet x : (%s, %s) = ? in 0", defs, left, right);
+    (
+      source(print(left), print(right)),
+      needs_one(left) || needs_one(right),
+      source(filled(left, rs), filled(right, rs)),
+    );
+  };
+  let compare = source => {
+    let (ctx, left, right) = pair_of(source);
+    agreement(ctx, left, right);
+  };
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=2000,
+    ~aims=[without, with_one],
+    "two types agree by a hole exactly if one of them needs it",
+    QCheck.make(~print=((source, _, _)) => source, case),
+    ((source, needs_one, filled)) => {
+      QuickAndSlow.reach(needs_one ? with_one : without);
+      let expected = needs_one ? "yes, by a hole" : "yes";
+      if (!String.equal(compare(source), expected)) {
+        QCheck.Test.fail_reportf(
+          "%s, and not %s",
+          compare(source),
+          expected,
+        );
+      } else if (!needs_one && !String.equal(compare(filled), "yes")) {
+        QCheck.Test.fail_reportf("not so with the holes filled: %s", filled);
+      } else {
+        true;
+      };
+    },
+  );
+};
 
 let tests = {
   let examples = [
@@ -2288,5 +2479,8 @@ let tests = {
       two_definitions(~changes=true),
     ),
   ];
-  ("Statics.TypeEquality", examples @ List.concat(comparisons));
+  (
+    "Statics.TypeEquality",
+    examples @ uses_a_hole @ law_uses_a_hole @ List.concat(comparisons),
+  );
 };

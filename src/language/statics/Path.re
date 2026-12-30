@@ -276,7 +276,7 @@ let rec join_two =
   let below = join_two(~joining, ctx);
   let joined = (ctx, p, q) =>
     switch (Compare.paths(~of_branches=joining.of_branches, ctx, p, q)) {
-    | Yes =>
+    | Yes(_) =>
       let part = (t, u) =>
         Typ.meet(~joining, ctx, t, u) |> Option.value(~default=t);
       Some(Typ.join_paths(~part, ~joining, ctx, p, q));
@@ -410,7 +410,7 @@ and join_members = (~joining, ~joined, ctx, typ, a, b) => {
     Typ.fast_equal(p, q)
     || (
       switch (Compare.paths(ctx, p, q)) {
-      | Yes => true
+      | Yes(_) => true
       | No
       | Stopped => false
       }
@@ -612,6 +612,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
         given,
         expected,
       )
+      |> fst
       |> Compare.does_fit
     /* What is no function, or no thing, is an error of its own. */
     | _ => true

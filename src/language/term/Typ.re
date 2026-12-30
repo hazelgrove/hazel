@@ -5762,7 +5762,7 @@ let meet_of =
     switch (
       Compare.types(~casts=labels_known, ~of_branches?, judgment, ctx, a, b)
     ) {
-    | Yes => true
+    | Yes(_) => true
     | No
     | Stopped => false
     };
@@ -5776,7 +5776,7 @@ let meet_of =
     /* What says all of the other is no join of the two. */
     let says_all = (a, b) =>
       switch (Compare.types(~casts=labels_known, More_precise, ctx, a, b)) {
-      | Yes => true
+      | Yes(_) => true
       | No
       | Stopped => false
       };
@@ -6049,7 +6049,7 @@ let meet =
       b,
     )
   ) {
-  | Yes =>
+  | Yes(_) =>
     Some(meet_of(~labels_known, ~keep_members=false, ~joining?, ctx, a, b))
   | No
   | Stopped => None
@@ -6065,7 +6065,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b)
   || (
     switch (Compare.types(Equal, ctx, a, b)) {
-    | Yes => true
+    | Yes(_) => true
     | No
     | Stopped => false
     }
@@ -6225,14 +6225,14 @@ let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
 
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   switch (compare(ctx, ty1, ty2)) {
-  | Yes => true
+  | Yes(_) => true
   | No
   | Stopped => false
   };
 
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   switch (Compare.types(More_precise, ctx, ty1, ty2)) {
-  | Yes => true
+  | Yes(_) => true
   | No
   | Stopped => false
   };

@@ -212,21 +212,18 @@ let tests = (
       "one unrolling says less about a payload",
       `Quick,
       () => {
-        let compare = (~stopped=false, src) => {
+        let stopped = src => {
           let (ctx, a, b) = Test_Statics_TypeEquality.pair_of(src);
-          let consistent: Compare.answer = stopped ? Stopped : Yes;
-          let is = (a, b) => Poly.equal(Typ.compare(ctx, a, b), consistent);
+          let is = (a, b) => Poly.equal(Typ.compare(ctx, a, b), Stopped);
           check(bool, "meet", true, is(a, b));
           check(bool, "swapped", true, is(b, a));
-          check(bool, "more", !stopped, Typ.is_more_precise(ctx, a, b));
+          check(bool, "more", false, Typ.is_more_precise(ctx, a, b));
           check(bool, "less", false, Typ.is_more_precise(ctx, b, a));
         };
-        compare(
-          ~stopped=true,
+        stopped(
           "type F(a) = + Z + C(a) + D(F([a])) in type G(a) = + Z + C(a) + D(+ Z + C(?) + D(G([[a]]))) in let x : (F(Int), G(Int)) = ? in 0",
         );
-        compare(
-          ~stopped=true,
+        stopped(
           "type F(a) = (x=(a, F([a])..x), b=a) in type G(a) = (y=(a, (?, G([[a]])..y)), u=Bool) in let x : (F(Int)..x, G(Int)..y) = ? in 0",
         );
       },

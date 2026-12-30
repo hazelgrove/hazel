@@ -1911,11 +1911,13 @@ let hides = (s, v): bool => {
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
 
-let may_have_module = (s, v): bool => {
+/* Whether a type with this head has a part that [is_here] holds of, in the tree
+   that one gets by going on below each constructor. */
+let is_in_tree = (~is_here: head => bool, s, v): bool => {
   let says = ((), { head, _ }: seen) =>
-    switch (head) {
-    | Sig(_) => [Here()]
-    | _ =>
+    if (is_here(head)) {
+      [Here()];
+    } else {
       List.filter_map(
         snd(parts_of(s, head)),
         ~f=
@@ -1927,10 +1929,47 @@ let may_have_module = (s, v): bool => {
           | An_argument(_)
           | Variable_of(_)
           | In_a_hole(_) => None,
-      )
+      );
     };
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
+
+let may_have_module =
+  is_in_tree(
+    ~is_here=
+      fun
+      | Sig(_) => true
+      | _ => false,
+  );
+
+let rec is_a_hole =
+  fun
+  | Unknown(_)
+  | Hidden({ root: Unfinished(_), _ }, _)
+  | Abs(None, _, _)
+  | Poly(None, _, _) => true
+  | Applied(fn, _) => is_a_hole(fn)
+  | Sum(ctrs) => ConstructorMap.has_bad_entry(ctrs)
+  | Sig({ holes, _ }, _) => holes.values || holes.types
+  | Prod(tuple) =>
+    List.exists(
+      Lazy.force(tuple.entries), ~f=({ value, _ }: Part.entry(value)) =>
+      switch (value) {
+      | Labeled(_, label, _) =>
+        Label.equal_status(Label.status(label), UnknownLabel)
+      | Unlabeled(_) => false
+      }
+    )
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Variable(_)
+  | List(_)
+  | Arrow(_)
+  | Hidden(_)
+  | Abs(Some(_), _, _)
+  | Poly(Some(_), _, _) => false;
+let has_a_hole = is_in_tree(~is_here=is_a_hole);
 
 let hidden_by = (~through=false, s, ty: Typ.t): option(string) =>
   switch (Part.of_typ(ty)) {

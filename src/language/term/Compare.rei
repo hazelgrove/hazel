@@ -7,8 +7,14 @@ type judgment =
      say together is the first. */
   | More_precise;
 
+/* RULE (the page, to use a `?`). Whether something was agreed on only because of a
+   `?`, of a name that a hole of a signature stands for, or of any other hole: on
+   one side or on both, as two can be filled differently. If not, there is no `?` in
+   anything that was compared, and no hole that is filled changes the answer. */
+type used_a_hole = Lazy.t(bool);
+
 type answer =
-  | Yes
+  | Yes(used_a_hole)
   | No
   /* Neither: a definition that grows went on for too long (Compare.run). */
   | Stopped;
@@ -58,7 +64,8 @@ let does_fit: fit => bool;
 
 /* Whether a thing of the first type, of which this is known, fits the second: as an
    argument, or with [seal] where the second is the type that is written at it, or
-   that is expected of a module that is written out, with [holes] in it. */
+   that is expected of a module that is written out, with [holes] in it. The second
+   is said of a thing that fits. */
 let fits:
   (
     ~seal: bool,
@@ -68,4 +75,4 @@ let fits:
     TermBase.Typ.t,
     TermBase.Typ.t
   ) =>
-  fit;
+  (fit, used_a_hole);

@@ -232,7 +232,7 @@ let is_stopped = (ctx: Ctx.t, tys: list(Typ.t)): bool => {
       List.exists(tys, ~f=other =>
         switch (Typ.compare(ctx, ty, other)) {
         | Stopped => true
-        | Yes
+        | Yes(_)
         | No => false
         }
       )
