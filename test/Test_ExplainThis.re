@@ -1982,10 +1982,95 @@ let filter_examples = () => {
   );
 };
 
+let theorem_links = () => {
+  let info_map = info_map_of("theorem t = true in proof_object true end");
+  let doc =
+    Id.Map.data(info_map)
+    |> List.find_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoExp({ user_term: { term: Theorem(_), _ }, _ }) =>
+           doc_of(~docs, info)
+         | InfoExp(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoDrv(_)
+         | InfoLabel(_)
+         | Secondary(_) => None
+         }
+       );
+  switch (doc) {
+  | None => Alcotest.fail("expected TheoremExp doc")
+  | Some(d) =>
+    let links = ref([]);
+    let rec walk = (inl: Omd.inline(_)) =>
+      switch (inl) {
+      | Omd.Concat(_, xs) => List.iter(xs, ~f=walk)
+      | Omd.Link(_, { destination, label, _ }) =>
+        let rec label_text = (
+          fun
+          | Omd.Text(_, s) => s
+          | Omd.Emph(_, x)
+          | Omd.Strong(_, x) => label_text(x)
+          | Omd.Concat(_, xs) => String.concat(List.map(xs, ~f=label_text))
+          | Omd.Code(_, s) => s
+          | Omd.Soft_break(_)
+          | Omd.Hard_break(_)
+          | Omd.Link(_)
+          | Omd.Image(_)
+          | Omd.Html(_) => ""
+        );
+        let target =
+          Id.of_string(destination)
+          |> Option.value_map(~default="<bad>", ~f=canonical_id(info_map));
+        links := [(label_text(label), target), ...links^];
+      | Omd.Emph(_, x)
+      | Omd.Strong(_, x) => walk(x)
+      | Omd.Text(_)
+      | Omd.Code(_)
+      | Omd.Soft_break(_)
+      | Omd.Hard_break(_)
+      | Omd.Image(_)
+      | Omd.Html(_) => ()
+      };
+    List.iter(
+      Omd.of_string(d.explanation),
+      ~f=
+        fun
+        | Omd.Paragraph(_, i) => walk(i)
+        | Omd.Heading(_)
+        | Omd.List(_)
+        | Omd.Blockquote(_)
+        | Omd.Thematic_break(_)
+        | Omd.Code_block(_)
+        | Omd.Html_block(_)
+        | Omd.Definition_list(_)
+        | Omd.Table(_) => (),
+    );
+    Alcotest.(check(list(pair(string, string))))(
+      "theorem explanation links map goal, body, and name to their subterms",
+      [
+        ("goal", "true"),
+        ("following expression", "proof_object true end"),
+        ("names", "t"),
+      ],
+      List.rev(links^),
+    );
+  };
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "theorem links goal, body, and name to the right subterms",
+      `Quick,
+      theorem_links,
+    ),
     Alcotest.test_case(
       "filter_pause and filter_eval examples demonstrate their own filters",
       `Quick,
