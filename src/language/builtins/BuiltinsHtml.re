@@ -1,6 +1,16 @@
-open BuiltinsUtil;
 open Util.OptUtil.Syntax;
+module Fresh = BuiltinsUtil.Fresh;
 module E = Fresh.Exp;
+
+let binary = (f, d) => {
+  let* (a, b) = Unboxing.read_pair(d);
+  f(a, b);
+};
+
+let ternary = (f, d) => {
+  let* (a, b, c) = Unboxing.read_triple(d);
+  f(a, b, c);
+};
 
 /* Like option_map, these take a value and a function. Rebuild all the
    constructors at the result type. Even Text in an Html(Int) still has
@@ -10,7 +20,7 @@ let applied = name => Fresh.Typ.typ_param_ap(Fresh.Typ.var(name), unknown);
 let instance = name => {
   let ctx = Ctx.of_entries(BuiltinsADT.constructor_entries);
   let ty = Typ.normalize(ctx, applied(name));
-  let annotation = constructor_type(ty);
+  let annotation = BuiltinsUtil.constructor_type(ty);
   let constructor = name => {
     let+ ty = annotation(name);
     E.constructor(name, Some(Some(ty)));
@@ -22,28 +32,55 @@ let attr = lazy(instance("Attr"));
 let html = lazy(instance("Html"));
 let call = (f, x) => E.ap(Forward, f, x);
 
-/* Compose under the function so the handler runs only at dispatch.
-   Evaluate a custom handler once, preserving both of its decisions. */
-let compose = (~custom=false, f, handler) => {
-  let free = DHExp.free_vars(f);
-  let event = Var.free_name("event", free @ DHExp.free_vars(handler));
-  let reply = call(handler, E.var(event));
-  let body =
-    if (custom) {
-      let result = Var.free_name("result", free);
-      let field = name => E.dot(E.var(result), Fresh.Label.label(name));
-      E.let_(
-        Fresh.Pat.var(result),
-        reply,
-        E.tuple_entries([
-          E.labeled("message", call(f, field("message"))),
-          E.labeled("preventDefault", field("preventDefault")),
-          E.labeled("stopPropagation", field("stopPropagation")),
-        ]),
-      );
-    } else {
-      call(f, reply);
+let response = d => {
+  let* fields = Unboxing.read_data(TupleEntriesN(3), d);
+  let flag = name => {
+    let* field = TupleEntry.find(name, fields);
+    Unboxing.read_data(Atom(Bool), field);
+  };
+  let+ msg = TupleEntry.find("message", fields)
+  and+ prevent = flag("preventDefault")
+  and+ stop = flag("stopPropagation");
+  (msg, prevent, stop);
+};
+
+/* A function may ignore its argument, even when evaluation got stuck
+   in it. Wait for the complete reply before applying the mapper. */
+let map_message = (f, msg) =>
+  Ascriptions.is_finished(msg) ? call(f, msg) : msg;
+
+let map_reply = (custom, f, reply) =>
+  if (!custom) {
+    map_message(f, reply);
+  } else {
+    switch (response(reply)) {
+    | Some((msg, prevent, stop)) when Ascriptions.is_finished(reply) =>
+      E.tuple_entries([
+        E.labeled("message", call(f, msg)),
+        E.labeled("preventDefault", E.bool(prevent)),
+        E.labeled("stopPropagation", E.bool(stop)),
+      ])
+    | Some(_)
+    | None => reply
     };
+  };
+
+/* Evaluator-only forms, outside the program's namespace. The reply is
+   computed exactly once when the composed handler receives its event. */
+let form = custom => custom ? "$mapResponse" : "$mapMessage";
+let forms =
+  List.map([false, true], ~f=custom =>
+    (
+      form(custom),
+      binary((f, reply) => Some(map_reply(custom, f, reply))),
+    )
+  );
+
+let compose = (~custom=false, f, handler) => {
+  let event =
+    Var.free_name("event", DHExp.free_vars(f) @ DHExp.free_vars(handler));
+  let reply = call(handler, E.var(event));
+  let body = call(E.builtin_fun(form(custom)), E.tuple([f, reply]));
   E.fn(Fresh.Pat.var(event), body, None, None);
 };
 
@@ -71,7 +108,7 @@ let map_attr = (f, d) => {
           String.equal(k, name)
         )
       ) {
-      | Some((_, _, None)) => Some(call(f, arg))
+      | Some((_, _, None)) => Some(map_message(f, arg))
       | Some((_, _, Some(_))) => Some(compose(f, arg))
       | None => Some(arg)
       }
@@ -80,8 +117,12 @@ let map_attr = (f, d) => {
 };
 
 let map_list = (ty, map, d) => {
-  let+ (items, _) = Unboxing.read_data(ListLit, d);
-  E.list_lit(~ty, List.map(items, ~f=map));
+  let (items, tail) = Unboxing.list_prefix(d);
+  let mapped = List.map(items, ~f=map);
+  switch (tail) {
+  | None => E.list_lit(~ty, mapped)
+  | Some(d) => List.fold_right(mapped, ~init=d, ~f=E.cons(~ty))
+  };
 };
 
 /* A part that cannot be read yet, such as a hole, keeps its own call, so
@@ -103,9 +144,7 @@ let rec map_html = (f, d) => {
   let child = within("html_map", map_html, f);
   let children = map_list(ty, child);
   let node = (children, prefix, a, k) => {
-    let+ a = attrs(a)
-    and+ k = children(k);
-    E.tuple(prefix @ [a, k]);
+    Some(E.tuple(prefix @ [attrs(a), children(k)]));
   };
   let with_arg = map => {
     let* arg = arg;
@@ -115,7 +154,7 @@ let rec map_html = (f, d) => {
   switch (kind) {
   | Break => Option.is_none(arg) ? Some(ctor) : None
   | Text => Option.map(arg, ~f=call(ctor))
-  | Leaf(_) => with_arg(attrs)
+  | Leaf(_) => with_arg(a => Some(attrs(a)))
   | Parent(_)
   | Select => with_arg(binary(node(children, [])))
   | Custom => with_arg(ternary((tag, a, k) => node(children, [tag], a, k)))
@@ -123,20 +162,14 @@ let rec map_html = (f, d) => {
     let keyed = pair =>
       switch (binary((key, d) => Some(E.tuple([key, child(d)])), pair)) {
       | Some(mapped) => mapped
-      | None =>
-        let part = name => call(E.builtin_fun(name), pair);
-        E.tuple([part("fst"), child(part("snd"))]);
+      /* One unreadable row is one gap. Projecting it into a key and
+         child would turn a single hole into two. */
+      | None => pair
       };
     let children = map_list(Fresh.Typ.prod([Fresh.Typ.string(), ty]), keyed);
     with_arg(ternary((tag, a, k) => node(children, [tag], a, k)));
   | Option
-  | TextArea =>
-    with_arg(
-      binary((a, s) => {
-        let+ a = attrs(a);
-        E.tuple([a, s]);
-      }),
-    )
+  | TextArea => with_arg(binary((a, s) => {Some(E.tuple([attrs(a), s]))}))
   };
 };
 

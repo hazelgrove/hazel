@@ -42,3 +42,7 @@ let unbox: (unbox_request('a), DHExp.t) => unboxed('a);
 /* Look through value wrappers on data, rejecting a failed cast.
    For a function, use unbox to keep its closure. */
 let read_data: (unbox_request('a), DHExp.t) => option('a);
+let read_pair: DHExp.t => option((DHExp.t, DHExp.t));
+let read_triple: DHExp.t => option((DHExp.t, DHExp.t, DHExp.t));
+/* Known items and the unreadable tail, if any. */
+let list_prefix: DHExp.t => (list(DHExp.t), option(DHExp.t));

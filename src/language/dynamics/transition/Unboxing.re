@@ -154,10 +154,17 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (TupleEntriesN(_), Tuple(_)) => IndetMatch
   /* Sum constructors can be either sum constructors or sum constructors
      applied to some value  */
+  /* A known function still waiting for its argument is no data. */
+  | (Variant, Constructor(_, Some(Some(_))))
+      when !Ascriptions.is_nullary(expr) =>
+    IndetMatch
   | (Variant, Constructor(name, _)) => Matches((name, None))
   | (Variant, Ap(_, fn, arg)) =>
-    switch (Option.bind(readable(fn), ~f=DHExp.ctr_name)) {
-    | Some(name) => Matches((name, Some(arg)))
+    switch (readable(fn)) {
+    | Some({ term: Constructor(name, _), _ } as ctor)
+        when !Ascriptions.is_nullary(ctor) =>
+      Matches((name, Some(arg)))
+    | Some(_)
     | None => IndetMatch
     }
   | (SumNoArg(name1), Constructor(name2, _))
@@ -274,3 +281,59 @@ let read_data = (request: unbox_request('a), d): option('a) =>
     | IndetMatch => None
     }
   );
+
+/* Positional payloads used by the Html mapper and the renderer.
+   The tuple request enforces both the arity and absence of labels. */
+let read_pair = d =>
+  switch (read_data(Tuple(2), d)) {
+  | Some([a, b]) => Some((a, b))
+  /* The request rejects every other length. */
+  | Some(_)
+  | None => None
+  };
+
+let read_triple = d =>
+  switch (read_data(Tuple(3), d)) {
+  | Some([a, b, c]) => Some((a, b, c))
+  /* The request rejects every other length. */
+  | Some(_)
+  | None => None
+  };
+
+/* Evaluation can leave a cons spine or a concatenation when its tail
+   cannot be read. Keep the unknown remainder intact for html_map. */
+let list_prefix = d => {
+  let rec loop = (rev, d) =>
+    switch (readable(d)) {
+    | Some({ term: ListConcat(left, right, ty), _ } as concat) =>
+      switch (read_data(ListLit, left)) {
+      | Some((xs, from)) =>
+        /* Apply the same element casts as Transition's ListConcat. */
+        loop(
+          List.rev_append(Ascriptions.cast_elements(xs, ~from, ty), rev),
+          right,
+        )
+      | None =>
+        let (known, tail) = loop(rev, left);
+        switch (tail) {
+        | Some(rest) => (
+            known,
+            Some({
+              ...concat,
+              term: Grammar.ListConcat(rest, right, ty),
+            }),
+          )
+        | None => loop(List.rev(known), right)
+        };
+      }
+    | Some({ term: Cons(x, xs, _), _ }) => loop([x, ...rev], xs)
+    | Some({ term: ListLit((xs, _)), _ }) => (
+        List.rev_append(rev, xs),
+        None,
+      )
+    /* No more items are known, even if the tail is an error. */
+    | Some(_)
+    | None => (List.rev(rev), Some(d))
+    };
+  loop([], d);
+};

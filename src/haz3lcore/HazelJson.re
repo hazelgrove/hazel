@@ -94,12 +94,12 @@ module JsonADT = {
   /* Convert a Hazel expression of the JSON ADT type back to Yojson */
   let rec exp_to_yojson =
           (exp: Language.Exp.t): result(Yojson.Safe.t, string) => {
-    let exp = DHExp.strip_value_wrappers(exp);
+    let exp = DHExp.strip_value_layers(~casts=false, exp);
     switch (Exp.term_of(exp)) {
     | Constructor("Null", _) => Ok(`Null)
     | Ap(_, fn_exp, arg) =>
-      let fn_exp = DHExp.strip_value_wrappers(fn_exp);
-      let arg = DHExp.strip_value_wrappers(arg);
+      let fn_exp = DHExp.strip_value_layers(~casts=false, fn_exp);
+      let arg = DHExp.strip_value_layers(~casts=false, arg);
       switch (Exp.term_of(fn_exp)) {
       | Constructor("Bool", _) =>
         switch (Exp.term_of(arg)) {
@@ -117,7 +117,7 @@ module JsonADT = {
             Int(Minus) | Float(Minus) | SInt(Minus) | Nat(Minus),
             neg_arg,
           ) =>
-          let neg_arg = DHExp.strip_value_wrappers(neg_arg);
+          let neg_arg = DHExp.strip_value_layers(~casts=false, neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Int(i)) =>
             switch (Bigint.to_int(i)) {
@@ -134,7 +134,7 @@ module JsonADT = {
         /* Negated, as Int reads it: before evaluation, -2.5 is a minus
            applied to 2.5. */
         | UnOp(Int(Minus) | Float(Minus), neg_arg) =>
-          let neg_arg = DHExp.strip_value_wrappers(neg_arg);
+          let neg_arg = DHExp.strip_value_layers(~casts=false, neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Float(f)) => Ok(`Float(-. f))
           /* Only a float literal is one: every other form of term, including
@@ -182,10 +182,10 @@ module JsonADT = {
   }
   and convert_assoc_pair =
       (pair_exp: Language.Exp.t): result((string, Yojson.Safe.t), string) => {
-    let pair_exp = DHExp.strip_value_wrappers(pair_exp);
+    let pair_exp = DHExp.strip_value_layers(~casts=false, pair_exp);
     switch (Exp.term_of(pair_exp)) {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
-      let key_exp = DHExp.strip_value_wrappers(key_exp);
+      let key_exp = DHExp.strip_value_layers(~casts=false, key_exp);
       switch (Exp.term_of(key_exp)) {
       /* Unescaped as a String value is, so one literal is one string. */
       | Atom(String(k)) =>

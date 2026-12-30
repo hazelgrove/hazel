@@ -21,22 +21,26 @@ let unbox = Unboxing.read_data;
 let constructor_of = d => unbox(Variant, d);
 
 let str = d => unbox(Atom(String), d);
-/* A list literal's items; its type is not drawn. */
-let items = d => Option.map(unbox(ListLit, d), ~f=fst);
+/* A missing attribute cannot be drawn as a child on a void element. */
+let missing_attr = Attr.create("data-hazel-dom-error", "?");
 let pair = d => {
-  let* parts = unbox(Tuple(2), d);
-  switch (parts) {
-  | [k, v] =>
-    let+ k = str(k)
-    and+ v = str(v);
-    (k, v);
-  /* Tuple(2) unboxes only to two parts. */
-  | _ => None
-  };
+  let* (k, v) = Unboxing.read_pair(d);
+  let+ k = str(k)
+  and+ v = str(v);
+  (k, v);
 };
-let each = (read, d) => {
-  let* items = items(d);
-  Option.all(List.map(items, ~f=read));
+let each = (read, mk, d) => {
+  let (items, tail) = Unboxing.list_prefix(d);
+  let (known, bad) =
+    List.partition_map(items, ~f=x =>
+      switch (read(x)) {
+      | Some(value) => Either.First(value)
+      | None => Second()
+      }
+    );
+  let attr = mk(known);
+  Option.is_none(tail) && List.is_empty(bad)
+    ? attr : Attr.many([attr, missing_attr]);
 };
 
 /* A handler runs inside the browser's event, so past this it is dropped. */
@@ -74,36 +78,25 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   | exn => Error(Exn.to_string(exn))
   };
 
-/* As before, OnSubmit prevents navigation. Other listeners leave both
-   browser actions alone unless a successful OnCustom asks otherwise. */
-let response = d => {
-  let* fields = unbox(TupleEntriesN(3), d);
-  let flag = name => {
-    let* field = TupleEntry.find(name, fields);
-    unbox(Atom(Bool), field);
-  };
-  let+ msg = TupleEntry.find("message", fields)
-  and+ prevent = flag("preventDefault")
-  and+ stop = flag("stopPropagation");
-  (msg, prevent, stop);
-};
-
-let send = (~custom=false, dom: t, name, handler, payload) => {
+let send = (~decision=?, dom: t, name, handler, payload) => {
   let error = reason => {
     prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
     Effect.Ignore;
   };
-  switch (msg_of(handler, payload)) {
-  | Error(reason) => error(reason)
-  | Ok(msg) when !custom => dom.inject(msg)
-  | Ok(result) =>
-    switch (response(result)) {
+  switch (msg_of(handler, payload), decision) {
+  /* A failure supplies no decision for any event. In particular it must
+     leave the automatic dragover response enabled. */
+  | (Error(reason), _) => error(reason)
+  | (Ok(msg), None) => dom.inject(msg)
+  | (Ok(result), Some(answered)) =>
+    switch (BuiltinsHtml.response(result)) {
     | Some((msg, prevent, stop)) =>
+      answered := true;
       Effect.Many([
         prevent ? Effect.Prevent_default : Effect.Ignore,
         stop ? Effect.Stop_propagation : Effect.Ignore,
         dom.inject(msg),
-      ])
+      ]);
     | None => error("expected message, preventDefault and stopPropagation")
     }
   };
@@ -125,13 +118,17 @@ module Listener =
   Attr.Hooks.Make_js_of_ocaml({
     open Js_of_ocaml;
     module Input = {
-      type t = (string, Js.t(Dom_html.event) => Ui_effect.t(unit));
+      /* Shared only within one dispatch on one element. */
+      type t = (
+        string,
+        (Js.t(Dom_html.event), ref(bool)) => Ui_effect.t(unit),
+      );
       let sexp_of_t = ((name, _): t) => Sexplib0.Sexp.Atom(name);
       let combine = ((name, f), (_, g)) => (
         name,
-        e => {
-          let first = f(e);
-          Effect.Many([first, g(e)]);
+        (e, answered) => {
+          let first = f(e, answered);
+          Effect.Many([first, g(e, answered)]);
         },
       );
     };
@@ -148,7 +145,7 @@ module Listener =
             Effect.Expert.handle_js_of_ocaml(
               ~on_exn=raise,
               e,
-              snd(current^, e),
+              snd(current^, e, ref(false)),
             );
             Js._true;
           }),
@@ -165,58 +162,16 @@ module Listener =
 
 let listener_id = Listener.For_testing.type_id;
 
-let hook = (name, f) =>
-  Attr.create_hook("hazel-event-" ++ name, Listener.create((name, f)));
+/* Native events caused synchronously by a patch are not user actions. */
+let patching = ref(false);
+let during_patch = (update, state, el) =>
+  Core.Ref.set_temporarily(patching, true, ~f=() => update(state, el));
 
-/* While a keyed list is patched. A row that is moved loses focus and gets
-   it back, which is no news to the program: a message for it could move the
-   rows again, without end. */
-let moving = ref(false);
-
-/* Use virtual_dom's handlers where the editor already uses them, and
-   addEventListener for events without a corresponding property. */
 let listen = (name, f) => {
-  let handle = evt =>
-    moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt));
-  switch (name) {
-  | "click" => Attr.on_click(handle)
-  | "dblclick" => Attr.on_double_click(handle)
-  | "mouseenter" => Attr.on_mouseenter(handle)
-  | "mouseleave" => Attr.on_mouseleave(handle)
-  | "focus" => Attr.on_focus(handle)
-  | "blur" => Attr.on_blur(handle)
-  | "submit" => Attr.on_submit(handle)
-  | "mousedown" => Attr.on_mousedown(handle)
-  | "mouseup" => Attr.on_mouseup(handle)
-  | "mousemove" => Attr.on_mousemove(handle)
-  | "keydown" => Attr.on_keydown(handle)
-  | "keyup" => Attr.on_keyup(handle)
-  | _ => hook(name, handle)
-  };
-};
-
-/* virtual_dom reads input and change only from form controls. A
-   contenteditable host instead reports its textContent. */
-let text_handler = (name, control, dom, handler) => {
-  let editable = evt => {
-    open Js_of_ocaml;
-    let target = Js.Unsafe.get(evt, "target");
-    if (Js.Opt.test(target)
-        && Js.to_bool(Js.Unsafe.get(target, "isContentEditable"))) {
-      send(
-        dom,
-        name,
-        handler,
-        HazelDOMEvent.payload(Value, Js.Unsafe.inject(evt)),
-      );
-    } else {
-      Effect.Ignore;
-    };
-  };
-  Attr.many([
-    control((_, text) => send(dom, name, handler, Exp.string(text))),
-    hook(name, editable),
-  ]);
+  let handle = (evt, answered) =>
+    patching^
+      ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt), answered);
+  Attr.create_hook("hazel-event-" ++ name, Listener.create((name, handle)));
 };
 
 let named_event =
@@ -225,18 +180,14 @@ let named_event =
   | None =>
     listen(
       name,
-      _ => {
+      (_, _) => {
         let msg = on_msg(dom, handler);
         String.equal(name, "submit")
           ? Effect.Many([Effect.Prevent_default, msg]) : msg;
       },
     )
-  | Some(Value) =>
-    String.equal(name, "input")
-      ? text_handler(name, Attr.on_input, dom, handler)
-      : text_handler(name, Attr.on_change, dom, handler)
   | Some(kind) =>
-    listen(name, evt =>
+    listen(name, (evt, _) =>
       send(dom, name, handler, HazelDOMEvent.payload(kind, evt))
     )
   };
@@ -254,7 +205,7 @@ type attr =
   | Num(string)
   | Strs(list(string) => Attr.t)
   | Pair(((string, string)) => Attr.t)
-  | Pairs(list((string, string)) => Attr.t)
+  | Style
   /* (name, present) */
   | NamedFlag
   /* the argument is the handler */
@@ -292,15 +243,7 @@ let attrs: list((string, attr)) =
     ("Height", Str(s => Attr.create("height", s))),
     ("ColSpan", Num("colspan")),
     ("RowSpan", Num("rowspan")),
-    (
-      "Style",
-      Pairs(
-        kvs =>
-          List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
-          |> String.concat(~sep=";")
-          |> Attr.create("style"),
-      ),
-    ),
+    ("Style", Style),
     ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
     ("On", General(false)),
     ("OnCustom", General(true)),
@@ -407,15 +350,10 @@ let allowed_attribute = (key, value) =>
   || allowed_reference(value);
 
 let named_flag = arg => {
-  let* parts = unbox(Tuple(2), arg);
-  switch (parts) {
-  | [k, b] =>
-    let+ k = Option.bind(str(k), ~f=named)
-    and+ b = unbox(Atom(Bool), b);
-    (k, b);
-  /* Tuple(2) unboxes only to two parts. */
-  | _ => None
-  };
+  let* (k, b) = Unboxing.read_pair(arg);
+  let+ k = Option.bind(str(k), ~f=named)
+  and+ b = unbox(Atom(Bool), b);
+  (k, b);
 };
 
 /* Most boolean attributes are true by being there. */
@@ -427,6 +365,8 @@ let flag = (name, b) =>
   | "muted" => Attr.bool_property("muted", b)
   /* These say true or false, and any other value counts as neither. */
   | "draggable"
+  /* Rich edits in contenteditable can split a text node and insert
+     siblings that virtual_dom cannot see when patching that text. */
   | "contenteditable"
   | "spellcheck" => Attr.create(name, Bool.to_string(b))
   | lower when String.is_prefix(lower, ~prefix="aria-") =>
@@ -436,99 +376,71 @@ let flag = (name, b) =>
 
 /* The argument of On and OnCustom: an event's name and its handler. */
 let named_handler = arg => {
-  let* parts = unbox(Tuple(2), arg);
-  switch (parts) {
-  | [event, handler] =>
-    let* event = str(event);
-    String.is_empty(event) ? None : Some((event, handler));
-  /* Tuple(2) unboxes only to two parts. */
-  | _ => None
+  let* (event, handler) = Unboxing.read_pair(arg);
+  let* event = str(event);
+  String.is_empty(event) ? None : Some((event, handler));
+};
+
+/* A custom dragover overrides automatic acceptance only if it actually
+   replied. Prevent navigation independently of how a drop was accepted. */
+let drop_target = (~drops, ~decides) => {
+  /* Native text controls insert into their value without changing children. */
+  let protect = (evt, _) =>
+    HazelDOMEvent.in_text_field(~drop=true, evt)
+      ? Effect.Ignore : Effect.Prevent_default;
+  let accept = (evt, answered) =>
+    answered^ ? Effect.Ignore : protect(evt, answered);
+  (drops ? [listen("dragover", accept)] : [])
+  @ (drops || decides ? [listen("drop", protect)] : []);
+};
+
+/* A single CSS declaration list retains source order, repeated properties
+   and custom properties. The browser parses even a partly edited style. */
+let style_attr = kvs =>
+  List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
+  |> String.concat(~sep=";")
+  |> Attr.create("style");
+
+/* Only declarations that affect other parts of this element need
+   collecting. All its other attributes can be emitted immediately. */
+type declarations = {
+  mutable kind: option((string, Attr.t)),
+  mutable value: option(string),
+  mutable encoding: option(string),
+  mutable styles: list(list((string, string))),
+  mutable drops: bool,
+  mutable decides: bool,
+};
+
+let declare = (state, key, s, attr) =>
+  if (String.Caseless.equal(key, "type")) {
+    state.kind = Some((s, attr));
+    Attr.empty;
+  } else {
+    if (String.equal(key, "encoding")) {
+      state.encoding = Some(s);
+    };
+    attr;
   };
+
+let declare_event = (state, name, ~custom) => {
+  state.drops = state.drops || String.equal(name, "drop");
+  state.decides = state.decides || custom && String.equal(name, "dragover");
 };
 
-/* The event an attribute listens to, and whether it decides about the
-   browser's own reaction. */
-let event_of = (d: DHExp.t): option((string, bool)) => {
-  let* (name, arg) = constructor_of(d);
-  let* arg = arg;
-  let* kind = lookup(attrs, name);
-  switch (kind) {
-  | Handler(event, _) => Some((event, false))
-  | General(custom) =>
-    let+ (event, _) = named_handler(arg);
-    (event, custom);
-  | Str(_)
-  | Value
-  | Flag(_)
-  | BoolProp(_)
-  | Num(_)
-  | Strs(_)
-  | Pair(_)
-  | Pairs(_)
-  | NamedFlag => None
-  };
-};
-
-/* Whether an event is aimed at a field whose text the user edits, which
-   has shortcuts of its own, as its undo, and takes dropped text by itself.
-   :read-write is exactly those: no range, checkbox, button, submit, file or
-   hidden input, and no contenteditable=false. */
-let in_text_field = (evt): bool =>
-  Js_of_ocaml.Js.(
-    HazelDOMEvent.call(
-      HazelDOMEvent.get(evt, "target"),
-      "matches",
-      [|
-        Unsafe.inject(
-          string(
-            "textarea:read-write, input:read-write, [contenteditable]:read-write",
-          ),
-        ),
-      |],
-    )
-  )
-  |> Option.exists(~f=Js_of_ocaml.Js.to_bool);
-
-/* The browser drops only where dragover is prevented, so an element that
-   listens to drop prevents it, unless the program decides about dragover
-   itself. The browser's own reaction to that drop, which can be to open a
-   dropped link in place of the editor, is then prevented too. A text field
-   takes a drop anyway, and inserts the text only if neither is prevented. */
-let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
-  let events = List.filter_map(attrs, ~f=event_of);
-  let drops =
-    List.exists(events, ~f=((event, _)) => String.equal(event, "drop"));
-  let decides =
-    List.exists(events, ~f=((event, custom)) =>
-      custom && String.equal(event, "dragover")
-    );
-  drops && !decides
-    ? List.map(
-        ["dragover", "drop"],
-        ~f=
-          listen(_, evt =>
-            in_text_field(evt) ? Effect.Ignore : Effect.Prevent_default
-          ),
-      )
-    : [];
-};
-
-let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
+let read_attr = (state, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
   switch (kind) {
   | Str(mk) =>
     let* s = str(arg);
-    allowed_attribute(name, s) ? Some(mk(s)) : None;
+    allowed_attribute(name, s)
+      ? Some(declare(state, name, s, mk(s))) : None;
   | Value =>
-    /* An input needs the property once someone has typed in it. On
-       progress and meter that property takes only finite numbers. Let
-       the browser parse their attributes, even for an invalid string. */
     let+ s = str(arg);
-    String.Caseless.equal(tag, "progress")
-    || String.Caseless.equal(tag, "meter")
-      ? Attr.create("value", s) : Attr.string_property("value", s);
+    state.value = Some(s);
+    Attr.empty;
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
@@ -538,30 +450,48 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
-  | Strs(mk) => Option.map(each(str, arg), ~f=mk)
+  | Strs(mk) => Some(each(str, mk, arg))
   | Pair(mk) =>
     let* (k, v) = pair(arg);
     /* Data's name goes after data-, so it too must be a name's rest. */
     let* key = named(String.equal(name, "Data") ? "data-" ++ k : k);
-    allowed_attribute(key, v) ? Some(mk((k, v))) : None;
-  | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
+    allowed_attribute(key, v)
+      ? Some(declare(state, key, v, mk((k, v)))) : None;
+  | Style =>
+    let collect = pairs => {
+      state.styles = [pairs, ...state.styles];
+      Attr.empty;
+    };
+    Some(each(pair, collect, arg));
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
-    flag(k, b);
-  | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
-  /* A general handler is a pair. A successful Tuple(2) read always
-     has exactly two parts. */
+    let attr = flag(k, b);
+    b ? declare(state, k, k, attr) : attr;
+  | Handler(name, kind) =>
+    declare_event(state, name, ~custom=false);
+    Some(named_event(name, kind, dom, arg));
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
-    listen(name, evt =>
-      send(~custom, dom, name, handler, HazelDOMEvent.general(name, evt))
+    declare_event(state, name, ~custom);
+    listen(
+      name,
+      (evt, answered) => {
+        let decision = custom ? Some(answered) : None;
+        send(
+          ~decision?,
+          dom,
+          name,
+          handler,
+          HazelDOMEvent.general(name, evt),
+        );
+      },
     );
   };
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let render_attr = (~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(~tag, dom, d)) {
+let attribute = (~log, state, dom, d) =>
+  switch (read_attr(state, dom, d)) {
   | Some(attr) => attr
   | None =>
     log(
@@ -579,12 +509,12 @@ let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
     tag,
     ~attrs=
       String.Caseless.equal(tag, "form")
-        ? attrs @ [Attr.on_submit(_ => Effect.Prevent_default)] : attrs,
+        ? attrs @ [listen("submit", (_, _) => Effect.Prevent_default)]
+        : attrs,
     kids,
   );
 
 let elements = BuiltinsADT.HTML.elements;
-let element_names: list(string) = List.map(~f=fst, elements);
 
 /* The namespace an element is made in. */
 type namespace =
@@ -592,457 +522,475 @@ type namespace =
   | Svg
   | MathML;
 
-/* The namespace of Node(tag, attrs, children), from the namespace its
-   parent makes children in, as the browser's parser decides it: svg starts
-   SVG, and an SVG element's children are SVG. So a, title or script is SVG
-   inside an svg and HTML outside it, and every SVG tag (feBlend, animate,
-   ...) is SVG without a list of them. An element made in the wrong
-   namespace is inert and draws nothing. */
-let namespace_of = (~parent: namespace, tag: string): namespace =>
-  switch (parent) {
-  | Svg => Svg
-  | MathML => MathML
-  | Html =>
-    switch (tag) {
-    | "svg" => Svg
-    | "math" => MathML
-    | _ => Html
-    }
+/* The parent determines the namespace until a tag starts a new one. */
+type parent =
+  | In(namespace)
+  | AnnotationXml;
+let namespace_of = (~parent, tag: string): namespace =>
+  switch (parent, tag) {
+  | (In(Html) | AnnotationXml, "svg") => Svg
+  | (In(Html), "math") => MathML
+  /* Other children use the surrounding namespace. */
+  | (In(ns), _) => ns
+  | (AnnotationXml, _) => MathML
   };
 
-/* Only HTML encodings make annotation-xml an HTML integration point. */
-let html_annotation = attrs => {
-  let encoding = d => {
-    let* arg =
-      switch (constructor_of(d)) {
-      | Some(("Create", arg)) => arg
-      /* Other constructors do not set the encoding attribute. */
-      | _ => None
-      };
-    let* (key, value) = pair(arg);
-    String.equal(key, "encoding") ? Some(value) : None;
-  };
-  Option.exists(items(attrs), ~f=xs =>
-    Option.exists(List.find_map(List.rev(xs), ~f=encoding), ~f=value =>
+let kids_namespace = (~encoding=?, ns: namespace, tag: string): parent =>
+  switch (ns, tag) {
+  | (Svg, "foreignObject" | "title" | "desc") => In(Html)
+  | (MathML, "annotation-xml") =>
+    Option.exists(encoding, ~f=value =>
       String.Caseless.equal(value, "text/html")
       || String.Caseless.equal(value, "application/xhtml+xml")
+    )
+      ? In(Html) : AnnotationXml
+  | (MathML, "mi" | "mo" | "mn" | "ms" | "mtext") => In(Html)
+  /* All other elements pass on their own namespace. */
+  | _ => In(ns)
+  };
+
+/* A keyed widget owns its rows. virtual_dom sees just the shell, so it
+   patches the attributes without first detaching children for reordering. */
+let patch = (previous, current, el) => {
+  let diff = Node.Patch.create(~previous, ~current);
+  Node.Patch.is_empty(diff) ? el : Node.Patch.apply_js_of_ocaml(diff, el);
+};
+
+/* An editing host can be outside this list. Keep the whole selected
+   interval and the active row if their relative order survives. Otherwise
+   the active row takes priority over the anchor. */
+let pinned_rows = (parent, rows) => {
+  open Js_of_ocaml;
+  let inside = node =>
+    Js.to_bool(parent##contains(node))
+      ? List.find(rows, ~f=el => Js.to_bool(el##contains(node))) : None;
+  let active =
+    Option.bind(Js.Opt.to_option(Dom_html.document##.activeElement), ~f=el =>
+      inside((el :> Js.t(Dom.node)))
+    );
+  let selection: option(Js.opt(Js.t(Dom_html.selection))) =
+    HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
+  let range = {
+    let* s = Option.bind(selection, ~f=Js.Opt.to_option);
+    let* anchor = Js.Opt.to_option(s##.anchorNode);
+    Js.to_bool(parent##contains(anchor))
+    || Js.to_bool(s##containsNode(parent, Js._true))
+      ? Some((s, anchor)) : None;
+  };
+  switch (range) {
+  | None => Option.to_list(active)
+  | Some((s, anchor)) =>
+    let keep = el =>
+      Option.exists(active, ~f=phys_equal(el))
+      || Js.to_bool(el##contains(anchor))
+      || Js.to_bool(s##containsNode(el, Js._true));
+    let pins = List.filter(rows, ~f=keep);
+    let old =
+      List.filter(Dom.list_of_nodeList(parent##.childNodes), ~f=keep);
+    List.equal(phys_equal, old, pins)
+      ? pins : Option.to_list(Option.first_some(active, inside(anchor)));
+  };
+};
+
+/* Walk backwards, inserting between the fixed rows without detaching
+   them even temporarily: removal commits edits and collapses ranges. */
+let order_rows = (parent, rows) => {
+  Js_of_ocaml.(
+    ignore(
+      List.fold_right(
+        rows,
+        ~init=(Js.null, List.rev(pinned_rows(parent, rows))),
+        ~f=(el, (next, pins)) =>
+        switch (pins) {
+        | [last, ...rest] when phys_equal(last, el) => (Js.some(el), rest)
+        /* A movable row can already be in place. */
+        | _ =>
+          if (!(
+                phys_equal(el##.parentNode, Js.some(parent))
+                && phys_equal(el##.nextSibling, next)
+              )) {
+            ignore(parent##insertBefore(el, next));
+          };
+          (Js.some(el), pins);
+        }
+      ),
     )
   );
 };
 
-let kids_namespace = (~attrs=?, ns: namespace, tag: string): namespace =>
-  switch (ns) {
-  | Svg when String.equal(tag, "foreignObject") => Html
-  | MathML
-      when
-        String.equal(tag, "annotation-xml")
-        && Option.exists(attrs, ~f=html_annotation) =>
-    Html
-  | MathML
-      when
-        List.mem(["mi", "mo", "mn", "ms", "mtext"], tag, ~equal=String.equal) =>
-    Html
-  | MathML
-  | Svg
-  | Html => ns
-  };
-
-/* A keyed move in virtual_dom removes the child, then reinserts the
-   same object. Removal leaves focus on the body, or on the root of the
-   app, where Bonsai at once puts a focus that is lost. Give it back only
-   if the old field survived and nothing beside the list took focus. */
-let patch_with_focus =
-    (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
+/* The virtual_dom map compares JS strings by value. Use the key bytes
+   directly for both duplicate detection and matching. */
+module Keys = Virtual_dom.Js_map;
+let patch_rows = (parent, old, rows) => {
   open Js_of_ocaml;
-  let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
-  let before = active();
-  let outer = moving^;
-  moving := true;
-  Exn.protect(
-    ~finally=() => moving := outer,
-    ~f=
-      () => {
-        let el = Node.Patch.apply_js_of_ocaml(patch, el);
-        Option.iter(
-          before,
-          ~f=field => {
-            let vacant =
-              switch (active()) {
-              | None => true
-              | Some(now) =>
-                Js.to_bool(now##contains((el :> Js.t(Dom.node))))
-              };
-            if (vacant
-                && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
-              Js.Unsafe.coerce(field)##focus(
-                Js.Unsafe.obj([|
-                  ("preventScroll", Js.Unsafe.inject(Js._true)),
-                |]),
-              );
-            };
-          },
-        );
-        el;
+  let previous = Keys.create();
+  List.iter(old, ~f=((key, pair)) => Keys.set(previous, key, pair));
+  let current =
+    List.map(
+      rows,
+      ~f=((key, node)) => {
+        let key = Js.bytestring(key);
+        let el =
+          switch (Keys.get(previous, key)) {
+          | Some((previous, el)) => patch(previous, node, el)
+          | None => Node.to_dom_js_of_ocaml(node)
+          };
+        Keys.delete(previous, key);
+        (key, (node, el));
       },
+    );
+  /* A patch to empty text releases nested widgets and hooks. */
+  List.iter(old, ~f=((key, (node, el))) =>
+    if (Option.is_some(Keys.get(previous, key))) {
+      let empty = patch(node, Node.text(""), el);
+      ignore(parent##removeChild((empty :> Js.t(Dom.node))));
+    }
   );
+  let children =
+    List.map(current, ~f=((_, (_, el))) => (el :> Js.t(Dom.node)));
+  if (!List.is_empty(children)) {
+    order_rows((parent :> Js.t(Dom.node)), children);
+  };
+  current;
 };
 
-/* MathML needs createElementNS, and a keyed list needs to preserve
-   focus across the patch. In both cases virtual_dom still reconciles all
-   attributes, listeners and children. */
-let element = {
+type drawing = {
+  node: Node.t,
+  preview: Lazy.t(Node.t),
+  rows: option(list((string, Node.t))),
+  math: option(string),
+  /* Some(None) keeps an uncontrolled field mounted across changes of Value. */
+  value: option(option(string)),
+};
+let plain = node => {
+  node,
+  preview: lazy(node),
+  rows: None,
+  math: None,
+  value: None,
+};
+
+/* Bounds and type may have normalized the last value we supplied.
+   Compare with that result before patching, and keep it across edits. */
+type field_value = {
+  declared: string,
+  shown: string,
+};
+let live_value = el => Js_of_ocaml.Js.(to_string(Unsafe.get(el, "value")));
+
+let sync_value = (el, value, edit) => {
+  open Js_of_ocaml;
+  let* declared = Option.join(value);
+  let set = () => Js.Unsafe.set(el, "value", Js.string(declared));
+  if (String.Caseless.equal(Js.to_string(el##.tagName), "select")) {
+    /* Re-select after the options change, even for duplicate or empty values. */
+    set();
+    None;
+  } else {
+    /* A change of type or bounds can discard the edit during the patch. */
+    let current = live_value(el);
+    switch (edit) {
+    | Some((last, text))
+        when
+          String.equal(last.declared, declared)
+          && String.equal(text, current) =>
+      Some(last)
+    | Some(_)
+    | None =>
+      if (!String.equal(current, declared)) {
+        set();
+      };
+      Some({
+        declared,
+        shown: live_value(el),
+      });
+    };
+  };
+};
+
+/* A DOM object can carry only one virtual_dom widget state. The root
+   therefore uses the same widget as MathML, keyed lists and controls. */
+let mount = {
   open Js_of_ocaml;
   let id = Type_equal.Id.create(~name="HazelDOM", sexp_of_opaque);
-  let empty = (ns, tag) =>
-    switch (ns) {
-    | Html
-    | MathML => Node.create(tag, [])
-    | Svg => Node.create_svg(tag, [])
+  let clear = (el, old) =>
+    List.is_empty(old) ? [] : patch_rows(el, old, []);
+  let destroy = ((_, previous, old, _), el) => {
+    ignore(clear(el, old));
+    ignore(patch(previous, Node.text(""), el));
+  };
+  (~root, { node, preview, math, rows, value }) => {
+    let finish = (el, old, edit) => {
+      let current =
+        switch (rows) {
+        | None => old
+        | Some(rows) => patch_rows(el, old, rows)
+        };
+      /* Type, bounds and options must be in place before setting a live value. */
+      ((math, node, current, sync_value(el, value, edit)), el);
     };
-  let destroy = ((ns, tag, node), el) =>
-    ignore(
-      Node.Patch.apply_js_of_ocaml(
-        Node.Patch.create(~previous=node, ~current=empty(ns, tag)),
-        el,
-      ),
-    );
-  (~keyed=false, ns, tag, attrs, children) => {
-    let node =
-      switch (ns) {
-      | Html => html_element(tag, attrs, children)
-      | Svg => Node.create_svg(tag, ~attrs, children)
-      | MathML => Node.create(tag, ~attrs, children)
-      };
-    if (!keyed && !Poly.equal(ns, MathML)) {
-      node;
-    } else {
-      let state = (ns, tag, node);
-      let init = () => {
-        let el =
-          switch (ns) {
-          | MathML =>
-            let el =
-              Dom_html.document##createElementNS(
-                Js.string("http://www.w3.org/1998/Math/MathML"),
-                Js.string(tag),
-              );
-            Node.Patch.apply_js_of_ocaml(
-              Node.Patch.create(~previous=empty(ns, tag), ~current=node),
-              el,
+    let init = () => {
+      let el =
+        switch (math) {
+        | None => Node.to_dom_js_of_ocaml(node)
+        | Some(tag) =>
+          let el =
+            Dom_html.document##createElementNS(
+              Js.string("http://www.w3.org/1998/Math/MathML"),
+              Js.string(tag),
             );
-          | Html
-          | Svg => Node.to_dom_js_of_ocaml(node)
-          };
-        (state, el);
+          patch(Node.create(tag, []), node, el);
+        };
+      finish(el, [], None);
+    };
+    let update = ((was_math, previous, old, last) as state, el) =>
+      if (!Option.equal(String.equal, math, was_math)) {
+        let result = init();
+        /* Replace inside the guard, before virtual_dom returns to its caller. */
+        Option.iter(Js.Opt.to_option(el##.parentNode), ~f=p =>
+          ignore(
+            p##replaceChild(
+              (snd(result) :> Js.t(Dom.node)),
+              (el :> Js.t(Dom.node)),
+            ),
+          )
+        );
+        destroy(state, el);
+        result;
+      } else {
+        let edit =
+          Option.bind(
+            last,
+            ~f=previous => {
+              let text = live_value(el);
+              String.equal(previous.shown, text)
+                ? None : Some((previous, text));
+            },
+          );
+        let old = Option.is_none(rows) ? clear(el, old) : old;
+        let next = patch(previous, node, el);
+        if (phys_equal(el, next)) {
+          finish(next, old, edit);
+        } else {
+          finish(next, clear(el, old), None);
+        };
       };
+    if (root
+        || Option.is_some(rows)
+        || Option.is_some(math)
+        || Option.is_some(value)) {
       Node.widget_js_of_ocaml(
         ~id,
-        ~vdom_for_testing=lazy(node),
+        ~vdom_for_testing=preview,
         ~init,
-        ~update=
-          ((old_ns, old_tag, previous) as old, el) =>
-            if (Poly.equal(old_ns, ns) && String.equal(old_tag, tag)) {
-              let patch = Node.Patch.create(~previous, ~current=node);
-              let apply =
-                keyed ? patch_with_focus : Node.Patch.apply_js_of_ocaml;
-              (state, apply(patch, el));
-            } else {
-              destroy(old, el);
-              init();
-            },
+        ~update=root ? during_patch(update) : update,
         ~destroy,
         (),
       );
+    } else {
+      node;
     };
   };
 };
 
-/* Prefix keys, including "" and "__proto__", for virtual_dom's JS
-   object index. A thunk can carry a key for a text node or a widget
-   without introducing a wrapper element. */
-let with_key = (key, node: Node.t): Node.t => {
-  let key = ":" ++ key;
-  switch (node) {
-  | Element(el) => Element(Node.Element.with_key(el, key))
-  | Text(_)
-  | Widget(_)
-  | Lazy(_)
-  | None
-  | Fragment(_) => Node.lazy_(~key, lazy(node))
+let element = (~keyed=false, ~value=None, ns, tag, attrs, kids) => {
+  let (attrs, kids, value) =
+    switch (ns, String.lowercase(tag)) {
+    | (Html, "input" | "textarea" | "select") => (attrs, kids, Some(value))
+    | (Html, "output") =>
+      /* Setting output.value replaces the children. Keep a text node even
+         without Value so unkeyed children keep their positions. User keys
+         always have a prefix, even the empty key. */
+      let text = Node.text(Option.value(value, ~default=""));
+      (attrs, [("", text), ...kids], None);
+    /* Other tags reflect Value through the attribute. */
+    | (Html | Svg | MathML, _) =>
+      let attrs =
+        switch (value) {
+        | None => attrs
+        | Some(s) => attrs @ [Attr.create("value", s)]
+        };
+      (attrs, kids, None);
+    };
+  let make = (attrs, children) =>
+    switch (ns) {
+    | Html => html_element(tag, attrs, children)
+    | Svg => Node.create_svg(tag, ~attrs, children)
+    | MathML => Node.create(tag, ~attrs, children)
+    };
+  let children = List.map(kids, ~f=snd);
+  let node = make(attrs, keyed ? [] : children);
+  let preview =
+    lazy(
+      switch (Option.join(value)) {
+      | Some(s) =>
+        make([Attr.string_property("value", s), ...attrs], children)
+      | None => keyed ? make(attrs, children) : node
+      }
+    );
+  {
+    node,
+    preview,
+    rows: keyed ? Some(kids) : None,
+    math: Poly.equal(ns, MathML) ? Some(tag) : None,
+    value,
   };
 };
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (~parent: namespace, ~label): Node.t => {
-  /* The browser includes the visible hole in an option's text. */
-  Option.iter(label, ~f=buf => Stdlib.Buffer.add_char(buf, '?'));
-  switch (parent) {
+let error_node = (~parent): drawing => {
+  switch (namespace_of(~parent, "span")) {
   | Html =>
-    Node.span(
-      ~attrs=[
-        Attr.classes(["hazel-dom-error"]),
-        Attr.title("Expected a value of type Html(?)"),
-      ],
-      [Node.text("?")],
+    plain(
+      Node.span(
+        ~attrs=[
+          Attr.classes(["hazel-dom-error"]),
+          Attr.title("Expected a value of type Html(?)"),
+        ],
+        [Node.text("?")],
+      ),
     )
   | MathML =>
     element(
       MathML,
       "mtext",
       [Attr.class_("hazel-dom-error")],
-      [Node.text("?")],
+      [("", Node.text("?"))],
     )
   /* A span is inert inside an svg: there the mark is SVG text, its
      title a child, as SVG has it. Text sits above its y, which is 0 unless
      given: a line down, the mark is inside the svg and not cut off. */
   | Svg =>
-    Node.create_svg(
-      "text",
-      ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.create("y", "1em")],
-      [
-        Node.create_svg(
-          "title",
-          [Node.text("Expected a value of type Html(?)")],
-        ),
-        Node.text("?"),
-      ],
+    plain(
+      Node.create_svg(
+        "text",
+        ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.create("y", "1em")],
+        [
+          Node.create_svg(
+            "title",
+            [Node.text("Expected a value of type Html(?)")],
+          ),
+          Node.text("?"),
+        ],
+      ),
     )
   };
 };
 
-/* Whether an attribute is a Value: it is set last, after the attributes
-   that bound it (a range's Type, Min, Max, Step), which would otherwise
-   fit it to the default range. */
-let is_value_attr = (d: DHExp.t): bool =>
-  switch (constructor_of(d)) {
-  | Some(("Value", _)) => true
-  /* Names are strings, an open set: any other, or none, is not Value. */
-  | _ => false
+/* Last readable Type and Value win. File inputs reject nonempty assignment. */
+let attributes = (~log, dom, ~ns=Html, tag, d) => {
+  let state = {
+    kind: None,
+    value: None,
+    encoding: None,
+    styles: [],
+    drops: false,
+    decides: false,
   };
-
-/* The string a list of attributes gives as its Value, if any. */
-let value_in = (attrs: DHExp.t): option(string) => {
-  let* items = items(attrs);
-  List.find_map(items, ~f=d =>
-    switch (constructor_of(d)) {
-    | Some(("Value", Some(arg))) => str(arg)
-    /* As in is_value_attr; and a Value without its argument gives none. */
-    | _ => None
-    }
-  );
-};
-
-/* A file input's value is owned by the browser. Assigning any nonempty
-   string throws, even when the control is changing from another type. */
-let file_type = d =>
-  switch (constructor_of(d)) {
-  | Some(("Type", Some(arg))) =>
-    Option.exists(str(arg), ~f=String.Caseless.equal("file"))
-  | Some(("Create", Some(arg))) =>
-    Option.exists(pair(arg), ~f=((key, value)) =>
-      String.Caseless.equal(key, "type")
-      && String.Caseless.equal(value, "file")
+  let (items, tail) = Unboxing.list_prefix(d);
+  let drawn = List.map(items, ~f=attribute(~log, state, dom));
+  let file =
+    Poly.equal(ns, Html)
+    && String.Caseless.equal(tag, "input")
+    && Option.exists(state.kind, ~f=((k, _)) =>
+         String.Caseless.equal(k, "file")
+       );
+  let attrs =
+    Option.to_list(Option.map(state.kind, ~f=snd))
+    @ drawn
+    @ (
+      List.is_empty(state.styles)
+        ? [] : [style_attr(List.concat(List.rev(state.styles)))]
     )
-  /* Only attributes setting type can make an input a file picker. */
-  | _ => false
-  };
-
-/* A select's value names its first matching option in tree order. Each
-   select owns a fresh predicate, shared with the options in its groups. */
-let first_match = wanted => {
-  let found = ref(false);
-  value => {
-    let matches = ! found^ && String.equal(wanted, value);
-    if (matches) {
-      found := true;
-    };
-    matches;
-  };
+    @ drop_target(~drops=state.drops, ~decides=state.decides)
+    @ (Option.is_some(tail) ? [missing_attr] : []);
+  let value =
+    file ? Option.filter(state.value, ~f=String.is_empty) : state.value;
+  (attrs, value, state.encoding);
 };
 
-/* An option without an explicit value uses its label with runs of
-   ASCII whitespace collapsed, including across adjacent text nodes. */
-let option_value = (attrs, text) => {
-  let explicit = () => {
-    let* attrs = items(attrs);
-    List.find_map(attrs, ~f=d =>
-      switch (constructor_of(d)) {
-      | Some(("Create", Some(arg))) =>
-        let* (name, value) = pair(arg);
-        String.Caseless.equal(name, "value") ? Some(value) : None;
-      | Some(("BoolAttr", Some(arg))) =>
-        let* (name, present) = named_flag(arg);
-        present && String.Caseless.equal(name, "value") ? Some(name) : None;
-      /* Other attribute constructors do not supply a custom value. */
-      | _ => None
-      }
-    );
-  };
-  switch (Option.first_some(value_in(attrs), explicit())) {
-  | Some(value) => value
-  | None =>
-    String.split_on_chars(text(), ~on=[' ', '\t', '\n', '\r', '\012'])
-    |> List.filter(~f=s => !String.is_empty(s))
-    |> String.concat(~sep=" ")
-  };
-};
-
-let option_attrs = (chosen, a, text, attrs) =>
-  switch (chosen) {
-  | None => attrs
-  | Some(pick) =>
-    attrs
-    @ [WebUtil.bool_property("selected", pick(option_value(a, text)))]
-  };
-
-/* While drawing a custom option, collect descendant text in rendering
-   order. A nested span can contribute to its label just like direct text. */
-let rec read_elem =
-        (
-          dom: t,
-          ~parent: namespace,
-          ~chosen: option(string => bool),
-          ~label: option(Stdlib.Buffer.t),
-          ~key_again: string => unit,
-          d: DHExp.t,
-        )
-        : option(Node.t) => {
-  let attrs_of = (~without_value=false, ~tag="", d) =>
-    Option.map(
-      items(d),
-      ~f=items => {
-        let (values, others) = List.partition_tf(items, ~f=is_value_attr);
-        List.map(
-          without_value
-          || String.Caseless.equal(tag, "input")
-          && List.exists(others, ~f=file_type)
-            ? others : others @ values,
-          ~f=render_attr(~tag, dom),
-        )
-        @ drop_target(items);
-      },
-    );
-  let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
-    let render = render_in(dom, ~parent, ~chosen, ~label, ~key_again);
-    let+ kids = items(d);
-    if (!keyed) {
-      List.map(kids, ~f=render);
-    } else {
-      let seen = String.Hash_set.create();
-      List.map(kids, ~f=pair =>
-        switch (unbox(Tuple(2), pair)) {
-        | Some([k, child]) =>
-          switch (str(k)) {
-          | None => error_node(~parent, ~label)
-          /* Only the first sibling with a given key owns that key. */
-          | Some(key) when Hash_set.mem(seen, key) =>
-            key_again(key);
-            render(child);
-          | Some(key) =>
-            Hash_set.add(seen, key);
-            with_key(key, render(child));
-          }
-        /* A successfully unboxed pair always has a key and a child. */
-        | Some(_)
-        | None => error_node(~parent, ~label)
-        }
+let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
+  let kids_of = (~keyed=false, ~parent, d) => {
+    let render = render_in(dom, ~parent, ~key_again, ~log, ~root=false);
+    let (kids, tail) = Unboxing.list_prefix(d);
+    let seen = lazy(Keys.create());
+    let duplicate = key =>
+      Option.is_some(
+        Keys.get(Lazy.force(seen), Js_of_ocaml.Js.bytestring(key)),
       );
+    let unkeyed = ref(0);
+    let free = node => {
+      incr(unkeyed);
+      (Int.to_string(unkeyed^), node);
     };
+    let missing = () => free(mount(~root=false, error_node(~parent)));
+    let row = d =>
+      switch (Unboxing.read_pair(d)) {
+      | None => [missing()]
+      | Some((k, child)) =>
+        switch (str(k)) {
+        | None => [missing(), free(render(child))]
+        | Some(key) when duplicate(key) =>
+          key_again(key);
+          [free(render(child))];
+        | Some(key) =>
+          Keys.set(Lazy.force(seen), Js_of_ocaml.Js.bytestring(key), ());
+          [(":" ++ key, render(child))];
+        }
+      };
+    let nodes =
+      keyed
+        ? List.concat_map(kids, ~f=row)
+        : List.map(kids, ~f=d => ("", render(d)));
+    Option.is_some(tail) ? nodes @ [missing()] : nodes;
   };
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
   | (Text, Some(arg)) =>
     let+ text = str(arg);
-    Option.iter(label, ~f=buf => Stdlib.Buffer.add_string(buf, text));
-    Node.text(text);
-  | (Break, None) => Some(Node.br())
+    plain(Node.text(text));
+  | (Break, None) => Some(plain(Node.br()))
   | (Leaf(tag), Some(arg)) =>
-    let+ attrs = attrs_of(~tag, arg);
-    Node.create(tag, ~attrs, []);
-  | (Parent(tag), Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, k] =>
-      let math = String.equal(tag, "math");
-      let+ a = attrs_of(~tag, a)
-      and+ k = kids_of(~parent=math ? MathML : Html, ~chosen, k);
-      element(math ? MathML : Html, tag, a, k);
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
-  /* virtual_dom sets a property before it draws the children, so a select
-     whose own value is set has not yet the option it names, and shows
-     another or none. Instead each Option under it, also in an optgroup, is
-     told the Value and sets its own property. */
-  | (Select, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, k] =>
-      let chosen = Option.map(value_in(a), ~f=first_match);
-      let+ a = attrs_of(~without_value=Option.is_some(chosen), a)
-      and+ k = kids_of(~parent=Html, ~chosen, k);
-      Node.select(~attrs=a, k);
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
-  | (Option, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, s] =>
-      let+ attrs = attrs_of(a)
-      and+ s = str(s);
-      Node.option(
-        ~attrs=option_attrs(chosen, a, () => s, attrs),
-        [Node.text(s)],
-      );
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
-  | (TextArea, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, s] =>
-      let+ a = attrs_of(a)
-      and+ s = str(s);
-      Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
+    let (attrs, value, _) = attributes(~log, dom, tag, arg);
+    Some(element(~value, Html, tag, attrs, []));
+  | ((Parent(_) | Select) as kind, Some(arg)) =>
+    let* (a, k) = Unboxing.read_pair(arg);
+    let tag =
+      switch (kind) {
+      | Parent(tag) => tag
+      /* Only Select remains. */
+      | _ => "select"
+      };
+    let ns = namespace_of(~parent=In(Html), tag);
+    let (attrs, value, _) = attributes(~log, dom, ~ns, tag, a);
+    Some(element(~value, ns, tag, attrs, kids_of(~parent=In(ns), k)));
+  | ((Option | TextArea) as control, Some(arg)) =>
+    let* (a, s) = Unboxing.read_pair(arg);
+    let option = Poly.equal(control, Option);
+    let tag = option ? "option" : "textarea";
+    let (attrs, value, _) = attributes(~log, dom, tag, a);
+    let text = str(s);
+    let attrs = Option.is_some(text) ? attrs : [missing_attr, ...attrs];
+    if (option) {
+      let label = Node.text(Option.value(text, ~default="?"));
+      Some(element(~value, Html, tag, attrs, [("", label)]));
+    } else {
+      let contents =
+        Option.first_some(text, value) |> Option.value(~default="?");
+      Some(element(~value=Some(contents), Html, tag, attrs, []));
     };
   | ((Custom | Keyed) as kind, Some(arg)) =>
     let keyed = Poly.equal(kind, Keyed);
-    let* parts = unbox(Tuple(3), arg);
-    switch (parts) {
-    | [tag, a, k] =>
-      let* tag = str(tag);
-      let* _ = valid_tag(tag) ? Some() : None;
-      let ns = namespace_of(~parent, tag);
-      let select =
-        Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
-      let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
-      let* attrs =
-        attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
-      let kids =
-        kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), ~chosen);
-      switch (ns, chosen) {
-      | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
-        let text = Stdlib.Buffer.create(32);
-        let+ nodes = kids(~label=Some(text), k);
-        element(
-          ~keyed,
-          ns,
-          tag,
-          option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
-          nodes,
-        );
-      | (Html | MathML | Svg, _) =>
-        let+ nodes = kids(k);
-        element(~keyed, ns, tag, attrs, nodes);
-      };
-    /* Tuple(3) unboxes only to three parts. */
-    | _ => None
-    };
+    let* (tag, a, k) = Unboxing.read_triple(arg);
+    let* tag = str(tag);
+    let* _ = valid_tag(tag) ? Some() : None;
+    let ns = namespace_of(~parent, tag);
+    let (attrs, value, encoding) = attributes(~log, dom, ~ns, tag, a);
+    let kids =
+      kids_of(~keyed, ~parent=kids_namespace(~encoding?, ns, tag), k);
+    Some(element(~keyed, ~value, ns, tag, attrs, kids));
   | (
       Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom | Keyed,
       None,
@@ -1050,20 +998,14 @@ let rec read_elem =
   | (Break, Some(_)) => None
   };
 }
-and render_in =
-    (
-      dom: t,
-      ~parent: namespace,
-      ~chosen: option(string => bool),
-      ~label: option(Stdlib.Buffer.t),
-      ~key_again: string => unit,
-      d: DHExp.t,
-    )
-    : Node.t =>
-  switch (read_elem(dom, ~parent, ~chosen, ~label, ~key_again, d)) {
-  | Some(node) => node
-  | None => error_node(~parent, ~label)
-  };
+and render_in = (~root, dom, ~parent, ~key_again, ~log, d) =>
+  mount(
+    ~root,
+    switch (read_elem(dom, ~parent, ~key_again, ~log, d)) {
+    | Some(node) => node
+    | None => error_node(~parent)
+    },
+  );
 
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
@@ -1078,7 +1020,7 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
         ++ "\"; what is typed into them can change places",
       );
     };
-  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, ~key_again, d);
+  render_in(~root=true, dom, ~parent=In(Html), ~key_again, ~log, d);
 };
 
 /* Keys typed into the box around what a livelit or projector draws stay
@@ -1089,5 +1031,6 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
 let keep_keys: Attr.t =
   Attr.on_keydown(evt => {
     let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
-    shortcut && !in_text_field(evt) ? Effect.Ignore : Effect.Stop_propagation;
+    shortcut && !HazelDOMEvent.in_text_field(evt)
+      ? Effect.Ignore : Effect.Stop_propagation;
   });
