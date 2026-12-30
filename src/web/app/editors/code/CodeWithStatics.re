@@ -50,7 +50,8 @@ module Model = {
       ExpToSegment.exp_to_segment(
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
+      )
+      |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
@@ -73,13 +74,6 @@ module Model = {
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -261,7 +255,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -315,7 +311,7 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -331,7 +327,7 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -342,7 +338,7 @@ module View = {
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */
