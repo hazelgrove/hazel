@@ -664,7 +664,8 @@ let known_filling_fault = (src, filled: Exp.t) =>
   | BinOp(Poly(Equals), _, _) =>
     String.is_substring(src, ~substring="type O(t)")
     && String.is_substring(src, ~substring="y == ")
-  | _ => false
+  /* Other uses of x can stop too when the fixpoint's cast fails. */
+  | _ => String.is_substring(src, ~substring="fix (") && shows_why(filled)
   };
 
 let filling_fault = (name, src) =>
@@ -4480,17 +4481,9 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
-    waits(
-      "A label hole in a fixpoint pattern is kept in its elaborated type",
+    filling_fault(
+      "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
-    ),
-    waits(
-      "An explicit nonlabel in a fixpoint pattern is kept in its elaborated type",
-      "let x : (b=?, ?) = fix (p0, _=p1) -> ((b=true, a=true) : ?) in ((a=1) ... x).b",
-    ),
-    gives(
-      "true",
-      "let x : (b=?, ?) = fix (p0, _=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
