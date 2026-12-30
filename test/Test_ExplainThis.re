@@ -2447,10 +2447,67 @@ let drvdoc_matched_arrow_and_let = () => {
   );
 };
 
+let forall_fix_use_sorts_and_wording = () => {
+  let id = Id.mk_str("s");
+  let first_child_sort = (seg: Segment.t) =>
+    switch (seg) {
+    | [Tile({ children: [child], _ }), ..._] =>
+      List.find_map(child, ~f=p =>
+        switch (p) {
+        | Piece.Tile(t) => Some(Tile.mold(t).out)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None
+        }
+      )
+    | _ => None
+    };
+  let check_sort = (name, expected, form: Web.ExplainThisForm.form) =>
+    Alcotest.(check(option(string)))(
+      name ++ " child sort",
+      Some(Sort.show(expected)),
+      Option.map(first_child_sort(form.syntactic_form), ~f=Sort.show),
+    );
+  let forall_form =
+    List.hd_exn(Web.ForallExp.forall(~pat_id=id, ~body_id=id).forms);
+  let fix_form =
+    List.hd_exn(
+      Web.ExplainThisForm.Simple.to_group(
+        Web.FixFExp.single(~pat_id=id, ~body_id=id),
+      ).
+        forms,
+    );
+  let use_form =
+    List.hd_exn(
+      Web.ExplainThisForm.Simple.to_group(
+        Web.UseExp.single(~typ_id=id, ~body_id=id),
+      ).
+        forms,
+    );
+  check_sort("ForallExp", Sort.Pat, forall_form);
+  check_sort("FixFExp", Sort.Pat, fix_form);
+  check_sort("UseExp", Sort.Typ, use_form);
+  Alcotest.(check(bool))(
+    "ForallExp does not call body an inner type",
+    false,
+    String.is_substring(forall_form.explanation, ~substring="inner type"),
+  );
+  Alcotest.(check(bool))(
+    "UseExp does not double the word type",
+    false,
+    String.is_substring(use_form.explanation, ~substring="use type [*type*]"),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "ForallExp, FixFExp, and UseExp use matching child sorts and accurate wording",
+      `Quick,
+      forall_fix_use_sorts_and_wording,
+    ),
     Alcotest.test_case(
       "DrvDoc MatchedArrow and Let explanations match their syntactic forms",
       `Quick,
