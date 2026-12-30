@@ -371,7 +371,7 @@ let rec is_finished = (d: DHExp.t): bool =>
   | Tuple(es)
   | DeferredAp(_, es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
     false
-  /* any other form */
+  /* parts_of_value lists every form, and says which are values. */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
