@@ -1,3 +1,10 @@
+let resolve_livelit_splices:
+  (
+    ~statics: Language.Statics.Map.t,
+    ~projectors: Util.Id.Map.t(Base.projector),
+    ZipperBase.t
+  ) =>
+  option(ZipperBase.t);
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
   option(Base.piece);

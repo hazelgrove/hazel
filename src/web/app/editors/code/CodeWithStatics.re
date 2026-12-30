@@ -230,7 +230,7 @@ module Update = {
       statics,
     );
 
-    let editor =
+    let calculate_syntax = (~is_edited, statics, editor) =>
       PerfMetrics.time_syntax(() =>
         Editor.Update.calculate(
           ~settings,
@@ -241,6 +241,31 @@ module Update = {
           editor,
         )
       );
+    let editor = calculate_syntax(~is_edited, statics, editor);
+    /* Only a change in editor ownership needs a second pass. Rebuild
+       statics too, so its reference ids match the installed splices. */
+    let (editor, statics) =
+      switch (
+        needs_refresh && !is_dynamic_term
+          ? ProjectorPerform.resolve_livelit_splices(
+              ~statics=statics.info_map,
+              ~projectors=editor.syntax.projectors,
+              editor.state.zipper,
+            )
+          : None
+      ) {
+      | None => (editor, statics)
+      | Some(zipper) =>
+        let resolved = {
+          ...editor,
+          state: {
+            ...editor.state,
+            zipper,
+          },
+        };
+        let fresh = do_init(resolved);
+        (calculate_syntax(~is_edited=true, fresh, resolved), fresh);
+      };
     PerfMetrics.record_syntax_counts(editor.syntax);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so

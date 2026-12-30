@@ -110,6 +110,98 @@ let unsplice_segment = (seg: Base.segment): Base.segment => {
   go(Segment.close_splices(seg));
 };
 
+/* Once statics knows Model, install exactly its editors in the zipper.
+   Keyboard entry, measurement and drawing all consume this same syntax.
+   Keep a selected splice's original id across edits. A change to the
+   declared type can also retire a splice, leaving its code in place. */
+let resolve_livelit_splices = (~statics, ~projectors, z) => {
+  let resolve = (p: Base.projector) => {
+    let* info = Language.Statics.Map.lookup_exp(p.id, statics);
+    let* (name, model) = LivelitProj.Shape.livelit_app(info.user_term);
+    let* binding = Language.Ctx.lookup_livelit(info.ctx, name);
+    switch (binding.impl) {
+    | Builtin(_) => None
+    | Defined(_) =>
+      let slots =
+        Language.UserLivelit.model_splice_ids(
+          ~ctx=info.ctx,
+          ~model_t=binding.model_t,
+          model,
+        );
+      let wanted = Hash_set.of_list((module String), slots);
+      let owns = id => Hash_set.mem(wanted, Id.to_string(id));
+      let existing = Segment.direct_splices(p.syntax);
+      if (List.length(existing) == List.length(slots)
+          && List.for_all(existing, ~f=(sp: Base.splice) => owns(sp.id))) {
+        None;
+      } else {
+        let rec rewrite = seg =>
+          List.concat_map(seg, ~f=(piece: Base.piece) =>
+            switch (piece) {
+            | Splice(sp) when owns(sp.id) => [piece]
+            | Splice(sp) => rewrite(sp.content)
+            | Tile({ children: [inside], _ } as t)
+                when owns(t.id) && Tile.has_label(t, ["(", ")"]) => [
+                Base.Tile({
+                  ...t,
+                  children: [[Piece.mk_splice(unsplice_segment(inside))]],
+                }),
+              ]
+            | Tile(t) => [
+                Base.Tile({
+                  ...t,
+                  children: List.map(t.children, ~f=rewrite),
+                }),
+              ]
+            | Projector(_)
+            | Grout(_)
+            | Secondary(_) => [piece]
+            }
+          );
+        Some(rewrite(p.syntax));
+      };
+    };
+  };
+  let changes =
+    Id.Map.fold(projectors, ~init=Id.Map.empty, ~f=(~key, ~data as p, acc) =>
+      switch ((p: Base.projector).kind) {
+      | Livelit =>
+        Option.value_map(resolve(p), ~default=acc, ~f=syntax =>
+          Id.Map.set(acc, ~key, ~data=syntax)
+        )
+      /* Each other kind defines its own editor locations. */
+      | _ => acc
+      }
+    );
+  if (Id.Map.is_empty(changes)) {
+    None;
+  } else {
+    let changed = ref(false);
+    let zipper =
+      ZipperBase.MapPiece.go(
+        piece =>
+          switch (piece) {
+          | Projector(p) =>
+            switch (Id.Map.find(changes, p.id)) {
+            | Some(syntax) =>
+              changed := true;
+              [
+                Base.Projector({
+                  ...p,
+                  syntax,
+                }),
+              ];
+            | None => [piece]
+            }
+          /* The zipper visits children without changing the surrounding pieces. */
+          | _ => [piece]
+          },
+        z,
+      );
+    changed^ ? Some(zipper) : None;
+  };
+};
+
 /* A term printed as a projector's syntax, as SetTerm and a Term init
  * override print it: with [~preserve_splices], each splice in the term
  * that the old syntax has by id keeps its code as the user has it. */

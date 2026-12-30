@@ -205,18 +205,37 @@ let draw_table: list((string, string, string)) = [
 ];
 
 let draw_tests = {
-  /* The outer and inner parens both have ids before statics. Check the
-     actual id requested from the editor, not just the number of cells. */
-  let check_owner = (src, select) => {
+  /* The only physical splice must be the visible editor. Check its
+     contents and enter it from both sides, as arrow navigation does. */
+  let check_owner = (src, text) => {
     let (p, info) = Test_LivelitProj.info_of_first_projector(src);
     let candidates = Segment.direct_splices(p.syntax);
+    check(int, "one physical editor", 1, List.length(candidates));
+    let expected = List.hd_exn(candidates);
     check(
-      bool,
-      "more than one candidate",
-      true,
-      List.length(candidates) > 1,
+      string,
+      "client code",
+      text,
+      Printer.of_segment(~holes="?", ~refractors=[], expected.content),
     );
-    let expected: Base.splice = select(candidates);
+    List.iter(
+      [Util.Direction.Left, Right],
+      ~f=d => {
+        let direction =
+          switch (d) {
+          | Left => Util.Direction.Right
+          | Right => Left
+          };
+        let z = Zipper.unzip(~direction, [Base.Projector(p)]);
+        let entered = Move.enter_neighbor_projector(d, z) |> Option.value_exn;
+        check(
+          option(string),
+          "arrow enters drawn splice",
+          Some(Id.to_string(expected.id)),
+          Option.map(Zipper.splice_context(entered), ~f=Id.to_string),
+        );
+      },
+    );
     let requested = ref([]);
     ignore(
       Test_LivelitProj.projector_view(
@@ -245,7 +264,7 @@ let ^r = {
 } in ^^livelit(^r((x + 2)))|};
   [
     test_case(
-      "constructor payloads preserve splice candidates when loaded",
+      "constructor payloads get their typed editor when loaded",
       `Quick,
       () => {
         let nested = {|let x = 1 in
@@ -283,7 +302,7 @@ let ^r = {
         );
         check(
           int,
-          "one candidate inside Box",
+          "one splice inside Box",
           1,
           List.length(Segment.direct_splices(p.syntax)),
         );
@@ -303,7 +322,7 @@ let ^rows = {
   let view = fun m -> case m | (r :: _) :: _ => Pure(Splice(r)) | _ => Pure(Text("empty")) end;
   let expand = fun m -> 0
 } in ^^livelit(^rows(([([(x + 2)])])))|};
-        check_owner(src, List.last_exn);
+        check_owner(src, "x + 2");
       },
     ),
     test_case(
@@ -320,7 +339,66 @@ let ^rows = {
                ~pattern="fun m -> case m | SpliceRef((_, v)) => v end",
                ~with_="fun m -> 0",
              );
-        check_owner(src, List.hd_exn);
+        check_owner(src, "[(x + 2)]");
+      },
+    ),
+    test_case(
+      "a tuple can be client code in a single editor",
+      `Quick,
+      () => {
+        let src =
+          String.substr_replace_first(
+            source,
+            ~pattern="^r((x + 2))",
+            ~with_="^r(((x, 2)))",
+          )
+          |> String.substr_replace_first(
+               ~pattern="fun m -> case m | SpliceRef((_, v)) => v end",
+               ~with_="fun m -> 0",
+             );
+        check_owner(src, "(x, 2)");
+        check_owner(
+          String.substr_replace_first(
+            src,
+            ~pattern="^r(((x, 2)))",
+            ~with_="^r((x, 2))",
+          ),
+          "x, 2",
+        );
+      },
+    ),
+    test_case(
+      "an ordinary parenthesized field has no keyboard stop",
+      `Quick,
+      () => {
+        let src = {|let x = 1 in
+let ^mixed = {
+  type Model = (n = Int, code = SpliceRef);
+  type Action = Int;
+  type Expansion = Int;
+  let init = Bind((new_splice((IntT, Some("1"))), fun r -> Pure((n = 1, code = r))));
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> Pure(Splice(m.code));
+  let expand = fun m -> m.n
+} in ^^livelit(^mixed(n = (1 + 2), code = (x + 2)))|};
+        /* A computation is invalid as ordinary model data. Even then it
+           must never be marked as a splice. Use a value to test drawing. */
+        let (p, _) = Test_LivelitProj.info_of_first_projector(src);
+        let cells = Segment.direct_splices(p.syntax);
+        check(int, "no editor for the computation", 1, List.length(cells));
+        check(
+          string,
+          "only the code field",
+          "x + 2",
+          Printer.of_segment(
+            ~holes="?",
+            ~refractors=[],
+            List.hd_exn(cells).content,
+          ),
+        );
+        let src =
+          String.substr_replace_first(src, ~pattern="(1 + 2)", ~with_="(3)");
+        check_owner(src, "x + 2");
       },
     ),
     test_case(
@@ -1158,8 +1236,8 @@ let splice_store_tests = {
           [Id.to_string(Exp.rep_id(client))],
           UserLivelit.model_splice_ids(~ctx, ~model_t, syntax),
         );
-        /* The editor marks both parenthesized expressions before the
-           type is known. Only the code slot may own a nested editor. */
+        /* Older saved syntax may mark both parenthesized expressions.
+           Only the code slot may own a nested editor. */
         let ordinary = Exp.fresh(Splice(AtOnce.exp("1 + 2")));
         let editable = Exp.fresh(Splice(AtOnce.exp("x + 2")));
         let marked = fields(F.Exp.parens(ordinary), F.Exp.parens(editable));

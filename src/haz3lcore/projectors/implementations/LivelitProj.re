@@ -74,38 +74,6 @@ module Shape = {
     };
   };
 
-  /* Only materialize the tiles selected by the model traversal. Keep
-     existing splices, whitespace, and application delimiters intact. */
-  let mark_splice_candidates =
-      (model, seg: Base.segment): option(Base.segment) => {
-    let ids = UserLivelit.splice_candidates(model);
-    let made = ref(false);
-    let rec mark = (p: Base.piece) =>
-      switch (p) {
-      | Tile({ children: [inner], _ } as t)
-          when Id.Set.mem(ids, t.id) && Tile.has_label(t, ["(", ")"]) =>
-        switch (TableCore.split_outer_secondary(inner)) {
-        | (_, [], _)
-        | (_, [Base.Splice(_)], _) => p
-        | _ =>
-          made := true;
-          Base.Tile({
-            ...t,
-            children: [[Piece.mk_splice(List.map(inner, ~f=mark))]],
-          });
-        }
-      | Tile(t) =>
-        Base.Tile({
-          ...t,
-          children: List.map(t.children, ~f=List.map(~f=mark)),
-        })
-      /* Existing editors and nested projectors own their contents. */
-      | _ => p
-      };
-    let marked = List.map(seg, ~f=mark);
-    made^ ? Some(marked) : None;
-  };
-
   let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
     Option.map(split_livelit_app(e), ~f=((llname, model, _)) =>
       (llname, model)
@@ -170,22 +138,11 @@ module M: Projector = {
     | None => None
     };
 
-  /* init receives syntax before the model type is known. Preserve the
-     candidate ids here. UserLivelit.map_splices determines which of them
-     own editors when we draw, elaborate, and write the typed model. */
-  let init = (any: Language.Any.t, seg: Base.segment) =>
+  /* Leave the text intact until statics can identify the model slots.
+     A grouping parenthesis must not create an invisible editor. */
+  let init = (any: Language.Any.t, _: Base.segment) =>
     switch (any) {
-    | Exp(e) =>
-      switch (livelit_app(e)) {
-      | Some((name, model)) =>
-        let builtin =
-          List.exists(Livelit.livelits, ~f=(ll: LivelitCtx.raw_livelit) =>
-            String.equal(ll.name, name)
-          );
-        let override = builtin ? None : mark_splice_candidates(model, seg);
-        Some((None, Option.map(override, ~f=s => Syntax(s))));
-      | None => None
-      }
+    | Exp(e) => Option.map(livelit_app(e), ~f=_ => (None, None))
     | Pat(_)
     | Typ(_)
     | Rul(_)

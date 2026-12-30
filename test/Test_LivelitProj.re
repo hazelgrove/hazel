@@ -10,14 +10,17 @@ let infos_of_projectors = (source: string) => {
   let z =
     PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
     |> Option.value_exn;
-  let statics =
-    CachedStatics.init(
+  let loaded =
+    Web.CodeWithStatics.Update.calculate(
       ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
+      ~is_edited=true,
       ~stitch=Fun.id,
-      ~root=Exp,
-      z,
+      ~is_dynamic_term=false,
+      ~dynamics=Dynamics.Map.empty,
+      Web.CodeWithStatics.Model.mk(Editor.Model.mk(z, ~root=Exp)),
     );
+  let z = loaded.editor.state.zipper;
+  let statics = loaded.statics;
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   List.map(
     parsed.projector_list,
