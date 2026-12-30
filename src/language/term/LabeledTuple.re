@@ -52,6 +52,17 @@ let extension =
     )
     : list((option(label), 'a)) => {
   /* Maintain the order of the labels from e1_entries, but use the values from e2_entries if present */
+  let e1_labels =
+    List.fold_left(
+      ~f=
+        (acc, (lab, _)) =>
+          switch (lab) {
+          | Some(l) => Set.add(acc, l)
+          | None => acc
+          },
+      ~init=String.Set.empty,
+      e1_entries,
+    );
   let e2_map =
     List.fold_left(
       ~f=
@@ -61,6 +72,26 @@ let extension =
           | None => acc
           },
       ~init=String.Map.empty,
+      e2_entries,
+    );
+
+  let (_, extra_entries_rev) =
+    List.fold_left(
+      ~f=
+        ((seen, acc), (lab, d2)) =>
+          switch (lab) {
+          | Some(l) =>
+            if (Set.mem(seen, l)) {
+              (seen, acc);
+            } else {
+              (
+                Set.add(seen, l),
+                [(Some(l), Map.find_exn(e2_map, l)), ...acc],
+              );
+            }
+          | None => (seen, [(None, d2), ...acc])
+          },
+      ~init=(e1_labels, []),
       e2_entries,
     );
 
@@ -78,25 +109,8 @@ let extension =
           },
       e1_entries,
     )
-    /* Add any new labels from e2_entries that weren't in e1_entries */
-    @ List.filter_map(
-        ~f=
-          ((lab, d2)) =>
-            switch (lab) {
-            | Some(l) =>
-              if (List.exists(
-                    ~f=
-                      ((l1, _)) => Option.equal(String.equal, l1, Some(l)),
-                    e1_entries,
-                  )) {
-                None;
-              } else {
-                Some((Some(l), d2));
-              }
-            | None => Some((None, d2))
-            },
-        e2_entries,
-      );
+    /* Add any new labels from e2_entries that weren't in e1_entries, deduplicated with last binding winning */
+    @ List.rev(extra_entries_rev);
 
   merged_entries;
 };
