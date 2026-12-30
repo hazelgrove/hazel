@@ -420,11 +420,7 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
   );
   /* Reopen the program without the transient store. The first compiled
      update has only the initializer carried in the reference. */
-  ForeignStore.replace_all(
-    List.filter(ForeignStore.snapshot(), ~f=((key, _)) =>
-      !String.equal(key, id)
-    ),
-  );
+  Test_LivelitProj.forget_foreign([id]);
   List.iter(
     actions,
     ~f=((label, a)) => {

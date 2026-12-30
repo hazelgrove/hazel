@@ -1013,14 +1013,7 @@ let foreign_tests = {
     };
   };
   let int = IdTagged.FreshGrammar.Exp.int;
-  /* The store without the entries a test wrote, so the next starts as it
-     found it. */
-  let forget = (ids: list(string)) =>
-    ForeignStore.replace_all(
-      List.filter(ForeignStore.snapshot(), ~f=((id, _)) =>
-        !List.mem(ids, id, ~equal=String.equal)
-      ),
-    );
+  let forget = Test_LivelitProj.forget_foreign;
   /* An update that writes, then answers no command: it fails. */
   let failing =
     "let ^g = { type Model = ForeignRef; type Action = Int; type Expansion = Int; "
@@ -1029,7 +1022,53 @@ let foreign_tests = {
     ++ "let view = fun m -> Pure(Text(\"g\")); "
     ++ "let expand = fun m -> 0 "
     ++ "} in ^^livelit(^g(ForeignRef((\"g0\", 1))))";
-  [
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=20,
+    "an unsampled query splice agrees with fresh evaluation after writes",
+    QCheck.(list_size(Gen.int_range(1, 12), pair(bool, int_bound(20)))),
+    writes => {
+      let source =
+        P.parse_exp(
+          {|foreign_query(ForeignRef(("history-splice", 0)), fun x : Int -> x, 1.)|},
+        );
+      let splice = Exp.rep_id(source);
+      let (statics, code) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), source);
+      let read = () =>
+        switch (
+          UserLivelitEval.splice_value(
+            ~statics_at=id => Statics.Map.lookup(id, statics),
+            ~splice,
+            code,
+          )
+        ) {
+        | Ok(v) => v
+        | Error(e) => fail(e)
+        };
+      let agree = () => {
+        let expected = P.evaluate(code);
+        check(P.dhexp_typ, "after write", expected, read());
+        check(P.dhexp_typ, "cached read", expected, read());
+      };
+      Stdlib.Fun.protect(
+        ~finally=() => forget(["history-splice", "history-other"]),
+        () => {
+          check(P.dhexp_typ, "initial count", int(0), read());
+          List.iter(
+            [(true, 1), (true, 2), (false, 3), ...writes],
+            ~f=((queried, n)) => {
+              let id = queried ? "history-splice" : "history-other";
+              ForeignStore.set(id, int(n));
+              agree();
+            },
+          );
+          true;
+        },
+      );
+    },
+  )
+  @ [
     test_case(
       "init's foreign_new stores its value under a fresh id", `Quick, () =>
       switch (UserLivelitEval.init_effects(value())) {
@@ -1168,40 +1207,6 @@ let foreign_tests = {
         let before = ForeignStore.version^;
         ForeignStore.replace_all(ForeignStore.snapshot());
         check(Alcotest.int, "the version", before, ForeignStore.version^);
-      },
-    ),
-    test_case(
-      "an unsampled query splice sees the next foreign write",
-      `Quick,
-      () => {
-        let source =
-          P.parse_exp(
-            {|foreign_query(ForeignRef(("history-splice", 0)), fun x : Int -> x, 1.)|},
-          );
-        let splice = Exp.rep_id(source);
-        let (statics, code) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), source);
-        let read = () =>
-          switch (
-            UserLivelitEval.splice_value(
-              ~statics_at=id => Statics.Map.lookup(id, statics),
-              ~splice,
-              code,
-            )
-          ) {
-          | Ok(v) => v
-          | Error(e) => fail(e)
-          };
-        Stdlib.Fun.protect(
-          ~finally=() => forget(["history-splice"]),
-          () => {
-            check(P.dhexp_typ, "initial count", int(0), read());
-            ForeignStore.set("history-splice", int(1));
-            check(P.dhexp_typ, "after the first game", int(1), read());
-            ForeignStore.set("history-splice", int(2));
-            check(P.dhexp_typ, "after the second game", int(2), read());
-          },
-        );
       },
     ),
     test_case(
@@ -2476,6 +2481,25 @@ let compiled_foreign_tests = {
         let old = P.parse_and_evaluate(before);
         let action = IdTagged.FreshGrammar.Exp.int(0);
         ForeignStore.set("jit-game", old);
+        let interpret = () =>
+          UserLivelitEval.update_effects(
+            defined_value(game(update), "game"),
+            model,
+            action,
+          )
+          |> require_ok
+          |> ignore;
+        let expected = Some(P.parse_and_evaluate(after));
+        if (ambiguous) {
+          interpret();
+          check(
+            option(P.dhexp_typ),
+            "interpreted replacement",
+            expected,
+            ForeignStore.find("jit-game"),
+          );
+          ForeignStore.set("jit-game", old);
+        };
         let version = ForeignStore.version^;
         switch (HazelJitValue.call_update(v, model, action)) {
         | Ok(_) => ()
@@ -2486,20 +2510,13 @@ let compiled_foreign_tests = {
             version,
             ForeignStore.version^,
           );
-          ignore(
-            UserLivelitEval.update_effects(
-              defined_value(game(update), "game"),
-              model,
-              action,
-            )
-            |> require_ok,
-          );
+          interpret();
         | Error(why) => fail(why)
         };
         check(
           option(P.dhexp_typ),
           "replacement retains type and labels",
-          Some(P.parse_and_evaluate(after)),
+          expected,
           ForeignStore.find("jit-game"),
         );
       },
@@ -2761,7 +2778,26 @@ let compiled_foreign_tests = {
         );
       },
     ),
-  ];
+  ]
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=20,
+      "untyped Nat and Int writes agree with interpretation around 2^53",
+      QCheck.int_bound(100),
+      offset => {
+        let boundary = Bigint.of_string("9007199254740992");
+        let distance = offset + 1;
+        List.iter(
+          [- distance, distance],
+          ~f=delta => {
+            let n = Bigint.(to_string(boundary + of_int(delta)));
+            replacement(~ambiguous=true, "5", n);
+            replacement(~ambiguous=true, "5", "(use Nat in " ++ n ++ ")");
+          },
+        );
+        true;
+      },
+    );
 };
 
 /* Apply the same sequence to both stores, including an editor refusal

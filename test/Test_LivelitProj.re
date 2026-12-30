@@ -2,6 +2,15 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
+/* The store without the entries a test wrote, so the next starts as it
+   found it. */
+let forget_foreign = (ids: list(string)) =>
+  ForeignStore.replace_all(
+    List.filter(ForeignStore.snapshot(), ~f=((id, _)) =>
+      !List.mem(ids, id, ~equal=String.equal)
+    ),
+  );
+
 /* The statics at a livelit projector's id describe the Projector node,
    and a text-loaded use adds a Parens layer; the model lookup has to see
    through both, or the livelit renders "No livelit found". The placeholder
