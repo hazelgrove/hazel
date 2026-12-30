@@ -828,6 +828,31 @@ async function underCard(page) {
   near((await next.boundingBox()).y, before.y, "card still reserves its own row");
 }
 
+// A card in the value has its own height, independent of the source projector.
+async function cardValue(page) {
+  const types = "type Suit = + Spades + Hearts in type Rank = + Jack + Ace in ";
+  const pair = "(Spades, Jack)";
+  for (const [prefix, expr, visible] of [
+    ["", "^^card(" + pair + ")", ""],
+    [types, pair, pair],
+  ]) {
+    await scratch(page, prefix + "let _ = ^^probe(" + expr + ") in\n999", "999",
+      prefix + "let _ = " + visible + " in\n999");
+    const main = page.locator(".code-scroll > .code-editor").first();
+    const display = main.locator(".offside-wrapper .live-offside").first();
+    await display.locator(".card-scene").first().waitFor();
+    await display.focus();
+    await settle(page);
+    await page.keyboard.press("Control+ArrowDown");
+    const card = main.locator(".below-wrapper .card-scene").first();
+    await card.waitFor();
+    await settle(page);
+    const {y, height} = await card.boundingBox();
+    const next = main.locator(":scope > .code-container > .code").getByText("999", {exact: true});
+    assert(y + height <= (await next.boundingBox()).y, expr + " in the drawer covers 999");
+  }
+}
+
 // A proof two lines high keeps exactly two lines reserved, even on the first new font.
 async function drawerFont(page) {
   await scratch(page, "theorem a = true in\n1", "theorem");
@@ -992,6 +1017,7 @@ async function run(url, check) {
       await escapeSteps(h.page);
       await stepSettings(h.page);
       await underCard(h.page);
+      await cardValue(h.page);
       await resizeDrawers(h);
       await afterCode(h.page);
       await drawerFont(h.page);

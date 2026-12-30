@@ -108,8 +108,8 @@ module DrawerHeight: {
   let max_rows: int;
   let row_count: Segment.t => int;
   let sample_rows: (ProjectorBase.utility, Language.Sample.t) => int;
-  let content_rows: ProjectorBase.info => int;
-  let compute: ProjectorBase.info => int;
+  let content_rows: (~model: probe_model=?, ProjectorBase.info) => int;
+  let compute: (~model: probe_model=?, ProjectorBase.info) => int;
 };
 let cursor_clss:
   (

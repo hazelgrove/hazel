@@ -101,12 +101,19 @@ let drawer_rows = (info, model): int =>
   | Block(_) => 0
   };
 
-let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
+let in_window =
+    (
+      ~auto_rich_default=ProbeProj.Settings.s^.auto_rich_default,
+      window: Sample.Window.mode,
+      f: unit => 'a,
+    )
+    : 'a => {
   let before = ProbeProj.Settings.s^;
   ProbeProj.Settings.s :=
     {
       ...before,
       window,
+      auto_rich_default,
     };
   Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
@@ -180,6 +187,43 @@ let tall_text = (lines: int): Exp.t =>
   );
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
+
+/* A card needs the same space whether chosen by the user or recognized
+   automatically, even when another call has focus. Text takes one row here. */
+let auto_card = (window, values, ()) =>
+  in_window(
+    ~auto_rich_default=true,
+    window,
+    () => {
+      let info = probe(values);
+      let show = update(info, ToggleDrawerMode);
+      let automatic = show(plain);
+      let chosen = show(model_of("card"));
+      let rows = drawer_rows(info, chosen);
+      check(bool, "the chosen card spans rows", true, rows > 1);
+      let expect = (model, cards, height) => {
+        check(
+          int,
+          "cards shown",
+          cards,
+          count(drawer(info, model), ".card-scene"),
+        );
+        check(int, "reserved rows", height, drawer_rows(info, model));
+      };
+      expect(automatic, 1, rows);
+      let text = update(info, ToggleAutoRich, automatic);
+      expect(text, 0, 1);
+      expect(update(info, ToggleAutoRich, text), 1, rows);
+      in_window(
+        ~auto_rich_default=false,
+        window,
+        () => {
+          expect(automatic, 0, 1);
+          expect(chosen, 1, rows);
+        },
+      );
+    },
+  );
 
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
 
@@ -392,6 +436,16 @@ let tests = (
       ignore(Drag.resize([40, 20]))
     ),
     test_case("an absent drawer reserves no space", `Quick, absent),
+    test_case(
+      "a card in a probe clears the next line",
+      `Quick,
+      auto_card(Single, [card]),
+    ),
+    test_case(
+      "a card beside a focused number clears the next line",
+      `Quick,
+      auto_card(Many, [G.int(1), card]),
+    ),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,

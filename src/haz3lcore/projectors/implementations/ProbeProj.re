@@ -364,6 +364,28 @@ let inline_rows_cap = 4;
 let in_drawer = (r: packed_renderer, rows: int): bool =>
   rows > inline_rows_cap || r.drawer_only;
 
+let auto_rich_on = (settings: settings, model: probe_model) =>
+  (model.auto_rich || settings.auto_rich_default) && !model.rich_off;
+
+/* Drawing and measuring a chip must pick the same view. An empty hand
+   counts as cards only if another sample provides the evidence. */
+let auto_renderer = (~sort, ~unbounded, samples, value) =>
+  List.find_map(renderers, ~f=(r: packed_renderer) =>
+    switch (r.drawer_rows(sort, value)) {
+    | Some(rows)
+        when
+          (unbounded || rows <= inline_rows_cap)
+          && (
+            r.auto_applies(sort, value)
+            || List.exists(samples, ~f=(s: Sample.t) =>
+                 r.auto_applies(sort, s.value)
+               )
+          ) =>
+      Some((r, rows))
+    | _ => None
+    }
+  );
+
 module DrawerHeight = {
   /* Cap; taller content scrolls inside `.below-wrapper`. */
   let max_rows = 15;
@@ -381,23 +403,47 @@ module DrawerHeight = {
     row_count(pretty_seg_of_value(utility, ~width, sample.value));
   };
 
-  /* Uncapped content height in rows. */
-  let content_rows = (info: info): int =>
+  /* All the visible samples share one row of chips. Each needs the
+     height of the view actually drawn for it, or of its text. */
+  let content_rows = (~model=init_probe_model, info: info): int =>
     switch (info.dynamics, info.statics) {
     | (Some(dynamics), Some(statics)) =>
       let settings = Settings.s^;
+      let sort = Language.Statics.Info.sort_of(statics);
       let ap_id = Sample.Focus.cur_var_ap(statics);
       let samples = select_samples(~settings, ~id=info.id, ~ap_id, dynamics);
-      switch (samples) {
-      | [] => 1
-      | _ =>
-        let heights = List.map(~f=sample_rows(info.utility), samples);
-        List.fold_left(~f=max, ~init=1, heights);
-      };
+      let rich_rows =
+        switch (model.active_renderer) {
+        | Some(pm) =>
+          let renderer = find(RichProbe.renderer_id_of_model(pm));
+          (
+            value => Option.bind(renderer, ~f=r => r.drawer_rows(sort, value))
+          );
+        | None when auto_rich_on(settings, model) => (
+            value =>
+              auto_renderer(
+                ~sort,
+                ~unbounded=model.auto_rich,
+                dynamics.samples,
+                value,
+              )
+              |> Option.map(~f=snd)
+          )
+        | None => (_ => None)
+        };
+      List.fold(samples, ~init=1, ~f=(height, sample: Sample.t) =>
+        max(
+          height,
+          Option.value_or_thunk(rich_rows(sample.value), ~default=() =>
+            sample_rows(info.utility, sample)
+          ),
+        )
+      );
     | _ => 1
     };
 
-  let compute = (info: info): int => min(max_rows, content_rows(info));
+  let compute = (~model=init_probe_model, info: info): int =>
+    min(max_rows, content_rows(~model, info));
 };
 
 let length_cls = (length: int): string =>
@@ -843,26 +889,14 @@ let value_view =
           }
         | None when ctx.auto_rich_on =>
           switch (
-            List.find(renderers, ~f=(r: packed_renderer) =>
-              r.can_handle(ctx.sort, sample.value)
-              /* a vacuous match (empty hand) still renders when a
-                 SIBLING sample at this site is real evidence */
-              && (
-                r.auto_applies(ctx.sort, sample.value)
-                || List.exists(
-                     ~f=(s: Sample.t) => r.auto_applies(ctx.sort, s.value),
-                     ctx.dynamics.samples,
-                   )
-              )
-              && (
-                ctx.auto_unbounded
-                || Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     n <= inline_rows_cap
-                   )
-              )
+            auto_renderer(
+              ~sort=ctx.sort,
+              ~unbounded=ctx.auto_unbounded,
+              ctx.dynamics.samples,
+              sample.value,
             )
           ) {
-          | Some(r) =>
+          | Some((r, _)) =>
             switch (r.init_model(ctx.sort, sample.value)) {
             | Some(pm) => render_rich(r, pm)
             | None => None
@@ -1959,8 +1993,7 @@ let prepare_offside =
       active_renderer_id,
       auto_rich_ready,
       rich_model: model.active_renderer,
-      auto_rich_on:
-        (model.auto_rich || settings.auto_rich_default) && !model.rich_off,
+      auto_rich_on: auto_rich_on(settings, model),
       auto_unbounded: model.auto_rich,
       editor_active,
       p_info: info,
@@ -2388,67 +2421,28 @@ let probed_sort = (info: info): Sort.t =>
   | None => Sort.Exp
   };
 
-/* The rich renderer in use (picked, or the automatic pick) and the rows
- * it wants in the drawer, when it applies to the indicated value (in Many
- * mode, the tallest of the samples' views). */
-let rich_renderer_rows =
-    (model: probe_model, info: info): option((packed_renderer, int)) => {
-  let sort = probed_sort(info);
-  let rows_of = (r: packed_renderer, rows: option(int)) =>
-    rows |> Option.map(~f=n => (r, n));
+/* An explicitly picked view replaces the chips if any of its
+   renderings needs the drawer. Tall text beside it does not count. */
+let rich_in_drawer = (model: probe_model, info: info): bool =>
   switch (model.active_renderer) {
   | Some(pm) =>
-    switch (
+    Option.exists(
       find(RichProbe.renderer_id_of_model(pm)),
-      many_samples(~settings=Settings.s^, info),
-      get_current(~settings=Settings.s^, info),
-    ) {
-    | (Some(r), Some(samples), _) =>
-      let rows = (s: Sample.t) => r.drawer_rows(sort, s.value);
-      switch (List.filter_map(~f=rows, samples)) {
-      | [] => None
-      | rows => Some((r, List.fold(~f=max, ~init=0, rows)))
-      };
-    | (Some(r), None, Some(exp)) => rows_of(r, r.drawer_rows(sort, exp))
-    | (None, _, _)
-    | (Some(_), None, None) => None
-    }
-  | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
-    | Some(exp) =>
-      List.find(renderers, ~f=(r: packed_renderer) =>
-        r.auto_applies(sort, exp)
-      )
-      |> Option.bind(~f=(r: packed_renderer) =>
-           rows_of(r, r.drawer_rows(sort, exp))
-         )
-    | None => None
-    }
-  | None => None
-  };
-};
-
-/* The rows of a drawer with rich views in it. Many mode also shows the
-   samples that the renderer can't draw, as text, which may be the tallest.
-   (Apart from rich_renderer_rows, since tall text doesn't make a small view
-   one that lives in the drawer.) */
-let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
-  rich_renderer_rows(model, info)
-  |> Option.map(~f=((r: packed_renderer, rows)) => {
-       let rows_of = (s: Sample.t): int =>
-         switch (r.drawer_rows(probed_sort(info), s.value)) {
-         | Some(n) => n
-         | None => DrawerHeight.sample_rows(info.utility, s)
-         };
-       many_samples(~settings=Settings.s^, info)
-       |> Option.value(~default=[])
-       |> List.fold(~init=rows, ~f=(rows, s) => max(rows, rows_of(s)));
-     });
-
-/* Whether the probe's rich view lives in the drawer (see in_drawer) */
-let rich_in_drawer = (model: probe_model, info: info): bool =>
-  switch (rich_renderer_rows(model, info)) {
-  | Some((r, n)) => in_drawer(r, n)
+      ~f=r => {
+        let sort = probed_sort(info);
+        let needs_drawer = value =>
+          Option.exists(r.drawer_rows(sort, value), ~f=in_drawer(r));
+        switch (many_samples(~settings=Settings.s^, info)) {
+        | Some(samples) =>
+          List.exists(samples, ~f=(s: Sample.t) => needs_drawer(s.value))
+        | None =>
+          Option.exists(
+            get_current(~settings=Settings.s^, info),
+            ~f=needs_drawer,
+          )
+        };
+      },
+    )
   | None => false
   };
 
@@ -2517,11 +2511,7 @@ module M: Projector = {
 
   let placeholder = (model: model, info) =>
     if (has_drawer(model, info)) {
-      let rows =
-        switch (rich_drawer_rows(model, info)) {
-        | Some(n) => min(DrawerHeight.max_rows, n)
-        | None => DrawerHeight.compute(info)
-        };
+      let rows = DrawerHeight.compute(~model, info);
       ProjectorCore.Shape.{
         horizontal: 0,
         vertical: Tab(rows),
@@ -2644,12 +2634,7 @@ module M: Projector = {
      * wrapper's scroll-affordance fade and the rich view's overflow clip. */
     let drawer_overflow =
       drawer
-      && (
-        switch (rich_drawer_rows(model, info)) {
-        | Some(n) => n > DrawerHeight.max_rows
-        | None => DrawerHeight.content_rows(info) > DrawerHeight.max_rows
-        }
-      );
+      && DrawerHeight.content_rows(~model, info) > DrawerHeight.max_rows;
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; inline mode embeds small rich views in the chip. */
     let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
