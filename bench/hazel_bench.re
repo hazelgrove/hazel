@@ -167,12 +167,13 @@ let program_benches = (label, n) => {
 let complete = (z, st: CachedStatics.t) =>
   TyDi.set_buffer(~ci=Indicated.ci_for_completion(z, st.info_map), z);
 
-/* Count a plain expression name one keystroke at a time. Boolean
-   lookahead tries the comparison operands as well as Bool. */
-let name_bench = {
-  name: "rich/plain-name",
+/* The first two letters of a name typed at the end of [before], one
+   keystroke at a time. Each expected type asks for other suggestions: any
+   type, a number, and Bool, where the operands of comparisons count too. */
+let name_bench = ((name, before)) => {
+  name: "type-name/" ++ name,
   run: samples => {
-    let z = zipper_of("true && zz");
+    let z = zipper_of(before ++ "zz");
     let st = statics(z);
     /* Warm the completion tables before measuring either letter. */
     ignore(complete(z, st));
@@ -361,7 +362,10 @@ let () = {
       [("let100", 100), ("let500", 500)],
     )
     @ guard("rich", rich_benches, ~default=[])
-    @ [name_bench]
+    @ List.map(
+        name_bench,
+        [("alone", ""), ("int", "1 + "), ("bool", "true && ")],
+      )
     @ List.concat_map(
         n =>
           [

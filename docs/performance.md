@@ -109,6 +109,7 @@ that the counting families cover every benchmark.
 | `let100`, `let500` move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
 | Let-chain evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
 | `rich` completion | Complete a partial module member after statics. The cold program also exercises polymorphism and exhaustive matching. |
+| `type-name` | Type the first two letters of a name, alone, after `1 + ` and after `true && `: the insertion, statics and the suggestions for each letter. |
 | Paste | Paste a list or tuple of 64 or 256 items into an empty editor, then make the term. |
 | `eval-bench` | Evaluate `bench/eval-bench.hz` normally and with incremental recording enabled. Parsing and statics are outside these two counts. |
 
