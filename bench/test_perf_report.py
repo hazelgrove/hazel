@@ -296,7 +296,7 @@ class BlockFailure(unittest.TestCase):
             commands = [call.args[0] for call in run.call_args_list]
             self.assertCountEqual([cmd[cmd.index("--filter") + 1] for cmd in commands],
                                   ["let100", "let500", "rich", "paste/list", "paste/tuple"])
-            for names in ([], "oops", [None], ["x", "x"]):
+            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"], ["paste-list"]):
                 data["editor_programs"] = names
                 self.assertEqual(pr.measure_blocks("a.js", "scratch", "head", 1)["status"], "failed")
 
@@ -1028,7 +1028,6 @@ class Rendering(unittest.TestCase):
         self.assertEqual(pr.verdict(rep), "true")
         self.assertIn("Better: 1", opening(rep))
         self.assertNotIn("⚠️", pr.render(rep))
-
 
     def test_every_section_says_the_base_used_its_own_harness(self):
         for key in pr.HARNESS_FILE:

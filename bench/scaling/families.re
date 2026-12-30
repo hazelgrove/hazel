@@ -23,7 +23,7 @@ let repeat = (n: int, f: int => string): string =>
 
 /* A number for part i of a program, distinct from the others and from any
    the text has for another reason, so that edit_after can find it. */
-let lit = (i: int): string => string_of_int(1000 + i);
+let lit = EditorWork.edit_literal;
 let middle_lit = (n: int): string => lit(n / 2);
 
 /* let f0 : Int -> Int = fun x -> x + 1000 in

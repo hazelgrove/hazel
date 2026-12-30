@@ -57,8 +57,8 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
-/* The programs below are shaped like what people write. sum_type is also a
-   family of the scaling check, so the text it gives there must not change. */
+/* The scaling check uses these distinct literals to locate the edit. */
+let edit_literal = (i: int): string => string_of_int(1000 + i);
 
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
@@ -67,7 +67,9 @@ let sum_type = (n: int): string =>
   ++ " in\nlet f = fun t : T ->\ncase t\n"
   ++ String.concat(
        "",
-       List.init(n, i => Printf.sprintf("| C%d(x) => x + %d\n", i, 1000 + i)),
+       List.init(n, i =>
+         Printf.sprintf("| C%d(x) => x + %s\n", i, edit_literal(i))
+       ),
      )
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 

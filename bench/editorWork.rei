@@ -4,6 +4,7 @@ let open_forms: list((string, string));
 let let_chain: int => string;
 let items: (string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
+let edit_literal: int => string;
 let sum_type: int => string;
 let labeled_records: int => string;
 let module_uses: (~members: int, ~uses: int) => string;

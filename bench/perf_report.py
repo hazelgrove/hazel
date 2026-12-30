@@ -112,9 +112,12 @@ def block_runs(js, scratch, side, timeout, eval_bench, families):
         family, data, failure = measure("rich")
         yield family, data, failure
         programs = data.get("editor_programs", ["let100", "let500"])
+        # Each worker needs its own filter and output file.
+        reserved = {"rich", "eval-bench", "paste-list", "paste-tuple"}
         if (not isinstance(programs, list) or not programs
-                or not all(isinstance(p, str) and p and "/" not in p for p in programs)
-                or len(set(programs)) != len(programs)):
+                or not all(isinstance(p, str) and p and "/" not in p and "\0" not in p
+                           for p in programs)
+                or len(set(programs) - reserved) != len(programs)):
             yield family, None, {"kind": "invalid", "last_line": "invalid editor program list"}
             return
         families = (*programs, "paste/list", "paste/tuple")
