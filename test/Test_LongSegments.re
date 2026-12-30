@@ -13,20 +13,17 @@ open Haz3lcore;
    To recount, vary the depth of nested [list] around 0 under this filler
    in fresh node --stack-size=8192 runs of len = l => l ? 1 + len(l[0]) : 0. */
 let n = 17_000;
-let on_limited_stack: (int, unit => unit) => unit =
+let on_limited_stack: (unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
-    {|(function (calls, f) {
+    {|(function (f) {
         const args = new Array(32500).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(calls);
+        return go(28);
       })|},
   );
-
-/* Test_ExpToSegment needs more headroom for nested parentheses. */
-let on_a_browser_s_stack = f => on_limited_stack(26, f);
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -56,7 +53,7 @@ let unfinished = lazy(open_definitions(n));
 
 let safe = (~speed=`Quick, name, f) =>
   Alcotest.test_case(name, speed, () =>
-    switch (on_limited_stack(28, f)) {
+    switch (on_limited_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
