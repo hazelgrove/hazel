@@ -1401,9 +1401,8 @@ module ConstructorPruning = {
       ),
     ]
     @ List.map(constructors, ~f=(entry: Ctx.var_entry) =>
-        test_case("keeps accepted uses of " ++ TyVar.written(entry.name),
-          `Quick,
-          () =>
+        test_case(
+          "keeps accepted uses of " ++ TyVar.written(entry.name), `Quick, () =>
           keeps_accepted(entry)
         )
       ),

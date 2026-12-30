@@ -558,7 +558,11 @@ let types =
   | (Atom(c), Atom(d)) when Atom.equal_cls(c, d) => Yes(lazy(false))
   | _ =>
     let s = scope(~casts, ctx);
-    run(~of_branches?, s, Types(judgment, value(s, p, []), value(s, q, [])));
+    run(
+      ~of_branches?,
+      s,
+      Types(judgment, value(s, p, []), value(s, q, [])),
+    );
   };
 };
 

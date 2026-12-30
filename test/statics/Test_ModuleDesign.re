@@ -1775,7 +1775,10 @@ let type_members_that_differ = {
     (
       "a different item with no expected sum",
       {|module M : { type T = + Blue; let x:T } = { type T = Int; let x=Blue; let y=Blue } in M.x|},
-      Errors(["Blue: Constructor is not defined", differs(~at="Int", "+ Blue")]),
+      Errors([
+        "Blue: Constructor is not defined",
+        differs(~at="Int", "+ Blue"),
+      ]),
     ),
     (
       "a constructor of a type with parameters",
