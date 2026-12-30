@@ -620,10 +620,17 @@ let rebuilt = (want, z) => {
   let entries = Outline.built(cache);
   let n = Web.OutlineSidebar.built(views);
   let after = Option.value_exn(Insert.go("1", z, ~root=Exp));
-  let (_, rows) = draw(index, after);
+  let (kept, rows) = draw(index, after);
   let fresh =
     Outline.build(Outline.create(), MakeTerm.semantic_source(after));
   check(bool, "fresh rows", true, Poly.equal(rows, fresh));
+  check_paths(MakeTerm.semantic_source(after), kept, fresh);
+  Stdio.printf(
+    "of %d rows, built %d, titles %d\n",
+    entries,
+    Outline.built(cache) - entries,
+    Web.OutlineSidebar.built(views) - n,
+  );
   check(
     int,
     "changed item and parents",
@@ -652,6 +659,44 @@ let long_edit = () => {
   );
 };
 
+/* A missing in at the start leaves the last key's reach unchanged.
+   The parsed piece owners and index must agree with a full rebuild. */
+let unfinished = (n, ()) => {
+  let part = i =>
+    "let x" ++ Int.to_string(i) ++ " = 1" ++ (i == 0 ? "\n" : " in\n");
+  let source = seg(String.concat(List.init(n, ~f=part)) ++ "0");
+  let (_, masks) = MakeTerm.from_segment_for_sem(source);
+  check(int, "one completion", 1, Id.Map.length(masks));
+  check(int, "one row per item", n + 1, rebuilt(1, Zipper.unzip(source)));
+};
+
+/* The same completed tree gives a different button when its closing
+   brace is written. Reuse has to distinguish both transitions. */
+let inferred = () => {
+  let source =
+    Test_Editing.mk_zipper("module M = { let x = 1¦")
+    |> MakeTerm.semantic_source;
+  let ((_, snapshot), _) = MakeTerm.from_segment_for_sem(source);
+  let cache = Outline.create();
+  let visit = (source, visible) => {
+    let rows = Outline.build(cache, source);
+    check(
+      bool,
+      "same as a fresh outline",
+      true,
+      Poly.equal(Outline.build(Outline.create(), source), rows),
+    );
+    check(
+      bool,
+      "zoom button",
+      visible,
+      Option.is_some(List.hd_exn(rows).body),
+    );
+  };
+  visit(source, false);
+  visit(snapshot.completed, true);
+  visit(source, false);
+};
 let tests = (
   "EntryPath",
   error_law
@@ -671,5 +716,13 @@ let tests = (
     test_case("structural errors while checking", `Quick, structural),
     test_case("focus and navigate the visible rows", `Quick, keyboard),
     test_case("fold and unfold a module in one slide", `Quick, folding),
+    test_case("a missing in and a key in the result", `Quick, unfinished(2)),
+    test_case("one missing in among 100 lets", `Slow, unfinished(100)),
+    test_case("one missing in among 1000 lets", `Slow, unfinished(1000)),
+    test_case(
+      "a written brace replacing the same inferred brace",
+      `Quick,
+      inferred,
+    ),
   ],
 );

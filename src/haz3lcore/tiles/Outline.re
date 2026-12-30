@@ -244,10 +244,7 @@ let written_ids = (source, program, masks) => {
         (owner, pieces);
       },
     );
-  ids =>
-    List.concat_map(ids, ~f=id =>
-      Option.value_map(Id.Map.find(pieces, id), ~f=List.rev, ~default=[])
-    );
+  id => Option.value_map(Id.Map.find(pieces, id), ~f=List.rev, ~default=[]);
 };
 
 /* In let x = 1 followed by let y = 2 in y, completion supplies in.
@@ -263,7 +260,9 @@ let items = (~root, source) =>
     let outer = Id.Set.of_list(List.map(source, ~f=Piece.id));
     let starts =
       List.filter_map(partition(~root, completed), ~f=((_, part)) =>
-        List.find(written(Segment.ids(part)), ~f=Id.Set.mem(outer))
+        List.find_map(Segment.ids(part), ~f=id =>
+          List.find(written(id), ~f=Id.Set.mem(outer))
+        )
       );
     let rec cut = (rev, before, rest, ps) => {
       let finish = () => {
@@ -302,16 +301,46 @@ let collect = visit => {
   };
 };
 
+/* The completed tree can copy a piece or change which written pieces
+   it stands for. Of that relation keep only the differences from the
+   identity on this item. A mask in another item has no bearing here. */
+type provenance =
+  list((Id.t, list(Id.t), option(IdTagged.IdTag.incomplete_mask)));
+let provenance = (source, program, masks) =>
+  if (phys_equal(source, program)) {
+    (Fn.id, _ => []);
+  } else {
+    let written = written_ids(source, program, masks);
+    let changed = id =>
+      switch (written(id), Id.Map.find(masks, id)) {
+      | ([original], None) when Id.equal(id, original) => None
+      | (owned, mask) => Some((id, owned, mask))
+      };
+    (
+      List.concat_map(~f=written),
+      part => List.filter_map(Segment.IDs.all(part), ~f=changed),
+    );
+  };
+
+/* Remember exactly the last tree. A reused item keeps the table for
+   its children so a subsequent edit can reuse their siblings too. */
+type slice = {
+  root: Sort.t,
+  part: Segment.t,
+  context: provenance,
+  block,
+  children: Lazy.t(Stdlib.Hashtbl.t(Id.t, slice)),
+};
+let table = () => lazy(Stdlib.Hashtbl.create(4));
 type cache = {
   mutable count: int,
   mutable last: option((Sort.t, Segment.t, t)),
-  slices:
-    PhysMemo.t(Piece.t, ref(option((Sort.t, bool, Segment.t, block)))),
+  mutable slices: Lazy.t(Stdlib.Hashtbl.t(Id.t, slice)),
 };
 let create = () => {
   count: 0,
   last: None,
-  slices: PhysMemo.create(),
+  slices: table(),
 };
 let built = c => c.count;
 
@@ -321,9 +350,7 @@ let build = (~root=Sort.Exp, cache, source) =>
       when Sort.equal(root, sort) && Segment.ptr_eq(prev, source) => rows
   | _ =>
     let (parse, program, masks) = parse(~root, source);
-    let owned =
-      phys_equal(source, program)
-        ? Fn.id : written_ids(source, program, masks);
+    let (owned, context_of) = provenance(source, program, masks);
     let row = (id, (kind, label, cls, body), inside) => {
       cache.count = cache.count + 1;
       let body = Option.filter(body, ~f=id => !Id.Map.mem(masks, id));
@@ -356,35 +383,42 @@ let build = (~root=Sort.Exp, cache, source) =>
         outside: [],
       };
     };
-    let rec level = (~root, ~top, pieces) =>
+    let rec level = (~root, ~top, before, after, pieces) =>
       collect((add, _) =>
         List.iter(
           partition(~root, pieces),
-          ~f=((_, part)) => {
-            let key = List.hd_exn(part);
-            let slot =
-              PhysMemo.find_or_add(cache.slices, key, ~compute=() =>
-                ref(None)
-              );
-            switch (slot^) {
-            | Some((sort, outer, old, block))
-                when
-                  Bool.equal(top, outer)
-                  && Sort.equal(root, sort)
-                  && Segment.ptr_eq(old, part)
-                  && Id.Map.is_empty(masks) =>
-              add(block)
-            | _ =>
-              let block = item(~root, ~top, part);
-              slot :=
-                Id.Map.is_empty(masks)
-                  ? Some((root, top, part, block)) : None;
-              add(block);
-            };
+          ~f=((id, part)) => {
+            let context = context_of(part);
+            let old = Stdlib.Hashtbl.find_opt(Lazy.force(before), id);
+            let slice =
+              switch (old) {
+              | Some(prev)
+                  when
+                    Sort.equal(root, prev.root)
+                    && Poly.equal(context, prev.context)
+                    && (
+                      Segment.ptr_eq(prev.part, part)
+                      || Poly.equal(prev.part, part)
+                    ) => prev
+              | _ =>
+                let prev =
+                  Option.value_map(old, ~default=table(), ~f=s => s.children);
+                let children = table();
+                let block = item(~root, ~top, prev, children, part);
+                {
+                  root,
+                  part,
+                  context,
+                  block,
+                  children,
+                };
+              };
+            Stdlib.Hashtbl.replace(Lazy.force(after), id, slice);
+            add(slice.block);
           },
         )
       )
-    and item = (~root, ~top, part) => {
+    and item = (~root, ~top, before, after, part) => {
       let head =
         List.find(part, ~f=p => !Segment.skip_secondary_and_grout(p));
       let title = p =>
@@ -411,7 +445,7 @@ let build = (~root=Sort.Exp, cache, source) =>
                 collect((add, own) => {
                   own(id);
                   let descend = ((sort, child)) =>
-                    add(level(~root=sort, ~top=false, child));
+                    add(level(~root=sort, ~top=false, before, after, child));
                   switch (p) {
                   | Tile(t) => List.iter(Tile.sorted_children(t), ~f=descend)
                   | Projector({ kind: Fold, syntax, _ }) =>
@@ -477,7 +511,9 @@ let build = (~root=Sort.Exp, cache, source) =>
         };
       };
     };
-    let rows = level(~root, ~top=true, program).rows;
+    let next = table();
+    let rows = level(~root, ~top=true, cache.slices, next, program).rows;
+    cache.slices = next;
     cache.last = Some((root, source, rows));
     rows;
   };
