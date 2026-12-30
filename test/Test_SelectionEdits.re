@@ -285,7 +285,7 @@ let tests = (
       () => {
         let z =
           Test_Editing.parse_zipper("case x | 1=¦> 1 end")
-          |> Test_Editing.perform(_, [Format(Spacing)]);
+          |> Test_Editing.perform(_, [Format(TidySpacing)]);
         Alcotest.(check(list(string)))("faults", [], faults(z));
       },
     ),

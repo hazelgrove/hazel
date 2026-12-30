@@ -109,9 +109,9 @@ let perform =
 /* Re-indentation alone, the first half of tidying: a test of indentation says
  * more when the spaces within lines stay as written. Like perform, it checks
  * that the result still builds a term. */
-let reindent = (~settings=default_settings, z: Zipper.t): Zipper.t => {
+let reindent = (~settings as _=default_settings, z: Zipper.t): Zipper.t => {
   let z = Perform.reindent_zipper(z);
-  let _: derived = derive(~settings, z);
+  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
   z;
 };
 
@@ -5035,7 +5035,7 @@ let char_selection_tests = [
         let z = perform(start, sel_l(1) @ [line(Left)]);
         expect(z, "¦" ++ left ++ "§" ++ right);
         List.iter(
-          [z, perform(z, [Format(Spacing)])],
+          [z, perform(z, [Format(TidySpacing)])],
           ~f=z => {
             let z = perform(z, [line(Right)]);
             expect(z, left ++ "§" ++ right ++ "¦");

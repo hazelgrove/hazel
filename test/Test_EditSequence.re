@@ -698,9 +698,8 @@ let block = (~slides, s) => {
     (
       2,
       one([
-        Edit(Format(Spacing)),
-        Edit(Format(Pretty)),
-        Edit(Format(Indent)),
+        Edit(Format(TidySpacing)),
+        Edit(Format(Reformat)),
         Edit(AdjustIndent(Left, Always)),
         Edit(AdjustIndent(Right, Always)),
         Edit(ToggleLineComment),

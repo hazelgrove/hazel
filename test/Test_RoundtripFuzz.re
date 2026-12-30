@@ -145,14 +145,13 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   | 8 =>
     List.nth_exn(
       [
-        Action.Format(Indent),
-        Format(Spacing),
-        Format(Pretty),
+        Action.Format(TidySpacing),
+        Format(Reformat),
         AdjustIndent(Right, Always),
         AdjustIndent(Left, Always),
         ToggleLineComment,
       ],
-      k mod 6,
+      k mod 5,
     )
   | 0 => select_of(k)
   | 1 =>

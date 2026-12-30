@@ -829,7 +829,7 @@ let tests = [
         () => {
           let z =
             Option.value_exn(Parser.to_zipper(~root=Exp, "use ? in )\n^x"));
-          switch (Test_Editing.perform_one(Format(Pretty), z)) {
+          switch (Test_Editing.perform_one(Format(Reformat), z)) {
           | Error(CantFormat as err) =>
             check(
               bool,

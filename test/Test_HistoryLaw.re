@@ -233,7 +233,7 @@ let formatted_selection =
     "A formatted selection keeps the offset inside its boundary word",
     `Quick,
     () => {
-      let pretty = Edit(Format(Pretty));
+      let pretty = Edit(Format(Reformat));
       let up = Edit(Move(Vertical(Up, ByChar)));
       let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
       replay(

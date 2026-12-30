@@ -335,18 +335,9 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
 
 /* The action that `a` stands for where the caret is, and what it acts on */
 let resolve =
-    (~settings: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
+    (~settings as _: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
     : (Action.t, Zipper.t) =>
   switch (a) {
-  | Format(Preferred) => (
-      switch (settings.format_shortcut) {
-      | Nothing => Copy
-      | Indent => Format(Indent)
-      | Spaces => Format(Spacing)
-      | Breaks => Format(Pretty)
-      },
-      z,
-    )
   /* a held shift during ordinary corrections must not dedent:
      fall through to plain backspace */
   | AdjustIndent(_, AtBoundary) when !at_line_leading_whitespace(z) => (
