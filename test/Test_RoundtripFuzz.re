@@ -218,6 +218,27 @@ let rec as_items = (seg: Segment.t): Segment.t =>
     }
   );
 
+/* A change of owner can be invisible in the printed text. */
+let changed_delimiter = (before, after) => {
+  let describe = (t: Reading.token) =>
+    Form.show(t.form) ++ QCheck.Print.list(Int.to_string, t.shards);
+  List.zip_exn(before, after)
+  |> List.find_map(~f=((a: Reading.token, b: Reading.token)) =>
+       Poly.equal(Form.label_of(a.form), Form.label_of(b.form))
+       && Poly.equal(a.shards, b.shards)
+         ? None
+         : Some(
+             Printf.sprintf(
+               "%S at %d changed from %s to %s",
+               a.word,
+               a.at,
+               describe(a),
+               describe(b),
+             ),
+           )
+     );
+};
+
 /* What of a walk does not come back from its term, if anything: each token is
    there, in its order, as the same delimiter, and with the same blanks. Items
    of a module on lines of their own come back with the `;` that they lacked, and
@@ -244,9 +265,6 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
        );
   let same_token = (t: Reading.token, t': Reading.token) =>
     String.equal(t.word, t'.word);
-  let same_delimiter = (t: Reading.token, t': Reading.token) =>
-    Poly.equal(Form.label_of(t.form), Form.label_of(t'.form))
-    && Poly.equal(t.shards, t'.shards);
   let what = Printf.sprintf("%s: %S came back as %S", _, there, came);
   if (!Segment.deep_tile_complete(completed)) {
     Some(what("not completed"));
@@ -256,20 +274,14 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
     Some(what("other blanks"));
   } else if (gained_semis) {
     None;
-  } else if (!
-               List.equal(
-                 same_delimiter,
-                 reading(as_items(seg)),
-                 reading(as_items(back)),
-               )) {
-    Some(what("another delimiter"));
   } else {
-    Segment.equiv_mod_grout(
-      ~mold_sorts=false,
-      as_items(seg),
-      as_items(back),
-    )
-      ? None : Some(what("other pieces"));
+    let (before, after) = (as_items(seg), as_items(back));
+    switch (changed_delimiter(reading(before), reading(after))) {
+    | Some(change) => Some(what(change))
+    | None =>
+      Segment.equiv_mod_grout(~mold_sorts=false, before, after)
+        ? None : Some(what("other pieces"))
+    };
   };
 };
 
@@ -285,6 +297,17 @@ let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
 let two_forms_lacking = () =>
   QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
+/* The term of a walk prints with the same text, delimiters and pieces. */
+let comes_back = (left_out, actions) => {
+  let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  assume_one_lacking(left_out, seg);
+  switch (lost_in_walk(seg)) {
+  | None => true
+  | Some(what) => QCheck.Test.fail_reportf("%s", what)
+  };
+};
+
 /* Asks for the text itself, to the blank, which no print promises. */
 let fuzz_roundtrip = {
   let left_out = two_forms_lacking();
@@ -299,15 +322,7 @@ let fuzz_roundtrip = {
       ~max=60,
       QCheck.Gen.map(a => [a], EditorKeys.action()),
     ),
-    actions => {
-      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      assume_one_lacking(left_out, seg);
-      switch (lost_in_walk(seg)) {
-      | None => true
-      | Some(what) => QCheck.Test.fail_reportf("%s", what)
-      };
-    },
+    comes_back(left_out),
   );
 };
 

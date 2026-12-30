@@ -106,6 +106,10 @@ let typed = counts(List.map(forms, ~f=f => "Typed " ++ fst(f)));
 /* Count a gesture wherever it lands. */
 let describe =
   fun
+  | Edit(Move(Goal(TileId(_)))) => "Go to tile"
+  | Edit(Select(Tile(Id(_)))) => "Select tile by id"
+  | Edit(Select(Term(Id(_)))) => "Select term by id"
+  | Edit(ApplyCompletion(One(_))) => "Complete one tile"
   | Edit(Move(Point(_))) => "Click"
   | Edit(Select(PointToPoint(_))) => "Drag"
   | Edit(Select(Resize(Point(_, Some(style))))) =>
@@ -180,6 +184,48 @@ let short = {
   );
 };
 
+let targeted =
+  counts(
+    List.map(
+      EditorKeys.(on_tile(Util.Id.invalid) @ in_text_area @ on_probe), ~f=a =>
+      describe(Edit(a))
+    ),
+  );
+
+/* A command on a tile, text area or probe also leaves valid offsets and ids. */
+let editable_targets = opening => {
+  let play = (keys, follow) =>
+    run(
+      ~observe=
+        (before, key, _, after) =>
+          if (phys_equal(before, after)) {
+            QCheck.Test.fail_reportf(
+              "refused %s on %s",
+              describe(key),
+              show(keys),
+            );
+          },
+      ~attempt=k => mark(targeted, describe(k)),
+      ~follow=m => List.map(follow(zipper(m)), ~f=a => Edit(a)),
+      keys,
+    );
+  play(
+    type_keys(opening ++ "1"),
+    z => {
+      let tiles = Segment.incomplete_tiles_deep(Zipper.zip(z));
+      switch (tiles) {
+      | [tile] => EditorKeys.on_tile(tile.id)
+      | _ => QCheck.Test.fail_reportf("expected an unfinished %S", opening)
+      };
+    },
+  );
+  play(type_keys("\"abcd\"") @ [left, left, left], _ =>
+    EditorKeys.in_text_area
+  );
+  play([Edit(Paste("^^probe(1)"))], _ => EditorKeys.on_probe);
+  true;
+};
+
 let tests = (
   "Editor keys",
   QuickAndSlow.law(
@@ -190,5 +236,12 @@ let tests = (
     "each form keeps its text and further edits keep caret offsets and piece ids valid",
     cases(short),
     List.for_all(~f=editable),
-  ),
+  )
+  @ QuickAndSlow.law(
+      ~count=1,
+      ~aims=List.map(targeted, ~f=snd),
+      "commands on tiles and projectors keep caret offsets and piece ids valid",
+      QCheck.make(~print=Fn.id, QCheck.Gen.oneof_list(EditorKeys.brackets)),
+      editable_targets,
+    ),
 );

@@ -327,12 +327,16 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   after;
 };
 
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
+let run = (~evaluate=?, ~observe, ~attempt, ~follow=_ => [], keys) => {
+  let focus = FocusEffect.scheduled^;
+  let input = FocusEffect.input_focus^;
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
     ~finally=
       () => {
+        FocusEffect.scheduled := focus;
+        FocusEffect.input_focus := input;
         Parser.segment_cache := cache;
         CodeWithStatics.StaticsDebounce.force_on_next := force;
       },
@@ -349,7 +353,8 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
         };
         let start = Test_Undo.mk_model();
         let init = Option.is_some(evaluate) ? elaborating(start) : start;
-        ignore(List.fold(keys, ~init, ~f=edit));
+        let current = List.fold(keys, ~init, ~f=edit);
+        ignore(List.fold(follow(current), ~init=current, ~f=edit));
       },
   );
 };
@@ -755,43 +760,15 @@ let check = (~start, ~evaluate=?, ~attempt, keys) => {
   };
 };
 
-/* Drop chunks anywhere, down to individual keys. Do the same inside
-   pasted text so an entire source file need not be a single step. */
-let deletions = (xs, yield) => {
-  let rec chunks = width =>
-    if (width > 0) {
-      let rec drop = (before, after) =>
-        if (!List.is_empty(after)) {
-          let (chunk, rest) = List.split_n(after, width);
-          yield(List.rev_append(before, rest));
-          drop(List.rev_append(chunk, before), rest);
-        };
-      drop([], xs);
-      chunks(width / 2);
-    };
-  chunks(List.length(xs));
-};
-
-let shrink = (keys, yield) => {
-  deletions(keys, yield);
-  let pasted = (key, give) =>
-    switch (key) {
-    | Edit(Paste(s)) =>
-      let lines = String.split(s, ~on='\n');
-      if (List.length(lines) > 1) {
-        deletions(lines, ls =>
-          give(Edit(Paste(String.concat(~sep="\n", ls))))
-        );
-      };
-      if (String.length(s) <= 200) {
-        deletions(Token.to_list(s), cs =>
-          give(Edit(Paste(String.concat(cs))))
-        );
-      };
-    | _ => ()
-    };
-  QCheck.Shrink.list_elems(pasted, keys, yield);
-};
+let shrink =
+  EditorKeys.shrink(
+    ~paste=
+      fun
+      | Edit(Paste(s)) => Some(s)
+      | _ => None,
+    ~of_paste=s =>
+    Edit(Paste(s))
+  );
 
 /* Replaying a whole slide can be expensive. Stop shrinking when the
    replay budget runs out and keep the shortest prefix found so far. */

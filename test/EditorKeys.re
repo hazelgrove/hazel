@@ -224,10 +224,56 @@ let burst =
       (1, map(typed, oneof_list(fragments))),
     ])
   );
+/* Drop chunks anywhere, down to individual keys. Do the same inside
+   pasted text so an entire source file need not be a single step. */
+let deletions = (xs, yield) => {
+  let rec chunks = width =>
+    if (width > 0) {
+      let rec drop = (before, after) =>
+        if (!List.is_empty(after)) {
+          let (chunk, rest) = List.split_n(after, width);
+          yield(List.rev_append(before, rest));
+          drop(List.rev_append(chunk, before), rest);
+        };
+      drop([], xs);
+      chunks(width / 2);
+    };
+  chunks(List.length(xs));
+};
+
+let shrink = (~paste, ~of_paste, keys, yield) => {
+  deletions(keys, yield);
+  let pasted = (key, give) =>
+    switch (paste(key)) {
+    | Some(s) =>
+      let lines = String.split(s, ~on='\n');
+      if (List.length(lines) > 1) {
+        deletions(lines, ls =>
+          give(of_paste(String.concat(~sep="\n", ls)))
+        );
+      };
+      if (String.length(s) <= 200) {
+        deletions(Token.to_list(s), cs =>
+          give(of_paste(String.concat(cs)))
+        );
+      };
+    | None => ()
+    };
+  QCheck.Shrink.list_elems(pasted, keys, yield);
+};
+
 let walk = (~min, ~max, draw) =>
   QCheck.make(
     ~print=QCheck.Print.list(Action.show),
-    ~shrink=QCheck.Shrink.list,
+    ~shrink=
+      shrink(
+        ~paste=
+          fun
+          | Action.Paste(s) => Some(s)
+          | _ => None,
+        ~of_paste=s =>
+        Action.Paste(s)
+      ),
     QCheck.Gen.(map(List.concat, list_size(int_range(min, max), draw))),
   );
 
@@ -248,3 +294,31 @@ let horizontal =
       | Vertical(_) => false
       | _ => true,
   );
+
+/* These gestures need an existing tile or projector on the page. */
+let on_tile = id =>
+  Action.[
+    Move(Goal(TileId(id))),
+    Select(Tile(Id(id, Left))),
+    Select(Term(Id(id, Right))),
+    Unselect,
+    ApplyCompletion(One(id)),
+  ];
+
+let in_text_area =
+  Action.[
+    Project(NewlineInString),
+    Project(Focus(0, TextArea, Some(Left))),
+    Project(Escape(0, Left)),
+    Project(Focus(0, TextArea, Some(Right))),
+    Project(Escape(0, Right)),
+    Project(JoinTextLines(0, 3, 3, Left)),
+  ];
+
+let on_probe =
+  Action.[
+    Project(Focus(0, Probe, None)),
+    Project(SampleFocus(SetIndex(0))),
+    Project(SampleFocus(Reset)),
+    Project(EscapeToLineEnd(0, Probe)),
+  ];
