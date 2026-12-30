@@ -6,15 +6,6 @@ open Language;
    answer exactly as a scan of the entries does: the same entry, not merely an
    equal one. */
 
-let scan_tvar = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
-      | _ => None,
-    ctx.entries,
-  );
-
 let scan_var = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
@@ -132,7 +123,7 @@ let same_value = (a: option(Ctx.value), b: option(Ctx.value)) =>
 let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
   let named = scan_tvar_entry(ctx, v => TyVar.equal(v.name, x));
   let called = scan_tvar_entry(ctx, v => TyVar.equal(v.in_term, x));
-  same(Ctx.lookup_tvar(ctx, x), scan_tvar(ctx, x))
+  same(Ctx.lookup_tvar(ctx, x), Option.map(named, ~f=v => v.kind))
   && Option.equal(
        Id.equal,
        Ctx.lookup_tvar_id(ctx, x),
@@ -152,13 +143,14 @@ let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
 
 /* The root of a path is the later of a type and a value of its name, or the other
    if only that one leads on. */
-let scan_root = (~leads, ctx: Ctx.t, ~is_type, ~is_value): option(TyVar.t) => {
+/* Which entries match a name is independent of whether they lead on.
+   Scan once for each spelling and apply every policy to those entries. */
+let scan_root = (ctx: Ctx.t, ~is_type, ~is_value) => {
   let named =
     List.filter_map(ctx.entries, ~f=e =>
       switch (e) {
-      | TVarEntry(v) when is_type(v) => Some((`Type, v.name, leads(e)))
-      | VarEntry(v) when is_value(v.name) =>
-        Some((`Value, v.name, leads(e)))
+      | TVarEntry(v) when is_type(v) => Some((`Type, v.name, e))
+      | VarEntry(v) when is_value(v.name) => Some((`Value, v.name, e))
       /* No path starts at any other entry. */
       | _ => None
       }
@@ -167,11 +159,12 @@ let scan_root = (~leads, ctx: Ctx.t, ~is_type, ~is_value): option(TyVar.t) => {
     List.find(named, ~f=((sort, _, _)) => Poly.equal(sort, of_));
   let candidates = List.filter_opt([newest(`Type), newest(`Value)]);
   let one = List.hd(named) |> Option.map(~f=((_, name, _)) => name);
-  switch (List.filter(candidates, ~f=((_, _, leads)) => leads)) {
-  | [(_, name, _)] => Some(name)
-  | [_, _, ..._]
-  | [] => one
-  };
+  leads =>
+    switch (List.filter(candidates, ~f=((_, _, entry)) => leads(entry))) {
+    | [(_, name, _)] => Some(name)
+    | [_, _, ..._]
+    | [] => one
+    };
 };
 
 /* Only what an entry is of says whether it leads on; any choice will do here. */
@@ -187,28 +180,25 @@ let agree_on_root = (ctx: Ctx.t, x: TyVar.t): bool => {
     | TVarEntry(_) => true
     | _ => false,
   ];
+  let written_root =
+    scan_root(ctx, ~is_type=v => is_written(v.name), ~is_value=is_written);
+  let term_root =
+    scan_root(
+      ctx,
+      ~is_type=v => TyVar.equal(v.in_term, x),
+      ~is_value=
+        Option.is_some(TyVar.as_written(x)) ? is_written : TyVar.equal(x),
+    );
   List.for_all(leads_on, ~f=leads =>
     Option.equal(
       TyVar.equal,
       Ctx.lookup_root_as_written(~leads, ctx, written),
-      scan_root(
-        ~leads,
-        ctx,
-        ~is_type=v => is_written(v.name),
-        ~is_value=is_written,
-      ),
+      written_root(leads),
     )
     && Option.equal(
          TyVar.equal,
          Ctx.lookup_root_in_term(~leads, ctx, x),
-         scan_root(
-           ~leads,
-           ctx,
-           ~is_type=v => TyVar.equal(v.in_term, x),
-           ~is_value=
-             Option.is_some(TyVar.as_written(x))
-               ? is_written : TyVar.equal(x),
-         ),
+         term_root(leads),
        )
   );
 };
