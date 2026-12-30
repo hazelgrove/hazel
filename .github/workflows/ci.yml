@@ -101,11 +101,12 @@ jobs:
   # check to run, no runner is queried. Full tests always stays on
   # `ubuntu-24.04-arm` (keeping the hosted fallback cache warm on `dev`), while
   # Static/Fast on `dev` keep the chosen pool's local switch caches warm.
-  # Fork PRs run via fork-ci.yml and never call this job.
+  # Fork PRs run via fork-ci.yml. Merge groups can include fork changes, so
+  # only query on pushes. Re-runs use GitHub even if a pool is free.
   choose-runner:
     name: Choose runner
     needs: plan
-    if: ${{ always() && !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
