@@ -9,42 +9,48 @@ let find_exp_id = Exp.find_by_id;
    one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
    are a `pause` filter directly around a redex and the redex (#2331), or the
    `e : t` that substitution into a mismatched annotation leaves around a copy
-   of `e` (#2790). */
-let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
-  let found = ref([]);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) => {
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            found := [exp, ...found^];
-          };
-          cont(exp);
-        },
-      e2,
-    );
-  List.rev(found^);
+   of `e` (#2790).
+
+   The first of them that [f] holds of, given its number too, with that number;
+   if there is none, how many there are. */
+let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
+  let index = ref(0);
+  let is_meant = exp =>
+    if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+      let found = f(index^, exp);
+      if (!found) {
+        incr(index);
+      };
+      found;
+    } else {
+      false;
+    };
+  switch (Exp.find_subterm(~f=is_meant, e2)) {
+  | Some(exp) => Ok((index^, exp))
+  | None => Error(index^)
+  };
 };
 
 let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
-  let occurrences = occurrences(e1, e2);
+  let id = Exp.rep_id(e1);
   switch (
-    List.findi(occurrences, ~f=(_, exp) =>
-      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
-    )
+    find_occurrence(e1, e2, ~f=(_, exp) => Id.equal(Exp.rep_id(exp), id))
   ) {
-  | Some((idx, _)) => idx
-  | None =>
+  | Ok((idx, _)) => idx
+  | Error(count) =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(List.length(occurrences))
+      ++ string_of_int(count)
       ++ " matches)",
     )
   };
 };
 
 let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
-  List.nth(occurrences(e1, e2), n);
+  switch (find_occurrence(e1, e2, ~f=(i, _) => i == n)) {
+  | Ok((_, exp)) => Some(exp)
+  | Error(_) => None
+  };
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
@@ -71,9 +77,9 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   /* `_` in expression position parses as a deferral */
   | Deferral(_) => rewrap(Wild)
   | Atom(a) => rewrap(Atom(a))
-  | ListLit(xs) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
+  | ListLit((xs, _)) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
-  | Cons(e1, e2) => rewrap(Cons(exp_to_pat(e1), exp_to_pat(e2)))
+  | Cons(e1, e2, _) => rewrap(Cons(exp_to_pat(e1), exp_to_pat(e2)))
   | Var(x) => rewrap(Var(x))
   | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(exp_to_pat), xs)))
   | LabelLit(l) => rewrap(LabelLit(l))
@@ -126,9 +132,11 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | MultiHole(xs) => rewrap(MultiHole(xs))
   | Wild => rewrap(Atom(Bool(true)))
   | Atom(a) => rewrap(Atom(a))
-  | ListLit(xs) => rewrap(ListLit(List.map(~f=pat_to_exp, xs)))
+  | ListLit(xs) =>
+    rewrap(ListLit((List.map(~f=pat_to_exp, xs), Typ.unsettled)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
-  | Cons(e1, e2) => rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2)))
+  | Cons(e1, e2) =>
+    rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2), Typ.unsettled))
   | Var(x) => rewrap(Var(x))
   | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(pat_to_exp), xs)))
   | Parens(e) => rewrap(Parens(pat_to_exp(e)))
@@ -471,8 +479,8 @@ let rec replace_exp =
         | Closure(_)
         | Parens(_)
         | Projector(_)
-        | Cons(_, _)
-        | ListConcat(_, _)
+        | Cons(_)
+        | ListConcat(_)
         | UnOp(_, _)
         | BinOp(_, _, _)
         | BuiltinFun(_)

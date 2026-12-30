@@ -6,12 +6,20 @@ module Map: {
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);
   let add_info: (list(Id.t), Info.t, t) => t;
   let add_missing_info: (list(Id.t), Info.t, t) => t;
+  /* Changes what is recorded of the expression with this id, at all of its ids.
+     What is recorded is of the expression as written, also where a rule has put
+     something around it. Without an entry, as in a pass for the type only,
+     `default` is changed and recorded, if it is given. */
+  let update_exp: (~default: Info.exp=?, Id.t, Info.exp => Info.exp, t) => t;
+  /* The Info of an expression in place of an earlier one, whose `program` is
+     kept: that may have been changed since `info` was made. */
+  let replace_exp: (Id.t, Info.exp, t) => t;
   let error_ids: t => list(Id.t);
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
   let bound_in: (t, Id.t) => Binding.s;
   /* Where the name INFO refers to is bound: Info.get_binding_site, or for
-     the label of a qualified type access `M.T`, the alias declaration in
+     the label of a qualified type access `M.T`, the alias definition in
      the module, found through the map. */
   let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;
@@ -27,6 +35,7 @@ module Map: {
   /* The kind recorded of this very type, not of another with its id: a type
      made from a written one, by reducing it or renaming in it, can keep its
      ids. */
+  let kind_found: (Id.t => option(Info.typ), Typ.t) => option(TypKind.t);
   let kind_of: (t, Typ.t) => option(TypKind.t);
   let ty_of: (Id.t, t) => option(Typ.t);
   let ctx_of: (Id.t, t) => option(Ctx.t);
@@ -34,6 +43,7 @@ module Map: {
 };
 let set_marks_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
 let append_mark_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
+let set_marks_pat: (Map.t, Pat.t, list(Mark.t)) => Map.t;
 let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
@@ -51,8 +61,10 @@ let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 /* Whether two callees of type applications are the same type function, though
    possibly at other arguments */
 let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
-let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
-let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
+let refined_where_consistent:
+  (~only_conflicts: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
+let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
+let refined_by_binder: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
@@ -69,14 +81,57 @@ let expectation_mismatch_mark:
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+let put_exp: (Id.t, Info.exp, Map.t) => Map.t;
+let record_program:
+  (
+    ~co_ctx: CoCtx.t=?,
+    ~probe_targets: SubexpProbeTargets.t=?,
+    list(Exp.t),
+    Map.t
+  ) =>
+  Map.t;
+/* Changes the elaboration of an expression that has its Info, and records what
+   the program then has there: the way for a rule to change what a rule below
+   gave it. */
+let in_program:
+  (
+    ~co_ctx: CoCtx.t=?,
+    ~probe_targets: SubexpProbeTargets.t=?,
+    Exp.t => Exp.t,
+    Exp.t,
+    Map.t
+  ) =>
+  (Exp.t, Map.t);
 /* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
-let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_argument: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let cast_in_program:
+  ((Exp.t, Typ.t) => Exp.t, Exp.t, Typ.t, Map.t) => (Exp.t, Map.t);
+let cast_arguments:
+  (Ctx.t, list(Typ.t), list(Info.exp), list(Exp.t), Map.t) =>
+  (list(Exp.t), Map.t);
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+let fixpoint:
+  (
+    Ctx.t,
+    ~whole: Typ.t,
+    Pat.t,
+    Exp.t,
+    Typ.t,
+    option(Environment.t(Exp.t))
+  ) =>
+  Exp.term;
+let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
+let without_inserted_casts: Pat.t => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
+let with_casts: (Exp.t, list(Exp.t)) => Exp.t;
+let add_cast: (Exp.t => Exp.t, Exp.t, list(Exp.t)) => list(Exp.t);
 let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (
@@ -110,6 +165,7 @@ module type ExpressionStatics = {
     (
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
+      ~casts: Exp.t => list(Exp.t)=?,
       ~elab_syn_ty: Typ.t,
       ~syn_ty: Typ.t=?,
       ~marks: list(Mark.t)=?,

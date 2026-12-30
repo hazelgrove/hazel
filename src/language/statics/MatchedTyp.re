@@ -14,6 +14,14 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
         weak_head_normalize(ctx, ty)
       );
 
+let rec atom = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty)
+  | Projector(_, ty) => atom(ctx, ty)
+  | Atom(cls) => Some(cls)
+  | _ => None
+  };
+
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => arrow(ctx, ty)
@@ -116,6 +124,8 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
+/* The type after any leading arrows, normalizing aliases without unrolling
+   recursive types (so a recursive arrow `rec t -> Int -> t` terminates). */
 let rec result = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
   | Arrow(_, out) => result(ctx, out)
@@ -141,29 +151,37 @@ let rec result = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   | Sig(_) => ty
   };
 
-/* Whether the sum that the expected type [ana] (or its result, for
-   `C(arg)`) denotes declares a constructor named [name], and if so,
-   that variant's declaration id (when valid). */
-let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl => {
-  switch (Typ.get_sum_constructors(ctx, result(ctx, ana))) {
-  | None => NotInAna
-  | Some(ctrs) =>
-    switch (
-      List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
-        switch (v) {
-        | Variant(ctr, { ids, _ }, _) when String.equal(ctr, name) =>
-          switch (ids) {
-          | [id, ..._] when !Id.equal(id, Id.invalid) => Some(Some(id))
-          | []
-          | [_, ..._] => Some(None)
-          }
-        | Variant(_)
-        | BadEntry(_) => None
-        }
-      )
-    ) {
-    | None => NotInAna
-    | Some(id_opt) => DeclaredInAna(id_opt)
-    }
-  };
+/* A constructor stands for a sum or takes one payload to a sum. Look
+   through recursion once (for a recursive arrow) and any non-recursive
+   leading arrows so that a constructor used without enough or with too many
+   arguments is still found in the expected sum. */
+let constructor = (ctx, name, ana) => {
+  let res =
+    switch (head(ctx, ana).term) {
+    | Arrow(_, out) => result(ctx, out)
+    | _ => result(ctx, ana)
+    };
+  let sums = get_sum_constructors(ctx, res);
+  let variant = (v: ConstructorMap.variant(Typ.t)) =>
+    switch (v) {
+    | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>
+      let id =
+        switch (ids) {
+        | [id, ..._] when !Id.equal(id, Id.invalid) => Some(id)
+        | []
+        | [_, ..._] => None
+        };
+      let typ =
+        switch (payload) {
+        | Some(ty) => Some(Arrow(ty, res) |> temp)
+        | None => Some(res)
+        };
+      Some((DeclaredInAna(id), typ));
+    | Variant(_)
+    | BadEntry(_) => None
+    };
+  Option.bind(sums, ~f=List.find_map(~f=variant))
+  |> Option.value(~default=(NotInAna, None));
 };
+
+let ana_ctr_decl = (ctx, name, ana) => fst(constructor(ctx, name, ana));

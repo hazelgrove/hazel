@@ -717,24 +717,29 @@ let ty_comparable_tests = [
     "ty_comparable: list elements must all be mutually comparable",
     `Quick,
     () => {
-      comparable("[]/[]", true, Exp.list_lit([]), Exp.list_lit([]));
+      comparable(
+        "[]/[]",
+        true,
+        Exp.list_lit(~ty=Typ.unknown(Internal), []),
+        Exp.list_lit(~ty=Typ.unknown(Internal), []),
+      );
       comparable(
         "[1, 2]/[3]",
         true,
-        Exp.list_lit([Exp.int(1), Exp.int(2)]),
-        Exp.list_lit([Exp.int(3)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1), Exp.int(2)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(3)]),
       );
       comparable(
         "[1]/[true]",
         false,
-        Exp.list_lit([Exp.int(1)]),
-        Exp.list_lit([Exp.bool(true)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.bool(true)]),
       );
       comparable(
         "[]/[1]",
         true,
-        Exp.list_lit([]),
-        Exp.list_lit([Exp.int(1)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), []),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
       );
     },
   ),
@@ -954,7 +959,8 @@ let poly_equal_tests = [
     "poly_equal: lists",
     `Quick,
     () => {
-      let l = xs => Exp.list_lit(List.map(~f=Exp.int, xs));
+      let l = xs =>
+        Exp.list_lit(~ty=Typ.unknown(Internal), List.map(~f=Exp.int, xs));
       poly("[1, 2] = [1, 2]", Some(true), l([1, 2]), l([1, 2]));
       poly("[1, 2] = [2, 1]", Some(false), l([1, 2]), l([2, 1]));
       poly("[1] = [1, 2]", Some(false), l([1]), l([1, 2]));
@@ -962,8 +968,8 @@ let poly_equal_tests = [
       poly(
         "[?] = [1]",
         None,
-        Exp.list_lit([Exp.empty_hole()]),
-        Exp.list_lit([Exp.int(1)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.empty_hole()]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
       );
     },
   ),
@@ -1238,7 +1244,7 @@ let explicit_nonlabel_value_tests = [
       check(
         string,
         "partial application with hole drops _=",
-        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(?, _))",
+        "(1, ^^fold((fun (x, y):(?, ?) -> x + y))(?, _))",
         eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
       );
       check(
@@ -1337,10 +1343,26 @@ let explicit_nonlabel_value_tests = [
     },
   ),
   test_case(
+    "A probe stays on the value when a type inserts a label", `Quick, () => {
+    List.iter(
+      [
+        "^^probe(1) : (a=Int)",
+        "^^probe(1) : (a=(b=Int))",
+        "let n : (a=Int) = ^^probe(1) in n",
+        "(fun x : (a=Int) -> x)(^^probe(1))",
+        "[^^probe(1)] : [(a=Int)]",
+      ],
+      ~f=src => {
+        let s = eval_probe_sample(src);
+        check(string, src, "1", Haz3lcore.ProbeText.format_value(s.value));
+      },
+    )
+  }),
+  test_case(
     "probe samples show no _= on evaluated multi-entry tuples",
     `Quick,
     () => {
-      let utility = Haz3lcore.ProjectorInfo.utility;
+      let utility = Haz3lcore.ProjectorInfo.utility_shown;
       let s =
         eval_probe_sample("let p : (a=Int, Int) = (1, _=2) in ^^probe(p)");
       check(

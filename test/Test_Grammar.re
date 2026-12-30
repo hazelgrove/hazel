@@ -46,13 +46,14 @@ let typ_constructors = {
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
       ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType ParenPat AscPat AtomPat VarPat "
+      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
       ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
-      ++ "TupLabelPat LabelPat IndicationPat",
+      ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
     ),
   nullary:
     words(
       "IntType SIntType StringType FloatType BoolType NatType VoidType "
+      ++ "EmptyHoleMPat "
       ++ "ExplicitNonlabelType EmptyHoleTPat EmptyHolePat WildPat "
       ++ "ExplicitNonlabelPat",
     ),
@@ -66,7 +67,7 @@ let exp_constructors = {
       ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
       ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
       ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
-      ++ "ModItemType ModItemExp ModItemModule InvalidMPat VarMPat AscMPat "
+      ++ "ModItemType ModItemExp ModItemModule "
       ++ "Filter(Pause) Filter(Debug) "
       ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
       ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "
@@ -78,8 +79,7 @@ let exp_constructors = {
       ++ "StringOp StringOp(Concat) BoolOp BoolOp(And) BoolOp(Or) PolyOp "
       ++ "PolyOp(Equals) PolyOp(NotEquals) Int Int(Minus) Bool Bool(Not)",
     ),
-  nullary:
-    words("ExplicitNonlabel EmptyHole Undefined Deferral EmptyHoleMPat"),
+  nullary: words("ExplicitNonlabel EmptyHole Undefined Deferral"),
 };
 
 let switched_off = {
@@ -112,12 +112,49 @@ let is_nullary_constructor = (atom: string): bool => {
   );
 };
 
-/* [gen] reaches every constructor of [reached], none of [unreached], none of
+let sample = (~until_reached, sexp_of, gen, walk, missing) => {
+  let draws = 3000;
+  let rand = Stdlib.Random.State.make([|42|]);
+  let rec draw = left =>
+    if (left > 0 && (!until_reached || missing())) {
+      QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
+      draw(left - 1);
+    } else {
+      Printf.printf("%d draws\n", draws - left);
+    };
+  draw(draws);
+};
+
+/* Replay the Menhir and the two Printed quick laws at the CI seed.
+   Draw the seeds for shadowing too, to keep the same random streams. */
+let quick_sample = (walk, _missing) => {
+  open MenhirParser.AST;
+  let replay = (count, cases, visit) => {
+    let rand = Stdlib.Random.State.make([|42|]);
+    for (_i in 1 to count) {
+      visit(QCheck.Gen.generate1(~rand, cases.QCheck.gen));
+    };
+  };
+  let exp = e => walk(sexp_of_exp(e));
+  Test_Menhir.(replay(quick_count, quick_cases, exp));
+  Test_Printed.(
+    replay(normal_form_count, quick_exp(Fn.id), ((e, _)) => exp(e));
+    replay(
+      normal_form_count,
+      quick_pat_typ(Fn.id),
+      ((p, t, _)) => {
+        walk(sexp_of_pat(p));
+        walk(sexp_of_typ(t));
+      },
+    );
+  );
+};
+
+/* The sample reaches every constructor of [reached], none of [unreached], none of
    those switched off with [@weight 0], and none that is in no list; it fills
    in no constructor's type and no `fun`'s name; and each draw leaves the
    shared list budget as it found it. */
-let check_generator_coverage =
-    (~reached, ~unreached, sexp_of: 'a => Sexplib.Sexp.t, gen) => {
+let check_generator_coverage = (~reached, ~unreached, draw) => {
   let applied = Hash_set.create((module String));
   let atoms = Hash_set.create((module String));
   let filled_in = Hash_set.create((module String));
@@ -162,11 +199,13 @@ let check_generator_coverage =
         List.iter(~f=walk, [arg, ...args]);
       }
     | List(l) => List.iter(~f=walk, l);
-  let rand = Stdlib.Random.State.make([|42|]);
   let budget = MenhirParser.AST.ppx_size_budget^;
-  for (_ in 1 to 3000) {
-    QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
-  };
+  let missing = () =>
+    List.exists(reached, ~f=({ applied: a, nullary: n }) =>
+      List.exists(a, ~f=c => !Hash_set.mem(applied, c))
+      || List.exists(n, ~f=c => !Hash_set.mem(atoms, c))
+    );
+  draw(walk, missing);
   check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
   check(
     list(string),
@@ -211,21 +250,29 @@ let check_generator_coverage =
   );
 };
 
-let full_exp_coverage = () =>
+let full_exp_coverage = (~quick, ()) =>
   check_generator_coverage(
     ~reached=[exp_constructors, typ_constructors],
     ~unreached=[],
-    MenhirParser.AST.sexp_of_exp,
-    MenhirParser.AST.gen_exp_full(),
+    quick
+      ? quick_sample
+      : sample(
+          ~until_reached=false,
+          MenhirParser.AST.sexp_of_exp,
+          MenhirParser.AST.gen_exp_full(),
+        ),
   );
 
 /* A type holds expressions only in `ProofOfType`, which is switched off. */
-let full_typ_coverage = () =>
+let full_typ_coverage = (~until_reached, ()) =>
   check_generator_coverage(
     ~reached=[typ_constructors],
     ~unreached=[exp_constructors],
-    MenhirParser.AST.sexp_of_typ,
-    MenhirParser.AST.gen_typ_full(),
+    sample(
+      ~until_reached,
+      MenhirParser.AST.sexp_of_typ,
+      MenhirParser.AST.gen_typ_full(),
+    ),
   );
 
 /* A draw builds only what it can use. The ppx builds a generator for every
@@ -281,7 +328,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Atom(String) => string("hello")
       | Atom(Nat) => nat(Bigint.one)
       | DrvQuote => drv_exp(DrvGrammar.placeholder(), DrvSort.Jdmt)
-      | ListLit => list_lit([])
+      | ListLit => list_lit(~ty=Typ.unknown(SynSwitch), [])
       | Constructor => constructor("A", None)
       | Fun => fn(Pat.var("x"), var("x"), None, None)
       | TypFun => typ_fun(TPat.var("x"), empty_hole(), None)
@@ -315,13 +362,14 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
         filter(StepperFilter.residue(0, (Step, One)), empty_hole())
       | Closure => closure(Environment.empty, empty_hole())
       | Parens => parens(empty_hole())
-      | Cons => cons(empty_hole(), empty_hole())
+      | Cons => cons(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | UnOp(op) => un_op(op, empty_hole())
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
       | BuiltinFun => builtin_fun("string_compare")
       | Match => match(empty_hole(), [])
       | Asc => asc(empty_hole(), Typ.string())
-      | ListConcat => list_concat(empty_hole(), empty_hole())
+      | ListConcat =>
+        list_concat(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | Projector =>
         projector(
           {
@@ -440,18 +488,95 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
   );
 };
 
+/* A runtime list's element type through saving and loading. */
+module SavedLists = {
+  open Language;
+  open Test_Evaluator_Prelude;
+  open Alcotest;
+
+  let tests = [
+    test_case(
+      "A typed list survives saving and loading",
+      `Quick,
+      () => {
+        let value = parse_and_evaluate("[] : [Int]");
+        check(
+          bool,
+          "still a list of Int",
+          true,
+          switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
+          | ListLit(([], { term: Atom(Int), _ })) => true
+          /* Intentionally a wildcard: only an empty list of Int will do, so
+             any other term, of whatever form, fails. */
+          | _ => false
+          },
+        );
+      },
+    ),
+  ];
+};
+
+/* Each expression operand of an infix or postfix form gets half the fuel. */
+let rec operands_fit = (fuel, e: MenhirParser.AST.exp) =>
+  switch (e) {
+  | Dot(left, right)
+  | TupleExtension(left, right)
+  | BinExp(left, _, right)
+  | ApExp(left, right)
+  | PipelineExp(left, right) =>
+    fuel > 0 && operands_fit(fuel / 2, left) && operands_fit(fuel / 2, right)
+  | TypAp(left, _)
+  | Asc(left, _) => fuel > 0 && operands_fit(fuel / 2, left)
+  | _ => true
+  };
+
+let check_exp_fuel = () => {
+  List.iter(
+    [0, 1, 2, 3],
+    ~f=fuel => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let gen = MenhirParser.AST.gen_exp_full(~size=0, ~fuel, ());
+      for (_i in 1 to 500) {
+        let e = QCheck.Gen.generate1(~rand, gen);
+        if (!operands_fit(fuel, e)) {
+          failf(
+            "Expression operand exceeds fuel %d: %s",
+            fuel,
+            Sexplib.Sexp.to_string_hum(MenhirParser.AST.sexp_of_exp(e)),
+          );
+        };
+      };
+    },
+  );
+};
+
 let tests = (
   "Grammar",
   [
     test_case(
-      "The full expression generator reaches every constructor",
+      "The quick Menhir and Printed samples at seed 42 reach every enabled constructor",
       `Quick,
-      full_exp_coverage,
+      full_exp_coverage(~quick=true),
+    ),
+    test_case(
+      "The full expression generator reaches every constructor, and no other",
+      `Slow,
+      full_exp_coverage(~quick=false),
     ),
     test_case(
       "The full type generator reaches every constructor of types",
       `Quick,
-      full_typ_coverage,
+      full_typ_coverage(~until_reached=true),
+    ),
+    test_case(
+      "The full type generator reaches every constructor of types, and no other",
+      `Slow,
+      full_typ_coverage(~until_reached=false),
+    ),
+    test_case(
+      "Generated expression operands fit the fuel",
+      `Quick,
+      check_exp_fuel,
     ),
     test_case(
       "Drawing a type builds no dead generators",
@@ -557,5 +682,6 @@ let tests = (
       },
     ),
     QCheck_alcotest.to_alcotest(qcheck_map_annotation_test),
-  ],
+  ]
+  @ SavedLists.tests,
 );

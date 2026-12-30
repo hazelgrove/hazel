@@ -19,6 +19,7 @@ type t('a) = list(variant('a));
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ordered('a) = t('a);
 let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
+let has_leading_plus: (~ids: list(Util.Id.t), t('a)) => bool;
 let is_empty: t('a) => bool;
 let same_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
 let free_variables: ('a => list('b), list(variant('a))) => list('b);
@@ -28,8 +29,18 @@ let venn_regions:
 /* Whether the sum has a hole in it, for entries not said. */
 let has_bad_entry: t('a) => bool;
 
+/* [size]: of a payload. Those of the constructors both have are met smallest
+   first, then by name, so neither the answer nor the time depends on the order
+   the constructors are written in. The entries of the meet are in the first
+   sum's order. */
 let meet:
-  (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
+  (
+    ~size: 'a => int,
+    ('a, 'a) => bool,
+    ('a, 'a) => option('a),
+    t('a),
+    t('a)
+  ) =>
   option(t('a));
 /* `syn`, with each argument refined against the one `ana` gives the same
    constructor. An unknown entry of `syn` stands for the entries only `ana`

@@ -11,50 +11,10 @@ module Utils = {
     Id.Map.find_exn(info_map, e);
   };
 
-  let exp_to_exp = (term: Exp.t, info_map: Id.Map.t(Info.t)): Info.exp => {
-    switch (exp_to_info(term, info_map)) {
-    | InfoExp(exp_info) => exp_info
-    | _ => raise(Failure("No exp info found"))
-    };
-  };
-
-  let pat_to_info = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = Pat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let pat_to_pat = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.pat => {
-    switch (pat_to_info(term, info_map)) {
-    | InfoPat(pat_info) => pat_info
-    | _ => raise(Failure("No pat info found"))
-    };
-  };
-
-  let tpat_to_info = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = TPat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let tpat_to_tpat = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.tpat => {
-    switch (tpat_to_info(term, info_map)) {
-    | InfoTPat(tpat_info) => tpat_info
-    | _ => raise(Failure("No tpat info found"))
-    };
-  };
-
   let typ_to_info = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
     let e = Typ.rep_id(term);
     Id.Map.find_exn(info_map, e);
-  };
-
-  let typ_to_typ = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.typ => {
-    switch (typ_to_info(term, info_map)) {
-    | InfoTyp(typ_info) => typ_info
-    | _ => raise(Failure("No typ info found"))
-    };
   };
 
   let child_expressions_of_exp = (term: TermBase.exp_t): list(TermBase.exp_t) => {
@@ -80,11 +40,11 @@ module Utils = {
     | Seq(e1, e2)
     | Ap(_, e1, e2)
     | TupleExtension(e1, e2)
-    | Cons(e1, e2)
-    | ListConcat(e1, e2)
+    | Cons(e1, e2, _)
+    | ListConcat(e1, e2, _)
     | BinOp(_, e1, e2) => [e1, e2]
     | Tuple(es) => List.map(~f=TupleEntry.value, es)
-    | ListLit(es) => es
+    | ListLit((es, _)) => es
     | If(e1, e2, e3) => [e1, e2, e3]
     | Match(e, branches) => [e, ...List.map(~f=snd, branches)]
     | BuiltinFun(_)
@@ -367,48 +327,8 @@ let children_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.children);
 };
 
-let descendants_of = (node_map: t, node: node): list(list(Id.t)) => {
-  let rec build_levels =
-          (current_level: list(Id.t), acc: list(list(Id.t)))
-          : list(list(Id.t)) =>
-    if (List.is_empty(current_level)) {
-      List.rev(acc);
-    } else {
-      // Get all children of nodes in the current level
-      let next_level =
-        current_level
-        |> List.map(~f=(id: Id.t) => find(node_map, id))
-        |> List.concat_map(~f=(node: node) => node.children);
-
-      // Add current level to accumulator and recurse
-      build_levels(next_level, [current_level, ...acc]);
-    };
-
-  // Start with the children of the given node
-  build_levels(node.children, []);
-};
-
 let siblings_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.siblings);
-};
-
-/* `mod` binds tighter than `+/-`, so parens matter; also wrap negatives before mod. */
-let next_sibling_of = (node: node): option(Id.t) => {
-  let len = List.length(node.siblings);
-  if (len == 0) {
-    None;
-  } else {
-    List.nth(node.siblings, (node.sibling_idx + 1) mod len);
-  };
-};
-
-let prev_sibling_of = (node: node): option(Id.t) => {
-  let len = List.length(node.siblings);
-  if (len == 0) {
-    None;
-  } else {
-    List.nth(node.siblings, (node.sibling_idx - 1 + len) mod len);
-  };
 };
 
 let lowest_enclosing_node_of = (info: Info.t, node_map: t): option(node) => {

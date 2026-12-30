@@ -93,6 +93,9 @@ let rec unwrap_parens = (tp: t): t =>
   | MultiHole(_) => tp
   };
 
+let place_of_name = (tp: t): option(Id.t) =>
+  IdTagged.place(unwrap_parens(tp));
+
 let rec head_name_of = (tpat: t): option(TyVar.t) =>
   switch (tpat.term) {
   | Var(name) => Some(name)
@@ -103,6 +106,21 @@ let rec head_name_of = (tpat: t): option(TyVar.t) =>
   | MultiHole(_)
   | Tuple(_) => None
   };
+
+let head_of = (tpat: t): option((TyVar.t, t, list(t))) => {
+  let tpat = unwrap_parens(tpat);
+  switch (tpat.term) {
+  | Var(written) => Some((written, tpat, []))
+  | Param(head, params) =>
+    let head = unwrap_parens(head);
+    head_name_of(head) |> Option.map(~f=written => (written, head, params));
+  | Tuple(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+};
 
 let binds_any_number = (tpat: t): bool =>
   switch (binders_of(tpat)) {

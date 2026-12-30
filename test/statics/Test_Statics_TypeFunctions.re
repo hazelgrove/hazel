@@ -46,10 +46,19 @@ let discarded_argument_test =
             )
           ),
         );
+      /* Of statics alone: Test_Statics_Prelude.statics also goes through each
+         type it records. */
       let work = uses => {
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            "type T0(a) = a in " ++ large ++ uses,
+          );
         let before = TypWalk.work^;
-        no_errors(uses, "type T0(a) = a in " ++ large ++ uses);
-        TypWalk.work^ - before;
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let work = TypWalk.work^ - before;
+        check(int, uses, 0, List.length(errors(info_map)));
+        work;
       };
       List.iter(
         [
@@ -478,10 +487,16 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           ("", "poly a, ? -> (a, ?) -> a"),
           ("", "poly ? -> ? -> ?"),
         ];
-        let binders = ["a", "b", "c", "?"];
+        /* Pair the unnamed binder with a name from the annotation
+           and one outside it. The full run tries every pair of names. */
+        let binders =
+          QuickAndSlow.is_quick_run ? ["a", "c", "?"] : ["a", "b", "c", "?"];
         List.iter(expected, ~f=((defs, ty)) =>
           List.iter(List.cartesian_product(binders, binders), ~f=((x, y)) =>
-            if (String.equal(x, "?") || !String.equal(x, y)) {
+            if (String.equal(x, "?")
+                || String.equal(y, "?")
+                || !QuickAndSlow.is_quick_run
+                && !String.equal(x, y)) {
               no_errors(
                 "typfun " ++ x ++ ", " ++ y ++ " as " ++ defs ++ ty,
                 Printf.sprintf(
