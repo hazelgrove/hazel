@@ -2635,10 +2635,36 @@ let string_pattern_markdown = () => {
   check_case("case \"\" | \"a`b\" => 1 | _ => 2 end", "\"a`b\"", is_str_pat);
 };
 
+let op_comparison_example_messages = () => {
+  let id = Id.mk_str("c");
+  let groups = [
+    Web.OpExp.int_less_than(~left_id=id, ~right_id=id),
+    Web.OpExp.int_less_than_equal(~left_id=id, ~right_id=id),
+    Web.OpExp.float_less_than(~left_id=id, ~right_id=id),
+    Web.OpExp.float_less_than_equal(~left_id=id, ~right_id=id),
+  ];
+  List.iter(groups, ~f=(g: Web.ExplainThisForm.group) =>
+    List.iter(g.forms, ~f=(f: Web.ExplainThisForm.form) =>
+      List.iter(f.examples, ~f=(ex: Web.ExplainThisForm.example) =>
+        Alcotest.(check(bool))(
+          "no 'is less not less' in caption: " ++ ex.message,
+          false,
+          String.is_substring(ex.message, ~substring="is less not less"),
+        )
+      )
+    )
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "comparison operator example captions do not say 'is less not less'",
+      `Quick,
+      op_comparison_example_messages,
+    ),
     Alcotest.test_case(
       "string patterns quote empty strings and backticks safely in Markdown",
       `Quick,
