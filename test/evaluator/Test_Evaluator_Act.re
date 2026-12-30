@@ -235,6 +235,118 @@ let objects = [
 /* a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, the scope's actions applied to types; the
    types are erased when it runs */
 let scoped = [
+  test_case(
+    "a suspended run keeps only its own writes across previews",
+    `Quick,
+    () => {
+      module F = IdTagged.FreshGrammar.Exp;
+      let call = name => {
+        let fn =
+          List.find_exn(BuiltinsAct.fns, ~f=f => String.equal(f.name, name));
+        arg => Option.value_exn(fn.imp(arg));
+      };
+      let pair = (a, b) => F.tuple([a, b]);
+      let step = call("%run_scoped");
+      let extra = (e: Exp.t) =>
+        switch (e.term) {
+        | Grammar.Ap(_, _, { term: Tuple([_, state]), _ }) =>
+          TupleEntry.value(state)
+        | _ => fail("expected a scoped continuation")
+        };
+      let initial = extra(call("run_in", F.int(0)));
+      let before = BuiltinsAct.suspended_scopes();
+      let cells =
+        List.init(
+          256,
+          ~f=_ => {
+            let (_, a) = BuiltinsAct.adopt(I32, [|0.|]);
+            call("cell", pair(a, F.int(0)));
+          },
+        );
+      let set = call("set");
+      let bind = call("bind");
+      let get = call("get");
+      let write = (state, c, n) =>
+        extra(
+          step(
+            pair(bind(pair(set(pair(c, F.int(n))), F.int(0))), state),
+          ),
+        );
+      let saved =
+        List.foldi(cells, ~init=initial, ~f=(i, state, c) =>
+          write(state, c, i + 1)
+        );
+      check(
+        int,
+        "one suspended run",
+        before + 1,
+        BuiltinsAct.suspended_scopes(),
+      );
+      let first = List.hd_exn(cells);
+      BuiltinsAct.dry_run(() => {
+        let next = write(saved, first, 999);
+        check(
+          dhexp_typ,
+          "preview",
+          F.int(999),
+          step(pair(get(first), next)),
+        );
+      });
+      check(
+        int,
+        "preview restored the scope",
+        before + 1,
+        BuiltinsAct.suspended_scopes(),
+      );
+      check(
+        dhexp_typ,
+        "first write survived",
+        F.int(1),
+        step(pair(get(first), saved)),
+      );
+      check(int, "scope released", before, BuiltinsAct.suspended_scopes());
+    },
+  ),
+  test_case(
+    "completed runs release their private arrays and objects",
+    `Quick,
+    () => {
+      let before = BuiltinsAct.suspended_scopes();
+      let arrays = Stdlib.Hashtbl.length(BuiltinsAct.arrays);
+      let objects = Stdlib.Hashtbl.length(BuiltinsAct.objects);
+      let run = "run_in@<Int>(typfun s -> lift_in@<s>@<()>(set(cell(a, 0), 7)); lift_in@<s>@<()>(set(field(o, \"x\"), 9)); lift_in@<s>@<Int>(get(cell(a, 0))))";
+      let program =
+        "let a = ints32(4096) in let o = obj((x = 1, y = 2)) in "
+        ++ String.concat(List.init(8, ~f=_ => "let _ = " ++ run ++ " in "))
+        ++ "("
+        ++ run
+        ++ ", peek(a, 0), run_act(get(field(o, \"x\"))))";
+      check(
+        dhexp_typ,
+        "private reads and original values",
+        parse_and_evaluate("(7, 0, 1)"),
+        parse_and_evaluate(program),
+      );
+      check(
+        int,
+        "only the original array",
+        arrays + 1,
+        Stdlib.Hashtbl.length(BuiltinsAct.arrays),
+      );
+      check(
+        int,
+        "only the original object",
+        objects + 1,
+        Stdlib.Hashtbl.length(BuiltinsAct.objects),
+      );
+      check(
+        int,
+        "all scopes released",
+        before,
+        BuiltinsAct.suspended_scopes(),
+      );
+    },
+  ),
   test_case("interleaved writes through private aliases", `Quick, () => {
     List.iter(
       [0, 1, 2, 3],

@@ -28,6 +28,8 @@ let undo_if_stopped: unit => unit;
 let dry_run: (unit => 'a) => 'a;
 /* a new evaluation's store: empty */
 let reset: unit => unit;
+/* Number of suspended run_in actions retaining private copies. */
+let suspended_scopes: unit => int;
 /* f run as a transaction: if a run of an action stops in it, the store is
    left as it was */
 let transaction: (unit => 'a) => 'a;

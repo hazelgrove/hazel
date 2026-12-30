@@ -58,6 +58,17 @@ let next = ref(0);
 let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
   Stdlib.Hashtbl.create(16);
 
+/* A suspended run carries one opaque id. Private copies are indexed by
+   the original handle, so aliases share a copy and no private handle can
+   escape in the result. Only runs that write need an entry. */
+type scope = {
+  local_arrays: Stdlib.Hashtbl.t(int, (kind, array(float))),
+  local_objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))),
+};
+let scopes: Stdlib.Hashtbl.t(int, scope) = Stdlib.Hashtbl.create(4);
+
+let suspended_scopes = () => Stdlib.Hashtbl.length(scopes);
+
 /* The store, as an evaluation sees it.
 
    A run that stops leaves the store as it was. %run_js writes the table in place as it steps an action, so a run that
@@ -155,6 +166,7 @@ let dry_run = (f: unit => 'a): 'a => {
 let reset = (): unit => {
   Stdlib.Hashtbl.reset(arrays);
   Stdlib.Hashtbl.reset(objects);
+  Stdlib.Hashtbl.reset(scopes);
   incr(touches);
 };
 let transaction = (f: unit => 'a): 'a => {
@@ -268,13 +280,44 @@ let record_of = (fs: array((string, DHExp.t))): DHExp.t =>
   Fresh.Exp.tuple_entries(
     List.map(Array.to_list(fs), ~f=((l, v)) => Fresh.Exp.labeled(l, v)),
   );
+/* A preview may take the first or last step of a suspended run.
+   Roll back table changes in the same order as element writes. */
+let on_undo = f =>
+  switch (transactions^) {
+  | [t, ..._] => t.undo = [f, ...t.undo]
+  | [] => ()
+  };
+let lookup = (table, local, copy, scope, writing, h) =>
+  switch (scope) {
+  | None => Stdlib.Hashtbl.find_opt(table, h)
+  | Some(s) =>
+    let copies = local(s);
+    switch (Stdlib.Hashtbl.find_opt(copies, h)) {
+    | Some(_) as found => found
+    | None =>
+      Option.map(Stdlib.Hashtbl.find_opt(table, h), ~f=value =>
+        if (writing) {
+          let private_value = copy(value);
+          Stdlib.Hashtbl.replace(copies, h, private_value);
+          on_undo(() => Stdlib.Hashtbl.remove(copies, h));
+          private_value;
+        } else {
+          value;
+        }
+      )
+    };
+  };
+let object_at = (scope, writing, h) =>
+  lookup(objects, s => s.local_objects, Array.copy, scope, writing, h);
+
 /* the field k of the object o: its object's fields and its index there */
 let field_at =
-    (o: DHExp.t, k: DHExp.t): option((array((string, DHExp.t)), int)) =>
+    (~scope, ~writing, o: DHExp.t, k: DHExp.t)
+    : option((array((string, DHExp.t)), int)) =>
   switch (obj_handle_of(o)) {
   | Some(h) =>
     let-unbox k = (Atom(String), k);
-    switch (Stdlib.Hashtbl.find_opt(objects, h)) {
+    switch (object_at(scope, writing, h)) {
     | Some(fs) =>
       Option.map(
         Array.findi(fs, ~f=(_, (l, _)) => String.equal(l, k)), ~f=((i, _)) =>
@@ -321,11 +364,22 @@ let int_of = (d: DHExp.t): option(int) => {
   let-unbox n = (Atom(Int), d);
   Bigint.to_int(n);
 };
-let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) => {
+let at =
+    (~scope=None, ~writing=false, a: DHExp.t, i: DHExp.t)
+    : option((kind, array(float), int)) => {
   incr(touches);
   switch (handle_of(a), int_of(i)) {
   | (Some(h), Some(i)) =>
-    switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
+    switch (
+      lookup(
+        arrays,
+        s => s.local_arrays,
+        ((kind, xs)) => (kind, Array.copy(xs)),
+        scope,
+        writing,
+        h,
+      )
+    ) {
     | Some((k, xs)) when i >= 0 && i < Array.length(xs) => Some((k, xs, i))
     | _ => None
     }
@@ -355,32 +409,30 @@ let run = (d: DHExp.t): DHExp.t =>
   Fresh.Exp.ap(Forward, Fresh.Exp.builtin_fun(run_js_name), d);
 let ap = (f: DHExp.t, x: DHExp.t): DHExp.t => Fresh.Exp.ap(Forward, f, x);
 
-let read = (~resolve, c: DHExp.t): option(DHExp.t) =>
+let read = (~scope, c: DHExp.t): option(DHExp.t) =>
   switch (sum_of(c)) {
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
-      let a = resolve(false, a);
-      switch (at(a, i)) {
+      switch (at(~scope, ~writing=false, a, i)) {
       | Some((k, xs, i)) => Some(elem(k, xs[i]))
       | None =>
         /* an object's field */
-        switch (field_at(a, i)) {
+        switch (field_at(~scope, ~writing=false, a, i)) {
         | Some((fs, j)) => Some(snd(fs[j]))
         | None => None
         }
-      };
+      }
     | _ => None
     }
   | _ => None
   };
-let write = (~resolve, c: DHExp.t, v: DHExp.t): bool =>
+let write = (~scope, c: DHExp.t, v: DHExp.t): bool =>
   switch (sum_of(c)) {
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
-      let a = resolve(true, a);
-      switch (at(a, i)) {
+      switch (at(~scope, ~writing=true, a, i)) {
       | Some((k, xs, i)) =>
         switch (num(k, v)) {
         | Some(x) =>
@@ -391,14 +443,14 @@ let write = (~resolve, c: DHExp.t, v: DHExp.t): bool =>
         }
       | None =>
         /* an object's field, any value */
-        switch (field_at(a, i)) {
+        switch (field_at(~scope, ~writing=true, a, i)) {
         | Some((fs, j)) =>
           note_field(fs, j);
           fs[j] = (fst(fs[j]), v);
           true;
         | None => false
         }
-      };
+      }
     | _ => false
     }
   | _ => false
@@ -427,22 +479,21 @@ let each_turn = (i: int, j: DHExp.t, f: DHExp.t): DHExp.t =>
 
 /* Each step returns the answer or calls run with the remaining action.
    Both runners keep their own store policy through nested binds. */
-let rec run_step = (~run, ~resolve, m: DHExp.t): option(DHExp.t) =>
+let rec run_step = (~run, ~scope, m: DHExp.t): option(DHExp.t) =>
   switch (sum_of(m)) {
   | Some(("%Pure", v)) => Some(v)
-  | Some(("%Get", c)) => read(~resolve, c)
+  | Some(("%Get", c)) => read(~scope, c)
   /* an object's fields, read; an array made in a run with a scope */
   | Some(("%Fields", o)) =>
     incr(touches);
-    switch (obj_handle_of(resolve(false, o))) {
-    | Some(h) =>
-      Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=record_of)
+    switch (obj_handle_of(o)) {
+    | Some(h) => Option.map(object_at(scope, false, h), ~f=record_of)
     | None => None
     };
   | Some(("%New", n)) => new_of(F32, n)
   | Some(("%Set", t)) =>
     switch (parts(t)) {
-    | [c, v] => write(~resolve, c, v) ? Some(unit()) : None
+    | [c, v] => write(~scope, c, v) ? Some(unit()) : None
     | _ => None
     }
   | Some(("%Each", t)) =>
@@ -461,17 +512,17 @@ let rec run_step = (~run, ~resolve, m: DHExp.t): option(DHExp.t) =>
       switch (sum_of(m1)) {
       | Some(("%Pure", v)) => Some(run(ap(k, v)))
       | Some(("%Get", c)) =>
-        switch (read(~resolve, c)) {
+        switch (read(~scope, c)) {
         | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
       | Some(("%Set", _)) =>
-        switch (run_step(~run, ~resolve, m1)) {
+        switch (run_step(~run, ~scope, m1)) {
         | Some(_) => Some(run(ap(k, unit())))
         | None => None
         }
       | Some(("%Fields" | "%New", _)) =>
-        switch (run_step(~run, ~resolve, m1)) {
+        switch (run_step(~run, ~scope, m1)) {
         | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
@@ -523,55 +574,51 @@ let rec run_step = (~run, ~resolve, m: DHExp.t): option(DHExp.t) =>
   | _ => None
   };
 
-/* A lifted action can refer to an array or object from outside run_in.
-   Give the run a private copy on its first write. Carry the original and
-   private handles in the next step, so aliases see the same writes, and
-   stopping or suspending the evaluator cannot expose a partial write. */
+/* The continuation retains the scope across binds. Release all copies
+   together when the action answers, without touching the caller's store. */
 let scoped_name = "%run_scoped";
-let scoped = (copies, m) =>
+let scoped = (id, m) =>
   Fresh.Exp.ap(
     Forward,
     Fresh.Exp.builtin_fun(scoped_name),
-    Fresh.Exp.tuple([m, Fresh.Exp.tuple(copies)]),
+    Fresh.Exp.tuple([m, Fresh.Exp.int(id)]),
   );
 let scoped_step = d =>
   switch (parts(d)) {
   | [m, saved] =>
-    let copies = ref(parts(saved));
-    let resolve = (writing, a) => {
-      let found =
-        List.find_map(copies^, ~f=pair =>
-          switch (parts(pair)) {
-          | [original, private_handle] when Exp.fast_equal(original, a) =>
-            Some(private_handle)
-          | _ => None
-          }
-        );
-      switch (found) {
-      | Some(copy) => copy
-      | None when !writing => a
-      | None =>
-        let copy =
-          switch (handle_of(a), obj_handle_of(a)) {
-          | (Some(h), _) =>
-            Option.map(Stdlib.Hashtbl.find_opt(arrays, h), ~f=((kind, xs)) =>
-              snd(adopt(kind, Array.copy(xs)))
-            )
-          | (_, Some(h)) =>
-            Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=fs =>
-              snd(adopt_obj(Array.to_list(fs)))
-            )
-          | (None, None) => None
-          };
-        switch (copy) {
-        | None => a
-        | Some(handle) =>
-          copies := [Fresh.Exp.tuple([a, handle]), ...copies^];
-          handle;
+    Option.bind(
+      int_of(saved),
+      ~f=id => {
+        incr(touches);
+        let current = Stdlib.Hashtbl.find_opt(scopes, id);
+        let scope =
+          Option.value_or_thunk(current, ~default=() =>
+            {
+              local_arrays: Stdlib.Hashtbl.create(4),
+              local_objects: Stdlib.Hashtbl.create(4),
+            }
+          );
+        let continuing = ref(false);
+        let run = next => {
+          continuing := true;
+          scoped(id, next);
         };
-      };
-    };
-    run_step(~run=next => scoped(copies^, next), ~resolve, m);
+        let result = run_step(~run, ~scope=Some(scope), m);
+        switch (current, continuing^, result) {
+        | (None, true, _)
+            when
+              Stdlib.Hashtbl.length(scope.local_arrays) > 0
+              || Stdlib.Hashtbl.length(scope.local_objects) > 0 =>
+          Stdlib.Hashtbl.replace(scopes, id, scope);
+          on_undo(() => Stdlib.Hashtbl.remove(scopes, id));
+        | (Some(_), false, Some(_)) =>
+          Stdlib.Hashtbl.remove(scopes, id);
+          on_undo(() => Stdlib.Hashtbl.replace(scopes, id, scope));
+        | _ => ()
+        };
+        result;
+      },
+    )
   | _ => None
   };
 
@@ -687,7 +734,7 @@ let fns: list(fn) = [
     /* a run that cannot take its next step has stopped: the transaction it is in undoes its
        writes when it ends */
     imp: m =>
-      switch (run_step(~run, ~resolve=(_, a) => a, m)) {
+      switch (run_step(~run, ~scope=None, m)) {
       | None =>
         note_stop();
         None;
@@ -832,7 +879,12 @@ let fns: list(fn) = [
     arg: Poly(Fresh.TPat.var("s"), st_of(var("s"), var("a"))),
     ret: Var(TyVar.of_written("a")),
     /* the action for some scope (types are erased when run), run */
-    imp: m => Some(scoped([], Fresh.Exp.typ_ap(m, q()))),
+    imp: m => {
+      let id = next^;
+      incr(next);
+      incr(touches);
+      Some(scoped(id, Fresh.Exp.typ_ap(m, q())));
+    },
     custom_statics: None,
   },
   {
