@@ -31,16 +31,17 @@ let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
   Zipper.add_manual(~model?, id, Probe, z);
 };
 
-let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
-  z =>
-    SampleFocusPerform.update_pinned_call(z, p =>
-      switch (p) {
-      | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
-        List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
-          ? None : Some(call_stack)
-      | x => x
-      }
-    );
+let release_pin = (removed, z) =>
+  SampleFocusPerform.update_pinned_call(z, p =>
+    switch (p) {
+    | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
+      removed(hd_id) && !has_probe(hd_id, z) ? None : Some(call_stack)
+    | x => x
+    }
+  );
+
+let maybe_rm_pin = ids =>
+  release_pin(id => List.mem(ids, id, ~equal=Id.equal));
 
 let has_no_focus_probes = (z: Zipper.t): bool =>
   Id.Map.is_empty(z.refractors.multis.ids)
@@ -105,13 +106,18 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> maybe_rm_pin(ids)
   |> maybe_reset_cursor;
 
-/* Probe state belongs to the whole program, even during a replacement
-   of one part. Include anchors under folds and release a pin only when
-   its probe goes away. */
-let remove_in = (segment, z: Zipper.t) => {
-  let ids = Segment.IDs.all(segment);
-  let inside = Id.Set.of_list(ids);
-  let outside = id => !Id.Set.mem(inside, id);
+/* Keep probes only on pieces that still exist outside the view.
+   A probe on all the members can be anchored on the body itself.
+   An unmeasured piece may still be inside a fold. */
+let remove_in = (~syntax: CachedSyntax.t, anchor, segment, z: Zipper.t) => {
+  let inside = Id.Set.of_list([anchor, ...Segment.IDs.all(segment)]);
+  let written = lazy(Id.Set.of_list(Segment.IDs.all(syntax.segment)));
+  let outside = id =>
+    !Id.Set.mem(inside, id)
+    && (
+      Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+      || Id.Set.mem(Lazy.force(written), id)
+    );
   let keep = map => Id.Map.filter_keys(map, ~f=outside);
   Zipper.update_refractors(z, r =>
     {
@@ -124,7 +130,7 @@ let remove_in = (segment, z: Zipper.t) => {
       },
     }
   )
-  |> maybe_rm_pin(ids)
+  |> release_pin(id => !outside(id))
   |> maybe_reset_cursor;
 };
 

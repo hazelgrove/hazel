@@ -1046,6 +1046,67 @@ let clear_button = m => {
   List.fold(List.rev(sent^), ~init=m, ~f=step);
 };
 
+let probe_targets = m =>
+  List.map(manuals(m), ~f=fst)
+  @ Id.Map.keys(zipper(m).refractors.multis.ids);
+
+let cleared = m =>
+  List.iter([Action.Probe(RemoveAll), Reparse], ~f=a =>
+    check(int, Action.show(a), 0, List.length(probe_targets(key(m, a))))
+  );
+
+/* A deleted target is never a probe in a neighbour. */
+let deleted_probe = (zoomed, toggle, ()) => {
+  let program = zoomed ? "module M = {1} in M" : "1";
+  with_slide(
+    program,
+    (m, rows) => {
+      let entry = List.hd_exn(rows);
+      let opened = zoomed ? snd(enter(m, entry)) : show(m, entry.id);
+      let placed = key(key(opened, Move(End)), Probe(toggle));
+      let old = List.hd_exn(probe_targets(placed));
+      let changed = key(key(placed, Select(All)), Insert("x"));
+      let written = Segment.IDs.all(Zipper.zip(zipper(changed)));
+      check(
+        bool,
+        "the target is gone",
+        false,
+        List.mem(written, old, ~equal=Id.equal),
+      );
+      check(
+        bool,
+        "still in the editor",
+        true,
+        Option.is_some(CellStack.current(stack(changed))),
+      );
+      cleared(changed);
+    },
+  );
+};
+
+/* Selecting several members can probe the body as a whole. */
+let body_probe = () =>
+  with_slide("module M = {let x = 1; let y = 2} in M", (m, rows) => {
+    let entry = List.hd_exn(rows);
+    let (body, z) = enter(m, entry);
+    let on = key(key(z, Select(All)), Probe(ToggleManual));
+    let anchors = m => List.map(probe_targets(m), ~f=Id.to_string);
+    check(
+      list(string),
+      "anchored at braces",
+      [Id.to_string(body)],
+      anchors(on),
+    );
+    let (_, only) = open_one(on, entry);
+    check(
+      list(string),
+      "keep it in a member",
+      anchors(on),
+      anchors(key(only, Probe(RemoveAll))),
+    );
+    cleared(on);
+  });
+
 let automatic = () =>
   with_probes((with_x, both, entry) => {
     let mode = m => m.History.Model.current.globals.settings.autoprobe_mode;
@@ -1629,6 +1690,31 @@ let tests = (
       "clearing here keeps the global automatic probes",
       `Quick,
       automatic,
+    ),
+    test_case(
+      "clear a replaced probe in a pane",
+      `Quick,
+      deleted_probe(false, ToggleManual),
+    ),
+    test_case(
+      "clear a replaced multi probe in a pane",
+      `Quick,
+      deleted_probe(false, ToggleAuto),
+    ),
+    test_case(
+      "clear a replaced probe in a zoom",
+      `Quick,
+      deleted_probe(true, ToggleManual),
+    ),
+    test_case(
+      "clear a replaced multi probe in a zoom",
+      `Quick,
+      deleted_probe(true, ToggleAuto),
+    ),
+    test_case(
+      "remove the probe on all members only in the full body",
+      `Quick,
+      body_probe,
     ),
   ],
 );

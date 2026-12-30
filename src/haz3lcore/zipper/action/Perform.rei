@@ -7,6 +7,7 @@ let reindent_zipper: Zipper.t => Zipper.t;
 /* A pane bounds the operands of a command. Its result still belongs
    to the program: put the pieces back before repairing syntax. */
 type scope = {
+  anchor: Language.Id.t,
   view: Zipper.t,
   layout: CachedSyntax.t,
   sort: Sort.t,

@@ -967,6 +967,7 @@ let settle =
 /* A pane bounds the operands of a command. Its result still belongs
    to the program: put the pieces back before repairing syntax. */
 type scope = {
+  anchor: Language.Id.t,
   view: Zipper.t,
   layout: CachedSyntax.t,
   sort: Sort.t,
@@ -976,15 +977,16 @@ type scope = {
 
 /* Putting an unchanged zipper back must preserve structural sharing.
    Clearing or replacing text also clears the probes it owned. */
-let restore = (scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
+let restore = (~syntax, scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
   switch (scope) {
   | None => changed
-  | Some({ view, layout, put, _ }) =>
+  | Some({ anchor, view, layout, put, _ }) =>
     let refractors =
       switch (a) {
       | Reparse
       | Probe(RemoveAll) =>
-        ProbePerform.remove_in(layout.segment, view).refractors
+        ProbePerform.remove_in(~syntax, anchor, layout.segment, view).
+          refractors
       | _ => changed.refractors
       };
     let z =
@@ -1034,7 +1036,7 @@ let go =
     },
   )
   |> Result.map(~f=((changed, grout_id)) =>
-       restore(scope, a, state.zipper, changed)
+       restore(~syntax, scope, a, state.zipper, changed)
        |> settle(
             ~neighbours=Option.exists(scope, ~f=s => s.neighbours),
             ~grout_id,

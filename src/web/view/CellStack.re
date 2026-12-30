@@ -539,6 +539,7 @@ let region = (s, w: Editor.t, local: Editor.t) =>
     ~f=((sort, p, restore)) => {
       let (view, put, neighbours) = Program.focus(p);
       Perform.{
+        anchor: Program.active(p).id,
         sort,
         layout: local.syntax,
         view,
