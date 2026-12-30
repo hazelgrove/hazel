@@ -550,7 +550,8 @@ let patch = (previous, current, el) =>
 
 /* Walk backwards from the end, then from the row in use. Moving even
    temporarily commits the browser's pending edit and collapses ranges.
-   An editing host can be outside this list, with its selection inside. */
+   An editing host can be outside this list, with its selection inside.
+   If focus and selection are in different rows, only the focused row is pinned. */
 let order_rows = (parent, rows) => {
   open Js_of_ocaml;
   let inside = node =>
