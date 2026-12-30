@@ -721,7 +721,7 @@ let color_map_deduction = (~globals: Globals.t, d: decision_deduction) =>
 /* Both color-map entry points ask the same question of a different doc source:
    run it for its color map, then narrow to one id if the highlight setting says
    so. `harvest` is passed as a thunk so nothing is computed when highlighting is
-   off or the sidebar is not visible. */
+   off or the Language Documentation panel is not visible. */
 let narrow_color_map =
     (
       ~globals: Globals.t,
@@ -730,13 +730,15 @@ let narrow_color_map =
       harvest: unit => ColorSteps.colorMap,
     )
     : option(ColorSteps.colorMap) => {
-  let sidebar_visible =
-    Settings.Model.panel_visible(
-      ~tutorial_reference_available,
-      globals.settings,
-      SidebarModel.Settings.current(~mode, globals.settings.sidebar),
-    );
-  if (!sidebar_visible) {
+  let state = SidebarModel.Settings.current(~mode, globals.settings.sidebar);
+  let docs_visible =
+    state.panel == SidebarModel.Settings.LanguageDocumentation
+    && Settings.Model.panel_visible(
+         ~tutorial_reference_available,
+         globals.settings,
+         state,
+       );
+  if (!docs_visible) {
     None;
   } else {
     switch (globals.settings.explainThis.highlight) {

@@ -1407,7 +1407,13 @@ let parameterized_types_vdom_case =
 /* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
    the highlight setting names one, and harvests nothing when highlighting is
    off or the sidebar is collapsed. */
-let narrow_with = (~highlight, ~sidebar_show) => {
+let narrow_with =
+    (
+      ~panel=Web.SidebarModel.Settings.LanguageDocumentation,
+      ~highlight,
+      ~sidebar_show,
+      (),
+    ) => {
   let settings = Web.Settings.Model.init;
   let globals =
     Web.Globals.Model.init(
@@ -1421,7 +1427,7 @@ let narrow_with = (~highlight, ~sidebar_show) => {
           Web.SidebarModel.Settings.set_current(
             ~mode=Scratch,
             {
-              panel: LanguageDocumentation,
+              panel,
               show: sidebar_show,
             },
             settings.sidebar,
@@ -1462,7 +1468,7 @@ let narrow_color_map_tests = [
       narrow_result,
       "result",
       (true, Some([("b", "blue")])),
-      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true, ()),
     )
   ),
   Alcotest.test_case(
@@ -1471,7 +1477,7 @@ let narrow_color_map_tests = [
       narrow_result,
       "result",
       (true, Some([])),
-      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true, ()),
     )
   ),
   Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
@@ -1479,7 +1485,7 @@ let narrow_color_map_tests = [
       narrow_result,
       "result",
       (true, Some([("a", "red"), ("b", "blue")])),
-      narrow_with(~highlight=All, ~sidebar_show=true),
+      narrow_with(~highlight=All, ~sidebar_show=true, ()),
     )
   ),
   Alcotest.test_case(
@@ -1490,13 +1496,24 @@ let narrow_color_map_tests = [
         narrow_result,
         "no highlight",
         (false, None),
-        narrow_with(~highlight=NoHighlight, ~sidebar_show=true),
+        narrow_with(~highlight=NoHighlight, ~sidebar_show=true, ()),
       );
       Alcotest.check(
         narrow_result,
         "sidebar collapsed",
         (false, None),
-        narrow_with(~highlight=All, ~sidebar_show=false),
+        narrow_with(~highlight=All, ~sidebar_show=false, ()),
+      );
+      Alcotest.check(
+        narrow_result,
+        "other sidebar panel active",
+        (false, None),
+        narrow_with(
+          ~highlight=All,
+          ~panel=Web.SidebarModel.Settings.Problems,
+          ~sidebar_show=true,
+          (),
+        ),
       );
     },
   ),
