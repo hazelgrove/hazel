@@ -6,7 +6,7 @@ let rec inline_to_string = (inline: Omd.inline(_)): string =>
   | Omd.Code(_, s) => s
   | Omd.Emph(_, d)
   | Omd.Strong(_, d) => inline_to_string(d)
-  | Omd.Link(_, {label, _}) => inline_to_string(label)
+  | Omd.Link(_, { label, _ }) => inline_to_string(label)
   | Omd.Soft_break(_)
   | Omd.Hard_break(_) => " "
   | _ => ""

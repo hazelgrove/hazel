@@ -1,5 +1,15 @@
 /* The sidebar: its tab bar and whichever panel is open. */
 
+/* The panel showing in `mode`, or None if its sidebar is closed or its
+   selected panel is unavailable (see Settings.Model.panel_available). */
+let active_panel:
+  (
+    ~mode: EditorMode.t,
+    ~settings: Settings.Model.t,
+    ~tutorial_reference: option(TutorialReferencePanel.context)
+  ) =>
+  option(SidebarModel.Settings.panel);
+
 let view:
   (
     ~globals: Globals.t,

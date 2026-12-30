@@ -18,7 +18,7 @@
   filters to the subset supported by a particular rule_set.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type t =
   // Gradual Typing
   // - Type consistency

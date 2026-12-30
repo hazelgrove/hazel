@@ -9,7 +9,7 @@ type transform =
 /* Type utilities for column operations */
 let get_column_type_from_ty = (ty: Typ.t, column: string) => {
   switch (ty.term) {
-  | List({term: Prod(tys), _}) =>
+  | List({ term: Prod(tys), _ }) =>
     List.find_map(
       ~f=
         ty => {
@@ -29,7 +29,7 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
 
 let get_columns = (ty: Typ.t): option(list(string)) => {
   switch (ty.term) {
-  | List({term: Prod(tys), _}) =>
+  | List({ term: Prod(tys), _ }) =>
     OptUtil.traverse(
       ty => {
         open OptUtil.Syntax;
@@ -58,9 +58,9 @@ let strip_parens =
 
 let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
-  | Some(InfoExp({ctx, _} as info)) =>
+  | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
-    Typ.contains_unknown(ty) ? None : Some(ty);
+    Typ.has_unknown(ty) ? None : Some(ty);
   | _ => None
   };
 
@@ -80,17 +80,12 @@ let get_dynamic_type = (exp: Exp.t): option(Typ.t) => {
 
 let can_move_column =
     (columns_opt: option(list(string)), column: string, left: bool) =>
-  switch (columns_opt) {
-  | Some(columns) =>
-    switch (
-      List.findi(columns, ~f=(_, x) => String.equal(x, column))
-      |> Option.map(~f=fst)
-    ) {
-    | Some(idx) => left ? idx > 0 : idx < List.length(columns) - 1
-    | None => false
-    }
-  | None => false
-  };
+  Option.exists(columns_opt, ~f=columns =>
+    List.findi(columns, ~f=(_, x) => String.equal(x, column))
+    |> Option.exists(~f=((idx, _)) =>
+         left ? idx > 0 : idx < List.length(columns) - 1
+       )
+  );
 
 let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
   switch (Typ.cls_of_term(ty.term)) {
@@ -142,7 +137,10 @@ let drop_column = (column: string): transform => {
   IdTagged.FreshGrammar.(
     Rowwise(
       Exp.(
-        deferred_ap(var("omit_labels"), [deferral(InAp), label(column)])
+        deferred_ap(
+          var("omit_labels"),
+          [deferral(InAp), label_lit(column)],
+        )
       ),
     )
   );
@@ -156,13 +154,13 @@ let convert_column = (column: string, conversion_fn: string): transform => {
           Pat.var("r"),
           tuple_extension(
             var("r"),
-            tuple([
-              tup_label(
-                label(column),
+            tuple_entries([
+              labeled(
+                column,
                 ap(
                   Forward,
                   var(conversion_fn),
-                  dot(var("r"), label(column)),
+                  dot(var("r"), Label.label(column)),
                 ),
               ),
             ]),
@@ -185,10 +183,10 @@ let rename_column = (old_name: string, new_name: string): transform => {
             ap(
               Forward,
               var("omit_labels"),
-              tuple([var("r"), label(old_name)]),
+              tuple([var("r"), label_lit(old_name)]),
             ),
-            tuple([
-              tup_label(label(new_name), dot(var("r"), label(old_name))),
+            tuple_entries([
+              labeled(new_name, dot(var("r"), Label.label(old_name))),
             ]),
           ),
           None,
@@ -209,7 +207,7 @@ let add_column = (): transform =>
           Pat.var("r"),
           tuple_extension(
             var("r"),
-            tuple([tup_label(empty_hole(), empty_hole())]),
+            tuple_entries([labeled'(Label.empty_hole(), empty_hole())]),
           ),
           None,
           None,
@@ -226,7 +224,7 @@ let clear_column = (column: string): transform => {
           Pat.var("r"),
           tuple_extension(
             var("r"),
-            tuple([tup_label(label(column), empty_hole())]),
+            tuple_entries([labeled(column, empty_hole())]),
           ),
           None,
           None,
@@ -244,8 +242,8 @@ let noop_column = (column: string): transform => {
           Pat.var("r"),
           tuple_extension(
             var("r"),
-            tuple([
-              tup_label(label(column), dot(var("r"), label(column))),
+            tuple_entries([
+              labeled(column, dot(var("r"), Label.label(column))),
             ]),
           ),
           None,
@@ -266,7 +264,7 @@ let group_by_column = (column: string): transform => {
             deferral(InAp),
             fn(
               Pat.var("row"),
-              dot(var("row"), label(column)),
+              dot(var("row"), Label.label(column)),
               None,
               None,
             ),
@@ -287,7 +285,11 @@ let filter_by_column = (op, column: string): transform => {
             deferral(InAp),
             fn(
               Pat.var("row"),
-              bin_op(op, dot(var("row"), label(column)), empty_hole()),
+              bin_op(
+                op,
+                dot(var("row"), Label.label(column)),
+                empty_hole(),
+              ),
               None,
               None,
             ),
@@ -327,7 +329,10 @@ let string_match_filter = (column: string): transform =>
               ap(
                 Forward,
                 var("string_match"),
-                tuple([empty_hole(), dot(var("row"), label(column))]),
+                tuple([
+                  empty_hole(),
+                  dot(var("row"), Label.label(column)),
+                ]),
               ),
               None,
               None,
@@ -352,12 +357,12 @@ let drop_nones_column = (column: string): transform => {
                 Forward,
                 var("option_map"),
                 tuple([
-                  dot(var("row"), label(column)),
+                  dot(var("row"), Label.label(column)),
                   fn(
                     Pat.var("v"),
                     tuple_extension(
                       var("row"),
-                      tuple([tup_label(label(column), var("v"))]),
+                      tuple_entries([labeled(column, var("v"))]),
                     ),
                     None,
                     None,
@@ -382,11 +387,11 @@ let provide_default_column = (column: string): transform => {
           Pat.var("row"),
           tuple_extension(
             var("row"),
-            tuple([
-              tup_label(
-                label(column),
+            tuple_entries([
+              labeled(
+                column,
                 match(
-                  dot(var("row"), label(column)),
+                  dot(var("row"), Label.label(column)),
                   [
                     (Pat.constructor("None", None), empty_hole()),
                     (
@@ -438,7 +443,7 @@ let move_column =
             IdTagged.FreshGrammar.Exp.(
               deferred_ap(
                 var("select_labels"),
-                [deferral(InAp)] @ List.map(~f=label, new_columns),
+                [deferral(InAp)] @ List.map(~f=label_lit, new_columns),
               )
             ),
           ),
@@ -466,8 +471,8 @@ let sort_column =
             Forward,
             var(compare_fn_name),
             tuple([
-              dot(var("r1"), label(header)),
-              dot(var("r2"), label(header)),
+              dot(var("r1"), Label.label(header)),
+              dot(var("r2"), Label.label(header)),
             ]),
           )
         )

@@ -10,7 +10,7 @@
 /* What became of statics on a frame — the Statics panel's `outcome` column.
  * Distinct from StaticsMode.t, which is what the throttle *asked* for; this is
  * what happened, derived from that request plus whether the recompute ran. */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type statics_outcome =
   | Recomputed /* an edit landed and statics ran this frame */
   | Forced /* the debounce timer fired and forced a run */
@@ -95,14 +95,14 @@ let add =
  * return f's result. Only times when telemetry is on, so call sites needn't
  * duplicate the wrapped call. */
 let time: 'a. ((frame, Core.Time_ns.Span.t) => frame, unit => 'a) => 'a =
-  (into, f) =>
-    if (enabled^) {
-      let (span, x) = Util.TimeUtil.timed(f);
-      current := into(current^, span);
-      x;
-    } else {
-      f();
-    };
+    (into, f) =>
+  if (enabled^) {
+    let (span, x) = Util.TimeUtil.timed(f);
+    current := into(current^, span);
+    x;
+  } else {
+    f();
+  };
 
 let time_statics = f =>
   time(
@@ -146,57 +146,54 @@ let time_colors = f =>
  * is open — and the frame stores the label rather than the action so it runs once
  * per frame instead of once per render. Assigns: one perform runs per update. */
 let time_perform: 'a. (~action: Haz3lcore.Action.t, unit => 'a) => 'a =
-  (~action, f) =>
-    if (enabled^) {
-      let (span, x) = Util.TimeUtil.timed(f);
-      current :=
-        {
-          ...current^,
-          perform: Some((Haz3lcore.Action.show(action), span)),
-        };
-      x;
-    } else {
-      f();
-    };
+    (~action, f) =>
+  if (enabled^) {
+    let (span, x) = Util.TimeUtil.timed(f);
+    current :=
+      {
+        ...current^,
+        perform: Some((Haz3lcore.Action.show(action), span)),
+      };
+    x;
+  } else {
+    f();
+  };
 
 /* Run one update cycle's calculate phase and commit a frame for it. The reported
  * total is perform + calculate, since the edit action's perform ran in the
  * earlier update phase — so total is always >= perform. */
-let time_frame: 'a. (unit => 'a) => 'a =
-  f =>
-    if (enabled^) {
-      /* Clear the previous frame's calculate stages; `perform` stays as the
-       * preceding update phase set it, since that update belongs to this
-       * frame. */
-      current :=
-        {
-          ...current^,
-          statics: None,
-          syntax: None,
-          cursor_info: None,
-          color_map: None,
-        };
-      let (calc, x) = Util.TimeUtil.timed(f);
-      let frame = current^;
-      let total =
-        frame.perform
-        |> Option.map(~f=snd)
-        |> Option.value_map(~default=calc, ~f=p =>
-             Core.Time_ns.Span.(p + calc)
-           );
-      push({
+let time_frame: 'a. (unit => 'a) => 'a = f =>
+  if (enabled^) {
+    /* Clear the previous frame's calculate stages; `perform` stays as the
+     * preceding update phase set it, since that update belongs to this
+     * frame. */
+    current :=
+      {
+        ...current^,
+        statics: None,
+        syntax: None,
+        cursor_info: None,
+        color_map: None,
+      };
+    let (calc, x) = Util.TimeUtil.timed(f);
+    let frame = current^;
+    let total =
+      frame.perform
+      |> Option.map(~f=snd)
+      |> Option.value_map(~default=calc, ~f=p => Core.Time_ns.Span.(p + calc));
+    push({
+      ...frame,
+      total: Some(total),
+    });
+    current :=
+      {
         ...frame,
-        total: Some(total),
-      });
-      current :=
-        {
-          ...frame,
-          perform: None,
-        };
-      x;
-    } else {
-      f();
-    };
+        perform: None,
+      };
+    x;
+  } else {
+    f();
+  };
 
 /* --- count recorders --- */
 

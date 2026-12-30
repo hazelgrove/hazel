@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | Pass
   | Fail
@@ -10,13 +10,12 @@ let to_string: t => string =
   | Fail => "Fail"
   | Indet => "Indet";
 
-let join: (t, t) => t =
-  (a, b) =>
-    switch (a, b) {
-    | (Fail, _) => Fail
-    | (Indet, Fail) => Fail
-    | (Indet, _) => Indet
-    | (Pass, x) => x
-    };
+let join: (t, t) => t = (a, b) =>
+  switch (a, b) {
+  | (Fail, _) => Fail
+  | (Indet, Fail) => Fail
+  | (Indet, _) => Indet
+  | (Pass, x) => x
+  };
 
 let join_all: list(t) => t = List.fold_left(~f=join, ~init=Pass);

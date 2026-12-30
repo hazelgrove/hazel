@@ -26,7 +26,12 @@ module JsonADT = {
       elements
       |> List.map(~f=yojson_to_exp)
       |> Result.all
-      |> Result.map(~f=exps => ap_ctr("List", Fresh.Exp.list_lit(exps)))
+      |> Result.map(~f=exps =>
+           ap_ctr(
+             "List",
+             Fresh.Exp.list_lit(~ty=Fresh.Typ.unknown(Internal), exps),
+           )
+         )
     | `Assoc(pairs) =>
       pairs
       |> List.map(~f=((key, value)) =>
@@ -37,7 +42,10 @@ module JsonADT = {
          )
       |> Result.all
       |> Result.map(~f=pair_exps =>
-           ap_ctr("Assoc", Fresh.Exp.list_lit(pair_exps))
+           ap_ctr(
+             "Assoc",
+             Fresh.Exp.list_lit(~ty=Fresh.Typ.unknown(Internal), pair_exps),
+           )
          )
     | `Intlit(_) => Error("Intlit not supported in JsonADT")
     | `Tuple(_) => Error("Tuple not supported in JsonADT")
@@ -110,7 +118,7 @@ module JsonADT = {
         }
       | Constructor("List", _) =>
         switch (Exp.term_of(arg)) {
-        | ListLit(elements) =>
+        | ListLit((elements, _)) =>
           elements
           |> List.map(~f=exp_to_yojson)
           |> Result.all
@@ -119,7 +127,7 @@ module JsonADT = {
         }
       | Constructor("Assoc", _) =>
         switch (Exp.term_of(arg)) {
-        | ListLit(elements) =>
+        | ListLit((elements, _)) =>
           elements
           |> List.map(~f=convert_assoc_pair)
           |> Result.all
@@ -136,7 +144,7 @@ module JsonADT = {
       (pair_exp: Language.Exp.t): result((string, Yojson.Safe.t), string) => {
     let pair_exp = strip_wrappers(pair_exp);
     switch (Exp.term_of(pair_exp)) {
-    | Tuple([key_exp, val_exp]) =>
+    | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
       let key_exp = strip_wrappers(key_exp);
       switch (Exp.term_of(key_exp)) {
       | Atom(String(k)) =>

@@ -153,7 +153,8 @@ def runtime_declared():
                 continue
             src = strip(io.open(os.path.join(dp, n), encoding='utf-8').read())
             names |= set(re.findall(
-                r'set_css_(?:custom_property|variable)\(\s*"--([\w-]+)"', src))
+                r'set_(?:css_(?:custom_property|variable)\(|box_var\(\s*box,)'
+                r'\s*"--([\w-]+)"', src))
     return names
 
 

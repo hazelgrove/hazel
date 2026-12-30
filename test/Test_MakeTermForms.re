@@ -35,6 +35,7 @@ let atom = (sort: Sort.t): Segment.t =>
   | Typ => [tok(Typ, "Int")]
   | TPat => [tok(TPat, "t")]
   | MPat => [tok(MPat, "M")]
+  | Label => [tok(Label, "x")]
   | Mod => [tok(Mod, "x")]
   | Rul => [
       tok(Exp, "x"),
@@ -137,20 +138,8 @@ let instance =
   );
 };
 
-/* Parse a segment at a given sort, resetting MakeTerm's accumulators as
-   go_impl does. Returns the root term and the id -> term map. */
-let parse_at = (sort: Sort.t, seg: Segment.t): (Language.Any.t, TermMap.t) => {
-  MakeTerm.map := TermMap.empty;
-  MakeTerm.term_data := Id.Map.empty;
-  MakeTerm.projectors := Id.Map.empty;
-  MakeTerm.projector_list := [];
-  MakeTerm.adopted_ids := [];
-  MakeTerm.secondary_map := Segment.SecondaryCollection.collect(seg);
-  MakeTerm.shard_masks := Id.Map.empty;
-  MakeTerm.pending_lexeme := None;
-  let any = MakeTerm.go_s(sort, Segment.skel(~sort, seg), seg);
-  (any, MakeTerm.map^);
-};
+/* Parse a segment at a given sort, returning the root term and id -> term map. */
+let parse_at = MakeTerm.parse_at;
 
 let is_mod_kid: Language.Any.t => bool =
   fun
@@ -176,7 +165,7 @@ let is_hole = (any: Language.Any.t): bool =>
     | Invalid(_) => true
     | Var(_)
     | Constructor(_)
-    | Label(_)
+    | LabelLit(_)
     | Projector(_)
     | DynamicErrorHole(_)
     | Deferral(_)
@@ -187,8 +176,6 @@ let is_hole = (any: Language.Any.t): bool =>
     | Fun(_)
     | TypFun(_)
     | Tuple(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
     | Dot(_)
     | LivelitName(_)
     | Let(_)
@@ -226,15 +213,13 @@ let is_hole = (any: Language.Any.t): bool =>
     | Invalid(_) => true
     | Var(_)
     | Constructor(_)
-    | Label(_)
+    | LabelLit(_)
     | Projector(_)
     | Wild
-    | ExplicitNonlabel
     | Atom(_)
     | ListLit(_)
     | Cons(_)
     | Tuple(_)
-    | TupLabel(_)
     | Parens(_)
     | Ap(_)
     | Asc(_) => false
@@ -257,9 +242,7 @@ let is_hole = (any: Language.Any.t): bool =>
     | List(_)
     | Arrow(_)
     | Prod(_)
-    | ExplicitNonlabel
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -267,6 +250,10 @@ let is_hole = (any: Language.Any.t): bool =>
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
     | Sig(_) => false
     }
   | TPat(tp) =>
@@ -274,7 +261,10 @@ let is_hole = (any: Language.Any.t): bool =>
     | EmptyHole
     | MultiHole(_)
     | Invalid(_) => true
-    | Var(_) => false
+    | Var(_)
+    | Param(_)
+    | Tuple(_)
+    | Parens(_) => false
     }
   | Rul(r) =>
     switch (r.term) {
@@ -379,7 +369,8 @@ let is_hole = (any: Language.Any.t): bool =>
     | EmptyHole
     | Invalid(_) => true
     | SigLet(_)
-    | SigType(_) => false
+    | SigType(_)
+    | SigModule(_) => false
     }
   | MPat(mp) =>
     switch (mp.term) {
@@ -388,6 +379,14 @@ let is_hole = (any: Language.Any.t): bool =>
     | Invalid(_) => true
     | Var(_)
     | Asc(_) => false
+    }
+  | Label(l) =>
+    switch (l.term) {
+    | EmptyHole
+    | MultiHole(_)
+    | Invalid(_) => true
+    | Label(_)
+    | ExplicitNonlabel => false
     }
   | Any () => true
   };
@@ -417,7 +416,7 @@ let check_row = (~wrap: bool, fam: Form.family, mold: Mold.t): option(string) =>
          variant's payload type directly instead of looking up kid_ids. */
       let bad_kid =
         switch (root) {
-        | Typ({term: Sum(entries), _}) =>
+        | Typ({ term: Sum(entries), _ }) =>
           List.exists(
             ~f=
               fun
@@ -450,17 +449,14 @@ let known_failures: list((Form.family, Sort.t, bool, string)) = {
     (fam, sort, true, why),
   ];
   List.concat([
-    /* A bare `A(Int)` at Typ is not a type: constructor applications
-       parse as a MultiHole that only parse_sum_term (a sum context)
-       reads back. Covered by the sum-type tests below. */
+    /* Comma-separated type binders (`a, b`) parse as a MultiHole at TPat in
+       isolation and are lifted to TPat.Tuple / Param by binder_of_tpat and
+       tpat_term's Param case (by design). */
     both(
-      Form.Ap,
-      Typ,
-      "ctor application outside a sum is not a type (by design)",
+      Form.Comma,
+      TPat,
+      "type binder list outside a binder parses as MultiHole (by design)",
     ),
-    /* Parens at TPat is a hack row (#1913) with no TPat term to
-       parse into. */
-    both(Form.Parens, TPat, "hack row (#1913); TPat has no Parens term"),
     /* Display-only rows: there is no DrvGrammar constructor for
        substitution or glb. ExpToSegment builds these tiles to print
        RuleFormula rule specs; they are not user syntax, so a typed
@@ -561,7 +557,7 @@ let no_static_errors = (name, s) =>
 
 let sum_entries = (e: Language.Exp.t): list(string) =>
   switch (e.term) {
-  | TyAlias(_, {term: Sum(entries), _}, _) =>
+  | TyAlias(_, { term: Sum(entries), _ }, _) =>
     entries
     |> List.map(
          ~f=
@@ -621,7 +617,7 @@ let folded_neg_literal_tests = [
   test_case(
     "folded int literal under a pattern minus is a literal", `Quick, () =>
     switch (parse_term("case 0 | -^^fold(1) => 1 | _ => 0 end").term) {
-    | Match(_, [({term: Atom(Int(n)), _}, _), _]) =>
+    | Match(_, [({ term: Atom(Int(n)), _ }, _), _]) =>
       check(string, "literal", "-1", Bigint.to_string(n))
     | _ => Alcotest.fail("expected the first rule's pattern to be -1")
     }
@@ -629,7 +625,7 @@ let folded_neg_literal_tests = [
   test_case(
     "folded float literal under a pattern minus is a literal", `Quick, () =>
     switch (parse_term("case 0.0 | -^^fold(1.5) => 1 | _ => 0 end").term) {
-    | Match(_, [({term: Atom(Float(f)), _}, _), _]) =>
+    | Match(_, [({ term: Atom(Float(f)), _ }, _), _]) =>
       check(float(0.0), "literal", -1.5, f)
     | _ => Alcotest.fail("expected the first rule's pattern to be -1.5")
     }
@@ -648,12 +644,13 @@ let folded_neg_literal_tests = [
    MultiHole label, a label error). */
 let tuple_label_names = (e: Language.Exp.t): list(string) =>
   switch (e.term) {
-  | Parens({term: Tuple(es), _}) =>
+  | Parens({ term: Tuple(es), _ }) =>
     es
-    |> List.map(~f=(e: Language.Exp.t) =>
-         switch (e.term) {
-         | TupLabel({term: Label(l), _}, _) => l
-         | _ => "not a label"
+    |> List.map(~f=(entry: Language.Grammar.tuple_entry(_, Language.Exp.t)) =>
+         switch (entry) {
+         | Labeled(_, { term: Label(l), _ }, _) => l
+         | Labeled(_)
+         | Unlabeled(_) => "not a label"
          }
        )
   | _ => Alcotest.fail("expected a parenthesized tuple")
@@ -682,7 +679,7 @@ let folded_label_tests = [
   ),
   test_case("folded dot-projection label is a label", `Quick, () =>
     switch (parse_term("t.^^fold(x)").term) {
-    | Dot(_, {term: Label("x"), _}) => ()
+    | Dot(_, { term: Label("x"), _ }) => ()
     | _ => Alcotest.fail("expected Dot(_, Label(x))")
     }
   ),
@@ -703,8 +700,8 @@ let folded_label_tests = [
 let malformed_module_test =
   test_case("parenthesized module name binds nothing", `Quick, () =>
     switch (parse_term("module (m) = 1 in m").term) {
-    | ModuleExp({term: MultiHole(_), _} as mp, _, _) =>
-      check(list(string), "bound names", [], Language.MPat.names(mp))
+    | ModuleExp({ term: MultiHole(_), _ } as mp, _, _) =>
+      check(option(string), "bound name", None, Language.MPat.name(mp))
     | _ => Alcotest.fail("expected a malformed module pattern")
     }
   );
@@ -713,13 +710,13 @@ let malformed_module_test =
 let drv_ap_empty_tests = [
   test_case("drv f() parses as an application", `Quick, () =>
     switch (parse_term("of_jdmt f() end").term) {
-    | DrvQuote(Exp({term: Ap(_, {term: Triv, _}), _}), _) => ()
+    | DrvQuote(Exp({ term: Ap(_, { term: Triv, _ }), _ }), _) => ()
     | _ => Alcotest.fail("expected DrvQuote(Ap(f, ()))")
     }
   ),
   test_case("drv L() parses as an injection", `Quick, () =>
     switch (parse_term("of_jdmt L() end").term) {
-    | DrvQuote(Exp({term: InjL({term: Triv, _}), _}), _) => ()
+    | DrvQuote(Exp({ term: InjL({ term: Triv, _ }), _ }), _) => ()
     | _ => Alcotest.fail("expected DrvQuote(InjL(()))")
     }
   ),

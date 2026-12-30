@@ -109,8 +109,8 @@ This can be combined with using `make hot` rather than `make serve` to add hot r
 - If that doesn't work, your opam switch may be out of sync. Remove and recreate it, then reinstall deps:
   
   ```sh
-  # Replace 5.2.0 with the name of your switch
-  opam switch remove 5.2.0
+  # Replace hazel with the name of your switch (INSTALL.md creates one named hazel)
+  opam switch remove hazel
   ```
   
   Then recreate the switch following the steps in this guide (see "Install OCaml" and "Install Library Dependencies"), run `eval $(opam env)`, `make deps`, and rebuild.
@@ -131,6 +131,12 @@ If you are working with an anonymous type, e.g. a tuple or list type, you can lo
 [%derive.show: [Exp.t]]([e1, e2, e3])
 ```
 
+### Developer Sidebar
+To turn it on, open Settings (the gear) and switch on "Debug sidebar" under Developer, or run "Toggle Debug Sidebar" from the command palette, then pick the Debug Info tab on the sidebar's rail. It shows what is known about the term and syntax at the cursor, and below that some metrics. A click on a title opens a metrics section: Worker Messaging, Evaluation, Statics, Editor & Memory, Frame Timing and Loading (the phases of this page's load, their times, and how much was downloaded). All but Loading record only while their section is open.
+
+### Inspecting Elements
+A right click on code opens Hazel's own menu. Hold Ctrl to get the browser's menu instead, with "Inspect" in it: Ctrl + right click, or on a Mac also Ctrl + click. In Chrome, Ctrl + Shift + C (on a Mac, Cmd + Option + C) also lets you pick an element to inspect.
+
 ### Source Maps
 Source maps for `js_of_ocaml` are generated when making locally with the dev profile (`make`). This is configured using the env stanzas present in the `dune` files for each top-level directory.
 
@@ -143,7 +149,7 @@ If Hazel is hanging on load or when you perform certain actions, you can load in
 If you want to do a fully clean reset and debug mode isn't working, you need to manually clear local storage by going into your browser development tools. In Chrome devtools, you do so via Application > Storage > Local Storage. You may also want to clear the IndexedDB, which holds saved state and logs edit actions. Each git branch's build has its own IndexedDB database, named `hazel:<branch>` (`dev` and builds outside a git checkout use plain `hazel`), so delete the one for the build you're resetting.
 
 ## Testing
-You can run all of the unit tests located in `test` by running `make test`. Unit tests are written using the [Alcotest framework](https://github.com/mirage/alcotest). See more documentation in the [test README](test/README.md).
+You can run all of the unit tests located in `test` by running `make test`. Unit tests are written using the [Alcotest framework](https://github.com/mirage/alcotest). The performance tests run separately, with `make test-perf`. See more documentation in the [test README](test/README.md).
 
 ### Test Coverage
 Code coverage is provided by [bisect_ppx](https://github.com/aantron/bisect_ppx). To collect coverage statistics from tests run `make coverage`. After coverage statistics are generated, running `make generate-coverage-html` will generate a local webpage at `_coverage/index.html` that can be viewed to see line coverage per module.
@@ -151,48 +157,96 @@ Code coverage is provided by [bisect_ppx](https://github.com/aantron/bisect_ppx)
 ### Coverage From Browser Sessions
 Unit-test coverage can't see what a person exercises in the editor. To get coverage of a manual (or scripted) browser session, build with `make coverage-web`, use Hazel, and download the counters from the sidebar; [docs/browser-coverage.md](docs/browser-coverage.md) walks through it. When **reviewing a PR that changes behavior**, `make coverage-web-diff` lists which of the PR's changed lines your session never ran; see "Reviewing a PR with it" in that doc.
 
+### When a property test fails
+QCheck properties run in `Full tests` (the merge queue) and the nightly Extended Tests. `Full tests` and local runs use seed `42` unless `QCHECK_SEED` is set, so a failure there comes from the change under test (though a change to a generator draws new cases, which can meet an old bug). Extended Tests draws new seeds to find such bugs.
+
+1. **Reproduce:** for `Full tests`, `./run_tests`. For Extended Tests, `QCHECK_LONG=1 QCHECK_LONG_FACTOR=<factor> QCHECK_SEED=<seed> ./run_tests`, as printed in the run's job summary and its issue: it runs `<factor>` times as many cases, so without long mode the run can stop before the counterexample.
+2. **Check `dev`:** add the shrunk counterexample as a regression test and run it on `dev`. Use the counterexample, not the seed: the seed draws different cases once the generators differ.
+3. **Your change caused it:** fix it.
+4. **`dev` fails too:** file an issue (seed, counterexample, property), keep the regression test as a known bug, skip the property with a case naming the issue, and requeue.
+
+Extended Tests files one issue per failing property itself; close it once the property is fixed.
+
+## Finding unused definitions
+
+Run `make dead-code` with the instructor or student settings you want to
+check. It builds the dev indexes and lists unused values in `src/` separately
+from values referenced only by `test/`. A declaration in a `.rei` or `.mli`
+doesn't count as a use. Calls from executables and benchmarks do.
+
+After that build, run `python3 scripts/find_dead_code.py --no-build
+--include-tests --show-suppressed` to see unused test helpers and excluded
+candidates. Check for functor arguments, generated code and names in emitted
+source before deleting a binding. Build both settings and rerun the search
+after deletions. See the script for the limits of the check.
+
 ## Continuous Integration
 
-Five workflows run against `hazelgrove/hazel`. You can view them in the [Actions
-tab on Github](https://github.com/hazelgrove/hazel/actions).
+The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
+GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, when a same-repo draft
-PR is marked ready for review, and in the merge queue. It calls
-`.github/workflows/checks.yml`, which defines three checks that run in parallel:
+`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
+in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
+`mm/suggested/**`, `tyvars*`, `small-merge-*`) start neither CI nor a
+preview, so do not open a PR from a branch of this repository with such a name:
+it would never get its required checks. `ci.yml` calls
+`.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
+run in parallel:
 
-- **Static checks** — formatting and the strict-warning gate (`make ci-check`).
-  Skipped on draft PRs and run when a PR is marked ready for review.
-- **Fast checks** — the suite under alcotest's `-q` filter, which skips the
-  `Slow`-tagged cases. Always runs, including on draft PRs.
-- **Full tests** — the full suite including the `Slow` QCheck property tests,
-  plus the Codecov upload. Runs only in the merge queue (`merge_group`) and on
-  `dev` so active feature branches do not saturate the runner limit.
+- **Static checks** — `scripts/check-interfaces.sh`, formatting and
+  `make ci-check`, a `release`-profile build where unused variables and the like
+  are errors (under `dev` they are warnings).
+- **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
+  properties), then the performance tests, which count work
+  (`make test-perf`; see [docs/performance.md](docs/performance.md)).
+- **Coverage** — the quick tests again, instrumented, for the Codecov upload and
+  the coverage artifact (see the
+  [test README](test/README.md#continuous-integration)). Not required. On pushes
+  to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
+  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
+  commit has a Coverage run already; not for fork PRs.
+- **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
+  with one report. It runs in the merge queue, on `dev` if the queue didn't
+  already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
+  A new push to the PR branch cancels the pre-land runs of its older commits.
+  Use `make test` to run the suite locally.
 
-`Full tests` takes an order of magnitude longer than `Fast checks`, because the
-`Slow`-tagged cases are the large majority of the suite's runtime. If you want
-that signal before opening a PR, run `make test` locally.
+Each check runs once per commit: one whose latest completed, non-skipped run on
+the commit passed is skipped, and the run's **Plan checks** job logs which. Only
+the latest completed, non-skipped run of each check counts, so an older pass
+never hides a newer failure, while a skipped run neither passes nor hides an
+earlier pass. Only *completed* passes are reused: a run still in progress
+elsewhere (say, the merge queue's run of the commit that is about to land on
+`dev`) is neither waited for nor counted, so unless the commit already has a
+latest completed pass, the check runs here too. "Re-run all jobs"
+runs everything again, for failures outside the code such as the network. The
+rules are in `.github/scripts/plan-checks.js`, tested by
+`node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
+results are in each job's summary.
 
-`Fast checks` and `Full tests` render a table of results into their own job summary, reachable from
-the run page. They deliberately create no `Test Report` check of their own: a
-check run belongs to a commit rather than to a workflow, and GitHub picks which
-of the commit's check suites it joins, which used to file the test results under
-`Deploy branch preview`.
+Static and Fast checks share one runner pool, picked by the **Choose runner** job
+in `ci.yml`: the self-hosted `batcat` ARM64 runners if enough of them are idle to
+run the planned checks in parallel, else the self-hosted `fplab` X64 runners on
+the same condition, else GitHub's `ubuntu-24.04-arm`. Coverage, Full tests, fork
+PRs and pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
+`.github/scripts/choose-runner.test.js`, which the planner's test command above
+also runs.
 
-`.github/workflows/fork-ci.yml` runs the same checks for **pull requests
-from forks**, which push no branch here and so never reach `ci.yml`. It skips
-only the Codecov upload, since a fork gets no secrets.
+`.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
+forks**, without coverage (forks get no secrets for the Codecov upload).
 
-`.github/workflows/deploy.yml` runs on **every branch push** and builds in
+`.github/workflows/deploy.yml` runs on **every branch push**, except to the
+working branches above, and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
 [docs/deployment.md](docs/deployment.md)).
 Deliberately not gated on the checks: a red suite should not stop you looking at
 your branch.
 
-`.github/workflows/extended-tests.yml` runs **weekly against `dev`**, replaying
-the whole suite with QCheck's counts multiplied (see the [test
+`.github/workflows/extended-tests.yml` runs **nightly against `dev`**, replaying
+the whole suite with new seeds and QCheck's counts multiplied (see the [test
 README](test/README.md)) to shake out properties that fail only on rare seeds.
-It gates nothing, and a failure there reproduces from the seed printed in its
-job summary.
+It gates nothing; `.github/scripts/report-extended.js` files an issue per failing
+property.
 
 `.github/workflows/perf-report.yml` runs on **ready-for-review pull requests
 into `dev`**: the advisory **Performance report** check, comparing the head
@@ -210,7 +264,7 @@ the PLDI '21 livelits build behind `hazel.org/livelits`, so no push can
 overwrite them.
 
 ## Developer Documentation
-There is some developer documentation available in the `docs` directory, though it is far from complete and comprehensive. 
+Start with [docs/overview.md](docs/overview.md), which maps the `src/` directories and follows a keystroke through the editor, statics and evaluator to the screen. More developer documentation on specific topics is in the `docs` directory, though it is far from complete and comprehensive.
 
 If you are planning to work extensively on Hazel, we recommend getting in touch with Cyrus Omar (comar@umich.edu) and joining the Slack channel, where you can ask questions.
 

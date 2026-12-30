@@ -25,5 +25,5 @@ type t('action, 'focus) =
 let is_active =
   fun
   | ReadOnly => false
-  | Editable({focus: Some(_), _}) => true
-  | Editable({focus: None, _}) => false;
+  | Editable({ focus: Some(_), _ }) => true
+  | Editable({ focus: None, _ }) => false;
