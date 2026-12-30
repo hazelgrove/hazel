@@ -70,7 +70,11 @@ module Update = {
         let previous = model.current.current;
         let current = History.Model.reset();
         let page =
-          Page.Model.keep_environment(~from=previous, current.current);
+          Page.Model.keep_environment(
+            ~importing=true,
+            ~from=previous,
+            current.current,
+          );
         // Retain log panel after import
         let settings = previous.globals.settings;
         let log_control =

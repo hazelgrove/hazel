@@ -8,7 +8,19 @@ let mentions_key: string => bool =
     StringUtil.regexp("SetApiKey|SetAPIKey|KeyOutput|api_key"),
   );
 
-/* The text of the chat message that /key used to leave */
+/* /key stored its result twice, in the role and as plain text for copying.
+   Earlier versions accepted even text that is not a valid key today. */
+let key_output: Sexp.t => bool =
+  fun
+  | List([
+      Atom("role"),
+      List([
+        Atom("System"),
+        List([Atom("SlashCommandOutput"), List([Atom("KeyOutput"), _])]),
+      ]),
+    ]) =>
+    true
+  | _ => false;
 let key_message = "OpenRouter API key: ";
 
 /* The fields of an exported file (Export.all) */
@@ -76,22 +88,23 @@ and clean_sexp = (sexp: Sexp.t): Sexp.t =>
     List([set, List([])])
   | List([Atom("KeyOutput") as output, Atom(key)]) =>
     List([output, ApiKey.sexp_of_hint(ApiKey.hint_of_text(key))])
-  | List([Atom("content") as content, Atom(text)]) =>
-    /* Prose that starts the same way has spaces, which a key can't */
-    let key =
-      Option.bind(
-        String.chop_prefix(text, ~prefix=key_message),
-        ~f=ApiKey.of_input,
-      );
-    switch (key) {
-    | Some(_) =>
-      let hint = ApiKey.hint_to_string(ApiKey.hint_of_slot(key));
-      List([content, Atom(key_message ++ hint)]);
-    | None => sexp
-    };
   | List([Atom("agent_globals" | "assistant") as name, List(fields)]) =>
     List([name, List(List.map(fields, ~f=clean_agent_field))])
-  | List(sexps) => List(List.map(sexps, ~f=clean_sexp))
+  | List(sexps) =>
+    List(
+      List.map(sexps, ~f=field =>
+        switch (field) {
+        | List([Atom("content") as content, Atom(text)])
+            when
+              String.is_prefix(text, ~prefix=key_message)
+              && List.exists(sexps, ~f=key_output) =>
+          let key = String.drop_prefix(text, String.length(key_message));
+          let hint = ApiKey.hint_of_text(key) |> ApiKey.hint_to_string;
+          Sexp.List([content, Atom(key_message ++ hint)]);
+        | _ => clean_sexp(field)
+        }
+      ),
+    )
   }
 
 and clean_agent_field = (field: Sexp.t): Sexp.t =>

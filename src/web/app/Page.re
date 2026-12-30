@@ -51,6 +51,22 @@ module Model = {
         },
       };
 
+  let with_agent_globals = (agent_globals, page: t): t => {
+    let globals = page.globals;
+    phys_equal(agent_globals, globals.settings.agent_globals)
+      ? page
+      : {
+        ...page,
+        globals: {
+          ...globals,
+          settings: {
+            ...globals.settings,
+            agent_globals,
+          },
+        },
+      };
+  };
+
   /* Keep what belongs to the live page when replacing the whole model — on
      undo/redo, import, log import, or crash recovery. The culling range is
      the one exception: it belongs to the live editor, so it is kept only
@@ -59,7 +75,14 @@ module Model = {
      Page.Update.update_model does on a slide or mode switch. Without
      [live_rows] the new state keeps its own range: an import or a crash
      recovery can change what the same editor holds. */
-  let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
+  let keep_environment =
+      (~live_rows=true, ~importing=false, ~from: t, state: t): t => {
+    /* A snapshot may still hold a key the user removed. Imports instead
+       load fresh settings (or reset everything for log replay). */
+    let state =
+      importing
+        ? state
+        : with_agent_globals(from.globals.settings.agent_globals, state);
     let visible_rows =
       if (!live_rows) {
         state.globals.live.visible_rows;
@@ -297,19 +320,8 @@ module Update = {
           agent_globals_action, model.globals.settings.agent_globals, action =>
           schedule_action(Globals(SetAgentGlobals(action)))
         );
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
-        },
-      }
-      /* Agent settings are not program edits: they stay out of the undo
-         history (History.restore also carries them across undo and
-         redo) and the log. Still an edit, so that the autosave saves them. */
+      /* Keep agent settings out of undo and the log, but still autosave. */
+      Model.with_agent_globals(agent_globals, model)
       |> Updated.return(~scroll=Never, ~historic=false, ~logged=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
@@ -400,7 +412,11 @@ module Update = {
          and the range would hide its probes until the scroll position
          caught up. */
       Store.load()
-      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> Model.keep_environment(
+           ~live_rows=false,
+           ~importing=true,
+           ~from=model,
+         )
       |> return;
     | ExportForInit =>
       let (filename, contents) =

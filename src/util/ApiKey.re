@@ -46,12 +46,16 @@ let pp_slot = (fmt, slot: slot): unit =>
 type hint = string;
 
 let hint_of_text = (text: string): hint =>
-  if (String.is_empty(text) || String.is_prefix(text, ~prefix="…")) {
-    text;
-  } else {
-    /* Of something too short to be a key, four characters give away most */
-    String.length(text) > 8
-      ? "…" ++ String.suffix(text, 4) : "…";
+  switch (String.chop_prefix(text, ~prefix="…")) {
+  /* Read back only the hints we write. An older key can be arbitrary text. */
+  | Some(suffix) =>
+    String.length(suffix) == 4 && String.for_all(suffix, ~f=Char.is_print)
+      ? text : "…"
+  | None when String.is_empty(text) => ""
+  | None =>
+    /* Of something too short to be a key, four characters give away most. */
+    String.length(text) > 8 && String.for_all(text, ~f=Char.is_print)
+      ? "…" ++ String.suffix(text, 4) : "…"
   };
 let hint_of_slot = (slot: slot): hint =>
   hint_of_text(Option.value(slot, ~default=""));

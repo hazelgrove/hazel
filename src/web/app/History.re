@@ -41,22 +41,7 @@ module Update = {
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
-    let page = Page.Model.keep_environment(~from, state);
-    /* Agent settings persist, but changing them takes no undo step. */
-    let agent_globals = from.globals.settings.agent_globals;
-    let globals = page.globals;
-    phys_equal(agent_globals, globals.settings.agent_globals)
-      ? page
-      : {
-        ...page,
-        globals: {
-          ...globals,
-          settings: {
-            ...globals.settings,
-            agent_globals,
-          },
-        },
-      };
+    Page.Model.keep_environment(~from, state);
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]

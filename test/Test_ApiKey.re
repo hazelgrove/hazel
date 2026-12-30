@@ -37,7 +37,6 @@ let fake_browser = {|
       transaction: { set oncomplete(f) { if (f) f({}); }, set onabort(f) {} },
       add: function (v, k) { log.push(v); return request(k); },
       put: function (v, k) { kv[k] = v; return request(k); },
-      delete: function (k) { delete kv[k]; return request(undefined); },
       clear: function () { if (is_log) log = []; else kv = {}; return request(null); },
       getAll: function () { reads++; return request(log.slice()); },
       count: function () { return request(log.length); },
@@ -745,12 +744,77 @@ let tests = (
         check_absent("stored state", ask_browser("kv"));
         check(
           option(string),
-          "no entry left",
-          None,
+          "the old value was overwritten",
+          Some(""),
           HazelDB.kv_get("AGENT_API_KEY"),
         );
         check_key("nor after a reload", None, key_of(reload()));
       })
+    ),
+    test_case("crash recovery cannot restore a removed key", `Quick, () =>
+      in_browser(() => {
+        let before = apply(reload(), set_key(key));
+        let model = apply(before, Globals(SetAgentGlobals(RemoveApiKey)));
+        let saved = CrashHandling.last_known_good^;
+        Exn.protect(
+          ~finally=() => CrashHandling.last_known_good := saved,
+          ~f=
+            () => {
+              CrashHandling.last_known_good := Some(before);
+              let restored =
+                Test_LivePage.update(
+                  Globals(RestoreLastKnownGood),
+                  { model: model },
+                );
+              check_key("after recovery", None, key_of(restored.model));
+            },
+        );
+      })
+    ),
+    test_case(
+      "a key removed just before leaving stays removed",
+      `Quick,
+      () => {
+        Test_HazelDB.fresh();
+        Exn.protect(
+          ~finally=Test_HazelDB.fresh,
+          ~f=() => {
+            Test_HazelDB.saved("AGENT_API_KEY", key);
+            ApiKeyStore.remove();
+            HazelDB.kv_journal(() => ());
+            /* The tab closed before the write could commit. */
+            HazelDB.cache := HazelDB.committed^;
+            HazelDB.recover_journal();
+            check_key(
+              "after reload",
+              None,
+              Option.map(ApiKeyStore.load(), ~f=ApiKey.reveal),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "legacy /key output can hold text refused today",
+      `Quick,
+      () => {
+        let value = key ++ " extra";
+        let message =
+          "((role(System(SlashCommandOutput(KeyOutput \""
+          ++ value
+          ++ "\"))))(content\"OpenRouter API key: "
+          ++ value
+          ++ "\"))";
+        check_absent(
+          "old /key message",
+          Option.value_exn(Keyless.clean(message)),
+        );
+        let prefixed = "…" ++ key;
+        check_absent(
+          "old key starting with an ellipsis",
+          ApiKey.hint_of_text(prefixed) |> ApiKey.hint_to_string,
+        );
+      },
     ),
     test_case("reloading the models saves nothing", `Quick, () =>
       in_browser(() => {
@@ -904,6 +968,7 @@ let tests = (
           text =>
             check(option(string), text, Some(text), Keyless.clean(text)),
         [
+          "((role User)(content\"OpenRouter API key: api_key\"))",
           "(Insert api_key)",
           "((label(api_key))(shards(0)))",
           "(content\"let api_key = 1 in KeyOutput\")",
