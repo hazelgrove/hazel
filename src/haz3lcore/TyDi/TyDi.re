@@ -269,8 +269,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(z)
     };
-  let suggestions =
-    List.filter(suggestions, ~f=starts_with_typed);
+  let suggestions = List.filter(suggestions, ~f=starts_with_typed);
   /* expectation-backed suggestions bypass the length gate: a 1-char
      prefix of a delimiter the syntax expects is high-signal */
   let expectation_backed =

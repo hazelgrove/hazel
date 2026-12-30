@@ -754,11 +754,13 @@ let tests = (
       "what is stuck is not finished",
       `Quick,
       () => {
-        let finished = src => Ascriptions.is_finished(parse_and_evaluate(src));
+        let finished = src =>
+          Ascriptions.is_finished(parse_and_evaluate(src));
         let both = "type T = + None_ + One(Int) in let f : ? = ";
         let apply = "let f : ? = fun (x : Int, y : Int) -> x in ";
         List.iter(
-          ~f=((src, expected)) => check(bool, src, expected, finished(src)),
+          ~f=
+            ((src, expected)) => check(bool, src, expected, finished(src)),
           [
             (both ++ "One in f(1)", true),
             (both ++ "None_ in f", true),
