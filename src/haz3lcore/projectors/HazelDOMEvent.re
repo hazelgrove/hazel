@@ -42,7 +42,15 @@ let str = (obj, key) => {
   String.equal(kind(s), "string") ? Js.to_string(s) : "";
 };
 let input = target =>
-  str(target, bool(target, "isContentEditable") ? "textContent" : "value");
+  /* Controls inherit editability too, but their live text is their value. */
+  switch (String.lowercase(str(target, "tagName"))) {
+  | "input"
+  | "textarea"
+  | "select" => str(target, "value")
+  /* Only an editing host has editable text outside a form control. */
+  | _ =>
+    str(target, bool(target, "isContentEditable") ? "textContent" : "value")
+  };
 
 /* currentTarget is the element with the listener. offsetX/Y would
    jump when the pointer crosses a child. */

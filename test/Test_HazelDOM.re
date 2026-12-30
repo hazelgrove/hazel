@@ -657,18 +657,28 @@ let with_page = f => {
     Js.Unsafe.pure_js_expr(
       {|
       (function(namespaceURI, tagName) {
-        return {
+        const el = {
           namespaceURI, tagName, childNodes: [], listeners: new Map(),
-          addEventListener(k, f) {
+          addEventListener(k, f, opts) {
+            if (opts === true || opts?.capture) k = "capture:" + k;
             if (!this.listeners.has(k)) this.listeners.set(k, new Set());
             this.listeners.get(k).add(f);
           },
-          removeEventListener(k, f) {
+          removeEventListener(k, f, opts) {
+            if (opts === true || opts?.capture) k = "capture:" + k;
             if (this.listeners.has(k)) this.listeners.get(k).delete(f);
           },
           dispatchEvent(e) {
-            if (this["on" + e.type]) this["on" + e.type](e);
-            for (const f of this.listeners.get(e.type) || []) f(e);
+            if (!e.target) Object.defineProperty(e, "target", {value:this});
+            for (const k of ["capture:" + e.type, e.type])
+              for (const f of [...(this.listeners.get(k) || [])]) f(e);
+          },
+          blur() {
+            if (this.dirty) {
+              this.dirty = false;
+              this.dispatchEvent({type:"change"});
+            }
+            this.dispatchEvent({type:"blur"});
           },
           focus() { document.activeElement = this; this.dispatchEvent({ type: "focus" }); },
           contains(n) {
@@ -685,7 +695,7 @@ let with_page = f => {
             for (let p = field; p; p = p.parentNode) {
               if (p === n) {
                 document.activeElement = document.body;
-                field.dispatchEvent({ type: "blur" });
+                field.blur();
                 let root = this;
                 while (root.parentNode) root = root.parentNode;
                 if (document.activeElement === document.body) root.focus();
@@ -699,6 +709,17 @@ let with_page = f => {
           setAttribute(k,v) { this[k] = v; },
           removeAttribute(k) { delete this[k]; }
         };
+        // A property listener occupies its slot from the first assignment.
+        return new Proxy(el, {
+          set(o, k, v) {
+            if (typeof k === "string" && k.startsWith("on")) {
+              if (v && !o[k]) o.addEventListener(k.slice(2), o[k+"Slot"] = e => o[k](e));
+              if (!v && o[k]) o.removeEventListener(k.slice(2), o[k+"Slot"]);
+            }
+            o[k] = v;
+            return true;
+          }
+        });
       })
     |},
     );
@@ -1062,7 +1083,7 @@ let payload_tests =
             check(
               list(Test_Evaluator_Prelude.dhexp_typ),
               "value and checked",
-              IdTagged.FreshGrammar.Exp.[string("on"), bool(checked)],
+              IdTagged.FreshGrammar.Exp.[bool(checked), string("on")],
               sent,
             );
           },
@@ -1202,12 +1223,37 @@ let event_table: list((string, string, string)) = [
   ),
 ];
 
+let trigger = (node, ~event_name, ~extra_fields) => {
+  let name = "hazel-event-" ++ String.drop_prefix(event_name, 2);
+  let (_, handle) =
+    H.get_hook_value_opt(node, ~name, ~type_id=HazelDOM.listener_id)
+    |> Option.value_exn;
+  let e = Js.Unsafe.obj(Array.of_list(extra_fields));
+  Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
+    ~on_exn=raise,
+    e,
+    handle(e),
+  );
+};
+let control = (node, extra, event_name, text) => {
+  let target =
+    Js.Unsafe.obj([|
+      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+      ("value", Js.Unsafe.inject(Js.string(text))),
+    |]);
+  trigger(
+    node,
+    ~event_name,
+    ~extra_fields=[("target", Js.Unsafe.inject(target)), ...extra],
+  );
+};
+
 let boundary_tests = {
   let evaluate = Test_Evaluator_Prelude.parse_and_evaluate;
   let messages = (src, event_name, fields) =>
     fst(
       fire(evaluate(src), (node, extra) =>
-        H.trigger(node, ~event_name, ~extra_fields=extra @ fields)
+        trigger(node, ~event_name, ~extra_fields=extra @ fields)
       ),
     );
   let check_msgs = check(list(Test_Evaluator_Prelude.dhexp_typ));
@@ -1314,7 +1360,7 @@ let event_tests =
               "Div([" ++ attr ++ "], [])",
             ),
             (node, extra) =>
-            H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+            trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
           );
         check(
           list(Test_Evaluator_Prelude.dhexp_typ),
@@ -1370,25 +1416,13 @@ let event_tests =
             {|Input([OnInput(fun s -> s ++ "!"), OnChange(fun s -> s ++ "?")])|},
           );
         let (typed, _) =
-          fire(html, (node, extra) =>
-            H.User_actions.input_text(
-              node,
-              ~text="x",
-              ~extra_event_fields=extra,
-            )
-          );
+          fire(html, (node, extra) => control(node, extra, "oninput", "x"));
         let (changed, _) =
-          fire(html, (node, extra) =>
-            H.User_actions.change(node, ~value="y", ~extra_event_fields=extra)
-          );
+          fire(html, (node, extra) => control(node, extra, "onchange", "y"));
         check(
           list(Test_Evaluator_Prelude.dhexp_typ),
-          /* Typing fires both input and change. */
           "typed",
-          [
-            Test_Evaluator_Prelude.parse_and_evaluate({|"x!"|}),
-            Test_Evaluator_Prelude.parse_and_evaluate({|"x?"|}),
-          ],
+          [Test_Evaluator_Prelude.parse_and_evaluate({|"x!"|})],
           typed,
         );
         check(
@@ -1408,13 +1442,7 @@ let event_tests =
             {|Input([OnInput(fun s -> int_of_string(s) + 1)])|},
           );
         let (typed, _) =
-          fire(html, (node, extra) =>
-            H.User_actions.input_text(
-              node,
-              ~text="x",
-              ~extra_event_fields=extra,
-            )
-          );
+          fire(html, (node, extra) => control(node, extra, "oninput", "x"));
         check(list(Test_Evaluator_Prelude.dhexp_typ), "msgs", [], typed);
       },
     ),
@@ -1433,7 +1461,7 @@ let offset_tests = [
             {|Div([OnClickAt(fun (x, y) -> x * 100 + y)], [])|},
           ),
           (node, extra) =>
-          H.trigger(
+          trigger(
             node,
             ~event_name="onclick",
             ~extra_fields=
@@ -1502,7 +1530,7 @@ let prevented = (html: string, event_name: string): bool => {
       Test_Evaluator_Prelude.parse_and_evaluate(html),
     )
     |> H.unsafe_convert_exn;
-  H.trigger(
+  trigger(
     node,
     ~event_name,
     ~extra_fields=[
@@ -1552,7 +1580,7 @@ let prevent_tests = [
       ~f=src => {
         let (sent, _) =
           fire(Test_Evaluator_Prelude.parse_and_evaluate(src), (node, extra) =>
-            H.trigger(node, ~event_name="onclick", ~extra_fields=extra)
+            trigger(node, ~event_name="onclick", ~extra_fields=extra)
           );
         check(list(Test_Evaluator_Prelude.dhexp_typ), src, [], sent);
       },
@@ -1711,11 +1739,7 @@ let livelit_tests = [
     () => {
       let (sent, stopped) =
         fire(html_view("slider", int_exp(42)), (node, extra) =>
-          H.User_actions.input_text(
-            node,
-            ~text="7",
-            ~extra_event_fields=extra,
-          )
+          control(node, extra, "oninput", "7")
         );
       switch (sent) {
       | [action] =>
@@ -1742,7 +1766,7 @@ let livelit_tests = [
             {|Button([OnClick(7)], [Text("go")])|},
           ),
           (node, extra) =>
-          H.User_actions.click_on(node, ~extra_event_fields=extra)
+          trigger(node, ~event_name="onclick", ~extra_fields=extra)
         );
       check(
         list(Test_Evaluator_Prelude.dhexp_typ),
@@ -1996,35 +2020,10 @@ let arb_value =
 /* A handler may be installed as a property or by addEventListener.
    Send one event to both, as on the page. */
 let event_names = (el: H.element) =>
-  List.dedup_and_sort(
-    ~compare=String.compare,
-    List.map(el.handlers, ~f=((name, _)) => String.drop_prefix(name, 2))
-    @ List.filter_map(el.hooks, ~f=((name, _)) =>
-        String.chop_prefix(name, ~prefix="hazel-event-")
-      ),
-  );
-
-let trigger = (node, el: H.element, name, fields) => {
-  let event_name = "on" ++ name;
-  if (List.Assoc.mem(el.handlers, ~equal=String.equal, event_name)) {
-    H.trigger(node, ~event_name, ~extra_fields=fields);
-  };
-  Option.iter(
-    H.get_hook_value_opt(
-      node,
-      ~name="hazel-event-" ++ name,
-      ~type_id=HazelDOM.listener_id,
-    ),
-    ~f=((_, handle)) => {
-      let e = Js.Unsafe.obj(Array.of_list(fields));
-      Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
-        ~on_exn=raise,
-        e,
-        handle(e),
-      );
-    },
-  );
-};
+  List.filter_map(el.hooks, ~f=((name, _)) =>
+    String.chop_prefix(name, ~prefix="hazel-event-")
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
 
 /* Observe each installed handler, including ones deep in the tree and
    multiple listeners for one event. Keep its position and effects so
@@ -2071,13 +2070,13 @@ let observe = (~holes=false, html) => {
               Js.Unsafe.inject(Js.wrap_callback(() => r := true));
             trigger(
               node,
-              el,
-              name,
-              sample()
-              @ [
-                ("preventDefault", set(prevent)),
-                ("stopPropagation", set(stop)),
-              ],
+              ~event_name="on" ++ name,
+              ~extra_fields=
+                sample()
+                @ [
+                  ("preventDefault", set(prevent)),
+                  ("stopPropagation", set(stop)),
+                ],
             );
             /* Every form also prevents navigation without sending a message,
                and an element that listens to drop prevents dragover. */
@@ -2631,7 +2630,7 @@ let keyed_laws = {
     | n => "k" ++ Int.to_string(n)
     };
   let list = Exp.list_lit(~ty=Typ.unknown(Internal));
-  let view = (dom, order) => {
+  let view = (dom, order, generation) => {
     let on = (event, n) =>
       Exp.ap(Forward, Exp.constructor(event, None), Exp.int(n));
     let row = n =>
@@ -2640,7 +2639,15 @@ let keyed_laws = {
         Exp.ap(
           Forward,
           Exp.constructor("Input", None),
-          list([on("OnFocus", n), on("OnBlur", n)]),
+          list([
+            on("OnFocus", n),
+            on("OnBlur", n),
+            Exp.ap(
+              Forward,
+              Exp.constructor("OnChange", None),
+              Exp.fn(Pat.var("s"), Exp.int(generation + n), None, None),
+            ),
+          ]),
         ),
       ]);
     HazelDOM.render(
@@ -2667,7 +2674,7 @@ let keyed_laws = {
           Virtual_dom.Vdom.Effect.Ignore;
         },
       };
-      let previous = view(dom, List.range(0, n));
+      let previous = view(dom, List.range(0, n), 100);
       let app = Node.to_dom_js_of_ocaml(Node.div([]));
       let root = Node.to_dom_js_of_ocaml(previous);
       let _: unit =
@@ -2682,7 +2689,9 @@ let keyed_laws = {
           },
         );
       Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
-      let patch = Node.Patch.create(~previous, ~current=view(dom, order));
+      Js.Unsafe.set(old[focus], "dirty", Js._true);
+      let patch =
+        Node.Patch.create(~previous, ~current=view(dom, order, 200));
       let next = Node.Patch.apply_js_of_ocaml(patch, root);
       let messages = label =>
         check(
@@ -2719,13 +2728,11 @@ let keyed_laws = {
           Js.Unsafe.get(FakePage.document(), "activeElement"),
         ),
       );
-      let _: unit =
-        Js.Unsafe.meth_call(
-          old[focus],
-          "dispatchEvent",
-          [|Js.Unsafe.pure_js_expr("({type: 'blur'})")|],
-        );
-      messages("one for leaving the field later", [Exp.int(focus)]);
+      let _: unit = Js.Unsafe.meth_call(old[focus], "blur", [||]);
+      messages(
+        "commit once to the current view, then blur",
+        [Exp.int(200 + focus), Exp.int(focus)],
+      );
       true;
     });
   let cases = {
@@ -2736,7 +2743,7 @@ let keyed_laws = {
   QuickAndSlow.law(
     ~quick=40,
     ~count=300,
-    "every permutation keeps the page object of each key, text and focus, silently",
+    "every permutation keeps identity, text and focus and commits once on blur",
     QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
     reordering,
   )
@@ -2819,6 +2826,71 @@ let equal_key_tests =
   );
 
 let other_event_tests = [
+  test_case("a detached control no longer sends clicks", `Quick, () =>
+    with_page(() => {
+      module Node = Virtual_dom.Vdom.Node;
+      let sent = ref([]);
+      let dom: HazelDOM.t = {
+        inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      };
+      let previous =
+        HazelDOM.render(
+          dom,
+          Test_Evaluator_Prelude.parse_and_evaluate("Input([OnClick(1)])"),
+        );
+      let el = Node.to_dom_js_of_ocaml(previous);
+      let click = () => {
+        let _: unit =
+          Js.Unsafe.meth_call(
+            el,
+            "dispatchEvent",
+            [|Js.Unsafe.pure_js_expr("({type:'click'})")|],
+          );
+        ();
+      };
+      click();
+      ignore(
+        Node.Patch.apply_js_of_ocaml(
+          Node.Patch.create(~previous, ~current=Node.div([])),
+          el,
+        ),
+      );
+      click();
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "only the mounted click",
+        [int_exp(1)],
+        sent^,
+      );
+    })
+  ),
+  test_case(
+    "a control in an editable host sends its value once, in attribute order",
+    `Quick,
+    () => {
+      let html =
+        view_with(
+          {|OnInput(fun s -> s), On("input", fun e -> "general " ++ e.value)|},
+        );
+      let target =
+        Js.Unsafe.obj([|
+          ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+          ("value", Js.Unsafe.inject(Js.string("ok"))),
+          ("isContentEditable", Js.Unsafe.inject(Js._true)),
+        |]);
+      let (sent, _, _) =
+        dispatch(html, "input", [("target", Js.Unsafe.inject(target))]);
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "messages",
+        IdTagged.FreshGrammar.Exp.[string("ok"), string("general ok")],
+        sent,
+      );
+    },
+  ),
   test_case(
     "A missing client coordinate stays zero",
     `Quick,

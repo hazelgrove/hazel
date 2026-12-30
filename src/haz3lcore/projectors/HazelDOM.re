@@ -165,58 +165,15 @@ module Listener =
 
 let listener_id = Listener.For_testing.type_id;
 
-let hook = (name, f) =>
-  Attr.create_hook("hazel-event-" ++ name, Listener.create((name, f)));
-
 /* While a keyed list is patched. A row that is moved loses focus and gets
    it back, which is no news to the program: a message for it could move the
    rows again, without end. */
 let moving = ref(false);
 
-/* Use virtual_dom's handlers where the editor already uses them, and
-   addEventListener for events without a corresponding property. */
 let listen = (name, f) => {
   let handle = evt =>
     moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt));
-  switch (name) {
-  | "click" => Attr.on_click(handle)
-  | "dblclick" => Attr.on_double_click(handle)
-  | "mouseenter" => Attr.on_mouseenter(handle)
-  | "mouseleave" => Attr.on_mouseleave(handle)
-  | "focus" => Attr.on_focus(handle)
-  | "blur" => Attr.on_blur(handle)
-  | "submit" => Attr.on_submit(handle)
-  | "mousedown" => Attr.on_mousedown(handle)
-  | "mouseup" => Attr.on_mouseup(handle)
-  | "mousemove" => Attr.on_mousemove(handle)
-  | "keydown" => Attr.on_keydown(handle)
-  | "keyup" => Attr.on_keyup(handle)
-  | _ => hook(name, handle)
-  };
-};
-
-/* virtual_dom reads input and change only from form controls. A
-   contenteditable host instead reports its textContent. */
-let text_handler = (name, control, dom, handler) => {
-  let editable = evt => {
-    open Js_of_ocaml;
-    let target = Js.Unsafe.get(evt, "target");
-    if (Js.Opt.test(target)
-        && Js.to_bool(Js.Unsafe.get(target, "isContentEditable"))) {
-      send(
-        dom,
-        name,
-        handler,
-        HazelDOMEvent.payload(Value, Js.Unsafe.inject(evt)),
-      );
-    } else {
-      Effect.Ignore;
-    };
-  };
-  Attr.many([
-    control((_, text) => send(dom, name, handler, Exp.string(text))),
-    hook(name, editable),
-  ]);
+  Attr.create_hook("hazel-event-" ++ name, Listener.create((name, handle)));
 };
 
 let named_event =
@@ -231,10 +188,6 @@ let named_event =
           ? Effect.Many([Effect.Prevent_default, msg]) : msg;
       },
     )
-  | Some(Value) =>
-    String.equal(name, "input")
-      ? text_handler(name, Attr.on_input, dom, handler)
-      : text_handler(name, Attr.on_change, dom, handler)
   | Some(kind) =>
     listen(name, evt =>
       send(dom, name, handler, HazelDOMEvent.payload(kind, evt))
@@ -579,7 +532,7 @@ let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
     tag,
     ~attrs=
       String.Caseless.equal(tag, "form")
-        ? attrs @ [Attr.on_submit(_ => Effect.Prevent_default)] : attrs,
+        ? attrs @ [listen("submit", _ => Effect.Prevent_default)] : attrs,
     kids,
   );
 
@@ -647,6 +600,49 @@ let kids_namespace = (~attrs=?, ns: namespace, tag: string): namespace =>
   | Html => ns
   };
 
+/* Removing a focused input commits an edit even when we immediately
+   restore focus. Catch that change during the patch, then deliver one
+   bubbling change to the current view before the real blur. A further
+   native change supersedes it, including one during a second move. */
+let watch_change = field => {
+  open Js_of_ocaml;
+  let changed = ref(None);
+  let listeners = ref([]);
+  let clear = () => {
+    List.iter(listeners^, ~f=Dom_html.removeEventListener);
+    listeners := [];
+  };
+  let capture = (name, f) => {
+    let id =
+      Dom_html.addEventListenerWithOptions(
+        field,
+        Dom.Event.make(name),
+        ~capture=Js._true,
+        Dom.handler(e => {
+          f(e);
+          Js._true;
+        }),
+      );
+    listeners := [id, ...listeners^];
+  };
+  capture("change", e => changed := Some(e));
+  () => {
+    clear();
+    Option.iter(
+      changed^,
+      ~f=change => {
+        capture("change", _ => clear());
+        capture("blur", _ =>
+          if (! moving^) {
+            clear();
+            ignore(field##dispatchEvent(change));
+          }
+        );
+      },
+    );
+  };
+};
+
 /* A keyed move in virtual_dom removes the child, then reinserts the
    same object. Removal leaves focus on the body, or on the root of the
    app, where Bonsai at once puts a focus that is lost. Give it back only
@@ -656,10 +652,21 @@ let patch_with_focus =
   open Js_of_ocaml;
   let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
   let before = active();
+  let finish =
+    Option.bind(before, ~f=field
+      /* Nested patches are already covered by the outer watcher. */
+      =>
+        ! moving^ && Js.to_bool(el##contains((field :> Js.t(Dom.node))))
+          ? Some(watch_change(field)) : None
+      );
   let outer = moving^;
   moving := true;
   Exn.protect(
-    ~finally=() => moving := outer,
+    ~finally=
+      () => {
+        moving := outer;
+        Option.iter(finish, ~f=f => f());
+      },
     ~f=
       () => {
         let el = Node.Patch.apply_js_of_ocaml(patch, el);
