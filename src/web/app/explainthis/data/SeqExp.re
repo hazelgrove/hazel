@@ -11,7 +11,7 @@ let seq_basic_exp_ex = {
 let seq_test_exp_ex = {
   sub_id: SeqTest,
   term: mk_example("test true end; 3"),
-  message: "The left expression is evaluated and recorded as a passing test because the body of the test is true. Then the right expression is evalautes to 3.",
+  message: "The left expression is evaluated and recorded as a passing test because the body of the test is true. Then the right expression evaluates to 3.",
 };
 let exp1 = exp("e1");
 let exp2 = exp("e2");

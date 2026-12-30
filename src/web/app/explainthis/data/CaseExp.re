@@ -5,7 +5,7 @@ open ExplainThisForm;
 let case_example_wild_simple = {
   sub_id: CaseWildSimple,
   term: mk_example("case 1 \n| 2 => 3 \n| _ => 4 \nend"),
-  message: "The scrutinee of the case expression is 1. Since the scrutinee does not match the the first pattern 2. Since the scrutinee does match the second pattern which is a wildcard, the second branch is taken. The whole expression evaluates to the second clause 4.",
+  message: "The scrutinee of the case expression is 1. It does not match the first pattern 2, but matches the second pattern, which is a wildcard, so the second branch is taken. The whole expression evaluates to 4.",
 };
 let case_example_wild_tuple = {
   sub_id: CaseWildTuple,

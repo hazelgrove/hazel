@@ -12,7 +12,7 @@ Hazel implements a version of the live literals (livelits) mechanism described i
 
 A livelit is a live GUI widget which can be inserted into expressions and generates code by expansion to an expression of some given type. To invoke a livelit, insert the name of the livelit (always prefixed with ^) then press space.
 
-Each livelit maintains an internal model, which we do not intend clients of the livelit to interact with. When testing a livelit you've created, you can unproject the livelit (by clicking the button on the bottom right of the Hazel UI) and edit this internal model directly.
+Each livelit maintains an internal model, which we do not intend clients of the livelit to interact with. When testing a livelit you've created, you can unproject it (by choosing **Remove Livelit** in the right-click menu) and edit this internal model directly.
 
 Livelits live in the typing context, so they can be viewed using the context inspector, but currently there is no way to add new user-defined livelits.
 
@@ -41,8 +41,8 @@ module type BuiltinLivelit = {
   // Expansion type and related conversions
   type expansion_t;
   let hazel_expansion_t: TermBase.Typ.t; // defines the type of expansion_exp
-  let expansion_f: model_t => expansion_t;
-  let expansion_to_hazel: expansion_t => expansion_exp;
+  let expand: model_t => expansion_t;
+  let expand_to_hazel: expansion_t => expansion_exp;
 
   // Actions that update the model
   type action_t;
@@ -52,10 +52,10 @@ module type BuiltinLivelit = {
   let update: (action_t, model_t) => model_t;
 
   // View/rendering function
-  let view: (model_t, action_t => Ui_effect.t(unit)) => node_or_list;
+  let view: (model_t, action_t => Ui_effect.t(unit)) => Virtual_dom.Vdom.Node.t;
 
   // Size specification
-  let size: ProjectorCore.Shape.t;
+  let size: ProjectorShape.t;
 };
 ```
 
@@ -65,8 +65,8 @@ After creating a module that implements the `BuiltinLivelit` interface, add it t
 
 ```reasonml
 let livelits: list(raw_livelit) =
-  [(module Slider), (module Emotion), (module YourNewLivelit)]
-  |> List.map(raw_of_builtin);
+  [(module Slider), (module Emotion), (module Js), (module YourNewLivelit)]
+  |> List.map(~f=raw_of_builtin);
 ```
 
 ## Styling Livelits

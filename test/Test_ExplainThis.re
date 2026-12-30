@@ -1148,6 +1148,42 @@ let explanations = [
     "^^fold(_)",
     "Not a type or type operator",
   ),
+  (
+    "labeled-argument function",
+    "fun (a=b) -> b",
+    "fun (a=b) -> b",
+    "A function with one labeled argument. An argument with [*label*](a) (or an unlabeled argument) is matched against [*parameter*](b) in the function [*body*](b).",
+  ),
+  (
+    "function-definition let",
+    "let f(x) = x + 1 in f(2)",
+    "let f(x) = x + 1 in f(2)",
+    "Defines a [*function*](f) with [*argument pattern*](x), whose body is the [*definition*](x + 1).",
+  ),
+  (
+    "invalid type parameter",
+    "type T(1) = Int in 1",
+    "1",
+    "A type parameter must be a name, such as `a`.",
+  ),
+  (
+    "string literal",
+    {|"hi"|},
+    {|"hi"|},
+    {|A string literal. Any character except a double quote (`"`) can be used.|},
+  ),
+  (
+    "dot expression",
+    "(x=1).x",
+    "(x=1).x",
+    "Projects the [*label*](x) from the [*tuple*]((x=1)), list of tuples, or module.",
+  ),
+  (
+    "dot type",
+    "type P = (a=Int) in let x : P.a = 1 in x",
+    "P.a",
+    "Projects a type member from a module or labeled tuple type: the right side names a type alias of the module or a label of the tuple type.",
+  ),
 ];
 
 let explanation_case = ((name, src, at, expected)) =>
@@ -1990,6 +2026,87 @@ let tests = (
     pairing_case,
     parameterized_types_vdom_case,
     invalid_type_name,
+    Alcotest.test_case(
+      "an invalid type parameter uses Markdown so backticks render as code",
+      `Quick,
+      () => {
+        let decisions =
+          Id.Map.data(info_map_of("type T(1) = Int in 1"))
+          |> List.filter_map(~f=(info: Info.t) =>
+               switch (info) {
+               | InfoTPat({ user_term: { term: Invalid(_), _ }, _ }) =>
+                 Some(ET.decide(~docs, ~indicated=None, Some(info)))
+               /* Only the invalid type parameter is of interest. */
+               | _ => None
+               }
+             );
+        let rendered =
+          List.map(
+            decisions,
+            ~f=
+              fun
+              | ET.Markdown(s) => "Markdown:" ++ s
+              | ET.Prose(s) => "Prose:" ++ s
+              | ET.Doc(_) => "Doc"
+              | ET.DrvSyntax(_) => "DrvSyntax"
+              | ET.NoDoc => "NoDoc",
+          );
+        Alcotest.(check(list(string)))(
+          "invalid type parameter decision",
+          ["Markdown:A type parameter must be a name, such as `a`."],
+          rendered,
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "boolean OR examples have no static errors",
+      `Quick,
+      () => {
+        let info_map = info_map_of("true || false");
+        let examples =
+          Id.Map.data(info_map)
+          |> List.filter_map(~f=(info: Info.t) =>
+               switch (info) {
+               | InfoExp({
+                   user_term: { term: BinOp(Bool(Or), _, _), _ },
+                   _,
+                 }) =>
+                 switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+                 | ET.Doc(d) => Some(d.form.examples)
+                 | ET.NoDoc
+                 | ET.Prose(_)
+                 | ET.Markdown(_)
+                 | ET.DrvSyntax(_) => None
+                 }
+               /* Only the boolean OR expression is of interest. */
+               | _ => None
+               }
+             )
+          |> List.concat;
+        Alcotest.(check(bool))(
+          "at least one example",
+          true,
+          !List.is_empty(examples),
+        );
+        List.iter(
+          examples,
+          ~f=(ex: Web.ExplainThisForm.example) => {
+            let seg = Lazy.force(ex.term);
+            let term =
+              MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+            let errors =
+              Id.Map.data(statics(term))
+              |> List.filter(~f=Info.is_error)
+              |> List.length;
+            Alcotest.(check(int))(
+              Web.ExplainThisForm.show_example_id(ex.sub_id),
+              0,
+              errors,
+            );
+          },
+        );
+      },
+    ),
     signature_module_item,
     ...type_name_cases
        @ List.map(~f=golden_case, corpus)

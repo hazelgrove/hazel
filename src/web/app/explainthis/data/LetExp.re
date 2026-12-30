@@ -35,7 +35,7 @@ let let_bool_ex = {
 let let_str_ex = {
   sub_id: Let(StrLit),
   term: mk_example("let \"abc\" = \"abc\" in \n2"),
-  message: "The true is thrown away, so the expression evaluates to 2.",
+  message: "The \"abc\" is thrown away, so the expression evaluates to 2.",
 };
 let let_triv_ex = {
   sub_id: Let(Triv),
@@ -742,10 +742,10 @@ let let_funap_exp = (~def_id: Id.t, ~x_id: Id.t, ~arg_id: Id.t): form => {
     Some((Piece.id(let_funap_exp_ap), [pat_fun, mk_ap_pat([[pat_arg]])])),
   explanation:
     sprintf(
-      "The only values for the [*definition*](%s) that match the *pattern* are the [*function*](%s) where the *argument* matches the [*argument pattern*](%s).",
-      Id.to_string(def_id),
+      "Defines a [*function*](%s) with [*argument pattern*](%s), whose body is the [*definition*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
+      Id.to_string(def_id),
     ),
   examples: [let_funap_ex],
 };

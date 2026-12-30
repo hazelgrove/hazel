@@ -8,7 +8,8 @@ The Hazel CLI is a command-line interface for working with Hazel programs. It pr
 - **Format Hazel Code**: Reconstruct Hazel code from its abstract syntax tree (AST), using tylr to ensure syntactic correctness. Comments and refractor trigger syntax are preserved; original whitespace is replaced with structured formatting.
 - **Static Analysis**: Perform static analysis on Hazel code to identify and report errors (with Rust-style source locations). Optionally also report warnings such as unused variables.
 - **Grade Submissions**: Grade an exported submission JSON and emit either the raw grading data as JSON (`grade-json`) or a human-readable text report (`grade-report`).
-- **Slide tooling**: List, decode, and encode the documentation slides linked into the binary, so they can be edited as plaintext and re-emitted as `.ml` modules.
+- **Run Tests & Probes**: Run in-program `test` assertions (`test`) or display inline probe values (`probe`).
+- **Tutorial Tooling**: Decode tutorial lessons to `.hzt` text (`tutorial-decode`) and round-trip-verify them (`tutorial-verify`). Documentation slides are committed directly as `.hz` files under `hazel-programs/docs/`.
 
 ## Usage
 The Hazel CLI can be invoked from the command line using the `hazel` script located in the root of the repository. The script accepts various commands and options to perform different tasks.
@@ -45,7 +46,7 @@ To format a Hazel program, use the `format` command followed by the path to the 
 ```sh
 $ ./hazel format path/to/hazel_file.hz
 ```
-This command will reformat the Hazel code, inserting line breaks to fit within a target width (`-w`/`--width`, default 60). Comments are preserved, but original whitespace is replaced with structured formatting. Manual refractors written with `^^probe(...)` / `^^statics(...)` trigger syntax round-trip through the formatter. Implicit operand holes (convex Grout) are rendered using the marker character set by `--implicit-hole` (default `¿`), and operator holes (concave Grout, as in `1 ⧖ 2`) always as `⧖`; see [Slides — round-trip](#round-tripping-a-slide-through-the-formatter) for why a marker is needed.
+This command will reformat the Hazel code, inserting line breaks to fit within a target width (`-w`/`--width`, default 80). Comments are preserved, but original whitespace is replaced with structured formatting. Manual refractors written with `^^probe(...)` / `^^statics(...)` trigger syntax round-trip through the formatter. Implicit operand holes (convex Grout) are rendered using the marker character set by `--implicit-hole` (default `¿`), and operator holes (concave Grout, as in `1 ⧖ 2`) always as `⧖`.
 
 You can also use `-` instead of a file path to read from standard input. For example:
 

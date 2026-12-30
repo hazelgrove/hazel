@@ -32,7 +32,7 @@ end
 ```
 
 ### Option
-`Option` is the built-in constructor for "maybe a value": `Some(value)` or `None`.
+`Option(a)` is the built-in type for "maybe a value", with constructors `Some(value)` and `None`.
 ```hazel
 case Some(7)
 | Some(n) => n

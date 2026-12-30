@@ -159,7 +159,7 @@ None
   * For tables where the schema is the incorrect length static errors are added onto each row showing the type
     inconsistency between the schema type and the row type.
     * If extraneous columns are present, the error is localized to the column label and an error is placed 
-      * e.g. `favorite color is not part of expected labels: name, age`.
+      * e.g. ``Invalid label: `favorite color` is not part of the expected labels: name, age``.
     * If there is a cell of the wrong type, the error is localized to the cell and an inconsistent type error is placed 
       * e.g. `String inconsistent with expected type Int for label age`
 
@@ -169,11 +169,11 @@ localization and message.
 
 * `midFinal`
   * Localizes the error to the column selection `mid` in the editor.
-  * Message: `Label mid not found in tuple's labels: name age quiz1 quiz2 midterm quiz3 quiz4 final`
+  * Message: `Label mid not found in tuple's labels: name, age, quiz1, quiz2, midterm, quiz3, quiz4, final`
 * `blackAndWhite`
   * Localizes the error to the column selection `black and white` in the editor.
   * Message: 
-```Label `black and white` not found in tuple's labels: get_acne red black white green yellow brown orange pink purple```
+```Label `black and white` not found in tuple's labels: get_acne, red, black, white, green, yellow, brown, orange, pink, purple```
 * `pieCount`
   * Localizes the error to the column selection `true` and `get_acne` in the editor.
   * The error messages are similar to above
@@ -182,7 +182,7 @@ localization and message.
   * The error messages are similar to above
 * `favoriteColor`
   * Localizes the error to the column selection `favorite color` in the editor.
-  * The error message: `String is inconsistent with expected type Bool`
+  * The error message: `String inconsistent with expected type Bool`
 * `brownJellybeans`
   * The first version provides no feedback on the error as it uses the string column name.
   * The second version localizes the error to the column selection, `color` with an error message similar to above.
@@ -190,7 +190,7 @@ localization and message.
   * Localizes an error to the column selection `last_name` in the editor
   * Localizes another error to the tuple extension saying the resulting row's type is inconsistent since
     `department_name` is an `Int` but the expected type is `String`
-  * The error messages: `Label last_name not found in tuple's labels: department_id department_name` and
+  * The error messages: `Label last_name not found in tuple's labels: department_id, department_name` and
     `(last_name=String, department_id=OptInt, department_name=Int) inconsistent with expected type (last_name=String, department_id=OptInt, department_name=String)`
 
 

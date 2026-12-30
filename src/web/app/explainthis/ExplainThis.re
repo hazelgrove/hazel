@@ -1840,11 +1840,9 @@ let decide =
             /* Only that mark is sought. */
             | _ => false,
         );
-      Prose(
-        is_parameter
-          ? "A type parameter must be a name, such as `a`."
-          : "This is not a valid type name.",
-      );
+      is_parameter
+        ? Markdown("A type parameter must be a name, such as `a`.")
+        : Prose("This is not a valid type name.");
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) =>

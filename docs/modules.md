@@ -20,6 +20,7 @@ Modules are introduced with curly braces `{ }` containing semicolon-separated it
 
 - **`let` binding**: `let pat = exp` — binds a value
 - **`type` alias**: `type T = typ` — introduces a type alias
+- **`module` binding**: `module M = exp` — binds a nested module (allows capitalized names)
 - **Bare expression**: Any expression, useful for `test` assertions and side effects
 
 ### Module Type Annotations (Signatures)
@@ -441,4 +442,4 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | File                           | What                                                                                    |
 | ------------------------------ | --------------------------------------------------------------------------------------- |
 | `src/web/app/explainthis/data/DotTyp.re` | Explain-this content for type-level dot projection (`M.T`) |
-| `src/web/init/docs/Modules.ml` | In-editor doc slide with 26 examples covering construction, signatures, and limitations |
+| `hazel-programs/docs/reference/modules.hz` | In-editor doc slide with 25 examples covering construction, signatures, and limitations |

@@ -163,7 +163,7 @@ let tuple_extension_exp = (~x_id: Id.t, ~y_id: Id.t): form => {
         ),
       message: {|Combines a partially labeled tuple representing a user with another tuple containing new and overlapping fields.
         The `age` and `active` labels are updated, and a new label `department` is added. The unlabeled string "Engineer" is
-        added in order after the original unlabeled "Alice".|},
+        appended after the first tuple's fields.|},
     },
   ],
 };

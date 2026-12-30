@@ -39,7 +39,7 @@ let dot_exp_form = (~lab_id: Id.t, ~tup_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "The [*label*](%s) is being projected from the [*tuple*](%s).",
+      "Projects the [*label*](%s) from the [*tuple*](%s), list of tuples, or module.",
       Id.to_string(lab_id),
       Id.to_string(tup_id),
     ),
