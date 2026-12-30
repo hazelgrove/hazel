@@ -46,6 +46,8 @@ let type_text:
     ~auto_indent: bool=?,
     /* Keep the preceding token separate. */
     ~apart: bool=?,
+    /* The token to the right when this paste began. */
+    ~right_token: Tile.t=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
     list(string),

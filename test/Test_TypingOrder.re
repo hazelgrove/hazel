@@ -882,6 +882,8 @@ let after_key = (text, i, d: Util.Direction.t): string =>
   | Right => text
   };
 
+let opening_bracket = QCheck.Gen.oneof_list(["(", "[", "{"]);
+
 let closing =
   fun
   | "(" => ")"
@@ -1834,7 +1836,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
             >|= (then_ => Folded(from, until, then_));
           },
         ),
-        here(oneof_list(["(", "[", "{"]) >|= (c => Wrap(from, until, c))),
+        here(opening_bracket >|= (c => Wrap(from, until, c))),
         return((text, Cut(from, until))),
         here(
           {
@@ -2128,7 +2130,7 @@ let action_sequence = ((root, text, actions)) => {
    Offsets are those of the current text, so reuse steps and its oracle. */
 let gen_history = {
   open QCheck.Gen;
-  let* bracket = oneof_list(["(", "[", "{"]);
+  let* bracket = opening_bracket;
   let* word = oneof_list(["a", "x", "y"]);
   let* digit = oneof_list(["1", "2", "3"]);
   let* binder = oneof_list(["fun", "fix"]);
@@ -4629,6 +4631,12 @@ let probe_edit = {
     oneof_list(["let x=1 in", "if(true)then", "if false then 0 else"]);
   oneof_weighted([
     (3, pure((prefix, target, i, actions))),
+    /* A pasted name first joins the probed word, then the bracket
+       separates them again, all in a single edit. */
+    (
+      1,
+      opening_bracket >|= (b => (prefix, atom, 0, [Action.Paste("a" ++ b)])),
+    ),
     (1, pure((keyword, "(" ++ atom ++ ")", 1, keys("a")))),
   ]);
 };
@@ -4660,6 +4668,29 @@ let probe_is_on_operand = (prefix, target, z) => {
   || QCheck.Test.fail_reportf("probe_is_on_operand: %s in %s", now, saved);
 };
 
+/* A bracket at the end of a paste separates the pasted name from the
+   original operand, which keeps its id. */
+let paste_keeps_operand = (prefix, target, i, actions, id, z) =>
+  switch (i, actions) {
+  | (0, [Action.Paste(s)])
+      when Token.is_opening_bracket(String.suffix(s, 1)) =>
+    let before = prefix ++ s;
+    let now = reading(Zipper.zip(z));
+    String.equal(now.text, before ++ target)
+    && List.exists(now.tokens, ~f=t =>
+         t.at == String.length(before)
+         && String.equal(t.word, target)
+         && Id.equal(t.tile, id)
+       )
+    || QCheck.Test.fail_reportf(
+         "paste_keeps_operand: %s in %s",
+         target,
+         now.text,
+       );
+  | _ => true
+  };
+
+/* Editing a probed operand gives the same code and keeps the probe on it. */
 let compare_probe_edit = ((prefix, target, i, actions)) => {
   let z = enter(Typed, Zipper.init(), prefix ++ target);
   let id =
@@ -4669,7 +4700,7 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
       Zipper.generalized_neighbor(Left, z) |> Option.value_exn |> Piece.id;
     };
   let z = move_to(String.length(prefix) + i, z);
-  let (_, final) =
+  let (bare, final) =
     List.fold(
       actions,
       ~init=(z, Zipper.add_manual(id, Probe, z)),
@@ -4703,6 +4734,8 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
          Test_RoundtripFuzz.show_actions(actions),
        )
   )
+  && paste_keeps_operand(prefix, target, i, actions, id, bare)
+  && paste_keeps_operand(prefix, target, i, actions, id, final)
   && probe_is_on_operand(prefix, target, final);
 };
 

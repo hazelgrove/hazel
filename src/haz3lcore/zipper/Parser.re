@@ -23,6 +23,9 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   | _ => ()
   };
 
+/* Typing can join tokens across a hole with no space. */
+let skip_gaps = List.drop_while(~f=Piece.is_gap);
+
 /* Would splicing [text] at the caret merge with a neighboring token
    (e.g. pasting `+2` right after `x1`), as if typed there? Shared by the
    segment-cache paste, the FastParse paste gate and the splice-paste gate. A whole-piece
@@ -38,15 +41,9 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
-    /* Typed, it would join what is on the other side of a hole too, where that
-       is all there is between them. */
     let z =
       Zipper.update_siblings(
-        ((l, r)) =>
-          (
-            List.rev(l) |> List.drop_while(~f=Piece.is_gap) |> List.rev,
-            List.drop_while(r, ~f=Piece.is_gap),
-          ),
+        ((l, r)) => (List.rev(l) |> skip_gaps |> List.rev, skip_gaps(r)),
         z,
       );
     let left =
@@ -188,6 +185,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
 let type_keys =
     (
       ~loading,
+      ~right_token,
       ~name: string,
       ~root,
       ~last: string,
@@ -200,6 +198,7 @@ let type_keys =
       Settle.type_text(
         ~loading,
         ~auto_indent=false,
+        ~right_token?,
         ~apart=is_apart(~loading, ~last, z, cs),
         [String.concat(keys)],
         z,
@@ -616,15 +615,21 @@ let read =
       ~within_budget=() => true,
       ~min_segment_size,
       ~root,
-      z,
+      z: Zipper.t,
       str,
     ) => {
+  /* The first letters of a paste can briefly join the word to its right. */
+  let right_token =
+    switch (z.caret, skip_gaps(snd(z.relatives.siblings))) {
+    | (Outer, [Tile(t), ..._]) when Tile.arity(t) == 1 => Some(t)
+    | _ => None
+    };
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~loading, ~right_token, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If

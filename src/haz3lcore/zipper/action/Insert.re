@@ -420,7 +420,15 @@ let read_on = (z: t, ~root): t => {
  * single-character token (or grout) in the middle, which Settle joins to the
  * right part if it can. */
 let split =
-    (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
+    (
+      ~auto_indent: bool,
+      ~right_token,
+      z: t,
+      char: string,
+      idx: int,
+      t: Token.t,
+      ~root,
+    )
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
@@ -439,6 +447,17 @@ let split =
   let l = joined ? prefix : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
+  /* Pasting `a(` before `x` first makes `ax`. When the split restores
+     the original token, its id (and probe) belongs on the right. */
+  let (left_id, right_id) =
+    switch (right_token) {
+    | Some(old: Tile.t)
+        when Id.equal(old.id, id) && Tile.has_label(old, [r]) => (
+        Id.mk(),
+        id,
+      )
+    | _ => (id, Id.mk())
+    };
   let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
   let z =
     /* If both are leading expanders and r is not a delimiter of l (as `test`
@@ -448,8 +467,8 @@ let split =
     && Form.Expansion.is_leading(r)
     && !List.mem(label, r, ~equal=String.equal)
       ? z
-        |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
-        |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+        |> insert_shard(~auto_indent, ~id=right_id, ~d=Right, r)
+        |> insert_shard(~auto_indent, ~id=left_id, ~d=Left, l)
       : {
         let put_down = (d, ~id, t, z) =>
           insert_shard_core(
@@ -470,8 +489,8 @@ let split =
                );
         let left =
           is_pair
-            ? put_down(Left, ~id, l, z)
-            : insert_shard(~auto_indent, ~id, ~d=Left, l, z);
+            ? put_down(Left, ~id=left_id, l, z)
+            : insert_shard(~auto_indent, ~id=left_id, ~d=Left, l, z);
         if (Form.Expansion.is_leading(l)
             && List.length(label) > 2
             && List.mem(label, r, ~equal=String.equal)) {
@@ -479,12 +498,12 @@ let split =
            * it can from what follows before the two are put together: with the
            * right one in its place, it can stand around the caret, and what
            * follows is out of its reach (the `else` of `ifthen a else 1`). */
-          left |> put_down(Right, ~id=Id.mk(), r) |> Zipper.rescan;
+          left |> put_down(Right, ~id=right_id, r) |> Zipper.rescan;
         } else {
           /* A form that waits for the right one takes it before what follows:
            * in `let xin a, b = a`, the `let` gets the `in`, not the `=` after
            * it. */
-          left |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+          left |> insert_shard(~auto_indent, ~id=right_id, ~d=Right, r);
         };
       };
   /* The character reads what the halves make: which form it opens
@@ -762,7 +781,7 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
 
 /* Inserting a wrapped selection follows the same rule as typing at an
    inner caret. In particular, #b# inside "ac" is still one string. */
-let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
+let insert_inside = (~auto_indent, ~right_token=?, z, text, idx, t, ~root) => {
   let (before, after) = Token.split_nth(t, idx);
   let prefix = before ++ text;
   let new_token = prefix ++ after;
@@ -772,7 +791,7 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
     |> replace_shard_inplace(Right, new_token, ~root);
   } else {
-    split(~auto_indent, z, text, idx, t, ~root);
+    split(~auto_indent, ~right_token, z, text, idx, t, ~root);
   };
 };
 
@@ -831,7 +850,9 @@ let try_wrap_selection =
     None;
   };
 
-let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+let go =
+    (~auto_indent: bool, ~apart, ~right_token, char: string, z: t, ~root)
+    : option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -878,7 +899,7 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
         } else {
           char;
         };
-      insert_inside(~auto_indent, z, char, idx, t, ~root);
+      insert_inside(~auto_indent, ~right_token?, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
     | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
     };
@@ -888,7 +909,14 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
 let go =
-    (~auto_indent: bool=true, ~apart=false, char: string, z: t, ~root)
+    (
+      ~auto_indent: bool=true,
+      ~apart=false,
+      ~right_token=?,
+      char: string,
+      z: t,
+      ~root,
+    )
     : option(t) => {
   let char =
     switch (char, z.caret, Zipper.caret_token(z)) {
@@ -899,5 +927,5 @@ let go =
     | ("\t", _, _) => Token.space
     | _ => char
     };
-  go(~auto_indent, ~apart, char, z, ~root);
+  go(~auto_indent, ~apart, ~right_token, char, z, ~root);
 };
