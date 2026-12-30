@@ -303,6 +303,22 @@ let variable_tests = (
       ~code="type Ints = [Int] in let num = 1 in let xs : Ints = nu¦",
       ~expect=Some("m::"),
     ),
+    tydi_test(
+      ~name="Pattern co-ctx does not suggest sibling-bound tuple variable",
+      ~code="let (ab¦, abc) = (1, 2) in abc",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Pattern co-ctx does not suggest sibling-bound cons variable",
+      ~code="let ab¦ :: abc = [1, 2] in abc",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name=
+        "Pattern co-ctx still suggests unbound variable with other sibling",
+      ~code="let (ab¦, xyz) = (1, 2) in abc",
+      ~expect=Some("c"),
+    ),
   ],
 );
 

@@ -3965,8 +3965,9 @@ and upat_to_info_map =
       // the co-ctx of the pattern's scope
       ~co_ctx,
       ~ancestors: Info.ancestors,
-      /* The variables the whole pattern binds more than once. Not given for a
-         whole pattern, only for a part of one. */
+      /* The variables the whole pattern binds, and those it binds more than
+         once. Not given for a whole pattern, only for a part of one. */
+      ~pattern_bindings: option(list(Var.t))=?,
       ~duplicate_bindings: option(list(Var.t))=?,
       ~ana: Typ.t=Unknown(Internal) |> Typ.temp,
       ~under_ascription: bool=false,
@@ -3997,10 +3998,18 @@ and upat_to_info_map =
     : (Info.pat, Pat.t, Map.t) => {
   let (term, rewrap) = Pat.unwrap(upat);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
-  let duplicate_bindings =
-    switch (duplicate_bindings) {
-    | Some(names) => names
-    | None => Pat.get_duplicate_bindings(upat)
+  let (pattern_bindings, duplicate_bindings) =
+    switch (pattern_bindings, duplicate_bindings) {
+    | (Some(all), Some(dups)) => (all, dups)
+    | _ =>
+      let all = Pat.bound_vars(upat);
+      let dups =
+        switch (duplicate_bindings) {
+        | Some(names) => names
+        | None =>
+          List.filter(all, ~f=b => List.count(all, ~f=String.equal(b)) > 1)
+        };
+      (Option.value(pattern_bindings, ~default=all), dups);
     };
   let add =
       (
@@ -4083,6 +4092,24 @@ and upat_to_info_map =
         self_id,
         probe_targets,
       );
+    /* A variable bound elsewhere in the same pattern is already bound for the
+       body, not free to be bound here as well. */
+    let co_ctx =
+      switch (pattern_bindings, co_ctx) {
+      | ([], _)
+      | ([_], _)
+      | (_, []) => co_ctx
+      | _ =>
+        let own =
+          switch (user_term.term) {
+          | Var(name) => Some(name)
+          | _ => None
+          };
+        List.filter(co_ctx, ~f=((name, _)) =>
+          Option.equal(String.equal, own, Some(name))
+          || !List.mem(pattern_bindings, name, ~equal=String.equal)
+        );
+      };
     let info: Info.pat = {
       cls,
       syn_ty,
@@ -4111,6 +4138,7 @@ and upat_to_info_map =
         ~is_synswitch=is_synswitch,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
+        ~pattern_bindings=pattern_bindings,
         ~duplicate_bindings=duplicate_bindings,
         ~ana=ana,
         ~under_ascription=false,
@@ -4128,6 +4156,7 @@ and upat_to_info_map =
       ~ctx,
       ~co_ctx,
       ~ancestors=ancestors_inclusive,
+      ~pattern_bindings,
       ~duplicate_bindings,
       ~ana,
       ~under_ascription,
@@ -6722,6 +6751,7 @@ let uexp_to_info_map =
 let upat_to_info_map =
   upat_to_info_map(
     ~only_type=false,
+    ~pattern_bindings=?None,
     ~under_ascription=false,
     ~is_of_value=false,
     ~is_ap_head=false,
