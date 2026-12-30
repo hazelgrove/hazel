@@ -571,18 +571,24 @@ let of_segment_inner =
    its partial application on the segment (and, unbounded, kept every
    segment it saw alive), so every call measured again. */
 
-/* Generous bound for small callers: a probe-heavy program can render
-   dozens of distinct sample values and snippets on screen at once, so
-   a 16-entry cache thrashes every render. 256 keeps typical screens
-   warm while bounding memory across long editing sessions. */
+/* Generous bound for small callers (probe sample values and snippets);
+   whole-program callers (Printer, Perform, Insert, CodeViewable) share the
+   small large-tier bound so they do not pin 256 whole-program measurements
+   across edits. */
 let small_cache_bound = 256;
 
 let of_segment_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=small_cache_bound,
+  BoundedMemo.by_size(
+    ~hash=
+      ((seg, shape_map, refractor_rows)) =>
+        Stdlib.Hashtbl.(
+          hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+        ),
+    ~small=small_cache_bound,
+    ~large=8,
+    ~is_large=((seg, _, _), _) => Segment.has_more_pieces(~than=500, seg),
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+      of_segment_inner(seg, shape_map, refractor_rows),
   );
 
 /* Dedicated small bound for whole-program measurements (CachedSyntax):

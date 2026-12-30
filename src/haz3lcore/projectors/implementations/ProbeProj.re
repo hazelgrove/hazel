@@ -176,7 +176,8 @@ module Settings = {
       }
     };
 
-  let offset = Hashtbl.create(~size=100, (module Id.Key));
+  let offset: BoundedMemo.Lru.t(Id.t, int) =
+    BoundedMemo.Lru.create(~bound=512, (module Id.Key));
 
   let s = ref(init);
   let version = ref(0);
@@ -196,7 +197,7 @@ module Settings = {
   };
 
   let reset_mode = () => {
-    Hashtbl.clear(offset);
+    BoundedMemo.Lru.clear(offset);
     s := init;
     sticky := false;
     version := version^ + 1;
@@ -239,12 +240,21 @@ type probe_ctx = {
 
 module WindowState = {
   let get_offset = (k: Id.t): int =>
-    switch (Hashtbl.find(offset, k)) {
+    switch (BoundedMemo.Lru.find(offset, k)) {
     | Some(v) => v
     | None => 0
     };
 
-  let set_offset = (k: Id.t, v: int) => Hashtbl.set(offset, ~key=k, ~data=v);
+  /* 0 is the default offset; drop it instead of retaining an entry for every
+   * probe ever rendered. */
+  let set_offset = (k: Id.t, v: int) =>
+    if (v == 0) {
+      BoundedMemo.Lru.remove(offset, k);
+    } else {
+      BoundedMemo.Lru.set(offset, ~key=k, ~data=v);
+    };
+
+  let size = () => BoundedMemo.Lru.length(offset);
 
   let reform =
       (
@@ -268,21 +278,27 @@ module WindowState = {
 };
 
 module SampleLength = {
-  let lengths: Hashtbl.t(int, int) = Hashtbl.create(~size=100, (module Int));
+  let lengths: BoundedMemo.Lru.t(int, int) =
+    BoundedMemo.Lru.create(~bound=1024, (module Int));
 
   let reset = () => {
-    Hashtbl.clear(lengths);
+    BoundedMemo.Lru.clear(lengths);
   };
 
+  let size = () => BoundedMemo.Lru.length(lengths);
+
+  let find_opt = (id: int): option(int) =>
+    BoundedMemo.Lru.find(lengths, id);
+
   let is_explicit = (sample: Sample.t): bool =>
-    Hashtbl.mem(lengths, sample.id);
+    BoundedMemo.Lru.mem(lengths, sample.id);
 
   let get = (window: Sample.Window.mode, sample: Sample.t): int =>
-    Hashtbl.find(lengths, sample.id)
+    BoundedMemo.Lru.find(lengths, sample.id)
     |> Option.value(~default=window == Single ? 150 : 12);
 
   let set = (id: int, length: int): unit =>
-    Hashtbl.set(lengths, ~key=id, ~data=length);
+    BoundedMemo.Lru.set(lengths, ~key=id, ~data=length);
 };
 
 let select_samples =
@@ -357,7 +373,7 @@ module DrawerHeight = {
 
   let sample_rows = (utility: utility, sample: Sample.t): int => {
     let width =
-      Hashtbl.find(SampleLength.lengths, sample.id)
+      SampleLength.find_opt(sample.id)
       |> Option.value(~default=Settings.s^.drawer.width);
     row_count(pretty_seg_of_value(utility, ~width, sample.value));
   };
@@ -747,7 +763,7 @@ let value_view =
       (seg, [length_cls(length)]);
     | Block =>
       let width =
-        Hashtbl.find(SampleLength.lengths, sample.id)
+        SampleLength.find_opt(sample.id)
         |> Option.value(~default=settings.drawer.width);
       (pretty_seg_of_value(utility, ~width, sample.value), []);
     };
@@ -2181,9 +2197,11 @@ let get_current = (~settings, info: info) => {
 module SteadyValues = {
   /* By probe, the values it had, the latest first: two sets, as two cells of
      an exercise may draw one probe, with values of their own. */
-  let last: Hashtbl.t(Id.t, list(list((int, Exp.t)))) =
-    Hashtbl.create((module Id.Key));
+  let last: BoundedMemo.Lru.t(Id.t, list(list((int, Exp.t)))) =
+    BoundedMemo.Lru.create(~bound=512, (module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
+
+  let size = () => BoundedMemo.Lru.length(last);
 
   /* As Equality.syntactic_with_annotations, whose traces of all annotations
      took ten times as long as the rest on a large table. The forms of a table
@@ -2227,7 +2245,8 @@ module SteadyValues = {
     Equality.syntactic.exp(a, b) && same_annotations(a, b);
 
   let of_samples = (probe: Id.t, samples: list(Sample.t)): list(Sample.t) => {
-    let before = Hashtbl.find(last, probe) |> Option.value(~default=[]);
+    let before =
+      BoundedMemo.Lru.find(last, probe) |> Option.value(~default=[]);
     let samples =
       List.map(samples, ~f=(sample: Sample.t) =>
         {
@@ -2249,7 +2268,11 @@ module SteadyValues = {
         Int.equal(id, other_id) && phys_equal(value, other)
       );
     let others = List.filter(before, ~f=other => !same(values, other));
-    Hashtbl.set(last, ~key=probe, ~data=[values, ...List.take(others, 1)]);
+    BoundedMemo.Lru.set(
+      last,
+      ~key=probe,
+      ~data=[values, ...List.take(others, 1)],
+    );
     samples;
   };
 };

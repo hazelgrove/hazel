@@ -6785,6 +6785,14 @@ type float_key =
   | NoSignedZero(Map.t, Exp.t)
   | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
 
+let map_of_float_key =
+  fun
+  | NoSignedZero(m, _) => m
+  | SignedZero(cell) => {
+      let (_, m, _) = cell^;
+      m;
+    };
+
 let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
   List.equal(Int64.equal, a.bits, b.bits)
   && List.equal(Int.equal, a.envs, b.envs);
@@ -6796,19 +6804,21 @@ let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
    consumes the flag. */
 let missed = ref(false);
 
-/* Each entry keeps a whole program's info map alive. Keep enough for
-   a page's editors to be checked in turn without evicting one another
-   (Test_Memo). Give each tuple component its own hash budget: the default
-   hash exhausts its budget on [ana] and [ctx] before reaching [e], putting
-   every program under the same context in one bucket. */
+/* Partition by program size so a page's many small editors stay warm without
+   retaining dozens of whole-program info maps across edits. Give each tuple
+   component its own hash budget: the default hash exhausts its budget on
+   [ana] and [ctx] before reaching [e], putting every program under the same
+   context in one bucket. */
 let by_key =
-  BoundedMemo.general(
+  BoundedMemo.by_size(
     ~hash=
       ((ana, ctx, e, probe_ids)) =>
         Stdlib.Hashtbl.(
           hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
         ),
-    ~bound=32,
+    ~small=128,
+    ~large=8,
+    ~is_large=(_, res) => Id.Map.length(map_of_float_key(res)) > 500,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));

@@ -110,6 +110,176 @@ let fuzz_bounded_memo =
     && bounded_memo_matches_lru(~hash=_ => 0, ~bound, keys)
   );
 
+let fuzz_bounded_lru = {
+  let step_gen =
+    QCheck.Gen.(
+      oneof_weighted([
+        (5, map(k => `Set(k), int_range(0, 9))),
+        (3, map(k => `Find(k), int_range(0, 9))),
+        (2, map(k => `Remove(k), int_range(0, 9))),
+      ])
+    );
+  let step_arb =
+    QCheck.make(
+      ~print=
+        fun
+        | `Set(k) => Printf.sprintf("Set(%d)", k)
+        | `Find(k) => Printf.sprintf("Find(%d)", k)
+        | `Remove(k) => Printf.sprintf("Remove(%d)", k),
+      step_gen,
+    );
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=400,
+    "BoundedMemo.Lru matches exact LRU model",
+    QCheck.(
+      pair(int_range(0, 6), list_size(Gen.int_range(1, 40), step_arb))
+    ),
+    ((bound, steps)) => {
+      let tbl = Util.BoundedMemo.Lru.create(~bound, (module Int));
+      let next_val = ref(0);
+      let rec check_seq = (lru: list((int, int))) =>
+        fun
+        | [] => true
+        | [`Set(k), ...rest] => {
+            incr(next_val);
+            let v = next_val^;
+            Util.BoundedMemo.Lru.set(tbl, ~key=k, ~data=v);
+            let lru =
+              bound <= 0
+                ? []
+                : List.take(
+                    [
+                      (k, v),
+                      ...List.Assoc.remove(lru, ~equal=Int.equal, k),
+                    ],
+                    bound,
+                  );
+            Util.BoundedMemo.Lru.length(tbl) == List.length(lru)
+            && check_seq(lru, rest);
+          }
+        | [`Find(k), ...rest] => {
+            let actual = Util.BoundedMemo.Lru.find(tbl, k);
+            let expected = List.Assoc.find(lru, ~equal=Int.equal, k);
+            let lru =
+              switch (expected) {
+              | None => lru
+              | Some(v) => [
+                  (k, v),
+                  ...List.Assoc.remove(lru, ~equal=Int.equal, k),
+                ]
+              };
+            Option.equal(Int.equal, actual, expected)
+            && Bool.equal(
+                 Util.BoundedMemo.Lru.mem(tbl, k),
+                 Option.is_some(expected),
+               )
+            && check_seq(lru, rest);
+          }
+        | [`Remove(k), ...rest] => {
+            Util.BoundedMemo.Lru.remove(tbl, k);
+            let lru = List.Assoc.remove(lru, ~equal=Int.equal, k);
+            Util.BoundedMemo.Lru.length(tbl) == List.length(lru)
+            && !Util.BoundedMemo.Lru.mem(tbl, k)
+            && check_seq(lru, rest);
+          };
+      check_seq([], steps);
+    },
+  );
+};
+
+let large_segment = (n: int, tag: int): Segment.t => {
+  let parts = List.init(n, ~f=i => string_of_int(i + tag));
+  parse_segment(String.concat(~sep=" + ", parts));
+};
+
+let large_memo_tiers_test = () => {
+  /* CanonicalCompletion.for_editor: large tier bounded to 8, isolated from small */
+  let big_cc0 = large_segment(550, 0);
+  let r0 = CanonicalCompletion.for_editor(big_cc0);
+  check(
+    bool,
+    "CanonicalCompletion.for_editor large hit",
+    true,
+    phys_equal(r0, CanonicalCompletion.for_editor(big_cc0)),
+  );
+  for (i in 1 to 20) {
+    ignore(
+      CanonicalCompletion.for_editor(parse_segment(string_of_int(i))),
+    );
+  };
+  check(
+    bool,
+    "CanonicalCompletion.for_editor small churn keeps large entry",
+    true,
+    phys_equal(r0, CanonicalCompletion.for_editor(big_cc0)),
+  );
+  for (i in 1 to 8) {
+    ignore(CanonicalCompletion.for_editor(large_segment(550, i)));
+  };
+  check(
+    bool,
+    "CanonicalCompletion.for_editor evicts oldest large entry after 8 newer",
+    false,
+    phys_equal(r0, CanonicalCompletion.for_editor(big_cc0)),
+  );
+
+  /* Measured.of_segment: large tier bounded to 8, isolated from small */
+  let big_m0 = large_segment(280, 0);
+  let m0 = Measured.of_segment(big_m0, Id.Map.empty, Id.Map.empty);
+  check(
+    bool,
+    "Measured.of_segment large hit",
+    true,
+    phys_equal(m0, Measured.of_segment(big_m0, Id.Map.empty, Id.Map.empty)),
+  );
+  for (i in 1 to 20) {
+    ignore(
+      Measured.of_segment(
+        parse_segment(string_of_int(i)),
+        Id.Map.empty,
+        Id.Map.empty,
+      ),
+    );
+  };
+  check(
+    bool,
+    "Measured.of_segment small churn keeps large entry",
+    true,
+    phys_equal(m0, Measured.of_segment(big_m0, Id.Map.empty, Id.Map.empty)),
+  );
+  for (i in 1 to 8) {
+    ignore(
+      Measured.of_segment(large_segment(280, i), Id.Map.empty, Id.Map.empty),
+    );
+  };
+  check(
+    bool,
+    "Measured.of_segment evicts oldest large entry after 8 newer",
+    false,
+    phys_equal(m0, Measured.of_segment(big_m0, Id.Map.empty, Id.Map.empty)),
+  );
+
+  /* MakeTerm.for_projection: large tier bounded to 16 */
+  let big_p0 = large_segment(120, 0);
+  let p0 = MakeTerm.for_projection(big_p0);
+  check(
+    bool,
+    "MakeTerm.for_projection large hit",
+    true,
+    phys_equal(p0, MakeTerm.for_projection(big_p0)),
+  );
+  for (i in 1 to 16) {
+    ignore(MakeTerm.for_projection(large_segment(120, i)));
+  };
+  check(
+    bool,
+    "MakeTerm.for_projection evicts oldest large entry after 16 newer",
+    false,
+    phys_equal(p0, MakeTerm.for_projection(big_p0)),
+  );
+};
+
 let bounded_memo_by_size_test = () => {
   let calls = ref(0);
   let memo =
@@ -531,6 +701,12 @@ let tests = (
       `Quick,
       bounded_memo_reentrant_and_nan_test,
     ),
+    test_case(
+      "Large whole-program caches evict past their large-tier bounds",
+      `Quick,
+      large_memo_tiers_test,
+    ),
   ]
-  @ fuzz_bounded_memo,
+  @ fuzz_bounded_memo
+  @ fuzz_bounded_lru,
 );
