@@ -538,15 +538,5 @@ let tests = (
         );
       },
     ),
-    test_case("a type holding an expression gets no hash", `Quick, () =>
-      check(
-        bool,
-        "None, so callers compute",
-        true,
-        Option.is_none(
-          TypHash.hash(t(ProofOf(Exp.fresh(Atom(Bool(true)))))),
-        ),
-      )
-    ),
   ],
 );

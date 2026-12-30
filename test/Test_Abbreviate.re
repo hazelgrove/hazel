@@ -2264,6 +2264,7 @@ let shorten = (available, any: Any.t): (Any.t, int) =>
     let (x, w) = abbreviate_typ(~available, t);
     (Typ(x), w);
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Rul(_)
   | Drv(_)
@@ -2365,6 +2366,7 @@ let read_as = (kept: Any.t, text: string): Any.t =>
     | _ => fail(text)
     }
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Rul(_)
   | Drv(_)

@@ -74,7 +74,7 @@ let rec pairs = (~around=None, seg: Segment.t): list((pair, Segment.t)) =>
       switch (tile.form, tile.children) {
       | (Compound(Parens), [inside]) =>
         let left = beside(List.rev(before));
-        /* `proof_of(1)`: the keyword and what follows it stay two tokens. */
+        /* `test(1)`: the keyword and what follows it stay two tokens. */
         let space =
           Option.is_none(left)
             ? [Piece.Secondary(Haz3lcore.Secondary.mk_space(Id.mk()))] : [];
@@ -676,11 +676,11 @@ let tests = (
             list(pair(string, int)),
             "counts",
             [
-              ("prints compared", 6839),
-              ("prints that Menhir gives up on", 282),
-              ("pairs needed", 2244),
+              ("prints compared", 6366),
+              ("prints that Menhir gives up on", 273),
+              ("pairs needed", 2189),
               ("a tuple or a labeled entry", 50),
-              ("a looser form in a tighter one", 558),
+              ("a looser form in a tighter one", 518),
               ("the type of a pattern", 3),
               ("a sum type in another type", 18),
               ("an operand of `...`", 29),

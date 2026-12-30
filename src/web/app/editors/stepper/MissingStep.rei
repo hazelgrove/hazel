@@ -9,15 +9,12 @@ module Model: {
       })
     | NoneOpen;
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type assumptions = list(AssumptionBox.Model.t);
-  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     next_steps: Util.Calc.saved(Language.EvaluatorStep.status),
     refls: Util.Calc.saved(list(Language.Exp.t)),
     selected_id: Util.Calc.saved(option(Haz3lcore.Id.t)),
     selected_exp: Util.Calc.saved(option(Language.Exp.t)),
     full_exp: Util.Calc.saved(Language.Exp.t),
-    assumptions: Util.Calc.saved(option(assumptions)),
     open_box,
     cached_env: Util.Calc.saved(Language.Environment.t(Language.Exp.t)),
   };

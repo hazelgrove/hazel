@@ -47,6 +47,9 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
+// js_of_ocaml captures this one too. It never answers: a test reads what was
+// asked from WorkerClient.latest_request.
+globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

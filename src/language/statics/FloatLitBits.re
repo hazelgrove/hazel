@@ -73,7 +73,6 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | DrvQuote(_, _) => acc
   | MultiHole(l) => list(any, acc, l)
   | DynamicErrorHole(e, _)
-  | ProofObject(e)
   | Test(e)
   | Parens(e)
   | Projector(_, e)
@@ -91,8 +90,8 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
   | Cons(e1, e2, t)
   | ListConcat(e1, e2, t) => typ(exp(exp(acc, e1), e2), t)
-  | Let(p, e1, e2)
-  | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
+  | Let(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
+  | Theorem(h, e1, e2) => exp(exp(hyp(acc, h), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
   | FixF(p, e, env) => opt(environment, exp(pat(acc, p), e), env)
   | TyAlias(tp, t, e) => exp(typ(tpat(acc, tp), t), e)
@@ -130,7 +129,8 @@ and label = (acc, l: TermBase.label_t) =>
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
   switch (env) {
   | Empty => acc
-  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ }) =>
+  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ })
+  | Fact({ id, fact: (_, e), prev_env, cached_search_tree: _ }) =>
     switch (
       List.find(Id.Map.find_multi(acc.seen, id), ~f=((walked, _)) =>
         phys_equal(walked, env)
@@ -212,7 +212,6 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | TypAbs(tp, t)
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
-  | ProofOf(e) => exp(acc, e)
   | Sig(l) => list(sig_, acc, l)
   }
 and variant = (acc, v: ConstructorMap.variant(TermBase.typ_t)) =>
@@ -257,6 +256,13 @@ and mpat = (acc, mp: TermBase.mpat_t) =>
   | MultiHole(l) => list(any, acc, l)
   | Asc(mp, t) => typ(mpat(acc, mp), t)
   }
+and hyp = (acc, h: TermBase.hyp_t) =>
+  switch (h.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Var(_) => acc
+  | MultiHole(l) => list(any, acc, l)
+  }
 and rul = (acc, r: TermBase.rul_t) =>
   switch (r.term) {
   | Invalid(_) => acc
@@ -272,6 +278,7 @@ and any = (acc, a: TermBase.any_t) =>
   | Rul(r) => rul(acc, r)
   | Mod(m) => mod_(acc, m)
   | Sig(s) => sig_(acc, s)
+  | Hyp(h) => hyp(acc, h)
   | MPat(mp) => mpat(acc, mp)
   | Label(l) => label(acc, l)
   /* As for `DrvQuote` above: no float payloads in DrvGrammar. */
@@ -293,6 +300,7 @@ and type_provenance = (acc, prov: TermBase.type_provenance) =>
 
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
+  | TheoremEntry({ prop, _ }) => exp(acc, prop)
   | VarEntry({ typ: t, _ })
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
