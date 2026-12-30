@@ -430,7 +430,7 @@ let ^dig = {
       [dot(g.px, g.py, 12., "#3366aa"), dot(g.px, g.py -. 0.3, 6., "#cc3333")]);
   let draw_state = fun m : State -> (
     let g = game_of(m) in
-    Div([Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+    Div([Width("72ch"), Height("27lh"), Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Div([Create("tabindex", "0"), Title("click, then: arrows to dig, F the lantern, L the love blast, R the robot"),
                 OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key)),
                 OnKeyUp(fun (e : KeyEvent) -> KeyUp(e.key))], [ground_svg(g)]),

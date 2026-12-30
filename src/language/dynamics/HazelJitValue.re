@@ -265,7 +265,14 @@ let whole = (f: float): Bigint.t =>
 /* ~seen: the functions being carried back, outermost first: one met again inside itself is a recursive function (or
    one that captures itself through another), which a Hazel closure cannot hold as a plain value */
 let rec of_js =
-        (~seen=[], ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
+        (
+          ~foreign=false,
+          ~seen=[],
+          ts: types,
+          ty: option(Typ.t),
+          v: Js.Unsafe.any,
+        )
+        : Exp.t => {
   let ty = Option.bind(ty, ~f=shape(ts, 0));
   switch (typeof(v)) {
   | "number" =>
@@ -277,6 +284,8 @@ let rec of_js =
     | Some(Atom(Int)) => G.Exp.big_int(whole(f))
     /* Reconstructed handlers have no type metadata for captures.
        Guessing Int for a whole Float changes how the handler evaluates. */
+    | _ when foreign && Float.is_integer(f) =>
+      unsupported("foreign number needs its Hazel type")
     | _ when !List.is_empty(seen) && Float.is_integer(f) =>
       unsupported("a captured whole number with no numeric type")
     | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
@@ -314,7 +323,13 @@ let rec of_js =
           : List.mapi(names, ~f=(i, x) =>
               (
                 x,
-                of_js(~seen=[v, ...seen], ts, None, Js.Unsafe.get(caps, i)),
+                of_js(
+                  ~foreign,
+                  ~seen=[v, ...seen],
+                  ts,
+                  None,
+                  Js.Unsafe.get(caps, i),
+                ),
               )
             );
       /* Compiled code reads globals through the runtime. The handler
@@ -332,7 +347,7 @@ let rec of_js =
       | _ => unknown_elt()
       };
     G.Exp.list_lit(~ty=elt, []);
-  | "object" when is_array(v) => of_tuple(~seen, ts, ty, v)
+  | "object" when is_array(v) => of_tuple(~foreign, ~seen, ts, ty, v)
   | "object" when has(v, "c") =>
     let name = Js.to_string(Js.Unsafe.coerce(get(v, "c")));
     let t = Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name));
@@ -346,7 +361,7 @@ let rec of_js =
       G.Exp.ap(
         Forward,
         G.Exp.constructor(name, ann),
-        of_js(~seen, ts, arg_ty, get(v, "v")),
+        of_js(~foreign, ~seen, ts, arg_ty, get(v, "v")),
       );
     } else {
       G.Exp.constructor(name, ann);
@@ -360,7 +375,10 @@ let rec of_js =
     let rec walk = (v, acc) =>
       is_null(v)
         ? List.rev(acc)
-        : walk(get(v, "t"), [of_js(~seen, ts, elt, get(v, "h")), ...acc]);
+        : walk(
+            get(v, "t"),
+            [of_js(~foreign, ~seen, ts, elt, get(v, "h")), ...acc],
+          );
     G.Exp.list_lit(
       ~ty=Option.value_or_thunk(elt, ~default=unknown_elt),
       walk(v, []),
@@ -370,7 +388,8 @@ let rec of_js =
 }
 /* A JS array as a tuple: by the expected product type, its labels and each component's type; with none, the labels the
    array keeps by index ($l) */
-and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
+and of_tuple =
+    (~foreign, ~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
   let n =
     int_of_float(Js.float_of_number(Js.Unsafe.coerce(get(v, "length"))));
   let at = i => Js.Unsafe.get(v, i);
@@ -406,7 +425,7 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
     List.mapi(
       fields,
       ~f=(i, (l, t)) => {
-        let e = of_js(~seen, ts, t, at(i));
+        let e = of_js(~foreign, ~seen, ts, t, at(i));
         switch (l) {
         | Some(l) => G.Exp.labeled(l, e)
         | None => Grammar.Unlabeled(e)
@@ -489,7 +508,14 @@ let int_of = (v: Js.Unsafe.any): int =>
 /* A diff applied to the last answer's Hazel value. A diff that does not fit the value (it was not made from this
    value's answer) is Unsupported. */
 let rec patch =
-        (ts: types, ty: option(Typ.t), old: Exp.t, d: Js.Unsafe.any): Exp.t =>
+        (
+          ~foreign=false,
+          ts: types,
+          ty: option(Typ.t),
+          old: Exp.t,
+          d: Js.Unsafe.any,
+        )
+        : Exp.t =>
   if (is_null(d)) {
     old;
   } else {
@@ -499,16 +525,19 @@ let rec patch =
       /* (^ticket(715)) a number with no type to read it by, where a number was: read as that one was, so a whole Float
          stays a Float */
       switch (ty, typeof(v), Exp.term_of(old)) {
+      | (None, "number", Atom(Int(_))) when foreign =>
+        let f = Js.float_of_number(Js.Unsafe.coerce(v));
+        Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f);
       | (None, "number", Atom(Float(_))) =>
         G.Exp.float(Js.float_of_number(Js.Unsafe.coerce(v)))
       | (None, "number", Atom(SInt(_))) =>
         G.Exp.sint(int_of_float(Js.float_of_number(Js.Unsafe.coerce(v))))
-      | _ => of_js(ts, ty, v)
+      | _ => of_js(~foreign, ts, ty, v)
       };
     } else {
       switch (Exp.term_of(old)) {
       | Parens(e)
-      | Asc(e, _) => patch(ts, ty, e, d)
+      | Asc(e, _) => patch(~foreign, ts, ty, e, d)
       | Ap(Forward, { term: Constructor(name, _), _ } as c, arg)
           when has(d, "c") =>
         let arg_ty =
@@ -521,7 +550,7 @@ let rec patch =
           | Some({ term: Arrow(a, _), _ }) => Some(a)
           | _ => None
           };
-        G.Exp.ap(Forward, c, patch(ts, arg_ty, arg, get(d, "c")));
+        G.Exp.ap(Forward, c, patch(~foreign, ts, arg_ty, arg, get(d, "c")));
       | Tuple(items) when has(d, "t") =>
         let changes =
           js_list(get(d, "t"))
@@ -538,7 +567,8 @@ let rec patch =
           List.mapi(List.zip_exn(items, tys), ~f=(i, (entry, t)) =>
             switch (List.Assoc.find(changes, ~equal=Int.equal, i)) {
             | None => entry
-            | Some(di) => TupleEntry.map(e => patch(ts, t, e, di), entry)
+            | Some(di) =>
+              TupleEntry.map(e => patch(~foreign, ts, t, e, di), entry)
             }
           ),
         );
@@ -551,7 +581,10 @@ let rec patch =
         let rec walk_js = (v, acc) =>
           is_null(v)
             ? acc
-            : walk_js(get(v, "t"), [of_js(ts, elt, get(v, "h")), ...acc]);
+            : walk_js(
+                get(v, "t"),
+                [of_js(~foreign, ts, elt, get(v, "h")), ...acc],
+              );
         /* acc: the new list's elements so far, reversed; xs: what is left of the old list */
         let rec go = (ops, xs, acc) =>
           switch (ops) {
@@ -572,11 +605,19 @@ let rec patch =
             } else if (has(op, "e")) {
               switch (xs) {
               | [x, ...xs] =>
-                go(ops, xs, [patch(ts, elt, x, get(op, "e")), ...acc])
+                go(
+                  ops,
+                  xs,
+                  [patch(~foreign, ts, elt, x, get(op, "e")), ...acc],
+                )
               | [] => unsupported("patch: changed past the list's end")
               };
             } else if (has(op, "i")) {
-              go(ops, xs, [of_js(ts, elt, get(op, "i")), ...acc]);
+              go(
+                ops,
+                xs,
+                [of_js(~foreign, ts, elt, get(op, "i")), ...acc],
+              );
             } else if (has(op, "x")) {
               switch (xs) {
               | [_, ...xs] => go(ops, xs, acc)
@@ -805,9 +846,11 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   | exception exn => Error(message(exn))
   };
 
-/* Run the compiled update to Pure, prepare all conversions, then commit. */
-let call_update =
-    (v: view, model: Exp.t, action: Exp.t): result(Exp.t, string) => {
+/* Returning a model still leaves the editor free to reject its syntax.
+   Hand the caller the writes to commit only after that check. */
+let prepare_update =
+    (v: view, model: Exp.t, action: Exp.t)
+    : result((Exp.t, unit => unit), string) => {
   let update = get(v.members, "update");
   if (typeof(update) != "function") {
     Error("the definition has no update member");
@@ -836,20 +879,35 @@ let call_update =
               let updated =
                 switch (ForeignStore.find(id)) {
                 | Some(old) =>
-                  patch(v.types, None, old, diff(to_js(old), value))
+                  patch(
+                    ~foreign=true,
+                    v.types,
+                    None,
+                    old,
+                    diff(to_js(old), value),
+                  )
                 | None =>
-                  let old = of_js(v.types, None, init);
-                  patch(v.types, None, old, diff(init, value));
+                  let old = of_js(~foreign=true, v.types, None, init);
+                  patch(
+                    ~foreign=true,
+                    v.types,
+                    None,
+                    old,
+                    diff(init, value),
+                  );
                 };
               [(id, updated), ...acc];
             },
             pending,
             [],
           );
-        List.iter(converted, ~f=((id, value)) =>
-          ForeignStore.set(id, value)
+        (
+          result,
+          () =>
+            List.iter(converted, ~f=((id, value)) =>
+              ForeignStore.set(id, value)
+            ),
         );
-        result;
       }
     ) {
     | m => Ok(m)
@@ -861,6 +919,15 @@ let call_update =
 
 /* (^ticket(763)) a compiled view's budget on the main thread: 50 ms (three frames), or 50 million calls; one past the
    budget stops, and the view is drawn through Hazel instead */
+let call_update = (v, model, action) =>
+  Result.map(
+    prepare_update(v, model, action),
+    ~f=((result, commit)) => {
+      commit();
+      result;
+    },
+  );
+
 let main_thread_ms = 50.;
 let main_thread_fuel = 50_000_000;
 /* f () with that budget on the compiled code's runtime, taken off after, whatever happens */

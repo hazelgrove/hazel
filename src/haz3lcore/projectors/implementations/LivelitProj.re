@@ -398,16 +398,17 @@ module M: Projector = {
       UserLivelitEval.remember(compiled_viewed, use, (closed, model, html));
       html;
     };
-  /* A compiled update commits its foreign writes on success.
+  /* A compiled update stages foreign writes until the editor accepts the model.
      Unsupported commands fall back before anything is committed. */
   let compiled_update =
-      (closed: Exp.t, model: Exp.t, action: Exp.t): option(Exp.t) =>
+      (closed: Exp.t, model: Exp.t, action: Exp.t)
+      : option((Exp.t, unit => unit)) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
     | Error(_) => None
     | Ok(v) =>
       switch (
         HazelJitValue.with_budget(() =>
-          HazelJitValue.call_update(v, model, action)
+          HazelJitValue.prepare_update(v, model, action)
         )
       ) {
       | Ok(m) =>
@@ -559,7 +560,9 @@ module M: Projector = {
               model,
             )
           ) {
-          | Ok(_) =>
+          | Ok((_, _, html)) =>
+            let size =
+              Option.value(HazelDOM.block_size(html), ~default=size);
             switch (failure) {
             | None => size
             | Some(reason) =>
@@ -574,7 +577,7 @@ module M: Projector = {
                 horizontal: max(size.horizontal, message.horizontal),
                 vertical: Block(rows(size) + rows(message) - 1),
               };
-            }
+            };
           | Error(err) => error_shape(err)
           }
         }
@@ -763,7 +766,14 @@ module M: Projector = {
                      };
                    switch (
                      switch (compiled) {
-                     | Some(new_model) => finish((new_model, []))
+                     | Some((new_model, commit)) =>
+                       Result.map(
+                         finish((new_model, [])),
+                         ~f=publish => {
+                           commit();
+                           publish;
+                         },
+                       )
                      | None =>
                        UserLivelitEval.update_with(
                          ~finish,

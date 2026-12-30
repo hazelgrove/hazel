@@ -1541,6 +1541,28 @@ let splice_store_tests = {
 /* hazel-jit's compile (HazelJit.try_compile): what the interpreter leaves
    undefined, or computes as the compiled code can't, compiles to a stop,
    so a compiled run that reaches it falls back to the interpreter. */
+let require_ok = result =>
+  switch (result) {
+  | Ok(x) => x
+  | Error(why) => fail(why)
+  };
+let compile_definition = (program, name) => {
+  let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+  switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
+  | Some({ impl: Defined(Some(def)), id, _ }) =>
+    UserLivelitEval.closed_definition(
+      ~statics_at=info.statics_at,
+      ~binder=id,
+      def,
+    )
+    |> require_ok
+    |> HazelJitValue.view_of_def(~env=Builtins.env_init)
+    |> require_ok
+  | Some({ impl: Defined(None) | Builtin(_), _ })
+  | None => fail("expected a defined livelit")
+  };
+};
+
 let jit_tests = {
   let compiled = (e: Exp.t): string =>
     switch (HazelJit.try_compile(~env=Builtins.env_init, e)) {
@@ -1555,27 +1577,6 @@ let jit_tests = {
   let nat_minus: Operators.op_bin = Nat(Minus);
   let int_minus: Operators.op_bin = Int(Minus);
   let sint_plus: Operators.op_bin = SInt(Plus);
-  let require_ok = result =>
-    switch (result) {
-    | Ok(x) => x
-    | Error(why) => fail(why)
-    };
-  let compile_definition = (program, name) => {
-    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
-    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
-    | Some({ impl: Defined(Some(def)), id, _ }) =>
-      UserLivelitEval.closed_definition(
-        ~statics_at=info.statics_at,
-        ~binder=id,
-        def,
-      )
-      |> require_ok
-      |> HazelJitValue.view_of_def(~env=Builtins.env_init)
-      |> require_ok
-    | Some({ impl: Defined(None) | Builtin(_), _ })
-    | None => fail("expected a defined livelit")
-    };
-  };
   [
     test_case(
       "compiled counter constructs Pure and updates without fallback",
@@ -2400,11 +2401,6 @@ let event_laws = {
    value different from the initializer so a stale read also fails. */
 let compiled_foreign_tests = {
   module P = Test_Evaluator_Prelude;
-  let require_ok = result =>
-    switch (result) {
-    | Ok(x) => x
-    | Error(why) => fail(why)
-    };
   let with_game =
       (~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)", run) => {
     let program =
@@ -2418,22 +2414,7 @@ let compiled_foreign_tests = {
         ~expand="fun _ -> 0",
         {|^^livelit(^game(ForeignRef(("jit-game", 1))))|},
       );
-    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
-    let closed =
-      switch (
-        Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "game")
-      ) {
-      | Some({ impl: Defined(Some(body)), id, _ }) =>
-        UserLivelitEval.closed_definition(
-          ~statics_at=info.statics_at,
-          ~binder=id,
-          body,
-        )
-        |> require_ok
-      | _ => fail("missing game definition")
-      };
-    let v =
-      HazelJitValue.view_of_def(~env=Builtins.env_init, closed) |> require_ok;
+    let v = compile_definition(program, "game");
     let saved = ForeignStore.snapshot();
     Stdlib.Fun.protect(
       ~finally=() => ForeignStore.replace_all(saved),
@@ -2450,6 +2431,67 @@ let compiled_foreign_tests = {
     );
   };
   [
+    test_case(
+      "an untyped list insertion cannot turn a Float into an Int", `Quick, () =>
+      with_game(
+        ~update=
+          "fun m -> fun a -> Bind((foreign_set((m, [1.])), fun u -> Pure(m)))",
+        (v, model) => {
+          let empty = P.parse_and_evaluate("[]");
+          ForeignStore.set("jit-game", empty);
+          let result =
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(0),
+            );
+          switch (result) {
+          | Error(why) =>
+            check(
+              string,
+              "fall back before committing",
+              "foreign number needs its Hazel type",
+              why,
+            )
+          | Ok(_) => fail("ambiguous numeric update committed")
+          };
+          check(
+            option(P.dhexp_typ),
+            "store unchanged",
+            Some(empty),
+            ForeignStore.find("jit-game"),
+          );
+        },
+      )
+    ),
+    test_case(
+      "explicit block dimensions leave room for a board",
+      `Quick,
+      () => {
+        let board = (w, h) =>
+          shape(
+            def(
+              ~name="board",
+              ~view=
+                Printf.sprintf(
+                  {|fun m -> Pure(Div([Width("%s"), Height("%s")], [Text("board")]))|},
+                  w,
+                  h,
+                ),
+              "^^livelit(^board(1))",
+            ),
+          );
+        let box = board("72ch", "27lh");
+        check(int, "columns", 72, box.horizontal);
+        check(int, "lines", 27, rows(box));
+        check(
+          int,
+          "unrelated dimensions remain inline",
+          1,
+          rows(board("100%", "50px")),
+        );
+      },
+    ),
     test_case(
       "compiled foreign_modify returns the ref and changes the store",
       `Quick,
@@ -2573,6 +2615,8 @@ let compiled_foreign_tests = {
             Test_LivelitProj.projector_view(~on_syntax=_ => (), info, p);
           switch (H.unsafe_convert_exn(rendered.inline)) {
           | Element({ children: [node], _ }) => Test_HazelDOM.shape(node)
+          /* The wrapper owns exactly one rendered HTML root. An error
+             placeholder or multiple roots cannot verify redraw. */
           | _ => fail("expected one drawing")
           };
         };
@@ -2597,11 +2641,94 @@ let compiled_foreign_tests = {
   ];
 };
 
+/* Apply the same sequence to both stores, including an editor refusal
+   between two accepted writes. No pending write may survive a refusal. */
+let foreign_laws =
+  Test_Evaluator_Prelude.(
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=20,
+      "compiled and interpreted foreign updates agree through rollback",
+      QCheck.(triple(int_bound(20), int_bound(20), int_bound(20))),
+      ((a, b, c)) => {
+        let program =
+          def(
+            ~name="count",
+            ~model="ForeignRef",
+            ~init="foreign_new(0)",
+            ~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)",
+            ~view="fun m -> Pure(Text(\"count\"))",
+            ~expand="fun m -> 0",
+            {|^^livelit(^count(ForeignRef(("sequence", 0))))|},
+          );
+        let interpreted = defined_value(program, "count");
+        let compiled = compile_definition(program, "count");
+        let saved = ForeignStore.snapshot();
+        let number = IdTagged.FreshGrammar.Exp.int;
+        Stdlib.Fun.protect(
+          ~finally=() => ForeignStore.replace_all(saved),
+          () => {
+            let model = UserLivelitEval.foreign_ref("sequence", number(0));
+            let run = jit => {
+              ForeignStore.set("sequence", number(0));
+              List.map(
+                [(a, true), (b + 1, false), (c, true)],
+                ~f=((n, accept)) => {
+                  let result =
+                    if (jit) {
+                      let (answer, commit) =
+                        HazelJitValue.prepare_update(
+                          compiled,
+                          model,
+                          number(n),
+                        )
+                        |> require_ok;
+                      accept
+                        ? {
+                          commit();
+                          Some(answer);
+                        }
+                        : None;
+                    } else {
+                      let r =
+                        UserLivelitEval.update_with(
+                          ~finish=
+                            ((answer, _)) =>
+                              accept ? Ok(answer) : Error("refused"),
+                          interpreted,
+                          model,
+                          number(n),
+                        );
+                      switch (r) {
+                      | Ok(x) => Some(x)
+                      | Error("refused") => None
+                      | Error(why) => fail(why)
+                      };
+                    };
+                  (result, ForeignStore.find("sequence"));
+                },
+              );
+            };
+            let expected = run(false);
+            check(
+              list(Alcotest.pair(option(dhexp_typ), option(dhexp_typ))),
+              "answers and stores",
+              expected,
+              run(true),
+            );
+            true;
+          },
+        );
+      },
+    )
+  );
+
 let tests = (
   "UserLivelitProj",
   draw_tests
   @ event_tests
   @ event_laws
+  @ foreign_laws
   @ write_tests
   @ error_tests
   @ shape_tests

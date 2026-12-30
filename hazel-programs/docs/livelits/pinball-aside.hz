@@ -690,7 +690,7 @@ let ^pinball = {
     end;
   let table = fun (b : Board, g : Game, pull : Float, strikes : [(Float, Float, Float, Float, Float)]) ->
     Node("svg", [Create("viewBox", "0 0 600 1000"),
-                      Style([("height", "max(400px, min(1000px, calc(100vh - 240px)))"), ("aspect-ratio", "3 / 5"),
+                      Style([("height", "max(400px, min(650px, calc(100vh - 240px)))"), ("aspect-ratio", "3 / 5"),
                                   ("background", b.bg), ("border-radius", "8px")])],
       (case b.glass | [] => [] | _ => [Node("polygon", [Create("points", points(b.glass)), Create("fill", b.glow),
                                      Create("fill-opacity", "0.07"), Create("stroke", b.glow), Create("stroke-opacity", "0.5")], [])] end) @
@@ -711,9 +711,10 @@ let ^pinball = {
     if over then [("background", "#ffd166"), ("color", "#3b2a00"), ("font-weight", "700"), ("border", "2px solid #b8860b"),
                   ("box-shadow", "0 0 0 3px rgba(255, 209, 102, 0.45)"), ("padding", "0.3em 0.8em")]
     else [];
+  let board_and_game = fun m : State -> (case m.play | Ready => (let b = board(m.board) in (b, start(b))) | Playing(b, g) => (b, g) end);
   let draw_state = fun m : State -> (
-    let (b, g) = (case m.play | Ready => (let b = board(m.board) in (b, start(b))) | Playing(b, g) => (b, g) end) in
-    Div([Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
+    let (b, g) = board_and_game(m) in
+    Div([Width("78ch"), Height("37lh"), Style([("display", "flex"), ("gap", "0.8em"), ("align-items", "flex-start"), ("font-family", "system-ui, sans-serif")])], [
       Div([Create("tabindex", "0"), Title("click, then: Left or Z, Right or /, hold Down to pull, R the robot"),
                 OnKeyDown(fun (e : KeyEvent) -> KeyDown(e.key)),
                 OnKeyUp(fun (e : KeyEvent) -> KeyUp(e.key)),
@@ -744,7 +745,7 @@ let ^pinball = {
   # may be, and a projection from the state to what the program reads #
   let expand = fun r : Model -> fun (every : Float) ->
     (foreign_ref = r, period = every, project = fun m : State ->
-    let (b, g) = (case m.play | Ready => (let b = board(m.board) in (b, start(b))) | Playing(b, g) => (b, g) end) in
+    let (b, g) = board_and_game(m) in
     (current = (board = b.name, score = g.score, balls = g.balls, over = g.over,
                 seconds = (m.log.clock -. m.log.started) /. 1000., games = count_rows(m.log.history)),
      history = m.log.history))
@@ -851,7 +852,7 @@ let ^history = {
     Tr([], [cell((date_in((z, r.date)), "left")), cell((r.board, "left")),
                  cell((duration(r.seconds), "right")), cell((string_of_int(int_of_float(r.score)), "right"))]);
   let table = fun (z, rows) : (Zone, [Row]) ->
-    Div([Style([("display", "flex"), ("flex-direction", "column"), ("gap", "0.5em"), ("font-family", "system-ui, sans-serif")])], [
+    Div([Width("72ch"), Height("10lh"), Style([("max-height", "100%"), ("overflow", "auto"), ("display", "flex"), ("flex-direction", "column"), ("gap", "0.5em"), ("font-family", "system-ui, sans-serif")])], [
       Div([Style([("display", "flex"), ("gap", "0.3em"), ("flex-wrap", "wrap")])],
         map((zones, fun (label, y) : (String, Zone) -> Button([Disabled(y == z), OnClick(y)], [Text(label)])))),
       (case rows

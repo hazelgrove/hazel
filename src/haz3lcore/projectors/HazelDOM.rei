@@ -61,3 +61,6 @@ let read: (t, DHExp.t) => option(Node.t);
    text field (a textarea, a text input, a contenteditable element) keeps
    its own shortcuts, as its undo. A slider is no text field. */
 let keep_keys: Attr.t;
+
+/* Width in characters and height in lines on a root Div. */
+let block_size: DHExp.t => option(Util.ProjectorShape.t);

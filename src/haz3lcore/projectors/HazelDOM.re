@@ -180,6 +180,38 @@ let with_handler = (dom: t, handler, run) =>
 let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) =>
   with_handler(dom, msg, () => dom.inject(msg));
 
+/* A root Div can reserve a block in editor units. Both dimensions
+   must be explicit so ordinary inline controls keep their normal size. */
+let block_size = (html: DHExp.t): option(Util.ProjectorShape.t) => {
+  let* (name, payload) = constructor_of(html);
+  let* args = payload;
+  let* parts = unbox(Tuple(2), args);
+  switch (name, parts) {
+  | ("Div", [attrs, _]) =>
+    let* (items, _) = unbox(ListLit, attrs);
+    let dimension = (key, suffix, limit) =>
+      List.find_map(
+        items,
+        ~f=attr => {
+          let* (tag, value) = constructor_of(attr);
+          let* value = value;
+          let* text = str(value);
+          let* number = String.chop_suffix(text, ~suffix);
+          let* n = Int.of_string_opt(number);
+          String.equal(tag, key) && n > 0 && n <= limit ? Some(n) : None;
+        },
+      );
+    let* width = dimension("Width", "ch", 160);
+    let+ height = dimension("Height", "lh", 80);
+    {
+      Util.ProjectorShape.horizontal: width,
+      vertical: Block(height - 1),
+    };
+  /* A non-Div or malformed element has no block request. */
+  | _ => None
+  };
+};
+
 /* A handler that makes no msg dispatches nothing, and hands why to
    no_msg. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>

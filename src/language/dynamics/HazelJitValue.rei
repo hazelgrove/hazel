@@ -20,6 +20,8 @@ let call_view_why: (view, Exp.t) => result(Js.Unsafe.any, call_failure);
 let answer_of: (view, Js.Unsafe.any) => result(Exp.t, string);
 /* A compiled update through Pure, Bind, GetForeign and SetForeign.
    Only a successful answer commits the pending foreign writes. */
+let prepare_update:
+  (view, Exp.t, Exp.t) => result((Exp.t, unit => unit), string);
 let call_update: (view, Exp.t, Exp.t) => result(Exp.t, string);
 
 /* f () under the main thread's budget on the compiled code's runtime */
