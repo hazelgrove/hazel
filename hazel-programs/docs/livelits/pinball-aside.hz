@@ -467,9 +467,11 @@ let ^pinball = {
   let history_tick : (State, Board, Game, Float) -> State = fun (m, bo, g, now) ->
     let g2 = run_fast(bo, g, 30.) in
     if g2.over || g2.t >. 7200. then
-      (let row = (date = m.log.started, board = bo.name, seconds = g2.t /. 60., score = g2.score) in
-       let next = (if m.board >=. 9. then 0. else m.board +. 1.) in
-       with_keys(fresh(next, m.win_h, (clock = now, started = now, history = row :: m.log.history)), m.keys))
+      (let next = (if m.board >=. 9. then 0. else m.board +. 1.) in
+       # Normal play already logged a game that was over when history started. #
+       let history = if g.over then m.log.history else
+         (date = m.log.started, board = bo.name, seconds = g2.t /. 60., score = g2.score) :: m.log.history in
+       with_keys(fresh(next, m.win_h, (clock = now, started = now, history = history)), m.keys))
     else with_play(m, Playing(bo, g2), [], (clock = now, started = m.log.started, history = m.log.history));
   # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
   # game starts at its first frame; one that ends adds its row #

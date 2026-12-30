@@ -253,6 +253,84 @@ let history = () => {
 
 /* Run init, then each action's update in order (each must change what
    the store holds under init's ref, and answer that ref), then the view. */
+/* Put the last ball below the drain. Both normal play and Make History
+   then finish deterministically without playing thousands of frames. */
+let check_finished_game = (value, model, id, action_t) => {
+  let state = () => ForeignStore.find(id) |> Option.value_exn;
+  let change = (v, key, f) =>
+    switch (Exp.term_of(v)) {
+    | Tuple(items) =>
+      F.tuple_entries(
+        List.map(items, ~f=e =>
+          switch (TupleEntry.label_status(e)) {
+          | Named(k) when String.equal(k, key) => TupleEntry.map(f, e)
+          | _ => e
+          }
+        ),
+      )
+    | _ => fail("expected record containing " ++ key)
+    };
+  let drain = () => {
+    let updated =
+      change(state(), "play", play =>
+        switch (Exp.term_of(play)) {
+        | Ap(Forward, c, { term: Tuple([board, game]), _ }) =>
+          F.ap(
+            Forward,
+            c,
+            F.tuple_entries([
+              board,
+              TupleEntry.map(
+                g =>
+                  change(change(g, "balls", _ => F.float(1.)), "y", _ =>
+                    F.float(2000000.)
+                  ),
+                game,
+              ),
+            ]),
+          )
+        | _ => fail("expected a running game")
+        }
+      );
+    ForeignStore.set(id, updated);
+  };
+  /* A new row contains whole Floats with no previous store values
+     to supply their types. Exercise the editor's interpreter path. */
+  let send = a =>
+    ignore(UserLivelitEval.update_effects(value, model, a) |> require_ok);
+  let frame = () =>
+    send(action("Frames", Some((F.float(1.), T.float())), action_t));
+  let rows = () => field(field(state(), "log"), "history");
+  let count = n =>
+    switch (Exp.term_of(rows())) {
+    | ListLit((items, _)) =>
+      check(int, "finished games", n, List.length(items))
+    | _ => fail("expected history list")
+    };
+  drain();
+  frame();
+  count(1);
+  let first = rows();
+  send(action("History", None, action_t));
+  frame();
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "finished game logged once",
+    first,
+    rows(),
+  );
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "next board",
+    F.float(1.),
+    field(state(), "board"),
+  );
+  frame();
+  drain();
+  frame();
+  count(2);
+};
+
 let play = (~file: string, ~name: string, ~actions, ()) => {
   let (value, action_t, compiled) = definition(read(file), name);
   let model =
@@ -324,6 +402,9 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
       | _ => false
       },
     )
+  };
+  if (String.equal(name, "pinball")) {
+    check_finished_game(value, model, id, action_t);
   };
 };
 
