@@ -828,7 +828,12 @@ let signature_module_item =
              switch (info) {
              | InfoSig({ cls: Sig(SigModule), _ }) =>
                switch (
-                 ET.decide(~docs, ~indicated=None, ~projector=None, Some(info))
+                 ET.decide(
+                   ~docs,
+                   ~indicated=None,
+                   ~projector=None,
+                   Some(info),
+                 )
                ) {
                | Doc(d) =>
                  Some(Web.ExplainThisForm.show_group_id(d.group.id))
