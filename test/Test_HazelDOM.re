@@ -668,6 +668,8 @@ let with_page = f => {
               if (p === n) {
                 document.activeElement = document.body;
                 field.blur();
+                const s = document.getSelection?.();
+                if (s && n.contains(s.anchorNode)) s.setBaseAndExtent(this,0,this,0);
                 let root = this;
                 while (root.parentNode) root = root.parentNode;
                 if (document.activeElement === document.body) root.focus();
@@ -2988,6 +2990,85 @@ let keyed_laws = {
     reordering,
   )
   @ [
+    test_case(
+      "an editable row keeps both ends of a backwards selection", `Quick, () =>
+      with_page(() => {
+        let row = {|Div([BoolAttr("contenteditable",true)], [Text("abcdef")])|};
+        let view = (a, b) =>
+          HazelDOM.render(
+            ignore_msgs,
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|Keyed("div",[],[("|}
+              ++ a
+              ++ {|",|}
+              ++ row
+              ++ {|),("|}
+              ++ b
+              ++ {|",|}
+              ++ row
+              ++ ")])",
+            ),
+          );
+        let previous = view("a", "b");
+        let root = Node.to_dom_js_of_ocaml(previous);
+        let field = child(root, 1);
+        let text = child(field, 0);
+        let selection =
+          Js.Unsafe.pure_js_expr(
+            {|({setBaseAndExtent(a,i,f,j) {
+          this.anchorNode=a; this.anchorOffset=i; this.focusNode=f; this.focusOffset=j;
+        }})|},
+          );
+        let _: unit =
+          Js.Unsafe.meth_call(
+            selection,
+            "setBaseAndExtent",
+            [|text, Js.Unsafe.inject(4), text, Js.Unsafe.inject(1)|],
+          );
+        Js.Unsafe.set(field, "isContentEditable", Js._true);
+        Js.Unsafe.set(FakePage.document(), "activeElement", field);
+        FakePage.with_props(
+          FakePage.document(),
+          [
+            (
+              "getSelection",
+              Js.Unsafe.inject(Js.wrap_callback(() => selection)),
+            ),
+          ],
+          () => {
+            let patch =
+              Node.Patch.create(~previous, ~current=view("b", "a"));
+            let next = Node.Patch.apply_js_of_ocaml(patch, root);
+            check(
+              bool,
+              "same text node",
+              true,
+              phys_equal(text, child(child(next, 0), 0)),
+            );
+            List.iter(
+              [("anchor", 4), ("focus", 1)],
+              ~f=((name, offset)) => {
+                check(
+                  bool,
+                  name,
+                  true,
+                  phys_equal(
+                    text,
+                    Js.Unsafe.get(selection, Js.string(name ++ "Node")),
+                  ),
+                );
+                check(
+                  int,
+                  name,
+                  offset,
+                  Js.Unsafe.get(selection, Js.string(name ++ "Offset")),
+                );
+              },
+            );
+          },
+        );
+      })
+    ),
     test_case("a swap keeps focus on either field", `Quick, () =>
       List.iter([0, 1], ~f=i => ignore(reordering(([1, 0], i))))
     ),

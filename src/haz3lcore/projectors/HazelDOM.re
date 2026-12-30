@@ -630,6 +630,43 @@ let watch_change = field => {
   };
 };
 
+/* A Range is live and follows a removed node back to its old parent.
+   Save the actual endpoints and direction. Restore only if both nodes
+   survived in the refocused host, and the offsets still fit. */
+let save_selection = field => {
+  open Js_of_ocaml;
+  let* _ =
+    Js.Optdef.to_option(Js.Unsafe.get(field, "isContentEditable"))
+    |> Option.filter(~f=Js.to_bool);
+  let* selection =
+    HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
+  let get = key => HazelDOMEvent.get(selection, key);
+  let anchor = get("anchorNode");
+  let focus = get("focusNode");
+  let inside = () =>
+    Js.to_bool(field##contains(anchor))
+    && Js.to_bool(field##contains(focus));
+  if (inside()) {
+    let endpoints = [|
+      Js.Unsafe.inject(anchor),
+      get("anchorOffset"),
+      Js.Unsafe.inject(focus),
+      get("focusOffset"),
+    |];
+    Some(
+      () =>
+        if (inside()) {
+          /* setBaseAndExtent refuses an offset past edited text. */
+          ignore(
+            HazelDOMEvent.call(selection, "setBaseAndExtent", endpoints),
+          );
+        },
+    );
+  } else {
+    None;
+  };
+};
+
 /* A keyed move in virtual_dom removes the child, then reinserts the
    same object. Removal leaves focus on the body, or on the root of the
    app, where Bonsai at once puts a focus that is lost. Give it back only
@@ -638,14 +675,13 @@ let patch_with_focus =
     (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
   open Js_of_ocaml;
   let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
-  let before = active();
-  let finish =
-    Option.bind(before, ~f=field
-      /* Nested patches are already covered by the outer watcher. */
-      =>
-        ! moving^ && Js.to_bool(el##contains((field :> Js.t(Dom.node))))
-          ? Some(watch_change(field)) : None
-      );
+  let before =
+    Option.filter(active(), ~f=field =>
+      Js.to_bool(el##contains((field :> Js.t(Dom.node))))
+    );
+  let restore = Option.bind(before, ~f=save_selection);
+  /* Nested patches are already covered by the outer watcher. */
+  let finish = moving^ ? None : Option.map(before, ~f=watch_change);
   let outer = moving^;
   moving := true;
   Exn.protect(
@@ -668,11 +704,13 @@ let patch_with_focus =
               };
             if (vacant
                 && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
-              Js.Unsafe.coerce(field)##focus(
-                Js.Unsafe.obj([|
-                  ("preventScroll", Js.Unsafe.inject(Js._true)),
-                |]),
-              );
+              let _: unit =
+                Js.Unsafe.coerce(field)##focus(
+                  Js.Unsafe.obj([|
+                    ("preventScroll", Js.Unsafe.inject(Js._true)),
+                  |]),
+                );
+              Option.iter(restore, ~f=f => f());
             };
           },
         );
