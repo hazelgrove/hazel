@@ -2759,6 +2759,17 @@ module A : B = {
   module I = { module J = { type W = Bool; type T = Int }; let back = [] }
 } in 1|},
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type R = { type Slot(a) = { module J : a; let back : [R..Slot(a)] } } in
+type B = { module K : { type U; type S = { type W = U; type T } }; type F(a) = a; module I : R..Slot(F(K.S)) } in
+module A : B = {
+  module K = { type U = Bool; type S = { type W = U; type T } };
+  type F(a) = a;
+  module I = { module J = { type W = Bool; type T = Int }; let back = [] }
+} in 1|},
+    ),
     Alcotest.test_case(
       "a recursive let can keep stepping without returning",
       `Slow,

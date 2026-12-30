@@ -9789,8 +9789,23 @@ and meet_terms =
           family(call1, after1),
           family(call2, after2),
         );
+        /* An applied entry's arguments have the same equality as
+           arguments to the enclosing family. In R..A(F(S)), F can be
+           a sibling whose application reduces to S. Mere compatibility
+           is not enough to assume the entries equal at these arguments. */
         let agree = (a, b) =>
-          same_call(a, b) && !(known.labels_known && has_hole_item(a));
+          !(known.labels_known && (has_hole_item(a) || has_hole_item(b)))
+          && (
+            same_call(a, b)
+            || (
+              switch (meet(ctx, a, b)) {
+              | Some(met) when is_both(met) =>
+                note(met);
+                true;
+              | _ => false
+              }
+            )
+          );
         switch (List.equal(agree, args1, args2) ? at_parameters(a, b) : None) {
         | Some(fn) when is_both(fn) =>
           note(fn);
