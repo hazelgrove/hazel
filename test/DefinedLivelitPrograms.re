@@ -50,13 +50,26 @@ let edits = (st): edit => {
   let model = QCheck.Gen.int_range(2, 20, st);
   let call = use(model);
   let (src, answer, has_stable) =
-    switch (QCheck.Gen.oneof_list([`Root, `Twice, `Downstream], st)) {
+    switch (
+      QCheck.Gen.oneof_list([`Root, `Twice, `Downstream, `Shadowed], st)
+    ) {
     | `Root => (def(~name, ~expand, call), value(model), false)
     | `Twice =>
       let other = model + 1;
       (
         def(~name, ~expand, call ++ " + " ++ use(other)),
         (n => value(model, n) + value(other, n)),
+        false,
+      );
+    | `Shadowed =>
+      /* Both uses read the same spelling and model. Only the first reads
+         the edited definition. The inner expansion doubles a model <= 20,
+         so the last two digits isolate its answer across edit and undo. */
+      let inner = def(~name, "outside * 100 + " ++ call);
+      let body = "let outside = " ++ call ++ " in " ++ inner;
+      (
+        def(~name, ~expand, body),
+        (n => value(model, n) * 100 + model * 2),
         false,
       );
     | `Downstream =>

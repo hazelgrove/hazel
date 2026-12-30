@@ -531,6 +531,60 @@ let tests = (
       },
     ),
     test_case(
+      "editing the outer expand changes only its own probe",
+      `Quick,
+      () => {
+        open Language;
+        open Test_Evaluator_Prelude;
+        let src =
+          def(
+            ~expand="let expand = fun m -> m * 101",
+            "let outside = ^dbl(3) in " ++ def("outside + ^dbl(3)"),
+          );
+        let term = AtOnce.exp(src);
+        let ids = use_ids(term);
+        check(int, "two uses", 2, List.length(ids));
+        let outside =
+          Exp.rep_id(Test_Evaluator_Incremental.nth_top_level_rhs(1, term));
+        check(
+          bool,
+          "outer use is probed",
+          true,
+          List.mem(ids, outside, ~equal=Id.equal),
+        );
+        let run = (~prev=IncrEval.empty, term, expected) => {
+          let (_, state) = run_probed(~prev, "dbl", ids, term);
+          List.iter(
+            ids,
+            ~f=id => {
+              let value = Id.equal(id, outside) ? expected : "6";
+              let samples =
+                Sample.Map.lookup(id, state.probes) |> Option.value_exn;
+              check(
+                list(dhexp_typ),
+                "sample at the original use",
+                [parse_exp(value)],
+                List.map(samples, ~f=(s: Sample.t) => s.value),
+              );
+            },
+          );
+          state.incr_eval;
+        };
+        let before = "303";
+        let after = "306";
+        let prev = run(term, before);
+        let edited =
+          Test_Evaluator_Incremental.replace_int_lit(
+            ~from=101,
+            ~to_=102,
+            term,
+          );
+        ignore(run(edited, after));
+        let repaired = run(~prev, edited, after);
+        ignore(run(~prev=repaired, term, before));
+      },
+    ),
+    test_case(
       "a probe follows a use when only expand changes",
       `Quick,
       () => {
