@@ -151,7 +151,8 @@ let possible_constructor = (scope, ty) => {
         unless_builtin(schema)
         || Option.is_some(ConstructorMap.get_entry(name, entries))
     )
-  /* An arrow may take a bare constructor and an unknown may accept either. */
+  /* Whatever the type, true only leaves the answer to statics. An arrow may
+     take a bare constructor, and an unknown type a bare or an applied one. */
   | _ => ((_, _) => true)
   };
 };
