@@ -94,19 +94,23 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     Option.value_map(TPat.head_name_of(p), ~default="?", ~f=TyVar.written),
     None,
   );
-  let module_ = (name, def) => {
-    let impl = Exp.strip_wrappers(def);
-    (Module, name, Exp.is_module(impl) ? Some(Exp.rep_id(impl)) : None);
-  };
-  let md = (mp, def) =>
-    module_(Option.value(MPat.name(mp), ~default="?"), def);
+  /* The implementation can have a signature on either side of =. */
+  let body = def =>
+    List.find_map(Exp.value_path(def), ~f=e =>
+      Exp.is_module(e) ? Some(Exp.rep_id(e)) : None
+    );
+  let md = (mp, def) => (
+    Module,
+    Option.value(MPat.name(mp), ~default="?"),
+    body(def),
+  );
   let binding = (p, def) =>
     switch (SugaredLet.detect(p)) {
     | Some((binder, _, _)) => (Function, names(binder), None)
     | None when Exp.is_fun(def) => (Function, names(p), None)
-    | None when Exp.is_module(Exp.strip_wrappers(def)) =>
-      module_(names(p), def)
-    | None => (Value, names(p), None)
+    | None =>
+      let body = body(def);
+      (Option.is_some(body) ? Module : Value, names(p), body);
     };
   let exp = (e: Exp.t) => {
     let row = ((kind, label, body)) =>

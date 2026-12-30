@@ -62,24 +62,29 @@ let edit = () =>
     visible(jump, []);
     check(int, "reached a", 0, fst(site(jump)).row);
   });
-let signature = () =>
-  with_slide("module M : { let x : Int } = { let x = 1 } in M.x", (m, rows) => {
-    let (body, z) = enter(m, List.hd_exn(rows));
-    check(
-      string,
-      "second pair of braces",
-      " let x = 1 ",
-      OutlineHarness.text(contents(z)),
-    );
-    let changed = key(click(z, body, 0, 10), Insert("7"));
-    check(
-      string,
-      "implementation only",
-      "module M : { let x : Int } = { let x = 17 } in M.x",
-      U.text_of(changed),
-    );
-    check(bool, "same body", true, inside(changed, body));
-  });
+/* A signature can precede the = or follow the implementation.
+   Editing through either spelling must leave the signature alone. */
+let signature = (before, after, ()) =>
+  with_slide(
+    before ++ "{ let x = 1 }" ++ after,
+    (m, rows) => {
+      let (body, z) = enter(m, List.hd_exn(rows));
+      check(
+        string,
+        "implementation braces",
+        " let x = 1 ",
+        OutlineHarness.text(contents(z)),
+      );
+      let changed = key(click(z, body, 0, 10), Insert("7"));
+      check(
+        string,
+        "implementation only",
+        before ++ "{ let x = 17 }" ++ after,
+        U.text_of(changed),
+      );
+      check(bool, "same body", true, inside(changed, body));
+    },
+  );
 
 /* A click queued before a change must validate the target on arrival. */
 let stale = () => {
@@ -1093,7 +1098,11 @@ let tests = (
   "Module zoom",
   [
     test_case("edit a member and jump out to a", `Quick, edit),
-    test_case("skip the signature", `Quick, signature),
+    test_case(
+      "skip the signature",
+      `Quick,
+      signature("module M : { let x : Int } = ", " in M.x"),
+    ),
     test_case("stale or unfinished destinations", `Quick, stale),
     test_case("a real brace enables zoom at once", `Quick, button),
     test_case("the stop at both hidden braces", `Quick, edges),
@@ -1146,6 +1155,24 @@ let tests = (
       "undo an edit in b after editing a",
       `Quick,
       edge_history(true),
+    ),
+    test_case(
+      "signature after the implementation",
+      `Quick,
+      signature("module M = (", " : { let x : Int }) in M.x"),
+    ),
+    test_case(
+      "a let with a signed module",
+      `Quick,
+      signature("let m = ((", ") : { let x : Int }) in m.x"),
+    ),
+    test_case(
+      "nested signatures",
+      `Quick,
+      signature(
+        "module M = ((",
+        " : { let x : Int }) : { let x : Int }) in M.x",
+      ),
     ),
   ],
 );
