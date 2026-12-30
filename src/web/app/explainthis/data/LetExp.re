@@ -267,7 +267,7 @@ let let_sint_exp =
   id: let_sint_exp_id,
   syntactic_form: let_sint_exp_form,
   colorings: let_sint_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
-  expandable_id: Some((Piece.id(p), [pat("IntLit")])),
+  expandable_id: Some((Piece.id(p), [pat("SIntLit")])),
   explanation:
     sprintf(
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%d`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
@@ -420,7 +420,11 @@ let let_listlit_exp = (~def_id: Id.t, ~pat_id: Id.t, ~n: int): form => {
   id: let_listlit_exp_id,
   syntactic_form: let_listlit_exp_form,
   colorings: let_listlit_exp_coloring_ids(~pat_id, ~def_id),
-  expandable_id: Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
+  expandable_id:
+    Some((
+      Piece.id(p),
+      [mk_list_pat([[pat("p1"), comma_pat(), pat("…")]])],
+    )),
   explanation:
     sprintf(
       "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d-elements, where each element matches the corresponding element pattern.",
@@ -776,7 +780,18 @@ let let_curried_funap_exp =
       (Piece.id(exp_def), def_id),
       ...List.map2_exn(args, arg_ids, ~f=(a, id) => (Piece.id(a), id)),
     ],
-    expandable_id: None,
+    expandable_id:
+      Option.map(List.last(aps), ~f=last_ap =>
+        (
+          Piece.id(last_ap),
+          [
+            pat("p_fun"),
+            ...List.mapi(arg_ids, ~f=(i, _) =>
+                 mk_ap_pat([[pat("p_arg" ++ string_of_int(i + 1))]])
+               ),
+          ],
+        )
+      ),
     explanation:
       Printf.sprintf(
         "Defines a curried [*function*](%s) %s, whose result is the [*definition*](%s).",

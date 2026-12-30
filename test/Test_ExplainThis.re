@@ -2255,10 +2255,47 @@ let let_str_example_message = () => {
   );
 };
 
+let let_expanders = () => {
+  let id = Id.mk_str("e");
+  let option_strs = (group: Web.ExplainThisForm.group) =>
+    Web.ExplainThisModel.get_form_and_options(group, docs)
+    |> snd
+    |> List.map(~f=((_, seg)) => Printer.of_segment(~holes="?", seg));
+  Alcotest.(check(list(string)))(
+    "curried let has both specificity options",
+    ["p", "p_fun(p_arg1)(p_arg2)"],
+    option_strs(
+      Web.LetExp.lets_curried_funap(
+        ~def_id=id,
+        ~x_id=id,
+        ~arg_ids=[id, id],
+        ~pat_id=id,
+      ),
+    ),
+  );
+  Alcotest.(check(list(string)))(
+    "let listlit menu option has list brackets",
+    ["p", "[p1,…]"],
+    option_strs(Web.LetExp.lets_listlit(~def_id=id, ~pat_id=id, ~n=2)),
+  );
+  Alcotest.(check(list(string)))(
+    "let sint menu option says SIntLit",
+    ["p", "SIntLit"],
+    option_strs(
+      Web.LetExp.lets_sint(~def_id=id, ~pat_id=id, ~i=1, ~body_id=id),
+    ),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "LetExp specificity menus match their forms",
+      `Quick,
+      let_expanders,
+    ),
     Alcotest.test_case(
       "let string literal example describes \"abc\" not true",
       `Quick,
