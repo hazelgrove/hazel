@@ -955,6 +955,107 @@ let x : Box(H)..I..J..T = "a" in x|},
     ]),
   ),
   line(
+    "an unguarded recursive entry inside a submodule reports a cycle",
+    {|type R = { module P : { type F = R..P..F } } in 1|},
+    Errors(["R..P..F: The type of entry R..P..F depends on itself"]),
+  ),
+  line(
+    "a guarded recursive family inside a submodule stays folded",
+    {|type R = { module P : { type F(a) = [R..P..F(a)] } } in (([]: R..P..F(Int)) : [R..P..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "a recursive sum family inside a submodule constructs values",
+    {|type R = { module P : { type F(a) = + Nil + Cons(a, R..P..F(a)) } } in let x : R..P..F(Int) = Cons(1, Nil) in x|},
+    Runs("Cons(1, Nil)"),
+  ),
+  line(
+    "an alias of a recursive signature with a guarded submodule entry",
+    {|type R = { module P : { type F = (R..P..F, Int) } } in type A = R in fun (x : A..P..F) -> x|},
+    Runs(
+      "fun (x:(rec R -> { module P:{ type F = (R..P..F, Int) } })..P..F):(rec R -> { module P:{ type F = (R..P..F, Int) } })..P..F -> x",
+    ),
+  ),
+  line(
+    "an unapplied recursive family inside a submodule reports its kind",
+    {|type R = { module P : { type F(a) = [R..P..F] } } in 1|},
+    Errors([
+      "R..P..F: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
+    ]),
+  ),
+  line(
+    "a deferred recursive family inside a submodule stays folded",
+    {|type R = { module P : { type F(a, b) = [R..P..F(_, b)(a)] } } in (([]: R..P..F(Int, Bool)) : [R..P..F(Int, Bool)])|},
+    Runs("[]"),
+  ),
+  line(
+    "a submodule with both a recursive family and a parameter module keeps the family folded",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = [R(a)..P..F(b)]; module J : a } } in
+(([]: R(H)..P..F(Int)) : [R(H)..P..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "a submodule with both a recursive family and a parameter module crosses the parameter",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = [R(a)..P..F(b)]; module J : a } } in
+("bad" : R(H)..P..J..T)|},
+    Errors([
+      "\"bad\": Expecting type R(H)..P..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a parameter module holding another recursive signature keeps the inner entry folded",
+    {|type Inner = { module Q : { type G(x) = [Inner..Q..G(x)] } } in
+type R(a) = { module J : a; type F = [R(a)..F] } in
+(([]: R(Inner)..J..Q..G(Int)) : [R(Inner)..J..Q..G(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "an argument mentioning the recursive signature itself stays folded",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = [R(a)..P..F(b)]; module J : a } } in
+(([]: R({ type T = R(H)..P..F(Int) })..P..J..T) : [R(H)..P..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "an unguarded cycle through an argument module reports itself",
+    {|type R(a) = { module J : a; type F = R({ type T = R(a)..F })..J..T } in 1|},
+    Errors(["R(a)..F: The type of entry R(a)..F depends on itself"]),
+  ),
+  line(
+    "two submodules deep keeps a recursive family folded",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J : a } } } in
+(([]: R(H)..P..Q..F(Int)) : [R(H)..P..Q..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "two submodules deep crosses a parameter module",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J : a } } } in
+("bad" : R(H)..P..Q..J..T)|},
+    Errors([
+      "\"bad\": Expecting type R(H)..P..Q..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "an unguarded cycle two submodules deep reports itself",
+    {|type R = { module P : { module Q : { type F = R..P..Q..F } } } in 1|},
+    Errors(["R..P..Q..F: The type of entry R..P..Q..F depends on itself"]),
+  ),
+  line(
+    "mutually recursive submodule entries stay folded",
+    {|type R = { module A : { type F(a) = [R..B..G(a)] }; module B : { type G(a) = [R..A..F(a)] } } in
+(([]: R..A..F(Int)) : [[R..A..F(Int)]])|},
+    Runs("[]"),
+  ),
+  line(
+    "an unguarded cycle across two submodules reports itself",
+    {|type R = { module A : { type F = R..B..G }; module B : { type G = R..A..F } } in 1|},
+    Errors(["R..B..G: The type of entry R..B..G depends on itself"]),
+  ),
+  line(
     "a module in an applied entry wins over a type of the same name on the way to a sibling",
     {|type H = { type T = Int } in
 type R = { type Slot(a) = { type J = { type T = String }; module J : a; let back : [R..Slot(a)] } } in

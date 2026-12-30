@@ -4598,14 +4598,18 @@ let rec weak_head_normalize =
       if (!apply && rests_on_application(tuple)) {
         ty;
       } else {
-        /* Even when keeping recursive entries folded, cross module
-           boundaries at the actual arguments. In R(a)..slot..J..T,
-           J's signature may be a itself. Asking for the whole path
-           in R's definition would lose T before a is supplied. */
+        /* When keeping recursive entries folded, cross a module
+           boundary only when the step leaves the recursive definition
+           through one of its parameters. In R(a)..slot..J..T, J's
+           signature can be a itself; asking for the whole path in R's
+           definition would lose T before a is supplied. Modules
+           declared in the definition itself stay folded so find_entry
+           tracks their cycles and folds recursive entries. */
         let source = (operand_of(tuple), Label.name(label));
         let submodule =
           switch (source, kind) {
-          | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None) =>
+          | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None)
+              when !is_kept =>
             let* head = module_head(~rec_counter, ~forms, ctx, tuple);
             through_module(
               ~rec_counter,
@@ -4615,7 +4619,48 @@ let rec weak_head_normalize =
               members_of(ctx, head),
               name,
             );
-          | _ => None
+          | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None) =>
+            let args = snd(head_and_args(fst(operand_and_path(tuple))));
+            let* () = Option.some_if(!List.is_empty(args), ());
+            let* found = Result.ok(find_entry(forms, ctx, tuple));
+            let* () =
+              Option.some_if(
+                !List.is_empty(found.of_.params)
+                && Ctx.may_be_module(found.head)
+                && module_from_argument(
+                     ~rec_counter,
+                     found.of_,
+                     kind,
+                     found.key,
+                     found.head,
+                     name,
+                   ),
+                (),
+              );
+            let next =
+              weak_head_normalize(
+                ~rec_counter=rec_counter + 1,
+                ~forms,
+                ~entries=Kept,
+                ~recursive_names=true,
+                ctx,
+                defined(found),
+              );
+            let* head = module_head(~rec_counter, ~forms, ctx, next);
+            through_module(
+              ~rec_counter,
+              forms,
+              ctx,
+              kind,
+              members_of(ctx, head),
+              name,
+            );
+          | (
+              (Tuple(_) | Variable(_) | NoEntries, _) |
+              (Recursive | Own(_), None),
+              _,
+            )
+          | ((Recursive | Own(_), Some(_)), Some(TypeStep)) => None
           };
         switch (submodule, source) {
         | (Some(value), _) => value
@@ -5256,6 +5301,198 @@ and through_module = (~rec_counter, forms, ctx, kind, members, name) =>
   | ModuleStep => path_module(~rec_counter, forms, ctx, members, name)
   | TypeStep => None
   }
+/* Whether selecting [name] from a recursive entry whose head in its
+   own definition [of_] is [head] reaches one of [of_]'s parameters
+   rather than a module declared in the definition itself. */
+and module_from_argument =
+    (~rec_counter, of_: opened, kind, key: entry_key, head: t, name: string)
+    : bool => {
+  let params =
+    List.concat_map(of_.params, ~f=TPat.binders_of)
+    |> List.filter_map(~f=TPat.tyvar_of_utpat);
+  let is_param = x => List.mem(params, x, ~equal=TyVar.equal);
+  let is_own = x =>
+    List.exists(of_.forms.within, ~f=({ own, _ }) => TyVar.equal(own, x));
+  let rec apply_args = (fn, args) =>
+    switch (args) {
+    | [] => Some(fn)
+    | [arg, ...rest] =>
+      let* next = beta(fn, arg);
+      apply_args(next, rest);
+    };
+  let rec go = (seen, left, ty, steps) =>
+    if (left == 0 || rec_counter >= 1000) {
+      false;
+    } else {
+      let (base, path) = operand_and_path(ty);
+      let steps = key_of(path) @ steps;
+      let base = strip_wrappers(base);
+      let follow_entry = (entry, after) =>
+        switch (Result.ok(find_entry(of_.forms, of_.scope, entry))) {
+        | None => false
+        | Some(found) =>
+          let next_key = found.key @ steps;
+          let visited =
+            List.exists(seen, ~f=((other, seen_key)) =>
+              phys_equal(other, found.of_)
+              && equal_entry_key(seen_key, next_key)
+            );
+          if (visited) {
+            false;
+          } else if (List.is_empty(after)
+                     && List.is_empty(steps)
+                     && is_sig(found.head)) {
+            false;
+          } else {
+            go(
+              [(found.of_, next_key), ...seen],
+              left - 1,
+              entry_after(defined(found), after),
+              steps,
+            );
+          };
+        };
+      let (fn, args) = head_and_args(base);
+      let fn = strip_wrappers(fn);
+      switch (term_of(fn)) {
+      | Rec(_) => follow_entry(base, [])
+      | Var(x) when is_own(x) => follow_entry(base, [])
+      | Var(x) when is_param(x) => true
+      | Var(x) =>
+        switch (Ctx.lookup_alias(of_.scope, x)) {
+        | None => false
+        | Some({ term: Rec(_), _ }) => follow_entry(base, [])
+        | Some(def) when List.is_empty(args) =>
+          go(seen, left - 1, def, steps)
+        | Some(def) =>
+          switch (apply_args(def, args)) {
+          | Some(result) => go(seen, left - 1, result, steps)
+          | None =>
+            switch (term_of(strip_wrappers(def))) {
+            | TypAbs(_) => false
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | Deferral
+            | Label(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | TypParamAp(_)
+            | TypTuple(_)
+            | Path(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | Sig(_)
+            | TypeMember(_) => go(seen, left - 1, at_args(def, args), steps)
+            }
+          }
+        }
+      | TypAbs(_) when !List.is_empty(args) =>
+        switch (apply_args(fn, args)) {
+        | Some(result) => go(seen, left - 1, result, steps)
+        | None => false
+        }
+      | Path(Select(_))
+      | ProdProjection(_) when !List.is_empty(args) =>
+        switch (operand_of(of_.forms.within, of_.scope, fn)) {
+        | Variable(Some(x)) => is_param(x)
+        | Recursive
+        | Own(_) =>
+          switch (recursive_instance(base)) {
+          | Some(({ head, args, path, _ }, after)) =>
+            follow_entry(take_path(at_args(head, args), path), after)
+          | None =>
+            let (fn_base, fn_path) = operand_and_path(fn);
+            switch (operand_of(of_.forms.within, of_.scope, fn_base)) {
+            | Recursive
+            | Own(_) =>
+              follow_entry(take_path(fn_base, fn_path), [(args, [])])
+            | Tuple(_)
+            | Variable(_)
+            | NoEntries => false
+            };
+          }
+        | Tuple(_)
+        | Variable(None)
+        | NoEntries => false
+        }
+      | Sig(_) when List.is_empty(args) =>
+        switch (steps) {
+        | [] => false
+        | [(step_kind, step_name), ...rest] =>
+          let members = members_of(of_.scope, fn);
+          switch (signature_selection(step_kind, members, step_name)) {
+          | ModuleStep =>
+            switch (Sig.find_value(members, step_name)) {
+            | Some(value) => go(seen, left - 1, value, rest)
+            | None => false
+            }
+          | TypeStep =>
+            switch (rest) {
+            | [] => false
+            | [_, ..._] =>
+              switch (Sig.find_type_def(members, step_name)) {
+              | Some(def) => go(seen, left - 1, def, rest)
+              | None => false
+              }
+            }
+          };
+        }
+      | Prod(tys) when List.is_empty(args) =>
+        switch (steps) {
+        | [] => false
+        | [(_, step_name), ...rest] =>
+          switch (entry_at(tys, step_name)) {
+          | Some(entry) => go(seen, left - 1, entry, rest)
+          | None => false
+          }
+        }
+      | ProdExtension(left_ty, right_ty) when List.is_empty(args) =>
+        switch (
+          operand_of(of_.forms.within, of_.scope, left_ty),
+          operand_of(of_.forms.within, of_.scope, right_ty),
+        ) {
+        | (Variable(Some(x)), _)
+        | (_, Variable(Some(x))) => is_param(x)
+        | (Tuple(_) | Recursive | Own(_) | Variable(None) | NoEntries, _) =>
+          false
+        }
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | Deferral
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Poly(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Path(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_)
+      | TypeMember(_) => false
+      };
+    };
+  go(
+    [(of_, key @ [(kind, name)])],
+    max_family_unfoldings,
+    head,
+    [(kind, name)],
+  );
+}
 /* A step inside a path selects a value only if that value is
    a module. Keep a recursive signature under its name so another
    projection can reach the same entry. */
