@@ -430,7 +430,7 @@ type state = {
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
   /* the type aliases the term defines (type T = ... in, and a module's type members), so the way back can see through
      a constructor's argument type when it names one */
-  aliases: Stdlib.Hashtbl.t(string, Typ.t),
+  aliases: Stdlib.Hashtbl.t(TyVar.t, Typ.t),
   /* (slice 3, functions back) each JS function the code makes, by its index: the Hazel function it compiles (its Fun
      term), and the Hazel names it captures, in the order of the values it carries ($R.fn(f, k, [values])); and the
      functions being compiled, innermost first: how many bindings were in scope where each began, and what it captures */
@@ -440,7 +440,7 @@ type state = {
 
 let note_alias = (st: state, tp: TPat.t, ty: Typ.t): unit =>
   switch (tp.term) {
-  | Var(x) => Stdlib.Hashtbl.replace(st.aliases, TyVar.written(x), ty)
+  | Var(x) => Stdlib.Hashtbl.replace(st.aliases, x, ty)
   /* A hole or a malformed name defines no alias the way back could look up. */
   | _ => ()
   };
@@ -633,6 +633,8 @@ let rec is_fun = (e: Exp.t): bool =>
   | Parens(e)
   | Asc(e, _)
   | TypFun(_, e, _) => is_fun(e)
+  /* Only a syntactic function under these erased wrappers guarantees that
+     evaluation can wait for a call. For every other form refuse eagerly. */
   | _ => false
   };
 
@@ -1237,7 +1239,7 @@ and builtin = (name: string): string =>
 type compiled = {
   src: string,
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
-  aliases: Stdlib.Hashtbl.t(string, Typ.t),
+  aliases: Stdlib.Hashtbl.t(TyVar.t, Typ.t),
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 

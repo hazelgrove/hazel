@@ -223,7 +223,7 @@ and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
 type types = {
   env: Environment.t(Exp.t),
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
-  aliases: Stdlib.Hashtbl.t(string, Typ.t),
+  aliases: Stdlib.Hashtbl.t(TyVar.t, Typ.t),
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 
@@ -243,7 +243,7 @@ let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
   | TypAbs(_, t) => shape(ts, depth, t)
   | TypParamAp(t, _) when depth < 8 => shape(ts, depth + 1, t)
   | Var(x) when depth < 8 =>
-    switch (Stdlib.Hashtbl.find_opt(ts.aliases, TyVar.written(x))) {
+    switch (Stdlib.Hashtbl.find_opt(ts.aliases, x)) {
     | Some(t) => shape(ts, depth + 1, t)
     | None => None
     }
@@ -621,7 +621,27 @@ type view = {
   /* the definition's module, compiled: its other members (update, ^ticket(715)) */
   members: Js.Unsafe.any,
   types,
+  model_type: option(Typ.t),
 };
+
+/* closed_definition wraps the defining module in its dependencies' lets.
+   Only the returned module supplies Model. Never search helper modules. */
+let rec model_type = (def: Exp.t) =>
+  switch (Exp.term_of(Exp.strip_wrappers(def))) {
+  | Let(_, _, body) => model_type(body)
+  | Module(items) =>
+    List.find_map(List.rev(items), ~f=(item: Mod.t) =>
+      switch (item.term) {
+      | ModType({ term: Var(name), _ }, ty)
+          when String.equal(TyVar.written(name), "Model") =>
+        Some(ty)
+      /* Only a direct type declaration named Model can define this member. */
+      | _ => None
+      }
+    )
+  /* Without a literal module under the wrapping lets there is no declaration to read. */
+  | _ => None
+  };
 
 let now = (): float =>
   Js.float_of_number(
@@ -664,6 +684,7 @@ let compile_view =
         Ok({
           fn,
           members: m,
+          model_type: model_type(def),
           types: types_of(~env, c),
         });
       };
@@ -748,13 +769,7 @@ let call_update =
             && has(cmd, "c")
             && Js.to_string(Js.Unsafe.coerce(get(cmd, "c"))) == "Pure"
             && has(cmd, "v")) {
-          let ty =
-            Option.map(
-              Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"),
-              ~f=(t: Typ.t) =>
-              t
-            );
-          patch(v.types, ty, model, diff(before, get(cmd, "v")));
+          patch(v.types, v.model_type, model, diff(before, get(cmd, "v")));
         } else {
           unsupported("an update command other than Pure");
         };

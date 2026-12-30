@@ -1190,6 +1190,72 @@ let jit_tests = {
       true;
     },
   )
+  /* Run both routes in every case. An unrelated refusal must not conceal
+     a regression in a supported program, or pass for the expected refusal. */
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=40,
+      "a Boolean helper agrees with Hazel or refuses the unsupported builtin",
+      QCheck.(triple(bool, int_bound(50), int_bound(2))),
+      ((truth, n, wrapper)) => {
+        let exercise = unsupported => {
+          let text =
+            unsupported
+              ? "string_of_float(1.5)"
+              : "string_of_int(" ++ Int.to_string(n) ++ ")";
+          let comparison = text ++ (truth ? " == " ++ text : {| == "never"|});
+          let expression =
+            wrapper == 0
+              ? comparison
+              : wrapper == 1
+                  ? "(" ++ comparison ++ " : Bool)"
+                  : "(let b = " ++ comparison ++ " in b)";
+          let src =
+            Printf.sprintf(
+              {|let ^flagtest = {
+            type Model = Int; type Action = Int; type Expansion = Int;
+            let flag = %s;
+            let init = Pure(0);
+            let update = fun m -> fun a -> Pure(m + a);
+            let view = fun m -> Pure(Text(if flag then "yes" else "no"));
+            let expand = fun m -> m
+          } in ^^livelit(^flagtest(0))|},
+              expression,
+            );
+          let value = defined_value(src, "flagtest");
+          let expected =
+            require_ok(
+              UserLivelitEval.view(~use=Id.mk(), value, an_int(n)),
+            );
+          let observe =
+            Test_Evaluator_Prelude.testable_exp(
+              ~ignore_constructor_types=true,
+              (),
+            );
+          switch (try_compile_definition(src, "flagtest")) {
+          | Error(why) =>
+            check(
+              bool,
+              why,
+              true,
+              unsupported
+              && String.is_substring(why, ~substring="string_of_float"),
+            )
+          | Ok(v) =>
+            let command = compiled_view_command(v, an_int(n));
+            check(
+              observe,
+              src,
+              expected,
+              require_ok(UserLivelitEval.view_of_command(command)),
+            );
+          };
+        };
+        exercise(false);
+        exercise(true);
+        true;
+      },
+    )
   /* Compare each decoded answer with the interpreter's Hazel value.
      Direct calls make an unexpected fallback fail the law. Each engine
      consumes its own last model, including a whole-valued Float field. */
@@ -1362,6 +1428,44 @@ let jit_tests = {
         };
       },
     ),
+    test_case(
+      "a nested Model cannot change the decoded type of an update", `Quick, () => {
+      List.iter(
+        [
+          "type Model = Int; module Inner = { type Model = Float };",
+          "module Inner = { type Model = Float }; type Model = Int;",
+          "type T = Int; type Model = T; module Inner = { type T = Float };",
+        ],
+        ~f=members => {
+          let src =
+            Printf.sprintf(
+              {|let ^outer = {
+        %s
+        type Action = Int; type Expansion = Int;
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(m + a);
+        let view = fun m -> Pure(Text(string_of_int(m)));
+        let expand = fun m -> m
+      } in ^^livelit(^outer(0))|},
+              members,
+            );
+          let value = defined_value(src, "outer");
+          let expected =
+            fst(
+              require_ok(
+                UserLivelitEval.update_effects(value, an_int(0), an_int(1)),
+              ),
+            );
+          let v = compile_definition(src, "outer");
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "outer Model",
+            expected,
+            require_ok(HazelJitValue.call_update(v, an_int(0), an_int(1))),
+          );
+        },
+      )
+    }),
     test_case(
       "unsupported Boolean helpers cannot turn false into a truthy function",
       `Quick,

@@ -21,7 +21,7 @@ let label_of_key: string => string;
 type compiled = {
   src: string,
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
-  aliases: Stdlib.Hashtbl.t(string, Typ.t),
+  aliases: Stdlib.Hashtbl.t(TyVar.t, Typ.t),
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 
