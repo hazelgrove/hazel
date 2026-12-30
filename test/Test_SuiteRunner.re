@@ -39,6 +39,26 @@ let constant_depth = () => {
   };
 };
 
+let catch_scope = () => {
+  let inner = Failure("inner");
+  let protected =
+    Steps.catch(
+      () =>
+        Steps.bind(Steps.return(), () =>
+          Steps.bind(Steps.return(), () => raise(inner))
+        ),
+      exn => Steps.return(phys_equal(inner, exn)),
+    );
+  Alcotest.(check(bool))(
+    "caught inside a nested bind",
+    true,
+    Language.Trampoline.run(protected),
+  );
+  Alcotest.check_raises("outside the handler", Failure("outer"), () =>
+    Language.Trampoline.run(Steps.bind(protected, _ => failwith("outer")))
+  );
+};
+
 let tests = (
   "SuiteRunner",
   [
@@ -46,6 +66,11 @@ let tests = (
       "constant call depth across cases",
       `Quick,
       constant_depth,
+    ),
+    Alcotest.test_case(
+      "catch protects only its own steps",
+      `Quick,
+      catch_scope,
     ),
   ],
 );
