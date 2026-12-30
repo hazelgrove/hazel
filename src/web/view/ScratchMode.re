@@ -45,53 +45,6 @@ module Scratchpad = {
     kind: kind_persistent,
   };
 
-  let persist = (s: t): persistent => {
-    switch (s.kind) {
-    | Code({ editor, agent }) =>
-      let current_zipper = editor.editor.editor.state.zipper;
-      let current_segment = Zipper.zip(current_zipper);
-      let original = Init.find_documentation_slide(s.name);
-      /* Originals are text-backed (committed .hz) and mint fresh ids on
-         every parse, so id-sensitive segment equality can never match;
-         compare by the text projection instead — FastParse loads the
-         text verbatim, so an unedited slide prints byte-identically
-         modulo the stored final newline (the writer's artifact, which
-         the print never carries). */
-      let unchanged =
-        switch (original) {
-        | None => false
-        | Some(pce) =>
-          String.equal(
-            MarkerParse.seg_to_text(
-              ~refractors=current_zipper.refractors.manuals,
-              current_segment,
-            ),
-            Util.StringUtil.strip_final_newline(
-              pce.editor.zipper.backup_text,
-            ),
-          )
-        };
-      let editor_persist =
-        if (unchanged) {
-          None;
-        } else {
-          Some(CellEditor.Model.persist(editor));
-        };
-      {
-        name: s.name,
-        kind:
-          CodePersist({
-            editor: editor_persist,
-            agent: Agent.Persistent.persist(agent),
-          }),
-      };
-    | Drv(m) => {
-        name: s.name,
-        kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
-      }
-    };
-  };
-
   let mk_code = (~name, ~editor, ()): t => {
     name,
     kind:
@@ -174,12 +127,15 @@ module Persist = {
 
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
-     "A:agent" that of A's conversation. Every new name is to pass this. */
+     "A:agent" that of A's conversation. No new name ends ":agent", with a
+     slide "A" or without one: undo can bring "A" back, and its conversation,
+     unchanged, would not be written again. Every new name is to pass this. */
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
     let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
     let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
-    !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+    !String.is_suffix(name, ~suffix=":agent")
+    && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
@@ -319,11 +275,12 @@ module Persist = {
           Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
         };
       };
-    | (false, Drv(_)) =>
-      switch (Scratchpad.persist(sp).kind) {
-      | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-      | CodePersist(_) => ()
-      }
+    | (false, Drv(m)) =>
+      save_slide_kind(
+        prefix,
+        sp.name,
+        DrvPersist(DerivationExerciseMode.Model.persist(m)),
+      )
     };
 
   let save_current = (~autosave: bool, prefix: string, model: Model.t): unit => {
@@ -571,7 +528,8 @@ let add_shared =
     )
     : Model.t => {
   let prefix = "scratch";
-  /* Reading stored text strips one final newline. */
+  /* Share carries editor text. Supply the writer's newline that the
+     backup reader removes, even when the editor ends in a newline. */
   let editor =
     PersistentZipper.of_text(text ++ "\n")
     |> CellEditor.Model.from_persistent_zipper(~root=Exp)
@@ -702,8 +660,7 @@ module Update = {
     switch (new_name) {
     | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error=
-          "Slide name is taken or reserved. Please choose a different name.",
+        ~error="Slide name not available. Please choose a different name.",
         ~is_free,
         name,
       )
@@ -887,17 +844,17 @@ module Update = {
       );
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
-      let others =
-        List.filteri(Model.scratchpad_names(model), ~f=(i, _) =>
-          i != model.current
-        );
       let new_name =
         prompt_slide_name(
+          /* The prompt offers the current name, to be kept as it is. */
           ~is_free=
-            Persist.keys_are_free(
-              key_prefix(~is_documentation),
-              ~names=others,
-            ),
+            name =>
+              String.equal(name, current.name)
+              || Persist.keys_are_free(
+                   key_prefix(~is_documentation),
+                   ~names=Model.scratchpad_names(model),
+                   name,
+                 ),
           current.name,
         );
 

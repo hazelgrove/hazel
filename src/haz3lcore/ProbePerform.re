@@ -42,12 +42,14 @@ let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
       }
     );
 
-let has_no_probes = (z: Zipper.t): bool =>
-  List.is_empty(z.refractors.manuals)
-  && Id.Map.is_empty(z.refractors.multis.ids);
+let has_no_focus_probes = (z: Zipper.t): bool =>
+  Id.Map.is_empty(z.refractors.multis.ids)
+  && List.is_empty(Refractors.focus_probe_ids(z.refractors));
 
+/* Without a probe that chooses the focus, a call left in it could neither
+ * follow an edit nor be changed. */
 let maybe_reset_cursor = (z: Zipper.t): Zipper.t =>
-  has_no_probes(z) ? SampleFocusPerform.reset(z) : z;
+  has_no_focus_probes(z) ? SampleFocusPerform.reset(z) : z;
 
 let rm_multi =
     (
@@ -781,13 +783,8 @@ let go =
     |> SampleFocusPerform.reset
   };
 
-let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
-  Option.first_some(
-    List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal),
-    Id.Map.find(z.refractors.multis.ephemerals, id),
-  )
-  |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
-};
+let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) =>
+  Refractors.kind_at(id, z.refractors);
 
 let can_probe = (id: Id.t, info_map: Statics.Map.t): bool =>
   !List.is_empty(target_subterm_ids(id, info_map));
