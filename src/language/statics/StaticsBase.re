@@ -902,11 +902,15 @@ let rec refined_by_binder =
     } else {
       let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
       let claim: TupleEntry.claim =
-        switch (TupleEntry.known_label_name(p)) {
-        | Some(name) when !label_is_marked(p) =>
+        switch (p) {
+        | Labeled(_, { term: Label(name), _ }, _) when !label_is_marked(p) =>
           Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
-        | Some(_)
-        | None => Open
+        | Labeled(_, { term: EmptyHole, _ }, _) =>
+          Written(IdTagged.IdTag.temp(), Label.temp(EmptyHole))
+        | Labeled(_, { term: ExplicitNonlabel, _ }, _) =>
+          Written(IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel))
+        | Labeled(_)
+        | Unlabeled(_) => Open
         };
       Typ.closed_if(
         Typ.is_closed(ty),
