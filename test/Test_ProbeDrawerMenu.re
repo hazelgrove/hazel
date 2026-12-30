@@ -195,6 +195,7 @@ let render_probe =
     info,
     local: record(locals),
     parent: record(parents),
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
