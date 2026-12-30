@@ -204,21 +204,29 @@ let parse = (~root, source) => {
 
 /* Track the pieces a row can see. A projector's storage cannot
    take ownership of a gap on the other side of the projector. */
-let children = (p: Piece.t) =>
+let children = (~tile, ~fold, p: Piece.t) =>
   switch (p) {
   | Tile({ children: [], _ }) => []
-  | Tile(t) => Tile.sorted_children(t)
+  | Tile(t) => tile(t)
   | Projector({ kind: Fold, syntax, _ }) => [
-      (fst(Piece.sort(syntax)), Piece.unparenthesize(syntax)),
+      fold(syntax, Piece.unparenthesize(syntax)),
     ]
   | _ => []
   };
+
+/* Only building a new row needs the sorts of the children. Looking
+   up their written ids must not request the molds a second time. */
 let rec visible_ids = segment =>
-  List.concat_map(segment, ~f=p =>
-    [
-      Piece.id(p),
-      ...List.concat_map(children(p), ~f=((_, seg)) => visible_ids(seg)),
-    ]
+  List.concat_map(
+    segment,
+    ~f=p => {
+      let parts = children(~tile=t => t.children, ~fold=(_, seg) => seg, p);
+      [Piece.id(p), ...List.concat_map(parts, ~f=visible_ids)];
+    },
+  );
+let sorted_children =
+  children(~tile=Tile.sorted_children, ~fold=(p, seg) =>
+    (fst(Piece.sort(p)), seg)
   );
 
 /* The rows come from completion but the caret and Problems use the
@@ -469,7 +477,7 @@ let build = (~root=Sort.Exp, cache, source) =>
                   own(id);
                   let descend = ((sort, child)) =>
                     add(level(~root=sort, ~top=false, before, after, child));
-                  List.iter(children(p), ~f=descend);
+                  List.iter(sorted_children(p), ~f=descend);
                 });
               switch (
                 wrap && Option.exists(head, ~f=phys_equal(p))
