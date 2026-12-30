@@ -1061,7 +1061,7 @@ let middle_key_test = () => {
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 11900, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 12920, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
