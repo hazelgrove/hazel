@@ -673,6 +673,7 @@ module Update = {
            | Sidebar(_)
            | ExplainThis(_)
            | DisplayWarnings
+           | ShowImplicitQuantifiers
            | FlipAnimations
            | CompletionDisplay(_)
            | AutoprobeMode
