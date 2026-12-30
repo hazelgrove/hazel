@@ -1338,6 +1338,234 @@ let history = {
   );
 };
 
+/* The typed lines supply the two addresses. None of the control moves
+   ask the stack which definition the previous key reached. */
+module Neighbours = {
+  type t = {
+    source: Segment.t,
+    slide: History.Model.t,
+    zoom: option(Id.t),
+    x: Id.t,
+    y: Id.t,
+    header: int,
+    width: int,
+    newline: bool,
+    ending: string,
+    commented: string,
+  };
+
+  let open_both = (zoomed, newline, number) => {
+    let header = zoomed ? "module M = {" : "";
+    let ending = zoomed ? ";" : " in";
+    let first = "let x = " ++ Int.to_string(number) ++ ending;
+    let gap = newline ? "\n" : " ";
+    let last = zoomed ? " let z = 0} in M.z" : " 0";
+    let rest = gap ++ "let y = 5678" ++ ending ++ last;
+    let source = OutlineHarness.seg(header ++ first ++ rest);
+    let slide = page(source);
+    let rows = Outline.build(Outline.create(), source);
+    let entry = List.hd_exn(rows);
+    let zoom = entry.body;
+    let bindings = zoomed ? entry.children : rows;
+    let x = List.hd_exn(bindings).id;
+    let y = List.nth_exn(bindings, 1).id;
+    let at =
+      zoomed
+        ? step(page(source), act(Zoom(Option.value_exn(zoom))))
+        : page(source);
+    let both = show(show(at, y), x);
+    visible(both, [x, y]);
+    (
+      {
+        source,
+        slide,
+        zoom,
+        x,
+        y,
+        header: String.length(header),
+        width: String.length(first),
+        newline,
+        ending,
+        commented: header ++ "#" ++ first ++ "#" ++ rest,
+      },
+      both,
+    );
+  };
+
+  let address = (t, id, col) =>
+    Id.equal(id, t.x)
+      ? Util.Point.mk(~row=0, ~col=t.header + col)
+      : t.newline
+          ? Util.Point.mk(~row=1, ~col)
+          : Util.Point.mk(~row=0, ~col=t.header + t.width + col);
+
+  let control = (t, id, col): Mixed.view => {
+    plain: key(t.slide, Move(Point(address(t, id, col), None))),
+    zoom: t.zoom,
+    focus: Some(id),
+  };
+  let visit = (~vertical=false, t, label, id, col, actual) => {
+    let v = control(t, id, col);
+    let want =
+      vertical
+        ? {
+          ...v,
+          plain: Mixed.relocated(v, zipper(v.plain), Some(col)),
+        }
+        : v;
+    Mixed.landed(label, t.source, want, actual);
+    visible(actual, [t.x, t.y]);
+    want;
+  };
+
+  /* A horizontal crossing keeps the side chosen at a shared column.
+     Vertical crossings remember the column within the pane. */
+  let cross = (t, both, by, col) => {
+    let edge = key(both, Move(End));
+    ignore(visit(t, "end", t.x, t.width, edge));
+    let next = key(edge, Move(Local(Right, by)));
+    let start = visit(t, "right", t.y, 0, next);
+    List.iter(
+      [Action.Destruct(Line(Left)), AdjustIndent(Left, AtBoundary)],
+      ~f=a => {
+        let stopped = key(next, a);
+        Mixed.landed(Action.show(a), t.source, start, stopped);
+        check(
+          int,
+          "no history at the edge",
+          U.undo_len(next),
+          U.undo_len(stopped),
+        );
+      },
+    );
+    let back = key(next, Move(Local(Left, by)));
+    ignore(visit(t, "left", t.x, t.width, back));
+    let at = click(back, t.y, 0, col);
+    ignore(visit(t, "inactive click", t.y, col, at));
+    let up = key(at, Move(Vertical(Up, ByChar)));
+    ignore(visit(~vertical=true, t, "up", t.x, col, up));
+    let down = key(up, Move(Vertical(Down, ByChar)));
+    ignore(visit(~vertical=true, t, "down", t.y, col, down));
+    down;
+  };
+
+  /* An edit explicitly addressed to the inactive pane uses its own caret. */
+  let inactive = (t, m, col) => {
+    let a = Action.Insert("9");
+    let v = control(t, t.x, col);
+    let after = step(m, act(In(t.x, Perform(a))));
+    Mixed.landed(
+      "inactive insertion",
+      t.source,
+      {
+        ...v,
+        plain: key(v.plain, a),
+      },
+      after,
+    );
+    retained(m, after);
+  };
+
+  /* A paste into the selected number must open every new definition. */
+  let paste = (t, m, col) => {
+    let select = m => key(m, Select(Term(Current)));
+    let at = select(m);
+    let v = control(t, t.y, col);
+    let selected = {
+      ...v,
+      plain: select(v.plain),
+    };
+    Mixed.landed("select the number", t.source, selected, at);
+    let a =
+      Action.Paste(
+        "5" ++ t.ending ++ "\nlet p = 6" ++ t.ending ++ "\nlet q = 7",
+      );
+    let want = Mixed.destination(selected, key(selected.plain, a));
+    let pasted = key(at, a);
+    Mixed.landed("paste", t.source, want, pasted);
+    retained(at, pasted);
+    let back = step(pasted, Globals(Undo));
+    Mixed.landed("undo paste", t.source, selected, back);
+    retained(pasted, back);
+    let redone = step(back, Globals(Redo));
+    Mixed.landed("redo paste", t.source, want, redone);
+    retained(back, redone);
+  };
+
+  /* Erasing a pane's only line selects exactly that line in the
+     whole program, even when the pane shares a row with its neighbours. */
+  let erase = (t, m) => {
+    let edge = key(m, Move(End));
+    let width =
+      (t.newline ? 0 : 1) + String.length("let y = 5678" ++ t.ending);
+    let v = visit(t, "end of second pane", t.y, width, edge);
+    let start = address(t, t.y, 0);
+    let selected =
+      key(v.plain, Select(Resize(Point(start, Some(ByChar)))));
+    let plain = key(selected, Destruct(Local(Left, ByChar)));
+    let erased = key(edge, Destruct(Line(Left)));
+    Mixed.landed(
+      "erase the line",
+      t.source,
+      Mixed.destination(v, plain),
+      erased,
+    );
+    retained(edge, erased);
+    let back = step(erased, Globals(Undo));
+    Mixed.landed("restore the line", t.source, v, back);
+    retained(erased, back);
+  };
+
+  /* A declaration hidden in a comment is new to the screen on undo. */
+  let reveal = (t, both) => {
+    let at = key(both, Move(Start));
+    let v = visit(t, "start", t.x, 0, at);
+    let hidden = key(at, ToggleLineComment);
+    check(
+      string,
+      "comment only the first pane",
+      t.commented,
+      U.text_of(hidden),
+    );
+    switch (Mixed.expected(v, ToggleLineComment)) {
+    | Ok(plain) =>
+      Mixed.landed("comment", t.source, Mixed.destination(v, plain), hidden)
+    | Error(e) =>
+      QCheck.Test.fail_reportf("comment refused in the control: %s", e)
+    };
+    retained(at, hidden);
+    let back = step(hidden, Globals(Undo));
+    Mixed.landed("undo the comment", t.source, v, back);
+    retained(hidden, back);
+  };
+
+  /* Both sides of a shared column and both sides of a hidden newline
+     must land on the intended definition, even through an edit and undo. */
+  let law =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=24,
+      "crossings, paste and line edits keep the intended pane and position",
+      QCheck.(triple(bool, int_range(1000, 9999), int_bound(2))),
+      ((zoomed, n, i)) => {
+        List.iter(
+          [false, true],
+          ~f=newline => {
+            let (t, both) = open_both(zoomed, newline, n);
+            let col = 10 + i mod 2;
+            let by = List.nth_exn([Action.ByChar, BySmart, ByToken], i);
+            let here = cross(t, both, by, col);
+            inactive(t, here, col);
+            paste(t, here, col);
+            erase(t, here);
+            reveal(t, both);
+          },
+        );
+        true;
+      },
+    );
+};
+
 let restore_lines = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -1728,5 +1956,6 @@ let tests = (
     test_case("only remeasure a drawer that changed", `Quick, drawer_heights),
     test_case("copy and cut in the same frame as crossing", `Quick, fast_cut),
     test_case("paste inside a string in the same frame", `Quick, fast_paste),
-  ],
+  ]
+  @ Neighbours.law,
 );
