@@ -771,10 +771,10 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
       ),
       row(
         "a constructor of the hidden type",
-        "module M : { type Tree; let x : Tree } = { type Tree = + Leaf + Node(Int); let x = Leaf } in\ncase M.x | Leaf => 0 | Node(n) => n end",
+        "module M : { type Tree; let x : Tree } = { type Tree = + Leaf + Stem(Int); let x = Leaf } in\ncase M.x | Leaf => 0 | Stem(n) => n end",
         Errors([
           "Leaf: Constructor is not defined",
-          "Node: Constructor is not defined",
+          "Stem: Constructor is not defined",
         ]),
       ),
       row(

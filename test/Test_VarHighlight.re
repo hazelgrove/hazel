@@ -596,13 +596,13 @@ let test_ctr_at_result_type = (name, program) =>
     `Quick,
     () => {
       let info_map = statics(parse_exp(program));
-      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
-      let uses = find_ctr_refs(info_map, "B");
-      check(int, "B is used twice", 2, List.length(uses));
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "Other"));
+      let uses = find_ctr_refs(info_map, "Other");
+      check(int, "Other is used twice", 2, List.length(uses));
       List.iter(uses, ~f=((_, use)) =>
         check(
           option(string),
-          "binding site of B",
+          "binding site of Other",
           Some(Id.to_string(def_id)),
           Info.get_binding_site(use) |> Option.map(~f=Id.to_string),
         )
@@ -1392,15 +1392,15 @@ let tests = (
     test_ctr_use_from_outside_module,
     test_ctr_at_result_type(
       "Constructor: a sum given a local name keeps its constructors' definitions",
-      "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
+      "module M = { type T = + A + Other(Int) } in type T = M.T in case Other(0) | Other(_) => 1 | A => 2 end",
     ),
     test_ctr_at_result_type(
       "Constructor: explicit and implicit uses select the same module declaration",
-      "module M = { type T(a) = + B(a) } in let x : M.T(Int) = B@<Int>(1) in case x | B(_) => 2 end",
+      "module M = { type T(a) = + Other(a) } in let x : M.T(Int) = Other@<Int>(1) in case x | Other(_) => 2 end",
     ),
     test_ctr_at_result_type(
       "Constructor: an extra argument keeps the declaration in the result type",
-      "module M = { type T = + B } in let x : M.T = B(1) in case x | B(_) => 2 end",
+      "module M = { type T = + Other } in let x : M.T = Other(1) in case x | Other(_) => 2 end",
     ),
     recursive_label,
     test_qualified_type_label_highlight,

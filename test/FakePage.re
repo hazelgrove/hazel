@@ -67,3 +67,34 @@ let make_menu_page: Js.Unsafe.any =
       return {main, menu, data};
     })|},
   );
+
+/* HazelDOM installs hooks, including for typed input events. Run the
+   callbacks with the same event object shared by their effects. */
+let trigger_hazel = (node, ~event_name, ~extra_fields) => {
+  let name = "hazel-event-" ++ String.drop_prefix(event_name, 2);
+  let (_, handle) =
+    Virtual_dom_test_helpers.Node_helpers.get_hook_value_opt(
+      node,
+      ~name,
+      ~type_id=Haz3lcore.HazelDOM.listener_id,
+    )
+    |> Option.value_exn;
+  let e = Js.Unsafe.obj(Array.of_list(extra_fields));
+  Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
+    ~on_exn=raise,
+    e,
+    handle(e, ref(false)),
+  );
+};
+let control_hazel = (node, extra, event_name, text) => {
+  let target =
+    Js.Unsafe.obj([|
+      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+      ("value", Js.Unsafe.inject(Js.string(text))),
+    |]);
+  trigger_hazel(
+    node,
+    ~event_name,
+    ~extra_fields=[("target", Js.Unsafe.inject(target)), ...extra],
+  );
+};
