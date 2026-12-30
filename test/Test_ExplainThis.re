@@ -2287,10 +2287,72 @@ let let_expanders = () => {
   );
 };
 
+let function_labeled_markdown = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let info_map = info_map_of("fun (a=b) -> b");
+  let texts =
+    Id.Map.data(info_map)
+    |> List.filter_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoExp({ user_term: { term: Fun(_), _ }, _ }) =>
+           doc_of(~docs, info)
+           |> Option.map(~f=(d: ET.doc) =>
+                ET.mk_explanation(
+                  ~globals,
+                  ~inject=_ => Ui_effect.Ignore,
+                  d.group.id,
+                  d.form.id,
+                  d.explanation,
+                  docs,
+                )
+                |> fst
+                |> H.unsafe_convert_exn
+                |> H.inner_text
+              )
+         | InfoExp(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoDrv(_)
+         | InfoLabel(_)
+         | Secondary(_) => None
+         }
+       );
+  Alcotest.(check(bool))(
+    "labeled function doc rendered",
+    false,
+    List.is_empty(texts),
+  );
+  List.iter(
+    texts,
+    ~f=t => {
+      Alcotest.(check(bool))(
+        "no stray markdown brackets: " ++ t,
+        false,
+        String.contains(t, '[') || String.contains(t, ']'),
+      );
+      Alcotest.(check(bool))(
+        "no hardcoded 'x'/'y': " ++ t,
+        false,
+        String.is_substring(t, ~substring="'x'")
+        || String.is_substring(t, ~substring="'y'"),
+      );
+    },
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "labeled function explanation has valid markdown and no hardcoded names",
+      `Quick,
+      function_labeled_markdown,
+    ),
     Alcotest.test_case(
       "LetExp specificity menus match their forms",
       `Quick,
