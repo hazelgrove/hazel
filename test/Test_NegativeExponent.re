@@ -98,7 +98,7 @@ let examples = [
     "1e-5¦",
     "type + over e",
     [left, left, select_left, Insert("+")],
-    ["1", "+-", "5"],
+    ["1", "+", "-", "5"],
   ),
   /* Pasting */
   case("1e-¦", "paste 5", [Paste("5")], ["1e-5"]),
@@ -106,7 +106,7 @@ let examples = [
   case("1e¦", "paste -5", [Paste("-5")], ["1e-5"]),
   case("¦-5", "paste 1e", [Paste("1e")], ["1e-5"]),
   case("¦5", "paste x + 1e-", [Paste("x + 1e-")], ["x", "+", "1e-5"]),
-  case("1¦2.5", "e", type_("e"), ["1e", "2.5"]),
+  case("1¦2.5", "e", type_("e"), ["1e2", ".", "5"]),
   case("1e-¦", "step over the hole, 5", [right, Insert("5")], ["1e-5"]),
   /* Wrapping cuts a number off from what ruled it out */
   case(

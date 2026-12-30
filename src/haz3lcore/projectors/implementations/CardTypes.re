@@ -48,7 +48,15 @@ let sort_of = (sort: Sort.t): sort =>
   switch (sort) {
   | Sort.Exp => Exp
   | Sort.Pat => Pat
-  | _ => Exp
+  | Drv(_)
+  | Any
+  | Typ
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | MPat
+  | Label => Exp
   };
 
 let to_sort = (sort: sort): Sort.t =>

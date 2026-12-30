@@ -59,19 +59,7 @@ let make_problem_context =
   let measured = syntax.measured;
   /* Build row→display-line mapping: skip empty rows added by projectors */
   let row_to_line = {
-    let reversed = List.rev(measured.piece_rows);
-    let (line_numbers_rev, _) =
-      List.fold_left(
-        ~f=
-          ((acc, line_count), row) =>
-            switch (row) {
-            | [] => ([None, ...acc], line_count)
-            | _ => ([Some(line_count), ...acc], line_count + 1)
-            },
-        ~init=([], 1),
-        reversed,
-      );
-    let mapping = Array.of_list(List.rev(line_numbers_rev));
+    let mapping = Array.of_list(Measured.line_numbers(measured));
     let num_rows = Array.length(mapping);
     row => row >= 0 && row < num_rows ? mapping[row] : None;
   };

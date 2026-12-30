@@ -1,49 +1,12 @@
-type visible_rows = Globals.VisibleRows.t;
 let offside_offset: int;
 module ViewCache: {
-  type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
-    sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
-    core_settings: Language.CoreSettings.t,
-    settings_version: int,
-    status: Haz3lcore.ProjectorBase.View.status,
-    model: string,
-    view: Haz3lcore.ProjectorBase.View.t,
-  };
-  let cache: Core.Hashtbl.t(Util.Id.t, entry);
-  let lookup:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string
-    ) =>
-    option(Haz3lcore.ProjectorBase.View.t);
-  let store:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string,
-      ~view: Haz3lcore.ProjectorBase.View.t
-    ) =>
-    unit;
+  /* Drop all views: for what the lookup does not compare. */
+  let clear: unit => unit;
   let hits: ref(int);
   let misses: ref(int);
-  let log_frame: unit => unit;
+  /* The page is drawn again: views that the last frame did not draw go. */
+  let new_frame: unit => unit;
 };
-let filter_by_visibility:
-  (option(visible_rows), list('a), 'a => (int, int)) => list('a);
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;
   type projector_data = {
@@ -61,7 +24,6 @@ module Model: {
   let indication:
     (option(Haz3lcore.Indicated.piece), Util.Id.t) =>
     option(Util.Direction.t);
-  let stack_gap: int;
   let offside_base:
     (~offset: int, Haz3lcore.Measured.measurement, Haz3lcore.Measured.t) => int;
   let mk_status:
@@ -90,12 +52,32 @@ module Model: {
     ) =>
     list(projector_data);
 };
+/* A segment as plain code, with no projectors or probes. */
+let simple_code:
+  (
+    ~core_settings: Language.CoreSettings.t=?,
+    ~background: bool=?,
+    ~bare: bool=?,
+    ~classes: Util.Id.t => list(string)=?,
+    FontMetrics.t,
+    Haz3lcore.Sort.t,
+    Haz3lcore.Segment.t
+  ) =>
+  Util.WebUtil.Node.t;
+let mk_view:
+  (
+    Haz3lcore.Action.t => Ui_effect.t(unit),
+    Virtual_dom.Vdom.Effect.t(unit),
+    ~globals: Globals.t,
+    Model.projector_data,
+    list(Util.Id.t)
+  ) =>
+  Haz3lcore.ProjectorBase.View.t;
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -106,9 +88,8 @@ let all:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
-    ~visible: visible_rows=?,
+    ~globals: Globals.t,
+    ~visible: Globals.VisibleRows.t=?,
     list(Model.projector_data),
     list(Util.Id.t)
   ) =>

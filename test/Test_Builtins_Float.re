@@ -431,7 +431,60 @@ let hazel_float_tests = [
   ),
 ];
 
+/* The conversion builtins, from the list the language makes them of. */
+let converted = (type a, name: string, to_: Atom.kind(a), x: Atom.t): a => {
+  let of_atom = ((n, _)) => String.equal(n, name);
+  switch (List.find(Atom.converter_builtins, ~f=of_atom)) {
+  | Some((_, OneFun(from, ret, f))) =>
+    switch (Option.map(Atom.unbox(from, x), ~f)) {
+    | Some(Ok(y)) => Option.value_exn(Atom.unbox(to_, Atom.repack(ret, y)))
+    | Some(Error(_))
+    | None => failwith(name ++ " did not convert")
+    }
+  | Some((_, TwoFun(_)))
+  | None => failwith("no conversion builtin: " ++ name)
+  };
+};
+
+/* As EvalResult prints a result. */
+let result_text = (f: float): string =>
+  Exp.float(f)
+  |> Haz3lcore.ExpToSegment.exp_to_segment(
+       ~settings=
+         Haz3lcore.ExpToSegment.Settings.of_core(
+           ~inline=false,
+           CoreSettings.on,
+         ),
+     )
+  |> Haz3lcore.Printer.of_segment(~holes="?");
+
+let conversion_tests = [
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name=
+        "string_of_float is a finite float's text in a result, and float_of_string reads it back",
+      ~count=1000,
+      /* any 64 bits, so nan and the infinities too */
+      QCheck.float,
+      f => {
+        let text = converted("string_of_float", String, Float(f));
+        let back = converted("float_of_string", Float, String(text));
+        /* a result names the infinities, as code has to */
+        (Float.is_inf(f) || String.equal(text, result_text(f)))
+        && (
+          Float.is_nan(f)
+            ? Float.is_nan(back) : Util.FloatUtil.same(back, f)
+        );
+      },
+    ),
+  ),
+];
+
 let tests = (
   "Builtins.Float",
-  rounding_tests @ mod_tests @ min_max_tests @ hazel_float_tests,
+  rounding_tests
+  @ mod_tests
+  @ min_max_tests
+  @ hazel_float_tests
+  @ conversion_tests,
 );

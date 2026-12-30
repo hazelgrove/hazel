@@ -62,26 +62,16 @@ let mk_data =
        measurement_of_term(id, term_data, measured)
        |> Option.map(~f=measurement => (id, entry, measurement))
      )
-  |> ProjectorView.filter_by_visibility(visible, _, ((id, _, measurement)) =>
+  |> Globals.VisibleRows.filter(visible, _, ((id, _, measurement)) =>
        row_range(~refractor_rows, id, measurement)
      )
   |> List.map(~f=((id, entry, measurement)) => {
-       let syntax_piece =
-         Option.value(
-           TermData.segment(id, term_data)
-           |> Option.map(~f=Segment.unparenthesize)
-           |> Option.map(~f=Segment.trim_secondary(Left))
-           |> Option.map(~f=Segment.trim_secondary(Right))
-           |> Option.map(~f=Segment.parenthesize),
-           ~default=
-             Base.Secondary({
-               id: Id.invalid,
-               content: Whitespace(""),
-             }),
-         );
+       let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =
+         /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
            ~statics,
@@ -125,8 +115,7 @@ let all =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       refractor_data: list(ProjectorView.Model.projector_data),
@@ -137,14 +126,13 @@ let all =
     row_range(~refractor_rows, d.p.id, d.measurement);
   let (base_views, overlay_views) =
     refractor_data
-    |> ProjectorView.filter_by_visibility(visible, _, get_row_range)
+    |> Globals.VisibleRows.filter(visible, _, get_row_range)
     |> List.sort(~compare=ProjectorView.by_measurement)
     |> List.map(~f=data =>
          ProjectorView.split_views(
            inject,
            make_active,
-           font_metrics,
-           ~core_settings,
+           ~globals,
            ~skip_inline=true,
            data,
            refractor_list,

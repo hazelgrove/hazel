@@ -81,8 +81,8 @@ module Model = {
       (
         ~instructor_mode,
         ~scratch_mode=false,
+        ~trees: list('a),
         pos: DerivationExercise.pos,
-        model: t,
       )
       : bool =>
     /* In the unified scratch/derivation mode, all positions are freely
@@ -94,7 +94,7 @@ module Model = {
       switch (pos) {
       | Prelude => instructor_mode
       | Setup => true
-      | Trees(i, Value) when i + 1 == List.length(model.editors.trees) => instructor_mode
+      | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
       | Trees(_) => true
       };
     };
@@ -102,19 +102,52 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode as _: bool): persistent => {
+  let persist = (exercise: t): persistent => {
     DerivationExercise.map(exercise.editors, editor =>
       editor.state.zipper |> PersistentZipper.persist
     );
   };
 
-  let unpersist = (~instructor_mode, persistent: persistent, spec) => {
-    ignore(spec);
-    let spec =
+  /* Saved state only restores the editors. `spec` stays the registered one,
+     which scoring reads. */
+  let unpersist =
+      (~settings, ~instructor_mode, persistent: persistent, spec): t => {
+    let saved =
       DerivationExercise.mapi(persistent, pos =>
         PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
       );
-    of_spec(~instructor_mode, spec);
+    {
+      ...of_spec(~settings, ~instructor_mode, saved),
+      spec,
+    };
+  };
+
+  /* What a student's export holds of saved work: the cells a student can edit,
+     and all else as the exercise has it. */
+  let students_part =
+      (saved: persistent, ~spec: DerivationExercise.spec): persistent => {
+    let own = DerivationExercise.map(spec, PersistentZipper.persist);
+    let cells =
+      DerivationExercise.mapi(saved, (pos, cell) =>
+        if (is_editable(~instructor_mode=false, ~trees=saved.trees, pos)) {
+          cell;
+        } else {
+          let selection: DerivationExercise.pos =
+            switch (pos) {
+            /* the goal: a student may have added trees before it */
+            | Trees(_, path) => Trees(List.length(own.trees) - 1, path)
+            | Prelude
+            | Setup => pos
+            };
+          DerivationExercise.main_editor_of_state(~selection, own);
+        }
+      );
+    {
+      ...own,
+      prelude: cells.prelude,
+      setup: cells.setup,
+      trees: cells.trees,
+    };
   };
 
   let get_derivation_info_at = (pos: DerivationExercise.pos, model: t) => {
@@ -122,33 +155,31 @@ module Model = {
     let eds = model.editors;
     switch (pos) {
     | Trees(i, pos) =>
-      try({
-        let tree = List.nth_exn(trees, i);
-        let res = Tree.nth(tree, pos);
-        let tree = List.nth_exn(eds.trees, i);
-        let ed = Tree.nth(tree, pos);
-        switch (ed, res) {
-        | (Just({ rule: Some(rule), _ }), { rule: None, _ }) =>
-          Language.(
-            switch (RuleImage.to_rule(eds.rule_set, rule)) {
-            | Some(rule) =>
-              Some({
-                ...res,
-                rule:
-                  Some({
-                    rule,
-                    spec: RuleSpec.of_spec(rule),
-                  }),
-              })
-            | _ => Some(res)
-            }
-          )
-        | _ => Some(res)
-        };
-      }) {
-      | _ => None
-      }
-    | _ => None
+      let nth_of = (trees, i) =>
+        Option.bind(List.nth(trees, i), ~f=Tree.nth_opt(_, pos));
+      Option.bind(nth_of(trees, i), ~f=res =>
+        Option.map(nth_of(eds.trees, i), ~f=ed =>
+          switch (ed, res) {
+          | (Just({ rule: Some(rule), _ }), { rule: None, _ }) =>
+            Language.(
+              switch (RuleImage.to_rule(eds.rule_set, rule)) {
+              | Some(rule) => {
+                  ...res,
+                  rule:
+                    Some({
+                      rule,
+                      spec: RuleSpec.of_spec(rule),
+                    }),
+                }
+              | None => res
+              }
+            )
+          | _ => res
+          }
+        )
+      );
+    | Prelude
+    | Setup => None
     };
   };
 
@@ -204,7 +235,7 @@ module Update = {
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
     | Refresh
-    | ResetExercise;
+    | RefreshStatics;
 
   let instructor_update =
       (action: instructor, model: Model.t): Updated.t(Model.t) => {
@@ -281,61 +312,103 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
-    | Editor(pos, MainEditor(action))
-        when Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model) =>
-      let editor =
-        DerivationExercise.main_editor_of_state(
-          ~selection=pos,
-          model.editors,
-        );
-      let* new_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        editor
-        |> CodeEditable.Model.mk
-        |> CodeEditable.Update.update(~settings, action);
-      {
-        ...model,
-        pos,
-        editors:
-          DerivationExercise.put_main_editor(
-            ~selection=pos,
-            model.editors,
-            new_editor.editor,
-          ),
-      };
-    | Editor(pos, MainEditor(action)) =>
-      switch (CodeSelectable.Update.convert_action(action)) {
-      | Some(action) =>
-        let editor =
-          DerivationExercise.main_editor_of_state(
-            ~selection=pos,
-            model.editors,
+    | Editor(pos, cell_action) =>
+      /* An edit or late worker result may name a cell that a tree-shape edit
+         removed, or an abbreviation leaf (which has no cell); drop it. */
+      switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+      | None => Updated.return_quiet(model)
+      | Some(cell) =>
+        let editable =
+          Model.is_editable(
+            pos,
+            ~instructor_mode,
+            ~scratch_mode,
+            ~trees=model.editors.trees,
           );
-        let* new_editor =
-          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
-          |> CodeSelectable.Update.update(~settings, action);
-        {
-          ...model,
-          pos,
-          editors:
-            DerivationExercise.put_main_editor(
+        switch (cell_action) {
+        | MainEditor(action) when editable =>
+          let editor =
+            DerivationExercise.main_editor_of_state(
               ~selection=pos,
               model.editors,
-              new_editor.editor,
-            ),
+            );
+          /* Update the cell's own model, not a fresh one: statics, dynamics
+             and the context menu live there, and actions like completion,
+             go-to-definition and the context menu read and write them. */
+          let* new_code_editor =
+            // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
+            {
+              ...cell.editor,
+              editor,
+            }
+            |> CodeEditable.Update.update(~settings, action);
+          {
+            ...model,
+            pos,
+            editors:
+              DerivationExercise.put_main_editor(
+                ~selection=pos,
+                model.editors,
+                new_code_editor.editor,
+              ),
+            cells:
+              DerivationExercise.put_stitched(
+                pos,
+                model.cells,
+                {
+                  ...cell,
+                  editor: new_code_editor,
+                },
+              ),
+          };
+        | MainEditor(action) =>
+          switch (CodeSelectable.Update.convert_action(action)) {
+          | Some(action) =>
+            let editor =
+              DerivationExercise.main_editor_of_state(
+                ~selection=pos,
+                model.editors,
+              );
+            let* new_editor =
+              // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
+              {
+                ...cell.editor,
+                editor,
+              }
+              |> CodeSelectable.Update.update(~settings, action);
+            {
+              ...model,
+              pos,
+              editors:
+                DerivationExercise.put_main_editor(
+                  ~selection=pos,
+                  model.editors,
+                  new_editor.editor,
+                ),
+            };
+          | None => Updated.return_quiet(model)
+          }
+        | ResultAction(result_action) as action =>
+          /* `EvalResult.Update.applies_to_read_only` classifies every
+             constructor exhaustively, so any future result action must be
+             decided there; everything it rejects is invalid on a read-only
+             cell, matching CodeExerciseMode and TutorialMode. */
+          if (editable
+              || EvalResult.Update.applies_to_read_only(result_action)) {
+            let* new_cell = CellEditor.Update.update(~settings, action, cell);
+            {
+              ...model,
+              cells:
+                DerivationExercise.put_stitched(pos, model.cells, new_cell),
+            };
+          } else {
+            Updated.raise_invalid_action(model);
+          }
         };
-      | None => Updated.return_quiet(model)
       }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
-      let cell = DerivationExercise.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
-      {
-        ...model,
-        cells: DerivationExercise.put_stitched(pos, model.cells, new_cell),
-      };
-    | Editor(_, ResultAction(_)) => Updated.return_quiet(model)
+    | RefreshStatics =>
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      model |> Updated.return_quiet(~recalculate=true);
     | MapEditor(f) =>
       let editors = model.editors |> f;
       let pos = DerivationExercise.farthest_pos(model.pos, editors);
@@ -353,16 +426,6 @@ module Update = {
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
     | Refresh => Updated.return(~historic=false, model)
-    | ResetExercise =>
-      let new_editors =
-        DerivationExercise.mapi(model.spec, pos =>
-          Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
-        );
-      {
-        ...model,
-        editors: new_editors,
-      }
-      |> Updated.return;
     };
   };
 
@@ -375,6 +438,10 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
+    let statics_mode =
+      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
+        schedule_action(RefreshStatics)
+      );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
     let queue_worker = (pos, expr) => {
@@ -385,9 +452,8 @@ module Update = {
       DerivationExercise.map_stitched(
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
-            try({
-              let cell = DerivationExercise.get_stitched(pos, model.cells);
-              {
+            switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+            | Some(cell) => {
                 editor: {
                   editor,
                   statics: cell.editor.statics,
@@ -395,10 +461,8 @@ module Update = {
                   context_menu: cell.editor.context_menu,
                 },
                 result: cell.result,
-              };
-            }) {
-            | Invalid_argument(_)
-            | Stdlib.Not_found =>
+              }
+            | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
               |> DerivationExercise.zipper_of_code(~root)
@@ -410,6 +474,7 @@ module Update = {
                ~settings,
                ~autoprobe_mode,
                ~is_edited,
+               ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
                ~stitch=_ =>
                term
@@ -532,20 +597,32 @@ module Selection = {
     | TextBox => None
     | InCell(pos, _) => Some(pos);
 
+  /* A tree-shape edit, or a switch to another derivation, can leave a selection
+     naming no cell. Move it to one that exists, as MapEditor does `model.pos`. */
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | TextBox => TextBox
+    | InCell(pos, s) =>
+      InCell(DerivationExercise.farthest_pos(pos, model.editors), s)
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => empty
     | InCell(pos, s) =>
-      let cell_editor = DerivationExercise.get_stitched(pos, model.cells);
-      let+ a =
-        CellEditor.Selection.get_cursor_info(
-          ~inject=a => inject(Editor(pos, a)),
-          ~selection=s,
-          cell_editor,
-        );
-      Update.Editor(pos, a);
+      switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
+      | None => empty
+      | Some(cell_editor) =>
+        let+ a =
+          CellEditor.Selection.get_cursor_info(
+            ~inject=a => inject(Editor(pos, a)),
+            ~selection=s,
+            cell_editor,
+          );
+        Update.Editor(pos, a);
+      }
     };
   };
 
@@ -1010,6 +1087,8 @@ module View = {
           ~caption: option(string)=?,
           ~subcaption: option(string)=?,
           ~result_kind=`NoResults,
+          ~lines,
+          ~scroll_code=?,
           this_pos: DerivationExercise.pos,
           cell: CellEditor.Model.t,
         ) => {
@@ -1025,11 +1104,13 @@ module View = {
           },
         ~inject=a => inject(Editor(this_pos, a)),
         ~result_kind,
+        ~scroll_code?,
         ~caption=
           switch (caption) {
           | Some(c) => CellCommon.caption(c, ~rest=?subcaption)
           | None => None
           },
+        ~lines,
         cell,
       );
     };
@@ -1037,7 +1118,8 @@ module View = {
     let conclusion_view = (~pos, ~editor) =>
       div(
         ~attrs=[Attr.class_("deduction-concl")],
-        [editor_view(pos, editor)],
+        /* a judgment in the tree, not a program: no line numbers */
+        [editor_view(~lines=false, ~scroll_code=false, pos, editor)],
       );
 
     let deduction_view = (~children_node, ~pos, ~res, ~rule, ~editor) =>
@@ -1268,13 +1350,15 @@ module View = {
 
     let prelude_view =
       editor_view(
+        ~lines=true,
         Prelude,
         model.cells.prelude,
         ~subcaption=globals.settings.instructor_mode ? "" : " (Read-Only)",
         ~caption="Prelude",
       );
 
-    let setup_view = editor_view(Setup, model.cells.setup, ~caption="Setup");
+    let setup_view =
+      editor_view(~lines=true, Setup, model.cells.setup, ~caption="Setup");
 
     if (scratch_mode) {
       [rule_set_view, setup_view, derivations_view];

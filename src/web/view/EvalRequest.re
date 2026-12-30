@@ -28,13 +28,8 @@ let request =
       }),
     ~on_timeout,
     ~on_ack=
-      List.iter(~f=((key, stream)) =>
-        dispatch(
-          pos_of_key(key),
-          EvalResult.Update.UpdateStreamingEval(
-            Language.IncrEval.outbox_of_completed(stream),
-          ),
-        )
+      List.iter(~f=((key, _)) =>
+        dispatch(pos_of_key(key), EvalResult.Update.StartStreamingEval)
       ),
     ~on_stream=(key, stream) =>
     dispatch(pos_of_key(key), EvalResult.Update.MergeStreamingEval(stream))

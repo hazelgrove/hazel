@@ -10,7 +10,7 @@ file that derives nothing gets no entry.
   > type 'a box = 'a list [@@deriving sexp]
   > END
   $ echo 'type u = int;' > src/c.re
-  $ ./gen_bisect_exclude.exe src
+  $ ./gen_bisect_exclude.exe src/*
   file "src/a.re" [
     name "__t_of_sexp__";
     name "sexp_of_t";
@@ -25,6 +25,14 @@ file that derives nothing gets no entry.
     name "sexp_of_box";
     name "yojson_of_box";
   ]
+
+Other files are not looked at, so one that has vanished (here a dangling link)
+does no harm.
+
+  $ ln -s vanished src/a.cmxs.startup.o
+  $ ./gen_bisect_exclude.exe src/* | grep file
+  file "src/a.re" [
+  file "src/b.ml" [
 
 A handwritten definition keeps its probes, whatever sits between the keyword
 and its name. A re-export is not a definition, so it stays excluded. (A binding after [and]
@@ -48,7 +56,7 @@ is also read as a possible type name; the extra names match nothing.)
   > and
   >   (* after and *) t_of_yojson x = x
   > END
-  $ ./gen_bisect_exclude.exe src
+  $ ./gen_bisect_exclude.exe src/*
   file "src/a.re" [
     name "__t_of_sexp__";
     name "__yojson_of_t_of_sexp__";
@@ -81,7 +89,7 @@ written inside a comment or a string is not one.
   > /* let t_of_sexp = x => x; */
   > let doc = "let __t_of_sexp__ = 1";
   > END
-  $ ./gen_bisect_exclude.exe src
+  $ ./gen_bisect_exclude.exe src/*
   file "src/a.re" [
     name "__t_of_sexp__";
     name "t_of_sexp";
@@ -115,7 +123,7 @@ quote instead.
   > (* '\o141'"'b'" *)
   > let t_of_sexp x = x
   > END
-  $ ./gen_bisect_exclude.exe src
+  $ ./gen_bisect_exclude.exe src/*
   file "src/a.re" [
     name "__t_of_sexp__";
     name "t_of_yojson";
@@ -153,7 +161,7 @@ delimiter uses U+00E9 and the closing one uses e followed by U+0301.
   > let normalized = {é|a " b|é}
   > let yojson_of_t x = x
   > END
-  $ ./gen_bisect_exclude.exe src
+  $ ./gen_bisect_exclude.exe src/*
   file "src/a.re" [
     name "__t_of_sexp__";
     name "t_of_yojson";
@@ -192,7 +200,7 @@ extension spans the apparent definition of t_of_yojson.
   > END
   $ printf '/* {%%foo\200| */\nlet yojson_of_t = x => x;\n/* |} */\n' >> src/a.re
   $ printf '(* {%%foo\200| *)\nlet yojson_of_t x = x\n(* |} *)\n' >> src/b.ml
-  $ ./gen_bisect_exclude.exe src
+  $ ./gen_bisect_exclude.exe src/*
   file "src/a.re" [
     name "__t_of_sexp__";
     name "t_of_yojson";

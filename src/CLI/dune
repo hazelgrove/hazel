@@ -4,7 +4,13 @@
  (name cli)
  (flags
   (:standard -open Core))
- (libraries core ppx_yojson_conv.expander haz3lcore web cmdliner)
+ (libraries
+  core
+  ppx_yojson_conv.expander
+  haz3lcore
+  web
+  buildInfoFixed
+  cmdliner)
  (modes js)
  (preprocess
   (pps

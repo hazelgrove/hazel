@@ -15,9 +15,6 @@
 #top-bar .wrap:has(.nut-icon) {
   background-color: var(--primary-accent);
 }
-#top-bar .wrap:has(.nut-icon):hover {
-  outline: 0.6px solid var(--border-info);
-}
 #top-bar .wrap:has(#editor-mode) {
   height: 100%;
 }
@@ -367,8 +364,13 @@
 }
 
 #top-bar #editor-mode select {
-  text-transform: lowercase;
   border-radius: 1em;
+}
+
+/* The mode names only. The other menus here list slides, some of them named
+ * by the user, so they show each name as written. */
+#top-bar #editor-mode .mode-name select {
+  text-transform: lowercase;
 }
 
 #top-bar #editor-mode select:hover {
