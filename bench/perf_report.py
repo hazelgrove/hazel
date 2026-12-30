@@ -15,6 +15,7 @@ bench/test_perf_report.py.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -26,8 +27,6 @@ import time
 # See docs/performance.md for the calibration.
 BLOCK_PCT = 1
 COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
-# These filters select disjoint benchmark families in hazel_bench.re.
-FAMILIES = ("let100", "let500", "rich", "paste/list", "paste/tuple")
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an
@@ -99,17 +98,37 @@ def measure_work(js, programs, scratch, side, timeout):
     return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]}}
 
 
-def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=FAMILIES):
-    """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
-    blocks, heap, skipped = {}, {}, {}
-    if eval_bench:
-        families = (*families, "eval-bench")
-    for family in families:
+def block_runs(js, scratch, side, timeout, eval_bench, families):
+    def measure(family):
         out = os.path.join(scratch, f"blocks-{side}-{family.replace('/', '-')}.json")
         cmd = NODE + ["--expose-gc", "-r", COUNTER, js, "--filter", family, "--out", out]
         if family == "eval-bench":
             cmd += ["--eval-bench", eval_bench]
-        data, failure = run_json(cmd, out, timeout)
+        return family, *run_json(cmd, out, timeout)
+
+    # Read the program names from a small benchmark we already run. Older
+    # PR heads have just the two let chains and no list in their output.
+    if families is None:
+        family, data, failure = measure("rich")
+        yield family, data, failure
+        programs = data.get("editor_programs", ["let100", "let500"])
+        if (not isinstance(programs, list) or not programs
+                or not all(isinstance(p, str) and p and "/" not in p for p in programs)
+                or len(set(programs)) != len(programs)):
+            yield family, None, {"kind": "invalid", "last_line": "invalid editor program list"}
+            return
+        families = (*programs, "paste/list", "paste/tuple")
+    if eval_bench:
+        families = ("eval-bench", *families)
+    # Like scaling/run.js, overlap independent counters only.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        yield from pool.map(measure, families)
+
+
+def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=None):
+    """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
+    blocks, heap, skipped = {}, {}, {}
+    for family, data, failure in block_runs(js, scratch, side, timeout, eval_bench, families):
         if failure:
             return {"status": "failed", "failure": failure}
         if "blocks" not in data and side == "base":

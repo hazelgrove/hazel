@@ -249,6 +249,13 @@ class PerfWork(unittest.TestCase):
                      "let100/edit/eval", "let100/edit/re-eval"]:
             self.assertGreater(first[name], 100, name)
 
+        # Each editor example must exercise the full pipeline and both actions.
+        stages = {k.split("/", 1)[1] for k in first if k.startswith("let100/")}
+        for label in ("labeled-records", "module", "sum-type", "nested-functions"):
+            with self.subTest(label=label):
+                self.assertEqual({k.split("/", 1)[1] for k in first if k.startswith(label + "/")},
+                                 stages)
+
     @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
     def test_static_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

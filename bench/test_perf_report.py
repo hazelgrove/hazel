@@ -288,6 +288,17 @@ class BlockFailure(unittest.TestCase):
         self.assertEqual(pr.verdict(rep), "incomplete: stage work")
         self.assertIn("no block counters", pr.render(rep))
 
+    def test_programs_in_older_and_invalid_harnesses(self):
+        data = {"blocks": {"x": 10}}
+        with mock.patch.object(pr, "run_json", return_value=(data, None)) as run:
+            self.assertEqual(pr.measure_blocks("a.js", "scratch", "base", 1)["status"], "ok")
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertCountEqual([cmd[cmd.index("--filter") + 1] for cmd in commands],
+                                  ["let100", "let500", "rich", "paste/list", "paste/tuple"])
+            for names in ([], "oops", [None], ["x", "x"]):
+                data["editor_programs"] = names
+                self.assertEqual(pr.measure_blocks("a.js", "scratch", "head", 1)["status"], "failed")
+
     def test_what_counts_as_a_count(self):
         """measure_blocks on what a harness may write, on each side."""
         for case, data, base, head in (
@@ -317,8 +328,12 @@ class BlockFailure(unittest.TestCase):
         for base, head, other, verdict in (
                 (failed, failed, good, "false"), (failed, ran, good, "false"),
                 (ran, failed, good, "true"), (failed, failed, changed, "true")):
+            def measure(cmd, out, timeout):
+                result = (base, good) if "blocks-base" in out else (head, other)
+                return result[0 if "rich" in cmd else 1], None
+
             with self.subTest(base=base, head=head, other=other), mock.patch.object(
-                    pr, "run_json", side_effect=[(d, None) for d in (base, good, head, other)]):
+                    pr, "run_json", measure):
                 sides = pr.work_sides({"base": "a", "head": "b"}, lambda side:
                     pr.measure_blocks("a.js", "scratch", side, 1, families=("rich", "let100")))
                 blocks = pr.compare_blocks(*sides)
