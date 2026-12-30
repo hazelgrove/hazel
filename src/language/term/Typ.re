@@ -5454,6 +5454,15 @@ let leave_scope =
   let in_entries = TypWalk.visits();
   let rec leave = (~keep, visits, ty) => {
     let go = leave(~keep, visits);
+    let binds_ended = tp =>
+      List.exists(TPat.tyvars_of(tp), ~f=x => !keep(x) && has_ended(x));
+    let below = tp => {
+      let bound = TPat.tyvars_of(tp);
+      leave(
+        ~keep=x => keep(x) || List.mem(bound, x, ~equal=TyVar.equal),
+        TypWalk.visits(),
+      );
+    };
     let one = (continue, ty) => {
       let ty =
         map_names(
@@ -5522,6 +5531,20 @@ let leave_scope =
       | Prod(entries) => {
           ...ty,
           term: Prod(map_entries(go, entries)),
+        }
+      /* A name that is bound here has not ended, as the `B` below `rec B -> …`,
+         which is what `type B = (A, [B])` stands for where `A` ends. */
+      | Rec(tp, body) when binds_ended(tp) => {
+          ...ty,
+          term: Rec(tp, below(tp, body)),
+        }
+      | Poly(tp, body) when binds_ended(tp) => {
+          ...ty,
+          term: Poly(tp, below(tp, body)),
+        }
+      | TypAbs(tp, body) when binds_ended(tp) => {
+          ...ty,
+          term: TypAbs(tp, below(tp, body)),
         }
       | _ => continue(ty)
       };

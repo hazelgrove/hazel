@@ -26,9 +26,10 @@ let common: (~joining: Typ.joining=?, Ctx.t, Typ.t, list(Known.t)) => Known.t;
 /* The path of an expression, if the modules it names are in scope. */
 let here: (Ctx.t, Known.t) => option(Typ.t);
 
-/* What the values of a module that is written out are, each what its binding is. */
-let exported:
-  (Ctx.t, list((string, Ctx.var_entry))) => list((string, Known.t));
+/* RULE (the page, §6, members). What the values of a module that is written out
+   are: each is its binding `m′`, or what that is a second name of. Any of them can be
+   asked for, a number too, as in `F(r.n)`. */
+let exported: list((string, Ctx.var_entry)) => list((string, Known.t));
 
 /* What names are known to be that are bound together, at the parts of one
    definition that is in [ctx], by first names. [scope] has the names. */

@@ -1111,6 +1111,56 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         }),
       ),
       row(
+        "a member that is a number, and the module that it makes",
+        counter
+        ++ make
+        ++ "let r = { let n = 1 + 1; module M = make(n) } in\nmake(r.n).read(r.M.start)",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        "two names of a number",
+        counter
+        ++ make
+        ++ "let r = { let n = 1 + 1; let k = n } in\nmake(r.k).read(make(r.n).start)",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        "a number, and a module one level below that it makes",
+        counter
+        ++ make
+        ++ "let r = { let n = 1 + 1; module Q = { module M = make(n) } } in\nmake(r.n).read(r.Q.M.start)",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        "a number and the module that it makes, in each branch",
+        counter
+        ++ make
+        ++ "let r = (if true then { let n = 1 + 1; module M = make(n) } else { let n = 1 + 2; module M = make(n) }) in\nmake(r.n).read(r.M.start)",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        "a function, and the module that its result makes",
+        counter
+        ++ make
+        ++ "let r = { let g = (fun (i : Int) -> i + 1); module M = make(g(1)) } in\nmake(r.g(1)).read(r.M.start)",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
         "two members of another module that are one thing",
         counter
         ++ "let r = { "

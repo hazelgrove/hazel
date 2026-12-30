@@ -879,6 +879,7 @@ and uexp_to_info_map =
         ana: source.ana,
         syn_ty: source.syn_ty,
         elab_syn_ty: source.elab_syn_ty,
+        known: source.known,
         /* The labels can be put around the typfun or in it. */
         label_inference:
           Option.first_some(source.label_inference, inner.label_inference),
@@ -5360,7 +5361,7 @@ and uexp_to_info_map_core =
                 ),
             members: members @ c.members,
             checked: checked @ c.checked,
-            known: Path.exported(b.ctx_scope, undisputed) @ c.known,
+            known: Path.exported(undisputed) @ c.known,
             co_ctx: f.co_ctx,
             probe_targets:
               SubexpProbeTargets.union_all([

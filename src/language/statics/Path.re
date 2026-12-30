@@ -91,13 +91,12 @@ let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
   };
 };
 
-let exported = (ctx, entries: list((string, Ctx.var_entry))) =>
+let exported = (entries: list((string, Ctx.var_entry))) =>
   List.map(
     entries,
     ~f=((label, entry)) => {
       let known =
-        Option.is_none(entry.known.at) && Typ.is_module(ctx, entry.typ)
-          ? of_var(entry) : entry.known;
+        Option.is_none(entry.known.at) ? of_var(entry) : entry.known;
       (label, Typ.resolved(~this=Typ.temp(Var(entry.name)), known));
     },
   );
