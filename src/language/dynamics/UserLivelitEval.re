@@ -489,7 +489,8 @@ let rec walk =
        retain its cast until application. */
     | Some(("%Checked", v)) when !Ascriptions.is_finished(v) =>
       Error("The action returned a value of the wrong type.")
-    | Some(("%Checked" | "%Pure", v)) => Ok(Answer(unwrap(v), [], waiting))
+    | Some(("%Checked", v)) => Ok(Answer(v, [], waiting))
+    | Some(("%Pure", v)) => Ok(Answer(unwrap(v), [], waiting))
     | Some(("%Bind", body)) =>
       switch (pair(body)) {
       | Some((m, k)) => Ok(Descend(m, [k, ...waiting]))

@@ -1938,6 +1938,41 @@ let action_tests = [
         UserLivelitEval.update_effects(value, zero, zero);
       };
       List.iter(
+        [
+          ("JS(Floats32 -> Bool)", "Pure(size)"),
+          ("UpdateCmd(Floats32 -> Bool)", "pure(size)"),
+        ],
+        ~f=((target, body)) =>
+        switch (
+          run(
+            ~model="Floats32 -> Bool",
+            ~initial="fun a -> true",
+            target,
+            body,
+          )
+        ) {
+        | Error(err) => fail(err)
+        | Ok((fn, _)) =>
+          check(
+            bool,
+            "retain the callable cast",
+            true,
+            Option.is_some(Ascriptions.cast_function(fn)),
+          );
+          let (_, array) = BuiltinsAct.adopt(F32, [|0.|]);
+          let answer =
+            Test_Evaluator_Prelude.evaluate(
+              IdTagged.FreshGrammar.Exp.ap(Operators.Forward, fn, array),
+            );
+          check(
+            bool,
+            "size returns an integer, so its Bool result cast must fail",
+            false,
+            Ascriptions.is_finished(answer),
+          );
+        }
+      );
+      List.iter(
         [("JS", "Pure"), ("UpdateCmd", "pure")], ~f=((target, pure)) =>
         List.iter(
           [
