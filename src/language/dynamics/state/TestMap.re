@@ -34,24 +34,21 @@ let count_status = (status, reports: list(report)) =>
 
 /* Every report, in order, each with its test. The evaluator joins two of these
    at every level of a program, so joining has to cost what the smaller one
-   holds: hence neither a list nor grouped by test, which `to_list` does once at
+   holds: hence a JoinList and not grouped by test, which `to_list` does once at
    the end. */
-type t = Fdeque.t((Id.t, instance_report));
+type t = JoinList.t((Id.t, instance_report));
 
-let empty: t = Fdeque.empty;
+let empty: t = JoinList.empty;
 
 let extend = (report: (Id.t, instance_report), map: t): t =>
-  Fdeque.enqueue_back(map, report);
+  JoinList.add_last(map, report);
 
-let append = (first: t, last: t): t =>
-  Fdeque.length(first) <= Fdeque.length(last)
-    ? Fdeque.Back_to_front.fold(first, ~init=last, ~f=Fdeque.enqueue_front)
-    : Fdeque.fold(last, ~init=first, ~f=Fdeque.enqueue_back);
+let append = JoinList.append;
 
 let to_list = (map: t): list(report) => {
   /* From the end, where the first report met of a test is its last. */
   let (order, instances) =
-    Fdeque.Back_to_front.fold(
+    JoinList.fold_rev(
       map,
       ~init=([], Id.Map.empty),
       ~f=((order, instances), (id, report)) => {
@@ -73,7 +70,7 @@ let of_list = (reports: list(report)): t =>
   List.concat_map(reports, ~f=((id, instances)) =>
     List.map(instances, ~f=report => (id, report))
   )
-  |> Fdeque.of_list;
+  |> JoinList.of_list;
 
 /* Shown and serialized as the list. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

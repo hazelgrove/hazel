@@ -197,9 +197,8 @@ let test_append_keeps_the_order_of_samples = () => {
     ...EvaluatorState.empty,
     step_count,
     probes:
-      List.fold_left(ids, ~init=Sample.Map.empty, ~f=(probes, id) =>
-        Sample.Map.extend(
-          id,
+      List.fold_left(ids, ~init=Sample.Log.empty, ~f=(probes, id) =>
+        Sample.Log.add(
           Sample.mk(
             ~step_start=step,
             ~step_end=step,
@@ -214,7 +213,7 @@ let test_append_keeps_the_order_of_samples = () => {
       ),
   };
   let steps = (base, ext) => {
-    let probes = EvaluatorState.append(base, ext).probes;
+    let probes = EvaluatorState.(get_probes(append(base, ext)));
     List.map(ids, ~f=id =>
       Id.Map.find(probes, id)
       |> Option.value(~default=[])
@@ -239,6 +238,192 @@ let test_append_keeps_the_order_of_samples = () => {
     "to a smaller state, on the same timeline",
     [[2, 1], [2], [2], [2], [2]],
     steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
+  );
+};
+
+/* The newest theorem comes first. */
+let test_append_keeps_the_order_of_theorems = () => {
+  let state = (names): EvaluatorState.t => {
+    ...EvaluatorState.empty,
+    theorems:
+      List.map(names, ~f=name =>
+        (Id.mk(), name, Environment.empty, parse_exp("1"))
+      )
+      |> Util.JoinList.of_list,
+  };
+  let names = (base, ext) =>
+    EvaluatorState.(get_theorems(append(state(base), state(ext))))
+    |> List.map(~f=((_, name, _, _)) => name);
+  check(
+    list(string),
+    "to one",
+    ["c", "b", "a"],
+    names(["a"], ["b", "c"]),
+  );
+  check(
+    list(string),
+    "of one",
+    ["c", "b", "a"],
+    names(["a", "b"], ["c"]),
+  );
+};
+
+/* A sample outside of all calls stands for those inside of calls that come
+   after it, also when it came with another state. */
+let test_append_keeps_dominance = () => {
+  let id = Id.mk();
+  let sample = (step, call_stack) =>
+    Sample.mk(
+      ~step_start=step,
+      ~step_end=step,
+      id,
+      parse_exp("1"),
+      Environment.empty,
+      call_stack,
+      Sample.empty_capture_spec,
+    );
+  let in_call =
+    CallStack.add_entry(
+      CallStack.empty,
+      {
+        id: Id.mk(),
+        name: None,
+        fn_def_id: None,
+      },
+    );
+  let log = samples =>
+    List.fold_left(samples, ~init=Sample.Log.empty, ~f=(log, sample) =>
+      Sample.Log.add(sample, log)
+    );
+  let steps = log =>
+    Id.Map.find_exn(Sample.Log.to_map(log), id)
+    |> List.map(~f=(s: Sample.t) => s.step_start);
+  let outside = log([sample(1, CallStack.empty)]);
+  let inside = log([sample(2, in_call), sample(3, in_call)]);
+  let later = sample(4, in_call);
+  check(
+    list(int),
+    "inside calls",
+    [4, 3, 2],
+    steps(Sample.Log.add(later, inside)),
+  );
+  List.iter(
+    [
+      ("the first has it", outside, inside, [3, 2, 1]),
+      ("the last has it", inside, outside, [1, 3, 2]),
+    ],
+    ~f=((msg, first, last, expected)) =>
+    check(
+      list(int),
+      msg,
+      expected,
+      steps(Sample.Log.add(later, Sample.Log.append(first, last))),
+    )
+  );
+};
+
+/* Sample.Log.add and Sample.Log.append match the list-of-samples model with
+   ascription dominance, whichever side is larger. */
+let qcheck_sample_log_matches_map = {
+  let ids = Array.init(4, ~f=_ => Id.mk());
+  let exp = parse_exp("1");
+  let in_call =
+    CallStack.add_entry(
+      CallStack.empty,
+      {
+        id: Id.mk(),
+        name: None,
+        fn_def_id: None,
+      },
+    );
+  let mk_sample = (probe, step, outside) =>
+    Sample.mk(
+      ~step_start=step,
+      ~step_end=step,
+      ids[probe],
+      exp,
+      Environment.empty,
+      outside ? CallStack.empty : in_call,
+      Sample.empty_capture_spec,
+    );
+  let add_all = (items, log) =>
+    List.fold_left(items, ~init=log, ~f=(log, (probe, step, outside)) =>
+      Sample.Log.add(mk_sample(probe, step, outside), log)
+    );
+  /* Reference model: RAW newest-first list per probe id, scanning for an
+     empty call stack on every add. */
+  let model_add = (map, (probe, step, outside)) => {
+    let existing = Id.Map.find(map, ids[probe]) |> Option.value(~default=[]);
+    let dominated = !outside && List.exists(existing, ~f=((_, o)) => o);
+    dominated
+      ? map
+      : Id.Map.set(
+          map,
+          ~key=ids[probe],
+          ~data=[(step, outside), ...existing],
+        );
+  };
+  let model_of = items =>
+    List.fold_left(items, ~init=Id.Map.empty, ~f=model_add);
+  let model_append = (first, last) =>
+    Id.Map.merge_skewed(first, last, ~combine=(~key as _, f, l) => l @ f);
+  let shown = (log: Sample.Log.t) =>
+    Sample.Log.to_map(log)
+    |> Id.Map.to_alist
+    |> List.map(~f=((id, ss)) =>
+         (
+           id,
+           List.map(ss, ~f=(s: Sample.t) =>
+             (s.step_start, List.is_empty(s.call_stack))
+           ),
+         )
+       );
+  let same = (model, log) =>
+    List.equal(
+      Tuple2.equal(
+        ~eq1=Id.equal,
+        ~eq2=List.equal(Tuple2.equal(~eq1=Int.equal, ~eq2=Bool.equal)),
+      ),
+      Id.Map.to_alist(model),
+      shown(log),
+    );
+  let batch = QCheck.(list_small(triple(int_bound(3), nat_small, bool)));
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "Sample.Log matches list append and dominance",
+    QCheck.quad(batch, batch, batch, batch),
+    ((a, b, c, tail)) => {
+      let la = add_all(a, Sample.Log.empty);
+      let lb = add_all(b, Sample.Log.empty);
+      let lc = add_all(c, Sample.Log.empty);
+      let expected =
+        List.fold_left(
+          tail,
+          ~init=
+            model_append(
+              model_append(model_of(a), model_of(b)),
+              model_of(c),
+            ),
+          ~f=model_add,
+        );
+      let left =
+        add_all(tail, Sample.Log.append(Sample.Log.append(la, lb), lc));
+      let right =
+        add_all(tail, Sample.Log.append(la, Sample.Log.append(lb, lc)));
+      let roundtripped =
+        add_all(
+          tail,
+          Sample.Log.t_of_sexp(
+            Sample.Log.sexp_of_t(
+              Sample.Log.append(Sample.Log.append(la, lb), lc),
+            ),
+          ),
+        );
+      same(expected, left)
+      && same(expected, right)
+      && same(expected, roundtripped);
+    },
   );
 };
 
@@ -4319,6 +4504,16 @@ let tests = (
       test_append_keeps_the_order_of_samples,
     ),
     test_case(
+      "append keeps which samples stand for later ones",
+      `Quick,
+      test_append_keeps_dominance,
+    ),
+    test_case(
+      "append keeps the order of theorems",
+      `Quick,
+      test_append_keeps_the_order_of_theorems,
+    ),
+    test_case(
       "Reversing the entries of a sum type re-evaluates what shows it",
       `Quick,
       test_reversed_sum_edit,
@@ -4648,6 +4843,7 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
+  @ qcheck_sample_log_matches_map
   @ qcheck_remembering_equality_agrees
   @ qcheck_dependencies,
 );
