@@ -1941,10 +1941,56 @@ let float_minus_example = () => {
   );
 };
 
+let filter_examples = () => {
+  let id = Id.mk_str("flt");
+  let check_filter =
+      (name, simple: Web.ExplainThisForm.Simple.t, keyword, expected_val) => {
+    let group = Web.ExplainThisForm.Simple.to_group(simple);
+    let results =
+      List.concat_map(group.forms, ~f=(f: Web.ExplainThisForm.form) =>
+        List.map(
+          f.examples,
+          ~f=(ex: Web.ExplainThisForm.example) => {
+            let src = Printer.of_segment(~holes="?", Lazy.force(ex.term));
+            let (errs, res) = eval_example(ex);
+            (
+              errs,
+              res,
+              String.is_substring(src, ~substring=keyword),
+              String.is_substring(ex.message, ~substring=keyword),
+            );
+          },
+        )
+      );
+    Alcotest.(check(list(pair(pair(int, string), pair(bool, bool)))))(
+      name,
+      [((0, expected_val), (true, true))],
+      List.map(results, ~f=((e, r, a, b)) => ((e, r), (a, b))),
+    );
+  };
+  check_filter(
+    "filter_pause example uses pause and evaluates to 14",
+    Web.FilterExp.filter_pause(~p_id=id, ~body_id=id),
+    "pause",
+    "14",
+  );
+  check_filter(
+    "filter_eval example uses eval and evaluates to 21",
+    Web.FilterExp.filter_eval(~p_id=id, ~body_id=id),
+    "eval",
+    "21",
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "filter_pause and filter_eval examples demonstrate their own filters",
+      `Quick,
+      filter_examples,
+    ),
     Alcotest.test_case(
       "float_minus example matches its stated result",
       `Quick,
