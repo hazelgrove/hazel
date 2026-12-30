@@ -27,6 +27,10 @@ let compound = family => {
   open QCheck.Gen;
   let def = List.hd_exn(Form.defs_of(family));
   let choices = Order.template(~spelling=true, (family, def));
+  /* gen_tree would otherwise fall back to an unrelated leaf. */
+  if (List.is_empty(choices)) {
+    failwith("missing spelling for " ++ Form.show_family(family));
+  };
   let forms = _ => choices;
   let+ tree = Order.gen_tree(~forms, E, 1);
   enclose(def.mold.out, Order.text_of(tree));
