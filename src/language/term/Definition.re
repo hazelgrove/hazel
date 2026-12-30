@@ -1911,31 +1911,67 @@ let hides = (s, v): bool => {
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
 
+/* The types that a path is made with, those of its arguments, too, and a `?` for each
+   module in it that is a hole. An argument can be one object in many places, and is
+   gone into once. */
+let types_in_path = (p: path): list(value) => {
+  let seen = ObjectTable.create();
+  let rec go = p =>
+    switch (ObjectTable.find(seen, p)) {
+    | Some () => []
+    | None =>
+      ObjectTable.set(seen, p, ());
+      let root =
+        switch (p.root) {
+        | Unfinished(provenance) => [Made(Unknown(provenance))]
+        | Module(_)
+        | Ended(_)
+        | The(_)
+        | Literal(_)
+        | Nobody => []
+        };
+      root
+      @ List.concat_map(
+          p.steps,
+          ~f=
+            fun
+            | Field(_) => []
+            | Argument(p) => go(p)
+            | Types(args) => args,
+        );
+    };
+  go(p);
+};
+
 /* Whether a type with this head has a part that [is_here] holds of, in the tree
-   that one gets by going on below each constructor. */
-let is_in_tree = (~is_here: head => bool, s, v): bool => {
+   that one gets by going on below each constructor. [in_paths]: and in the types
+   that its paths are made with. */
+let is_in_tree = (~in_paths, ~is_here: head => bool, s, v): bool => {
   let says = ((), { head, _ }: seen) =>
     if (is_here(head)) {
       [Here()];
     } else {
-      List.filter_map(
+      let part = v => In(None, (), v);
+      List.concat_map(
         snd(parts_of(s, head)),
         ~f=
           fun
-          | Value(v) => Some(In(None, (), v))
-          | Under(part, env) => Some(In(None, (), under(s, part, env)))
-          /* A module that a path goes through is none of this type's. */
-          | In_a_path(_)
-          | An_argument(_)
+          | Value(v) => [part(v)]
+          | Under(body, env) => [part(under(s, body, env))]
+          | In_a_path(v) => in_paths ? [part(v)] : []
+          | An_argument(p) =>
+            in_paths ? List.map(types_in_path(p), ~f=part) : []
           | Variable_of(_)
-          | In_a_hole(_) => None,
+          | In_a_hole(_) => [],
       );
     };
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
 
+/* A module that a path goes through is none of this type's. */
 let may_have_module =
   is_in_tree(
+    ~in_paths=false,
     ~is_here=
       fun
       | Sig(_) => true
@@ -1969,7 +2005,9 @@ let rec is_a_hole =
   | Hidden(_)
   | Abs(Some(_), _, _)
   | Poly(Some(_), _, _) => false;
-let has_a_hole = is_in_tree(~is_here=is_a_hole);
+let has_a_hole = is_in_tree(~in_paths=true, ~is_here=is_a_hole);
+let path_has_a_hole = (s, p) =>
+  List.exists(types_in_path(p), ~f=has_a_hole(s));
 
 let hidden_by = (~through=false, s, ty: Typ.t): option(string) =>
   switch (Part.of_typ(ty)) {

@@ -329,9 +329,11 @@ let hides: (scope, value) => bool;
 let may_have_module: (scope, value) => bool;
 /* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or
    what a hole of a signature can declare. And whether one is anywhere in the tree
-   of a type. */
+   of a type, or in what a path is made with: also in an argument of it, as in
+   `F(G@<?>(A)).T`. */
 let is_a_hole: head => bool;
 let has_a_hole: (scope, value) => bool;
+let path_has_a_hole: (scope, path) => bool;
 
 /* RULE. `Σ..l` is an error if its type needs the ζ of Σ, which has nothing to stand
    for it: the abstract type of Σ that it needs, by its name in Σ. [through]: a

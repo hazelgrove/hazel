@@ -430,7 +430,10 @@ let run = (~of_branches=_ => false, s, question): answer => {
   let next = ref(0);
   let used = ref(false);
   let not_gone_into = ref([]);
-  let same = v => not_gone_into := [v, ...not_gone_into^];
+  let same = v =>
+    not_gone_into := [lazy(has_a_hole(s, v)), ...not_gone_into^];
+  let same_module = p =>
+    not_gone_into := [lazy(path_has_a_hole(s, p)), ...not_gone_into^];
   let heads = ref(0);
   /* Which definitions these heads were of, until they are too many. Only then
      it matters which of them grow. */
@@ -455,8 +458,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
   };
   let rec go = () =>
     switch (Queue.dequeue(queue)) {
-    | None =>
-      Yes(lazy(used^ || List.exists(not_gone_into^, ~f=has_a_hole(s))))
+    | None => Yes(lazy(used^ || List.exists(not_gone_into^, ~f=Lazy.force)))
     | Some(Types(_, a, b)) when phys_equal(a, b) || is_one_name(a, b) =>
       same(a);
       go();
@@ -485,11 +487,23 @@ let run = (~of_branches=_ => false, s, question): answer => {
         Question.key_of_argument(s, Module(p)),
         Question.key_of_argument(s, Module(q)),
       );
-      if (equal_key(key1, key2) || !is_new(Equal, key1, key2)) {
+      if (equal_key(key1, key2)) {
+        same_module(p);
+        go();
+      } else if (!is_new(Equal, key1, key2)) {
         go();
       } else {
         switch (same_path(s, ~of_branches, p, q)) {
-        | Some(questions) => ask(questions)
+        | Some(questions) =>
+          switch (p.root) {
+          | Unfinished(_) => used := true
+          | Module(_)
+          | Ended(_)
+          | The(_)
+          | Literal(_)
+          | Nobody => ()
+          };
+          ask(questions);
         | None => No
         };
       };

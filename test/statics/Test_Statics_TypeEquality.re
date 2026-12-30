@@ -1607,15 +1607,21 @@ let uses_a_hole = {
       () => {
         let source =
           Printf.sprintf("%slet x : (%s, %s) = ? in 0", defs, left, right);
+        let is_one = String.equal(left, right);
         let (ctx, left, right) = pair_of(source);
         check(string, source, expected, agreement(ctx, left, right));
         check(string, "swapped", expected, agreement(ctx, right, left));
+        /* One type and itself are not gone into. */
+        if (is_one) {
+          check(string, "itself", expected, agreement(ctx, left, left));
+        };
       },
     );
   let constant = "type C(a) = Int in ";
   let tree = "type Tree(a) = + L + N(a, Tree(a)) in ";
   let tree_with_a_hole = "type Tree(a) = + L + N(?, a, Tree(a)) in ";
   let modules = "type S = { type T; let n : Int; ? } in fun (m : S) -> ";
+  let calls = "type S = { type T } in module F : S -> S = fun m -> ({ type T = Int } : S) in let mk = typfun a -> fun (m : S) -> ({ type T = Int } : S) in fun (m : S) -> ";
   [
     row("no hole", "(Int, [Bool])", "(Int, [Bool])", "yes"),
     row(
@@ -1677,6 +1683,41 @@ let uses_a_hole = {
       "m.T",
       "m.T",
       "yes",
+    ),
+    row(
+      "a type of a call, without a hole",
+      ~defs=calls,
+      "F(mk@<Int>(m)).T",
+      "F(mk@<Int>(m)).T",
+      "yes",
+    ),
+    row(
+      "a hole in what a path is made with",
+      ~defs=calls,
+      "mk@<?>(m).T",
+      "mk@<?>(m).T",
+      "yes, by a hole",
+    ),
+    row(
+      "a hole in the argument of a path",
+      ~defs=calls,
+      "F(mk@<[?]>(m)).T",
+      "F(mk@<[?]>(m)).T",
+      "yes, by a hole",
+    ),
+    row(
+      "a hole in an argument of an argument",
+      ~defs=calls,
+      "F(F(mk@<?>(m))).T",
+      "F(F(mk@<?>(m))).T",
+      "yes, by a hole",
+    ),
+    row(
+      "a hole in an argument of a hidden type function",
+      ~defs="fun (m : { type T(a) }) -> ",
+      "m.T(?)",
+      "m.T(?)",
+      "yes, by a hole",
     ),
   ];
 };
