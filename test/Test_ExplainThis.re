@@ -1800,10 +1800,90 @@ let float_spelling = () =>
     },
   );
 
+/* Quoted operator, punctuation, and keyword labels render as Label tiles
+   without raising in Example.operand. */
+let quoted_labels = () =>
+  List.iter(
+    [
+      "(`+`=1)",
+      "(`->`=1)",
+      "(`if`=1)",
+      "(`...`=1)",
+      "let (`+`=x) = (`+`=1) in x",
+      "let x : (`+`=Int) = (`+`=1) in x",
+      "(`+`=1).`+`",
+    ],
+    ~f=src => {
+      let info_map = info_map_of(src);
+      let label_docs =
+        Id.Map.data(info_map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoLabel({ user_term: { term: Label(_), _ }, _ }) =>
+               switch (doc_of(~docs, info)) {
+               | Some(d) => Some((info, d))
+               | None => Alcotest.fail("expected Label doc in " ++ src)
+               }
+             | InfoExp(_)
+             | InfoPat(_)
+             | InfoTyp(_)
+             | InfoTPat(_)
+             | InfoMod(_)
+             | InfoSig(_)
+             | InfoMPat(_)
+             | InfoDrv(_)
+             | InfoLabel(_)
+             | Secondary(_) => None
+             }
+           );
+      Alcotest.(check(bool))(
+        src ++ " has at least one label doc",
+        false,
+        List.is_empty(label_docs),
+      );
+      List.iter(
+        label_docs,
+        ~f=((info, d: ET.doc)) => {
+          Alcotest.(check(string))(
+            src ++ " form id",
+            "Label",
+            Web.ExplainThisForm.show_form_id(d.form.id),
+          );
+          switch (d.form.syntactic_form) {
+          | [Piece.Tile(t)] =>
+            Alcotest.(check(string))(
+              src ++ " label tile sort",
+              "Label",
+              Sort.to_string(Tile.mold(t).out),
+            )
+          | _ => Alcotest.fail("expected single tile in Label syntactic_form")
+          };
+          let _ =
+            ET.view(
+              ~globals,
+              ~inject=_ => Ui_effect.Ignore,
+              ~explainThisModel=docs,
+              {
+                cursor: Some(info),
+                indicated: None,
+                deduction: None,
+              },
+            );
+          ();
+        },
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "quoted operator and keyword labels do not crash ExplainThis",
+      `Quick,
+      quoted_labels,
+    ),
     Alcotest.test_case(
       "A folded binder is explained as a variable", `Quick, () =>
       List.iter(

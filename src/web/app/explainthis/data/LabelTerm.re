@@ -3,7 +3,12 @@ open Example;
 
 let label = (n: string): form => {
   id: Label,
-  syntactic_form: [n |> abbreviate |> exp],
+  syntactic_form: [
+    n
+    |> abbreviate
+    |> Haz3lcore.Token.quote_label_when_necessary
+    |> Example.label,
+  ],
   colorings: [],
   expandable_id: None,
   explanation:

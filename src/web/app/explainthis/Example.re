@@ -34,6 +34,7 @@ let exp = v => operand(Sort.Exp, v);
 let pat = v => operand(Sort.Pat, v);
 let typ = t => operand(Sort.Typ, t);
 let tpat = v => operand(Sort.TPat, v);
+let label = v => operand(Sort.Label, v);
 let mk_list_exp = mk_tile(ListLit, Exp);
 let mk_list_pat = mk_tile(ListLit, Pat);
 let mk_list_typ = mk_tile(ListLit, Typ);
