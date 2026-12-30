@@ -2518,10 +2518,13 @@ let map_examples = {
         ],
         ~f=((mapped, expected)) =>
         check(
-          string,
+          testable(
+            Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+            Alcotest.equal(Test_Evaluator_Prelude.dhexp_typ),
+          ),
           mapped,
-          QCheck_Util.show_core_exp(eval(expected)),
-          QCheck_Util.show_core_exp(eval(mapped)),
+          eval(expected),
+          eval(mapped),
         )
       )
     ),
