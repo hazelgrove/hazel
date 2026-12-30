@@ -48,11 +48,18 @@ let temp: term => t = term => {
 let unsettled: t = temp(Unknown(SynSwitch));
 
 let valid_ids = (ids: list(Id.t)): list(Id.t) =>
-  List.fold(ids, ~init=[], ~f=(acc, id) =>
-    Id.equal(id, Id.invalid) || List.mem(acc, id, ~equal=Id.equal)
-      ? acc : [id, ...acc]
-  )
-  |> List.rev;
+  switch (ids) {
+  | [] => []
+  | [id] => Id.equal(id, Id.invalid) ? [] : ids
+  | _ =>
+    List.fold(
+      ids, ~init=([], Id.Set.singleton(Id.invalid)), ~f=((acc, seen), id) =>
+      Id.Set.mem(seen, id)
+        ? (acc, seen) : ([id, ...acc], Id.Set.add(seen, id))
+    )
+    |> fst
+    |> List.rev
+  };
 
 let with_ids = (ids: list(Id.t), ty: t): t => {
   ...ty,
@@ -62,12 +69,21 @@ let with_ids = (ids: list(Id.t), ty: t): t => {
   },
 };
 
-let with_sources_of = (other: t, ty: t): t =>
-  switch (valid_ids(IdTagged.ids(ty) @ IdTagged.ids(other))) {
+let with_sources_of = (other: t, ty: t): t => {
+  let is_valid = id => !Id.equal(id, Id.invalid);
+  let own = List.filter(IdTagged.ids(ty), ~f=is_valid);
+  let is_own =
+    switch (own) {
+    | [_, _, _, _, _, ..._] => Id.Set.mem(Id.Set.of_list(own))
+    | _ => (id => List.mem(own, id, ~equal=Id.equal))
+    };
+  switch (
+    List.filter(IdTagged.ids(other), ~f=id => is_valid(id) && !is_own(id))
+  ) {
   | [] => ty
-  | ids =>
-    List.equal(Id.equal, ids, IdTagged.ids(ty)) ? ty : with_ids(ids, ty)
+  | more => with_ids(own @ more, ty)
   };
+};
 
 let descendant = (ancestor: t, term: term): t =>
   temp(term) |> with_sources_of(ancestor);
