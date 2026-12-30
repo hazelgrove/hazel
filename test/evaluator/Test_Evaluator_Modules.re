@@ -2178,8 +2178,8 @@ let tests = (
           {|module M = { type Opt(a) = + Empty + Full(a) } in let x : M.Opt(Int) = Empty@<Int> in x|},
         );
         check_results(
-          ~expected="Node(Leaf(1), Leaf(2))",
-          {|module M = { type Tree(a) = + Leaf(a) + Node(Tree(a), Tree(a)) } in let x : M.Tree(Int) = Node@<Int>(Leaf(1), Leaf@<Int>(2)) in x|},
+          ~expected="Fork(Leaf(1), Leaf(2))",
+          {|module M = { type Tree(a) = + Leaf(a) + Fork(Tree(a), Tree(a)) } in let x : M.Tree(Int) = Fork@<Int>(Leaf(1), Leaf@<Int>(2)) in x|},
         );
       },
     ),
