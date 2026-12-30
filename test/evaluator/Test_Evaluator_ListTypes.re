@@ -787,11 +787,11 @@ let in_a_row = (rs): (string, string) => {
     ]);
   let at = (hold, part) =>
     String.substr_replace_all(hold, ~pattern="%", ~with_=part);
-  let value = at(value, exp(~size=0, base, rs));
+  let value = at(value, below(3, rs) == 0 ? "?" : exp(~size=0, base, rs));
   /* Two or three types by turns, as those that agree are one: what was lifted at
-     the one label is lifted again at the other. Include `?` often enough that
-     non-lifting types alternate with lifting ones in 5+ step rows. */
-  let plain = below(2, rs) == 0 ? "?" : print_ty(less(base, rs));
+     the one label is lifted again at the other. */
+  let plain =
+    below(2, rs) == 0 ? print_ty(base) : print_ty(less(base, rs));
   let turns =
     List.map([plain, "(a=?)", "(b=?)"], ~f=at(hold))
     |> List.permute(~random_state=Random.State.make([|below(1000, rs)|]))

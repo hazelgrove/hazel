@@ -2734,32 +2734,43 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
       },
     );
   let* (use_known, use_unknown) =
-    pick([
-      (Printf.sprintf("(v : %s)", ty), Printf.sprintf("(v : %s)", ty)),
+    weighted([
       (
-        Printf.sprintf("(let x : %s = v in x)", ty),
-        Printf.sprintf("(let x : %s = v in x)", ty),
+        1,
+        (Printf.sprintf("(v : %s)", ty), Printf.sprintf("(v : %s)", ty)),
       ),
       (
-        Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
-        Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
-      ),
-      (
-        Printf.sprintf("([v] : [%s])", ty),
-        Printf.sprintf("([v] : [%s])", ty),
-      ),
-      (
-        Printf.sprintf("(let f = fun ([p : %s]) -> p in f([v]))", ty),
-        Printf.sprintf("(let f = fun ([p : %s]) -> p in (f : ?)([v]))", ty),
-      ),
-      (
-        Printf.sprintf(
-          "(let f = fun (xs : [%s], _ : Int) -> xs in f(_, 1)([v]))",
-          ty,
+        1,
+        (
+          Printf.sprintf("(let x : %s = v in x)", ty),
+          Printf.sprintf("(let x : %s = v in x)", ty),
         ),
-        Printf.sprintf(
-          "(let f = fun (xs : [%s], _ : Int) -> xs in (f(_, 1) : ?)([v]))",
-          ty,
+      ),
+      (
+        1,
+        (
+          Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+          Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+        ),
+      ),
+      (
+        1,
+        (
+          Printf.sprintf("([v] : [%s])", ty),
+          Printf.sprintf("([v] : [%s])", ty),
+        ),
+      ),
+      (
+        2,
+        (
+          Printf.sprintf(
+            "(type Box = + Box([%s], Int) in let g = Box(_, 1) in g([v]))",
+            ty,
+          ),
+          Printf.sprintf(
+            "(type Box = + Box([%s], Int) in let g : ? = Box(_, 1) in g([v]))",
+            ty,
+          ),
         ),
       ),
     ]);
@@ -3222,6 +3233,28 @@ let lvs_round_trip: Gen.t((string, string)) = {
   Gen.return((round_trip, tuple));
 };
 
+/* A function whose wildcard pattern asks for tuple labels (directly or inside
+   a list or pair), called through `?` on a value missing those labels, shows
+   the labels asked for via a failed cast (Ascriptions.cast_to_labels). */
+let stuck_label_call: Gen.t(string) = {
+  let* (pat, arg) =
+    pick([
+      ("(a=_, b=_)", "(1, 2)"),
+      ("(a=_, _=_)", "(b=1, 2)"),
+      ("(a=_)", "(b=1)"),
+      ("[(a=_, b=_)]", "[(1, 2)]"),
+      ("[(a=_, _=_)]", "[(b=1, 2)]"),
+      ("((a=_, b=_), _)", "((1, 2), 3)"),
+      ("[((a=_, b=_), _)]", "[((1, 2), 3)]"),
+    ]);
+  let* via =
+    pick([
+      Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, arg),
+      Printf.sprintf("let v : ? = %s in let %s = v in 1", arg, pat),
+    ]);
+  Gen.return(via);
+};
+
 let tests = (
   "LabelSoundness",
   List.concat([
@@ -3594,6 +3627,7 @@ let tests = (
       soundness,
     ),
     law(
+      ~tries=24,
       "A cast of a value of unknown type fails where a variable of its type has errors",
       ~count=600,
       ~enough=400,
@@ -3635,14 +3669,20 @@ let tests = (
     law(
       "Column projection on a list of labeled tuples matches element projection",
       ~count=160,
-      ~enough=120,
+      ~enough=160,
       ~print=((col, elem)) => col ++ " and " ++ elem,
       list_column_projection,
       ((col, elem)) =>
         switch (soundness(col)) {
         | Fails(_) as f => f
-        | SaysNothing
-        | Holds => gives_the_same(col, elem)
+        | SaysNothing =>
+          Fails(Printf.sprintf("`%s` has unexpected static errors", col))
+        | Holds =>
+          switch (gives_the_same(col, elem)) {
+          | SaysNothing =>
+            Fails(Printf.sprintf("`%s` did not yield a finished list", col))
+          | (Holds | Fails(_)) as v => v
+          }
         },
     ),
     law(
@@ -3652,6 +3692,20 @@ let tests = (
       ~print=((rt, orig)) => rt ++ " and " ++ orig,
       lvs_round_trip,
       ((rt, orig)) => gives_the_same(rt, orig),
+    ),
+    law(
+      ~tries=12,
+      "A stuck call or binding asking for labels inside a list or tuple shows why",
+      ~count=120,
+      ~enough=120,
+      ~print=Fn.id,
+      stuck_label_call,
+      src => {
+        let (_, elab) = statics(parse_exp(src));
+        let v = evaluate(elab);
+        shows_why(v)
+          ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
+      },
     ),
   ])
   @ [
