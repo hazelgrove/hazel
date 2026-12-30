@@ -77,10 +77,7 @@ module Map = {
     switch (info) {
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ })
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) =>
-      Option.bind(
-        lookup(Label.rep_id(label), m),
-        ~f=Info.get_binding_site,
-      )
+      Option.bind(lookup(Label.rep_id(label), m), ~f=Info.get_binding_site)
     | InfoTyp(_)
     | InfoExp(_)
     | InfoPat(_)

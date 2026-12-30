@@ -1191,7 +1191,8 @@ let tests = (
         let (x_use_id, _) = List.hd_exn(find_dot_labels(info_map, "x"));
         let z_on_x =
           Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, x_use_id));
-        let ci = Option.value_exn(Haz3lcore.Indicated.ci_of(z_on_x, info_map));
+        let ci =
+          Option.value_exn(Haz3lcore.Indicated.ci_of(z_on_x, info_map));
         check(
           option(string),
           "binding_site_of indicated Dot resolves to member binder",
