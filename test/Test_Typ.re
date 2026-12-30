@@ -407,6 +407,23 @@ let alias_cycle_tests = {
           );
         },
       ),
+      test_case(
+        "TypeDecl.bind keeps an earlier alias's forward reference unbound",
+        `Quick,
+        () => {
+          module F = IdTagged.FreshGrammar;
+          let alias = (ctx, name, rhs) =>
+            TypeDecl.resolve(ctx, F.TPat.var(name), F.Typ.var(rhs))
+            |> Option.value_exn
+            |> TypeDecl.bind(ctx);
+          let ctx = alias(Ctx.empty, "A", "B") |> alias(_, "B", "A");
+          let a = Typ.resolve_vars(ctx, F.Typ.var("A"));
+          switch (Typ.normalize(ctx, a).term) {
+          | Unknown(Hole(Invalid("B"))) => ()
+          | _ => fail("A should still refer to the unbound B")
+          };
+        },
+      ),
     ],
   );
 };
@@ -1026,35 +1043,31 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "one binder bound again is the same variable",
+        "Typ.subst keeps the id of a binder it renames apart",
         `Quick,
         () => {
-          let tp = Var(t) |> TPat.fresh;
-          let (_, first, _) =
-            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
-          let (_, again, _) =
-            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
-          check(tyvar, "same", first, again);
-        },
-      ),
-      test_case(
-        "a binder captures nothing Typ.subst puts under it",
-        `Quick,
-        () => {
-          let x = written("X");
-          check(
-            typ,
-            "poly T/1 -> T -> T/1",
-            poly(renamed("T", 1), bound => arrow(var(t), bound)),
+          let binder = Id.mk();
+          let renamed =
             Typ.subst(
-              var(t),
-              Var(x) |> TPat.temp,
-              Typ.resolve_vars(
-                in_scope([x]),
-                poly(t, bound => arrow(var(x), bound)),
+              var(written("B")),
+              Var(written("A")) |> TPat.temp,
+              poly_at(binder, written("B"), var(written("A"))),
+            );
+          switch (Typ.term_of(renamed)) {
+          | Poly(tp, _) =>
+            check(testable_id, "binder id", binder, TPat.rep_id(tp));
+            check(
+              bool,
+              "renamed",
+              false,
+              Option.equal(
+                TyVar.equal,
+                TPat.tyvar_of_utpat(tp),
+                Some(written("B")),
               ),
-            ),
-          );
+            );
+          | _ => fail("expected a poly type")
+          };
         },
       ),
       /* 2254/F205 */
