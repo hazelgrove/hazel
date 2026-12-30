@@ -2148,10 +2148,37 @@ let unit_exp_doc = () => {
   );
 };
 
+let color_steps_match_css = () => {
+  /* Every color assigned across 7+ linked subterms exists in explainthis.css
+     (a..f). */
+  let info_map = info_map_of("typfun a, b, c, d, e, f -> 1");
+  let colors =
+    Id.Map.data(info_map)
+    |> List.concat_map(~f=(info: Info.t) =>
+         ET.color_map_of(
+           ~globals,
+           ET.decide(~docs, ~indicated=None, Some(info)),
+         )
+         |> fst
+         |> Id.Map.data
+       )
+    |> List.dedup_and_sort(~compare=String.compare);
+  Alcotest.(check(list(string)))(
+    "all highlight colors are defined in CSS (a..f)",
+    ["a", "b", "c", "d", "e", "f"],
+    colors,
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "ColorSteps only assigns colors defined in explainthis.css",
+      `Quick,
+      color_steps_match_css,
+    ),
     Alcotest.test_case(
       "unit expression () explains the trivial value",
       `Quick,
