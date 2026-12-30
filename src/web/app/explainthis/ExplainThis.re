@@ -522,13 +522,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  | _ => typ
-  };
-};
-
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
    syntactic-form-piece -> user-term-id pairs used to highlight.
@@ -1658,7 +1651,7 @@ let decide =
       NoDoc
     };
   | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
-    let typ = bypass_parens_typ(term);
+    let typ = Typ.strip_wrappers(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
@@ -1802,10 +1795,10 @@ let decide =
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
-    /* bypassed above */
-    | Parens(_) => NoDoc
-    | Sig(_) => message_single(SigTyp.single)
+    /* Stripped by Typ.strip_wrappers above. */
+    | Parens(_)
     | Projector(_) => NoDoc
+    | Sig(_) => message_single(SigTyp.single)
     | DrvQuoteTy(Jdmt) =>
       Prose(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",

@@ -2093,10 +2093,52 @@ let proof_object_syntax = () => {
   };
 };
 
+let folded_types = () =>
+  List.iter(
+    [
+      ("let x : ^^fold(Int) = 1 in x", "IntTyp"),
+      ("let x : ^^fold(Int -> Bool) = ? in x", "ArrowTyp"),
+    ],
+    ~f=((src, expected)) => {
+      let info_map = info_map_of(src);
+      let forms =
+        Id.Map.data(info_map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
+               doc_of(~docs, info)
+               |> Option.map(~f=(d: ET.doc) =>
+                    Web.ExplainThisForm.show_form_id(d.form.id)
+                  )
+             | InfoExp(_)
+             | InfoPat(_)
+             | InfoTyp(_)
+             | InfoTPat(_)
+             | InfoMod(_)
+             | InfoSig(_)
+             | InfoMPat(_)
+             | InfoDrv(_)
+             | InfoLabel(_)
+             | Secondary(_) => None
+             }
+           );
+      Alcotest.(check(list(string)))(
+        src ++ " folded type doc",
+        [expected],
+        forms,
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "folded types explain the wrapped type",
+      `Quick,
+      folded_types,
+    ),
     Alcotest.test_case(
       "ProofObjectExp shows proof_object expression syntax",
       `Quick,
