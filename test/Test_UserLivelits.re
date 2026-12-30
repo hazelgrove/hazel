@@ -5,28 +5,7 @@ open Alcotest;
    use `^name(model)` has the type the definition declares for Expansion, and
    it evaluates to the definition's expand applied to the model. */
 
-/* A livelit with the members a definition can change spliced in. */
-let def =
-    (
-      ~types="type Model = Int; type Action = Int; type Expansion = Int;",
-      ~init="let init = Pure(1);",
-      ~update="let update = fun m -> fun a -> Pure(m + a);",
-      ~view="let view = fun m -> Pure(Text(\"n\"));",
-      ~expand="let expand = fun m -> m * 2",
-      body,
-    ) =>
-  "let ^dbl = { "
-  ++ types
-  ++ " "
-  ++ init
-  ++ " "
-  ++ update
-  ++ " "
-  ++ view
-  ++ " "
-  ++ expand
-  ++ " } in "
-  ++ body;
+let def = DefinedLivelitPrograms.def;
 
 /* An inner definition of ^dbl, of other types, under the outer one. */
 let shadowing =
@@ -48,10 +27,8 @@ let on_one_line = (text: string): string =>
   |> String.concat(~sep=" ");
 
 /* Each error once, as `term: what is said of it`. */
-let errors = (program: string): list(string) =>
-  Haz3lcore.ErrorPrint.all(
-    Test_Statics_Prelude.statics(Test_Statics_Prelude.parse_exp(program)),
-  )
+let errors_of = term =>
+  Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(term))
   |> List.map(~f=error =>
        error
        |> String.chop_prefix_if_exists(~prefix="Error in term:")
@@ -62,6 +39,8 @@ let errors = (program: string): list(string) =>
        |> on_one_line
      )
   |> List.dedup_and_sort(~compare=String.compare);
+
+let errors = program => errors_of(AtOnce.exp(program));
 
 let statics_cases = [
   (
@@ -217,20 +196,21 @@ let evaluation_cases = [
 
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
-/* The fixture is a single let with a use as its entire body. */
-let fixture = (~source=def("^dbl(3)"), ()) => {
-  let term = AtOnce.exp(source);
+/* The small example below binds one livelit and uses it as its body. */
+let fixture = () => {
+  let term = AtOnce.exp(def("^dbl(3)"));
   switch (term.term) {
   | Let(_, definition, body) => (
       term,
       definition,
       Language.Exp.rep_id(body),
     )
+  /* Only a let definition can be this fixture. */
   | _ => fail("expected the fixture to bind a livelit")
   };
 };
 
-let check_dependency = (id, map) => {
+let check_dependency = (name, id, map) => {
   open Language;
   let use = Statics.Map.lookup_exp(id, map) |> Option.value_exn;
   check(
@@ -239,95 +219,145 @@ let check_dependency = (id, map) => {
     true,
     Util.Id.equal(id, Exp.rep_id(use.elab_term)),
   );
+  /* The generated models are closed. Each use reads only its definition. */
   check(
-    bool,
+    list(string),
     "reads the definition",
-    true,
-    CoCtx.has_any(use.co_ctx, ["^dbl"]),
+    ["^" ++ name],
+    List.map(use.co_ctx, ~f=fst),
   );
 };
 
-let run_probe = (~prev=Language.IncrEval.empty, id, term) => {
+let run_probed = (~prev=Language.IncrEval.empty, name, ids, term) => {
   open Language;
   open Test_Evaluator_Prelude;
   let probes: probes = {
     all: false,
-    own: [id],
+    own: ids,
   };
-
   let (map, elab) = statics_with_probes(probes, term);
-  check_dependency(id, map);
-  let (answer, state) =
-    Evaluator.evaluate(
-      ~prev,
-      ~eval_info=eval_info_with_probes(probes, term, map),
-      ~env=Builtins.env_init,
-      elab,
-    );
-  let samples =
-    Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
-  check(
-    list(dhexp_typ),
-    "sample at use",
-    [answer],
-    List.map(samples, ~f=(s: Sample.t) => s.value),
+  let eval_info = eval_info_with_probes(probes, term, map);
+  List.iter(
+    ids,
+    ~f=id => {
+      check_dependency(name, id, map);
+      let entry = EvalInfo.find_opt(id, eval_info) |> Option.value_exn;
+      check(
+        bool,
+        "program entry at use",
+        true,
+        Id.equal(id, Exp.rep_id(entry.program_term)),
+      );
+      check(
+        bool,
+        "evaluator sees the definition",
+        true,
+        CoCtx.has_any(entry.co_ctx, ["^" ++ name]),
+      );
+    },
   );
-  (answer, state.incr_eval);
+  let (answer, state) =
+    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+  List.iter(
+    ids,
+    ~f=id => {
+      let samples =
+        Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
+      check(int, "one sample at this use", 1, List.length(samples));
+    },
+  );
+  (answer, state);
 };
 
-/* Change only the definition. Disjoint ranges let replace_int_lit
-   preserve every id and leave the use and init untouched. */
+/* Collect the written ids once. Every subsequent run, including a fresh
+   evaluation of an edit, has to report at these same ids. */
+let use_ids = term => {
+  open Language;
+  let ids = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    if (Poly.equal(Exp.cls_of_term(e.term), Exp.LivelitAp)) {
+      ids := [Exp.rep_id(e), ...ids^];
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, term));
+  check(bool, "at least one written use", false, List.is_empty(ids^));
+  ids^;
+};
+
+/* Edit only expand, then undo. A fresh parse would change all the ids
+   and prevent this test from exercising incremental evaluation. */
 let edit_laws = {
   Language.(
     Test_Evaluator_Prelude.(
-      QuickAndSlow.law(
-        ~quick=12,
-        ~count=80,
-        "a defined use keeps its id, dependency and probe through edits to expand",
-        QCheck.(quad(int_bound(20), int_bound(30), int_bound(30), bool)),
-        ((offset, before, after, multiply)) => {
-          let model = offset + 2;
-          let op = multiply ? "*" : "+";
-          let source =
-            def(
-              ~expand=
-                Printf.sprintf(
-                  "let expand = fun m -> m %s %d",
-                  op,
-                  100 + before,
-                ),
-              Printf.sprintf("^dbl(%d)", model),
-            );
-          let (term, _, id) = fixture(~source, ());
-          let run = (~prev=IncrEval.empty, term, factor) => {
-            let (answer, cache) = run_probe(~prev, id, term);
-            let expected = multiply ? model * factor : model + factor;
+      Test_Evaluator_Incremental.(
+        QuickAndSlow.law(
+          ~quick=12,
+          ~count=80,
+          "defined uses keep their ids, co-contexts and samples through edits to expand",
+          QCheck.make(
+            ~print=(edit: DefinedLivelitPrograms.edit) => edit.src,
+            DefinedLivelitPrograms.edits,
+          ),
+          edit => {
+            let term = AtOnce.exp(edit.src);
+            let ids = use_ids(term);
+            let run = (~prev=IncrEval.empty, t) =>
+              run_probed(~prev, edit.name, ids, t);
+            let (answer, initial) = run(term);
+            check(dhexp_typ, "before", parse_exp(edit.before), answer);
             check(
-              dhexp_typ,
-              source,
-              parse_exp(Int.to_string(expected)),
-              answer,
+              bool,
+              "nonempty cache",
+              false,
+              IncrEval.is_empty(initial.incr_eval),
             );
-            (answer, cache);
-          };
-          let (_, initial) = run(term, 100 + before);
-          check(bool, "nonempty cache", false, IncrEval.is_empty(initial));
-          let edited =
-            Test_Evaluator_Incremental.replace_int_lit(
-              ~from=100 + before,
-              ~to_=200 + after,
-              term,
-            );
-          let (changed, cache) = run(~prev=initial, edited, 200 + after);
-          check(
-            dhexp_typ,
-            "fresh and repaired",
-            fst(run(edited, 200 + after)),
-            changed,
-          );
-          let _ = run(~prev=cache, term, 100 + before);
-          true;
-        },
+            let repair = (prev, term, expected) => {
+              let (fresh, clean) = run(term);
+              let (result, repaired) = run(~prev, term);
+              check(dhexp_typ, "fresh", parse_exp(expected), fresh);
+              check(dhexp_typ, "repaired", fresh, result);
+              check_same_samples(
+                "samples",
+                term,
+                clean.probes,
+                repaired.probes,
+              );
+              repaired.incr_eval;
+            };
+            let edited =
+              replace_int_lit(
+                ~from=edit.old_literal,
+                ~to_=edit.new_literal,
+                term,
+              );
+            let cache = repair(initial.incr_eval, edited, edit.after);
+            ignore(repair(cache, term, edit.before));
+            if (edit.has_stable) {
+              /* Changing the definition leaves the independent binding reusable.
+                 Changing that binding instead leaves the use reusable. */
+              let stable = Exp.rep_id(nth_top_level_rhs(0, term));
+              check(
+                bool,
+                "independent binding reused",
+                true,
+                directly_reused(stable, cache),
+              );
+              let elsewhere = replace_int_lit(~from=47, ~to_=48, term);
+              let expected = Int.to_string(Int.of_string(edit.before) + 1);
+              let reused = repair(initial.incr_eval, elsewhere, expected);
+              List.iter(ids, ~f=id =>
+                check(
+                  bool,
+                  "use reused after unrelated edit",
+                  true,
+                  directly_reused(id, reused),
+                )
+              );
+            };
+            true;
+          },
+        )
       )
     )
   );
@@ -352,13 +382,16 @@ let model_laws = {
               ),
             );
           let closed = program(literal);
-          check(list(string), closed, [], errors(closed));
-          let evaluate_source = src => evaluate(elaborate(AtOnce.exp(src)));
+          /* Reuse the parsed term so both test preludes can share the
+             statics cache entry, including its elaboration. */
+          let closed_term = AtOnce.exp(closed);
+          check(list(string), closed, [], errors_of(closed_term));
+          let alone = AtOnce.exp(def("^dbl(" ++ literal ++ ")"));
           check(
             dhexp_typ,
             "same result under a binding",
-            evaluate_source(def("^dbl(" ++ literal ++ ")")),
-            evaluate_source(closed),
+            evaluate(elaborate(alone)),
+            evaluate(elaborate(closed_term)),
           );
           let bad =
             switch (kind) {
@@ -368,12 +401,13 @@ let model_laws = {
             | _ => "?"
             };
           let source = program(bad);
+          let open_term = AtOnce.exp(source);
           check(
             bool,
             source,
             true,
             List.exists(
-              errors(source),
+              errors_of(open_term),
               ~f=
                 String.is_suffix(
                   ~suffix="Expected a closed model value for this livelit",
@@ -384,7 +418,7 @@ let model_laws = {
             bool,
             "no invalid expansion",
             false,
-            ValueChecker.is_value(evaluate_source(source)),
+            ValueChecker.is_value(evaluate(elaborate(open_term))),
           );
           true;
         },
@@ -463,7 +497,18 @@ let tests = (
         open Language;
         open Test_Evaluator_Prelude;
         let (term, _, id) = fixture();
-        let run = (~prev=IncrEval.empty, term) => run_probe(~prev, id, term);
+        let run = (~prev=IncrEval.empty, term) => {
+          let (answer, state) = run_probed(~prev, "dbl", [id], term);
+          let samples =
+            Sample.Map.lookup(id, state.probes) |> Option.value_exn;
+          check(
+            list(dhexp_typ),
+            "sample at use",
+            [answer],
+            List.map(samples, ~f=(s: Sample.t) => s.value),
+          );
+          (answer, state.incr_eval);
+        };
         let (first, prev) = run(term);
         check(dhexp_typ, "before", parse_exp("6"), first);
         let edited =
@@ -486,7 +531,7 @@ let tests = (
         let (term, _, id) = fixture();
         let (m, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-        check_dependency(id, m);
+        check_dependency("dbl", id, m);
       },
     ),
     test_case(
