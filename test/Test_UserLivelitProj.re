@@ -1151,7 +1151,8 @@ let jit_tests = {
       |> require_ok
       |> HazelJitValue.view_of_def(~env=Builtins.env_init)
       |> require_ok
-    | _ => fail("expected a defined livelit")
+    | Some({ impl: Defined(None) | Builtin(_), _ })
+    | None => fail("expected a defined livelit")
     };
   };
   [
@@ -1172,6 +1173,7 @@ let jit_tests = {
           switch (Exp.term_of(updated)) {
           | Atom(Int(n)) =>
             check(string, "updated", "4", Bigint.to_string(n))
+          /* Only an Int atom is the specified counter result. */
           | _ => fail("expected Int")
           };
         });
@@ -1202,6 +1204,7 @@ let jit_tests = {
             true,
             Float.equal(1.0 /. f, Float.neg_infinity),
           )
+        /* A non-Float cannot preserve the sign of zero. */
         | _ => fail("expected Float")
         };
       },
@@ -1253,7 +1256,7 @@ let jit_tests = {
             ++ ")",
           );
         List.iter(
-          ["name", "length", "__proto__", "$l", "$length", "$"],
+          ["name", "1", "0", "length", "__proto__", "$l", "$length", "$"],
           ~f=label => {
             let answer =
               Js.Unsafe.fun_call(
@@ -1270,6 +1273,60 @@ let jit_tests = {
             );
           },
         );
+      },
+    ),
+    test_case(
+      "numeric labels keep tuple positions and integer zero converts to positive zero",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let run =
+          Js.Unsafe.eval_string(
+            {|(r => {
+        const t = r.b.from_lvs({h:{label:"1", value:7}, t:{h:{label:"b", value:8}, t:null}});
+        const l = r.b.to_lvs(t);
+        return t[0] === 7 && t[1] === 8 && l.h.label === "1" && l.h.value === 7 && l.t.h.value === 8
+          && 1 / r.b.float_of_int(-1 * 0) === Infinity;
+      })(|}
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        check(bool, "array indices and zero", true, Js.to_bool(run));
+      },
+    ),
+    test_case(
+      "a captured whole Float requests interpretation",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="capture",
+            ~model="Float",
+            ~init="Pure(2.0)",
+            ~update="fun m -> fun a -> Pure(m)",
+            ~expand="fun m -> int_of_float(m)",
+            ~view=
+              {|fun m -> Pure(Input([OnInput(fun s -> int_of_float(m))]))|},
+            "^^livelit(^capture(2.0))",
+          );
+        let v = compile_definition(src, "capture");
+        let m = Exp.fresh(Atom(Float(2.0)));
+        switch (
+          HazelJitValue.with_budget(() => HazelJitValue.call_view_why(v, m))
+        ) {
+        | Error(Model(why) | Call(why)) => fail(why)
+        | Ok(js) =>
+          switch (HazelJitValue.answer_of(v, js)) {
+          | Error(why) =>
+            check(
+              bool,
+              "ambiguous capture",
+              true,
+              String.is_substring(why, ~substring="captured whole number"),
+            )
+          | Ok(_) => fail("handler silently accepted an untyped number")
+          }
+        };
       },
     ),
     test_case(
@@ -1522,11 +1579,54 @@ let event_laws = {
             ~init=initial,
             ~f=(use, input) => {
               let src = source(true, "^^livelit(" ++ use ++ ")");
-              switch (
-                fire(src, "input", node =>
-                  H.User_actions.input_text(node, ~text=Int.to_string(input))
-                )
-              ) {
+              module Js = Js_of_ocaml.Js;
+              let count = member =>
+                Js.float_of_number(
+                  Js.Unsafe.eval_string(
+                    "globalThis.hazelJit?.counts['"
+                    ++ member
+                    ++ " compiled'] || 0",
+                  ),
+                );
+              let run = enabled => {
+                let old = HazelJitValue.enabled^;
+                Exn.protect(
+                  ~finally=() => HazelJitValue.enabled := old,
+                  ~f=
+                    () => {
+                      HazelJitValue.enabled := enabled;
+                      fire(src, "input", node =>
+                        H.User_actions.input_text(
+                          node,
+                          ~text=Int.to_string(input),
+                        )
+                      );
+                    },
+                );
+              };
+              let interpreted = run(false);
+              let views = count("view");
+              let before = count("update");
+              let compiled = run(true);
+              check(
+                bool,
+                "compiled view ran",
+                true,
+                Float.(count("view") > views),
+              );
+              check(
+                bool,
+                "compiled update ran",
+                true,
+                Float.(count("update") > before),
+              );
+              check(
+                list(string),
+                "same handler writeback",
+                interpreted,
+                compiled,
+              );
+              switch (compiled) {
               | [written] =>
                 check(
                   string,

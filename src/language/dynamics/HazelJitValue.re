@@ -272,6 +272,10 @@ let rec of_js =
     | Some(Atom(SInt)) => G.Exp.sint(int_of_float(f))
     | Some(Atom(Nat)) => G.Exp.nat(whole(f))
     | Some(Atom(Int)) => G.Exp.big_int(whole(f))
+    /* Reconstructed handlers have no type metadata for captures.
+       Guessing Int for a whole Float changes how the handler evaluates. */
+    | _ when !List.is_empty(seen) && Float.is_integer(f) =>
+      unsupported("a captured whole number with no numeric type")
     | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
     };
   /* (^ticket(757)) an Int, a Nat or an SInt past a safe integer */
