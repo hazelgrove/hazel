@@ -224,15 +224,25 @@ let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
-        Tile.arity(lt) == 1
+        Sort.equal(lt.sort, Exp)
+        && Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
-    let seg = exp_to_seg(ll.model_default);
+    let* model_default =
+      switch (ll.impl) {
+      | Language.LivelitCtx.Builtin({ model_default, _ }) =>
+        Some(model_default)
+      /* The editor does not project a defined livelit's uses yet. */
+      | Defined => None
+      };
+    let seg = exp_to_seg(model_default);
     let seg =
-      switch (ll.model_default) {
+      switch (model_default) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
+      /* The call supplies the tuple delimiters. Every other model is
+         a single argument and keeps its own grouping. */
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));

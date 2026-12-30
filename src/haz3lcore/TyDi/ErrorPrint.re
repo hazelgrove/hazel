@@ -215,6 +215,25 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
+let bad_livelit_model = "This built-in livelit cannot read the model as written";
+let open_livelit_model = "Expected a closed model value for this livelit";
+let livelit_not_module_parts: list(part) = [
+  Text("Expected a module expression: a livelit is defined by "),
+  Code("{ ... }"),
+];
+
+let livelit_binder_parts: list(part) = [
+  Text("A livelit name binds only as a let's whole pattern: "),
+  Code("let ^x = { ... }"),
+];
+
+let livelit_in_module_parts: list(part) = [
+  Text(
+    "A livelit can't be defined inside a module yet; define it outside, with ",
+  ),
+  Code("let ^x = { ... } in ..."),
+];
+
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
   Text("Module or type "),
@@ -350,6 +369,8 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | LivelitBinderNotLet => string_of_parts(livelit_binder_parts)
+  | LivelitInModule => string_of_parts(livelit_in_module_parts)
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -400,6 +421,7 @@ let core_mark_string =
   | ModuleTypeMemberMismatch(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
@@ -423,7 +445,8 @@ let core_mark_string =
   | IsDeferral(_)
   | Redundant
   | ExpectedConstructor
-  | ExpectedStringLiteral => "(static error)"
+  | ExpectedStringLiteral
+  | LivelitDefNotModule => "(static error)"
   };
 };
 
@@ -491,9 +514,11 @@ let exp_mark_to_string =
   | DotOperatorRequiresTuple =>
     string_of_parts(dot_requires_module_or_tuple_parts)
   | ExpectedStringLiteral => "Expected a string literal"
+  | LivelitDefNotModule => string_of_parts(livelit_not_module_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
-  | BadLivelitModel(_) => "Bad internal livelit model"
+  | BadLivelitModel(_) => bad_livelit_model
+  | OpenLivelitModel => open_livelit_model
   | BadTheorem(typ) =>
     prn(
       "Theorem pattern is not of the form p : t, got %s",
@@ -542,6 +567,8 @@ let exp_mark_to_string =
   | SigLetNotAName => "(internal)"
   | Redundant
   | ExpectedConstructor
+  | LivelitBinderNotLet
+  | LivelitInModule
   | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
@@ -660,6 +687,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
@@ -675,6 +703,9 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
+  | LivelitDefNotModule
+  | LivelitBinderNotLet
+  | LivelitInModule
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
@@ -714,6 +745,7 @@ let sig_mark_string: Mark.t => string =
   | ModuleMemberIsType(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
@@ -740,6 +772,9 @@ let sig_mark_string: Mark.t => string =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | ExpectedStringLiteral
+  | LivelitDefNotModule
+  | LivelitBinderNotLet
+  | LivelitInModule
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -781,6 +816,7 @@ let tpat_mark_string: Mark.t => string =
   | SigLetNotAName
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
@@ -808,6 +844,9 @@ let tpat_mark_string: Mark.t => string =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
+  | LivelitDefNotModule
+  | LivelitBinderNotLet
+  | LivelitInModule
   | IsMulti
   | DuplicateLabel(_) => "(static error)";
 

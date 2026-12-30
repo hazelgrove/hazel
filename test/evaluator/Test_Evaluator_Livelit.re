@@ -16,7 +16,14 @@ let tests = (
       List.iter(
         ~f=
           (livelit: LivelitCtx.raw_livelit) => {
-            let model = livelit.model_default;
+            let model =
+              switch (livelit.impl) {
+              | LivelitCtx.Builtin({ model_default, _ }) => model_default
+              | Defined =>
+                Alcotest.fail(
+                  "Livelit.livelits are built in: " ++ livelit.name,
+                )
+              };
             let expected_eval =
               switch (livelit.name) {
               | "slider" => sint(50)

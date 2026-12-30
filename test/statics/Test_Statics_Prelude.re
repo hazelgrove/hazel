@@ -126,12 +126,16 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     ) =>
     String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
+  | (OpenLivelitModel, OpenLivelitModel) => true
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
   | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
+  | (LivelitDefNotModule, LivelitDefNotModule) => true
+  | (LivelitBinderNotLet, LivelitBinderNotLet) => true
+  | (LivelitInModule, LivelitInModule) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
       TypVariableCalled({ name: n1, called: c1 }),
@@ -195,6 +199,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
+      OpenLivelitModel |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
@@ -229,6 +234,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
+      LivelitDefNotModule |
+      LivelitBinderNotLet |
+      LivelitInModule |
       IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),

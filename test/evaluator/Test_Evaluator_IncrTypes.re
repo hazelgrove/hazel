@@ -673,7 +673,7 @@ let gen_definition = (scope: scope, st): (scope, string) =>
     );
   };
 
-let gen_program = (st): string => {
+let gen_ordinary = (st): string => {
   let aliases =
     List.init(QCheck.Gen.int_range(0, 2, st), ~f=i =>
       ("T" ++ Int.to_string(i), gen_ty(1, st))
@@ -707,6 +707,8 @@ let gen_program = (st): string => {
   ]
   |> String.concat(~sep="\n");
 };
+
+let gen_program = DefinedLivelitPrograms.among(gen_ordinary);
 
 /* The fast parser has no derivation terms and no names with $, and the other
    parser is slow. So for the fast one a quotation is written as a call, which
