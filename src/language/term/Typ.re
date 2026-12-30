@@ -3829,6 +3829,8 @@ type normal_forms = {
      those that were (opened). */
   within: list(opened),
   opened: TypWalk.visits(list(opened)),
+  /* The entries whose definitions [normalize] is inside, innermost first. */
+  unfolding: list(found),
   /* Whether every name is expanded, as where an entry is taken
      (find_entry), which then keeps what it finds here too. */
   all_names: bool,
@@ -3880,6 +3882,9 @@ and opened = {
   asked: ref(list((entry_key, option(Id.t)))),
   /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(entry_key, bool),
+  /* Those whose normal form has been found or is being looked for, which
+     shows for certain that they are not recursive, or corrects it. */
+  unfolds: Hash_set.t(entry_key),
   /* Each as a function of the parameters, with a type for [own]. */
   closed: t => Hashtbl.t(entry_key, t),
 }
@@ -3890,7 +3895,20 @@ and entry =
   | SameAs(t)
   /* Finding its head comes back to an entry on the way: the projections on
      that circle. An empty list is a loop of recursive types alone. */
-  | Circle(list(Id.t));
+  | Circle(list(Id.t))
+/* An entry of a recursive type: the entry [key] of [of_], which is not another
+   name of one, and the type it is, `self(args).l`. */
+and found = {
+  of_: opened,
+  key: entry_key,
+  self: t,
+  args: list(t),
+  head: t,
+  ty: t,
+  /* The entry and the type that it was looked for as. */
+  asked: entry_key,
+  asked_ty: t,
+};
 let steps_to_keep = 50;
 let new_normal_forms =
     (~all_names=true, ~name_of_family=Fn.id, ()): normal_forms => {
@@ -3898,6 +3916,7 @@ let new_normal_forms =
   all_names,
   within: [],
   opened: TypWalk.visits(),
+  unfolding: [],
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
@@ -4207,20 +4226,6 @@ let has_head = (of_: opened, ty: t): bool =>
   | Variable(_) => false
   };
 
-/* An entry of a recursive type: the entry [key] of [of_], which is not another
-   name of one, and the type it is, `self(args).l`. */
-type found = {
-  of_: opened,
-  key: entry_key,
-  self: t,
-  args: list(t),
-  head: t,
-  ty: t,
-  /* The entry and the type that it was looked for as. */
-  asked: entry_key,
-  asked_ty: t,
-};
-
 let key_of = (path: list(step)): entry_key =>
   List.map(path, ~f=((_, kind, label)) =>
     (kind, Option.value(Label.name(label), ~default=""))
@@ -4299,6 +4304,36 @@ let rests_on_application = (ty: t): bool => {
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
 
+/* How often one entry can be met inside its own definition, at arguments that
+   differ each time, before it is taken for a recursive one. A type nested so
+   deeply by itself, as Box(Box(...)), only stays folded. */
+let max_nested_entries = 10;
+
+/* Whether unfolding [found] inside the entries [unfolding] would not end: it
+   is met again at the same arguments, or so often that they seem to grow. Then it
+   is recursive, for certain, whatever [is_recursive] made of its definition,
+   and is known as that from now on. */
+let comes_back = (unfolding: list(found), found: found): bool => {
+  let same_entry = (other: found) =>
+    equal_entry_key(other.key, found.key)
+    && (
+      phys_equal(other.of_, found.of_) || fast_equal(other.self, found.self)
+    );
+  let earlier = List.filter(unfolding, ~f=same_entry);
+  let comes_back =
+    List.length(earlier) >= max_nested_entries
+    || List.exists(earlier, ~f=other =>
+         List.equal(fast_equal, other.args, found.args)
+       );
+  if (comes_back) {
+    /* Under a binder the same definition can have been opened again. */
+    List.iter([found, ...earlier], ~f=({ of_, key, _ }) =>
+      Hashtbl.set(of_.recursive, ~key, ~data=true)
+    );
+  };
+  comes_back;
+};
+
 /* What an argument of a recursive family stands for where only
    whether it hides something matters. */
 let hiding_signature =
@@ -4366,6 +4401,8 @@ let rec weak_head_normalize =
           ~positions=false,
           ~on_variable=ignore,
           ~on_cycle=ignore,
+          /* Each entry replaced by its definition, as not recursive. */
+          ~on_unfold=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
              entry needs. */
           ~forms: option(normal_forms)=?,
@@ -4382,6 +4419,7 @@ let rec weak_head_normalize =
       ~positions,
       ~on_variable,
       ~on_cycle,
+      ~on_unfold,
       ~forms?,
       ctx,
       ty,
@@ -4718,12 +4756,13 @@ let rec weak_head_normalize =
                is known. Keep a recursive callee folded there too. */
             let recursive =
               callee && !List.is_empty(found.of_.asked^)
-                ? None : recursive_entry(~recursive_names, ctx, found);
+                ? None : recursive_entry(~recursive_names, ~forms, ctx, found);
             switch (recursive) {
             | None =>
               switch (entries) {
               | Defined
               | Kept =>
+                on_unfold(found);
                 let definition = defined(found);
                 /* A definition can itself select an entry of another
                    recursive type. Only leave a projection for normalize
@@ -4925,12 +4964,14 @@ and open_type =
       forms: {
         ...forms,
         within: [opened, ...forms.within],
+        unfolding: [],
         /* By the text of arguments, in which [own] may mean another type. */
         applied: ObjectTable.create(),
       },
       found: Hashtbl.Poly.create(),
       asked,
       recursive: Hashtbl.Poly.create(),
+      unfolds: Hash_set.Poly.create(),
       closed: closed_entries(),
     };
     ObjectTable.set(table, head, [opened, ...known]);
@@ -5248,14 +5289,34 @@ and references = (of_: opened, key: entry_key, f) => {
     }
   };
 }
-/* The normal form of an entry that is recursive. */
+/* The normal form of an entry that is recursive.
+
+   RULE. An entry is taken for one that is not recursive only once its normal
+   form is found, without coming back to it ([comes_back]). [is_recursive]
+   reads the definition, and can miss a way back. Whoever then unfolds the
+   entry step by step, as [meet] does, would never end. Inside [normalize]
+   this is found out anyway, and while the head of an entry is looked for
+   (within a definition) no other question may be asked. */
 and recursive_entry =
     (
       ~recursive_names,
+      ~forms,
       ctx: Ctx.t,
-      { of_, key, ty, asked, asked_ty, _ }: found,
+      { of_, key, ty, asked, asked_ty, _ } as found: found,
     )
     : option(t) => {
+  if (List.is_empty(forms.within)
+      && List.is_empty(forms.unfolding)
+      && !Hash_set.mem(of_.unfolds, key)
+      && !is_recursive(of_, key)
+      && !is_recursive(of_, asked)) {
+    Hash_set.add(of_.unfolds, key);
+    let forms = {
+      ...forms,
+      unfolding: [found],
+    };
+    ignore(normalize(~forms, ctx, defined(found)));
+  };
   let entry =
     is_recursive(of_, key)
       ? Some(ty)
@@ -5431,6 +5492,18 @@ and signature_head =
     | _ => None
     };
   }
+/* [ty] as an entry of a recursive type, if it is one by its name. */
+and folded_entry = (ctx, ty) => {
+  let kept =
+    weak_head_normalize(~entries=Kept, ~recursive_names=true, ctx, ty);
+  switch (operand_and_path(kept)) {
+  | (operand, [_, ..._] as path) =>
+    let (self, args) = head_and_args(operand);
+    let self = weak_head_normalize(ctx, self);
+    Some(take_path(at_args(self, args), path));
+  | (_, []) => None
+  };
+}
 /* With no particular path, look for a representation supplied by
    a value declaration. A type declaration alone supplies none. With a
    path, follow its value declarations up to the selected type, then
@@ -5458,7 +5531,14 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
     | None => false
     | Some((head, s)) =>
       let items = Sig.items(s);
-      switch (recursive_instance(head), items, path) {
+      /* A module of a recursive signature, as R..M, is read through, and
+         leads back to itself by that name alone. */
+      let instance =
+        Option.first_some(
+          recursive_instance(head),
+          Option.bind(folded_entry(ctx, ty), ~f=recursive_instance),
+        );
+      switch (instance, items, path) {
       | (None, [], _) => false
       | (None, _, []) =>
         switch (ObjectTable.find(signatures^, items)) {
@@ -6077,6 +6157,7 @@ and normalize_term =
   | ProdProjection(_)
   | ProdExtension(_) =>
     let blocked = ref(false);
+    let unfolded = ref([]);
     let head = entries =>
       weak_head_normalize(
         ~apply,
@@ -6086,6 +6167,7 @@ and normalize_term =
         ~forms=?shared,
         ~on_variable=_ => blocked := true,
         ~on_cycle=_ => blocked := true,
+        ~on_unfold=found => unfolded := [found, ...unfolded^],
         ctx,
         ty,
       );
@@ -6131,30 +6213,64 @@ and normalize_term =
     | Some(`Open(definition, names)) =>
       normalize(ctx, definition) |> named(~by=by_itself() @ names)
     | None =>
-      let reduct = head(Defined);
-      /* Preserve the blocked path, including all of its labels, but
-         do not bring back fields discarded on the way to it. In
-         (x=A.b, y=A.a).x, A.b might be circular while A.a is the
-         very definition being normalized. */
-      let reduct = blocked^ ? head(Kept) : reduct;
-      switch (term_of(reduct)) {
-      | Path(Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) => reduct
-      /* An abstract type is already in normal form. Its root is a
-         module value. Normalizing that root as a type loses its site. */
-      | Path(Select(_, TypeStep, _))
-          when
-            Option.exists(long_path_root(reduct), ~f=root =>
-              Option.is_some(Ctx.lookup_var_named(ctx, root))
-            ) => reduct
-      | Path(Select(_))
-      | ProdProjection(_) =>
-        let (operand, path) = operand_and_path(reduct);
-        take_path(normalize(ctx, operand), path);
-      /* An application in it is left as it is. */
-      | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
-      /* Reduced to another form, so normalizing it does not re-enter here. */
-      | _ => normalize(ctx, reduct) |> named(~by=by_itself())
+      let rec reduced = () => {
+        blocked := false;
+        unfolded := [];
+        let reduct = head(Defined);
+        /* Preserve the blocked path, including all of its labels, but
+           do not bring back fields discarded on the way to it. In
+           (x=A.b, y=A.a).x, A.b might be circular while A.a is the
+           very definition being normalized. */
+        let reduct = blocked^ ? head(Kept) : reduct;
+        let entries = unfolded^;
+        let normalize =
+          normalize_naming(
+            ~forms={
+              ...forms,
+              unfolding: entries @ forms.unfolding,
+            },
+            ~apply,
+          );
+        let normal = () =>
+          switch (term_of(reduct)) {
+          | Path(Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) => reduct
+          /* An abstract type is already in normal form. Its root is a
+             module value. Normalizing that root as a type loses its site. */
+          | Path(Select(_, TypeStep, _))
+              when
+                Option.exists(long_path_root(reduct), ~f=root =>
+                  Option.is_some(Ctx.lookup_var_named(ctx, root))
+                ) => reduct
+          | Path(Select(_))
+          | ProdProjection(_) =>
+            let (operand, path) = operand_and_path(reduct);
+            take_path(normalize(ctx, operand), path);
+          /* An application in it is left as it is. */
+          | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
+          /* Reduced to another form, so normalizing it does not re-enter here. */
+          | _ => normalize(ctx, reduct) |> named(~by=by_itself())
+          };
+        /* An entry that turns out to be recursive, here or below, is folded:
+           it is a normal form by its name, and not by its definition. */
+        let is_known = ({ of_, key, _ }) =>
+          Hashtbl.find(of_.recursive, key) |> Option.value(~default=false);
+        if (List.exists(entries, ~f=comes_back(forms.unfolding))) {
+          reduced();
+        } else {
+          let normal = normal();
+          if (List.exists(entries, ~f=is_known)) {
+            reduced();
+          } else {
+            if (Option.is_some(shared) && apply) {
+              List.iter(entries, ~f=({ of_, key, _ }) =>
+                Hash_set.add(of_.unfolds, key)
+              );
+            };
+            normal;
+          };
+        };
       };
+      reduced();
     };
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
