@@ -706,6 +706,7 @@ let with_page = f => {
         el.childNodes.item = i => el.childNodes[i];
         if (["INPUT", "TEXTAREA"].includes(tagName.toUpperCase())) {
           let value = "";
+          el.chooseFile = () => { value = "chosen.txt"; };
           Object.defineProperty(el, "value", {
             get() { return value; },
             set(v) {
@@ -1052,6 +1053,18 @@ let select_tests = {
             },
           )
         );
+      })
+    ),
+    test_case("only a new empty Value clears a chosen file", `Quick, () =>
+      with_page(() => {
+        let file = s =>
+          view({|Input([Type("file"),Value("|} ++ s ++ {|")])|});
+        let empty = file("");
+        let el = Node.to_dom_js_of_ocaml(empty);
+        let _: unit = Js.Unsafe.meth_call(el, "chooseFile", [||]);
+        let same = redraw(el, empty, file(""), "chosen.txt");
+        let ignored = redraw(el, same, file("x"), "chosen.txt");
+        ignore(redraw(el, ignored, file(""), ""));
       })
     ),
     test_case("a range uses the new maximum when patched", `Quick, () =>

@@ -889,7 +889,9 @@ let attributes = (~log, dom, ~ns=Html, tag, d) => {
     )
     @ drop_target(~drops=state.drops, ~decides=state.decides)
     @ (Option.is_some(tail) ? [missing_attr] : []);
-  (attrs, live ? Some(file ? None : state.value) : None, state.encoding);
+  let value =
+    file ? Option.filter(state.value, ~f=String.is_empty) : state.value;
+  (attrs, live ? Some(value) : None, state.encoding);
 };
 
 let rec read_elem = (dom, ~parent, ~key_again, ~log, d): option(drawing) => {
