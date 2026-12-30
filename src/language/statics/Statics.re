@@ -5674,20 +5674,17 @@ and resolved_utyp_to_info_map_once =
           | ConstructorExpected(_)
           | VariantExpected(_) => []
           };
-        /* The label names a member of the product, e.g. T in M.T.
-           `product.head` strips the operand's own ids when memoized, so if a
-           written product literal has no site there, read it from `operand`. */
+        /* The label names a member of the product, e.g. T in M.T or item in
+           Id((item=Int)).item. `product.head` strips ids when memoized, so
+           resolve the site from `operand` itself when `product.head` is a
+           product. */
         let label_site =
           switch (Typ.tuple_type(product.head), label.term) {
-          | (Entries(ts), Label(name)) =>
-            switch (Typ.label_site(ts, name)) {
-            | Some(_) as site => site
-            | None =>
-              switch (Typ.tuple_type(operand)) {
-              | Entries(ts) => Typ.label_site(ts, name)
-              | MayBeTuple
-              | NoTuple => None
-              }
+          | (Entries(_), Label(name)) =>
+            switch (Typ.tuple_type(MatchedTyp.head(ctx, operand))) {
+            | Entries(ts) => Typ.label_site(ts, name)
+            | MayBeTuple
+            | NoTuple => None
             }
           | (
               Entries(_),
