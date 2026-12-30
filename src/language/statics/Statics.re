@@ -1405,7 +1405,7 @@ and uexp_to_info_map_core =
       let inner_elab_syn_ty =
         switch (carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty])) {
         | Some(ty) => ty
-        | None => Typ.all_ids_temp(hd.elab_syn_ty)
+        | None => hd.elab_syn_ty
         };
       let tail_ana_ty =
         Typ.match_synswitch(ana, List(inner_elab_syn_ty) |> Typ.temp);
