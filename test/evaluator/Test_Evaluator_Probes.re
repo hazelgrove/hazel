@@ -450,29 +450,29 @@ in f(A(42))|},
   /* Integration tests - complex real-world scenarios (originally from user bug report) */
   probe_line_test(
     "Probe on case containing if inside multiarg function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 ^^probe(case e
-| Var(x) =>
+| Ident(x) =>
 if x == name then v else e
 end)
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(3, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(3, ["Ident(\"bar\")"])],
   ),
   probe_line_test(
     "Probe on if inside case inside function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 case e
-| Var(x) =>
+| Ident(x) =>
 ^^probe(if x == name then v else e)
 end
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(5, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(5, ["Ident(\"bar\")"])],
   ),
   /* Case inside function (without type annotation for contrast) */
   probe_line_test(

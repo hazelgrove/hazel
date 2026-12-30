@@ -1774,8 +1774,8 @@ let type_members_that_differ = {
     ),
     (
       "a different item with no expected sum",
-      {|module M : { type T = + B; let x:T } = { type T = Int; let x=B; let y=B } in M.x|},
-      Errors(["B: Constructor is not defined", differs(~at="Int", "+ B")]),
+      {|module M : { type T = + Other; let x:T } = { type T = Int; let x=Other; let y=Other } in M.x|},
+      Errors(["Other: Constructor is not defined", differs(~at="Int", "+ Other")]),
     ),
     (
       "a constructor of a type with parameters",
@@ -4488,11 +4488,11 @@ let tests = (
         let cast = (first, second) =>
           value_of(
             read(
-              "type S1 = + B + A({ let x : "
+              "type S1 = + Other + A({ let x : "
               ++ first
-              ++ " }) in type S2 = + B + A({ let "
+              ++ " }) in type S2 = + Other + A({ let "
               ++ second
-              ++ " }) in let v : ? = (B : S1) in (v : S2)",
+              ++ " }) in let v : ? = (Other : S1) in (v : S2)",
             ),
           );
         List.iter(
@@ -4504,7 +4504,7 @@ let tests = (
               true,
               String.is_substring(failed, ~substring=":Bool"),
             );
-            Alcotest.(check(string))(decl, "B", cast("Bool", decl));
+            Alcotest.(check(string))(decl, "Other", cast("Bool", decl));
           },
         );
       },
