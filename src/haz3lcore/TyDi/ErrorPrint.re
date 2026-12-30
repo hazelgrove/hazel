@@ -4,6 +4,7 @@ let only_itself = name =>
   ++ " is only defined as itself. For a type without values, write "
   ++ Language.BaseAtom.void_token;
 let type_does_not_end = "This type does not come to an end";
+let comparison_stopped = "These two types may be equal. Hazel stopped comparing them after 1,000 steps. Use one definition for both.";
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
 let constructor_path = "A constructor needs a module path. Give the module a name first.";
 open Language;
@@ -222,15 +223,37 @@ let member_not_found_parts =
     }
   );
 
+/* Two of these types have no answer, neither yes nor no (Compare.run). */
+let is_stopped = (ctx: Ctx.t, tys: list(Typ.t)): bool => {
+  let rec go =
+    fun
+    | [] => false
+    | [ty, ...tys] =>
+      List.exists(tys, ~f=other =>
+        switch (Typ.compare(ctx, ty, other)) {
+        | Stopped => true
+        | Yes
+        | No => false
+        }
+      )
+      || go(tys);
+  go(tys);
+};
+
 let type_member_mismatch_parts =
-    (name, ~expected: Typ.t, ~actual: Typ.t): list(part) => [
-  Text("Type member "),
-  Code(name),
-  Text(" is defined as "),
-  Typ(actual),
-  Text(" but its signature declares "),
-  Typ(expected),
-];
+    (~ctx, name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
+  [
+    Text("Type member "),
+    Code(name),
+    Text(" is defined as "),
+    Typ(actual),
+    Text(" but its signature declares "),
+    Typ(expected),
+  ]
+  @ (
+    is_stopped(ctx, [expected, actual])
+      ? [Text(". " ++ comparison_stopped)] : []
+  );
 
 let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   Text("Module is missing members required by its signature: "),
@@ -421,7 +444,10 @@ let member_not_found_string = (~ctx, what, not_found) =>
   string_of_parts(ctx, member_not_found_parts(what, not_found));
 
 let type_member_mismatch_string = (~ctx, name, ~expected, ~actual) =>
-  string_of_parts(ctx, type_member_mismatch_parts(name, ~expected, ~actual));
+  string_of_parts(
+    ctx,
+    type_member_mismatch_parts(~ctx, name, ~expected, ~actual),
+  );
 
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
@@ -436,6 +462,7 @@ let expectation_message =
     )
   ) {
   | Some(parts) => string_of_parts(ctx, parts)
+  | None when is_stopped(ctx, [ana, syn]) => comparison_stopped
   | None =>
     /* Without a signature to compare to, either arm of a conditional
        can supply this unexpected module. There is no preferred order.
@@ -540,13 +567,15 @@ let core_mark_string =
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = List.map(Typ.of_source(tys), ~f=Typ.in_message_order);
-    prn(
-      "Expecting %s to have consistent types but got types: %s",
-      String.lowercase(Cls.elements_noun(cls)),
-      List.map(~f=Print.typ_among(ctx, tys), tys)
-      |> String.concat(~sep=", "),
-    )
-    |> with_unsaid(ctx, tys);
+    is_stopped(ctx, tys)
+      ? comparison_stopped
+      : prn(
+          "Expecting %s to have consistent types but got types: %s",
+          String.lowercase(Cls.elements_noun(cls)),
+          List.map(~f=Print.typ_among(ctx, tys), tys)
+          |> String.concat(~sep=", "),
+        )
+        |> with_unsaid(ctx, tys);
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {

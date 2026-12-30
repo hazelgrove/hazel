@@ -817,8 +817,8 @@ let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 let fun_in: (~on_visit: t => unit=?, Ctx.t, t) => option(fun_in);
 
 /* Type equality, including through aliases, projections, renamed binders
-   and recursive unfolding. Each must be as precise as the other.
-   A projection blocked on a parameter is not a hole. */
+   and recursive unfolding. A `?` equals only a `?`. False too where the
+   comparison was stopped (Compare). */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* The type function `abs a, b -> body` that the head parameters of a type
@@ -840,16 +840,16 @@ type alias_def =
 
 let recursive_def: (TPat.t, t) => alias_def;
 
-/* The most precise type both denote, if they are consistent. Bounded work:
-   two recursive families whose comparison does not end within it do not
-   meet. With `labels_known`, there is no meet while it is not known whether
-   the labels of two products fit: a label hole could be filled so that they
-   do not. A hole that is written the same at one place of both is one hole
-   (TupleEntry.line_up_all, `shared_holes`). Two signatures meet when they
-   have the same members, in any order, but for those a hole among the other's
-   items stands for, and the types of each meet, read on their own; the meet
-   lists the first one's members in its order. With `labels_known`, a
-   signature hole meets only a copy of that very hole. */
+/* Whether two types are consistent, or the comparison was stopped (Compare).
+   With [labels_known] it is not yes while it is not known whether the labels of
+   two tuples fit, as a label hole could be filled so that they do not: a hole
+   that is written at one place of both is one hole (TupleEntry.line_up_all,
+   `shared_holes`), and a hole of a signature fits only a copy of that one. */
+let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
+
+/* The most precise type that both stand for, if they are consistent, and None
+   too where the comparison was stopped. A message that they are not says which
+   ([compare]). A signature has the members of the first in their order. */
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
 /* Fill unknowns in a public definition from the checked private
@@ -883,8 +883,8 @@ let all_consistent: (Ctx.t, list(t)) => bool;
 let is_consistent: (Ctx.t, t, t) => bool;
 
 /* Whether the first type says all that the second does: it is their meet. As
-   types, however the two are written. True is always right; two types whose
-   comparison does not end within its limit can be missed. */
+   types, however the two are written. False too where the comparison was
+   stopped. */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
 /* What [ty] is once it is seen through recursion: [ty] reduced to its head and

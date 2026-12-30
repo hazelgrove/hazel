@@ -435,7 +435,7 @@ let levels_of_a_step = {
     row(
       "two types that differ after 95 entries",
       both(95) ++ "fun (x : A..s0) -> (x : B..s0)",
-      "come to an end",
+      "inconsistent",
     ),
     row(
       "a function after 100 entries",
@@ -486,7 +486,7 @@ let x : R..F(Int)..G(Bool)..T = (1, true, None) in x|},
       )
     ),
     Alcotest.test_case(
-      "one unfolding agrees under a signature's parameters", `Quick, () =>
+      "one unfolding of what grows is stopped, and says so", `Quick, () =>
       List.iter(
         [
           {|type F(a) = { let x : a; let m : F([a]) } in
@@ -496,7 +496,17 @@ let f : F(Int) = ? in let g : G(Int) = f in g|},
 type S = { type G(a) = (a, Option(([a], Option(S..G([ [a] ]))))) } in
 let f : R..F(Int) = (1, None) in let g : S..G(Int) = f in g|},
         ],
-        ~f=has_no_errors,
+        ~f=src =>
+        Alcotest.check(
+          Alcotest.(list(bool)),
+          src,
+          [true],
+          statics(parse_menhir_exp(src))
+          |> Haz3lcore.ErrorPrint.all
+          |> List.map(
+               ~f=String.is_substring(~substring="Hazel stopped comparing"),
+             ),
+        )
       )
     ),
     Alcotest.test_case("a seal keeps recursive submodules folded", `Quick, () =>

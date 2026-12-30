@@ -313,6 +313,9 @@ let core_mark_err_view =
           label_view(an_label),
         ]),
       ]
+    | (None, _, _) when Haz3lcore.ErrorPrint.is_stopped(ctx, [ana, syn]) => [
+        text(Haz3lcore.ErrorPrint.comparison_stopped),
+      ]
     | (None, _, _) =>
       let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
@@ -365,6 +368,12 @@ let core_mark_err_view =
           ),
           ~f=text,
         )
+    | NoMeet(_, tys)
+        when
+          Typ.is_syn_switch(ana)
+          && Haz3lcore.ErrorPrint.is_stopped(ctx, Typ.of_source(tys)) => [
+        text(Haz3lcore.ErrorPrint.comparison_stopped),
+      ]
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
       let tys = Typ.of_source(tys);
@@ -716,6 +725,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     parts_view(
       ~view_type,
       Haz3lcore.ErrorPrint.type_member_mismatch_parts(
+        ~ctx,
         name,
         ~expected,
         ~actual,
@@ -1142,6 +1152,7 @@ let exp_mark_err_view =
       parts_view(
         ~view_type,
         Haz3lcore.ErrorPrint.type_member_mismatch_parts(
+          ~ctx,
           name,
           ~expected,
           ~actual,

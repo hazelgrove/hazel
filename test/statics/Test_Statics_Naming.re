@@ -172,9 +172,9 @@ let unseen_tests = [
       names_in(Typ.nameless(ty)),
     );
   }),
-  test("A meet that is remembered has no names of an equal one", () => {
-    /* Enough parts for a meet to remember its answers, by the hashes of the
-       types; then one question twice, of types with other names. */
+  test("The meet of two parts has their own names, and not of equal ones", () => {
+    /* One question twice, of types with other names, in a type so large that
+       questions are remembered. */
     let parts = last_two =>
       List.init(400, ~f=_ => "[Int]") @ last_two |> String.concat(~sep=", ");
     let ty = last_two =>
@@ -199,7 +199,7 @@ let unseen_tests = [
       );
       Alcotest.(check(list(string)))(
         "of the second",
-        [],
+        ["Age", "Size"],
         names_in(TupleEntry.value(List.nth_exn(tys, 401))),
       );
     | _ => Alcotest.fail("no meet")

@@ -41,6 +41,11 @@ and definition = {
 and signature = {
   members: list((string, member)),
   holes: Sig.holes,
+  open_items: list(open_item),
+}
+and open_item = {
+  site: Id.t,
+  is_whole: bool,
   mentions: list(t),
 }
 and member =
@@ -69,10 +74,15 @@ type scope = {
   /* The signatures around, innermost first, each with its types. */
   signatures: list((int, list((string, member)))),
   read: ObjectTable.t(Typ.t, t),
+  paths: ObjectTable.t(Typ.t, option(path)),
 }
 and named =
   | A_param(int)
   | A_definition(definition);
+
+/* What the form of a part rules out. A `?` instead would agree with every
+   type, and so hide the mistake. */
+let impossible = what => failwith("Part: " ++ what);
 
 let nowhere = {
   binders: [],
@@ -80,6 +90,7 @@ let nowhere = {
   names: Ctx.TyVarMap.empty,
   signatures: [],
   read: ObjectTable.create(),
+  paths: ObjectTable.create(),
 };
 
 let next = ref(0);
@@ -121,6 +132,7 @@ let under_params = (scope, tp) => {
         }
       ),
     read: ObjectTable.create(),
+    paths: ObjectTable.create(),
   };
 };
 
@@ -198,6 +210,7 @@ and form = (scope, ty: Typ.t): form => {
                 ~data=(scope.depth, A_definition(definition)),
               ),
             read: ObjectTable.create(),
+            paths: ObjectTable.create(),
           }
         }
       );
@@ -206,25 +219,20 @@ and form = (scope, ty: Typ.t): form => {
   | ProdProjection(ty, label) => project(here(ty), label)
   | ProdExtension(a, b) => Extend(here(a), here(b))
   | Sig(Closed(s)) => signature(scope, ty, ClosedSig.items(s))
-  | Sig(Open(_)) =>
-    Sig({
-      members: [],
-      holes: {
-        values: true,
-        types: true,
-      },
-      mentions: [],
-    })
+  | Sig(Open(_)) => raise(Sig.OpenSignature)
   | TypeMember({ up, root: TypeRoot(name) as root }) =>
     switch (List.nth(scope.signatures, up)) {
     | None => Outside(up - List.length(scope.signatures), root)
     | Some((depth, types)) =>
       switch (List.Assoc.find(types, name, ~equal=String.equal)) {
       | Some(Manifest(d)) => Again(scope.depth - depth - 1, d)
-      | Some(Abstract(_)) => Own(scope.depth - depth - 1, name)
-      /* Nothing declares it. */
+      | Some(Abstract(_))
+      /* A type that was left out of a signature while a value still names it
+         (ModuleHelpers.left_in), as in `{let x:T}` of a module with an abstract
+         T. It is a type of its own, so that nothing but itself agrees with it
+         and the value is refused where it is used. */
       | Some(Value(_))
-      | None => Unknown(Internal)
+      | None => Own(scope.depth - depth - 1, name)
       }
     }
   | Path(Select(owner, TypeStep, label)) =>
@@ -240,6 +248,8 @@ and form = (scope, ty: Typ.t): form => {
     ) =>
     switch (path(scope, ty)) {
     | Some(p) => Type_of(p)
+    /* `M.?`, or a member of what is no module: an error, or a hole, that is
+       marked where it is written (Mark.TypWantModule). */
     | None => Unknown(Internal)
     }
   /* A group of arguments, or one left out, where no type function takes it. */
@@ -291,6 +301,7 @@ and signature = (scope, ty, items): form => {
       depth: scope.depth + 1,
       signatures: [(scope.depth, Lazy.force(types)), ...scope.signatures],
       read: ObjectTable.create(),
+      paths: ObjectTable.create(),
     })
   and it =
     lazy({
@@ -305,23 +316,31 @@ and signature = (scope, ty, items): form => {
             }
           ),
       holes: Sig.holes(items),
-      mentions:
-        List.concat_map(items, ~f=item =>
-          switch (item.term) {
-          | SigHole(_, args) => slots(Lazy.force(inside), args)
-          | SigLet(_)
-          | SigType(_)
-          | SigModule(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => []
-          }
-        ),
+      open_items:
+        List.filter(items, ~f=Sig.is_hole)
+        |> List.map(~f=(item: Sig.t) =>
+             {
+               site:
+                 Option.value(
+                   IdTagged.place(item),
+                   ~default=Sig.rep_id(item),
+                 ),
+               is_whole: Sig.is_whole_hole(item),
+               mentions:
+                 Option.value_map(
+                   Sig.typ_of_item(item),
+                   ~default=[],
+                   ~f=slots(Lazy.force(inside)),
+                 ),
+             }
+           ),
     });
   Sig(Lazy.force(it));
 }
 /* None if it is no module. */
-and path = (scope, ty: Typ.t): option(path) => {
+and path = (scope, ty) =>
+  ObjectTable.find_or_add(scope.paths, ty, () => path_form(scope, ty))
+and path_form = (scope, ty: Typ.t): option(path) => {
   let here = path(scope);
   switch (ty.term) {
   | Parens(ty)

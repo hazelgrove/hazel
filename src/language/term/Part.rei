@@ -69,9 +69,16 @@ and definition = {
 and signature = {
   /* The types first. */
   members: list((string, member)),
-  /* What its holes could still be filled with, and the types that a filling
-     could name. */
+  /* What its holes could still be filled with. */
   holes: Sig.holes,
+  open_items: list(open_item),
+}
+/* A hole among the items, or an item with a hole for its name. */
+and open_item = {
+  /* Where it is written. */
+  site: Id.t,
+  is_whole: bool,
+  /* The types that a filling could name, or the item's own. */
   mentions: list(t),
 }
 and member =
@@ -99,9 +106,13 @@ and path =
    program ask [TypeDecl.part], which does that first. One object for one, for
    good, so what is found of a part can be kept with it.
 
-   It always answers. What is no type, as a `_` or a module, is `?`. So is each
-   member of a signature that is not closed. */
+   What is no type, as a `_` or a module, is `?`. A signature that is not closed
+   raises [Sig.OpenSignature]. */
 let of_typ: TermBase.Typ.t => t;
+
+/* For what the form of a part rules out, as a name without its binder. It
+   fails: a `?` would agree with every type, and so hide the mistake. */
+let impossible: string => 'a;
 
 let is_value: member => bool;
 let type_member: (signature, string) => option(member);

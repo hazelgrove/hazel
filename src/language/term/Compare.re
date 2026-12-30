@@ -1,0 +1,511 @@
+open Definition;
+
+type judgment =
+  | Equal
+  | Consistent
+  | More_precise;
+
+type answer =
+  | Yes
+  | No
+  | Stopped;
+
+let max_heads = 1000;
+
+/* A question and its answer are cheaper than its form while it is small. This
+   many heads are taken before (same) and (one) are tried and any question is
+   remembered. It only repeats questions, and changes no answer: what these two
+   say, (head) says too, but for tuples in a cast, where they are tried before a
+   no ([run]). */
+let heads_before_remembering = 50;
+
+type question =
+  | Types(judgment, value, value)
+  | Paths(path, path);
+
+let when_ = (condition, questions) => condition ? Some(questions) : None;
+let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
+
+/* `P ≡ Q`, by their first names: the same root and the same steps. A `?` is a
+   constant here. Arguments are asked as paths are, so that one which is in many
+   places is asked once. */
+let same_path = (p: path, q: path): option(list(question)) => {
+  let same_root =
+    switch (p.root, q.root) {
+    | (Module(x), Module(y)) => TyVar.equal(x, y)
+    | (The(x), The(y)) => equal_unknown(x, y)
+    | (Literal(a), Literal(b)) => Atom.equal(a, b)
+    | (Unfinished(_), Unfinished(_))
+    | (Nobody, Nobody) => true
+    | (Module(_) | The(_) | Literal(_) | Unfinished(_) | Nobody, _) => false
+    };
+  let same_step = (a, b) =>
+    switch (a, b) {
+    | (Field(l), Field(r)) => when_(String.equal(l, r), [])
+    | (Argument(p), Argument(q)) => Some([Paths(p, q)])
+    | (Types(xs), Types(ys)) =>
+      List.map2(xs, ys, ~f=(x, y) => Types(Equal, x, y))
+      |> (
+        fun
+        | List.Or_unequal_lengths.Ok(questions) => Some(questions)
+        | Unequal_lengths => None
+      )
+    | (Field(_) | Argument(_) | Types(_), _) => None
+    };
+  switch (same_root, List.map2(p.steps, q.steps, ~f=same_step)) {
+  | (true, Ok(steps)) => all(steps)
+  | (true, Unequal_lengths)
+  | (false, _) => None
+  };
+};
+
+let claim = ({ value, closed }: Part.entry(value)): TupleEntry.claim =>
+  switch (value) {
+  | Labeled(eq, l, _) => Written(eq, l)
+  | Unlabeled(_) => closed ? Closed : Open
+  };
+/* What a claim says of the label, None if it is open. `_` is no label. */
+let says = (c: TupleEntry.claim) =>
+  switch (c) {
+  | Open => None
+  | Closed => Some(Label.NoLabel)
+  | Written(_, l) => Some(Label.status(l))
+  };
+
+/* What two heads ask of their parts, None if they differ. [next]: how many
+   variables were made for binders. */
+let rec parts =
+        (s, ~next: ref(int), judgment, a: head, b: head)
+        : option(list(question)) => {
+  let ask = (x, y) => Types(judgment, x, y);
+  let consistent = Poly.equal(judgment, Consistent);
+  let new_ = n => {
+    let first = next^;
+    next := first + n;
+    i => New(first + i);
+  };
+  /* Two bodies under binders for as many types, or for any number. */
+  let under = ((n1, body1, env1), (n2, body2, env2)) => {
+    let by = new_(max(count(n1), count(n2)));
+    let self = New(-1);
+    let fits =
+      switch (n1, n2) {
+      | (Some(n), Some(m)) => n == m
+      | (None, None) => true
+      | (Some(_), None) => !Poly.equal(judgment, Equal)
+      | (None, Some(_)) => consistent
+      };
+    when_(
+      fits,
+      [
+        ask(
+          Question.opened(s, body1, env1, ~by, ~self),
+          Question.opened(s, body2, env2, ~by, ~self),
+        ),
+      ],
+    );
+  };
+  switch (a, b) {
+  | (Unknown(_), Unknown(_)) => Some([])
+  | (Unknown(_), _) => when_(consistent, [])
+  | (_, Unknown(_)) => when_(!Poly.equal(judgment, Equal), [])
+  | (Atom(x), Atom(y)) => when_(Atom.equal_cls(x, y), [])
+  | (DrvQuoteTy(x), DrvQuoteTy(y)) => when_(DrvSort.equal(x, y), [])
+  | (Label(x), Label(y)) => when_(LabeledTuple.equal_label(x, y), [])
+  | (Variable(Named(x)), Variable(Named(y))) =>
+    when_(TyVar.equal(x, y), [])
+  | (Variable(Unknown_var(x)), Variable(Unknown_var(y))) =>
+    when_(equal_unknown(x, y), [])
+  | (List(x), List(y)) => Some([ask(x, y)])
+  | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
+  | (Prod(xs), Prod(ys)) => entries(s, judgment, xs, ys)
+  | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)
+  | (Abs(n, x, env1), Abs(m, y, env2)) =>
+    under((n, x, env1), (m, y, env2))
+  | (Poly(n, x, env1), Poly(m, y, env2)) =>
+    under((n, x, env1), (m, y, env2))
+  /* At a kind of functions two types are equal if they are at new types. */
+  | (Abs(Some(n), body, env), other)
+      when Poly.equal(arity(s, other), Some(n)) =>
+    let by = new_(n);
+    let (one, two) = at_new_types(s, ~by, n, body, env, other);
+    Some([ask(one, two)]);
+  | (other, Abs(Some(n), body, env))
+      when Poly.equal(arity(s, other), Some(n)) =>
+    let by = new_(n);
+    let (one, two) = at_new_types(s, ~by, n, body, env, other);
+    Some([ask(two, one)]);
+  | (Sig(x, env1), Sig(y, env2)) =>
+    members(s, ~self=new_(1, 0), judgment, (x, env1), (y, env2))
+  | (Hidden(p, x), Hidden(q, y)) =>
+    String.equal(x, y) ? same_path(p, q) : None
+  | (Applied(f, xs), Applied(g, ys)) =>
+    switch (parts(s, ~next, judgment, f, g), List.map2(xs, ys, ~f=ask)) {
+    | (Some(fns), Ok(args)) => Some(fns @ args)
+    | (None, _)
+    | (_, Unequal_lengths) => None
+    }
+  /* Heads of two forms: no rule has them. */
+  | (
+      Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) | Arrow(_) |
+      Prod(_) |
+      Sum(_) |
+      Abs(_) |
+      Poly(_) |
+      Sig(_) |
+      Hidden(_) |
+      Applied(_),
+      _,
+    ) =>
+    None
+  };
+}
+and count = n => Option.value(n, ~default=0)
+and at_new_types = (s, ~by, n, body, env, other) => (
+  Question.opened(s, body, env, ~by, ~self=by(0)),
+  Made(Applied(other, List.init(n, ~f=i => Unknown_type(by(i))))),
+)
+/* Entries are compared in place. While a program runs, two label holes are one
+   only where they are written at one place. */
+and entries = (s, judgment, xs, ys) => {
+  let claims = List.map(~f=claim);
+  let (claims1, claims2) = (claims(xs), claims(ys));
+  let questions = () =>
+    List.map2_exn(xs, ys, ~f=(x: Part.entry(value), y: Part.entry(value)) =>
+      Types(judgment, TupleEntry.value(x.value), TupleEntry.value(y.value))
+    );
+  /* Whether the first tuple says of its labels what both together do. */
+  let says_all = slots =>
+    List.for_all2_exn(
+      List.zip_exn(xs, ys),
+      slots,
+      ~f=((x, y), slot) => {
+        let both: TupleEntry.claim =
+          switch (slot) {
+          | Some((eq, l)) => Written(eq, l)
+          | None => x.closed || y.closed ? Closed : Open
+          };
+        Option.equal(Label.equal_status, says(claim(x)), says(both));
+      },
+    );
+  switch (
+    TupleEntry.line_up_all(~shared_holes=s.casts, claims1, claims2),
+    judgment,
+  ) {
+  | (Misfit, _) => None
+  | (MayFit(_), _) when s.casts => None
+  | (Fit(_) | MayFit(_), Consistent) => Some(questions())
+  | (Fit(slots) | MayFit(slots), More_precise) =>
+    when_(says_all(slots), []) |> Option.map(~f=_ => questions())
+  | (Fit(_) | MayFit(_), Equal) =>
+    let same = (c, d) =>
+      Option.equal(Label.equal_status, says(c), says(d));
+    List.equal(same, claims1, claims2) ? Some(questions()) : None;
+  };
+}
+/* Constructors by name. An entry that is not finished stands for any. */
+and constructors = (judgment, xs, ys) => {
+  let named = ctrs =>
+    List.filter_map(
+      ctrs,
+      ~f=
+        fun
+        | ConstructorMap.Variant(c, _, payload) => Some((c, payload))
+        | BadEntry(_) => None,
+    )
+    /* The first of a name is the constructor. */
+    |> List.stable_dedup(~compare=((c, _), (d, _)) => String.compare(c, d));
+  let find = (c, ctrs) =>
+    List.Assoc.find(named(ctrs), c, ~equal=Constructor.equal);
+  let (open1, open2) = (
+    ConstructorMap.has_bad_entry(xs),
+    ConstructorMap.has_bad_entry(ys),
+  );
+  let only_second =
+    List.exists(named(ys), ~f=((c, _)) => Option.is_none(find(c, xs)));
+  let may_lack =
+    switch (judgment) {
+    | Equal => (false, false, Bool.equal(open1, open2))
+    | Consistent => (open2, open1, true)
+    | More_precise => (open2, false, !open1 || open2)
+    };
+  let (second_may, first_may, holes_agree) = may_lack;
+  !holes_agree || only_second && !first_may
+    ? None
+    : all(
+        List.map(named(xs), ~f=((c, payload)) =>
+          switch (payload, find(c, ys)) {
+          | (_, None) => when_(second_may, [])
+          | (None, Some(None)) => Some([])
+          | (Some(x), Some(Some(y))) => Some([Types(judgment, x, y)])
+          | (Some(_), Some(None))
+          | (None, Some(Some(_))) => None
+          }
+        ),
+      );
+}
+/* Two signatures at one new self: the same names, a type with a definition
+   against one with, a value against a value. A name that one lacks is done if
+   that one has a hole for it. */
+and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
+  let at = (part, env) =>
+    Question.opened(s, part, env, ~by=i => New(i), ~self);
+  let ask = (one, two) => Types(judgment, at(one, env1), at(two, env2));
+  let (members1, members2) = (
+    in_one_order(x.members),
+    in_one_order(y.members),
+  );
+  let covers = (holes: Sig.holes, is_value) =>
+    !s.casts && (is_value ? holes.values : holes.types);
+  let find = (key, members) =>
+    List.Assoc.find(members, key, ~equal=Poly.equal);
+  let first = ((key, member: Part.member)) =>
+    switch (member, find(key, members2)) {
+    | (_, None) =>
+      when_(!Poly.equal(judgment, Equal) && covers(y.holes, snd(key)), [])
+    | (Value(t), Some(Part.Value(u))) => Some([ask(t, u)])
+    | (Manifest(t), Some(Manifest(u))) =>
+      Some([ask(Lazy.force(t.body), Lazy.force(u.body))])
+    | (Abstract(n), Some(Abstract(m))) => when_(n == m, [])
+    | (Value(_) | Manifest(_) | Abstract(_), Some(_)) => None
+    };
+  let second = ((key, _)) =>
+    Option.is_some(find(key, members1))
+    || Poly.equal(judgment, Consistent)
+    && covers(x.holes, snd(key));
+  /* The first says all if its holes stand for no more than the second's. */
+  let holes_agree =
+    switch (judgment) {
+    | Equal => Sig.equal_holes(x.holes, y.holes)
+    | Consistent => true
+    | More_precise =>
+      (!x.holes.values || y.holes.values) && (!x.holes.types || y.holes.types)
+    };
+  /* A cast can rely on a hole only where both types have it. What a filling
+     could name has to be equal then. */
+  let hole = (one: Part.open_item, two: Part.open_item) =>
+    !Id.equal(one.site, two.site)
+      ? None
+      : (
+        switch (
+          List.map2(one.mentions, two.mentions, ~f=(t, u) =>
+            one.is_whole
+              ? Types(Equal, at(t, env1), at(u, env2)) : ask(t, u)
+          )
+        ) {
+        | Ok(questions) => Some(questions)
+        | Unequal_lengths => None
+        }
+      );
+  let holes =
+    if (!s.casts) {
+      Some([]);
+    } else {
+      switch (List.map2(x.open_items, y.open_items, ~f=hole)) {
+      | Ok(questions) => all(questions)
+      | Unequal_lengths => None
+      };
+    };
+  holes_agree && List.for_all(members2, ~f=second)
+    ? all([holes, ...List.map(members1, ~f=first)]) : None;
+};
+
+/* A type as a definition at arguments, if it is not one of these itself. */
+let rec call = (s, v: value) =>
+  switch (v) {
+  | Closure({ part, env, _ }) =>
+    let written = Question.written(s, part);
+    switch (written.is) {
+    | None => Some((written, env))
+    | Some(what) =>
+      switch (Question.argument(env, what)) {
+      | Type(v) => call(s, v)
+      | Module(_) => Part.impossible("a module for a type")
+      }
+    };
+  | Unknown_type(_)
+  | Made(_) => None
+  };
+
+/* RULE (one). `D(σ̄)` and `D(τ̄)`, where what goes into paths is the same on both
+   sides: the rest is asked. */
+let one = (s, judgment, a, b): option(list(question)) =>
+  switch (call(s, a), call(s, b)) {
+  | (Some((d1, env1)), Some((d2, env2))) when d1.code == d2.code =>
+    List.map2_exn(
+      d1.params,
+      d2.params,
+      ~f=(x, y) => {
+        let (arg1, arg2) = (
+          Question.argument(env1, x.what),
+          Question.argument(env2, y.what),
+        );
+        switch (arg1, arg2) {
+        | (Type(v), Type(w)) when !x.exact => Some([Types(judgment, v, w)])
+        | (Type(_) | Module(_), _) =>
+          when_(
+            equal_key(
+              Question.key_of_argument(s, arg1),
+              Question.key_of_argument(s, arg2),
+            ),
+            [],
+          )
+        };
+      },
+    )
+    |> all
+  | (Some(_) | None, _) => None
+  };
+
+/* The one form of a question: the variables are told by where they come, in both
+   sides together. */
+let form = (judgment, a: key, b: key): string => {
+  let vars = Question.union(a.vars, b.vars);
+  let of_key = ({ id, vars: own }: key) => [
+    id,
+    ...Question.places(own, ~among=vars),
+  ];
+  (
+    switch (judgment) {
+    | Equal => "="
+    | Consistent => "~"
+    | More_precise => "<"
+    }
+  )
+  ++ String.concat(
+       ~sep=",",
+       List.map(of_key(a) @ [(-1), ...of_key(b)], ~f=Int.to_string),
+     );
+};
+
+/* RULE. A queue of questions, which all have to hold, and one set of those that
+   were asked:
+
+     (same)  both sides are one, or the question was asked: done.
+     (one)   two uses of one definition: ask the arguments ([one]).
+     (head)  otherwise note it, take both heads, and ask the parts. Heads that
+             differ: no.
+
+   So nothing is tried and taken back. A yes is right, as all that was asked
+   agrees to any depth: what is noted has its parts one deeper, and (one) asks
+   for smaller types. A no comes from two heads, or from the arguments of one
+   definition, each of which has a place in the type.
+
+   It ends if no definition grows, as there are finitely many questions. If one
+   does, it stops after [max_heads] of such definitions. */
+let run = (s, judgment, a: value, b: value): answer => {
+  let queue = Queue.singleton(Types(judgment, a, b));
+  let asked = Hash_set.create((module String));
+  let next = ref(0);
+  let heads = ref(0);
+  /* Which definitions these heads were of, until they are too many. Only then
+     it matters which of them grow. */
+  let taken = ref([]);
+  let of_growing = ref(0);
+  let take = v =>
+    switch (v) {
+    | Closure({ part, _ }) => taken := [part, ...taken^]
+    | Unknown_type(_)
+    | Made(_) => ()
+    };
+  let is_too_much = () => {
+    if (heads^ >= max_heads) {
+      of_growing :=
+        of_growing^
+        + List.count(taken^, ~f=part =>
+            Lazy.force(Question.written(s, part).grows)
+          );
+      taken := [];
+    };
+    of_growing^ >= max_heads;
+  };
+  let rec go = () =>
+    switch (Queue.dequeue(queue)) {
+    | None => Yes
+    | Some(Types(_, a, b)) when phys_equal(a, b) => go()
+    | Some(Types(judgment, a, b)) =>
+      if (heads^ < heads_before_remembering) {
+        by_heads(judgment, a, b);
+      } else {
+        let (key1, key2) = (Question.key(s, a), Question.key(s, b));
+        if (equal_key(key1, key2)) {
+          go();
+        } else {
+          switch (one(s, judgment, a, b)) {
+          | Some(questions) => ask(questions)
+          | None =>
+            is_new(judgment, key1, key2) ? by_heads(judgment, a, b) : go()
+          };
+        };
+      }
+    /* The same two cases for paths: the root and the steps, and nothing is put
+       in for a parameter. */
+    | Some(Paths(p, q)) =>
+      let (key1, key2) = (
+        Question.key_of_argument(s, Module(p)),
+        Question.key_of_argument(s, Module(q)),
+      );
+      if (equal_key(key1, key2) || !is_new(Equal, key1, key2)) {
+        go();
+      } else {
+        switch (same_path(p, q)) {
+        | Some(questions) => ask(questions)
+        | None => No
+        };
+      };
+    }
+  and is_new = (judgment, key1, key2) => {
+    let form = form(judgment, key1, key2);
+    let is_new = !Hash_set.mem(asked, form);
+    Hash_set.add(asked, form);
+    is_new;
+  }
+  and ask = questions => {
+    Queue.enqueue_all(queue, questions);
+    go();
+  }
+  /* Two labels that nobody knows are one only where they are written at one
+     place, which their heads do not tell. */
+  and by_place = (judgment, a, b) =>
+    if (equal_key(Question.key(s, a), Question.key(s, b))) {
+      go();
+    } else {
+      switch (one(s, judgment, a, b)) {
+      | Some(questions) => ask(questions)
+      | None => No
+      };
+    }
+  and by_heads = (judgment, a, b) => {
+    incr(heads);
+    take(a);
+    take(b);
+    if (is_too_much()) {
+      Stopped;
+    } else {
+      switch (parts(s, ~next, judgment, head_of(s, a), head_of(s, b))) {
+      | Some(questions) => ask(questions)
+      | None when s.casts => by_place(judgment, a, b)
+      | None => No
+      };
+    };
+  };
+  go();
+};
+
+let types =
+    (~casts=false, judgment, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t)
+    : answer => {
+  let s = scope(~casts, ctx);
+  run(s, judgment, of_typ(s, a), of_typ(s, b));
+};
+
+/* The one form of the question whether two types are consistent, and what the
+   variables in it stand for. */
+let question = (~casts, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
+  let s = scope(~casts, ctx);
+  let (a, b) = (
+    Question.key(s, of_typ(s, a)),
+    Question.key(s, of_typ(s, b)),
+  );
+  (form(Consistent, a, b), Question.union(a.vars, b.vars));
+};

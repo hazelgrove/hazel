@@ -186,11 +186,17 @@ let remembered_is_direct =
         let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
         let (a, b) = (closed(a), closed(b));
         let memo = Ascriptions.consistent_by_hash;
-        List.for_all(
-          ~f=
-            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
-          [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-        );
+        /* With an argument left out it is a type function, and no value is cast
+           to one. */
+        let is_function = Typ.somewhere(TypDeferral.is_deferral);
+        is_function(a)
+        || is_function(b)
+        || List.for_all(
+             ~f=
+               ((x, y)) =>
+                 Bool.equal(memo(x, y), consistent_directly(x, y)),
+             [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+           );
       },
     ),
   );

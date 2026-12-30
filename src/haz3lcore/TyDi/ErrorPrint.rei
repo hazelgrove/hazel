@@ -1,5 +1,8 @@
 let only_itself: string => string;
 let type_does_not_end: string;
+let comparison_stopped: string;
+/* Whether the comparison of two of these types was stopped. */
+let is_stopped: (Language.Ctx.t, list(Language.Typ.t)) => bool;
 let want_path: string;
 let constructor_path: string;
 type part = Language.Message.part;
@@ -7,7 +10,13 @@ type part = Language.Message.part;
 let member_not_found_parts:
   (string, Language.Mark.member_not_found) => list(part);
 let type_member_mismatch_parts:
-  (string, ~expected: Language.Typ.t, ~actual: Language.Typ.t) => list(part);
+  (
+    ~ctx: Language.Ctx.t,
+    string,
+    ~expected: Language.Typ.t,
+    ~actual: Language.Typ.t
+  ) =>
+  list(part);
 let module_missing_members_parts: list(string) => list(part);
 /* How to ascribe a module when the ascription would fix the mismatch. */
 let signature_hint:

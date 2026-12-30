@@ -50,7 +50,7 @@ let forms = (): list((string, Typ.t)) => [
   ("arrow", arrow(int_(), bool_())),
   ("abs", t(TypAbs(tvar("a"), var("a")))),
   ("apply", t(TypParamAp(var("F"), int_()))),
-  ("apply many", t(TypParamAp(var("F"), pair()))),
+  ("apply many", t(TypParamAp(var("H"), pair()))),
   ("deferred", t(TypParamAp(var("F"), deferred()))),
   ("group", pair()),
   ("sum", t(Sum([variant("A", None), variant("B", Some(int_()))]))),
@@ -150,6 +150,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
         ("b", TypKind.Type),
         ("F", TypKind.of_param_count(1)),
         ("G", TypKind.of_param_count(1)),
+        ("H", TypKind.of_param_count(2)),
       ],
       ~init=ctx(),
       ~f=(ctx, (x, typ_kind)) =>
@@ -176,7 +177,7 @@ let other = () => t(List(t(List(t(Atom(String))))));
 
 /* Samples of `forms`, by name, with one part changed: one for each part of
    each form that has parts. A projection and an extension are
-   compared as their results. */
+   compared as their results. A group of arguments is no type, and reads `?`. */
 let one_part_changed = (): list((string, Typ.t)) => [
   ("quote", t(DrvQuoteTy(Typ))),
   ("var", var("b")),
@@ -187,10 +188,8 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ("abs", t(TypAbs(tp(Tuple([tvar("a"), tvar("b")])), var("a")))),
   ("apply", t(TypParamAp(var("G"), int_()))),
   ("apply", t(TypParamAp(var("F"), bool_()))),
-  ("apply many", t(TypParamAp(var("F"), t(TypTuple([int_(), int_()]))))),
+  ("apply many", t(TypParamAp(var("H"), t(TypTuple([int_(), int_()]))))),
   ("deferred", t(TypParamAp(var("G"), deferred()))),
-  ("group", t(TypTuple([int_(), int_()]))),
-  ("group", t(TypTuple([int_(), bool_(), int_()]))),
   ("sum", t(Sum([variant("A", None), variant("B", Some(bool_()))]))),
   ("sum", t(Sum([variant("A", None), variant("B", None)]))),
   ("sum", t(Sum([variant("A", None), variant("C", Some(int_()))]))),
@@ -471,8 +470,6 @@ let law_tests = [
               Unlabeled(int_()),
             ]),
           ),
-        ty => t(TypTuple([ty, int_()])),
-        ty => t(TypParamAp(ty, int_())),
         ty => record("x", ty),
         ty => t(Prod([entry_of(ExplicitNonlabel, ty)])),
         ty => t(Sum([variant("C", Some(ty))])),
@@ -491,8 +488,11 @@ let law_tests = [
           ),
       ];
       /* Those whose type may not depend on it: projecting from or extending
-         what is not a product is unknown. */
+         what is not a product, applying what is no type function and a group of
+         arguments are unknown. */
       let dropping = [
+        ty => t(TypTuple([ty, int_()])),
+        ty => t(TypParamAp(ty, int_())),
         ty => t(ProdProjection(ty, label_of(Label("x")))),
         ty => t(ProdExtension(ty, ty)),
       ];
@@ -534,7 +534,7 @@ let law_tests = [
     })
   ),
   test_case(
-    "unfolding distinguishes a hole from a blocked projection",
+    "a projection from a type variable, or what is only itself, is unknown",
     `Quick,
     () => {
       let (ctx, alias) = through_alias(unknown());
@@ -553,15 +553,19 @@ let law_tests = [
           ty,
           unknown(),
         );
-      let blocked = dot(var("a"));
+      /* An error where it is written, at whatever arguments. */
+      let of_variable = dot(var("a"));
       List.iter(
-        [wrap(alias), apply(dot(record("x", alias)))],
+        [
+          wrap(alias),
+          apply(dot(record("x", alias))),
+          wrap(of_variable),
+          apply(of_variable),
+          wrap(var("r")),
+        ],
         ~f=check(true),
       );
-      List.iter(
-        [apply(int_()), wrap(blocked), apply(blocked), wrap(var("r"))],
-        ~f=check(false),
-      );
+      check(false, apply(int_()));
     },
   ),
 ];
@@ -1548,15 +1552,22 @@ let coverage_tests =
         each((n, ty) => {
           let (aliased, alias) = through_alias(ty);
           /* `_` defers only where it is written as the argument, so an alias
-             of it does not. */
-          let as_argument = !TypDeferral.has_deferral(ty);
+             of it does not. Nor is an alias of a group several arguments. */
+          let as_argument =
+            !TypDeferral.has_deferral(ty)
+            && Option.is_none(TypDeferral.group(ty));
           List.iter(
             [
-              (ty => t(TypParamAp(family(), ty)), as_argument),
-              (ty => t(TypParamAp(ty, int_())), true),
-              (ty => t(TypParamAp(var("F"), ty)), as_argument),
+              (ty => t(TypParamAp(family(), ty)), as_argument, true),
+              /* What is no type function is unknown at any argument. */
+              (
+                ty => t(TypParamAp(ty, int_())),
+                true,
+                List.mem(["abs", "deferred"], n, ~equal=String.equal),
+              ),
+              (ty => t(TypParamAp(var("F"), ty)), as_argument, true),
             ],
-            ~f=((applying, same_through_alias)) => {
+            ~f=((applying, same_through_alias, depends_on_it)) => {
               let app = applying(ty);
               check_equal_up_to_aliases(
                 n,
@@ -1567,7 +1578,7 @@ let coverage_tests =
               );
               check_equal_up_to_aliases(
                 n ++ " or another",
-                false,
+                !depends_on_it,
                 aliased,
                 applying(other()),
                 applying(alias),

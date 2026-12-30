@@ -28,7 +28,7 @@
    Left out (not faults): subtyping (a module showing more members than the
    parameter is refused), functor application at a module literal in place of
    a path, results that name the parameter (#3838), programs with holes, and
-   the three known faults gated by flags below. */
+   the known faults gated by flags below. */
 
 open Language;
 module Laws = Test_ModuleNameLaws;
@@ -42,7 +42,6 @@ let skip_known_eleven_nestings_order = true; /* a chain of eleven nestings chang
 
 /* Faults found by this suite at 38b0adb7ac. Flip to false once repaired. */
 let skip_fault_functor_member_strengthening = true; /* M : { module F : Int -> S; let v : F(1).T } refused at M.F(1).T */
-let skip_fault_growing_family_params = true; /* growing recursive families with unused/permuted/constant params refused as inconsistent */
 let skip_fault_comes_back_outer_entry = true; /* Outer(m.U)..Drop refused as escaping after comes_back poisons unfolding stack */
 
 /* -------------------------------------------------------------------------
@@ -892,8 +891,7 @@ let gen_typ_pair: Gen.t(typ_pair) = rs => {
   let a1 = gen_arg(rs);
   let base2 = oneof_list(["Int", "Bool", "String"], rs);
   let base3 = oneof_list(["Bool", "String", "Float"], rs);
-  let max_case = skip_fault_growing_family_params ? 26 : 27;
-  switch (int_bound(max_case, rs)) {
+  switch (int_bound(27, rs)) {
   | 0 =>
     /* Alias and chain of aliases (including inside a module) */
     {
@@ -1774,10 +1772,10 @@ let gen_typ_pair: Gen.t(typ_pair) = rs => {
       u: "(h = K.T, t = [M.R])",
     }
   | _ =>
-    /* Fault 2: growing recursive family with unused or permuted parameter */
+    /* Growing recursive family with unused or permuted parameter */
     switch (int_bound(2, rs)) {
     | 0 => {
-        kind: "growing unused param vs single (fault 2)",
+        kind: "growing unused param vs single",
         pre:
           a1.pre
           ++ "type RG(a) = (h = a, t = [RG([a])]) in type RGDrop(a, b) = (h = a, t = [RGDrop([a], b)]) in ",
@@ -1786,7 +1784,7 @@ let gen_typ_pair: Gen.t(typ_pair) = rs => {
         u: fmt("RGDrop(%s, Int)", a1.ty),
       }
     | _ => {
-        kind: "growing permuted params (fault 2)",
+        kind: "growing permuted params",
         pre:
           a1.pre
           ++ "type FG1(a, b) = (x = a, y = b, next = [FG1([a], [b])]) in type FG2(b, a) = (x = a, y = b, next = [FG2([b], [a])]) in ",

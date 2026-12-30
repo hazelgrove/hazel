@@ -938,7 +938,6 @@ let refined_where_consistent =
                 only_conflicts
                 && Option.is_none(
                      ConstructorMap.meet(
-                       ~size=_ => 0,
                        Typ.equal,
                        (ana, _) => Some(ana),
                        anas,

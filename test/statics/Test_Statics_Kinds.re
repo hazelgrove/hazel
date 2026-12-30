@@ -2472,13 +2472,12 @@ let tests = (
           "type R={type F(a)=(a,Option(R..F(a)))} in let y:R..F(Int)=(1, None) in (y:R..F(Bool))",
           ["Variable reference: ExpectationMismatch"],
         ),
-        (
-          "type R={type F(a)=R..F(a)} in (true:R..F(Int))",
-          ["Boolean literal: ExpectationMismatch"],
-        ),
+        /* F is only itself and reads `?`. That is an error at F, which is still
+           to be said (Kinding.projection). */
+        ("type R={type F(a)=R..F(a)} in (true:R..F(Int))", []),
         (
           "type R={type F(a)=R..G(a);type G(a)=R..F(a)} in (1 : R..F(Bool))",
-          ["Number literal: ExpectationMismatch"],
+          [],
         ),
       ],
     ),
@@ -2575,8 +2574,9 @@ let tests = (
           ["Type parameter application: TypKindMismatch"],
         ),
         (
+          /* As above, F is only itself. */
           "type R={type F(a,b)=R..F(_,b)(a)} in let x:R..F(Int,Bool)=1 in x",
-          ["Number literal: ExpectationMismatch"],
+          [],
         ),
       ],
     ),

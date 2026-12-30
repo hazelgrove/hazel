@@ -1889,13 +1889,13 @@ let type_members_that_differ = {
       m(~signature="type U = [T]; let y : U", "type U = [T]; let y = [true]"),
       Errors([differs("Int")]),
     ),
-    /* By the module's `T`, `T(Int)` is no type. */
+    /* By the module's `T`, `T(Int)` is no type, so there is nothing more to say
+       about y. */
     (
       "a value of neither, where one takes an argument",
       "module M : { type T(a) = Bool; let y : T(Int) } =\n{ type T = Int; let y : T = 1 } in\nM",
       Errors([
         "Int: Type member T is defined as Int but its signature declares abs a -> Bool",
-        "T: Expecting type Bool but got inconsistent type T",
       ]),
     ),
     (

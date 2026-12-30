@@ -3,13 +3,12 @@ open Language;
 
 let parse = Test_Statics_Prelude.parse_typ;
 
-/* What nobody has closed has members that are not known, and is no
-   exception. */
-let never_raises = () =>
-  switch (Part.of_typ(parse("{ type T; let x : T }")).form) {
-  | Sig({ members: [], _ }) => ()
-  | _ => fail("an open signature")
-  };
+/* One that nobody has closed is a mistake of Hazel, and is not taken for one
+   whose members are not known, which any other agrees with. */
+let raises = () =>
+  check_raises("read", Sig.OpenSignature, () =>
+    ignore(Part.of_typ(parse("{ type T; let x : T }")): Part.t)
+  );
 
 /* A type function, an entry of it, and what it needs of each parameter. */
 let uses =
@@ -98,7 +97,7 @@ let contractive = () =>
 let tests = (
   "Types that have been read",
   [
-    test_case("a signature that is not closed", `Quick, never_raises),
+    test_case("a signature that is not closed", `Quick, raises),
     test_case("what a definition needs", `Quick, needed),
     test_case("contractive", `Quick, contractive),
     QCheck_alcotest.to_alcotest(

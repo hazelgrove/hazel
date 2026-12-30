@@ -1,36 +1,28 @@
 module Typ = TermBase.Typ;
 
-/* A variable that stands for what is not known here: a parameter of a binder
-   that was opened, or the module that a signature is read at. */
+/* The types are described in the interface. */
 [@deriving eq]
 type unknown =
-  /* The parameter, or the self, of a binder around the part that is asked,
-     by how many binders further out it is. */
   | Around(int, int)
   | Self_around(int)
+  | Self_outside(int)
   | New(int);
 
-/* A type: a part of what is written, and what the names in it stand for. The
-   part is never copied, and nothing is put into it. */
 type value =
   | Closure(closure)
   | Unknown_type(unknown)
-  /* What two parts make, so no part is it. */
   | Made(head)
 and closure = {
   part: Part.t,
   env,
   mutable found: option(head),
-  /* What it needs, and in which pass of [needs] that was found. */
   mutable needed: option((int, list(need))),
+  mutable key: option((int, key)),
 }
-/* For each binder around the part, innermost first. */
 and env = list(frame)
 and frame =
   | Args(array(value))
   | Self(path)
-/* What a type is, once it is reduced: a constructor and its parts, or what no
-   rule reduces any further. */
 and head =
   | Unknown(TermBase.type_provenance)
   | Atom(Atom.cls)
@@ -44,29 +36,24 @@ and head =
   | Abs(option(int), Part.t, env)
   | Poly(option(int), Part.t, env)
   | Sig(Part.signature, env)
-  /* An abstract type `P.T`. */
   | Hidden(path, string)
-  /* What waits for a variable. */
   | Applied(head, list(value))
-  | Projected(head, string)
-  | Extended(head, head)
 and variable =
   | Named(TyVar.t)
   | Unknown_var(unknown)
-/* A path by its first name. [typ]: what is known of the module there, which
-   can be a view; None if nothing is. */
 and path = {
   root,
-  /* The last one first. */
   steps: list(step),
   typ: Lazy.t(option(value)),
+  in_scope: bool,
+  mutable needed_by: option((int, list(need))),
+  mutable path_key: option((int, key)),
 }
 and root =
   | Module(TyVar.t)
   | The(unknown)
   | Literal(Atom.t)
   | Unfinished(TermBase.type_provenance)
-  /* The self of a signature that is no module's, as in `S..T`. */
   | Nobody
 and step =
   | Field(string)
@@ -74,31 +61,40 @@ and step =
   | Types(list(value))
 and need = {
   what: needed,
-  /* In a path, where a `?` is a constant. */
   exact: bool,
 }
 and needed =
   | An_unknown(unknown)
-  | A_name(TyVar.t);
+  | A_name(TyVar.t)
+and key = {
+  id: int,
+  vars: list(needed),
+};
+
+type written = {
+  code: int,
+  params: list(need),
+  is: option(needed),
+  grows: Lazy.t(bool),
+};
 
 type looked_for =
-  /* The head of a part. */
   | Head(Part.t)
-  /* A definition, by its name. */
   | Called(Part.definition)
-  /* What `..l`, an extension or a path is of. */
   | Operand;
 
-/* What is found in one context. */
 type scope = {
   ctx: Ctx.t,
   casts: bool,
   closed: Hashtbl.t(int, value),
+  modules: Hashtbl.t(TyVar.t, path),
   needs: Hashtbl.t(int, list(need)),
   mutable pass: int,
-  /* What was looked for, the last first, back from where the search is. */
+  symbolic: Hashtbl.t(int, value),
+  written: Hashtbl.t(int, written),
+  mutable round: int,
+  mutable settling: bool,
   mutable on_the_way: list(looked_for),
-  /* The definitions found not to be contractive, by their binders. */
   not_contractive: Hash_set.t(Id.t),
 };
 
@@ -107,8 +103,13 @@ let scope = {
     ctx,
     casts,
     closed: Hashtbl.create((module Int)),
+    modules: Hashtbl.create((module TyVar)),
     needs: Hashtbl.create((module Int)),
     pass: 0,
+    symbolic: Hashtbl.create((module Int)),
+    written: Hashtbl.create((module Int)),
+    round: 0,
+    settling: false,
     on_the_way: [],
     not_contractive: Hash_set.create((module Id)),
   };
@@ -128,12 +129,31 @@ let scope = {
 
 let unknown: head = Unknown(Internal);
 
+/* A variable, or an abstract type, whose definition nobody says. */
+let is_variable =
+  fun
+  | Variable(_)
+  | Hidden(_)
+  | Applied(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | Abs(_)
+  | Poly(_)
+  | Sig(_) => false;
+
 let closure = (part, env) =>
   Closure({
     part,
     env,
     found: None,
     needed: None,
+    key: None,
   });
 
 /* [part] with [env] for the names in it, or what it only names. */
@@ -143,7 +163,7 @@ let value = (s, part: Part.t, env: env): value =>
     switch (List.nth(env, up)) {
     | Some(Args(args)) when i < Array.length(args) => args[i]
     | Some(Args(_) | Self(_))
-    | None => Made(unknown)
+    | None => Part.impossible("a parameter without its binder")
     }
   | (_, []) =>
     Hashtbl.find_or_add(s.closed, part.id, ~default=() => closure(part, []))
@@ -152,10 +172,59 @@ let value = (s, part: Part.t, env: env): value =>
 
 let of_typ = (s, ty: Typ.t) => value(s, Part.of_typ(ty), []);
 
+let at_root = (~in_scope=true, root, typ) => {
+  root,
+  steps: [],
+  typ,
+  in_scope,
+  needed_by: None,
+  path_key: None,
+};
+/* What stands for the binders around a part, where nothing is known of them. */
+let around = (s, part: Part.t): env => {
+  let rec go = (up, binders: list(Part.binder)): env =>
+    switch (binders) {
+    | [] => []
+    | [Params(n), ...rest] => [
+        Args(Array.init(n, ~f=i => Unknown_type(Around(up, i)))),
+        ...go(up + 1, rest),
+      ]
+    | [Members(signature), ...rest] =>
+      let rest = go(up + 1, rest);
+      [
+        Self(
+          at_root(
+            The(Self_around(up)),
+            lazy(Some(value(s, Lazy.force(signature), rest))),
+          ),
+        ),
+        ...rest,
+      ];
+    };
+  go(0, part.around);
+};
+
+/* A part with nothing known of the names in it. */
+let symbolic = (s, part: Part.t): value =>
+  Hashtbl.find_or_add(s.symbolic, part.id, ~default=() =>
+    closure(part, around(s, part))
+  );
+
 let step_into = (p: path, step, typ) => {
-  ...p,
+  root: p.root,
   steps: [step, ...p.steps],
   typ,
+  in_scope:
+    p.in_scope
+    && (
+      switch (step) {
+      | Argument(q) => q.in_scope
+      | Field(_)
+      | Types(_) => true
+      }
+    ),
+  needed_by: None,
+  path_key: None,
 };
 
 /* A definition of its head is another part, or an argument, which the caller
@@ -298,6 +367,31 @@ and body = (s, up, d: Part.definition, env: env): outcome =>
   | Done(_) as head => head
   | Is(v) => inside(s, env, v)
   }
+/* How many types it takes, by its kind; None if that is not known. */
+and arity = (s, head): option(int) =>
+  switch (head) {
+  | Variable(Named(x)) =>
+    switch (Ctx.lookup_tvar_typ_kind(s.ctx, x)) {
+    | Some(Arrow(params, _)) => Some(List.length(params))
+    | Some(Type) => Some(0)
+    | Some(Unknown)
+    | None => None
+    }
+  | Hidden(p, name) =>
+    switch (
+      Option.bind(signature_at(s, p), ~f=((signature, _)) =>
+        Part.type_member(signature, name)
+      )
+    ) {
+    | Some(Abstract(n)) => Some(n)
+    /* A signature that is not in the type (Outside), or that lacks it. */
+    | Some(Value(_) | Manifest(_))
+    | None => None
+    }
+  | Unknown(_) => None
+  /* Parameters and results have kind `*`, and only [Abs] is a function else. */
+  | _ => Some(0)
+  }
 and reduce = (s, part: Part.t, env: env): outcome => {
   let here = part => value(s, part, env);
   let whole = part =>
@@ -305,7 +399,14 @@ and reduce = (s, part: Part.t, env: env): outcome => {
     | Done(head) => head
     | Is(v) => head_of(s, v)
     };
-  let operand = part => through(s, Operand, () => whole(part));
+  /* An operand of `..l` or an extension may not reduce to a type variable (§1).
+     That is an error where it is written (Mark.TypWantProduct),
+     and it is `?` there, at whatever arguments. What is written
+     leads through no part that it does not lead through at arguments. */
+  let operand = (part: Part.t) =>
+    through(s, Operand, () =>
+      is_variable(head_of(s, symbolic(s, part))) ? unknown : whole(part)
+    );
   switch (part.form) {
   | Unknown(p) => Done(Unknown(p))
   | Atom(c) => Done(Atom(c))
@@ -336,8 +437,10 @@ and reduce = (s, part: Part.t, env: env): outcome => {
       | Done(_) as head => head
       | Is(v) => inside(s, env, v)
       }
-    | Some(Abstract | Called(_))
-    | None => Done(Variable(Named(x)))
+    | Some(Abstract | Called(_)) => Done(Variable(Named(x)))
+    /* It is not in scope: an error where it is written (Mark.TypFreeTypeVariable).
+       A program that runs has no aliases, and its casts to them do nothing. */
+    | None => Done(unknown)
     }
   | Rec(d) => body(s, 0, d, env)
   | Again(up, d) =>
@@ -345,22 +448,21 @@ and reduce = (s, part: Part.t, env: env): outcome => {
     body(s, up, d, env);
   | Own(up, name) =>
     switch (List.nth(env, up)) {
-    | Some(Self(p)) => member(s, env, p, name)
+    | Some(Self(p)) =>
+      switch (signature_at(s, p)) {
+      /* It was left out of the signature that still names it (Part.form). */
+      | Some((signature, _))
+          when Option.is_none(Part.type_member(signature, name)) =>
+        Done(Hidden(p, name))
+      | Some(_)
+      | None => member(s, env, p, name)
+      }
     | Some(Args(_))
-    | None => Done(Unknown(Internal))
+    | None => Part.impossible("a member without its signature")
     }
   /* What its signature says is not known. */
   | Outside(up, TypeRoot(name) | ValueRoot(name)) =>
-    Done(
-      Hidden(
-        {
-          root: The(Self_around(up + List.length(env))),
-          steps: [],
-          typ: lazy(None),
-        },
-        name,
-      ),
-    )
+    Done(Hidden(at_root(The(Self_outside(up)), lazy(None)), name))
   | Apply(fn, args) =>
     let fn = whole(fn);
     let args = List.map(args, ~f=here);
@@ -370,41 +472,43 @@ and reduce = (s, part: Part.t, env: env): outcome => {
       | Done(_) as head => head
       | Is(v) => inside(s, env, v)
       }
-    | None =>
-      switch (fn) {
-      | Unknown(_) => Done(fn)
-      | _ => Done(Applied(fn, args))
-      }
+    | None
+        when
+          is_variable(fn)
+          && Option.for_all(arity(s, fn), ~f=n => n == List.length(args)) =>
+      Done(Applied(fn, args))
+    /* No type function, or one that takes another number of types: an error
+       at the application (Mark.TypParamApplyNonArrowKind). */
+    | None => Done(unknown)
     };
   | Project(e, name) =>
-    let e = operand(e);
-    switch (entry(s, e, name)) {
+    switch (entry(s, operand(e), name)) {
     | Some(v) => inside(s, env, v)
-    | None =>
-      switch (e) {
-      | Unknown(_) => Done(e)
-      | _ => Done(Projected(e, name))
-      }
-    };
+    /* It has no such entry, which is an error at the name
+       (Mark.TypDotOnType). */
+    | None => Done(unknown)
+    }
   | Extend(a, b) =>
-    let (a, b) = (operand(a), operand(b));
-    switch (a, b) {
+    switch (operand(a), operand(b)) {
     | (Prod(left), Prod(right)) =>
       switch (extension(left, right)) {
       | Some(entries) => Done(Prod(entries))
-      | None => Done(Extended(a, b))
+      /* A label that is a hole could be one of the other's. */
+      | None => Done(unknown)
       }
-    | (Unknown(_), _) => Done(a)
-    | (_, Unknown(_)) => Done(b)
-    | _ => Done(Extended(a, b))
-    };
+    /* Only tuples extend each other: an error where it is written
+       (Mark.TypWantProduct). */
+    | _ => Done(unknown)
+    }
   | Member(p, name) =>
     let p = path(s, p, env);
     member(s, env, p, name);
   | Type_of(p) =>
     switch (Lazy.force(path(s, p, env).typ)) {
     | Some(v) => inside(s, env, v)
-    | None => Done(Unknown(Internal))
+    /* The value is not in scope, or it is applied and is no function. The
+       error is where it is written. */
+    | None => Done(unknown)
     }
   };
 }
@@ -433,16 +537,13 @@ and entry = (s, e: head, name): option(value) =>
     | None => List.exists(entries, ~f=is_open) ? Some(Made(unknown)) : None
     }
   | Sig(signature, env) =>
-    let nobody = {
-      root: Nobody,
-      steps: [],
-      typ: lazy(Some(Made(e))),
-    };
+    let nobody = at_root(Nobody, lazy(Some(Made(e))));
     let inside = [Self(nobody), ...env];
     switch (Part.type_member(signature, name)) {
     | Some(Manifest({ body, _ })) =>
       Some(value(s, Lazy.force(body), inside))
-    | Some(Abstract(_)) => Some(Made(Hidden(nobody, name)))
+    /* An error at the name: only a module has this type (Mark.HiddenType). */
+    | Some(Abstract(_)) => Some(Made(unknown))
     | Some(Value(_))
     | None =>
       Part.value_member(signature, name)
@@ -508,102 +609,102 @@ and member = (s, env, p: path, name): outcome =>
       | Done(_) as head => head
       | Is(v) => inside(s, env, v)
       }
-    | Some(Abstract(_)) => Done(Hidden(p, name))
+    | Some(Abstract(_)) =>
+      switch (p) {
+      | { root: Nobody, steps: [], _ } => Done(unknown)
+      /* A type that names a module out of its scope is an error where that
+         ends (Mark.HiddenType). */
+      | _ => Done(p.in_scope ? Hidden(p, name) : unknown)
+      }
+    /* `M.T` says that M has no type T (Mark.ModuleTypeMemberNotFound). */
     | Some(Value(_))
     | None => Done(unknown)
     }
   | None =>
-    switch (type_at(s, p)) {
-    | Some(Unknown(_) as head) => Done(head)
-    | Some(_)
-    | None => Done(Hidden(p, name))
+    switch (p.root, type_at(s, p)) {
+    /* A signature that is not in the type (Outside). */
+    | (The(_), None) => Done(Hidden(p, name))
+    /* It is no module, or not in scope: an error where it is written
+       (Mark.TypWantModule). */
+    | (_, Some(_) | None) => Done(unknown)
     }
   }
-/* A path by its first name. */
+/* A path by its first name. One object of it is read once. */
 and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
-  switch (p) {
-  | Root(x) => module_named(s, x)
-  | Literal(a) => {
-      root: Literal(a),
-      steps: [],
-      typ: lazy(None),
-    }
-  | Unfinished(p) => {
-      root: Unfinished(p),
-      steps: [],
-      typ: known(Made(Unknown(p))),
-    }
-  | Sibling(up, name) =>
-    switch (List.nth(env, up)) {
-    | Some(Self(p)) => field(s, p, name)
-    | Some(Args(_))
-    | None => {
-        root: The(Self_around(up)),
-        steps: [Field(name)],
-        typ: lazy(None),
+  let seen = lazy(ObjectTable.create());
+  let rec argument = p =>
+    ObjectTable.find_or_add(Lazy.force(seen), p, () => read(p))
+  and read = (p: Part.path) =>
+    switch (p) {
+    | Root(x) => module_named(s, x)
+    | Literal(a) => at_root(Literal(a), lazy(None))
+    | Unfinished(p) => at_root(Unfinished(p), known(Made(Unknown(p))))
+    | Sibling(up, name) =>
+      switch (List.nth(env, up)) {
+      | Some(Self(p)) => field(s, p, name)
+      | Some(Args(_))
+      | None => Part.impossible("a module without its signature")
       }
-    }
-  | Select(p, name) => field(s, path(s, p, env), name)
-  | Narrow(p, signature) => {
-      ...path(s, p, env),
-      typ: known(part(signature)),
-    }
-  | Call(f, x) =>
-    let f = path(s, f, env);
-    step_into(
-      f,
-      Argument(path(s, x, env)),
-      lazy(
-        switch (type_at(s, f)) {
-        | Some(Arrow(_, result)) => Some(result)
-        | Some(Unknown(_) as head) => Some(Made(head))
-        | Some(_)
-        | None => None
-        }
-      ),
-    );
-  | Instantiate(p, args) =>
-    let p = path(s, p, env);
-    let args = List.map(args, ~f=part);
-    step_into(
-      p,
-      Types(args),
-      lazy(
-        switch (type_at(s, p)) {
-        | Some(Poly(Some(n), body, env)) when n == List.length(args) =>
-          Some(value(s, body, [Args(Array.of_list(args)), ...env]))
-        | Some(Unknown(_) as head) => Some(Made(head))
-        | Some(_)
-        | None => None
-        }
-      ),
-    );
-  };
+    | Select(p, name) => field(s, read(p), name)
+    | Narrow(p, signature) => {
+        ...read(p),
+        typ: known(part(signature)),
+      }
+    | Call(f, x) =>
+      let f = read(f);
+      step_into(
+        f,
+        Argument(argument(x)),
+        lazy(
+          switch (type_at(s, f)) {
+          | Some(Arrow(_, result)) => Some(result)
+          | Some(Unknown(_) as head) => Some(Made(head))
+          | Some(_)
+          | None => None
+          }
+        ),
+      );
+    | Instantiate(p, args) =>
+      let p = read(p);
+      let args = List.map(args, ~f=part);
+      step_into(
+        p,
+        Types(args),
+        lazy(
+          switch (type_at(s, p)) {
+          | Some(Poly(Some(n), body, env)) when n == List.length(args) =>
+            Some(value(s, body, [Args(Array.of_list(args)), ...env]))
+          | Some(Unknown(_) as head) => Some(Made(head))
+          | Some(_)
+          | None => None
+          }
+        ),
+      );
+    };
+  read(p);
 }
 /* The module [x], or the one that it is a second name of. */
 and module_named = (s, x) =>
-  switch (Ctx.lookup_var_named(s.ctx, x)) {
-  | None => {
-      root: Module(x),
-      steps: [],
-      typ: lazy(None),
-    }
-  | Some({ typ, stands_for, _ }) =>
-    let typ = lazy(Some(of_typ(s, typ)));
-    switch (Option.bind(stands_for, ~f=path_of_typ(s))) {
-    | Some(first) => {
-        ...first,
-        typ,
-      }
-    | None => {
-        root: Module(x),
-        steps: [],
-        typ,
-      }
-    };
+  switch (Hashtbl.find(s.modules, x)) {
+  | Some(p) => p
+  | None =>
+    let p =
+      switch (Ctx.lookup_var_named(s.ctx, x)) {
+      | None => at_root(~in_scope=false, Module(x), lazy(None))
+      | Some({ typ, stands_for, _ }) =>
+        at_root(Module(x), lazy(None))
+        |> by_first_name(s, stands_for, lazy(Some(of_typ(s, typ))))
+      };
+    Hashtbl.set(s.modules, ~key=x, ~data=p);
+    p;
   }
+/* [p], or the path that it is a second name of. */
+and by_first_name = (s, stands_for, typ, p: path): path => {
+  ...Option.bind(stands_for, ~f=path_of_typ(s)) |> Option.value(~default=p),
+  typ,
+}
 and path_of_typ = (s, ty: Typ.t) =>
   switch (Part.of_typ(ty)) {
   /* A context has a path as a type. */
@@ -618,6 +719,7 @@ and field = (s, p: path, name) => {
       | Some((signature, env)) =>
         switch (Part.value_member(signature, name)) {
         | Some(ty) => Some(value(s, ty, env))
+        /* `M.m` says that M has no m (Mark.ModuleMemberNotFound). */
         | None => Some(Made(unknown))
         }
       | None =>
@@ -628,30 +730,43 @@ and field = (s, p: path, name) => {
         }
       }
     );
-  step_into(p, Field(name), typ);
-};
-
-/* What stands for the binders around a part, where nothing is known of them. */
-let around = (s, part: Part.t): env => {
-  let rec go = (up, binders: list(Part.binder)): env =>
-    switch (binders) {
-    | [] => []
-    | [Params(n), ...rest] => [
-        Args(Array.init(n, ~f=i => Unknown_type(Around(up, i)))),
-        ...go(up + 1, rest),
-      ]
-    | [Members(signature), ...rest] =>
-      let rest = go(up + 1, rest);
-      [
-        Self({
-          root: The(Self_around(up)),
-          steps: [],
-          typ: lazy(Some(value(s, Lazy.force(signature), rest))),
-        }),
-        ...rest,
-      ];
+  let it = step_into(p, Field(name), typ);
+  by_first_name(s, first_name_of(s, it), typ, it);
+}
+/* What the context notes for a member as another module, `P.I` for A after
+   `module P = { module I = A }`. */
+and first_name_of = (s, { root, steps, _ }: path): option(Typ.t) => {
+  let names =
+    List.map(
+      steps,
+      ~f=
+        fun
+        | Field(name) => Some(name)
+        | Argument(_)
+        | Types(_) => None,
+    )
+    |> Option.all;
+  let rec is = (p: Part.path, x, names) =>
+    switch (p, names) {
+    | (Root(y), []) => TyVar.equal(x, y)
+    | (Select(p, l), [name, ...names]) =>
+      String.equal(l, name) && is(p, x, names)
+    /* No other path is noted. */
+    | _ => false
     };
-  go(0, part.around);
+  switch (root, names) {
+  | (Module(x), Some(names)) =>
+    Option.bind(Ctx.lookup_var_named(s.ctx, x), ~f=({ member_aliases, _ }) =>
+      List.find_map(member_aliases, ~f=((second, first)) =>
+        switch (Part.of_typ(second)) {
+        | { form: Type_of(p), _ } when is(p, x, names) => Some(first)
+        | _ => None
+        }
+      )
+    )
+  | (Module(_), None)
+  | (The(_) | Literal(_) | Unfinished(_) | Nobody, _) => None
+  };
 };
 
 let equal_needed = (a, b) =>
@@ -661,6 +776,8 @@ let equal_needed = (a, b) =>
   | (An_unknown(_), A_name(_))
   | (A_name(_), An_unknown(_)) => false
   };
+let equal_key = (a: key, b: key) =>
+  a.id == b.id && List.equal(equal_needed, a.vars, b.vars);
 let add = (needs, need) =>
   switch (
     List.find(needs, ~f=({ what, _ }) => equal_needed(what, need.what))
@@ -678,6 +795,175 @@ let exactly =
       exact: true,
     }
   );
+
+/* A part of a head. */
+type child =
+  | Value(value)
+  /* In a path, where a `?` is a constant. */
+  | In_a_path(value)
+  | An_argument(path)
+  | Variable_of(need)
+  /* Under a binder of the head. */
+  | Under(Part.t, env)
+  /* What a hole of a signature could name. */
+  | In_a_hole(Part.t, env);
+
+/* No other text goes on as this one ends. */
+let quoted = name => Int.to_string(String.length(name)) ++ ":" ++ name;
+
+/* What a path is but for what goes into it and its root, and these. */
+let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
+  let rooted = what => (
+    "x",
+    [
+      Variable_of({
+        what,
+        exact: true,
+      }),
+    ],
+  );
+  let (text, parts) =
+    switch (root) {
+    | Module(x) => rooted(A_name(x))
+    | The(x) => rooted(An_unknown(x))
+    | Literal(a) => ("l" ++ quoted(Atom.show(a)), [])
+    | Unfinished(_) => ("?", [])
+    | Nobody => ("n", [])
+    };
+  let of_step = step =>
+    switch (step) {
+    | Field(name) => ("." ++ quoted(name), [])
+    | Argument(p) => ("()", [An_argument(p)])
+    | Types(args) => (
+        "@" ++ Int.to_string(List.length(args)),
+        List.map(args, ~f=v => In_a_path(v)),
+      )
+    };
+  let steps = List.rev_map(steps, ~f=of_step);
+  (
+    String.concat([text, ...List.map(steps, ~f=fst)]),
+    List.concat([parts, ...List.map(steps, ~f=snd)]),
+  );
+};
+
+let binder_text =
+  fun
+  | None => "?"
+  | Some(n) => Int.to_string(n);
+
+/* The members of a signature in one order, whatever order they have. The first
+   of a name is the member. */
+let in_one_order = (members: list((string, Part.member))) =>
+  List.dedup_and_sort(
+    List.mapi(members, ~f=(i, (name, member)) =>
+      ((name, Part.is_value(member)), (i, member))
+    ),
+    ~compare=((a, (i, _)), (b, (j, _))) =>
+    Poly.compare((a, i), (b, j))
+  )
+  |> List.remove_consecutive_duplicates(
+       ~which_to_keep=`First, ~equal=((a, _), (b, _)) =>
+       Poly.equal(a, b)
+     )
+  |> List.map(~f=((key, (_, member))) => (key, member));
+
+/* What a head is but for its parts and variables, and these, always in the same
+   order. */
+let rec parts_of = (s, head: head): (string, list(child)) =>
+  switch (head) {
+  | Unknown(_) => ("?", [])
+  | Atom(c) => ("a" ++ Atom.show_cls(c), [])
+  | DrvQuoteTy(q) => ("d" ++ DrvSort.show(q), [])
+  | Label(l) => ("l" ++ quoted(l), [])
+  | Variable(x) => (
+      "x",
+      [
+        Variable_of({
+          what:
+            switch (x) {
+            | Named(x) => A_name(x)
+            | Unknown_var(x) => An_unknown(x)
+            },
+          exact: false,
+        }),
+      ],
+    )
+  | List(v) => ("[]", [Value(v)])
+  | Arrow(a, b) => ("->", [Value(a), Value(b)])
+  | Prod(entries) =>
+    let text = ({ value, closed }: Part.entry(value)) =>
+      switch (value) {
+      | Unlabeled(_) => closed ? "," : "?,"
+      | Labeled(_, l, _) =>
+        switch (Label.status(l)) {
+        | Named(name) => quoted(name)
+        | NoLabel => ","
+        /* When it runs, one that is written at one place is one label. */
+        | UnknownLabel => s.casts ? "=" ++ quoted(Label.show(l)) : "="
+        }
+      };
+    (
+      "p" ++ String.concat(List.map(entries, ~f=text)),
+      List.map(entries, ~f=({ value, _ }) =>
+        Value(TupleEntry.value(value))
+      ),
+    );
+  | Sum(ctrs) =>
+    let text_and_part = (
+      fun
+      | ConstructorMap.Variant(c, _, None) => (quoted(c), None)
+      | Variant(c, _, Some(v)) => ("(" ++ quoted(c), Some(Value(v)))
+      | BadEntry(v) => ("?", Some(Value(v)))
+    );
+    let ctrs =
+      List.map(ctrs, ~f=text_and_part)
+      |> List.stable_sort(~compare=((a, _), (b, _)) =>
+           String.compare(a, b)
+         );
+    (
+      "+" ++ String.concat(List.map(ctrs, ~f=fst)),
+      List.filter_map(ctrs, ~f=snd),
+    );
+  | Abs(n, body, env) => ("abs" ++ binder_text(n), [Under(body, env)])
+  | Poly(n, body, env) => ("poly" ++ binder_text(n), [Under(body, env)])
+  | Sig({ members, holes, open_items }, env) =>
+    let of_member = (((name, _), member: Part.member)) =>
+      switch (member) {
+      | Value(ty) => ("." ++ quoted(name), [Under(ty, env)])
+      | Manifest({ body, _ }) => (
+          "=" ++ quoted(name),
+          [Under(Lazy.force(body), env)],
+        )
+      | Abstract(n) => (Int.to_string(n) ++ "t" ++ quoted(name), [])
+      };
+    /* In a program a hole fits any members. When it runs, a cast can rely
+       on one only where both types have it. */
+    let of_item = ({ site, is_whole, mentions }: Part.open_item) => (
+      Id.to_string(site) ++ Int.to_string(List.length(mentions)),
+      List.map(mentions, ~f=ty =>
+        is_whole ? In_a_hole(ty, env) : Under(ty, env)
+      ),
+    );
+    let parts =
+      List.map(in_one_order(members), ~f=of_member)
+      @ (s.casts ? List.map(open_items, ~f=of_item) : []);
+    (
+      "{"
+      ++ (holes.values ? "v" : "")
+      ++ (holes.types ? "t" : "")
+      ++ String.concat(List.map(parts, ~f=fst)),
+      List.concat_map(parts, ~f=snd),
+    );
+  | Hidden(p, name) =>
+    let (text, parts) = parts_of_path(p);
+    ("T" ++ quoted(name) ++ text, parts);
+  | Applied(fn, args) =>
+    let (text, parts) = parts_of(s, fn);
+    (
+      "(" ++ text ++ ")" ++ Int.to_string(List.length(args)),
+      parts @ List.map(args, ~f=v => Value(v)),
+    );
+  };
 
 /* RULE. A name is needed in a type if it occurs in the tree that one gets by
    going on below each constructor, in the path of an abstract type too. This is
@@ -703,10 +989,10 @@ let needs = (s, v: value): list(need) => {
       changed := true;
       [];
     };
-  let named = (~exact=false, what) => [
+  let named = what => [
     {
       what,
-      exact,
+      exact: false,
     },
   ];
   let union = lists => List.fold(List.concat(lists), ~init=[], ~f=add);
@@ -739,7 +1025,7 @@ let needs = (s, v: value): list(need) => {
         | Some(Args(_))
         | None => [need]
         }
-      | An_unknown(New(_))
+      | An_unknown(New(_) | Self_outside(_))
       | A_name(_) => [need]
       }
     )
@@ -758,74 +1044,35 @@ let needs = (s, v: value): list(need) => {
         | An_unknown(Around(0, _) | Self_around(0)) => None
         | An_unknown(Around(up, i)) => outside(Around(up - 1, i))
         | An_unknown(Self_around(up)) => outside(Self_around(up - 1))
-        | An_unknown(New(_))
+        | An_unknown(New(_) | Self_outside(_))
         | A_name(_) => Some(need)
         };
       },
     )
     |> at(env)
-  and all = vs => union(List.map(vs, ~f=of_value))
-  and of_head = (head: head) =>
-    switch (head) {
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_) => []
-    | Variable(Named(x)) => named(A_name(x))
-    | Variable(Unknown_var(x)) => named(An_unknown(x))
-    | List(v) => of_value(v)
-    | Arrow(a, b) => all([a, b])
-    | Prod(entries) =>
-      all(
-        List.map(entries, ~f=({ value, _ }: Part.entry(value)) =>
-          TupleEntry.value(value)
-        ),
-      )
-    | Sum(ctrs) =>
-      all(
-        List.filter_map(
-          ctrs,
-          ~f=
-            fun
-            | ConstructorMap.Variant(_, _, v) => v
-            | BadEntry(v) => Some(v),
-        ),
-      )
-    | Abs(_, body, env)
-    | Poly(_, body, env) => under(body, env)
-    | Sig({ members, mentions, _ }, env) =>
-      let of_member = ((_, member: Part.member)) =>
-        switch (member) {
-        | Value(ty) => under(ty, env)
-        | Manifest({ body, _ }) => under(Lazy.force(body), env)
-        | Abstract(_) => []
-        };
-      /* In a program a hole fits any members. When it runs, a cast can rely
-         on one only where both types have it. */
-      let of_holes =
-        s.casts ? List.map(mentions, ~f=ty => exactly(under(ty, env))) : [];
-      union(List.map(members, ~f=of_member) @ of_holes);
-    | Hidden(p, _) => of_path(p)
-    | Applied(fn, args) => union([of_head(fn), all(args)])
-    | Projected(e, _) => of_head(e)
-    | Extended(a, b) => union([of_head(a), of_head(b)])
-    }
-  and of_path = ({ root, steps, _ }) => {
-    let of_root =
-      switch (root) {
-      | Module(x) => named(~exact=true, A_name(x))
-      | The(x) => named(~exact=true, An_unknown(x))
-      | Literal(_)
-      | Unfinished(_)
-      | Nobody => []
-      };
-    let of_step =
-      fun
-      | Field(_) => []
-      | Argument(p) => of_path(p)
-      | Types(args) => exactly(all(args));
-    union([of_root, ...List.map(steps, ~f=of_step)]);
-  };
+  and of_parts = parts =>
+    List.map(
+      parts,
+      ~f=
+        fun
+        | Value(v) => of_value(v)
+        | In_a_path(v) => exactly(of_value(v))
+        | An_argument(p) => of_path(p)
+        | Variable_of(need) => [need]
+        | Under(part, env) => under(part, env)
+        | In_a_hole(part, env) => exactly(under(part, env)),
+    )
+    |> union
+  and of_head = head => of_parts(snd(parts_of(s, head)))
+  and of_path = p =>
+    switch (p.needed_by) {
+    | Some((pass, needs)) when pass == s.pass => needs
+    | Some(_)
+    | None =>
+      let needs = of_parts(snd(parts_of_path(p)));
+      p.needed_by = Some((s.pass, needs));
+      needs;
+    };
   let rec settle = () => {
     s.pass = s.pass + 1;
     changed := false;
@@ -834,7 +1081,7 @@ let needs = (s, v: value): list(need) => {
       parts^,
       ~f=part => {
         let before = Hashtbl.find_exn(so_far, part.id);
-        let head = head_of(s, closure(part, around(s, part)));
+        let head = head_of(s, symbolic(s, part));
         let after = List.fold(of_head(head), ~init=before, ~f=add);
         if (!phys_equal(after, before)) {
           changed := true;

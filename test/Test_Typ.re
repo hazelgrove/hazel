@@ -7,6 +7,13 @@ let typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
 /* [Typ.free_vars] by written name, for types with no renamed variable. */
 let free_vars = ty => List.map(~f=TyVar.written, Typ.free_vars(ty));
 
+/* A meet can be one of the two as it is written, an extension too. */
+let same_type =
+  testable(
+    Fmt.of_to_string(Typ.show),
+    Typ.equal_up_to_aliases(Builtins.ctx_init(None)),
+  );
+
 let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
@@ -241,7 +248,7 @@ let meet_tests = (
             ]),
           );
         check(
-          option(typ),
+          option(same_type),
           "Meet product extensions",
           Some(
             prod_entries([
@@ -273,7 +280,7 @@ let meet_tests = (
             ),
           );
         check(
-          option(typ),
+          option(same_type),
           "Meet product extensions",
           Some(
             prod_entries([

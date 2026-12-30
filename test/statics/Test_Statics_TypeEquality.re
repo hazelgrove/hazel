@@ -1336,6 +1336,28 @@ let compared = (name, defs, left, right, expected) =>
     },
   );
 
+/* The comparison is stopped: a parameter of the two grows, and they are written
+   differently. */
+let stopped = (name, defs, left, right) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (ctx, left, right) =
+        pair_of(
+          Printf.sprintf("%s let x : (%s, %s) = ? in 0", defs, left, right),
+        );
+      let is_stopped = (a, b) =>
+        switch (Typ.compare(ctx, a, b)) {
+        | Stopped => true
+        | Yes
+        | No => false
+        };
+      check(bool, name, true, is_stopped(left, right));
+      check(bool, "swapped", true, is_stopped(right, left));
+    },
+  );
+
 /* The argument reaches a constructor just when its field survives the
    projection or extension. T passes it on at increasing depth. */
 let used_in_entry =
@@ -1716,12 +1738,11 @@ let tests = {
       "B(Int, Bool)",
       true,
     ),
-    compared(
+    stopped(
       "definitions that grow alike, one with a hole",
       "type A(a) = + N + C(a, A([a])) in type B(a) = + N + C(?, B([a])) in",
       "A(Int)",
       "B(Int)",
-      true,
     ),
     test_case(
       "the meet keeps an argument that matters to one of the two only",
@@ -1898,20 +1919,18 @@ let tests = {
       "T1(?, ?)",
       true,
     ),
-    compared(
+    stopped(
       "a name that is unknown",
       "type H = ? in type F(a) = + N + C(H, a, F([a])) in type G(a) = + N + C(?, a, G([a])) in",
       "F(?)",
       "G(Int)",
-      true,
     ),
     /* What the two definitions differ in has nothing of the parameter in it. */
-    compared(
+    stopped(
       "a growing family in two types with holes",
       "type P1 = + A(?, Int) + B(P1) + C((rec F -> abs a -> + L(a) + N(P1, F([a])))(Int)) in type P2 = + A(Int, ?) + B(P2) + C((rec G -> abs a -> + L(a) + N(P2, G([a])))(Int)) in",
       "P1",
       "P2",
-      true,
     ),
     compared(
       "a parameter handed on through a type function",
@@ -2023,12 +2042,11 @@ let tests = {
         );
       },
     ),
-    compared(
+    stopped(
       "a step written out, the argument growing",
       "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(+ Leaf((a, a)) + Node(Q(((a, a), (a, a))))) in",
       "P(Int)",
       "Q(Int)",
-      true,
     ),
     test_case(
       "an answer that rests on a pair found to differ later",
