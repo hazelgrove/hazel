@@ -329,6 +329,7 @@ let bound_types =
     (
       ~scope: Ctx.t,
       ~here: option(Id.t),
+      ~is_ap_head: bool,
       expects: TypExpectation.t,
       ctx: Ctx.t,
     )
@@ -352,6 +353,11 @@ let bound_types =
       | TVarEntry({ typ_kind, name, kind, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
+          /* Already followed by `(...)`: only a type function (or unknown
+             kind) can take type arguments, and its `(` is already present. */
+          | (AnyKindExpected, Arrow(_) | Unknown) when is_ap_head =>
+            suggest(name)
+          | (AnyKindExpected, Type) when is_ap_head => None
           | (AnyKindExpected, Unknown | Type | Arrow(_))
           | (TypeExpected, Unknown | Type) => suggest(name)
           | (TypeExpected, Arrow(_)) => suggest(name ++ "(")
@@ -404,7 +410,13 @@ let suggest_variable =
     @ bound_constructors(pat_position(~is_ap_head, scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, user_term, _ }) =>
-    bound_types(~scope, ~here=IdTagged.place(user_term), expects, ctx)
+    bound_types(
+      ~scope,
+      ~here=IdTagged.place(user_term),
+      ~is_ap_head,
+      expects,
+      ctx,
+    )
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)

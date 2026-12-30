@@ -1003,6 +1003,22 @@ let type_tests = (
       ~code="type Pair(a) = (fst=a, snd=a) in type T = (a=Int, ...Pa¦)",
       ~expect=Some("ir("),
     ),
+    tydi_test(
+      ~name="type application prefers type function over plain type alias",
+      ~code=
+        "type Pair = (Int, Int) in type ParamProd(a) = (a, Int) in let x : Pa¦(Int)",
+      ~expect=Some("ramProd"),
+    ),
+    tydi_test(
+      ~name="base type is not offered as callee of a type application",
+      ~code="let x : In¦(Int)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="type keyword is not offered as callee of a type application",
+      ~code="let x : re¦(Int)",
+      ~expect=None,
+    ),
   ],
 );
 

@@ -180,19 +180,32 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   | InfoMPat(_)
   | InfoDrv(_)
   | Secondary(_) =>
+    let is_ap_head = followed_by_parens(z);
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
     let forms =
-      TyDiForms.suggest_leading(ci)
-      @ TyDiForms.suggest_operand(ci)
+      (
+        switch (ci) {
+        /* A type already applied to `(...)` needs a type function, never a
+           base type or keyword form. */
+        | InfoTyp(_) when is_ap_head => []
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoDrv(_)
+        | InfoLabel(_)
+        | Secondary(_) =>
+          TyDiForms.suggest_leading(ci) @ TyDiForms.suggest_operand(ci)
+        }
+      )
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(
-        ~prefix?,
-        ~is_ap_head=followed_by_parens(z),
-        ci,
-      )
+      TyDiCtx.suggest_variable(~prefix?, ~is_ap_head, ci)
       @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
