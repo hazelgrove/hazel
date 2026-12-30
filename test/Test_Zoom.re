@@ -996,6 +996,64 @@ let remove_probes = () =>
     );
   });
 
+let saved = (m: History.Model.t) => {
+  let settings = m.current.globals.settings;
+  switch (
+    ScratchMode.Persist.load_scratchpad(~settings, "scratch", "Cells").kind
+  ) {
+  | Code(c) => c.stack
+  | Drv(_) => fail("expected a code slide")
+  };
+};
+
+/* Main arms the save alarm only for is_edit. Each view change must
+   survive that save without adding a step to the program's history. */
+let autosave = () =>
+  Test_SaveLeft.with_clean_store(
+    () =>
+      with_slide("module M = {let a = 1; let b = 2} in M", (m, rows) => {
+        let entry = List.hd_exn(rows);
+        let body = Option.value_exn(entry.body);
+        let a = List.hd_exn(entry.children).id;
+        let b = List.last_exn(entry.children).id;
+        let actions: list(CellStack.action) = [
+          Zoom(body),
+          Open(a),
+          Open(b),
+          Close(a),
+          Join,
+          ZoomOut,
+          Open(entry.id),
+          Join,
+        ];
+        let one = (m, action) => {
+          let u = Frames.update(m, act(action));
+          let after = Frames.finish(u);
+          if (u.is_edit) {
+            Editors.Store.save(~autosave=true, after.current.editors);
+          };
+          let previous = saved(after);
+          let state = (s: CellStack.t) => (s.zoom, s.ids);
+          check(
+            bool,
+            "view changed",
+            false,
+            Poly.equal(state(stack(m)), state(stack(after))),
+          );
+          check(
+            bool,
+            "saved " ++ CellStack.show_action(action),
+            true,
+            Poly.equal(state(stack(after)), state(previous)),
+          );
+          check(int, "no program undo step", 0, U.undo_len(after));
+          after;
+        };
+        ignore(List.fold(actions, ~init=m, ~f=one));
+      }),
+    (),
+  );
+
 let tests = (
   "Module zoom",
   [
@@ -1043,5 +1101,6 @@ let tests = (
     test_case("format only inside the zoom", `Quick, spacing),
     test_case("complete only inside the zoom", `Quick, complete),
     test_case("remove probes only inside the zoom", `Quick, remove_probes),
+    test_case("save zoom, open, close and join", `Quick, autosave),
   ],
 );
