@@ -89,35 +89,12 @@ let at_line_leading_whitespace = (z: Zipper.t): bool =>
     all_white(List.rev(fst(z.relatives.siblings)));
   };
 
-/* Backspace inverts enter: when the caret sits at first-content (or a
-   blank line's position) with [linebreak ++ spaces*] immediately left
-   of it at its own level, return (space count, linebreak id) — one
-   keystroke then removes the whole indentation AND its linebreak.
-   The consumer gates on the run being no wider than the line's
-   AUTO-INDENT level: spaces the user typed beyond the indent are
-   real material, deleted one per press. */
-let indent_join_run = (z: Zipper.t): option((int, Id.t)) =>
-  if (z.caret != Outer || !List.is_empty(z.selection.content)) {
-    None;
-  } else {
-    let right_is_space =
-      switch (z.relatives.siblings) {
-      | (_, [Piece.Secondary(w), ..._]) => Secondary.is_space(w)
-      | _ => false
-      };
-    if (right_is_space) {
-      None; /* inside the run: normal char-delete */
-    } else {
-      let rec scan = (n, ps: list(Piece.t)) =>
-        switch (ps) {
-        | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
-          scan(n + 1, rest)
-        | [Piece.Secondary(s), ..._] when Secondary.is_linebreak(s) =>
-          Some((n, s.id))
-        | _ => None
-        };
-      scan(0, List.rev(fst(z.relatives.siblings)));
-    };
+/* Backspace joins a visible line at its first content. Extra
+   spaces typed by the user still go one at a time. */
+let indent_join_run = (~program, z: Zipper.t) =>
+  switch (snd(z.relatives.siblings)) {
+  | [Piece.Secondary(w), ..._] when Secondary.is_space(w) => false
+  | _ => Option.exists(Destruct.indentation(~program, z), ~f=snd)
   };
 
 /* Last linebreak (textual order) within a segment, deep */
@@ -397,6 +374,7 @@ let resolve =
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~program,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -406,7 +384,7 @@ let act =
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
   let destruct = d =>
-    Destruct.go(d, z, ~root)
+    Destruct.go(~program, d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -658,24 +636,9 @@ let act =
   | Select(ToggleFocus) => ok(Zipper.toggle_focus(z))
   | Select(SetFocus(d)) => ok(Zipper.set_focus(z, d))
   | Destruct(d) =>
-    let join =
-      switch (d) {
-      | Local(Left, ByChar) when settings.indentation_ux =>
-        switch (indent_join_run(z)) {
-        | Some((n, lb_id)) =>
-          /* width gate: see indent_join_run */
-          let level =
-            Indentation.level_of(
-              ~target_id=lb_id,
-              Zipper.unselect_and_zip(z),
-            );
-          n <= level ? Some(n) : None;
-        | None => None
-        }
-      | _ => None
-      };
-    switch (join) {
-    | Some(_) =>
+    switch (d) {
+    | Local(Left, ByChar)
+        when settings.indentation_ux && indent_join_run(~program, z) =>
       /* indentation + linebreak go in one action (one undo step).
          Adaptive: destruct's own whitespace cleanup can consume more
          than one piece per call, so re-inspect the left neighbor each
@@ -687,7 +650,8 @@ let act =
             ? `Space : Secondary.is_linebreak(w) ? `Linebreak : `Other
         | _ => `Other
         };
-      let delete_space = z => Destruct.go(d, z, ~root) |> Option.map(~f=fst);
+      let delete_space = z =>
+        Destruct.go(~program, d, z, ~root) |> Option.map(~f=fst);
       let rec del_run = (~fuel=10000, z) =>
         fuel <= 0
           ? Some(z)
@@ -700,7 +664,7 @@ let act =
             }
           );
       del_run(z) |> return(Cant_destruct);
-    | None =>
+    | _ =>
       let comment_join =
         switch (d, settings.indentation_ux, comment_indent_prefix(z)) {
         | (Local(Left, ByChar), true, Some((prefix, spaces, suffix))) =>
@@ -729,7 +693,7 @@ let act =
       | Some(z) => ok(z)
       | None => destruct(d)
       };
-    };
+    }
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
@@ -1041,11 +1005,12 @@ let go =
     switch (scope) {
     | None => (root, syntax, state.zipper)
     | Some({ sort, layout, view, _ }) =>
-      /* Probe ranges come from whole terms, including continuations.
-         The indicated token still comes from the visible editor. */
+      /* Probe ranges and comment columns belong to the whole program.
+         The indicated token and deletion range still come from the pane. */
       let layout =
         switch (a) {
-        | Probe(_) => syntax
+        | Probe(_)
+        | Destruct(_) => syntax
         | _ => layout
         };
       let view =
@@ -1054,9 +1019,10 @@ let go =
       (sort, layout, view);
     };
   let (a, z) = resolve(~settings, ~root=sort, a, view);
-  let reformat =
-    reformat(~settings, a, Option.is_some(scope) ? state.zipper : z);
+  let program = Option.is_some(scope) ? state.zipper : z;
+  let reformat = reformat(~settings, a, program);
   act(
+    ~program,
     ~settings,
     ~statics,
     ~syntax=layout,

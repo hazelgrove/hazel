@@ -1218,6 +1218,30 @@ let nested_folds = () =>
     );
   });
 
+/* Hidden braces affect the indentation level of a visible line.
+   Only a visible line break can be consumed. */
+let backspace = (members, member, by, ()) => {
+  let source = OutlineHarness.seg("module M = {" ++ members ++ "} in M");
+  let entry = List.hd_exn(Outline.build(Outline.create(), source));
+  let (body, z) = enter(page(source), entry);
+  let (id, here) = member ? open_one(z, entry) : (body, z);
+  let at = Util.Point.mk(~row=1, ~col=2);
+  let plain = key(page(source), Move(Point(at, None)));
+  let pane = click(here, id, 1, 2);
+  same_editor("placement", source, plain, pane);
+  let erase = m => key(m, Destruct(Local(Left, by)));
+  let expected = erase(plain);
+  check(
+    bool,
+    "a visible indent was removed",
+    false,
+    String.equal(U.text_of(plain), U.text_of(expected)),
+  );
+  let actual = erase(pane);
+  same_editor("Backspace", source, expected, actual);
+  check(bool, "kept the zoom", true, inside(actual, body));
+};
+
 /* Count the refresh after inserting a digit in the first member.
    Also stress the distribution of marks with one of each per item. */
 module Refresh = {
@@ -1495,6 +1519,31 @@ let tests = (
       "refresh after an edit among 1000",
       `Slow,
       Refresh.counts(1000),
+    ),
+    test_case(
+      "backspace at the first member",
+      `Quick,
+      backspace("\n  let x = 1", false, ByChar),
+    ),
+    test_case(
+      "backspace in the open member",
+      `Quick,
+      backspace("\n  let x = 1", true, ByChar),
+    ),
+    test_case(
+      "one indent unit in the zoom",
+      `Quick,
+      backspace("\n  let x = 1", false, BySmart),
+    ),
+    test_case(
+      "comment indentation in the zoom",
+      `Quick,
+      backspace("#x\n  y# let x = 1", false, ByChar),
+    ),
+    test_case(
+      "indent before an empty body",
+      `Quick,
+      backspace("\n  ", false, ByChar),
     ),
   ],
 );
