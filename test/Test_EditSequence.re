@@ -1490,6 +1490,38 @@ let livelit_comment =
     },
   );
 
+/* A result can have a float where the source has an integer slider. */
+let promoted_slider =
+  Alcotest.test_case(
+    "The slider displays the literal in the result",
+    `Quick,
+    () => {
+      let has = (kind, z) =>
+        Segment.exists_deep(
+          Zipper.zip(z),
+          ~f=
+            fun
+            | Projector(p) => ProjectorCore.Kind.equal(p.kind, kind)
+            | _ => false,
+        );
+      run(
+        ~attempt=_ => (),
+        ~evaluate=evaluate_scratch,
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            Alcotest.(check(bool))("source", true, has(Slider, zipper(m)));
+            Alcotest.(check(bool))(
+              "result",
+              true,
+              Option.exists(shown_result(m), ~f=has(SliderF)),
+            );
+          },
+        [Edit(Paste("^^slider(1)>.="))],
+      );
+    },
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1522,6 +1554,7 @@ let tests = (
     shown_twice,
     recut_caret,
     livelit_comment,
+    promoted_slider,
     ...law(
          ~quick=2,
          ~parts=20,
