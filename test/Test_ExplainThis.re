@@ -2554,10 +2554,94 @@ let deferred_ap_unique_piece_ids = () => {
   );
 };
 
+let string_pattern_markdown = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let render = (info: Info.t) =>
+    switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+    | Doc(d) =>
+      Some(
+        ET.mk_explanation(
+          ~globals,
+          ~inject=_ => Ui_effect.Ignore,
+          d.group.id,
+          d.form.id,
+          d.explanation,
+          docs,
+        )
+        |> fst
+        |> H.unsafe_convert_exn
+        |> H.inner_text,
+      )
+    | Prose(_)
+    | Markdown(_)
+    | NoDoc
+    | DrvSyntax(_) => None
+    };
+  let check_case = (src, expected_literal, pred) => {
+    let texts =
+      info_map_of(src)
+      |> Id.Map.data
+      |> List.filter_map(~f=info => pred(info) ? render(info) : None);
+    Alcotest.(check(bool))(src ++ " rendered", false, List.is_empty(texts));
+    List.iter(
+      texts,
+      ~f=txt => {
+        Alcotest.(check(bool))(
+          src ++ " shows quoted literal " ++ expected_literal ++ ": " ++ txt,
+          true,
+          String.is_substring(txt, ~substring=expected_literal),
+        );
+        Alcotest.(check(bool))(
+          src ++ " has no unparsed asterisks: " ++ txt,
+          false,
+          String.contains(txt, '*'),
+        );
+      },
+    );
+  };
+  let is_fun_or_let =
+    fun
+    | Info.InfoExp({ user_term: { term: Fun(_) | Let(_), _ }, _ }) => true
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | InfoLabel(_)
+    | Secondary(_) => false;
+  let is_str_pat =
+    fun
+    | Info.InfoPat({ user_term: { term: Atom(String(_)), _ }, _ }) => true
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | InfoLabel(_)
+    | Secondary(_) => false;
+  check_case("fun \"\" -> 1", "\"\"", is_fun_or_let);
+  check_case("let \"\" = \"\" in 1", "\"\"", is_fun_or_let);
+  check_case("case \"\" | \"\" => 1 | _ => 2 end", "\"\"", is_str_pat);
+  check_case("fun \"a`b\" -> 1", "\"a`b\"", is_fun_or_let);
+  check_case("let \"a``b\" = \"\" in 1", "\"a``b\"", is_fun_or_let);
+  check_case("case \"\" | \"a`b\" => 1 | _ => 2 end", "\"a`b\"", is_str_pat);
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "string patterns quote empty strings and backticks safely in Markdown",
+      `Quick,
+      string_pattern_markdown,
+    ),
     Alcotest.test_case(
       "DeferredApExp syntactic form has unique piece IDs",
       `Quick,

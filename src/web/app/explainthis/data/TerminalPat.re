@@ -78,9 +78,9 @@ let strlit_pat = (s: string): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Only expressions with value `%s` match the *`%s` pattern*.",
-      s,
-      s,
+      "Only expressions with value %s match the *%s pattern*.",
+      code_string_lit(s),
+      code_string_lit(s),
     ),
   examples: [],
 };

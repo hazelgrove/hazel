@@ -120,6 +120,29 @@ let mk_example = str =>
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
 
+/* Formats a string literal as an inline Markdown code span, picking a
+   backtick fence longer than any run of backticks inside [s]. */
+let code_string_lit = (s: string): string => {
+  let quoted = Token.string_quote(s);
+  let max_run = {
+    let best = ref(0);
+    let cur = ref(0);
+    String.iter(quoted, ~f=c =>
+      if (Char.equal(c, '`')) {
+        incr(cur);
+        if (cur^ > best^) {
+          best := cur^;
+        };
+      } else {
+        cur := 0;
+      }
+    );
+    best^;
+  };
+  let fence = String.make(max_run + 1, '`');
+  fence ++ quoted ++ fence;
+};
+
 /* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for
    more than one) separated by commas, as in a binder list `a1, a2` or an
    argument list `T1, T2`; returns the segment and the placeholders. */
