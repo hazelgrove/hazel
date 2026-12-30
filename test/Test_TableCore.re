@@ -170,6 +170,19 @@ let splice_tests = [
       let cells = Segment.direct_splices(syntax);
       check(int, "two cells per row", 24, List.length(cells));
       let first = List.hd_exn(cells);
+      let last = List.last_exn(cells);
+      let measure = (id): Util.Size.t => {
+        width:
+          Util.Id.equal(first.id, id)
+            ? 12 : Util.Id.equal(last.id, id) ? 20 : 1,
+        height: 1,
+      };
+      check(
+        int,
+        "widest cells in different rows, plus margins, padding and frame",
+        12 + 20 + 2 * (2 + 3) + 4,
+        TableProj.M.placeholder(model, info, measure).horizontal,
+      );
       let run = (height, expected) => {
         let size = (id): Util.Size.t => {
           width: 1,

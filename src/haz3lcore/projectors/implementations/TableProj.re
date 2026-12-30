@@ -134,6 +134,13 @@ module M: Projector = {
   };
   /* Has no context menu items for its splices yet. */
   let context_actions = (_, _, ~splice as _) => [];
+  let measure = (syntax, rows, splice_size) => {
+    let splices = Segment.index_splices(Segment.direct_splices(syntax));
+    (
+      splices,
+      List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size))),
+    );
+  };
   let placeholder = (_, info, splice_size: View.splice_size) =>
     switch (get(info)) {
     | None =>
@@ -156,28 +163,21 @@ module M: Projector = {
        * cell by 1.6ch on each side, and draws both in a font a little smaller
        * than the editor's. */
       let per_column_padding_chars = 3;
-      let splices =
-        Segment.direct_splices(info.syntax) |> Segment.index_splices;
-      let sizes =
-        List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
+      let (_, sizes) = measure(info.syntax, rows, splice_size);
 
       /* The browser makes each column as wide as its widest cell, which may
        * be in a different row for each. */
-      let content_chars =
-        List.fold(
-          sizes,
-          ~init=List.map(~f=heading_width(info.utility), header),
-          ~f=(widths, row) =>
-          List.mapi(widths, ~f=(i, width) =>
-            switch (List.nth(row, i)) {
-            | Some(size: Util.Size.t) => max(width, size.width)
-            | None => width
-            }
-          )
+      let widths =
+        Array.of_list(List.map(header, ~f=heading_width(info.utility)));
+      let num_cols = Array.length(widths);
+      List.iter(sizes, ~f=row =>
+        List.iteri(row, ~f=(i, size: Util.Size.t) =>
+          if (i < num_cols) {
+            widths[i] = max(widths[i], size.width);
+          }
         )
-        |> List.sum((module Int), ~f=Fn.id);
-
-      let num_cols = List.length(header);
+      );
+      let content_chars = Array.sum((module Int), widths, ~f=Fn.id);
       ProjectorCore.Shape.{
         vertical: Block(block_height(row_heights_of(sizes))),
         horizontal:
@@ -197,10 +197,7 @@ module M: Projector = {
     switch (get(info)) {
     | None => Id.Map.empty
     | Some((_, rows)) =>
-      let splices =
-        Segment.direct_splices(info.syntax) |> Segment.index_splices;
-      let sizes =
-        List.map(rows, ~f=List.map(~f=cell_size(splices, splice_size)));
+      let (splices, sizes) = measure(info.syntax, rows, splice_size);
       let heights = row_heights_of(sizes);
       let block = block_height(heights);
       let scrolled = block < List.sum((module Int), heights, ~f=Fn.id);
