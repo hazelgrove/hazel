@@ -999,7 +999,8 @@ let decide =
             FunctionExp.functions_empty_hole(~pat_id, ~body_id),
           )
         | MultiHole(_)
-        | Invalid(_) =>
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_multi_hole(~pat_id, ~body_id),
@@ -1123,9 +1124,8 @@ let decide =
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
         | Parens(_)
-        | LabelLit(_)
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_) => NoDoc // Stripped by Pat.unannotated above.
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(tup, lab) =>
@@ -1192,7 +1192,8 @@ let decide =
         | EmptyHole =>
           leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
         | MultiHole(_)
-        | Invalid(_) =>
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
         | Wild =>
           leveled(
@@ -1319,10 +1320,9 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | LabelLit(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_) => NoDoc // Stripped by Pat.unannotated above.
         };
       | Theorem(pat, thm, body) =>
         let pat_id = IdTagged.rep_id(pat);

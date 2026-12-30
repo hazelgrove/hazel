@@ -2527,6 +2527,8 @@ let fun_and_let_invalid_pat = () => {
   };
   check_form("fun 1a -> 1", "(FunctionExp MultiHole)");
   check_form("let 1a = 1 in 1", "(LetExp MultiHole)");
+  check_form("fun `x` -> 1", "(FunctionExp MultiHole)");
+  check_form("let `x` = 1 in 1", "(LetExp MultiHole)");
 };
 
 let deferred_ap_unique_piece_ids = () => {
