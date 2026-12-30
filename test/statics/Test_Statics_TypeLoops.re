@@ -441,7 +441,10 @@ let tests = (
                       | Rec(tp, _) =>
                         Option.equal(
                           String.equal,
-                          Option.map(TPat.tyvar_of_utpat(tp), ~f=TyVar.written),
+                          Option.map(
+                            TPat.tyvar_of_utpat(tp),
+                            ~f=TyVar.written,
+                          ),
                           Some(TyVar.written(name)),
                         )
                       | _ => false

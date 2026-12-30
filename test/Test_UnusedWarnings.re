@@ -71,8 +71,7 @@ let collect_all_ids = (exp: Exp.t): Id.Set.t => {
 };
 
 /* Every warning id in Statics.Map.warning_ids belongs to the user term. */
-let warnings_belong_to_user_term =
-    (info_map: Statics.Map.t, exp: Exp.t): bool => {
+let warnings_belong_to_user_term = (info_map: Statics.Map.t, exp: Exp.t): bool => {
   let user_ids = collect_all_ids(exp);
   List.for_all(Statics.Map.warning_ids(info_map), ~f=id =>
     Id.Set.mem(user_ids, id)
@@ -101,10 +100,7 @@ let no_duplicate_warnings_on_a_node = (info_map: Statics.Map.t): bool =>
       || QCheck.Test.fail_reportf(
            "duplicate warnings on %s: %s",
            Id.to_string(id),
-           String.concat(
-             ~sep="; ",
-             List.map(ws, ~f=Warning.show_list_item),
-           ),
+           String.concat(~sep="; ", List.map(ws, ~f=Warning.show_list_item)),
          );
     }
   );
@@ -124,28 +120,33 @@ let gen_binding_case: QCheck.Gen.t(binding_case) =
       };
     let warn_var = !is_wild && !used && !has_hole ? [var] : [];
     oneof_list([
-      /* Plain let */
       {
+        /* Plain let */
+
         src: Printf.sprintf("let %s = 1 in %s", var, body),
         expected_unused: warn_var,
       },
-      /* Singleton-lifted labeled tuple pattern */
       {
+        /* Singleton-lifted labeled tuple pattern */
+
         src: Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body),
         expected_unused: warn_var,
       },
-      /* Function sugar (including curried + return annotation) */
       {
+        /* Function sugar (including curried + return annotation) */
+
         src: Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body),
         expected_unused: warn_var,
       },
-      /* Theorem binder is exempt from unused warnings */
       {
+        /* Theorem binder is exempt from unused warnings */
+
         src: Printf.sprintf("theorem %s = true in %s", var, body),
         expected_unused: [],
       },
-      /* Invalid pattern application head binds nothing (including under theorem) */
       {
+        /* Invalid pattern application head binds nothing (including under theorem) */
+
         src: Printf.sprintf("theorem %s(p) = true in 0", var),
         expected_unused: [],
       },
@@ -158,12 +159,13 @@ let gen_binding_case: QCheck.Gen.t(binding_case) =
           ),
         expected_unused: !used && !has_hole ? ["p"] : [],
       },
-      /* Redundant branch keeps its unused-variable warning once */
       {
+        /* Redundant branch keeps its unused-variable warning once */
+
         src: Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body),
         expected_unused: warn_var,
       },
-    ]);
+    ])
   );
 
 /* UnusedVar warnings match the independent binding/hole specification. */

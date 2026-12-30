@@ -390,19 +390,14 @@ let rec meet_simple = (a: simple_ty, b: simple_ty): option(simple_ty) =>
   | (SInt, SInt) => Some(SInt)
   | (SBool, SBool) => Some(SBool)
   | (SVar(x), SVar(y)) when String.equal(x, y) => Some(SVar(x))
-  | (SList(x), SList(y)) =>
-    Option.map(meet_simple(x, y), ~f=z => SList(z))
+  | (SList(x), SList(y)) => Option.map(meet_simple(x, y), ~f=z => SList(z))
   | (SPair(a1, b1), SPair(a2, b2)) =>
-    Option.map2(
-      meet_simple(a1, a2),
-      meet_simple(b1, b2),
-      ~f=(a, b) => SPair(a, b),
+    Option.map2(meet_simple(a1, a2), meet_simple(b1, b2), ~f=(a, b) =>
+      SPair(a, b)
     )
   | (SArrow(a1, b1), SArrow(a2, b2)) =>
-    Option.map2(
-      meet_simple(a1, a2),
-      meet_simple(b1, b2),
-      ~f=(a, b) => SArrow(a, b),
+    Option.map2(meet_simple(a1, a2), meet_simple(b1, b2), ~f=(a, b) =>
+      SArrow(a, b)
     )
   | _ => None
   };
@@ -457,7 +452,7 @@ let gen_simple = (~vars, fuel): QCheck.Gen.t(simple_ty) =>
         ]);
       };
     };
-    go(fuel);
+    go(fuel)
   );
 
 let gen_poly_and_ana =
@@ -476,12 +471,11 @@ let gen_poly_and_ana =
         (1, gen_simple(~vars=binders, 2)),
       ]);
     let+ ana = gen_simple(~vars=[], 2);
-    (binders, body, ana);
+    (binders, body, ana)
   );
 
 let mk_poly = (binders: list(string), body: simple_ty): Typ.t => {
-  let tps =
-    List.map(binders, ~f=v => TPat.temp(Var(TyVar.of_written(v))));
+  let tps = List.map(binders, ~f=v => TPat.temp(Var(TyVar.of_written(v))));
   let tp =
     switch (tps) {
     | [tp] => tp
@@ -523,12 +517,13 @@ let type_argument_suggestion_law =
     ~count=500,
     "a suggested type argument can actually satisfy the expected type",
     QCheck.make(
-      ~print=((binders, body, ana)) =>
-        Printf.sprintf(
-          "syn=%s, ana=%s",
-          Typ.pretty_print(mk_poly(binders, body)),
-          Typ.pretty_print(simple_to_typ(ana)),
-        ),
+      ~print=
+        ((binders, body, ana)) =>
+          Printf.sprintf(
+            "syn=%s, ana=%s",
+            Typ.pretty_print(mk_poly(binders, body)),
+            Typ.pretty_print(simple_to_typ(ana)),
+          ),
       gen_poly_and_ana,
     ),
     suggestion_fits_ana,

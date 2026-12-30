@@ -1080,8 +1080,10 @@ let gen_binding_program: QCheck.Gen.t(string) =
     let v1 = c1_payload ? Printf.sprintf("%s(%s)", c1, alias_name) : c1;
     let v2 = c2_payload ? Printf.sprintf("%s(Int)", c2) : c2;
     let val_expr =
-      String.equal(use_ctr, c1) && c1_payload
-      || String.equal(use_ctr, c2) && c2_payload
+      String.equal(use_ctr, c1)
+      && c1_payload
+      || String.equal(use_ctr, c2)
+      && c2_payload
         ? Printf.sprintf("%s(1)", use_ctr) : use_ctr;
     let+ body =
       oneof_list([
@@ -1105,7 +1107,7 @@ let gen_binding_program: QCheck.Gen.t(string) =
       v1,
       v2,
       body,
-    );
+    )
   );
 
 let binding_site_law =

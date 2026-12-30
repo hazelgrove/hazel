@@ -225,7 +225,11 @@ let sugar_binds_as_fun =
          )
       && law(
            "statics warnings",
-           List.equal(String.equal, warnings_of(m_sugar), warnings_of(m_fn)),
+           List.equal(
+             String.equal,
+             warnings_of(m_sugar),
+             warnings_of(m_fn),
+           ),
          )
       && law(
            "statics error count",

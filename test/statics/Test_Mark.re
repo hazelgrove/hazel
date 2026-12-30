@@ -273,9 +273,7 @@ let highest_law =
     "highest picks the highest-priority mark in any list",
     QCheck.make(
       ~print=ms => String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
-      QCheck.Gen.(
-        list_size(int_range(1, 8), oneof_list(ordered()))
-      ),
+      QCheck.Gen.(list_size(int_range(1, 8), oneof_list(ordered()))),
     ),
     highest_is_minimum,
   );

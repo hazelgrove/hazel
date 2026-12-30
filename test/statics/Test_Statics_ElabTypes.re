@@ -334,12 +334,15 @@ let rec type_of =
       let ty2 = go(e2);
       one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
-      Option.iter(go(e0), ~f=ty => {
-        let bool_ty = Atom(Bool) |> temp;
-        if (!Typ.is_consistent(Ctx.empty, ty, bool_ty)) {
-          at(e, Types([ty, bool_ty]));
-        };
-      });
+      Option.iter(
+        go(e0),
+        ~f=ty => {
+          let bool_ty = Atom(Bool) |> temp;
+          if (!Typ.is_consistent(Ctx.empty, ty, bool_ty)) {
+            at(e, Types([ty, bool_ty]));
+          };
+        },
+      );
       let ty1 = go(e1);
       let ty2 = go(e2);
       one([ty1, ty2]);
@@ -553,12 +556,15 @@ let rec type_of =
       };
     | Test(e')
     | HintedTest(e', _) =>
-      Option.iter(go(e'), ~f=ty => {
-        let bool_ty = Atom(Bool) |> temp;
-        if (!Typ.is_consistent(Ctx.empty, ty, bool_ty)) {
-          at(e, Types([ty, bool_ty]));
-        };
-      });
+      Option.iter(
+        go(e'),
+        ~f=ty => {
+          let bool_ty = Atom(Bool) |> temp;
+          if (!Typ.is_consistent(Ctx.empty, ty, bool_ty)) {
+            at(e, Types([ty, bool_ty]));
+          };
+        },
+      );
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)

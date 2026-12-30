@@ -7,9 +7,10 @@ let qcheck_statics_does_not_crash =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
-    ignore(statics(exp));
-    true;
-  });
+      ignore(statics(exp));
+      true;
+    },
+  );
 
 /* Statics terminates without raising an exception over every AST constructor,
    including loose rules and module/signature items. */
@@ -578,8 +579,7 @@ let every_error_is_located = (src: string): bool => {
     );
   /* CursorInspector also renders a specific error without falling back to
      the generic "Type error" or "(internal)" placeholder. */
-  let globals =
-    Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
   let inspector_ok =
     List.for_all(cached.error_ids, ~f=id =>
       switch (Statics.Map.lookup(id, info_map)) {
@@ -645,7 +645,7 @@ let gen_error_program: QCheck.Gen.t(string) =
         s => Printf.sprintf("let _ = ^^fold(%s) in 0", s),
         s => Printf.sprintf("(%s) : ?", s),
       ]);
-    wrap(inner);
+    wrap(inner)
   );
 
 let error_place_and_message_laws =
@@ -691,8 +691,11 @@ let use_mode_law =
     ~count=200,
     "use T in e accepts numeric modes (with or without parens) and marks others",
     QCheck.make(
-      ~print=((t, _, p)) =>
-        p ? Printf.sprintf("use (%s) in 1", t) : Printf.sprintf("use %s in 1", t),
+      ~print=
+        ((t, _, p)) =>
+          p
+            ? Printf.sprintf("use (%s) in 1", t)
+            : Printf.sprintf("use %s in 1", t),
       QCheck.Gen.(
         let* (t, valid) =
           oneof_list([
@@ -708,7 +711,7 @@ let use_mode_law =
             ("Int -> Int", false),
           ]);
         let+ parens = bool;
-        (t, valid, parens);
+        (t, valid, parens)
       ),
     ),
     ((t, valid, parens)) => {
@@ -819,7 +822,7 @@ let gen_invalid_form_check: QCheck.Gen.t(rule_check) =
           | _ => false,
         what: "BuiltinError(ArgumentMustBeTuple) on project_labels",
       },
-    ]);
+    ])
   );
 
 let invalid_forms_marked_law =
@@ -951,7 +954,9 @@ f|},
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     ...statics_does_not_crash_full
        @ [
-         QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
+         QCheck_alcotest.to_alcotest(
+           qcheck_undeclared_constructors_are_marked,
+         ),
          qcheck_subexp_synthesis_agrees_disabled,
          qcheck_elab_term_ids_in_user_term_disabled,
        ]
