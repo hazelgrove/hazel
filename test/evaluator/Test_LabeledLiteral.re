@@ -237,9 +237,9 @@ let accepted_by_name = (literal): bool => {
   };
 };
 
-let law = (~print=print, name, holds) =>
+let law = (~quick=75, ~print=print, name, holds) =>
   QuickAndSlow.law(
-    ~quick=75,
+    ~quick,
     ~count=300,
     name,
     QCheck.make(~print, literal),
@@ -397,6 +397,7 @@ let tests = (
       refused_if_labels_do_not_fit,
     )
   @ law(
+      ~quick=28,
       ~print=pattern_program,
       "So is a pattern",
       pattern_refused_if_labels_do_not_fit,

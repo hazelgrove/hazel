@@ -4,9 +4,79 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
+/* A call that reaches every other builtin the named one uses, but for the
+   `reverse` in `sort`, which no call reaches: it is for merging two empty
+   lists. */
+let call_of_builtin = (name: string): string =>
+  switch (name) {
+  | "mem" => "mem([1, 2], 2)"
+  | "flat_map"
+  | "concat_map" => name ++ "([1, 2], fun x -> [x, x])"
+  | "slice" => "slice(1, 3, [10, 20, 30, 40])"
+  | "sort" => "sort(fun (x, y) -> if x < y then Lt else Gt, [3, 1, 2])"
+  | "unique" => "unique([1, 1, 2])"
+  | "group_on_key" => "group_on_key([1, 2, 3], fun x -> x == 2)"
+  | "pivot_table" => {|pivot_table([("r", "c", 1), ("r", "d", 2)], fun (_, c, _) -> c, fun (r, _, _) -> r, fun rows -> rows)|}
+  | _ =>
+    fail("no call that shows what " ++ name ++ " does with other builtins")
+  };
+
 let tests = (
   "Evaluator.Builtins",
   [
+    /* A builtin that refers to one declared after it fails here: its closure
+       binds only builtins before it. One closed over more than it refers to
+       fails too: printing it could then take exponential space. */
+    test_case(
+      "every Hazel builtin is closed over just its free variables", `Quick, () =>
+      List.iter(Builtins.hazel_fns, ~f=({ name, _ }: BuiltinsUtil.hazel_fn) =>
+        switch (Environment.lookup(Builtins.env_init, name)) {
+        | Some(d) =>
+          switch (DHExp.term_of(d)) {
+          | FixF(_, _, Some(env)) =>
+            check(
+              Alcotest.(list(string)),
+              name ++ "'s closure",
+              Language.Exp.free_vars(d),
+              Environment.to_list(env)
+              |> List.map(~f=fst)
+              |> List.sort(~compare=String.compare),
+            )
+          | _ => fail(name ++ " is not a closed fixpoint")
+          }
+        | None => fail(name ++ " is missing from env_init")
+        }
+      )
+    ),
+    /* Issue 2685. */
+    test_case(
+      "a user's names do not change the Hazel builtins that use them",
+      `Quick,
+      () =>
+      List.iter(
+        Builtins.hazel_fns,
+        ~f=({ name, _ }: BuiltinsUtil.hazel_fn) => {
+          let fix = Environment.lookup(Builtins.env_init, name);
+          let used =
+            Option.value_map(fix, ~default=[], ~f=Language.Exp.free_vars);
+          if (!List.is_empty(used)) {
+            let call = call_of_builtin(name);
+            let expected = parse_and_evaluate(call);
+            List.iter(
+              used,
+              ~f=x => {
+                let program = "let " ++ x ++ " = 0 in " ++ call;
+                evaluation_test(
+                  program,
+                  expected,
+                  elaborate(parse_exp(program)),
+                );
+              },
+            );
+          };
+        },
+      )
+    ),
     test_case("Builtin Function application", `Quick, () =>
       evaluation_test(
         "float_of_int(1)",
