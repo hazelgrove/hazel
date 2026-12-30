@@ -545,7 +545,6 @@ let rec bypass_parens_pat = (pat: Pat.t) => {
   | Asc(_) => pat
   };
 };
-
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
@@ -949,7 +948,19 @@ let decide_code =
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
-    | _ => Prose("Signature item")
+    | Sig(SigModule) => message_single(SigModuleDecl.single)
+    | Sig(Invalid | EmptyHole | MultiHole)
+    /* Not classes of a signature item. */
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | MPat(_)
+    | Label(_) => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
@@ -1613,7 +1624,8 @@ let decide_code =
       };
     get_message_exp(term.term);
   | Some(InfoPat({ user_term: term, _ })) =>
-    switch (bypass_parens_pat(term).term) {
+    let pat = bypass_parens_pat(term);
+    switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
@@ -1690,7 +1702,7 @@ let decide_code =
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(bypass_parens_pat(term))) {
+      switch (Pat.ctr_name(x), curried_spine(pat)) {
       | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
       | (None, Some((head, args))) =>
         get_message(
@@ -1710,9 +1722,9 @@ let decide_code =
     | Invalid(_) => Prose("Not a valid pattern")
     | Projector({ kind, _ }, p) => projected(kind, Some(Pat(p)))
     | Parens(_) =>
-      // Shouldn't be hit?
+      /* Already stripped. */
       NoDoc
-    }
+    };
   | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {

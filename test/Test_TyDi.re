@@ -28,7 +28,7 @@ let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
-  let+ z = Buffer.buffer_accept(~ci, z);
+  let+ z = Buffer.buffer_accept(~ci, z, ~root=Exp);
   Test_Editing.printer(z);
 };
 
@@ -432,6 +432,31 @@ let operator_tests = (
       ~name="String concat exact match",
       ~code={|let x : String = "a" ++¦|},
       ~expect=None,
+    ),
+    test_case(
+      "A comma can introduce fields with labels",
+      `Quick,
+      () => {
+        let offered = (src, expected) => {
+          let ci =
+            ci_at_caret(Test_Editing.parse_zipper(src)) |> Option.value_exn;
+          check(
+            bool,
+            src,
+            expected,
+            List.exists(
+              TyDiForms.suggest_operator(ci), ~f=(s: TyDiSuggestion.t) =>
+              String.equal(s.content, ",")
+            ),
+          );
+        };
+        offered("let t : (a=Int, b=Bool) = v¦", true);
+        offered("let t : (Int, b=Bool) = v¦", true);
+        offered("let t : (Int, Bool) = v¦", true);
+        offered("let t : Int = v¦", false);
+        offered("let v¦ : (a=Int, b=Bool) = ? in v", true);
+        offered("let v¦ : Int = ? in v", false);
+      },
     ),
   ],
 );
@@ -1019,16 +1044,26 @@ let ci_sort_tests = (
   ],
 );
 
-/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
-   the typed token. It must not change what set_buffer keeps: the
-   suggestions that start with the token, in order. */
+/* TyDi.suggest(~prefix) skips names that cannot start with the typed token.
+   It must not change what set_buffer keeps: the suggestions that start with
+   the token, in order. The caret is at the `¦`. */
 let prefix_pruning_is_exact = code => {
   /* Read at once, with the caret put at the end: typing it takes longer than
      the suggestions. */
+  let caret = String.substr_index_exn(code, ~pattern="¦");
+  let after = String.drop_prefix(code, caret + String.length("¦"));
   let z =
-    PersistentZipper.of_slide_text(String.chop_suffix_exn(code, ~suffix="¦"))
+    PersistentZipper.of_slide_text(String.prefix(code, caret) ++ after)
     |> PersistentZipper.unpersist(~root=Exp)
-    |> Test_Editing.perform(_, [Action.Move(End)]);
+    |> Test_Editing.perform(
+         _,
+         [
+           Action.Move(End),
+           ...List.init(String.length(after), ~f=_ =>
+                Action.Move(Local(Left, ByChar))
+              ),
+         ],
+       );
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -1066,9 +1101,54 @@ let prefix_pruning_tests = (
           "let x : Bool = Li¦",
           "let x : [Int] = Li¦",
           "let x : Int = 12¦",
+          /* The variable hides the livelit. */
+          "let slider = 1 in let x : Int = ^sl¦",
         ],
       )
     }),
+    test_case(
+      "each kind of name is kept",
+      `Quick,
+      () => {
+        let color = "type Color = + Red + Blue in ";
+        let box = "type Box = + Boxed(Int) in ";
+        List.iter(
+          ~f=
+            ((code, offered)) => {
+              let kept = prefix_pruning_is_exact(code);
+              if (!List.mem(kept, offered, ~equal=String.equal)) {
+                fail(
+                  code
+                  ++ " does not offer "
+                  ++ offered
+                  ++ ", only: "
+                  ++ String.concat(~sep=" ", kept),
+                );
+              };
+            },
+          [
+            ("let number = 1 in let x : Int = nu¦", "number"),
+            (
+              "let foo : Int -> Int = fun x -> x in let y : Int = fo¦",
+              "foo(",
+            ),
+            ("let mm = (`a b`=1) in let x : Int = mm¦", "mm.`a b`"),
+            ("let x : Int = ^sl¦", "^slider"),
+            (color ++ "let c : Color = Re¦", "Red"),
+            (color ++ "let c : poly a -> Color = Re¦", "Red"),
+            (color ++ "let c : [Color] = Re¦", "Red::"),
+            (color ++ "let c : (Color, Int) = Re¦", "Red,"),
+            (box ++ "let b : Box = Bo¦", "Boxed("),
+            (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
+            (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
+            (color ++ "let c : Col¦", "Color"),
+            ("let x : Opt¦", "Option("),
+            (color ++ "let f = fun Re¦ : Color -> 1 in f", "Red"),
+            ("let nu¦ = 1 in number", "number"),
+          ],
+        );
+      },
+    ),
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>
@@ -1142,9 +1222,8 @@ let recursive_call_tests = (
   ],
 );
 
-/* A type binder that reuses a name in scope is renamed with its scope
-   (Typ.unshadow); completion offers the name as written, never the
-   renamed one, which would not parse. */
+/* Statics names a type binder by its site (Typ.bind_tvar); completion offers
+   the name as written, never with the site, which would not parse. */
 let renamed_type_name_tests = (
   "TyDi.RenamedTypeName",
   [

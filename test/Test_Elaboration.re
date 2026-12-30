@@ -10,6 +10,8 @@ let dhexp_typ =
     Equality.(
       equality({
         ...syntactic_settings,
+        /* A binder is named by its place, which an expected term has not. */
+        type_alpha: true,
         ignore_parens: true,
         ignore_projectors: true,
         ignore_unknown_provenance: true,
@@ -482,30 +484,24 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name: string, ~count, exps: QCheck.arbitrary(Exp.t)) =>
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        exps,
-        exp => {
-          let _ = dhexp_of_uexp(exp);
-          true;
-        },
-      ),
+  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
+    QuickAndSlow.law(
+      ~count,
+      ~parts?,
+      name,
+      exps,
+      exp => {
+        let _ = dhexp_of_uexp(exp);
+        true;
+      },
     );
 
-  let skip_known_bug = (message: string, expression: string) =>
-    test_case("Known Bug: " ++ message, `Quick, () => {
-      [@warning "-21"]
-      {
-        let uexp = parse_exp(expression);
-        Alcotest.skip();
-        let _ = dhexp_of_uexp(uexp);
-        ();
-      }
-    });
-  let tests = [
+  /* Elaborates without raising. */
+  let elaborates = (message: string, expression: string) =>
+    test_case(message, `Quick, () =>
+      ignore(dhexp_of_uexp(parse_exp(expression)))
+    );
+  let examples = [
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -724,21 +720,17 @@ module PlainTests = {
         );
       },
     ),
-    /* The definition has one entry, and the type as written two. */
     test_case(
-      "A recursive definition at a type that repeats a label", `Quick, () =>
-      List.iter(
-        [
-          "let x : (y=?, y=?) = typfun ? -> ^x in x",
-          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
-        ],
-        ~f=source =>
+      "Recursive definitions at a type that repeats a label",
+      `Quick,
+      () => {
+        let source = "let (f, g) : (y=Int -> Int, y=Int -> Int) = (fun n -> g(n), fun n -> f(n)) in f";
         switch (dhexp_of_uexp(parse_exp(source)).term) {
         | Let(_, { term: FixF(_), _ }, _) => ()
         /* a recursive let elaborates to this: any other term is a failure */
         | _ => fail("expected a let of a fixpoint: " ++ source)
-        }
-      )
+        };
+      },
     ),
     /* A hole may be filled with anything, also with the labeled tuple. */
     test_case(
@@ -1103,17 +1095,21 @@ in 1|},
     ),
     test_case("Module with sig annotation elaborates labels", `Quick, () =>
       alco_check(
-        {|let m : { let x : Int } = { let x = 1 } in m|},
+        {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
         dhexp_of_uexp(
-          parse_exp({|let m : (x=Int) = (let x = 1 in (x=x)) in m|}),
+          parse_exp(
+            {|let m : (x=Int, y=Bool) = (let x = 1 in let y = true in (x=x, y=y)) in m|},
+          ),
         ),
         dhexp_of_uexp(
-          parse_exp({|let m : { let x : Int } = { let x = 1 } in m|}),
+          parse_exp(
+            {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+          ),
         ),
       )
     ),
     test_case(
-      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      "An equal module signature adds no cast under an ascription (2955/F24)",
       `Quick,
       () => {
         /* The body, `true`, is checked against `B.T` where `B` is the inner
@@ -1173,46 +1169,55 @@ in 1|},
         );
       },
     ),
-    skip_known_bug(
-      "Nontermination in typ normalization",
-      {|type x = x in (([] @ false) @ [] @< Float >) @< x([(())]) > @ case test 0.000006 end:: "f":: ? | B => (())| x => (())| (()) => ?| [] => ?| ? => 12 end|},
+    /* Normalization stops at its cap without raising, so a loop between
+       aliases shows only in the type it leaves. */
+    test_case(
+      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+      alco_check(
+        "(()) @< (rec x -> x) >",
+        parse_exp("(()) @< (rec x -> x) >"),
+        dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+      )
     ),
-    skip_known_bug(
-      "Nontermination in typ normalization (mutually recursive aliases)",
-      "type x = y in type y = x in (()) @< x >",
+    test_case("An alias of an alias of an unbound name", `Quick, () =>
+      alco_check(
+        "the first alias's y is unbound, so both are unknown",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Hole(Invalid("y"))))),
+        dhexp_of_uexp(parse_exp("type x = y in type y = x in (()) @< x >")),
+      )
     ),
-    skip_known_bug(
-      "Invalid typ ap", // TODO https://github.com/hazelgrove/hazel/issues/1625
+    elaborates(
+      "A type applied in a pattern's ascription (#1625)",
       "let [(A: (Bool(Bool))), (_: (String))] = 0 in ()",
     ),
-    skip_known_bug(
-      "Type meet of ap", // TODO https://github.com/hazelgrove/hazel/issues/1625
+    elaborates(
+      "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
-    ),
-    /* Both generators: the full one has every form, and arb_exp makes much
-       larger terms, with labels that meet the variables and one another. */
-    does_not_crash(
-      ~name="Elaboration does not crash",
-      ~count=10000,
-      QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    ),
-    does_not_crash(
-      ~name="Elaboration does not crash on any form",
-      ~count=1000,
-      QCheck_Util.arb_exp_full(),
     ),
     /* `true` makes the pattern refutable: coverage, which must accept the
        `Label` type beside it, skips an irrefutable one. */
-    test_case(
+    elaborates(
       "A quoted label in a refutable let pattern elaborates",
-      `Quick,
-      () => {
-        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
-        let _ = dhexp_of_uexp(uexp);
-        ();
-      },
+      "let (`a`, true) = (x, x) in x",
     ),
   ];
+
+  /* Both generators: the full one has every form, and arb_exp makes much
+     larger terms, with labels that meet the variables and one another. */
+  let tests =
+    examples
+    @ does_not_crash(
+        ~name="Elaboration does not crash",
+        ~count=10000,
+        QCheck_Util.arb_exp(~minimal_idents=true, 50),
+      )
+    @ does_not_crash(
+        ~name="Elaboration does not crash on any form",
+        ~count=1000,
+        /* Building this generator takes longer than drawing the cases. */
+        ~parts=1,
+        QCheck_Util.arb_exp_full(),
+      );
 };
 module MenhirElaborationTests = {
   //dhexp = expected
@@ -1225,7 +1230,7 @@ module MenhirElaborationTests = {
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(
-          MenhirParser.Interface.parse_program(dhexp),
+          Haz3lcore.FastParse.parse_program(dhexp),
         ),
       ),
       dhexp_of_uexp(uexp),
@@ -1258,11 +1263,12 @@ module MenhirElaborationTests = {
       dhexp_of_uexp(bin_op_uexp),
     );
 
-  //Inconsistent branches menhir test
+  /* Inconsistent branches: elaboration puts each under an ascription to
+     an unknown type. */
   let inconsistent_case_menhir_str = "
     case 4 == 3
-    | true => 24
-    | false => false
+    | true => (24 : ?)
+    | false => (false : ?)
     end
 ";
   let inconsistent_case_uexp: Exp.t =
@@ -1273,20 +1279,12 @@ module MenhirElaborationTests = {
       )
     );
 
-  /* Skipped: menhir wraps each match-branch body in Asc(_, Unknown(SynSwitch))
-     where MakeTerm does not, so the two parses are unequal. Same
-     menhir/MakeTerm divergence class as the tests skipped via
-     [skip_menhir_maketerm_equivalent_test] in Test_Menhir.re. */
   let inconsistent_case_menhir = () =>
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      alco_check_menhir(
-        "Inconsistent branches where the first branch is an integer and second branch is a boolean (menhir)",
-        inconsistent_case_menhir_str,
-        inconsistent_case_uexp,
-      );
-    };
+    alco_check_menhir(
+      "Inconsistent branches where the first branch is an integer and second branch is a boolean (menhir)",
+      inconsistent_case_menhir_str,
+      inconsistent_case_uexp,
+    );
 
   //Consistent if statement menhir test
   let consistent_if_uexp: Exp.t = Exp.(if_(bool(false), int(8), int(6)));
@@ -1650,6 +1648,9 @@ module EmbeddedTypes = {
 
 /* Elaborations the runtime can use as they are. */
 module RuntimeSafeElaboration = {
+  /* This file's dhexp_typ, which the next line hides: it also compares the
+     types stored on functions, which elaboration is to give again. */
+  let elaboration = dhexp_typ;
   open Test_Evaluator_Prelude;
   module E = IdTagged.FreshGrammar.Exp;
 
@@ -1716,7 +1717,7 @@ module RuntimeSafeElaboration = {
           List.length(Statics.Map.error_ids(info_map)),
         );
         if (elaborates_to_itself) {
-          check(dhexp_typ, "elaborated again", elab, again);
+          check(elaboration, "elaborated again", elab, again);
         };
       },
     );
@@ -1954,16 +1955,116 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* No parser marks an argument so, and a function applied to it asks for
+     nothing: checked again, the hole it becomes asks for nothing either. */
+  let stray_deferral_as_argument =
+    test_case(
+      "A stray deferral among the arguments leaves no slot open",
+      `Quick,
+      () => {
+        module P = IdTagged.FreshGrammar.Pat;
+        let int_ty = IdTagged.FreshGrammar.Typ.int();
+        let stray = E.deferral(OutsideAp);
+        let ap =
+          E.(
+            deferred_ap(
+              fn(
+                P.tuple([
+                  P.asc(P.var("x"), int_ty),
+                  P.asc(P.var("y"), int_ty),
+                ]),
+                var("x"),
+                None,
+                None,
+              ),
+              [stray, deferral(InAp)],
+            )
+          );
+        let type_in = (info_map, e) =>
+          Typ.show(elaborated_type(info_map, e));
+        let (info_map, elab) = statics_of(ap);
+        let (again, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        check_marks([IsDeferral(OutsideAp)], stray, info_map);
+        switch (DHExp.strip_ascriptions(elab).term) {
+        | DeferredAp(_, [first, _]) =>
+          check(
+            dhexp_typ,
+            "stray argument",
+            E.empty_hole(),
+            TupleEntry.value(first),
+          )
+        | _ => fail("expected a deferred application of two arguments")
+        };
+        let expected =
+          Typ.show(
+            IdTagged.FreshGrammar.Typ.arrow(int_ty, int_ty)
+            |> Typ.all_ids_temp,
+          );
+        check(string, "type", expected, type_in(info_map, ap));
+        check(
+          string,
+          "type when checked again",
+          expected,
+          type_in(again, elab),
+        );
+      },
+    );
+
+  /* A step can leave a constructor pattern under a scrutinee of another type
+     than it was elaborated with. The type it was given then still stands. */
+  let constructor_pattern_keeps_its_type =
+      (~name: string, pat_ty: option(string)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        module E = IdTagged.FreshGrammar.Exp;
+        module P = IdTagged.FreshGrammar.Pat;
+        let typ = (src: string): Typ.t =>
+          switch (elaborate(parse_exp("? : (" ++ src ++ ")")).term) {
+          | Asc(_, t) => t
+          /* the source is an ascription */
+          | _ => fail("expected an ascription")
+          };
+        let elaborated =
+          E.(
+            match(
+              asc(empty_hole(), typ("+ B + C")),
+              [
+                (
+                  P.constructor("B", Some(Option.map(~f=typ, pat_ty))),
+                  int(1),
+                ),
+                (P.wild(), int(2)),
+              ],
+            )
+          );
+        let (_, again) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elaborated);
+        check(elaboration, "elaborated again", elaborated, again);
+      },
+    );
+
   let tests =
-    no_alias_in_any_elaboration
-    @ alias_tests
-    @ [
+    [
       passed_on,
+      stray_deferral_as_argument,
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),
       unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
       unimplemented_builtin(~kind="a constant", "pi"),
-    ];
+      constructor_pattern_keeps_its_type(
+        ~name="A constructor pattern keeps its type when checked again",
+        Some("+ B"),
+      ),
+      constructor_pattern_keeps_its_type(
+        ~name="A free constructor pattern stays free when checked again",
+        None,
+      ),
+    ]
+    @ no_alias_in_any_elaboration
+    @ alias_tests;
 };
 
 let tests = [

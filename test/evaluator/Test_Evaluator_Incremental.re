@@ -1284,6 +1284,30 @@ r + knob|};
   );
 };
 
+/* The `a` of the typfun is known by its place, so a type `a` declared above it
+ * leaves the elaborated term as it was. */
+let test_alias_above_reuses_type_function = () => {
+  let exp1 =
+    parse_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>(3)");
+  let exp2 =
+    Exp.fresh(
+      TyAlias(
+        Var(TyVar.of_written("a")) |> TPat.fresh,
+        Atom(Bool) |> Typ.fresh,
+        exp1,
+      ),
+    );
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("3"), r2);
+  check(
+    bool,
+    "the whole program below is reused",
+    true,
+    directly_reused(Exp.rep_id(exp1), incr2),
+  );
+};
+
 let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
   let src = {|let total = fun n ->
   let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
@@ -2049,6 +2073,26 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Reuse the tuple as a whole. Its child still owns the written id. */
+let test_reuse_lifted_value = () =>
+  List.iter(
+    [
+      "let a : (l=Int) = 1 in 2",
+      "let a : (l=(l=Int)) = 1 in 2",
+      "let a : (l=()) = test true end in 2",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let (_, _, prev) = eval_incr(exp);
+      let edited = replace_int_lit(~from=2, ~to_=3, exp);
+      let tuple = nth_top_level_rhs(0, snd(statics_and_elab(edited)));
+      let (actual, _, incr) = eval_incr(~prev, edited);
+      let (expected, _, _) = eval_incr(edited);
+      check(dhexp_typ, src, expected, actual);
+      check(bool, src, true, directly_reused(Exp.rep_id(tuple), incr));
+    },
+  );
+
 /* A partial application that takes a label is cast to its type, and what is
  * bound is the cast. It has an entry of its own, or everything that uses the
  * function would run again. */
@@ -2400,6 +2444,82 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* Filter the whole scope independently, so even a mistake shared by
+   fresh and extended projections has to agree with the definition. */
+let matches_scope = (names, scope, projected) => {
+  open IncrEval;
+  module M = Util.Maps.StringMap;
+  let used =
+    M.filter_keys(scope, ~f=name =>
+      List.Assoc.mem(names, name, ~equal=String.equal)
+    );
+  let dirty =
+    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
+  let expected =
+    M.map(used, ~f=(p: provenance) =>
+      {
+        ...p,
+        flag: Clean,
+      }
+    );
+  Bool.equal(dirty, is_dirty(projected))
+  && M.equal(Poly.equal, expected, bindings(projected));
+};
+
+let qcheck_dependencies = {
+  open IncrEval;
+  let vars =
+    QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let apply = (init, vars) =>
+    List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
+      Util.Maps.StringMap.set(
+        map,
+        ~key=Int.to_string(n),
+        ~data={
+          source: Id.mk(),
+          path: [],
+          flag: dirty ? Dirty : Clean,
+        },
+      )
+    );
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "A parent projection does not change the dependencies",
+    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
+    ((a, b, keys)) => {
+      let before = apply(empty_reuse_map, a);
+      let next_scopes = [
+        apply(empty_reuse_map, b),
+        apply(before, b),
+        Util.Maps.StringMap.remove(before, "0"),
+      ];
+      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
+      let check = matches_scope(names);
+      /* A name missing through one extension may be bound at the next. */
+      List.for_all(
+        [0, 1, 2],
+        ~f=n => {
+          let tail = project(~parent=None, before, List.drop(names, n));
+          let extended = project(~parent=Some(tail), before, names);
+          check(before, extended)
+          && List.for_all(
+               next_scopes,
+               ~f=now => {
+                 let fresh = project(~parent=None, now, names);
+                 let after = parent =>
+                   project(~parent=Some(parent), now, names);
+                 check(now, fresh)
+                 && check(now, after(tail))
+                 && check(now, after(extended));
+               },
+             );
+        },
+      );
+    },
+  );
+};
+
 /* A comparison that remembers answers what `with_annotations(syntactic)` does,
    which lists all annotations instead of comparing each at its term, whatever it
    was asked before. The programs are versions of one, so that expressions in
@@ -2477,65 +2597,92 @@ let qcheck_remembering_equality_agrees = {
     ignore(visit(None));
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
-  QuickAndSlow.law(
-    ~quick=200,
-    ~count=2000,
-    "Remembering comparisons does not change an answer",
-    /* Small, so that there can be many: the rarer sorts of term need that, and
-       the time grows with the square of the size. */
+  let agrees = ((e, t, n)) => {
+    let e = Exp.fresh(Asc(e, t));
+    let versions =
+      [Exp.map_term(e)]
+      @ List.filter_map(
+          [
+            `Hole,
+            `Paren,
+            `Plus,
+            `Exp,
+            `Pat,
+            `Typ,
+            `TPat,
+            `Rul,
+            `Mod,
+            `Sig,
+            `MPat,
+            `Label,
+          ],
+          ~f=kind =>
+          change_nth(n, kind, e)
+        );
+    let same = Equality.syntactic_with_annotations_remembering();
+    let listing = Equality.(with_annotations(syntactic));
+    let agree = (same, listing, xs, ys) =>
+      List.for_all(xs, ~f=x =>
+        List.for_all(ys, ~f=y =>
+          !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+          || Bool.equal(same(x, y), listing(x, y))
+        )
+      );
+    let (exps, typs) = terms(e);
+    List.for_all(
+      versions,
+      ~f=version => {
+        let (exps', typs') = terms(version);
+        agree(same.exp, listing.exp, exps, exps')
+        && agree(same.exp, listing.exp, exps', exps)
+        && agree(same.typ, listing.typ, typs, typs')
+        && agree(same.typ, listing.typ, typs', typs);
+      },
+    );
+  };
+  let cases = size =>
     QCheck.(
       triple(
-        QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
+        QCheck_Util.arb_exp_full(~size, ~fuel=2, ~loose_rules=true, ()),
         /* So few of the expressions have a type that some of its forms would
            hardly be drawn. */
-        QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
+        QCheck_Util.arb_typ_full(~size, ~fuel=2, ()),
         nat_small,
       )
-    ),
-    ((e, t, n)) => {
-      let e = Exp.fresh(Asc(e, t));
-      let versions =
-        [Exp.map_term(e)]
-        @ List.filter_map(
-            [
-              `Hole,
-              `Paren,
-              `Plus,
-              `Exp,
-              `Pat,
-              `Typ,
-              `TPat,
-              `Rul,
-              `Mod,
-              `Sig,
-              `MPat,
-              `Label,
-            ],
-            ~f=kind =>
-            change_nth(n, kind, e)
-          );
-      let same = Equality.syntactic_with_annotations_remembering();
-      let listing = Equality.(with_annotations(syntactic));
-      let agree = (same, listing, xs, ys) =>
-        List.for_all(xs, ~f=x =>
-          List.for_all(ys, ~f=y =>
-            !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
-            || Bool.equal(same(x, y), listing(x, y))
-          )
-        );
-      let (exps, typs) = terms(e);
-      List.for_all(
-        versions,
-        ~f=version => {
-          let (exps', typs') = terms(version);
-          agree(same.exp, listing.exp, exps, exps')
-          && agree(same.exp, listing.exp, exps', exps)
-          && agree(same.typ, listing.typ, typs, typs')
-          && agree(same.typ, listing.typ, typs', typs);
-        },
-      );
-    },
-  );
+    );
+  let members = {
+    MenhirParser.AST.(
+      QCheck.(
+        triple(
+          QCheck_Util.core_exps(
+            make(gen_module_member(~size=2, ~fuel=1, ())),
+          ),
+          QCheck_Util.core_typs(
+            make(gen_signature_member(~size=2, ~fuel=1, ())),
+          ),
+          nat_small,
+        )
+      )
+    );
+  };
+  let name = "Remembering comparisons does not change an answer";
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=2000,
+    ~slow_cases=cases(8),
+    name,
+    /* Comparing all descendants is quadratic. */
+    cases(2),
+    agrees,
+  )
+  /* The generated programs rarely have a member of either sort. */
+  @ QuickAndSlow.law(
+      ~quick=50,
+      ~count=200,
+      name ++ " for module and signature items",
+      members,
+      agrees,
+    );
 };
 
 let parse_completed = (src: string): Exp.t =>
@@ -3224,7 +3371,7 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
-    edited,
+    written_ids(edited),
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -3250,7 +3397,7 @@ let test_same_samples_of_functions = () => {
     switch (
       check_same_samples(
         "samples",
-        edited,
+        written_ids(edited),
         samples(edited_elab, edited_info_map),
         before,
       )
@@ -3286,6 +3433,88 @@ let test_same_samples_of_functions = () => {
       "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
     ),
   );
+};
+
+/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+let bare_function =
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
+let closed = (value, body) =>
+  IdTagged.FreshGrammar.(
+    Exp.closure(Environment.of_list([("x", Exp.int(value))]), body)
+  );
+
+/* The comparison itself, of values that the evaluator makes in different ways */
+let same_value = (e1, e2) => value_comparison().equal(e1, e2);
+let test_same_value = () => {
+  let expect = (msg, same, e1, e2) => {
+    check(bool, msg, same, same_value(e1, e2));
+    check(bool, msg ++ ", the other way round", same, same_value(e2, e1));
+  };
+  let with_own = closed(1, bare_function);
+  let pair = (e1, e2) => IdTagged.FreshGrammar.Exp.tuple([e1, e2]);
+  expect("without a closure", false, bare_function, with_own);
+  expect(
+    "under a closure, with and without its own",
+    true,
+    with_own,
+    closed(1, with_own),
+  );
+  expect(
+    "under a closure, with another value in its own",
+    false,
+    with_own,
+    closed(1, closed(2, bare_function)),
+  );
+  expect(
+    "one of two, with another value in its own",
+    false,
+    closed(1, pair(bare_function, bare_function)),
+    closed(1, pair(closed(2, bare_function), bare_function)),
+  );
+  expect(
+    "both in a closure, or each in its own",
+    true,
+    closed(1, pair(bare_function, bare_function)),
+    pair(with_own, with_own),
+  );
+  /* A derivation term reads the names that it quotes. */
+  let quoting =
+    IdTagged.FreshGrammar.Exp.(
+      fn(
+        IdTagged.FreshGrammar.Pat.var("n"),
+        Exp.fresh(DrvQuote(Exp(Drv.Exp.fresh(Quote("x"))), Exp)),
+        None,
+        None,
+      )
+    );
+  expect(
+    "a quoted name with the same value",
+    true,
+    closed(1, quoting),
+    closed(1, quoting),
+  );
+  expect(
+    "a quoted name with another value",
+    false,
+    closed(1, quoting),
+    closed(2, quoting),
+  );
+  /* Each function reads the one before it twice, so there are 2^60 ways down. */
+  let rec nested = depth =>
+    depth == 0
+      ? with_own
+      : IdTagged.FreshGrammar.(
+          Exp.closure(
+            Environment.of_list([("x", nested(depth - 1))]),
+            Exp.fn(
+              Pat.var("n"),
+              Exp.tuple([Exp.var("x"), Exp.var("x")]),
+              None,
+              None,
+            ),
+          )
+        );
+  expect("closures within closures", true, nested(60), nested(60));
 };
 
 /* A module's id is on the tuple of its members, whose names are bound inside
@@ -3915,6 +4144,11 @@ let tests = (
       test_same_samples_of_functions,
     ),
     test_case(
+      "Functions are the same if they read the same values",
+      `Quick,
+      test_same_value,
+    ),
+    test_case(
       "With all probes on, a probe of its own gets its bindings",
       `Quick,
       test_own_probe_gets_bindings_with_all_probes,
@@ -4234,6 +4468,11 @@ let tests = (
       test_inner_recursive_let_does_not_depend_on_shadowed_outer,
     ),
     test_case(
+      "TYPE VARIABLES: a type declared above does not redo a type function of a variable of its name",
+      `Quick,
+      test_alias_above_reuses_type_function,
+    ),
+    test_case(
       "THREE-RUN: leftmost `1+2` reuses on run 3 (1+2+3+4 -> 1+2+3+5 -> 1+2+4+5)",
       `Quick,
       test_three_run_leftmost_binop_reuses_on_run3,
@@ -4262,6 +4501,11 @@ let tests = (
       "The entry of a cast is that of the term it is around",
       `Quick,
       test_cast_has_the_entry_of_its_term,
+    ),
+    test_case(
+      "An edit beside a lifted value reuses the whole tuple",
+      `Quick,
+      test_reuse_lifted_value,
     ),
     test_case(
       "What uses a partial application that is cast is reused",
@@ -4388,5 +4632,6 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
-  @ qcheck_remembering_equality_agrees,
+  @ qcheck_remembering_equality_agrees
+  @ qcheck_dependencies,
 );

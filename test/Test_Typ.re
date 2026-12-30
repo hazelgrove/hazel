@@ -809,7 +809,7 @@ let up_to_aliases_tests = {
 
 let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let unshadow_tests = {
+let bind_tvar_tests = {
   let written = TyVar.of_written;
   /* [in_term]: the binder's name in the term, by default as written. */
   let abstract =
@@ -818,6 +818,7 @@ let unshadow_tests = {
     in_term:
       Option.value(in_term, ~default=TyVar.of_written(TyVar.written(name))),
     id,
+    written_at: IdTagged.place_of_id(id),
     kind: Abstract,
     typ_kind: TypKind.Type,
   };
@@ -879,29 +880,84 @@ let unshadow_tests = {
     );
   };
   (
-    "Typ.unshadow",
+    "Typ.bind_tvar",
     [
-      test_case("a name not in scope binds as written", `Quick, () =>
-        check(option(tyvar), "T", None, Typ.unshadow(Ctx.empty, t))
-      ),
       test_case(
-        "a name in scope is renamed, keeping only its written name",
+        "a binder is named by its site",
         `Quick,
         () => {
-          let r = Option.value_exn(Typ.unshadow(in_scope([t]), t));
-          check(bool, "not the written name", false, TyVar.equal(r, t));
-          check(string, "written", "T", TyVar.written(r));
-          check(option(string), "as written", None, TyVar.as_written(r));
+          let tp = Var(t) |> TPat.fresh;
+          let (ctx, name, bound) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(bool, "not the written name", false, TyVar.equal(name, t));
+          check(string, "written", "T", TyVar.written(name));
+          check(option(string), "as written", None, TyVar.as_written(name));
+          check(
+            option(tyvar),
+            "the pattern names it",
+            Some(name),
+            TPat.tyvar_of_utpat(bound),
+          );
+          check(bool, "bound", true, Ctx.is_abstract(ctx, name));
+          check(bool, "T is not", false, Ctx.is_abstract(ctx, t));
         },
       ),
       test_case(
-        "the renaming is none ctx binds",
+        "two binders of one written name are different variables",
         `Quick,
         () => {
-          let r1 = Option.value_exn(Typ.unshadow(in_scope([t]), t));
-          let r2 = Option.value_exn(Typ.unshadow(in_scope([t, r1]), t));
-          check(bool, "not T", false, TyVar.equal(r2, t));
-          check(bool, "not the first renaming", false, TyVar.equal(r2, r1));
+          let bind = ctx => {
+            let (ctx, name, _) =
+              Typ.bind_tvar(ctx, ~name=t, Var(t) |> TPat.fresh, Abstract);
+            (ctx, name);
+          };
+          let (ctx, outer) = bind(Ctx.empty);
+          let (ctx, inner) = bind(ctx);
+          check(bool, "apart", false, TyVar.equal(outer, inner));
+          check(
+            bool,
+            "outer still bound",
+            true,
+            Ctx.is_abstract(ctx, outer),
+          );
+          check(
+            typ,
+            "T is the inner one",
+            var(inner),
+            Typ.resolve_vars(ctx, var(t)),
+          );
+        },
+      ),
+      test_case(
+        "one binder bound again is the same variable",
+        `Quick,
+        () => {
+          let tp = Var(t) |> TPat.fresh;
+          let (_, first, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          let (_, again, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(tyvar, "same", first, again);
+        },
+      ),
+      test_case(
+        "a binder captures nothing Typ.subst puts under it",
+        `Quick,
+        () => {
+          let x = written("X");
+          check(
+            typ,
+            "poly T/1 -> T -> T/1",
+            poly(renamed("T", 1), bound => arrow(var(t), bound)),
+            Typ.subst(
+              var(t),
+              Var(x) |> TPat.temp,
+              Typ.resolve_vars(
+                in_scope([x]),
+                poly(t, bound => arrow(var(x), bound)),
+              ),
+            ),
+          );
         },
       ),
       test_case(
@@ -1091,6 +1147,99 @@ let unshadow_tests = {
         },
       ),
       test_case(
+        "Typ.resolve_vars goes through an expression in a type once in a scope",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let proof = x => Typ.fresh(ProofOf(E.asc(E.int(1), var(x))));
+          let same_exp = (t1: Typ.t, t2: Typ.t) =>
+            switch (t1.term, t2.term) {
+            | (ProofOf(e1), ProofOf(e2)) => phys_equal(e1, e2)
+            | _ => false
+            };
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let (ctx1, ctx2) = (in_scope([t1]), in_scope([t2]));
+          let written = proof(t);
+          let resolved = Typ.resolve_vars(ctx1, written);
+          check(typ, "under T/1", proof(t1), resolved);
+          let with_variable =
+            Ctx.extend(
+              ctx1,
+              VarEntry({
+                name: "x",
+                id: Id.mk(),
+                typ: var(t1),
+                custom_statics: None,
+              }),
+            );
+          List.iter([written, resolved], ~f=ty =>
+            check(
+              bool,
+              "again, below a variable: the same object",
+              true,
+              same_exp(resolved, Typ.resolve_vars(with_variable, ty)),
+            )
+          );
+          check(
+            typ,
+            "under T/2",
+            proof(t2),
+            Typ.resolve_vars(ctx2, written),
+          );
+        },
+      ),
+      test_case(
+        "Typ.resolve_vars leaves an expression in a type hole its own names",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let hole = (x, inner) =>
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(
+                      E.tuple([
+                        E.asc(E.int(1), var(x)),
+                        E.ty_alias(
+                          TPat.fresh(Var(t)),
+                          Typ.fresh(Atom(Bool)),
+                          E.asc(E.int(1), var(inner)),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          /* Typ.fast_equal takes all holes for equal. */
+          let names = (ty: Typ.t) => {
+            let found = ref([]);
+            ignore(
+              Typ.map_term(
+                ~f_typ=
+                  (continue, ty) => {
+                    switch (ty.term) {
+                    | Var(x) => found := [x, ...found^]
+                    | _ => ()
+                    };
+                    continue(ty);
+                  },
+                ty,
+              ): Typ.t,
+            );
+            List.rev(found^);
+          };
+          let t1 = renamed("T", 1);
+          check(
+            list(tyvar),
+            "T outside of `type T`, and in it",
+            names(hole(t1, t)),
+            names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
+          );
+        },
+      ),
+      test_case(
         "a renamed name is shown as written",
         `Quick,
         () => {
@@ -1111,7 +1260,7 @@ let unshadow_tests = {
         },
       ),
       test_case(
-        "a name a binder inside the type shadows is tagged, the binder is not",
+        "a name a binder inside the type shadows has a prime, the binder has not",
         `Quick,
         () => {
           let (outer, inner, use) = (Id.mk(), Id.mk(), Id.mk());
@@ -1127,7 +1276,7 @@ let unshadow_tests = {
           check(
             list(option(string)),
             "T's binder, T/1's binder, T under it",
-            [Some("T"), Some("T"), Some("T~" ++ Id.str3(outer))],
+            [Some("T"), Some("T"), Some("T'")],
             shown_at([outer, inner, use], ty),
           );
         },
@@ -1196,7 +1345,7 @@ let unshadow_tests = {
         },
       ),
       test_case(
-        "a type variable is linked to its binder in the type, else in ctx",
+        "a type variable is linked to its binder in ctx, and not to one in the type",
         `Quick,
         () => {
           let (outer, inner) = (Id.mk(), Id.mk());
@@ -1216,7 +1365,7 @@ let unshadow_tests = {
           check(
             list(option(testable_id)),
             "T, B, U, U's binder",
-            [Some(outer), None, Some(inner), Some(inner)],
+            [Some(outer), None, None, None],
             sites_at(~ctx, [use_t, use_b, use_u, inner], ty),
           );
         },
@@ -1251,7 +1400,7 @@ let unshadow_tests = {
         },
       ),
       test_case(
-        "sibling binders of one name each link as their own and show as written",
+        "sibling binders of one name each show as written, and link nowhere",
         `Quick,
         () => {
           let outer = Id.mk();
@@ -1266,8 +1415,8 @@ let unshadow_tests = {
             |> Typ.temp;
           check(
             list(option(testable_id)),
-            "each use, its own binder",
-            [Some(first), Some(second)],
+            "each use",
+            [None, None],
             sites_at(~ctx, [use_first, use_second], ty),
           );
           check(
@@ -1300,6 +1449,57 @@ let unshadow_tests = {
         },
       ),
       test_case(
+        "a binder whose id is lost takes no primes from its own variable",
+        `Quick,
+        () => {
+          let a = TyVar.of_written("a");
+          let binder = x => (Var(x): TPat.term) |> TPat.temp;
+          let ctx = Typ.bind_apart(Ctx.empty, binder(a));
+          let use = Id.mk();
+          let ty =
+            Typ.temp(
+              Poly(
+                binder(a),
+                Typ.temp(Poly(binder(renamed("a", 1)), var_at(use, a))),
+              ),
+            );
+          let (_, shown) = Typ.show_vars_in(~ctx, [ty], ty);
+          check(
+            option(string),
+            "the outer a under the inner",
+            Some("'"),
+            Option.bind(Id.Map.find(shown, use), ~f=(var: Typ.shown_var) =>
+              var.tag
+            ),
+          );
+        },
+      ),
+      test_case(
+        "variables that nothing binds are read in their own type",
+        `Quick,
+        () => {
+          let pair = (x, y) =>
+            Typ.temp(Arrow(var_at(Id.mk(), x), var_at(Id.mk(), y)));
+          let implicit = () => TyVar.at("a", Binder(Id.mk_implicit()));
+          let tags = (tys, ty) => {
+            let (_, shown) = Typ.show_vars_in(~ctx=Ctx.empty, tys, ty);
+            Id.Map.data(shown)
+            |> List.map(~f=(var: Typ.shown_var) =>
+                 Option.value(var.tag, ~default="")
+               )
+            |> List.sort(~compare=String.compare);
+          };
+          let (two, a) = (pair(implicit(), implicit()), implicit());
+          let one = pair(a, a);
+          check(
+            list(list(string)),
+            "two in a type, and one beside them",
+            [["'", "''"], ["", ""]],
+            [tags([two], two), tags([two, one], one)],
+          );
+        },
+      ),
+      test_case(
         "types shown together tag their sites apart from each other's",
         `Quick,
         () => {
@@ -1320,6 +1520,42 @@ let unshadow_tests = {
             "each type's use, a tag of its own",
             [Some("~5b7a"), Some("~5b7c")],
             [shown(ty1, use_first), shown(ty2, use_second)],
+          );
+        },
+      ),
+      test_case(
+        "show_vars_in tags the shadowed variables of a signature's items",
+        `Quick,
+        () => {
+          let ctx = twice_shadowed;
+          let (use_let, use_other) = (Id.mk(), Id.mk());
+          let sig_ty =
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(
+                      Asc(Pat.fresh(Var("x")), var_at(use_let, t)),
+                    ),
+                  ),
+                ),
+                Sig.fresh(
+                  SigModule(
+                    MPat.fresh(
+                      Asc(
+                        MPat.fresh(Var("M")),
+                        var_at(use_other, renamed("T", 1)),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            );
+          check(
+            list(option(string)),
+            "shadowed uses",
+            [Some("T~5b7a"), Some("T~5b7c")],
+            shown_at(~ctx, [use_let, use_other], sig_ty),
           );
         },
       ),
@@ -1397,6 +1633,59 @@ let unshadow_tests = {
             [Some("T'"), Some("T''")],
             shown_at([first, second], ty),
           );
+          check(
+            list(option(string)),
+            "none that makes a name there",
+            [Some("T''")],
+            shown_at(
+              [first],
+              Prod([
+                Unlabeled(lost(first)),
+                Unlabeled(var(written("T'"))),
+              ])
+              |> Typ.temp,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "variables of two inserted binders for one name have one site, and a tag each",
+        `Quick,
+        () => {
+          let place = Id.mk();
+          let inserted = (salt, x) =>
+            IdTagged.mk_internal(
+              [Id.derive_implicit(~salt, place), place],
+              Var(x): TPat.term,
+            );
+          let ctx =
+            Typ.bind_binders(
+              Ctx.empty,
+              [inserted("outer", t), inserted("inner", renamed("T", 1))],
+            )
+            |> Ctx.extend_tvar(_, abstract(renamed("T", 2)));
+          let (first, second, again) = (Id.mk(), Id.mk(), Id.mk());
+          let uses = [first, second, again];
+          let ty =
+            Prod([
+              Unlabeled(var_at(first, t)),
+              Unlabeled(var_at(second, renamed("T", 1))),
+              Unlabeled(var_at(again, t)),
+            ])
+            |> Typ.temp;
+          check(
+            list(option(testable_id)),
+            "one site",
+            List.map(uses, ~f=_ => Some(place)),
+            sites_at(~ctx, uses, ty),
+          );
+          let tag = "T~" ++ Id.str3(place);
+          check(
+            list(option(string)),
+            "a tag for each variable",
+            [Some(tag), Some(tag ++ "/2"), Some(tag)],
+            shown_at(~ctx, uses, ty),
+          );
         },
       ),
       test_case(
@@ -1469,17 +1758,17 @@ let shadowing_pool =
     TyVar_Util.renamed("U", 1),
   ];
 
-/* Types over shadowing_pool: arrows and binders, any of which may shadow. */
-let gen_shadowing: QCheck.Gen.t(Typ.t) =
+/* Types over [pool]: arrows and binders, any of which may shadow. */
+let gen_shadowing_of = (pool: list(TyVar.t)): QCheck.Gen.t(Typ.t) =>
   QCheck.Gen.(
     sized_size(
       int_range(0, 7),
       fix((self, n) => {
-        let var = map(x => Var(x) |> Typ.temp, oneof_list(shadowing_pool));
+        let var = map(x => Var(x) |> Typ.temp, oneof_list(pool));
         let binder = (mk, n) =>
           map2(
             (x, body) => mk(Var(x) |> TPat.temp, body) |> Typ.temp,
-            oneof_list(shadowing_pool),
+            oneof_list(pool),
             self(n - 1),
           );
         n <= 0
@@ -1500,6 +1789,8 @@ let gen_shadowing: QCheck.Gen.t(Typ.t) =
       }),
     )
   );
+
+let gen_shadowing = gen_shadowing_of(shadowing_pool);
 
 /* A variable where it occurs in a type. */
 type reference = {
@@ -1603,21 +1894,23 @@ let written_apart_tests = {
 let show_vars_in_tests = {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
-  /* Every name of the pool bound, in its order: a written name means the
-     last of the pool written so. */
-  let ctx =
-    List.fold(shadowing_pool, ~init=Ctx.empty, ~f=(ctx, name) =>
+  let binding =
+    List.fold(~init=Ctx.empty, ~f=(ctx, name) =>
       Ctx.extend_tvar(
         ctx,
         {
           name,
           in_term: TyVar.of_written(TyVar.written(name)),
           id: Id.mk(),
+          written_at: Some(Id.mk()),
           kind: Abstract,
           typ_kind: TypKind.Type,
         },
       )
     );
+  /* Every name of the pool bound, in its order: a written name means the
+     last of the pool written so. */
+  let ctx = binding(shadowing_pool);
   let means_in_ctx = (x: TyVar.t): bool =>
     Option.equal(
       TyVar.equal,
@@ -1636,10 +1929,13 @@ let show_vars_in_tests = {
   let same_binding = (a, b) =>
     Option.equal(Int.equal, a.binder, b.binder)
     && (Option.is_some(a.binder) || TyVar.equal(a.var, b.var));
-  /* Each variable of [ty], shown where ctx is in scope, with its tag.
-     None if one is not shown. */
-  let tags = (ty: Typ.t): option(list((reference, option(string)))) => {
-    let (ty, shown) = Typ.show_vars_in(~ctx, [ty], ty);
+  /* Each variable of [ty], shown where ctx is in scope among these types, with its
+     tag. None if one is not shown. */
+  let tags =
+      (~ctx=ctx, ~among=?, ty: Typ.t)
+      : option(list((reference, option(string)))) => {
+    let (ty, shown) =
+      Typ.show_vars_in(~ctx, Option.value(among, ~default=[ty]), ty);
     List.map(references(ty), ~f=var =>
       Id.Map.find(shown, var.id)
       |> Option.map(~f=(shown: Typ.shown_var) => (var, shown.tag))
@@ -1684,6 +1980,74 @@ let show_vars_in_tests = {
           );
         },
       ),
+      {
+        /* Nothing binds a T: those that have been renamed, those of written binders,
+           and those that nobody wrote. ctx binds the others. */
+        let (unbound, bound) =
+          TyVar_Util.(
+            [renamed("T", 1), renamed("T", 2)],
+            [TyVar.of_written("U"), renamed("U", 1)],
+          );
+        let ctx = binding(bound);
+        let at = id => TyVar.at("T", Binder(id));
+        let written = [at(Id.mk()), at(Id.mk())];
+        let implicit = [at(Id.mk_implicit()), at(Id.mk_implicit())];
+        let pool = bound @ unbound @ written @ implicit;
+        let is_in = List.mem(~equal=TyVar.equal);
+        QCheck_alcotest.to_alcotest(
+          ~speed_level=`Quick,
+          QCheck.Test.make(
+            ~name=
+              "of two types, one variable that nothing binds looks the same in a type, and two look alike only if each is read in its own",
+            ~count=500,
+            QCheck.make(
+              ~print=
+                ((t1, t2)) =>
+                  Typ.pretty_print(t1) ++ "\n" ++ Typ.pretty_print(t2),
+              QCheck.Gen.pair(
+                gen_shadowing_of(pool),
+                gen_shadowing_of(pool),
+              ),
+            ),
+            ((t1, t2)) => {
+              let looks = (nth, ty) =>
+                Option.value_exn(tags(~ctx, ~among=[t1, t2], ty))
+                |> List.filter_map(~f=(({ var, binder, _ }, tag)) =>
+                     Option.some_if(
+                       Option.is_none(binder),
+                       (
+                         nth,
+                         var,
+                         TyVar.written(var) ++ Option.value(tag, ~default=""),
+                       ),
+                     )
+                   );
+              /* A name that reads as another binder's there has a tag. */
+              let told_apart = ty =>
+                List.for_all(
+                  Option.value_exn(tags(~ctx, ~among=[t1, t2], ty)),
+                  ~f=(({ binder, read, _ }, tag)) =>
+                  Option.equal(Int.equal, binder, read)
+                  || Option.is_some(tag)
+                );
+              let all = looks(1, t1) @ looks(2, t2);
+              let read_alone = x => !is_in(bound @ written, x);
+              told_apart(t1)
+              && told_apart(t2)
+              && List.for_all(all, ~f=((m, x, look_x)) =>
+                   List.for_all(all, ~f=((n, y, look_y)) =>
+                     String.equal(look_x, look_y)
+                       ? TyVar.equal(x, y)
+                         || m != n
+                         && read_alone(x)
+                         && read_alone(y)
+                       : !TyVar.equal(x, y) || m != n || is_in(bound, x)
+                   )
+                 );
+            },
+          ),
+        );
+      },
     ],
   );
 };
@@ -2012,6 +2376,7 @@ let diff_tests = (
               name: TyVar.of_written("MyList"),
               in_term: TyVar.of_written("MyList"),
               id: Id.mk(),
+              written_at: None,
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
               typ_kind: TypKind.Type,
             },
@@ -2037,6 +2402,7 @@ let diff_tests = (
               name: TyVar.of_written("Pair"),
               in_term: TyVar.of_written("Pair"),
               id: Id.mk(),
+              written_at: None,
               typ_kind: TypKind.Type,
               kind:
                 Singleton(
@@ -2104,6 +2470,7 @@ let diff_tests = (
               name: TyVar.of_written(name),
               in_term: TyVar.of_written(name),
               id: Id.mk(),
+              written_at: None,
               typ_kind: TypKind.Type,
               kind,
             },
@@ -2141,6 +2508,7 @@ let diff_tests = (
               name: TyVar.of_written(name),
               in_term: TyVar.of_written(name),
               id: Id.mk(),
+              written_at: None,
               typ_kind: TypKind.Type,
               kind,
             },
@@ -2789,17 +3157,18 @@ let normalize_tests = (
 
 /* Type functions, recursive families and multi-binder quantifiers. */
 let type_function_tests = {
+  let ctx = Builtins.ctx_init(Some(Int));
+  /* Resolved, as the types statics compares are. */
   let parse = (src: string): Typ.t =>
     switch (
       Haz3lcore.Parser.to_segment(src, ~root=Typ)
       |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
     ) {
-    | Some(Some(Typ(t))) => t
+    | Some(Some(Typ(t))) => Typ.resolve_vars(ctx, t)
     /* Only a parsed type is usable; any other result means the test's source is
        wrong. */
     | _ => Alcotest.failf("could not parse the type `%s`", src)
     };
-  let ctx = Builtins.ctx_init(Some(Int));
   let consistent = (a, b) => Typ.is_consistent(ctx, parse(a), parse(b));
   /* `type NU(a) = + Nil + Cons(a, NU((Int, a)))`, as statics stores it */
   let nu = {
@@ -2908,6 +3277,22 @@ let type_function_tests = {
       ),
       /* `parse` keeps the parentheses as nodes, which `pretty_print` drops:
          it prints the ones the type needs. */
+      test_case("a parenthesized name in a signature", `Quick, () =>
+        check(
+          string,
+          "name",
+          "{ let x : Int }",
+          Typ.pretty_print(parse("{ let (x) : Int }")),
+        )
+      ),
+      test_case("a missing signature name keeps its annotation", `Quick, () =>
+        check(
+          string,
+          "field",
+          "{ let ? : Int }",
+          Typ.pretty_print(parse("{ let _ : Int }")),
+        )
+      ),
       test_case("a printed type reads back as itself", `Quick, () =>
         List.iter(
           ~f=src => check(string, src, src, Typ.pretty_print(parse(src))),
@@ -2927,6 +3312,11 @@ let type_function_tests = {
             "F(Int).l",
             "(l=Int, m=Bool).l",
             "((?), ?, _=?, l=?)",
+            "{ module M }",
+            "{ type T = Int; module M : { let x : T } }",
+            "{ module M : (+A) : Int }",
+            "{ let x : Bool : Int }",
+            "{ let x : (+A) : Int }",
           ],
         )
       ),
@@ -2941,6 +3331,7 @@ let type_function_tests = {
                 name: TyVar.of_written("F"),
                 in_term: TyVar.of_written("F"),
                 id: Id.invalid,
+                written_at: None,
                 kind: Abstract,
                 typ_kind: TypKind.Type,
               },
@@ -3067,17 +3458,27 @@ let type_function_tests = {
           Typ.is_consistent(ctx, nu_at("Bool"), nu_at("Int")),
         )
       ),
-      test_case("a family meets its own unfolding", `Quick, () =>
-        check(
-          bool,
-          "consistent",
-          true,
-          switch (Typ.unfold_once(ctx, nu_at("Bool"))) {
-          | Some(unfolded) =>
-            Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
-          | None => false
-          },
-        )
+      test_case(
+        "a family meets its own unfolding",
+        `Quick,
+        () => {
+          /* The projection cannot reduce until q is known. */
+          let ctx =
+            Typ.bind_apart(ctx, TPat.fresh(Var(TyVar.of_written("q"))));
+          List.iter(
+            ["Bool", "q.x"],
+            ~f=arg => {
+              let family = nu_at(arg);
+              let unfolded = Option.value_exn(Typ.unfold_once(ctx, family));
+              check(
+                bool,
+                arg,
+                true,
+                Typ.is_consistent(ctx, family, unfolded),
+              );
+            },
+          );
+        },
       ),
       test_case("a non-contractive family does not unfold", `Quick, () =>
         check(
@@ -3355,7 +3756,7 @@ let tests = [
   meet_out_of_phase_tests,
   fast_equal_tests,
   alias_cycle_tests,
-  unshadow_tests,
+  bind_tvar_tests,
   written_apart_tests,
   show_vars_in_tests,
   diff_tests,

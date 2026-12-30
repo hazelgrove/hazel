@@ -57,10 +57,18 @@ let evaluates = (name, programs) =>
 
 let singleton_lift_tests = [
   evaluates(
+    "Outside an application, _ gets the same label cast as a hole",
+    [
+      ("(x=?:(a=Int))", "{ let x : (a=Int) = ? }"),
+      ("(x=?:(a=Int))", "{ let x : (a=Int) = _ }"),
+    ],
+  ),
+  evaluates(
     "A value that already is the labeled tuple is not lifted again",
     [
       ("(a=1)", "let r = (a=1) in r : (a=Int)"),
       ("(a=1)", "let r = (a=1) in let x : (a=Int) = r in x"),
+      ("1", "let r = (a=1) in let x : (a=Int) = r in x.a"),
       ("1", "let r = (a=1) in let (a=x) = r in x"),
       ("1", "let (a=x) = (let y = (a=1) in y) in x"),
       ("1", "let r : (a=Int) = 1 in let x : (a=Int) = r in x.a"),
@@ -77,6 +85,10 @@ let singleton_lift_tests = [
     "One of unknown type is not either",
     [
       ("(a=1)", "let r : ? = (a=1) in r : (a=Int)"),
+      (
+        "(x=1)",
+        "type T = ? in let u : T = (x=1) in let v : (x=Int) = if true then u else 3 in v",
+      ),
       ("(a=1)", "let r : ? = (a=1) in let x : (a=Int) = r in x"),
       ("(a=1)", "let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)"),
       ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f((a=1))"),
@@ -463,11 +475,10 @@ let tests = (
     test_case("Ascription removal for labels in let pattern", `Quick, () => {
       parse_and_evaluate_test("(a=1)", {|let x : (a=Int) = (a=1) in x|})
     }),
-    /* The second entry's label differs from the type's, so the ascription
-       stays stuck, as one of another size does (Cyrus, #2982) */
+    /* As (1, 2) does (#3687; it was to be stuck in #2982) */
     test_case("Repeated label ascribed to a labeled tuple type", `Quick, () =>
       parse_and_evaluate_test(
-        {|(a=1, a=2) : (a=Int, b=Int)|},
+        {|(a=1, b=2)|},
         {|((a=1, a=2) : (a=Int, b=Int))|},
       )
     ),
@@ -829,19 +840,10 @@ let tests = (
       )
     ),
     test_case(
-      "A module lifted into a singleton tuple runs as if labelled by hand",
-      `Quick,
-      () =>
-      evaluation_test(
-        "lifted module",
-        evaluate(
-          elaborate(
-            parse_exp({|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|}),
-          ),
-        ),
-        elaborate(
-          parse_exp({|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|}),
-        ),
+      "A module lifted into a singleton tuple keeps its labels", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|},
       )
     ),
     test_case("Anonymous function with explicit label", `Quick, () => {
@@ -906,7 +908,7 @@ in fn("hello")|},
         parse_and_evaluate_test("((true) . a): Int", "((true) . a): Int");
         parse_and_evaluate_test(
           ~msg="Duplicate labels projected are indet",
-          "(a=1, a=2).a",
+          "(1, 2).a",
           {|(a=1, a=2).a|},
         );
       },
