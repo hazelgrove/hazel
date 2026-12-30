@@ -67,7 +67,9 @@ module Update = {
       | None => u
       };
     | Project(
-        SetSyntax(_) | SetIndicated(_) | Focus(_) | SampleFocus(_) | Escape(_) |
+        SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
+        SampleFocus(_) |
+        Escape(_) |
         EscapeToLineEnd(_) |
         NewlineInString |
         JoinTextLines(_),
@@ -168,7 +170,9 @@ module Update = {
              /* These change the layout and move the caret */
              | Project(NewlineInString | JoinTextLines(_)) => Always
              | Project(
-                 SampleFocus(_) | SetIndicated(_) | SetSyntax(_) | SetModel(_) |
+                 SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+                 SetSyntax(_) |
+                 SetModel(_) |
                  Focus(_) |
                  Escape(_) |
                  EscapeToLineEnd(_),

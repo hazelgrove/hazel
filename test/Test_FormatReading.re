@@ -467,9 +467,9 @@ let keeps_caret = ((input, n)) => {
   | Outer => ()
   };
   List.for_all(
-    [Action.Pretty, Indent, Spacing],
-    ~f=kind => {
-      let out = or_same(command(kind), z);
+    [command(Action.Reformat), reindent, command(TidySpacing)],
+    ~f=fmt => {
+      let out = or_same(fmt, z);
       same_caret(z, out)
       || QCheck.Test.fail_reportf(
            "Not true: the caret stays at its character\n%S ->\n%S",
