@@ -3891,14 +3891,10 @@ and typ_of_head = (s, head: Definition.head): t => {
 
 /* The one path to a thing (Definition.path), whatever names lead to it. */
 let canonical_path = {
-  /* Paths that are the first names of their things already.
-
-     VALID for good: a name means the same thing in every context that has it, as
-     it has the id of its binder. */
-  let first_names: ObjectTable.t(t, unit) = ObjectTable.create();
-  let is_first = path => Option.is_some(ObjectTable.find(first_names, path));
-  let first = path => {
-    ObjectTable.set(first_names, path, ());
+  let is_first = (s, path) =>
+    Option.is_some(ObjectTable.find(Definition.first_names(s, path), path));
+  let first = (s, path) => {
+    ObjectTable.set(Definition.first_names(s, path), path, ());
     path;
   };
   /* A path can have one argument in many places, as `f(p, p)` for p that is such a
@@ -3907,7 +3903,7 @@ let canonical_path = {
     let paths = ObjectTable.create();
     let rec written = ({ root, steps, known_as, _ } as p: Definition.path) =>
       ObjectTable.find_or_add(paths, p, () =>
-        switch (Option.filter(known_as, ~f=is_first)) {
+        switch (Option.filter(known_as, ~f=is_first(s))) {
         | Some(path) => path
         | None =>
           List.fold_right(
@@ -3920,13 +3916,12 @@ let canonical_path = {
               temp(Path(Instantiate(p, ty)));
             }
           )
-          |> first
+          |> first(s)
         }
       );
     written;
   };
-  let canonical = (ctx: Ctx.t, path: t): t => {
-    let s = Definition.scope(ctx);
+  let canonical = (s, path: t): t =>
     switch (Option.map(Definition.path_of_typ(s, path), ~f=written(s))) {
     | Some(it) when !equal(it, path) =>
       switch (path.term) {
@@ -3936,14 +3931,16 @@ let canonical_path = {
           name: path,
           args: [],
         };
-        first(IdTagged.with_called([called], it));
+        first(s, IdTagged.with_called([called], it));
       | _ => it
       }
-    | Some(_) => first(path)
+    | Some(_) => first(s, path)
     | None => path
     };
+  (ctx: Ctx.t, path) => {
+    let s = Definition.scope(ctx);
+    is_first(s, path) ? path : canonical(s, path);
   };
-  (ctx, path) => is_first(path) ? path : canonical(ctx, path);
 };
 
 let look = (ctx: Ctx.t, ty: t): (Definition.scope, Definition.seen) => {

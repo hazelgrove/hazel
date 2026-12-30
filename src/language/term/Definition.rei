@@ -219,6 +219,12 @@ let field: (scope, path, string) => path;
 
 let look: (scope, value) => seen;
 let head_of: (scope, value) => head;
+/* The paths that are the first names of their things already, among those that name
+   what [path] does. A step can make a second name of one that was a first: `let n =
+   (if true then A else B) in …` goes to `let n = A in …`, and what n is called by, and
+   the types in the body, stay the same objects. So this belongs to the entries of
+   these names. */
+let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */

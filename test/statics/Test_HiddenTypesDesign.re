@@ -1744,6 +1744,88 @@ let copies_are_two =
     },
   );
 
+/* A step can make a second name of a module whose binder and uses stay the same
+   objects: `let n = (if true then A else B) in …` steps to `let n = A in …`. */
+let becomes_a_second_name = {
+  let rec take_step = (e: Exp.t): Exp.t => {
+    let with_ = (term: Exp.term): Exp.t => {
+      ...e,
+      term,
+    };
+    switch (e.term) {
+    | If(_, taken, _) => taken
+    | Let(p, def, body) => with_(Let(p, take_step(def), take_step(body)))
+    | Fun(p, body, typ, name) => with_(Fun(p, take_step(body), typ, name))
+    | TyAlias(p, typ, body) => with_(TyAlias(p, typ, take_step(body)))
+    | ModuleExp(m, def, body) => with_(ModuleExp(m, def, take_step(body)))
+    | Parens(e) => with_(Parens(take_step(e)))
+    /* No other form is on the way to it in these programs. */
+    | _ => e
+    };
+  };
+  let errors = e =>
+    Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(e));
+  let the_path =
+    Alcotest.test_case(
+      "the first name of one path, before a step and after it",
+      `Quick,
+      () => {
+        let program =
+          read(two ++ "let n = (if true then A else O) in (n.start : n.T)");
+        /* Where the body is checked, and what is called [x] there. */
+        let at_the_body = e => {
+          let infos = Test_Statics_Prelude.statics(e);
+          Id.Map.to_alist(infos)
+          |> List.find_map(~f=((_, info: Info.t)) =>
+               switch (info) {
+               | InfoExp({ user_term: { term: Asc(_), _ }, ctx, _ }) =>
+                 Option.map(Ctx.lookup_var(ctx, "n"), ~f=_ => ctx)
+               | _ => None
+               }
+             )
+          |> Option.value_exn(~message="No body");
+        };
+        let named = (ctx, x) =>
+          Typ.temp(Var(Option.value_exn(Ctx.lookup_var(ctx, x)).Ctx.name));
+        let before = at_the_body(program);
+        let after = at_the_body(take_step(program));
+        let path = named(before, "n");
+        let is_called = (ctx, x) =>
+          Alcotest.(check(bool))(
+            x,
+            true,
+            Typ.equal(Typ.canonical_path(ctx, path), named(ctx, x)),
+          );
+        is_called(before, "n");
+        is_called(after, "A");
+        is_called(before, "n");
+      },
+    );
+  /* What `n.start` is has a name outside only as a member of the result. */
+  let what_a_function_gives =
+    Alcotest.test_case(
+      "a type that a function gives, whose owner is a second name since a step",
+      `Quick,
+      () => {
+        let program =
+          two
+          ++ "fun (m : Counter) -> (let n = (if true then m else A) in { module I = m; let v = (n.start : n.T) })"
+          |> read;
+        Alcotest.(check(int))(
+          "before the step",
+          1,
+          List.length(errors(program)),
+        );
+        Alcotest.(check(list(string)))(
+          "after it",
+          [],
+          errors(take_step(program)),
+        );
+      },
+    );
+  [the_path, what_a_function_gives];
+};
+
 let cases =
   List.concat_map(programs, ~f=((group, rows)) =>
     List.map(rows, ~f=({ name, program, gives, later, instead }) =>
@@ -1770,9 +1852,9 @@ let cases =
       )
     )
   )
+  @ [steps_where_hidden, copies_are_two]
+  @ becomes_a_second_name
   @ [
-    steps_where_hidden,
-    copies_are_two,
     Alcotest.test_case(
       "a hidden type checks both occurrences of a repeated parameter",
       `Quick,

@@ -167,15 +167,18 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
 };
 
 /* What is found in the entries of a ctx from one on ([Ctx.scope_of]): of a part, of
-   a thing whose name has ended, and of the module that this one binds. */
+   a thing whose name has ended, which paths are the first names of their things
+   already, and the module that this one binds. */
 type found = {
   of_part: ObjectTable.t(Part.t, facts),
+  first_names: ObjectTable.t(Typ.t, unit),
   of_ended: ObjectTable.t(Grammar.hidden(IdTagged.IdTag.t), path),
   mutable module_: option(path),
 };
 let found_in: (scope, list(TyVar.t)) => found = {
   let make = () => {
     of_part: ObjectTable.create(),
+    first_names: ObjectTable.create(),
     of_ended: ObjectTable.create(),
     module_: None,
   };
@@ -190,6 +193,9 @@ let found_in: (scope, list(TyVar.t)) => found = {
     };
   };
 };
+
+let first_names = (s, path) =>
+  found_in(s, TypWalk.free_vars(path)).first_names;
 
 let no_args = (): at_args => {
   closures: ObjectTable.create(),
