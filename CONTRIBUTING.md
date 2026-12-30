@@ -131,6 +131,12 @@ If you are working with an anonymous type, e.g. a tuple or list type, you can lo
 [%derive.show: [Exp.t]]([e1, e2, e3])
 ```
 
+### Developer Sidebar
+To turn it on, open Settings (the gear) and switch on "Debug sidebar" under Developer, or run "Toggle Debug Sidebar" from the command palette, then pick the Debug Info tab on the sidebar's rail. It shows what is known about the term and syntax at the cursor, and below that some metrics. A click on a title opens a metrics section: Worker Messaging, Evaluation, Statics, Editor & Memory, Frame Timing and Loading (the phases of this page's load, their times, and how much was downloaded). All but Loading record only while their section is open.
+
+### Inspecting Elements
+A right click on code opens Hazel's own menu. Hold Ctrl to get the browser's menu instead, with "Inspect" in it: Ctrl + right click, or on a Mac also Ctrl + click. In Chrome, Ctrl + Shift + C (on a Mac, Cmd + Option + C) also lets you pick an element to inspect.
+
 ### Source Maps
 Source maps for `js_of_ocaml` are generated when making locally with the dev profile (`make`). This is configured using the env stanzas present in the `dune` files for each top-level directory.
 
@@ -161,6 +167,19 @@ QCheck properties run in `Full tests` (the merge queue) and the nightly Extended
 
 Extended Tests files one issue per failing property itself; close it once the property is fixed.
 
+## Finding unused definitions
+
+Run `make dead-code` with the instructor or student settings you want to
+check. It builds the dev indexes and lists unused values in `src/` separately
+from values referenced only by `test/`. A declaration in a `.rei` or `.mli`
+doesn't count as a use. Calls from executables and benchmarks do.
+
+After that build, run `python3 scripts/find_dead_code.py --no-build
+--include-tests --show-suppressed` to see unused test helpers and excluded
+candidates. Check for functor arguments, generated code and names in emitted
+source before deleting a binding. Build both settings and rerun the search
+after deletions. See the script for the limits of the check.
+
 ## Continuous Integration
 
 The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
@@ -186,10 +205,11 @@ run in parallel:
   to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
   is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
   commit has a Coverage run already; not for fork PRs.
-- **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
-  queue didn't already pass the commit), to spare the runner limit, or on demand
-  via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
-  run `make test` locally for that signal earlier.
+- **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
+  with one report. It runs in the merge queue, on `dev` if the queue didn't
+  already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
+  A new push to the PR branch cancels the pre-land runs of its older commits.
+  Use `make test` to run the suite locally.
 
 Each check runs once per commit: one whose latest completed, non-skipped run on
 the commit passed is skipped, and the run's **Plan checks** job logs which. Only

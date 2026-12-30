@@ -61,7 +61,7 @@ function reportBody(report, sha, run, verdict) {
   const unmeasured = first.includes('Nothing was measured');
   // Head harnesses that crashed where the base's ran are findings, named here
   // even though nothing was compared.
-  const found = /\b(Worse|Better): \d/.test(first);
+  const found = first.includes('Significant change');
   return [
     MARKER,
     ...(unmeasured ? [first] : []),
@@ -74,7 +74,7 @@ function reportBody(report, sha, run, verdict) {
     END,
     '',
     `<sub>As of ${sha}. Full tables in the [job summary](${run}). ` +
-      'Editor work counts calls independently of wall time. ' +
+      'Only counts are compared here, never times. ' +
       'This comment is updated on each push, and marked resolved once ' +
       'everything was compared and nothing changed significantly.</sub>',
   ].join('\n');

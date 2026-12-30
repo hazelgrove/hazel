@@ -68,6 +68,31 @@ jobs:
           script: |
             await require('./.github/scripts/plan-checks.js').run({ github, context, core });
 
+  # A push to a PR branch stops the pre-land runs of its older commits. Not
+  # by a shared concurrency group: that also stopped the run which had been
+  # dispatched for the pushed commit itself. A re-run of an old CI workflow
+  # must stop nothing. No check waits for this job or needs it to pass. It
+  # waits for a machine itself, so with all of them busy an old run goes on
+  # for some minutes. That is better than ever stopping the wrong one.
+  cancel-superseded:
+    name: Cancel full tests of older commits
+    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        continue-on-error: true
+        with:
+          script: |
+            await require('./.github/scripts/cancel-superseded.js').run({ github, context, core });
+
   # Pick one self-hosted pool for both Static and Fast checks: `batcat` (Linux
   # ARM64) first, else `fplab` (Linux X64), where a pool qualifies only if it
   # has enough online, idle runners to run the planned checks in parallel. Fall
@@ -210,3 +235,31 @@ jobs:
       }}
     uses: ./.github/workflows/coverage.yml
     secrets: inherit
+
+  # What the quick tests cost beside dev's stored numbers (docs/performance.md,
+  # "Test times"): a check run of its own, which is never red. A job of its own,
+  # so that the one running the branch's tests holds no write token.
+  test-times:
+    name: Compare test times
+    needs: checks
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: bench/test_times.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Informational: GitHub not answering must not fail the run.
+      - name: Compare with dev
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 bench/test_times.py compare --check --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
