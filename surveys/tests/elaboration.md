@@ -1,8 +1,8 @@
 # Elaboration, Labeled Tuples, Inserted Labels, and Casts: Test Survey
 
-Base commit: `862454e091` (`origin/dev`). Scope: `Statics` elaboration rules, `StaticsBase`, `LabeledTuple`, `Label`, `TupleEntry`, `LabeledTupleHelpers`, `LabeledTupleStaticsHelpers`, `MisfitAscription`, `CustomStatics`, `LabelOperations`, `BuiltinsTupleOperations`, `Ascriptions`, `Unboxing`, `PatternMatch`, and `Transition`/`DHExp` tuple, projection, partial application, and cast rules.
+Base commit: `862454e091` (`origin/dev`). Branch: `finish/tests-elaboration`. Scope: `Statics` elaboration rules, `StaticsBase`, `LabeledTuple`, `Label`, `TupleEntry`, `LabeledTupleHelpers`, `LabeledTupleStaticsHelpers`, `MisfitAscription`, `CustomStatics`, `LabelOperations`, `BuiltinsTupleOperations`, `Ascriptions`, `Unboxing`, `PatternMatch`, and `Transition`/`DHExp` tuple, projection, partial application, and cast rules.
 
-Status: **Initial reading and measurements (before planting mistakes).** Counts in section 2 were measured on seed 42 (`HAZEL_LAW_PART=0/5`); doubtful programs were tried with `./hazel`.
+Status: **Final report.** Every measurement, mutant run, repair check, and doubtful program below is marked **(tried)** or **(read)**.
 
 ---
 
@@ -10,53 +10,64 @@ Status: **Initial reading and measurements (before planting mistakes).** Counts 
 
 ### Real faults and design questions (worst first)
 
-1. **`from_lvs` builds tuples with duplicate labels (tried).**
-   Program: `from_lvs([(label="a", value=1), (label="a", value=2)])`
-   Dev: no static error; evaluates to `(a=1, a=2)`. Projecting `.a` gets stuck at `(a=1, a=2).a`; extending `(from_lvs([(label="a", value=1)]) ... from_lvs([(label="c", value=10), (label="c", value=20)]))` gives `(a=1, c=10, c=20)`.
-   Rule questioned: repeated labels count as no label everywhere else in Hazel (`TupleEntry.without_repeated_labels`, used by `LabelOperations.value` for `select_labels` and by `Statics` for tuple literals and types). `BuiltinsTupleOperations.re:196` calls `Exp.to_tuple(tuple_entries)` directly without stripping repeated labels.
+1. **`from_lvs` built tuples with duplicate labels — REPAIRED in `338d779034` (tried).**
+   - Program: `from_lvs([(label="a", value=1), (label="a", value=2)])`
+   - On `862454e091`: no static error; evaluates to `(a=1, a=2)`. Projecting `.a` gets stuck at `(a=1, a=2).a`; extending `(from_lvs([(label="a", value=1)]) ... from_lvs([(label="c", value=10), (label="c", value=20)]))` gives `(a=1, c=10, c=20)`.
+   - Rule questioned: a well-formed tuple value never has duplicate labels (`TupleEntry.without_repeated_labels` is enforced in `Statics` and `LabelOperations.value`, while `from_lvs` rejects malformed entries by returning `None`). `BuiltinsTupleOperations.re:196` called `Exp.to_tuple(tuple_entries)` directly.
+   - Repair (`338d779034`): `from_lvs` checks `List.exists(tuple_entries, ~f=TupleEntry.has_repeated_label(tuple_entries))` and returns `None` (leaving the call indeterminate), matching its handling of non-string labels. Regression test + property law in `b0e91cf221` (failed on `862454e091`, passes after repair).
 
-2. **`LabeledTuple.extension` duplicates repeated labels in `e2` when absent from `e1` (read; observed via `from_lvs` above).**
-   Input: `LabeledTuple.extension([(Some("a"), 1)], [(Some("c"), 10), (Some("c"), 20)])`
-   Dev: returns `[(Some("a"), 1), (Some("c"), 10), (Some("c"), 20)]`. The existing unit test (`Test_LabeledTuple.re:575`) only repeats `"a"`, which is already in `e1`.
+2. **`LabeledTuple.extension` duplicated repeated labels in `e2` when absent from `e1` — REPAIRED in `dde3ea5427` (tried).**
+   - Input: `LabeledTuple.extension([(Some("a"), 1)], [(Some("c"), 10), (Some("c"), 20)])`
+   - On `862454e091`: returns `[(Some("a"), 1), (Some("c"), 10), (Some("c"), 20)]`. The only existing test (`Test_LabeledTuple.re:575`) repeated `"a"`, which was already in `e1`.
+   - Rule questioned: tuple extension is last-binding-wins per label and must not introduce duplicate labels.
+   - Repair (`dde3ea5427`): track `seen` labels initialized from `e1_labels` and emit each new label from `e2` once with its last value from `e2_map` (`O((|e1|+|e2|) log(|e1|+|e2|))`). Regression law in `b0e91cf221` (failed on `862454e091`, passes after repair).
 
-3. **`StaticsBase.refined_by_binder` drops `?=` and `_=` in `fix` tuple binders (tried; pins `Test_LabelSoundness.re:4246`).**
-   Program: `let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b`
-   Dev: evaluates to `true`, while filling `?=` with `a=` stops at `((a=1) ... ((b=true, true):(b=?, a=?))).b`.
-   Cause: `StaticsBase.re:879-885` checks `TupleEntry.known_label_name(p)`, which returns `None` for `?=` and `_=` and turns both into `Open`, dropping the label hole or explicit nonlabel from the fixpoint's elaborated type.
+3. **`StaticsBase.refined_by_binder` drops `?=` in `fix` tuple binders — NOT REPAIRED, intentional design conflict (tried).**
+   - Program: `let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b`
+   - On `862454e091`: evaluates to `true`, while filling `?=` with `a=` stops at `((a=1) ... ((b=true, true):(b=?, a=?))).b` (breaking hole-filling monotonicity, pinned as `filling_fault` at `Test_LabelSoundness.re:4246` and excused via `"fix ("` in `known_filling_fault`).
+   - Why not repaired: keeping `Written(_, EmptyHole)` in `StaticsBase.refined_by_binder` (`9c785e4648`, reverted in `8df279cebe`) fixes `Test_LabelSoundness.re:4246` and removes `"fix ("`, **but immediately fails 11 tests in `Evaluator.Fixpoints` (`Test_Evaluator_Fixpoint.re:258-300, 397`)**, whose explicit spec states `/* Labels that are marked or empty are left out wherever ? is expected of the tuple they are in, so the fix has the value of its body as it is written. */` (e.g. `fix (?=x, y) -> (1, 2)` must evaluate to `(1, 2)` and `let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v` must evaluate to `3`). Resolving this requires a language decision between hole-filling monotonicity on `fix` binders and running `fix` bodies with empty labels under `?`.
 
-4. **Stepping drops `_=` on a hole entry, loosening its static type (tried; pins `Test_Evaluator_Properties.re:368`).**
-   Program: `(_=?, ())`
-   Dev: evaluates to `(?, ())`. Before the step, `(_=?)` has a closed type taking no label; after the step, `TupleEntry.drop_explicit_nonlabel` removes `_=` from `EmptyHole`, whose unlabeled type is open `?`.
+4. **Stepping drops `_=` on a hole entry, loosening its static type — NOT REPAIRED, intentional design conflict (tried).**
+   - Program: `(_=?, ())`
+   - On `862454e091`: evaluates to `(?, ())`. Before the step, `(_=?)` has a closed type taking no label; after the step, `TupleEntry.drop_explicit_nonlabel` removes `_=` from `EmptyHole`, whose unlabeled type is open `?` (pinned as `known_fault` in `Test_Evaluator_Properties.re:368`).
+   - Why not repaired: keeping `_=` on `EmptyHole` in `Transition.re` immediately fails `Test_DHExp.re:1207` (`DHExp 42, 43`), whose explicit spec states `/* A tuple with a hole drops _=, stays Indet, and does not step again. */` and asserts `(1, _=?)` prints as `(1, ?)` in the evaluator and `ProbeText`. Resolving this requires a language decision between preservation of closedness on `_=?` and the printed-hole rule in `Test_DHExp`.
 
-5. **Runtime casts lift nested values that statics rejects on variables (tried — design question).**
-   Programs:
-   - `let v = (a=1) in let x : (a=(a=Int)) = v in x` -> static error (`Expecting type (a=(a=Int)) but got inconsistent type (a=Int)`), yet evaluates to `(a=(a=1))` and `let v : ? = (a=1) in let x : (a=(a=Int)) = v in x` has no error and gives `(a=(a=1))`.
-   - `let v = (1, 2) in (v : ((a=Int), Int))` -> static error, yet `((1, 2) : ?) : ((a=Int), Int)` succeeds and gives `((a=1), 2)`.
-   - `let v = [1] in (v : [(a=Int)])` -> static error, yet `([1] : ?) : [(a=Int)]` succeeds and gives `[(a=1)]`.
-   Rule questioned: `Test_LabelSoundness`'s Casts law says a value of unknown type fits a type exactly where a variable of its own type does. Statics only lifts at the top level of an expression (`Statics.re:3900`), while `Ascriptions.transition` distributes casts into tuples/lists and lifts each inner element. `Test_LabeledLiteral.re:210` explicitly exempts the `[(label=, _)]` case in `accepted_by_name`.
+5. **Runtime casts lift nested values that statics rejects on variables — NOT REPAIRED, design question (tried).**
+   - Programs:
+     - `let v = (a=1) in let x : (a=(a=Int)) = v in x` — static error (`Expecting type (a=(a=Int)) but got inconsistent type (a=Int)`), yet evaluates to `(a=(a=1))` and `let v : ? = (a=1) in let x : (a=(a=Int)) = v in x` has no error and gives `(a=(a=1))`.
+     - `let v = (1, 2) in (v : ((a=Int), Int))` — static error, yet `((1, 2) : ?) : ((a=Int), Int)` succeeds and gives `((a=1), 2)`.
+     - `let v = [1] in (v : [(a=Int)])` — static error, yet `([1] : ?) : [(a=Int)]` succeeds and gives `[(a=1)]`.
+   - Rule questioned: `Test_LabelSoundness`'s Casts law states a value of unknown type fits a type iff a variable of its own type does. Statics only lifts at the top level of an expression (`Statics.re:3900`), while `Ascriptions.transition` distributes casts into tuples/lists and lifts each inner element. `Test_LabeledLiteral.re:210` explicitly exempts `[(label=, _)]` in `accepted_by_name`.
 
-6. **Pinned known faults still open in this area (read & tried):**
+6. **`Ascriptions.add_cast` accumulates unbounded lifting casts on `?` — NOT REPAIRED, design question (tried).**
+   - Program: `((((((? : (a=?)) : Int) : (a=?)) : Int) : (a=?)) : Int)`
+   - On `862454e091`: retains all alternating `(a=?)` casts instead of bounding each type to two casts, contradicting `Ascriptions.re:526` ("no more than two casts to each type"). Discovered when investigating mutant `M20`: `has(t, d)` (`Ascriptions.re:544`) guards `!may_lift(t')` so lifting casts on `?` are never deduplicated.
+
+7. **Other pinned known faults still open in this area (read & tried):**
    - `let v : (poly p -> (x=Int)) = 1 in v` (`Test_Statics_ElabTypes.re:1725`): statics records `poly p -> (x=Int)` for `1` and elaborates to `(x=1):(x=Int)`.
    - `type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))` (`Test_LabelSoundness.re:4250`): `DHExp.comparable` and `DHExp.poly_equal` strip stuck `Asc` wrappers (`DHExp.re:338, 436`), returning `true` while filling `?=` with `a=` gets stuck on `S(a=1, 2, true) == S(1, 2, true)`.
    - `[(), []].x` (`Test_Evaluator_Properties.re:371`): column projection on a list with inconsistent elements steps to `[().x, []]`.
+   - `Ascriptions.re:1002, 1008, 1020` (`BinOp`/`UnOp` arms): pass `Ctx.empty` instead of `with_variables([t])` (read).
 
-### Worst testing holes and exception verdicts
+### Worst testing holes (before -> after) and exception verdicts
 
-- **Never drawn by any property generator:** `from_lvs`, `to_lvs`, `MisfitAscription`, `Typ.ProdExtension`, `Typ.ProdProjection` (beyond one `(? : T.y)` template), list-of-tuples dot projection (`xs.a` is absent from all `LabelSoundness` laws), labeled constructor partial applications (`C(b=2, _)`), partial applications of `select_labels`/`project_labels`/`to_lvs`/`from_lvs`/`group_by_label`, nested multi-field labeled tuples, recursive labeled tuples with >1 field, and singleton lifting of patterns.
-- **Massive silent discard rates in `Test_LabelSoundness` and `Evaluator.Casts` (measured):**
-  - `LabelSoundness` `raw_poly` precision: **1 of 32 (3.1%)** reached (`96.9%` `SaysNothing`; 0 cases checked in a 4-draw quick run).
-  - `LabelSoundness` `ascription`: **9 of 64 (14.1%)** reached (`85.9%` `SaysNothing`).
-  - `LabelSoundness` `raw_function_lift` soundness: **4 of 24 (16.7%)** reached (`83.3%` `SaysNothing`).
-  - `LabelSoundness` `raw_program` precision: **11 of 64 (17.2%)** reached (`82.8%` `SaysNothing`).
-  - `Evaluator.Casts`: **3321 draws for 600 accepted (~82% discarded by `QCheck.assume`)**, with zero `QuickAndSlow.aim` tracking.
-  - `TypeSafety`: **5 of 16 (31.2%)** programs complete (11 of 16 discarded as having `?`/holes); only **1 of 16 (6.3%)** has labels; **0%** of programs with builtins or edits are stepped.
-- **Too-wide or unjustified exceptions:**
-  - `Test_LabelSoundness.re:488-489` (`gives_the_same`): `| None => Holds` silently treats an unfinished inner value in `v'` as passing. **Verdict: too wide.**
-  - `Test_LabelSoundness.re:1680-1697` (`cast_keeps_type` / `is_of_another_type`): ignores tuple labels completely and returns `false` on any non-Atom/non-Tuple/stuck term. **Verdict: too wide.**
-  - `Test_LabelSoundness.re:2789` (`matches_as_checked`): `| (_, None) => Holds` accepts any unfinished result without checking `shows_why`. **Verdict: too wide.**
-  - `Test_LabelSoundness.re:639-644` (`known_filling_fault`): substring checks on `"fix ("` and `"type O(t)"` + `"y == "` excuse any other failure on those programs; the `fix` fault has a 5-line repair. **Verdict: not justified (`fix` bug) / too wide (substring filter).**
-  - `Test_Statics_Properties.re:234-242` & `:311-319`: two elaboration laws (`qcheck_subexp_synthesis_agrees` and `qcheck_elab_term_ids_in_user_term`) are permanently disabled with `Alcotest.skip()`. **Verdict: stale/too wide** (`Test_Statics_ElabTypes` supersedes the first for expression types, but neither checks `elab_term` id invariants).
-  - `Test_Evaluator_Properties.re:30-45`: `Evaluator does not crash` catches and ignores *every* exception from `Statics.mk`. **Verdict: too wide.**
+- **Planted mistakes (24 total: 23 non-equivalent, 1 equivalent on finished values):**
+  - Before: **5** went unnoticed by all 20 area suites across all 3 seeds (`M5`, `M6`, `M8`, `M11`, `M20`), **2** survived the entire quick suite (`M8`, `M20`), and **7** survived all property tests (`M5`, `M6`, `M8`, `M11`, `M12`, `M16`, `M20`).
+  - After: **0** non-equivalent mistakes go unnoticed — all **23/23** non-equivalent mistakes are caught by area property tests at all 3 seeds (`42`, `101`, `202`). `M20` is proven equivalent on all finished values (only changes cast count on `?`).
+- **Generators widened & new laws added (commits `cb30b34160`, `1f9f535793`, `9754a88420`, `b0e91cf221`, `807b129395`, `199e991da3`):**
+  - Closed missing coverage for `from_lvs`/`to_lvs` round-trip & duplicate labels, list column projection (`xs.a`), `MisfitAscription`, `LabeledTuple.extension` / `extension_may_collide`, `TupleEntry.drop_explicit_nonlabel`, `LabeledTupleHelpers.derive_label_inference_info`, `LabeledTupleStaticsHelpers.match_entries` recovery, `asks_for_labels` under `List`, labeled constructor partial apps (`(type S = + C... in C)` and `Box(_, 1)`), and `in_a_row` with `?`.
+  - `LabelSoundness` `raw_poly` precision hit rate raised from **1/32 (3.1%) -> 6/32 (18.8%)** and soundness from **11/32 (34.4%) -> 17/32 (53.1%)** (measured, `HAZEL_LAW_PART=0/5`, seed 42).
+  - **Still never or barely drawn (open):** `Typ.ProdExtension` / `Typ.ProdProjection`, partial apps of `select_labels`/`project_labels`/`group_by_label`/`to_lvs`/`from_lvs`, nested multi-field labeled tuples, recursive labeled tuples with >1 field, singleton pattern lifting, higher-order labeled arrow casts; `Evaluator.Casts` still discards ~82% of draws without `aim`s; `TypeSafety` still steps 0% of programs with builtins.
+- **Exception verdicts fixed in commit `1f9f535793`:**
+  - `gives_the_same` (`Test_LabelSoundness.re:505`): narrowed `| None => Fails` (was `Holds`).
+  - `is_of_another_type` (`Test_LabelSoundness.re:1728`): now checks tuple labels via `TupleEntry.may_line_up` and recurses on `ListLit`.
+  - `matches_as_checked` (`Test_LabelSoundness.re:2820`): narrowed `| (_, None) => shows_why || stops_at_a_pattern` (was `Holds`).
+- **Exceptions still too wide / unjustified (open):**
+  - `Test_Statics_ElabTypes.re:453-456` (`takes_two_ways`): skips checking `elab_syn_ty` on every labeled `DeferredAp`. **Too wide.**
+  - `Test_Statics_Properties.re:234-242, 311-319`: permanently `Alcotest.skip()`ped elaboration laws. **Not justified.**
+  - `Test_Evaluator_Properties.re:40-44`: catches and ignores all exceptions from `Statics.mk`. **Too wide.**
+  - `Test_TypeSafety.re:538`: skips stepping any program referencing an OCaml builtin (`free_vars(elab) != []`). **Too wide.**
+  - `Test_LabelSoundness.re:664` (`known_filling_fault`): substring excuses for `"fix ("` (design conflict with `Test_Evaluator_Fixpoint.re:258`) and `"type O(t)"` + `"y == "` (`DHExp.comparable`/`poly_equal` bug). **Too wide** (substring match).
 
 ---
 
@@ -71,26 +82,18 @@ Statics elaborates every expression and pattern into a well-typed dynamic term w
 3. **Label preservation across operations:** Reordering, singleton lifting, partial application, tuple extension, dot projection (single tuple and column projection on lists), pattern matching, and label builtins (`project_labels`, `select_labels`, `omit_labels`, `omit_all_labels`, `to_lvs`, `from_lvs`, `group_by_label`) agree between statics and dynamics and preserve labels.
 4. **Gradual guarantees for labels:** Making types less precise (`?`) neither introduces static errors nor silently changes a finished value; filling a label hole (`?=`) never changes a finished value.
 5. **Cast–statics agreement & idempotence:** A runtime cast from `?` fails if and only if statics rejects a variable of that value's type; consecutive casts equal taking casts one by one and do not grow without bound; `TupleEntry.arrange` is idempotent and maximizes fitting entries.
-6. **Error localization:** Label-only errors mark only the offending label(s) (`Test_LabelMarks`, `MisfitAscription`); repeated labels behave as unlabeled entries everywhere.
+6. **Error localization:** Label-only errors mark only the offending label(s) (`Test_LabelMarks`, `MisfitAscription`) and do not hide sibling type mismatches; repeated labels behave as unlabeled entries everywhere.
 
 ### Comparison with existing properties
 - **Strong independent judges:**
   - `Test_Statics_ElabTypes.type_of` independently re-infers types from elaborated terms without consulting statics expectations (also reused by `Test_TypeSafety`).
   - `Test_Evaluator_Casts` uses `Test_Statics_TypeEquality.reference` and its own `fits` predicate, independent of `Statics` and `Ascriptions`.
-  - `Test_LabeledTuple` compares `TupleEntry.arrange` against brute-force enumeration of all permutations, and `line_up_all` against all valid fills of `?`.
-  - `Test_LabelSoundness` uses differential judges (`in_part` vs `at_once`, `with_unknowns` vs `without_unknowns`, `with_repeated` vs `without_repeated`, `known` vs `unknown`, `group_by_label` vs `omit_labels`).
+  - `Test_LabeledTuple` compares `TupleEntry.arrange` against brute-force enumeration of all permutations, and `line_up_all` and `extension_may_collide` (added) against all valid fills of `?`.
+  - `Test_LabelSoundness` uses differential judges (`in_part` vs `at_once`, `with_unknowns` vs `without_unknowns`, `with_repeated` vs `without_repeated`, `known` vs `unknown`, `group_by_label` vs `omit_labels`, `col` vs `elem` projection [added], `from_lvs(to_lvs(t))` vs `t` [added]).
 - **Asking the code about itself:**
   - `Test_Statics_Properties.check_elaboration_preserves_type` re-runs `Statics.mk` on `elab` and checks `Typ.is_consistent` (weak: `?` is consistent with everything, and a bug shared by user and elab statics passes).
   - `Test_LabelSoundness.soundness` reads `synthesized_type` from `Statics` itself, though it checks the evaluated value against `has_type`.
   - `Test_Elaboration` (`does_not_crash`) only checks non-raising.
-- **Missing properties:**
-  - No property test for **`from_lvs` / `to_lvs` round-trip or duplicate-label/type soundness**.
-  - No property test for **column projection on lists of labeled tuples** (`xs.a` preservation/soundness/precision).
-  - No property test for **`MisfitAscription`** (unexpected labels in ascribed types marked on the label, not duplicated on the ascription, and consistent with `Typ.meet`).
-  - No property test for **labeled constructor partial applications** (`C(b=2, _)(a=1)` vs `C(a=1, b=2)`).
-  - No property test for **`LabeledTuple.extension` / `TupleEntry.extension` invariants** (idempotence, right-wins, no duplicate labels, order preservation, `extension_may_collide` vs all fills).
-  - No property test for **singleton lifting of patterns** (only expressions and a single pattern template in `Test_LabeledLiteral`).
-  - No property test for **`LabeledTupleHelpers.derive_label_inference_info`** (that `reordered` and `introduced_labels` match actual elaboration).
 - **Overlapping / redundant properties:**
   - `Test_Statics_Properties.elaboration_laws` (`Typ.is_consistent` via re-running `Statics.mk`) is strictly weaker than `Test_Statics_ElabTypes` on the forms `ElabTypes` covers, though `Statics_Properties` runs on `Programs.arb` and `QCheck_Util.arb_exp` (wider syntax).
 
@@ -98,13 +101,14 @@ Statics elaborates every expression and pattern into a well-typed dynamic term w
 
 ## 2. The Inputs (Measured)
 
-Measured at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of the slow runs).
+Baseline measured on `862454e091` at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of slow runs); post-change measurements on `finish/tests-elaboration` at seed 42 **(tried)**.
 
-### `Test_LabelSoundness` (38 laws)
+### `Test_LabelSoundness` (38 baseline laws + 4 new laws)
 
 | Law | Tried (1/5) | Reached | Discard (`SaysNothing`) | Quick draws | Expected quick hits |
 |---|---:|---:|---:|---:|---:|
-| Polymorphic fn on tuples: precision (`raw_poly`) | 32 | 1 | **96.9%** | 4 | **~0.1** |
+| Polymorphic fn on tuples: precision (`raw_poly`) **BEFORE** | 32 | 1 | **96.9%** | 4 | **~0.1** |
+| Polymorphic fn on tuples: precision (`raw_poly`) **AFTER (`1f9f535793`)** | 32 | **6** | **81.2%** | 4 | **~0.8** |
 | Tuple with type unknown (`ascription`) | 64 | 9 | **85.9%** | 8 | **~1.1** |
 | Function lifted into label: soundness | 24 | 4 | **83.3%** | 4 | **~0.7** |
 | Program with some types unknown (`raw_program`) | 64 | 11 | **82.8%** | 8 | **~1.4** |
@@ -112,7 +116,8 @@ Measured at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of the slow runs
 | Branches with different labels: precision | 32 | 8 | **75.0%** | 4 | **~1.0** |
 | `group_by_label` row vs `omit_labels` | 40 | 11 | **72.5%** | 5 | **~1.4** |
 | Tuple taken apart: precision (`raw_binding`) | 64 | 20 | **68.8%** | 8 | **~2.5** |
-| Polymorphic fn on tuples: soundness | 32 | 11 | **65.6%** | 4 | **~1.4** |
+| Polymorphic fn on tuples: soundness **BEFORE** | 32 | 11 | **65.6%** | 4 | **~1.4** |
+| Polymorphic fn on tuples: soundness **AFTER (`1f9f535793`)** | 32 | **17** | **46.9%** | 4 | **~2.1** |
 | Program without marks: soundness | 80 | 31 | **61.2%** | 10 | **~3.9** |
 | Plainness on `QCheck_Util.arb_exp` | 24 | 9 | **62.5%** | 4 | **~1.5** |
 | Tuple taken apart: soundness | 80 | 33 | **58.8%** | 10 | **~4.1** |
@@ -129,7 +134,7 @@ Measured at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of the slow runs
 | Coverage (`arms`) | 40 | 26 | **35.0%** | 5 | **~3.3** |
 | Cast chain (`cast_keeps_type`) | 81 | 53 | **34.6%** | 3 | **~2.0** |
 | Named by type: precision (`raw_named_by_type`) | 32 | 22 | **31.2%** | 4 | **~2.8** |
-| Cast of unknown vs checked | 120 | 89 | **25.8%** | 15 | **~11.1** |
+| Cast of unknown vs checked | 120 | 89 | **25.8%** | 15 -> 24 | **~17.8** |
 | Branches with different labels: soundness | 32 | 26 | **18.8%** | 4 | **~3.3** |
 | Partial app: precision (`raw_partial_application`) | 24 | 20 | **16.7%** | 4 | **~3.3** |
 | Builtin partial app: soundness | 12 | 10 | **16.7%** | 4 | **~3.3** |
@@ -142,57 +147,62 @@ Measured at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of the slow runs
 | Partial app: directly vs by name | 120 | 120 | 0.0% | 15 | 15.0 |
 | Case takes first rule with labels | 40 | 40 | 0.0% | 5 | 5.0 |
 | Plainness (`plain_program`) | 32 | 32 | 0.0% | 4 | 4.0 |
+| **NEW** Column projection on list of labeled tuples | 32 | **32** | **0.0%** | 10 | **10.0** |
+| **NEW** `from_lvs(to_lvs(t))` round-trip | 32 | **32** | **0.0%** | 10 | **10.0** |
+| **NEW** Stuck call/binding asking for labels (`stuck_label_call`) | 24 | **24** | **0.0%** | 12 | **12.0** |
+| **NEW** `from_lvs` never builds duplicate labels (`from_lvs_entries`) | 24 | **24** | **0.0%** | 12 | **12.0** |
 
-### Other area laws (measured at `HAZEL_LAW_PART=0/5`, seed 42)
-- **`Evaluator.Casts`** (`a value cast from type to type`): 600 accepted out of **3,321 drawn (~81.9% discarded by `QCheck.assume`)**, no aims.
+### Other area laws (measured at `HAZEL_LAW_PART=0/5`, seed 42, tried)
+- **`Evaluator.Casts`** (`a value cast from type to type`): 600 accepted out of **3,321 drawn (~81.9% discarded by `QCheck.assume`)**, no `aim`s.
 - **`TypeSafety`** (`Progress and preservation for complete programs`): 16 programs drawn; **5 (31.2%) compared**, **11 (68.8%) skipped** (`with an unknown type or a hole`), only **2 (12.5%) stepped to the end**, **1 (6.3%) with labels**, **0** with empty case; of 320 edited programs, **60 (18.8%) compared**, 184 had static errors, 76 had `?`/holes.
-- **`LabeledLiteral`** (3 laws): 60/60 (100%) run; however `accepted_by_name` (`:210`) silently returns `true` whenever `entries = [(label=, _)]` (~8% of draws).
+- **`LabeledLiteral`** (3 laws): 60/60 (100%) run; `accepted_by_name` (`:210`) silently returns `true` whenever `entries = [(label=, _)]` (~8% of draws).
 - **`Statics.ElabTypes`** (2 laws): no `QCheck.assume` (100% run), **but** `type_of` silently returns `None` (skipping comparison) on `DeferredAp` with a labeled deferral (`takes_two_ways`), custom-statics builtins, free names/constructors, `Module`/`ModuleExp`, `LabelLit`, `Deferral`, `ProofObject`.
 
-### Forms never or barely drawn across generators
-1. `from_lvs` and `to_lvs` — 0 draws in any property generator.
-2. List-of-tuples dot projection (`xs.a`) — 0 draws in `LabelSoundness`, `ElabTypes`, `Evaluator.Casts`; 1 fixed template in `Programs.re`.
-3. Labeled constructor partial applications (`C(b=2, _)(a=1)`) — 0 draws in any generator.
-4. Partial applications of `select_labels`, `project_labels`, `to_lvs`, `from_lvs`, `group_by_label` — 0 draws (`builtin_partial_application` only draws `omit_all_labels` and `omit_labels`).
-5. `MisfitAscription` (mismatched ascribed types containing tuple labels) — 0 draws in any property test.
-6. `Typ.ProdExtension` and `Typ.ProdProjection` — 0 draws except `(? : T.y)` in `program_with_repeated`.
-7. Deeply nested labeled tuples (`(a=(b=1, c=2), d=3)`) — `LabelSoundness` `entries` is flat over `1`/`true`.
-8. Recursive labeled tuples with >1 field — 0 draws in `LabelSoundness` and `TypeSafety`.
-9. Singleton pattern lifting — avoided by `pattern_near` (`[""]` becomes `(_=p0)`).
-10. Higher-order labeled arrow casts (`(a=Int) -> (b=Int)` cast through `?` to `(c=Int) -> (d=Int)`) — 0 draws in `LabelSoundness`.
+### Time added to the quick suite (measured at seed 42, tried)
+Subtracting the single-process `haz3ltest.bc.js` startup time (`0.95s` for 1 trivial test):
+- `LabeledTuple` (4 new quick laws: `29, 42, 44, 46`): `~0.07s` total (`0.005s`–`0.030s` each).
+- `Label Marks: Properties` (2 new quick laws): `~0.14s` total (`~0.07s` each).
+- `LabelSoundness` (4 new quick laws: `388, 397, 406, 409`): `0.28s` combined (`0.11s`–`0.19s` each).
+- **Total added to the quick suite: `~0.5 s`** (every individual quick test `<= 0.19 s`, well below the `0.5 s` budget).
 
 ---
 
-## 3. The Holes (Planned Planted Mistakes — To Be Run Next)
+## 3. The Holes (24 Planted Mistakes — Tried)
 
-24 realistic mistakes selected across the area before planting (to be tested in one env-switched build via `HAZEL_MUTANT=1..24`, at 1 seed first on targeted suites with `-e`, then survivors at 2 more seeds + full quick suite):
+All 24 realistic mistakes were built once with `HAZEL_MUTANT=1..24` switches (patch archived during testing and reverted cleanly with `git apply -R`). Each was run first at seed `42` on the 20 area suites (`-q -e`) and on the 7 area PBT suites (`-q -e`). Every survivor was then tested at seeds `101` and `202` on the 20 area suites AND once against the **entire quick suite**. After closing holes, every former survivor / unit-only catch (`M5`, `M6`, `M8`, `M11`, `M12`, `M16`, `M20`) was re-tested at all 3 seeds (`42`, `101`, `202`).
 
-1. `M1` (`LabeledTuple.re:extension`): drop `None` entries from `e2_entries`.
-2. `M2` (`TupleEntry.re:line_up_all`): omit `may_share_label` check (treat label-hole collision as `Fit`).
-3. `M3` (`TupleEntry.re:arrange`): omit `without_repeated` on `place_claims`.
-4. `M4` (`TupleEntry.re:close_type_if`): return `entry` unchanged (never close `?` to `(?)`).
-5. `M5` (`TupleEntry.re:drop_explicit_nonlabel`): drop `_=` on singleton tuples too.
-6. `M6` (`LabeledTupleHelpers.re:derive_label_inference_info`): always return `reordered = false`.
-7. `M7` (`LabeledTupleStaticsHelpers.re:sole_labeled_field`): use `weak_head_normalize` instead of `MatchedTyp.head` (do not unroll recursive types).
-8. `M8` (`LabeledTupleStaticsHelpers.re:asks_for_labels`): return `false` on `List(ty)` (forget to recurse under `List`).
-9. `M9` (`LabeledTupleStaticsHelpers.re:partial_application`): omit sorting `left` by deferral number.
-10. `M10` (`LabeledTupleStaticsHelpers.re:ascribe_partial_application`): omit the `own` cast (`let own = []`).
-11. `M11` (`LabeledTupleStaticsHelpers.re:match_entries`): skip the `List.filter(!unexpected)` recovery pass.
-12. `M12` (`MisfitAscription.re:misfits`): remove `| (Prod(anns), _) => labels_misfit(anns)`.
-13. `M13` (`StaticsBase.re:ascribe_parts`): drop `&& fits(Prod(...), ty)` check on `Tuple(es)` (push casts element-wise ignoring labels).
-14. `M14` (`StaticsBase.re:cast_param`): return `p` unchanged (skip parameter cast).
-15. `M15` (`Statics.re:Tuple`): set `labels_known = true` unconditionally (insert inferred labels beside `?=` holes).
-16. `M16` (`Statics.re:Dot`): omit inner `MatchedTyp.head` in `whnf_dot` for `List(inner)`.
-17. `M17` (`Ascriptions.re:transition`, `Tuple`/`Prod`): drop `in_order_of_names` fallback on `Misfit`.
-18. `M18` (`Ascriptions.re:transition`, singleton lift): drop `is_value_of_field` check on `Tuple([entry])`.
-19. `M19` (`Ascriptions.re:cast_to_labels`): return `None` always.
-20. `M20` (`Ascriptions.re:add_cast`): ignore `may_lift` in `without_middle`.
-21. `M21` (`PatternMatch.re:match_pattern`, `Tuple`): drop `by_name` (`in_order_of_names`) case on `Misfit`.
-22. `M22` (`BuiltinsTupleOperations.re:omit_labels`): skip the unknown-label wait guard.
-23. `M23` (`CustomStatics.re:to_lvs_statics`): omit `~casts` on `to_lvs`.
-24. `M24` (`Statics.re:uexp_to_info_map`): drop `when has_branch_of_unknown_type` guard before `lift_into_singleton`.
+| ID | File:Function | Mistake planted | Area before (s42 / s101 / s202) | PBT before (s42) | Full quick before | After (s42 / s101 / s202) | Catching law / verdict |
+|---|---|---|---|---|---|---|---|
+| `M1` | `LabeledTuple.re:extension` | Drop `None` entries from `e2_entries` | CAUGHT (`LabeledTuple 25`) | CAUGHT | — | CAUGHT | Also caught by new `LabeledTuple 46` |
+| `M2` | `TupleEntry.re:line_up_all` | Omit `may_share_label` check | CAUGHT (`LabeledTuple 37`) | CAUGHT | — | CAUGHT | Existing `fills_keep_the_answer` |
+| `M3` | `TupleEntry.re:arrange` | Omit `without_repeated` on `place_claims` | CAUGHT (`LabeledTuple 33`) | CAUGHT | — | CAUGHT | Existing `repeated_names_say_nothing` |
+| `M4` | `TupleEntry.re:close_type_if` | Return `entry` unchanged (never close `?`) | CAUGHT (`Statics.Tuples 82`) | CAUGHT (`LabelSoundness 397`) | — | CAUGHT | Existing |
+| **`M5`** | `TupleEntry.re:drop_explicit_nonlabel` | Drop `_=` on singletons too | **SURVIVED x3** | **SURVIVED** | CAUGHT (`DHExp 41`, unit) | **CAUGHT x3** | **Closed** by `LabeledTuple 29` (`drop_explicit_nonlabel_law`) |
+| **`M6`** | `LabeledTupleHelpers.re:derive_label_inference_info` | Force `reordered = false` | **SURVIVED x3** | **SURVIVED** | CAUGHT (`CursorInspector 63`, unit) | **CAUGHT x3** | **Closed** by `LabeledTuple 42` (`derive_label_inference_info_law`) |
+| `M7` | `LabeledTupleStaticsHelpers.re:sole_labeled_field` | Use `weak_head_normalize` (no rec unroll) | CAUGHT (`Statics.RecursiveLabels 7`) | CAUGHT (`Evaluator.LabeledTuples 72`) | — | CAUGHT | Existing |
+| **`M8`** | `LabeledTupleStaticsHelpers.re:asks_for_labels` | Return `false` on `List(ty)` | **SURVIVED x3** | **SURVIVED** | **SURVIVED (0 catches!)** | **CAUGHT x3** | **Closed** by `LabelSoundness 406` (`stuck_label_call`) |
+| `M9` | `LabeledTupleStaticsHelpers.re:partial_application` | Omit sorting `left` by deferral number | CAUGHT (`Evaluator.LabeledTuples 18`) | CAUGHT | — | CAUGHT | Existing |
+| `M10` | `LabeledTupleStaticsHelpers.re:ascribe_partial_application` | Omit `own` cast (`let own = []`) | CAUGHT (`Elaboration tests 13`) | CAUGHT (`LabelSoundness 254`) | — | CAUGHT | Existing |
+| **`M11`** | `LabeledTupleStaticsHelpers.re:match_entries` | Skip `List.filter(!unexpected)` recovery | **SURVIVED x3** | **SURVIVED** | CAUGHT (`Statics.ImplicitQuantification 77`, incidental) | **CAUGHT x3** | **Closed** by `Label Marks: Properties 0` (`unexpected_label_keeps_sibling_error`) |
+| **`M12`** | `MisfitAscription.re:misfits` | Remove `(Prod(anns), _) => labels_misfit(anns)` | CAUGHT (`Label Marks: Types 0`, unit) | **SURVIVED** | — | **CAUGHT x3** | **Closed** by `Label Marks: Properties 1` (`misfit_ascription_marks_only_unexpected_labels`) |
+| `M13` | `StaticsBase.re:ascribe_parts` | Drop `&& fits(Prod(...), ty)` on `Tuple(es)` | CAUGHT (`Evaluator.LabeledTuples 6`) | CAUGHT | — | CAUGHT | Existing |
+| `M14` | `StaticsBase.re:cast_param` | Return `p` unchanged | CAUGHT (`Statics.ElabTypes 0`) | CAUGHT | — | CAUGHT | Existing |
+| `M15` | `Statics.re:Tuple` | Force `labels_known = true` beside `?=` | CAUGHT (`LabelSoundness 459`) | CAUGHT | — | CAUGHT | Existing |
+| **`M16`** | `Statics.re:Dot` | Omit inner `MatchedTyp.head` on `List(inner)` | CAUGHT (`Statics.Tuples 36`, unit) | **SURVIVED** | — | **CAUGHT x3** | **Closed** by `LabelSoundness 388` (`list_column_projection`) |
+| `M17` | `Ascriptions.re:transition` (`Tuple`/`Prod`) | Drop `in_order_of_names` on `Misfit` | CAUGHT (`Evaluator.LabeledTuples 85`) | CAUGHT | — | CAUGHT | Existing |
+| `M18` | `Ascriptions.re:transition` (singleton lift) | Drop `is_value_of_field` check | CAUGHT (`Statics.RecursiveLabels 6`) | CAUGHT (`Evaluator.LabeledTuples 20`) | — | CAUGHT | Existing |
+| `M19` | `Ascriptions.re:cast_to_labels` | Always return `None` | CAUGHT (`LabelSoundness 423`) | CAUGHT | — | CAUGHT | Also covered by `LabelSoundness 406` |
+| **`M20`** | `Ascriptions.re:add_cast` | Ignore `may_lift` in `without_middle` | **SURVIVED x3** | **SURVIVED** | **SURVIVED** | Equivalent on values | **Proven equivalent on all finished values** (see below) |
+| `M21` | `PatternMatch.re:match_pattern` (`Tuple`) | Drop `in_order_of_names` on `Misfit` | CAUGHT (`PatternMatch 2`) | CAUGHT (`Evaluator.LabeledTuples 85`) | — | CAUGHT | Existing |
+| `M22` | `BuiltinsTupleOperations.re:omit_labels` | Skip unknown-label wait guard | CAUGHT (`Evaluator.LabeledTuples 14`) | CAUGHT | — | CAUGHT | Existing |
+| `M23` | `CustomStatics.re:to_lvs_statics` | Omit `~casts` on `to_lvs` | CAUGHT (`Evaluator.List 9`) | CAUGHT | — | CAUGHT | Also covered by `LabelSoundness 397` |
+| `M24` | `Statics.re:uexp_to_info_map` | Drop `has_branch_of_unknown_type` guard | CAUGHT (`Evaluator.LabeledTuples 39`) | CAUGHT | — | CAUGHT | Existing |
 
-*(Results table will be filled in after running the mutation sweep.)*
+**Summary:** 24 mistakes planted (23 non-equivalent, 1 equivalent on finished values).
+- **Before:** 5/24 missed by all 20 area suites across 3 seeds (`M5`, `M6`, `M8`, `M11`, `M20`), 2/24 missed by the entire quick suite (`M8`, `M20`), 7/24 missed by all PBT suites (`M5`, `M6`, `M8`, `M11`, `M12`, `M16`, `M20`).
+- **After:** **0/23** non-equivalent mistakes missed by area suites or PBT (**23/23 caught at all 3 seeds**).
+
+**Analysis of `M20` (`Ascriptions.add_cast`):** Removing `!may_lift(t')` from `without_middle` while `has(t, d)` (`Ascriptions.re:544`) still checks `!may_lift(t')` is behaviorally equivalent on every finished value: `add_cast` only calls `without_middle` when `has(t, d)` already returned `true` (so `t` itself is NOT `may_lift`), and between two casts to non-lifting `t`, any lifting cast `t'` either fails on a finished value (preventing further lifting) or wraps and unwraps equivalently. It only changes the number of retained casts on `EmptyHole` (`?:(a=?):Int:(a=?):Int:(a=?)` keeps 5 casts on dev vs 3 under `M20`), exposing design question #6 above.
 
 ---
 
@@ -200,21 +210,21 @@ Measured at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of the slow runs
 
 | Location | Text / Condition | Excuses (measured / scope) | What else it excuses | User judgment | Repair needed | Verdict |
 |---|---|---|---|---|---|---|
-| `Test_LabelSoundness.re:366` | `stops && stops_at_a_pattern(result)` (`let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x`) | Enabled on 4 soundness + 4 precision laws | Any stuck `let`/`match`/`fun` application on a finished value in those laws, even if a cast *should* have been inserted | Tolerable (documented design: open `?` does not insert a cast) | None unless pattern casts are added | **Justified** (narrow: check that scrutinee's type had an open entry) |
-| `Test_LabelSoundness.re:488-489` | `gives_the_same`: `\| None \| Some(true) => Holds` | All callers of `gives_the_same` | If `v'` is stuck inside a matching tuple/ctor constructor, `same_value` returns `None` and is counted as `Holds`! | Wrong | Treat `None` as `Fails` (only `Some(true)` holds) | **Too wide** |
-| `Test_LabelSoundness.re:546-547` | `parse_failed` (`Mark.TypParseFailure`) => `SaysNothing` | `precision`, `same_in_families` | Parser bug on long generated types; hides nothing about types | Tolerable | Fix parser or shorten generated types | **Justified** |
-| `Test_LabelSoundness.re:639-644` | `known_filling_fault`: substring `"fix ("` with `shows_why`, or `"type O(t)"` + `"y == "` with `BinOp(Equals)` | `filling` and `sums_with_hole` | Any other filling failure on any `fix` program or `type O(t)` equality program | Wrong (breaks hole-filling monotonicity) | Fix `StaticsBase.refined_by_binder` (5 lines) for `fix`; fix `DHExp.comparable`/`poly_equal` on stuck `Asc` for `O(t)` | **Not justified** (`fix`), **Too wide** (substring match) |
-| `Test_LabelSoundness.re:1680-1697` | `is_of_another_type` in `cast_keeps_type` | `cast_chain` (400 slow / 3 quick) | Ignores tuple labels completely; ignores non-Atom/non-Tuple/stuck values | Wrong if a cast returns wrong label | Check tuple labels via `TupleEntry.line_up` | **Too wide** |
-| `Test_LabelSoundness.re:2709-2715` | `cast_of_unknown` pre-reorders `known` to `tys` order | Fully-named reordered tuples in `cast_of_unknown` | Excuses only the documented Casts exception (`((a=1,b=2):?):(b=Int,a=Int)` reorders by names) | Right / Tolerable | None (design rule) | **Justified** |
-| `Test_LabelSoundness.re:2789` | `matches_as_checked`: `\| (_, None) => Holds` | `match_of_unknown` (600 slow) | Silently passes if matching on unknown gets stuck without showing why | Wrong if match silently sticks where it should match or fail | Check `shows_why` or that pattern waits on unknown/ambiguous order | **Too wide** |
-| `Test_LabeledLiteral.re:210` | `\| [(l, _)] when String.equal(l, label ++ "=") => true` | ~8% of `accepted_by_name` draws | Hides the mismatch where `let x = (a=1) in let y : (a=(a=Int)) = x in y` is a static error while `(a=1) : (a=(a=Int))` and `(x : ?) : (a=(a=Int))` succeed | Questionable (design question) | Decide whether statics lifts `x : (a=Int)` at `(a=(a=Int))` or runtime rejects it | **Design question** |
-| `Test_Statics_ElabTypes.re:453-456` | `takes_two_ways ? None : Some(...)` in `type_of` | Every `DeferredAp` with a labeled deferral | Skips checking `elab_syn_ty` of labeled partial applications! | Wrong (hides bugs in `partial_application`) | Compute `Arrow(ty_in, out)` for labeled deferrals too (or check `ascribe_partial_application` cast) | **Too wide** |
-| `Test_Statics_ElabTypes.re:580-588` | `is_lifted_under_poly` (`known_fault`) | `let v : (poly p -> (x=Int)) = 1 in v` | Any poly-of-singleton-tuple where `type_of` gives inner value type | Wrong | Fix `Statics.uexp_to_info_map` `wrap_exp` interaction with `lift_into_singleton` | **Not justified** (known fault) |
-| `Test_Statics_Properties.re:234-242` & `:311-319` | `Alcotest.skip()` on `qcheck_subexp_synthesis_agrees` and `qcheck_elab_term_ids_in_user_term` | 100% skipped | Dead tests in quick suite | Wrong to keep dead skips | Remove or narrow/fix | **Not justified** |
-| `Test_TypeSafety.re:378-467` | `has_known_fault` (3 module bugs) | 0/16 in our sample (`own_label=false`) | Module bugs (out of scope — left alone per brief) | Tolerable (out of scope) | Handled by #3705 | **Justified** (out of scope) |
-| `Test_TypeSafety.re:538` | Skips stepping if `free_vars(elab) != []` | Every program using any builtin | Any stepper preservation/progress bug involving builtins (`fst`, `snd`, `map`, tuple ops) | Tolerable for unelaborated Hazel library bodies, too wide for OCaml builtins | Only skip Hazel-defined library functions, not OCaml builtins | **Too wide** |
-| `Test_Evaluator_Properties.re:40-44` | `Evaluator does not crash` catches all exceptions from `Statics.mk` | Every `Statics.mk` crash in 10,000 draws | Silently hides crashes in `Statics` / elaboration! | Wrong | Fail on `Statics.mk` exceptions (except `Stack_overflow` if tracked) | **Too wide** |
-| `Test_Evaluator_Casts.re:574-575, 700` | `QCheck.assume` on errors, `has_implicit_typfun`, `None` | ~82% of all draws | Wastes 82% of draws; no `aim` checks that non-trivial casts (`Rebuilt`, `Applied`, `Tuple`) are actually reached | Tolerable logic, unmeasured inputs | Add `QuickAndSlow.aim`s and reduce invalid draws | **Too wide** (unmeasured) |
+| `Test_LabelSoundness.re:366` | `stops && stops_at_a_pattern(result)` | 4 soundness + 4 precision laws | Any stuck `let`/`match`/`fun` on a finished value in those laws | Tolerable (open `?` inserts no cast) | Narrow to check scrutinee had an open entry | **Justified** (narrowable) |
+| `Test_LabelSoundness.re:505` | `gives_the_same`: was `\| None => Holds` | All callers of `gives_the_same` | Stuck inner values in `v'` silently passed | Wrong | **FIXED in `1f9f535793`** (`\| None => Fails`) | **Closed** |
+| `Test_LabelSoundness.re:562` | `parse_failed` (`Mark.TypParseFailure`) => `SaysNothing` | `precision`, `same_in_families` | Parser bug on long generated types | Tolerable | Fix parser or shorten generated types | **Justified** |
+| `Test_LabelSoundness.re:664` | `known_filling_fault`: `"type O(t)"` + `"y == "` and `"fix ("` | `filling`, `sums_with_hole` | Any other filling failure on matching `type O(t)` equality or `fix (` programs | Wrong (breaks monotonicity) | `"fix ("` conflicts with `Test_Evaluator_Fixpoint.re:258` (needs language decision); `O(t)` needs `DHExp.comparable`/`poly_equal` fix | **Too wide** (substring match) |
+| `Test_LabelSoundness.re:1728` | `is_of_another_type` in `cast_keeps_type` | `cast_chain` | Previously ignored tuple labels and lists | Wrong if cast returned wrong label | **FIXED in `1f9f535793`** (checks `TupleEntry.may_line_up` & `ListLit`) | **Closed** |
+| `Test_LabelSoundness.re:2732` | `cast_of_unknown` pre-reorders `known` to `tys` order | Fully-named reordered tuples | Only the documented Casts reordering rule | Right / Tolerable | None (design rule) | **Justified** |
+| `Test_LabelSoundness.re:2820` | `matches_as_checked`: was `\| (_, None) => Holds` | `match_of_unknown` | Silently passed stuck match without showing why | Wrong | **FIXED in `1f9f535793`** (requires `shows_why \|\| stops_at_a_pattern`) | **Closed** |
+| `Test_LabeledLiteral.re:210` | `\| [(l, _)] when String.equal(l, label ++ "=") => true` | ~8% of `accepted_by_name` draws | Hides statics vs runtime nested-lift mismatch | Questionable | Language decision (design question #5) | **Design question** |
+| `Test_Statics_ElabTypes.re:453-456` | `takes_two_ways ? None : Some(...)` in `type_of` | Every `DeferredAp` with a labeled deferral | Skips checking `elab_syn_ty` of labeled partial applications | Wrong | Compute `Arrow(ty_in, out)` for labeled deferrals | **Too wide** |
+| `Test_Statics_ElabTypes.re:580-588` | `is_lifted_under_poly` (`known_fault`) | `let v : (poly p -> (x=Int)) = 1 in v` | Any poly-of-singleton-tuple where `type_of` gives inner type | Wrong | Fix `ImplicitQuantification.wrap_exp` + `lift_into_singleton` | **Not justified** (known fault) |
+| `Test_Statics_Properties.re:234-242, 311-319` | `Alcotest.skip()` on two elaboration laws | 100% skipped | Dead tests in quick suite | Wrong to keep dead skips | Remove or narrow/fix | **Not justified** |
+| `Test_TypeSafety.re:378-467` | `has_known_fault` (3 module bugs) | 0/16 in our sample | Module bugs (out of scope) | Tolerable (out of scope) | Handled by #3705 | **Justified** (out of scope) |
+| `Test_TypeSafety.re:538` | Skips stepping if `free_vars(elab) != []` | Every program using any builtin | Any stepper bug involving OCaml builtins | Too wide for OCaml builtins | Only skip Hazel-defined library functions | **Too wide** |
+| `Test_Evaluator_Properties.re:40-44` | `Evaluator does not crash` catches all `Statics.mk` exceptions | All `Statics.mk` crashes in 10,000 draws | Silently hides crashes in `Statics`/elaboration | Wrong | Fail on `Statics.mk` exceptions | **Too wide** |
+| `Test_Evaluator_Casts.re:574-575, 700` | `QCheck.assume` on errors, `has_implicit_typfun`, `None` | ~82% of draws | Unmeasured coverage of non-trivial casts | Tolerable logic, unmeasured | Add `QuickAndSlow.aim`s & cut invalid draws | **Too wide** (unmeasured) |
 
 ---
 
@@ -224,67 +234,74 @@ Measured at seed 42 with `HAZEL_LAW_PART=0/5` (exact 1/5 sample of the slow runs
 - `equal_label` (`:6`): string equality on labels. Callers: `TupleEntry`, `PatternMatch`, `Statics`. Covered by all tuple tests.
 - `get_duplicate_labels_base` (`:10-24`): returns duplicate labels in order of second occurrence (fast-path for 0, 1, 2; `Hashtbl` for 3+). Callers: `TupleEntry.is_repeated_name`. Covered by unit tests (`Test_LabeledTuple.re:596-625`) and `LabelSoundness` repeated-label laws.
 - `find_label` (`:26-31`): finds first entry whose extractor matches `label`. Callers: `TupleEntry.find`, `Typ.lookup_entry`. Covered by projection/unboxing tests.
-- `extension` (`:46-101`): merges `e1_entries` and `e2_entries`, keeping `e1` order, right-winning on matching labels, appending new labels and `None` entries from `e2`. Callers: `TupleEntry.extension`. **Fault found:** fails to deduplicate repeated labels in `e2_entries` not present in `e1_entries`; only 1 unit test (`Test_LabeledTuple.re:575`).
+- `extension` (`:46-116`): merges `e1_entries` and `e2_entries`, keeping `e1` order, right-winning on matching labels, appending deduplicated new labels (last binding wins) and `None` entries from `e2`. Callers: `TupleEntry.extension`. **Repaired in `dde3ea5427`**; property law added in `cb30b34160`/`b0e91cf221`.
 
 ### `src/language/term/Label.re`
-- `name` (`:22-28`): `Some(s)` for `Label(s)`, `None` otherwise. Callers: `TupleEntry`, `Statics`. Covered by tuple/label tests.
-- `status` (`:38-44`): `Named` / `NoLabel` (`ExplicitNonlabel`) / `UnknownLabel` (`EmptyHole | Invalid | MultiHole`). Callers: `TupleEntry`, `Test_Elaboration`. Covered by `Test_TupleEntry`, `Test_LabelSoundness`.
-- `for_type` (`:48-53`): turns malformed labels (`Invalid`, `MultiHole`) into `EmptyHole` for types. Callers: `Statics` (`Tuple` exp & pat). Covered by `Test_Statics_Tuples`, `Test_LabelMarks`.
-- `equal` (`:57-66`): structural equality ignoring `MultiHole` payloads. Callers: `TupleEntry.line_up_all` (`is_shared_hole`). Covered by `Test_LabelSoundness` (`sums_with_hole`).
-- `hole`, `cls_of_term`, `show_cls` (`:68-93`): constructors/display. Covered by `Test_LabelMarks`.
+- `name` (`:22-28`), `status` (`:38-44`), `for_type` (`:48-53`), `equal` (`:57-66`), `hole`, `cls_of_term`, `show_cls` (`:68-93`): covered by `Test_TupleEntry`, `Test_LabelMarks`, `Test_Statics_Tuples`, `Test_LabelSoundness`.
 
 ### `src/language/term/TupleEntry.re`
-- `value`, `map`, `with_values`, `with_slot`, `known_label_name`, `get_label`, `label_status`, `label_unknown`, `is_explicit_nonlabel`, `unlabeled_value`, `inferred_label`, `labeled`, `with_inferred_label`, `find`, `eq_ids`, `value_at_eq`, `value_at_label`: basic entry accessors/constructors. Callers: `Statics`, `Typ`, `Transition`, `Unboxing`, `PatternMatch`, `Ascriptions`, `BuiltinsTupleOperations`, `LabelOperations`. Covered across unit/PBT tests.
-- `drop_explicit_nonlabel` (`:51-64`): strips `_=` on tuples of length >= 2, keeps on singletons. Callers: `Transition.re:1375`, `Typ.drop_explicit_nonlabel`. **Fault (caller interaction):** `Transition` strips `_=` from `EmptyHole` entries (`(_=?, ())` -> `(?, ())`), changing static type from closed to open.
-- `claim`, `term_claim`, `value_claim`, `type_unknown`, `type_claim`, `both_or_neither_open`, `close_type_if`, `type_is_closed`, `close_types_as`, `map_types` (`:70-260`): open vs closed label claim tracking (`?` open, `(?)` closed). Callers: `Typ`, `Statics`, `Ascriptions`, `PatternMatch`. Covered by `Test_LabelSoundness` (plainness, soundness, precision) and `Test_LabeledTuple`.
-- `is_one_of`, `is_repeated_name`, `has_repeated_label`, `take_repeated_labels`, `without_repeated_labels`, `without_repeated` (`:209-272`): repeated-label detection and stripping. Callers: `Statics`, `MisfitAscription`, `LabelOperations`, `Typ`, `TupleEntry.arrange`. Covered by `LabelSoundness` repeated-label laws.
-- `line_up`, `may_line_up`, `may_share_label`, `line_up_all` (`:166-195, 278-375`): single-entry and whole-tuple label compatibility (`Fit`, `MayFit`, `Misfit`) with `~shared_holes` and duplicate-label collision detection. Callers: `Typ`, `Ascriptions`, `PatternMatch`, `Statics`, `StaticsBase`. Exhaustively tested up to size 3 in `Test_LabeledTuple.re:418-485`.
-- `arrange` (`:393-520`): reorders entries to match places, staying put if `Fit`/`MayFit`, naming matches first, then Hall's-theorem greedy fill minimizing misfits. Callers: `MatchedTyp.prod_strict`, `Typ.align_entries`, `PatternMatch`, `StaticsBase.refine_entries`. Exhaustively tested up to size 3 + 20,000 random QCheck tests (size 2-9) in `Test_LabeledTuple.re`.
-- `in_order_of_names` (`:522-544`): strict permutation only when all places and entries have unique matching names. Callers: `Ascriptions`, `PatternMatch`. Covered by `Test_LabeledTuple` (`arranged_again`), `Test_PatternMatch`, `Test_LabelSoundness`.
-- `labels_agree` (`:546-551`): `line_up` on `value_claim`s. Callers: `DHExp.comparable`, `DHExp.poly_equal`, `Test_LabelSoundness`. Covered by `Test_TupleEntry`, `Test_LabelSoundness`.
-- `extension`, `extension_may_collide` (`:622-643`): tuple entry extension and hole-collision guard. Callers: `Transition.re:1395`, `Typ.product_extension`. Covered by `Test_TupleEntry`, `Test_Evaluator_Labeled_Tuple`, `Test_LabelSoundness`. **Gap:** no PBT for `extension_may_collide` vs all fills.
+- Basic accessors/constructors (`value`, `map`, `with_values`, `with_slot`, `known_label_name`, `get_label`, `label_status`, `label_unknown`, `is_explicit_nonlabel`, `unlabeled_value`, `inferred_label`, `labeled`, `with_inferred_label`, `find`, `eq_ids`, `value_at_eq`, `value_at_label`): covered across unit/PBT suites.
+- `drop_explicit_nonlabel` (`:51-64`): strips `_=` on tuples of length >= 2, keeps on singletons. Callers: `Transition.re:1375`, `Typ.drop_explicit_nonlabel`. Exhaustive law added in `cb30b34160` (catches `M5`). Design conflict on `(_=?, ())` documented above.
+- Claim & repeated-label functions (`claim`, `term_claim`, `value_claim`, `type_unknown`, `type_claim`, `both_or_neither_open`, `close_type_if`, `type_is_closed`, `close_types_as`, `map_types`, `is_one_of`, `is_repeated_name`, `has_repeated_label`, `take_repeated_labels`, `without_repeated_labels`, `without_repeated`): covered by `Test_LabeledTuple` and `Test_LabelSoundness`.
+- `line_up`, `may_line_up`, `may_share_label`, `line_up_all`, `arrange`, `in_order_of_names`, `labels_agree`: exhaustively tested up to size 3 + 20,000 random QCheck tests in `Test_LabeledTuple`.
+- `extension`, `extension_may_collide` (`:622-643`): exhaustive fill-agreement law added in `cb30b34160`.
 
 ### `src/language/statics/LabeledTupleHelpers.re`
-- `derive_label_inference_info` (`:3-25`): computes `Info.MultiLabelInference({ reordered, introduced_labels })` from `original_labels` and `new_labels`. Callers: `Statics.re:1933, 4751`. **Gap:** no PBT checks `reordered` (only `Test_Statics_Tuples` unit tests and `LabelSoundness` repeated-label diff check).
+- `derive_label_inference_info` (`:3-25`): computes `Info.MultiLabelInference({ reordered, introduced_labels })`. Callers: `Statics.re:1933, 4751`. Property law comparing against `TupleEntry.arrange` added in `cb30b34160` (catches `M6`).
 
 ### `src/language/statics/LabeledTupleStaticsHelpers.re`
-- `count_distinct` (`:6-11`): count of entries collapsing duplicate label names. Callers: `Statics`, `MisfitAscription`. Covered by `LabelSoundness` repeated-label tests.
-- `check_label` (`:28-46`): returns `[InvalidLabel]` or `[DuplicateLabel]` (at most one). Callers: `Statics.entry_label_to_info_map`, `MisfitAscription`, `match_entries`, `refused_pattern`. Covered by `Test_LabelMarks`, `LabelSoundness`.
-- `product_labels`, `labels_of_ana`, `expected_labels_of_ana` (`:50-85, 480-496`): extracts expected labels from `ana`, returning `None` when open entries can absorb unexpected labels. Callers: `Statics`, `MisfitAscription`. Covered by `Test_LabelMarks`, `Test_Statics_Tuples`.
-- `asks_for_labels` (`:90-152`): memoized walk checking whether `ana` constrains any tuple entry's label (under `Prod`, `List`, `Arrow`, `Rec`, `Poly`, `TypAbs`, `Sum`, `TypParamAp`, `ProdProjection`, `TypTuple`). Callers: `Statics.re:3947` (`cast_unknown`), `ascribe_partial_application`, `Ascriptions.cast_to_labels`. Covered by `Test_LabelSoundness` unit tests (`:3933-3950, 4294-4311`).
-- `is_no_tuple`, `sole_value_type` (`:156-217`): classifies non-tuple types and extracts inner expected type for single-entry error recovery. Callers: `expected_labels_of_ana`, `mislabels_sole_field`, `match_entries`, `Ascriptions.is_value_of_field`.
-- `sole_labeled_field` (`:227-263`): detects single-labeled-field product type (unrolling recursive types, rejecting infinite-label-only cycles after `max_unrollings=16`). Callers: `Statics.re:3900, 4952`, `labels_missing_around`, `Ascriptions.is_lifted_at`. Covered by `Test_Statics_RecursiveLabels`, `Test_Evaluator_Labeled_Tuple`, `Test_LabelSoundness`.
-- `mislabels_sole_field` (`:269-271`): detects `(a=1)` against `(b=Int)` (wrong label vs missing outer label). Callers: `Statics.re:3924, 4970`. Covered by `Test_LabeledLiteral`, `Test_LabelMarks`.
-- `value_positions`, `literal_entries`, `with_own_labels`, `labeled_literal`, `labeled_pattern`, `is_module_literal`, `gives_labeled_literal`, `labels_missing_around` (`:275-472`): determines which literals/patterns are refused rather than silently lifted, and computes missing outer labels. Callers: `Statics.re`, `CustomStatics.re`. Covered by `Test_LabeledLiteral` (3 laws + unit tests).
-- `is_constructed_exp`, `is_constructed_pat` (`:387-452`): detects constructors/constructor applications so they lift into singleton labels even when synthesizing `?`. Callers: `Statics.re:3916, 4962`. Covered by `Test_LabelSoundness` (`under_label` law).
-- `type_of_unlabeled` (`:454-460`): closes unlabeled entry type unless value is `EmptyHole`. Callers: `Statics.re:1807`, `CustomStatics.re:263, 799`. Covered by `Test_LabelSoundness`.
-- `shape_mismatch_message`, `hidden_label_message`, `repeats_explain_misfit` (`:508-837`): error message helpers and mismatch suppression for repeated labels. Callers: `ErrorPrint`, `Statics`, `MisfitAscription`. Covered by `Test_Statics_Tuples` (`ShapeMessages`), `Test_LabelSoundness`.
-- `partial_application`, `ascribe_partial_application` (`:859-951`): aligns partial-app arguments/deferrals with function fields, computes `left` and `takes` types, and inserts casts for partial applications. Callers: `Statics.re:2594, 2706`, `CustomStatics.re:809, 868`. Covered by `Test_LabelSoundness` (`two_ways`, 4 laws). **Gap:** `Test_Statics_ElabTypes` skips labeled deferrals.
-- `match_entries` (`:967-1089`): matches tuple entries against `ana` with recovery for unexpected labels and single-entry mislabeling. Callers: `Statics.re:1770, 4607`, `MisfitAscription.re:246`. Covered by `Test_LabelMarks`, `Test_Statics_Tuples`, `Test_LabelSoundness`.
-- `apply_inferred_label_exp`, `apply_inferred_label_pat` (`:1092-1122`): stores `inferred_label` in info map. Callers: `Statics.re:1792, 4632`. Covered by `Test_Statics_Tuples` (`InferredLabels`), `Test_LabelSoundness` (`repeated_say_nothing`).
+- `count_distinct`, `check_label`, `product_labels`, `labels_of_ana`, `expected_labels_of_ana`, `is_no_tuple`, `sole_value_type`, `sole_labeled_field`, `mislabels_sole_field`, `value_positions`, `literal_entries`, `with_own_labels`, `labeled_literal`, `labeled_pattern`, `is_module_literal`, `gives_labeled_literal`, `labels_missing_around`, `is_constructed_exp`, `is_constructed_pat`, `type_of_unlabeled`, `shape_mismatch_message`, `hidden_label_message`, `repeats_explain_misfit`, `partial_application`, `ascribe_partial_application`, `apply_inferred_label_exp`, `apply_inferred_label_pat`: covered across unit/PBT suites (labeled constructor partial apps added in `1f9f535793` & `9754a88420`).
+- `asks_for_labels` (`:90-152`): Callers: `Statics.re:3957`, `ascribe_partial_application`, `Ascriptions.cast_to_labels`. List recursion gap (`M8`) closed by `stuck_label_call` (`9754a88420`, `199e991da3`).
+- `match_entries` (`:967-1089`): recovery pass gap (`M11`) closed by `unexpected_label_keeps_sibling_error` (`cb30b34160`).
 
 ### `src/language/statics/MisfitAscription.re`
-- `misfits` (`:35-311`), `mark` (`:313-350`): localizes ascription mismatches into written type subparts and unexpected tuple labels. Callers: `Statics.re:1158` (`Exp.Asc`), `Statics.re:4935` (`Pat.Asc`). **Gap:** unit tests only (`Test_LabelMarks` "Label Marks: Types"), zero property tests!
+- `misfits` (`:35-311`), `mark` (`:313-350`): Callers: `Statics.re:1158`, `:4935`. PBT gap (`M12`) closed by `misfit_ascription_marks_only_unexpected_labels` (`cb30b34160`).
 
 ### `src/language/statics/StaticsBase.re` (elaboration & cast functions)
-- `embedded_typ` (`:1159`): normalizes types to alias-free form for elaborated terms. Covered by `Test_Elaboration` (`no_alias_in_any_elaboration`, `EmbeddedTypes`).
-- `cast_unless_equal`, `ascribe`, `ascribe_parts`, `ascribe_argument`, `ascribe_element`, `ascribe_argument_of`, `ascribe_constructor`, `ascribe_pat`, `casts_to`, `cast_param`, `without_idle_types`, `ascribe_branch`, `with_casts`, `add_cast`, `fixpoint`, `is_inserted`, `inserted_ascription`, `without_inserted_casts`, `without_inserted_ascription` (`:1169-1455`): cast insertion and stripping during elaboration. Callers: `Statics.re`, `CustomStatics.re`, `LabeledTupleStaticsHelpers.re`. Covered by `Test_Statics_ElabTypes`, `Test_Elaboration`, `Test_Evaluator_ListTypes`, `Test_Evaluator_Casts`.
-- `binder_typ`, `refined_by_binder`, `refined_where_consistent` (`:651-1010`): binder typing for recursive `let` and `fix`. Callers: `Statics.re:3284, 3428`. **Fault found:** `refined_by_binder` (`:879-885`) drops `?=` and `_=` labels on tuple patterns in `fix` binders.
+- `embedded_typ`, `cast_unless_equal`, `ascribe`, `ascribe_parts`, `ascribe_argument`, `ascribe_element`, `ascribe_argument_of`, `ascribe_constructor`, `ascribe_pat`, `casts_to`, `cast_param`, `without_idle_types`, `ascribe_branch`, `with_casts`, `add_cast`, `fixpoint`, `is_inserted`, `inserted_ascription`, `without_inserted_casts`, `without_inserted_ascription`: covered by `Test_Statics_ElabTypes`, `Test_Elaboration`, `Test_Evaluator_ListTypes`, `Test_Evaluator_Casts`.
+- `binder_typ`, `refined_by_binder`, `refined_where_consistent` (`:651-1010`): `refined_by_binder` intentionally drops `?=` per `Test_Evaluator_Fixpoint.re:258`, conflicting with `Test_LabelSoundness.re:4246` (documented above).
 
 ### `src/language/statics/Statics.re` (elaboration & labeled tuple rules)
-- `uexp_to_info_map` (`:620-711`): `ImplicitQuantification.wrap_exp` wrapper. **Known fault:** `let v : (poly p -> (x=Int)) = 1 in v` (`Test_Statics_ElabTypes.re:1725`).
-- `add` (`:729-858`): settles `elab_syn_ty`, inserts casts on mismatch or `refined_by_ana`, records `program`. Covered by `Test_Statics_ElabTypes`, `Test_Evaluator_ProgramEntries`.
-- `lift_into_singleton`, `refused_literal` (`:920-1044`) and end-of-`uexp_to_info_map_core` (`:3897-3950`), plus `upat` `lift_into_singleton`, `refused_pattern` (`:4170-4278`) and `:4947-4996`: singleton lifting and literal/pattern refusal. Covered by `Test_LabeledLiteral`, `Test_LabelSoundness`.
-- `Asc` (`:1135-1168`, pat `:4900-4945`), `ListLit` (`:1264-1356`), `Cons` (`:1357-1402`), `ListConcat` (`:1403-1482`), `TupleExtension` (`:1709-1756`), `Tuple` (`:1758-1940`, pat `:4596-4760`), `Dot` (`:1977-2104`), `Ap` (`:2277-2435`), `TypAp` (`:2436-2498`), `DeferredAp` (`:2499-2750`), `Fun` (`:2751-2800`), `Let` (`:2890-3355`), `FixF` (`:3422-3447`), `If` (`:3448-3475`), `Match` (`:3476-3580`), `cast_unknown` (`:3873-3895`), `entry_label_to_info_map` / `label_to_info_map` (`:6544-6640`).
+- `uexp_to_info_map`, `add`, `lift_into_singleton`, `refused_literal`, `upat` lifting/refusal, `Asc`, `ListLit`, `Cons`, `ListConcat`, `TupleExtension`, `Tuple`, `Dot` (`whnf_dot` inner `MatchedTyp.head` PBT gap `M16` closed by `list_column_projection` in `1f9f535793`/`9754a88420`), `Ap`, `TypAp`, `DeferredAp`, `Fun`, `Let`, `FixF`, `If`, `Match`, `cast_unknown`, `entry_label_to_info_map` / `label_to_info_map`.
 
 ### `src/language/statics/CustomStatics.re`, `src/language/builtins/LabelOperations.re`, `src/language/builtins/BuiltinsTupleOperations.re`
-- `CustomStatics`: `project_labels_statics`, `select_labels_statics`, `omit_labels_statics`, `group_by_label_statics`, `to_lvs_statics`, `omit_all_labels_statics`, `custom_statics_deferred_ap`, `custom_statics_ap`. Covered by `Test_Statics_BuiltinsTupleOperations` (unit tests) and `Test_LabelSoundness` (all except `to_lvs` and partial apps of `select`/`project`/`group_by_label`/`to_lvs`).
-- `LabelOperations`: `project`, `select`, `omit`, `omit_all`, `rest`, `value`, `type_`. Shared single source of truth between statics and dynamics for label ops.
-- `BuiltinsTupleOperations`: `tuple_and_labels`, `without_field`, runtime `imp` for `group_by_label`, `to_lvs`, `from_lvs`, `project_labels`, `select_labels`, `omit_labels`, `omit_all_labels`. **Fault found:** `from_lvs` (`:196`) does not strip repeated labels (`TupleEntry.without_repeated_labels`).
+- `CustomStatics` (`project_labels_statics`, `select_labels_statics`, `omit_labels_statics`, `group_by_label_statics`, `to_lvs_statics`, `omit_all_labels_statics`, `custom_statics_deferred_ap`, `custom_statics_ap`), `LabelOperations` (`project`, `select`, `omit`, `omit_all`, `rest`, `value`, `type_`), `BuiltinsTupleOperations` (`tuple_and_labels`, `without_field`, `group_by_label`, `to_lvs`, `from_lvs`, `project_labels`, `select_labels`, `omit_labels`, `omit_all_labels`).
+- **`from_lvs` repaired in `338d779034`**; `lvs_round_trip` and `from_lvs_entries` laws added in `1f9f535793`/`b0e91cf221`/`807b129395`.
 
 ### `src/language/dynamics/transition/Ascriptions.re`, `Unboxing.re`, `PatternMatch.re`, `Transition.re`, `DHExp.re`
-- `Ascriptions`: `with_variables`, `meet_for_good`, `says_all`, `unroll`, `unrolled_consistent`, `by_hashes`, `is_nullary`, `cast_function`, `binders_for_cast`, `cast_constructor`, `is_cast_callable`, `parts_of_value`, `is_function`, `says_nothing_new`, `is_value_of_field`, `is_finished`, `is_lifted_at`, `may_lift`, `has_label_hole`, `holds_list`, `overrides`, `refinement`, `consistent_by_hash`, `as_one_cast`, `leaves_as_is`, `add_cast`, `add_cast_exp`, `add_cast_pat`, `has_failed`, `back_to`, `cast_on`, `has_type`, `transition`, `transition_multiple`, `cast`, `cast_elements`, `cast_to_labels`. Covered by `Test_Ascriptions`, `Test_Evaluator_Casts`, `Test_Evaluator_ListTypes`, `Test_LabelSoundness`. **Doubtful:** `BinOp`/`UnOp` arms (`:1002, 1008, 1020`) use `Ctx.empty` instead of `with_variables([t])`.
-- `Unboxing.unbox` (`:75-254`): GADT unboxing for `Label`, `Tuple(n)`, `TupleEntriesN(n)`, `TupleEntries`, `TupleElementPivot(l)`, `LabeledTupleProjection(l)`, `ListLit`, `ListLitn`, `Cons`, `Sum*`, `Fun`, `TypFun`. Covered by `Test_Unboxing`, `Test_TupleEntry`, `Test_LabelSoundness`.
-- `PatternMatch.match_pattern` (`:24-127`): tuple matching with `line_up_all`, `in_order_of_names`, `arrange` wait-check, singleton unlabeled wait-check, `Asc` pattern cast. Covered by `Test_PatternMatch`, `Test_LabelSoundness`.
-- `Transition` tuple/label/cast rules: `DeferredAp` (`:946-961`), `Ap` (`apply_deferred`, `let.show_labels`, `cast_function`, `:962-1155`), `Dot` (`Entries` & `Elements` column projection, `:1300-1357`), `Tuple` (`drop_explicit_nonlabel`, `:1358-1388`), `TupleExtension` (`extension_may_collide`, `:1389-1416`), `Asc` (`:1491-1522`). **Fault:** `Tuple` drops `_=` on `EmptyHole` (`(_=?, ())`).
-- `DHExp.comparable` / `poly_equal` (`:300-502`): tuple label agreement check before values; constructor sum meet with `~labels_known=true`. **Known fault:** unconditionally strips `Asc` (`:338, 436`), bypassing stuck casts on label holes.
+- `Ascriptions`: all cast/lift/refinement helpers. Note unbounded lifting casts on `?` in `add_cast` (`:526-560`, discovered via `M20`) and `Ctx.empty` in `BinOp`/`UnOp` arms (`:1002, 1008, 1020`, read).
+- `Unboxing.unbox`, `PatternMatch.match_pattern`, `Transition` (`DeferredAp`, `Ap`, `Dot`, `Tuple`, `TupleExtension`, `Asc`), `DHExp.comparable` / `poly_equal` (pinned `Asc`-stripping fault on label holes at `:338, 436`).
+
+---
+
+## 6. New Test Helpers Over 30 Lines: Nearest Existing Helper
+
+Per the maintainability rule (avoid duplicating subtle invariants), for every new helper/generator >30 lines:
+
+1. `test/Test_LabelMarks.re:573-642` (`unexpected_label_keeps_sibling_error`, 70 lines) — nearest existing: `marked` (`test/Test_LabelMarks.re:99-170`). `marked` asserts every error has one identical message and checks full editor/DOM rendering on a fixed string; this QCheck law generates random reordered tuples with *two distinct errors* (an `InfoLabel` error plus a sibling `inconsistent type String` error) and checks statics directly without editor overhead.
+2. `test/Test_LabelMarks.re:646-729` (`misfit_ascription_marks_only_unexpected_labels`, 84 lines) — nearest existing: `marked` (`test/Test_LabelMarks.re:99-170`) and `eq_ids` (`test/Test_LabelMarks.re:55-75`, reused directly). Could not use `marked` because `marked` requires hand-annotated `⟦...⟧` column spans on fixed strings and full editor layout; this law reuses `eq_ids` and `message` over random wrapped ascribed tuple types.
+3. `test/Test_LabeledTuple.re:406-449` (`drop_explicit_nonlabel_law`, 44 lines) — nearest existing: `tuples` (`test/Test_LabeledTuple.re:56-63`). `tuples` uses abstract claim strings including `any` (for type claims) rather than concrete `TupleEntry.t` labels; this law exhaustively enumerates concrete `TupleEntry.t` entries of lengths 0..3.
+4. `test/Test_LabeledTuple.re:453-519` (`derive_label_inference_info_law`, 67 lines) — nearest existing: `arrange_once_is_enough` (`test/Test_LabeledTuple.re:289-302`) and `each_pair` (`:65-78`, reused directly). Could not extend `arrange_once_is_enough` because `derive_label_inference_info` takes `option(string)` label lists plus `TupleEntry.inferred_label` rather than bare claim permutations; reuses `tuples`, `each_pair`, `place`, `entry`, and `written`.
+5. `test/Test_LabeledTuple.re:523-566` (`extension_may_collide_law`, 44 lines) — nearest existing: `fills_keep_the_answer` (`test/Test_LabeledTuple.re:347-394`), from which we hoisted and reused `fills` (`:330-345`) plus `tuples` and `each_pair` directly. Could not fold into `fills_keep_the_answer` because `extension_may_collide` checks cross-side overlap creation on `TupleEntry.t` rather than `line_up_all` `Fit`/`MayFit`/`Misfit`.
+6. `test/Test_LabeledTuple.re:571-648` (`extension_preserves_unlabeled_and_right_wins`, 78 lines) — nearest existing: the single unit test `extension: repeated label in e2, last binding wins` (`test/Test_LabeledTuple.re:852-875`). Replaced its single-case coverage with an exhaustive law over unique-left x arbitrary-right tuples of lengths 1..3.
+7. `test/evaluator/Test_LabelSoundness.re:3178-3210` (`list_column_projection`, 33 lines) — nearest existing: `entries` (`test/evaluator/Test_LabelSoundness.re:750`). That generator produces single tuples with fixed `1`/`true` values and no list wrappers or `type` aliases; `list_column_projection` pairs `xs.l` with a list of individual `t.l` projections over optional `type` aliases and `?` type annotations.
+
+---
+
+## 7. Verification and What Was Not Tried
+
+### Verification (tried)
+- **20 fresh seeds (`1001..1020`) on all touched laws** (`^LabeledTuple$|^Label Marks: Properties$|^LabelSoundness$|^Evaluator\.List:`, `QCHECK_SEED=$s bash test/run_node.sh ... -q -e`): **20/20 PASS** (13.5–15.4 s per seed); `LabelSoundness 406` (`stuck_label_call`) re-verified **21/21 PASS** (seeds `42` and `1001..1020`) after `199e991da3` and caught `M8` at all 3 seeds (`42, 101, 202`).
+- **Performance comparison (`bench/perf-compare.sh 862454e091`) — counts only (calls, steps):**
+  - Stage work (V8 block counts): **+0.0% across all 41 stages** (`significant: false`).
+  - Evaluator work (steps across 74 programs): **3,530,903 -> 3,530,882 (-21 steps, -0.0%)**. Only 1 program changed: `hazel-programs/docs/reference/tuples.hz` dropped **7,510 -> 7,489 (-21 steps, -0.3%)** because its duplicate-label `from_lvs([("x", 1), ("x", 2)])` edge case (`:105`) now stays indeterminate instead of constructing `(x=1, x=2)`.
+  - Incremental re-evaluation (109 programs): **median steps ratio 0.34x -> 0.34x (+0.0%)**; **no program's step or reuse counts changed**.
+- **CI checks:** `make fmt` (clean, no diff), `make ci-check` (`check_ppx_fuse_fun.sh` + `dune build @check --profile release`, exit 0), `make ci-test-perf` (`Scaling check: 39 families within limits`, `perf_budgets.bc.js`, incremental stale check: exit 0).
+- **Full quick suite (`HAZEL_TEST_SHARDS=3 make ci-test-quick`):** **10,513 tests: 0 failed, 16 skipped** (all 3 shards green; `test_run_node.js`, `test-linkage`, `test_slow_parse`, `test_gen_bisect_exclude` all green).
+
+### What was not looked at or not tried
+- Out of scope per brief (left alone): `Reassociate`, `Settle`, printing of unfinished programs (#2888), modules and signatures (#3705), Andrew's line on long programs (measuring, cells, outline, worker), proofs and derivations.
+- Did not rewrite `Test_Evaluator_Casts` or `Test_TypeSafety` generators (noted their ~82% discard / builtin-skip gaps in sections 2 and 4).
+- Did not modify `Test_Statics_ElabTypes` (`takes_two_ways` labeled deferral skip or `lifted_value_under_poly` fault), `Test_Statics_Properties` skipped tests, or `Test_Evaluator_Properties` `Statics.mk` exception catch (documented as open exceptions).
+- Did not run `QCHECK_LONG=1` nightly extended suite or full slow suite across the entire repository; ran 1/5 slow sample (`HAZEL_LAW_PART=0/5`) for discard measurements and 20 fresh seeds on all touched quick laws.
+- Did not test `BinOp`/`UnOp` `Ctx.empty` in `Ascriptions.re:1002, 1008, 1020` with a failing program (read only).
