@@ -130,6 +130,23 @@ let label_completion = (labels_to_apply: list(string), label: string): string =>
   List.mem(labels_to_apply, label, ~equal=String.equal)
     ? label ++ "(" : label;
 
+/* Whether the token left of the caret is already applied to a following
+   `(...)` argument (`So¦(y)`), so a pattern constructor taking an argument
+   fits without suggesting another `(`. */
+let followed_by_parens = (z: Zipper.t): bool =>
+  switch (z.caret) {
+  | Inner(_) => false
+  | Outer =>
+    switch (
+      List.find(snd(z.relatives.siblings), ~f=p => !Piece.is_secondary(p))
+    ) {
+    | Some(Tile(t)) =>
+      Tile.has_label(t, ["(", ")"]) && Tile.has_end(Left, t)
+    | Some(Grout(_) | Secondary(_) | Projector(_))
+    | None => false
+    }
+  };
+
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
 let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
@@ -171,7 +188,11 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
+      TyDiCtx.suggest_variable(
+        ~prefix?,
+        ~is_ap_head=followed_by_parens(z),
+        ci,
+      )
       @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =

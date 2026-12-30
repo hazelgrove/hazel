@@ -102,6 +102,7 @@ let bound_livelits =
    the type statics gives a constructor there, in [scope]. */
 type ctr_position = {
   scope: Ctx.t,
+  is_ap_head: bool,
   wrap: strategy_common => strategy,
   ctr_typ:
     (~is_ap_head: bool, Constructor.t, Typ.t) => (Typ.t, list(Mark.t)),
@@ -109,13 +110,15 @@ type ctr_position = {
 
 let exp_position = (scope: Ctx.t): ctr_position => {
   scope,
+  is_ap_head: false,
   wrap: x => Exp(Common(x)),
   ctr_typ: (~is_ap_head as _, name, ana) =>
     ConstructorStaticsHelpers.exp_typ(scope, name, ana, None),
 };
 
-let pat_position = (scope: Ctx.t): ctr_position => {
+let pat_position = (~is_ap_head=false, scope: Ctx.t): ctr_position => {
   scope,
+  is_ap_head,
   wrap: x => Pat(Common(x)),
   ctr_typ: (~is_ap_head, name, ana) =>
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
@@ -123,8 +126,9 @@ let pat_position = (scope: Ctx.t): ctr_position => {
 
 /* Whether statics accepts constructor [name] on its own where [ty] is
    expected. */
-let ctr_fits = ({ ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
-  let (typ, marks) = ctr_typ(~is_ap_head=false, name, ty);
+let ctr_fits =
+    ({ ctr_typ, scope, is_ap_head, _ }: ctr_position, name, ty: Typ.t): bool => {
+  let (typ, marks) = ctr_typ(~is_ap_head, name, ty);
   List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
 };
 
@@ -376,7 +380,8 @@ let bound_types =
  * over ctx.entries several times (some 7 passes in suggest_variable, up to
  * some 33 in lookahead, for Bool), comparing types on each. With a prefix,
  * these are the few entries that [suggestible] leaves. */
-let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+let suggest_variable =
+    (~prefix=?, ~is_ap_head=false, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
   let ctx = suggestible(~prefix, ctx);
@@ -396,7 +401,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(~scope, ~prefix?, ana, co_ctx)
-    @ bound_constructors(pat_position(scope), ana, ctx)
+    @ bound_constructors(pat_position(~is_ap_head, scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, user_term, _ }) =>
     bound_types(~scope, ~here=IdTagged.place(user_term), expects, ctx)

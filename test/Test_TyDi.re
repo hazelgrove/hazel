@@ -320,6 +320,17 @@ let constructor_tests = (
       ~expect=Some("ne"),
     ),
     tydi_test(
+      ~name="Constructor already applied in pattern",
+      ~code="fun x : Option(Int) -> case x | So¦(y) => y end",
+      ~expect=Some("me"),
+    ),
+    tydi_test(
+      ~name=
+        "Unapplied constructor not offered where function pattern expected",
+      ~code="let So¦ : Int -> Option(Int) = ? in 1",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="Constructor of a module's sum given a local name",
       ~code=
         "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = App¦",
