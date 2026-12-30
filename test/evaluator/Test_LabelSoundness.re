@@ -3232,26 +3232,35 @@ let lvs_round_trip: Gen.t((string, string)) = {
   Gen.return((round_trip, tuple));
 };
 
-/* A function whose wildcard pattern asks for tuple labels (directly or inside
-   a list or pair), called through `?` on a value missing those labels, shows
-   the labels asked for via a failed cast (Ascriptions.cast_to_labels). */
+/* A function or binding asking for tuple labels (directly or inside a list or
+   pair), fed a value of type `?` missing those labels, shows the labels asked
+   for via a failed cast (Statics.cast_unknown / Ascriptions.cast_to_labels). */
 let stuck_label_call: Gen.t(string) = {
-  let* (pat, arg) =
+  let* form =
     pick([
-      ("(a=_, b=_)", "(1, 2)"),
-      ("(a=_, _=_)", "(b=1, 2)"),
-      ("(a=_)", "(b=1)"),
-      ("[(a=_, b=_)]", "[(1, 2)]"),
-      ("[(a=_, _=_)]", "[(b=1, 2)]"),
-      ("((a=_, b=_), _)", "((1, 2), 3)"),
-      ("[((a=_, b=_), _)]", "[((1, 2), 3)]"),
+      `Pat(("(a=_, b=_)", "(1, 2)")),
+      `Pat(("(a=_, _=_)", "(b=1, 2)")),
+      `Pat(("((a=_, b=_), _)", "((1, 2), 3)")),
+      `Typ(("[(a=?, b=?)]", "[(1, 2)]")),
+      `Typ(("[(a=?, _=?)]", "[(b=1, 2)]")),
+      `Typ(("[((a=?, b=?), ?)]", "[((1, 2), 3)]")),
     ]);
-  let* via =
+  switch (form) {
+  | `Pat(pat, arg) =>
     pick([
       Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, arg),
       Printf.sprintf("let v : ? = %s in let %s = v in 1", arg, pat),
-    ]);
-  Gen.return(via);
+    ])
+  | `Typ(ty, arg) =>
+    pick([
+      Printf.sprintf("let v : ? = %s in let x : %s = v in x", arg, ty),
+      Printf.sprintf(
+        "let f = fun (x : %s) -> x in let v : ? = %s in f(v)",
+        ty,
+        arg,
+      ),
+    ])
+  };
 };
 
 /* Random lists of (label, value) pairs (with repeated labels) passed to
@@ -3702,7 +3711,12 @@ let tests = (
       ~enough=160,
       ~print=((rt, orig)) => rt ++ " and " ++ orig,
       lvs_round_trip,
-      ((rt, orig)) => gives_the_same(rt, orig),
+      ((rt, orig)) =>
+        switch (gives_the_same(rt, orig)) {
+        | SaysNothing =>
+          Fails(Printf.sprintf("`%s` had errors or did not finish", rt))
+        | (Holds | Fails(_)) as v => v
+        },
     ),
     law(
       ~tries=12,
@@ -3712,10 +3726,14 @@ let tests = (
       ~print=Fn.id,
       stuck_label_call,
       src => {
-        let (_, elab) = statics(parse_exp(src));
-        let v = evaluate(elab);
-        shows_why(v)
-          ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
+        let (map, elab) = statics(parse_exp(src));
+        if (has_errors(map)) {
+          Fails(Printf.sprintf("`%s` has unexpected static errors", src));
+        } else {
+          let v = evaluate(elab);
+          shows_why(v)
+            ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
+        };
       },
     ),
     law(
@@ -4463,17 +4481,13 @@ let tests = (
       "A label hole in a fixpoint pattern is kept in its elaborated type",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    holds("Filling that label hole gives the same as before", () =>
-      gives_the_same(
-        ~holes=true,
-        "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
-        "let x : (b=?, ?) = fix (p0, a=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
-      )
-      |> (
-        fun
-        | SaysNothing => Holds
-        | v => v
-      )
+    waits(
+      "An explicit nonlabel in a fixpoint pattern is kept in its elaborated type",
+      "let x : (b=?, ?) = fix (p0, _=p1) -> ((b=true, a=true) : ?) in ((a=1) ... x).b",
+    ),
+    gives(
+      "true",
+      "let x : (b=?, ?) = fix (p0, _=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
