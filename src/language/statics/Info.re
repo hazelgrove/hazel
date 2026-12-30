@@ -117,6 +117,7 @@ type pat = {
   ancestors,
   ctx: Ctx.t,
   co_ctx: CoCtx.t,
+  pattern_bindings: list(Var.t), /* All variables bound by the enclosing whole pattern */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */

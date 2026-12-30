@@ -36,15 +36,32 @@ let suggestible = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
   |> Ctx.of_entries(~use_mode=ctx.use_mode);
 
 /* For suggestions in patterns, suggest variables which
- * occur free in that pattern's scope. */
+ * occur free in that pattern's scope, excluding names already bound
+ * elsewhere in the same pattern. */
 let free_variables =
-    (~scope: Ctx.t, ~prefix=?, expected_ty: Typ.t, co_ctx: CoCtx.t)
+    (
+      ~scope: Ctx.t,
+      ~prefix=?,
+      ~user_term: Pat.t,
+      ~pattern_bindings: list(Var.t),
+      expected_ty: Typ.t,
+      co_ctx: CoCtx.t,
+    )
     : list(TyDiSuggestion.t) => {
+  let own =
+    switch (user_term.term) {
+    | Var(name) => Some(name)
+    | _ => None
+    };
+  let bound_by_sibling = (name: Var.t): bool =>
+    !Option.equal(String.equal, own, Some(name))
+    && List.mem(pattern_bindings, name, ~equal=String.equal);
   List.filter_map(
     ~f=
       ((name, entries)) =>
         switch (Ctx.lookup_var(scope, name)) {
-        | None when !could_start(~prefix, name) => None
+        | None when !could_start(~prefix, name) || bound_by_sibling(name) =>
+          None
         | None =>
           let meet_use_typ = CoCtx.meet(scope, entries);
           if (Typ.is_consistent(scope, expected_ty, meet_use_typ)) {
@@ -399,8 +416,15 @@ let suggest_variable =
     @ bound_qualified_aps(~scope, ana, ctx)
     @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
-  | InfoPat({ ana, co_ctx, _ }) =>
-    free_variables(~scope, ~prefix?, ana, co_ctx)
+  | InfoPat({ ana, co_ctx, user_term, pattern_bindings, _ }) =>
+    free_variables(
+      ~scope,
+      ~prefix?,
+      ~user_term,
+      ~pattern_bindings,
+      ana,
+      co_ctx,
+    )
     @ bound_constructors(pat_position(~is_ap_head, scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, user_term, _ }) =>
@@ -493,9 +517,16 @@ let suggest_lookahead_variable =
       @ exp_aps(Atom(String) |> Typ.fresh)
     | _ => []
     };
-  | InfoPat({ ana, co_ctx, _ }) =>
+  | InfoPat({ ana, co_ctx, user_term, pattern_bindings, _ }) =>
     let pat_refs = ty =>
-      free_variables(~scope, ~prefix?, ty, co_ctx)
+      free_variables(
+        ~scope,
+        ~prefix?,
+        ~user_term,
+        ~pattern_bindings,
+        ty,
+        co_ctx,
+      )
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
     switch (MatchedTyp.head(scope, ana) |> Typ.term_of) {

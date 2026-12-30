@@ -4092,24 +4092,6 @@ and upat_to_info_map =
         self_id,
         probe_targets,
       );
-    /* A variable bound elsewhere in the same pattern is already bound for the
-       body, not free to be bound here as well. */
-    let co_ctx =
-      switch (pattern_bindings, co_ctx) {
-      | ([], _)
-      | ([_], _)
-      | (_, []) => co_ctx
-      | _ =>
-        let own =
-          switch (user_term.term) {
-          | Var(name) => Some(name)
-          | _ => None
-          };
-        List.filter(co_ctx, ~f=((name, _)) =>
-          Option.equal(String.equal, own, Some(name))
-          || !List.mem(pattern_bindings, name, ~equal=String.equal)
-        );
-      };
     let info: Info.pat = {
       cls,
       syn_ty,
@@ -4120,6 +4102,7 @@ and upat_to_info_map =
       warnings: warning_acc,
       ctx,
       co_ctx,
+      pattern_bindings,
       probe_targets,
       ancestors,
       user_term,

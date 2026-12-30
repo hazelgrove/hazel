@@ -55,6 +55,7 @@ type pat = {
   ancestors,
   ctx: Ctx.t,
   co_ctx: CoCtx.t,
+  pattern_bindings: list(Var.t),
   probe_targets: SubexpProbeTargets.t,
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
