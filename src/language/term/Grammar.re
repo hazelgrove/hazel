@@ -26,6 +26,7 @@ type any_t('a) =
   | Sig(sig_t('a))
   | MPat(mpat_t('a))
   | Label(label_t('a))
+  | Hyp(hyp_t('a))
   | Any(unit)
 /* A tuple entry's label, or the field named on the right of a dot.
    Declared before the sort terms so their constructors of the same name
@@ -100,8 +101,7 @@ and exp_term('a) =
   | LivelitName(string)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
-  | Theorem(pat_t('a), exp_t('a), exp_t('a))
-  | ProofObject(exp_t('a))
+  | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
@@ -173,7 +173,6 @@ and typ_term('a) =
   | Projector(projector_data, typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
-  | ProofOf(exp_t('a))
   | ProdProjection(typ_t('a), label_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(list(sig_t('a)))
@@ -218,6 +217,14 @@ and mpat_term('a) =
   | Var(Var.t)
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
+/* The name a theorem gives a fact. It binds in the theorem namespace, not
+   the variable one. */
+and hyp_term('a) =
+  | Invalid(string)
+  | EmptyHole
+  | MultiHole(list(any_t('a)))
+  | Var(Var.t)
+and hyp_t('a) = Annotated.t(hyp_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Filter(filter('a))
   | Residue(int, FilterAction.t)
@@ -286,11 +293,10 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       )
     | Theorem(p, e1, e2) =>
       Theorem(
-        map_pat_annotation(f, p),
+        map_hyp_annotation(f, p),
         map_exp_annotation(f, e1),
         map_exp_annotation(f, e2),
       )
-    | ProofObject(t) => ProofObject(map_exp_annotation(f, t))
     | Forall(p, e) =>
       Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
     | FixF(p, e, _) =>
@@ -388,6 +394,7 @@ and map_any_annotation: 'a 'b. ('a => 'b, any_t('a)) => any_t('b) = (f, e) => {
   | Mod(m) => Mod(map_mod_annotation(f, m))
   | Sig(s) => Sig(map_sig_annotation(f, s))
   | MPat(mp) => MPat(map_mpat_annotation(f, mp))
+  | Hyp(h) => Hyp(map_hyp_annotation(f, h))
   | Label(l) => Label(map_label_annotation(f, l))
   | Any(_) => Any()
   };
@@ -453,7 +460,6 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
         Rec(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
       | Poly(tp, t) =>
         Poly(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-      | ProofOf(e) => ProofOf(map_exp_annotation(f, e))
       | Prod(l) =>
         Prod(
           List.map(~f=map_tuple_entry_annotation(f, map_typ_annotation), l),
@@ -574,6 +580,16 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
     annotation: new_annotation,
   };
 }
+and map_hyp_annotation: 'a 'b. ('a => 'b, hyp_t('a)) => hyp_t('b) = (f, h) => {
+  term:
+    switch (h.term) {
+    | Invalid(s) => Invalid(s)
+    | EmptyHole => EmptyHole
+    | MultiHole(l) => MultiHole(List.map(~f=map_any_annotation(f), l))
+    | Var(v) => Var(v)
+    },
+  annotation: f(h.annotation),
+}
 and map_tuple_entry_annotation
     :
         'a 'b 'e1 'e2.
@@ -646,6 +662,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   type tpat = tpat_t(DefaultAnnotation.t);
   type typ_provenance = type_provenance(DefaultAnnotation.t);
   type mod_ = mod_t(DefaultAnnotation.t);
+  type hyp = hyp_t(DefaultAnnotation.t);
 
   let default_annotation = ann =>
     Option.value(~default=DefaultAnnotation.default_value(), ann);
@@ -813,10 +830,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let theorem = (~ann=?, p, e1, e2): exp_t(DefaultAnnotation.t) => {
       term: Theorem(p, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let proof_object = (~ann=?, t): exp_t(DefaultAnnotation.t) => {
-      term: ProofObject(t),
       annotation: default_annotation(ann),
     };
     let forall = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
@@ -1148,10 +1161,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Poly(tp, t),
       annotation: default_annotation(ann),
     };
-    let proof_of = (~ann=?, e): typ_t(DefaultAnnotation.t) => {
-      term: ProofOf(e),
-      annotation: default_annotation(ann),
-    };
     let empty_hole = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
       term: Unknown(Hole(EmptyHole)),
       annotation: default_annotation(ann),
@@ -1281,6 +1290,25 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let asc = (~ann=?, mp, t): mpat_t(DefaultAnnotation.t) => {
       term: Asc(mp, t),
+      annotation: default_annotation(ann),
+    };
+  };
+
+  module Hyp = {
+    let invalid = (~ann=?, s): hyp_t(DefaultAnnotation.t) => {
+      term: Invalid(s),
+      annotation: default_annotation(ann),
+    };
+    let empty_hole = (~ann=?, ()): hyp_t(DefaultAnnotation.t) => {
+      term: EmptyHole,
+      annotation: default_annotation(ann),
+    };
+    let multi_hole = (~ann=?, l): hyp_t(DefaultAnnotation.t) => {
+      term: MultiHole(l),
+      annotation: default_annotation(ann),
+    };
+    let var = (~ann=?, v): hyp_t(DefaultAnnotation.t) => {
+      term: Var(v),
       annotation: default_annotation(ann),
     };
   };

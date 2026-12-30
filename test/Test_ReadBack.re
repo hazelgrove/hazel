@@ -356,7 +356,6 @@ let invalid_input_tests = (
         "use Int in 2",
         "module M = 1 in 2",
         "theorem y = 1 in 2",
-        "proof_object 1 end",
         "of_jdmt |- A end",
         "undefined",
         "^slider",
@@ -1239,12 +1238,12 @@ let invalid_input_tests = (
       )
     ),
     test_case(
-      "A proof in the place of a binder keeps its keywords", `Quick, () =>
+      "An expression in the place of a binder keeps its keywords", `Quick, () =>
       List.iter(
         [
-          ("typfun (proof_object x end) -> x", "proof_object"),
+          ("typfun (test x end) -> x", "test"),
           ("typfun (theorem x = 1 in x) -> x", "theorem"),
-          ("module proof_object x end = 1 in 1", "proof_object"),
+          ("module test x end = 1 in 1", "test"),
         ],
         ~f=check_kept,
       )
@@ -1383,7 +1382,7 @@ let invalid_input_tests = (
           "x:{type t; let x : Int}",
           "x:{module M y x : Int}",
           "x:{module === x : ?}",
-          "x:{proof_of 1 end; let y : Int}",
+          "x:{poly a -> a; let y : Int}",
           "x:{rec a -> {let a = 1}}",
           "x:{let x poly; let y : Int}",
           "x:{module _ : Int ()}",

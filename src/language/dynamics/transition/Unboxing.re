@@ -90,9 +90,6 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (_, Constructor(c, _)) when String.is_prefix(c, ~prefix="$") =>
     IndetMatch
 
-  /* proofs can also have any type, but are indet */
-  | (_, ProofObject(_)) => IndetMatch
-
   | (Label, LabelLit(l)) => Matches(l)
   | (LabeledTupleProjection(l), Tuple(ds)) =>
     switch (TupleEntry.find(l, ds)) {
