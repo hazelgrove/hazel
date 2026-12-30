@@ -782,15 +782,44 @@ def harness_note(harness):
             f"Where the two harnesses differ, their numbers may not be comparable.")
 
 
-def render_blocks(blocks, lines, full, harness):
+def better(row):
+    """Only a significant reduction in measured work is an improvement."""
+    return row["significant"] and (row.get("steps_pct", row.get("pct")) or 0) < 0
+
+
+class Tables:
+    """Keep each table's units and columns when moving findings to the top."""
+
+    def __init__(self):
+        self.worse, self.better, self.details = [], [], []
+
+    def add(self, header, rows, cells):
+        worse, improved, rest = [], [], []
+        for row in rows:
+            if not row["significant"]:
+                rest.append(f"| {cells(row)} |  |")
+            elif better(row):
+                improved.append(f"| {cells(row)} |  |")
+            else:
+                worse.append(f"| {cells(row)} | ⚠️ |")
+        for lines, body in ((self.worse, worse), (self.better, improved), (self.details, rest)):
+            if body:
+                lines.extend([*header, *body, ""])
+
+    def render(self):
+        lines = self.worse.copy()
+        if self.better:
+            lines.extend(["<details><summary>Better</summary>", "", *self.better, "</details>", ""])
+        return lines + self.details
+
+
+def render_blocks(blocks, tables, full, harness):
+    lines = tables.details
     lines.extend(["### Stage work (V8 block counts)", ""])
     if blocks.get("skipped"):
-        lines.extend(["| Skipped benchmark | Base error | Head error | |", "|:--|:--|:--|:-:|"])
-        for row in blocks["skipped"]:
-            flag = "⚠️" if row["significant"] else ""
-            lines.append(f"| {code(row['name'])} | {md(row['base'] or '—')} | "
-                         f"{md(row['head'] or '—')} | {flag} |")
-        lines.append("")
+        tables.add(["| Skipped benchmark | Base error | Head error | |", "|:--|:--|:--|:-:|"],
+                   blocks["skipped"], lambda r:
+                   f"{code(r['name'])} | {md(r['base'] or '—')} | {md(r['head'] or '—')}")
     if not blocks["available"]:
         lines.extend([unavailable(blocks, harness), ""])
         return  # the base has no pass to show
@@ -802,14 +831,14 @@ def render_blocks(blocks, lines, full, harness):
         if blocks["passes"]:
             lines.extend(["No stage counts changed.", ""])
         return
-    lines.extend([f"A change of at least {BLOCK_PCT}% before rounding in either direction is significant.", "",
-                  "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
-    for r in rows:
+    lines.extend([f"A change of at least {BLOCK_PCT}% before rounding in either direction is significant.", ""])
+
+    def cells(r):
         head = fmt_int(r["head"]) if r["head"] is not None else "absent"
-        flag = "⚠️" if r["significant"] else ""
-        lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | "
-                     f"{fmt_pct(r['pct'])} | {flag} |")
-    lines.append("")
+        return f"{code(r['name'])} | {fmt_int(r['base'])} | {head} | {fmt_pct(r['pct'])}"
+
+    tables.add(["| Stage (V8 blocks) | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"],
+               rows, cells)
     if full and blocks["heap"]:
         lines.extend(["### Live JS heap after full collection (bytes)", "",
                       "Process totals for information only.", "",
@@ -820,7 +849,8 @@ def render_blocks(blocks, lines, full, harness):
         lines.append("")
 
 
-def render_work(work, lines, full, harness):
+def render_work(work, tables, full, harness):
+    lines = tables.details
     lines.append("### Evaluator work (steps)")
     lines.append("")
     if not work["available"]:
@@ -856,20 +886,14 @@ def render_work(work, lines, full, harness):
         lines.append("No program's step count changed.")
         lines.append("")
     else:
-        lines.append(f"{len(changed)} program(s) changed:")
-        lines.append("")
-        lines.append("| Program | Base | Head | Δ | Δ% | |")
-        lines.append("|:--|--:|--:|--:|--:|:-:|")
-        for r in sorted(changed, key=lambda r: (not r["significant"],
-                                                -abs(r["pct"] or 0))):
-            if r["delta"] is None:
-                delta = pct = "–"
-            else:
-                delta, pct = f"{r['delta']:+,}", fmt_pct(r["pct"])
-            flag = "⚠️" if r["significant"] else ""
-            lines.append(f"| {code(r['program'])} | {cell(r, 'base')} | "
-                         f"{cell(r, 'head')} | {delta} | {pct} | {flag} |")
-        lines.append("")
+        def cells(r):
+            delta = "–" if r["delta"] is None else f"{r['delta']:+,}"
+            return (f"{code(r['program'])} | {cell(r, 'base')} | {cell(r, 'head')} | "
+                    f"{delta} | {fmt_pct(r['pct'])}")
+
+        tables.add(["| Program (cold steps) | Base | Head | Δ | Δ% | |",
+                    "|:--|--:|--:|--:|--:|:-:|"],
+                   sorted(changed, key=lambda r: -abs(r["pct"] or 0)), cells)
     if not full:
         return
     lines.append("<details><summary>All programs</summary>")
@@ -918,11 +942,12 @@ def n_programs(n, kind=""):
     return f"{n} {kind}program{'s' if n != 1 else ''}"
 
 
-def render_incr(incr, lines, full, harness):
+def render_incr(incr, tables, full, harness):
+    lines = tables.details
     lines.append("### Incremental re-evaluation")
     lines.append("")
     if "stale" in incr:
-        render_stale(incr["stale"], lines)
+        render_stale(incr["stale"], tables.worse if wrong_results(incr) else lines)
     if not incr["available"]:
         lines.append(unavailable(incr, harness))
         lines.append("")
@@ -967,13 +992,7 @@ def render_incr(incr, lines, full, harness):
 
     changed = [r for r in rows if r["counts_changed"]]
     if changed:
-        lines.append(f"{len(changed)} program(s) whose counts changed "
-                     f"(incremental steps; reused nodes):")
-        lines.append("")
-        lines.append("| Program | Base | Head | Δ steps | Δ% | Δ reused | |")
-        lines.append("|:--|--:|--:|--:|--:|--:|:-:|")
-        for r in sorted(changed, key=lambda r: (not r["significant"],
-                                                -abs(r.get("steps_pct") or 0))):
+        def counts(r):
             cells = []
             for side in ("base", "head"):
                 st = r[side]
@@ -984,9 +1003,11 @@ def render_incr(incr, lines, full, harness):
                      f"{r['reused_delta']:+,}")
             else:
                 d = "– | – | –"
-            lines.append(f"| {code(r['program'])} | {cells[0]} | {cells[1]} | "
-                         f"{d} | {'⚠️' if r['significant'] else ''} |")
-        lines.append("")
+            return f"{code(r['program'])} | {cells[0]} | {cells[1]} | {d}"
+
+        tables.add(["| Program (incremental steps, reused nodes) | Base | Head | Δ steps | Δ% | Δ reused | |",
+                    "|:--|--:|--:|--:|--:|--:|:-:|"],
+                   sorted(changed, key=lambda r: -abs(r.get("steps_pct") or 0)), counts)
     else:
         lines.append("No program's step or reuse counts changed.")
         lines.append("")
@@ -1070,32 +1091,40 @@ def wrong_results(m):
 
 
 def summary(report):
-    """The significant findings, one phrase each."""
+    """Count each significant stage, program or failed harness once."""
     sig = []
+    worse = improved = 0
     for key in NAME:
         m = report[key]
         if not m["significant"]:
             continue
+        wrong = wrong_results(m)
+        worse += len(wrong)
         if not m["available"]:
-            wrong = len(wrong_results(m))
             if wrong:
-                sig.append(f"{NAME[key]} (❌ wrong results in {n_programs(wrong)})")
+                sig.append(f"{NAME[key]} (❌ wrong results in {n_programs(len(wrong))})")
             if head_failed_where_base_ran(m["base"], m["head"]):
+                worse += 1
                 how = {"timeout": "timed out", "crash": "crashed", "invalid": "returned invalid output"}[
                     failure_kind(m["head"]["failure"])]
                 sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
-        elif key == "blocks":
+            continue
+        rows = m["passes"] + m["skipped"] if key == "blocks" else m["programs"]
+        # A wrong result also leaves its program without a measurement.
+        changed = [r for r in rows if r["significant"] and r.get("program") not in wrong]
+        n = sum(map(better, changed))
+        improved += n
+        worse += len(changed) - n
+        if key == "blocks":
             sig.append(NAME[key])
         else:
-            # A wrong result also leaves the program without a measurement on
-            # the head, which is significant by itself: count it once.
-            wrong = wrong_results(m)
-            n = sum(1 for r in m["programs"]
-                    if r["significant"] and r["program"] not in wrong)
             parts = ([f"❌ wrong results in {n_programs(len(wrong))}"] if wrong else []) + (
-                [n_programs(n, "other " if wrong else "")] if n else [])
+                [n_programs(len(changed), "other " if wrong else "")] if changed else [])
             sig.append(f"{NAME[key]} ({', '.join(parts)})")
-    return sig
+    if not sig:
+        return ""
+    counts = f"⚠️ Worse: {worse}, better: {improved}" if worse else f"Better: {improved}"
+    return counts + " — " + ", ".join(sig)
 
 
 def not_compared(report):
@@ -1190,12 +1219,10 @@ def render(report, full=True):
         keys = [k for f in failed for t in f["targets"] for k in TARGETS[t]]
         which = ("" if nothing_compared(report)
                  else " for " + ", ".join(NAME[k] for k in NAME if k in keys))
-        rest = "" if nothing_compared(report) else " in the rest"
         why = [f["message"] for f in failed]
         lines.append(f"**⚠️ Nothing was measured{which}.** "
                      + "".join(f"{m[0].upper()}{m[1:]}. " for m in why)
-                     + (f"Significant change{rest}: {'; '.join(sig)}. "
-                        if sig else "") + advisory)
+                     + (f"Significant change. {sig}. " if sig else "") + advisory)
         lines.extend(["", head_line])
         for log in (log for f in failed for log in f["logs"]):
             # Build output is the pull request's: keep it inside its fence, and
@@ -1204,7 +1231,7 @@ def render(report, full=True):
             lines.extend(["", f"<details><summary>End of {log['name']}</summary>",
                           "", "```", tail, "```", "", "</details>"])
     elif sig:
-        lines.append("**⚠️ Significant change: " + "; ".join(sig) + ".** "
+        lines.append(f"**{sig}.** "
                      + (f"Not compared: {', '.join(missing)}. " if missing else "")
                      + advisory + " The deterministic budgets in "
                      "`test/evaluator/Test_PerfBudgets.re` are the gate.")
@@ -1216,9 +1243,11 @@ def render(report, full=True):
         lines.append("No significant change. " + advisory)
     lines.append("")
     harness = report["harness"]
-    render_blocks(report["blocks"], lines, full, harness["blocks"])
-    render_work(report["work"], lines, full, harness["work"])
-    render_incr(report["incr"], lines, full, harness["incr"])
+    tables = Tables()
+    render_blocks(report["blocks"], tables, full, harness["blocks"])
+    render_work(report["work"], tables, full, harness["work"])
+    render_incr(report["incr"], tables, full, harness["incr"])
+    lines.extend(tables.render())
     if full:
         render_timings(report["time"], lines, harness["time"])
     lines.append("What this measures and how to run it locally: "

@@ -157,8 +157,9 @@ class Verdict(unittest.TestCase):
                 with self.subTest(key=key, how=how):
                     rep = self.of(key, self.RAN[key], failed(kind))
                     self.assertEqual(pr.verdict(rep), "true")
-                    self.assertEqual(pr.summary(rep), [
-                        f"the head's {pr.NOUN[key]} {how} where the base's ran"])
+                    self.assertEqual(pr.summary(rep),
+                                     f"⚠️ Worse: 1, better: 0 — the head's {pr.NOUN[key]} {how} "
+                                     "where the base's ran")
                     self.assertEqual(pr.not_compared(rep), [])
 
     def test_significant_report_names_what_was_not_compared(self):
@@ -275,7 +276,7 @@ class Failures(unittest.TestCase):
                             "--rounds", "1", "--out", "out"],
                            cwd=tmp, capture_output=True)
             first = Path(tmp, "out/comment.md").read_text().splitlines()[0]
-        self.assertIn("Significant change: the head's", first)
+        self.assertIn("Significant change. ⚠️ Worse: 3, better: 0 — the head's", first)
         self.assertNotIn("in the rest", first)
 
 
@@ -452,8 +453,11 @@ class BlockCoverage(unittest.TestCase):
                     blocks = pr.compare_blocks(base, measure(change))
                     self.assertEqual([r["name"] for r in blocks["passes"] if r["significant"]],
                                      expected)
-                    self.assertEqual(pr.verdict(report(blocks=blocks)),
-                                     "true" if expected else "false")
+                    rep = report(blocks=blocks)
+                    self.assertEqual(pr.verdict(rep), "true" if expected else "false")
+                    if change == "same":
+                        self.assertEqual(pr.summary(rep), "")
+                        self.assertNotRegex(pr.render(rep), "Worse|Better|⚠️")
 
 
 class CompareWork(unittest.TestCase):
@@ -755,7 +759,7 @@ class CompareIncr(unittest.TestCase):
         self.assertTrue(i["significant"])
         rep = report(incr=i)
         self.assertEqual(pr.summary(rep),
-                         ["incremental re-evaluation (1 program)"])
+                         "⚠️ Worse: 1, better: 0 — incremental re-evaluation (1 program)")
 
     def test_reuse_change_shown_not_flagged(self):
         base = incr_side([incr_program("a.hz", [10.0], [5.0], reused=50)])
@@ -795,9 +799,7 @@ class CompareIncr(unittest.TestCase):
                 self.assertIsNone(i["programs"][0]["head"])
                 self.assertTrue(i["significant"])
                 self.assertEqual(i["round_medians"], {"base": [], "head": []})
-                lines = []
-                pr.render_incr(i, lines, False, {"key": "incr", "used": "head"})
-                self.assertIn("mismatch: test results", "\n".join(lines))
+                self.assertIn("mismatch: test results", pr.render(report(incr=i), full=False))
 
     def stale(self, name="a.hz", **details):
         return dict({"program": name, "status": "mismatch: test results",
@@ -817,8 +819,8 @@ class CompareIncr(unittest.TestCase):
                 rep = report(incr=i)
                 self.assertEqual(pr.verdict(rep), "true")
                 # Once, though it is also missing from the head's measurements
-                self.assertEqual(pr.summary(rep), [
-                    "incremental re-evaluation (❌ wrong results in 1 program)"])
+                self.assertEqual(pr.summary(rep), "⚠️ Worse: 1, better: 0 — "
+                                 "incremental re-evaluation (❌ wrong results in 1 program)")
                 text = pr.render(rep, full=False)
                 self.assertIn("**❌ Wrong results on the head: after an edit, 1 program ", text)
                 self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results: "
@@ -829,8 +831,8 @@ class CompareIncr(unittest.TestCase):
         a, b = (incr_program(f"{n}.hz", [10.0], [5.0], incr_steps=100) for n in "ab")
         i = pr.compare_incr(incr_side([a, b]),
                             incr_side([self.stale(), dict(b, incr_steps=900)]))
-        self.assertEqual(pr.summary(report(incr=i)), [
-            "incremental re-evaluation (❌ wrong results in 1 program, 1 other program)"])
+        self.assertEqual(pr.summary(report(incr=i)), "⚠️ Worse: 2, better: 0 — "
+                         "incremental re-evaluation (❌ wrong results in 1 program, 1 other program)")
 
     def test_wrong_result_outlives_a_later_round_that_stops(self):
         good = incr_program("a.hz", [10.0], [5.0])
@@ -845,14 +847,14 @@ class CompareIncr(unittest.TestCase):
                 rep = report(incr=i)
                 self.assertEqual(pr.verdict(rep), "true")
                 found = pr.summary(rep)
-                self.assertEqual(
-                    found[0], "incremental re-evaluation (❌ wrong results in 1 program)")
+                self.assertIn("incremental re-evaluation (❌ wrong results in 1 program)", found)
+                self.assertIn(f"Worse: {2 if stopped == 'head' else 1}, better: 0", found)
                 text = pr.render(rep, full=False)
                 self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results", text)
                 # The failure stays visible beside it.
                 self.assertIn("timed out", text)
                 if stopped == "head":
-                    self.assertIn("timed out where the base's ran", found[1])
+                    self.assertIn("timed out where the base's ran", found)
                 else:
                     self.assertEqual(pr.not_compared(rep), ["incremental re-evaluation"])
 
@@ -948,9 +950,7 @@ class CompareIncr(unittest.TestCase):
     def test_unmeasured_head_shows_no_head_work(self):
         base = incr_side([incr_program("a.hz", [10.0], [5.0])])
         head = incr_side([{"program": "a.hz", "status": "error: Failure"}])
-        lines = []
-        pr.render_incr(pr.compare_incr(base, head), lines, True,
-                       {"key": "incr", "used": "head"})
+        lines = pr.render(report(incr=pr.compare_incr(base, head))).splitlines()
         self.assertIn("| `a.hz` | `1 -> 2` | 5.00 / 10.0 | 0.50× "
                       "| error: Failure | error: Failure | – | – |", lines)
 
@@ -978,10 +978,7 @@ class CompareIncr(unittest.TestCase):
     def test_generated_edits_described_only_when_present(self):
         def text(*names):
             side = incr_side([incr_program(n, [10.0], [5.0]) for n in names])
-            lines = []
-            pr.render_incr(pr.compare_incr(side, side), lines, False,
-                           {"key": "incr", "used": "head"})
-            return "\n".join(lines)
+            return pr.render(report(incr=pr.compare_incr(side, side)), full=False)
 
         self.assertNotIn("generated", text("a.hz"))
         self.assertIn("generated early edit,", text("a.hz", "generated/early-literal"))
@@ -990,6 +987,49 @@ class CompareIncr(unittest.TestCase):
 
 
 class Rendering(unittest.TestCase):
+    # A single tenth more work must be the first data row in either report.
+    def test_one_regression_leads(self):
+        names = [f"sum-type/cold/{stage}" for stage in ("read", "statics", "syntax")]
+        counts = dict.fromkeys(names + ["earlier", "unchanged"], 1000)
+        for name in names:
+            with self.subTest(stage=name):
+                head = dict(counts, earlier=1001)
+                head[name] = 1100
+                rep = report(blocks=pr.compare_blocks(block_side(**counts), block_side(**head)))
+                for full in (True, False):
+                    text = pr.render(rep, full)
+                    first = next(line for line in text.splitlines() if line.startswith("| `"))
+                    self.assertIn(f"`{name}` | 1,000 | 1,100 | +10.0% | ⚠️", first)
+                    self.assertIn("Worse: 1, better: 0", text)
+
+    # Improvements never hide a regression or carry a warning.
+    def test_directions_across_tables(self):
+        blocks = pr.compare_blocks(block_side(a=100, b=100, c=1000),
+                                   block_side(a=80, b=110, c=999))
+        work = pr.compare_work(work_side(d=100, e=100), work_side(d=10, e="over-limit"))
+
+        def side(f, g):
+            return incr_side([incr_program(name, [5], [1], incr_steps=n)
+                              for name, n in (("f", f), ("g", g))])
+
+        rep = report(blocks=blocks, work=work, incr=pr.compare_incr(side(100, 100), side(80, 120)))
+        for full in (True, False):
+            text = pr.render(rep, full)
+            self.assertIn("Worse: 3, better: 3", text)
+            top, rest = text.split("<details><summary>Better", 1)
+            folded, below = rest.split("</details>", 1)
+            self.assertEqual(re.findall(r"^\| `(.)`", top, re.M), ["b", "e", "g"])
+            self.assertEqual(re.findall(r"^\| `(.)`", folded, re.M), ["a", "d", "f"])
+            self.assertNotIn("⚠️", folded)
+            self.assertIn("`c`", below)
+
+    def test_only_improvements(self):
+        rep = report(blocks=pr.compare_blocks(block_side(a=100), block_side(a=90)))
+        self.assertEqual(pr.verdict(rep), "true")
+        self.assertIn("Better: 1", opening(rep))
+        self.assertNotIn("⚠️", pr.render(rep))
+
+
     def test_every_section_says_the_base_used_its_own_harness(self):
         for key in pr.HARNESS_FILE:
             with self.subTest(key=key):
