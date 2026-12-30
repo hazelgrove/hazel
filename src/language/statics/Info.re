@@ -668,7 +668,7 @@ let get_binding_site = (info: t): option(Id.t) => {
   switch (info) {
   | InfoExp({ user_term: { term: LivelitName(name), _ }, ctx, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
-    | Some({ impl: Defined, id, _ }) =>
+    | Some({ impl: Defined(_), id, _ }) =>
       Id.equal(id, Id.invalid) ? None : Some(id)
     | Some({ impl: Builtin(_), _ })
     | None => None
