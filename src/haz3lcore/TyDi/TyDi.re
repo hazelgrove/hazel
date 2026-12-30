@@ -252,20 +252,35 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
-  /* Only a missing delimiter can complete a short token. Count graphemes
-     before asking for any names, including for a single é or 日. */
+  let starts_with_typed = ({ content, _ }: TyDiSuggestion.t) =>
+    String.is_prefix(content, ~prefix=tok_to_left);
+  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
+  let long_enough = Util.Unicode.length(tok_to_left) >= min_prefix_len;
+  /* A single letter is completed only to a delimiter the syntax expects (see
+     expectation_backed below). Where none begins with it, as for the first
+     letter of nearly every name, the other suggestions are not computed. */
+  let* _ =
+    long_enough || List.exists(suggest_witnesses(z), ~f=starts_with_typed)
+      ? Some() : None;
+  /* witness suggestions need no statics — ci is None on exactly the
+     states they serve (completion consumed the prefix token) */
   let suggestions =
-    (
-      switch (ci) {
-      | Some(ci) when Util.Unicode.length(tok_to_left) >= min_prefix_len =>
-        suggest(~prefix=tok_to_left, ci, z)
-      | Some(_)
-      | None => suggest_witnesses(z)
-      }
-    )
-    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-         String.is_prefix(content, ~prefix=tok_to_left)
-       );
+    switch (ci) {
+    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
+    | None => suggest_witnesses(z)
+    };
+  let suggestions =
+    List.filter(suggestions, ~f=starts_with_typed);
+  /* expectation-backed suggestions bypass the length gate: a 1-char
+     prefix of a delimiter the syntax expects is high-signal */
+  let expectation_backed =
+    List.exists(
+      ~f=
+        ({ strategy, _ }: TyDiSuggestion.t) =>
+          strategy == Any(FromMissingShards),
+      suggestions,
+    );
+  let* _ = long_enough || expectation_backed ? Some() : None;
   /* If any suggestion is an exact match for the current token, suppress
    * all suggestions. This check must scan the full list, not just the
    * top suggestion, because exact-match variables and keyword suggestions
