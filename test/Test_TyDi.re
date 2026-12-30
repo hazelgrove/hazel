@@ -928,6 +928,44 @@ let type_tests = (
       ~code="typfun elem -> let x : el¦",
       ~expect=Some("em"),
     ),
+    tydi_test(
+      ~name="base types are not offered where a product type is expected",
+      ~code="type T = (a=Int, ...In¦)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name=
+        "non-product alias is not offered where a product type is expected",
+      ~code="type MyInt = Int in type T = (a=Int, ...My¦)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="product alias is offered where a product type is expected",
+      ~code="type MyProd = (b=Int) in type T = (a=Int, ...My¦)",
+      ~expect=Some("Prod"),
+    ),
+    tydi_test(
+      ~name="poly is not offered where a product type is expected",
+      ~code="type T = (a=Int, ...po¦)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="rec is offered where a product type is expected",
+      ~code="type T = (a=Int, ...re¦)",
+      ~expect=Some("c "),
+    ),
+    tydi_test(
+      ~name=
+        "sum type function is not offered where a product type is expected",
+      ~code="type T = (a=Int, ...Op¦)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name=
+        "product type function is offered where a product type is expected",
+      ~code="type Pair(a) = (fst=a, snd=a) in type T = (a=Int, ...Pa¦)",
+      ~expect=Some("ir("),
+    ),
   ],
 );
 

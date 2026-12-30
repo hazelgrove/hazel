@@ -289,10 +289,23 @@ let suggest_form =
       switch (expects) {
       | ConstructorExpected(_)
       | VariantExpected(_) => []
-      | TypeExpected
-      | ProductExpected =>
+      | TypeExpected =>
         List.filter(delims, ~f=d =>
           !String.equal(d, "abs" ++ leading_expander)
+        )
+      | ProductExpected =>
+        List.filter(delims, ~f=d =>
+          List.mem(
+            [
+              "(" ++ leading_expander,
+              "rec" ++ leading_expander,
+              "()",
+              ".",
+              "...",
+            ],
+            d,
+            ~equal=String.equal,
+          )
         )
       | AnyKindExpected => delims
       };

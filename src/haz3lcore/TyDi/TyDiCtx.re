@@ -301,8 +301,33 @@ let bound_qualified_aps =
    arguments: however many lists of them it takes, applied to them all it is
    a type. Where any kind fits, as in an alias's definition, everything
    stands alone. */
+let is_product_alias = (scope: Ctx.t, kind: Ctx.kind): bool => {
+  let rec unwrap_abs = (ty: Typ.t) =>
+    switch (Typ.term_of(ty)) {
+    | TypAbs(_, body) => unwrap_abs(body)
+    | _ => ty
+    };
+  switch (kind) {
+  | Singleton(def) =>
+    switch (
+      Typ.weak_head_normalize(scope, unwrap_abs(def)) |> Typ.tuple_type
+    ) {
+    | Entries(_)
+    | MayBeTuple => true
+    | NoTuple => false
+    }
+  | Abstract
+  | Called(_) => false
+  };
+};
+
 let bound_types =
-    (~here: option(Id.t), expects: TypExpectation.t, ctx: Ctx.t)
+    (
+      ~scope: Ctx.t,
+      ~here: option(Id.t),
+      expects: TypExpectation.t,
+      ctx: Ctx.t,
+    )
     : list(TyDiSuggestion.t) => {
   let suggest = content =>
     Some({
@@ -320,13 +345,18 @@ let bound_types =
       | TVarEntry({ id, written_at: Some(at), _ })
           when Id.is_implicit(id) && Option.equal(Id.equal, Some(at), here) =>
         None
-      | TVarEntry({ typ_kind, name, _ }) => {
+      | TVarEntry({ typ_kind, name, kind, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (TypeExpected | ProductExpected, Unknown | Type) => suggest(name)
-          | (TypeExpected | ProductExpected, Arrow(_)) =>
+          | (TypeExpected, Unknown | Type) => suggest(name)
+          | (TypeExpected, Arrow(_)) => suggest(name ++ "(")
+          | (ProductExpected, Unknown | Type)
+              when is_product_alias(scope, kind) =>
+            suggest(name)
+          | (ProductExpected, Arrow(_)) when is_product_alias(scope, kind) =>
             suggest(name ++ "(")
+          | (ProductExpected, Unknown | Type | Arrow(_)) => None
           /* A constructor goes here, and not a type. */
           | (
               ConstructorExpected(_) | VariantExpected(_),
@@ -369,7 +399,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, user_term, _ }) =>
-    bound_types(~here=IdTagged.place(user_term), expects, ctx)
+    bound_types(~scope, ~here=IdTagged.place(user_term), expects, ctx)
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
