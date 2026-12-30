@@ -423,6 +423,11 @@ let declare = (state, key, s, attr) =>
     attr;
   };
 
+let declare_event = (state, name, ~custom) => {
+  state.drops = state.drops || String.equal(name, "drop");
+  state.decides = state.decides || custom && String.equal(name, "dragover");
+};
+
 let read_attr = (state, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
@@ -463,12 +468,11 @@ let read_attr = (state, dom: t, d: DHExp.t): option(Attr.t) => {
     let attr = flag(k, b);
     b ? declare(state, k, k, attr) : attr;
   | Handler(name, kind) =>
-    state.drops = state.drops || String.equal(name, "drop");
+    declare_event(state, name, ~custom=false);
     Some(named_event(name, kind, dom, arg));
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
-    state.drops = state.drops || String.equal(name, "drop");
-    state.decides = state.decides || custom && String.equal(name, "dragover");
+    declare_event(state, name, ~custom);
     listen(
       name,
       (evt, answered) => {
