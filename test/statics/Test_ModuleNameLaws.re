@@ -1341,6 +1341,277 @@ let holds_at_any_limit = d => {
   );
 };
 
+/* A program that is refused, and only for a type that does not fit. */
+let refused = source => {
+  let { errors, _ } = check(source);
+  if (List.is_empty(errors)) {
+    fail(source, "accepted");
+  };
+  List.iter(errors, ~f=error =>
+    if (!String.is_substring(error, ~substring="inconsistent")) {
+      fail(source, error);
+    }
+  );
+};
+let is_clean = source => List.is_empty(check(source).errors);
+
+/* Each place where a module [m] is given to a signature [s]. */
+let given_to = (s, m) => [
+  fmt("let f:%s -> Int=fun _ -> 0 in f(%s)", s, m),
+  fmt("let y:%s=%s in 0", s, m),
+  fmt("let (y, _):(%s,Int)=(%s,1) in 0", s, m),
+  fmt("module B:%s=%s in 0", s, m),
+  fmt("(%s:%s)", m, s),
+];
+
+/* A module by its path, `f(A.N)`, fits what it fits by a name,
+   `module M=A.N in f(M)`. A is a module or the result of a call. */
+let path_or_name = d => {
+  let steps = d.inside @ ["N"];
+  let path = String.concat(~sep=".", ["A", ...steps]);
+  let inside = (~declared, body) =>
+    wrap(
+      {
+        ...d,
+        inside: steps,
+      },
+      ~declared,
+      body,
+    );
+  let bound = (~more, ~is, body) => {
+    let view = inside(~declared=true, fmt("{type T;%s let x:T}", more));
+    let impl =
+      inside(
+        ~declared=false,
+        fmt("{type T=%s;%s let x=%s}", ground(d), is, witness(d)),
+      );
+    fmt("module C:{type T; let x:T}={type T=Int; let x=1} in ")
+    ++ (
+      d.shadow
+        ? fmt("let g:Int -> %s=fun _ -> %s in module A=g(1) in ", view, impl)
+        : fmt("module A:%s=%s in ", view, impl)
+    )
+    ++ body;
+  };
+  let named = "module M=" ++ path ++ " in ";
+  let written = Poly.(d.alias == Parens) ? "((" ++ path ++ "))" : path;
+  let both = (~more="", ~is="", s, verdict) =>
+    List.iter2_exn(given_to(s, written), given_to(s, "M"), ~f=(dot, name) =>
+      verdict(bound(~more, ~is, dot), bound(~more, ~is, named ++ name))
+    );
+  let each = (f, dot, name) => {
+    f(dot);
+    f(name);
+  };
+  let is_clean_too = source => ignore(clean(source): checked);
+  both(fmt("{type T=%s.T; let x:T}", path), each(is_clean_too));
+  both("{type T; let x:T}", each(is_clean_too));
+  both(fmt("{type T=%s; let x:T}", ground(d)), each(refused));
+  both("{type T=C.T; let x:T}", each(refused));
+  both(fmt("{type T=%s.T; let x:%s}", path, opposite(d)), each(refused));
+  /* An abstract type that [s] does not have is left out at a signature, and is
+     not at a function. */
+  let left_out = (~more="", ~is="", s) => {
+    both(~more, ~is, s, (dot, name) =>
+      if (!Bool.equal(is_clean(dot), is_clean(name))) {
+        fail(dot, "not the same by a name");
+      }
+    );
+    List.iter([written, "M"], ~f=m =>
+      refused(bound(~more, ~is, named ++ List.hd_exn(given_to(s, m))))
+    );
+  };
+  left_out(fmt("{let x:%s.T}", path));
+  left_out(
+    ~more=" type U;",
+    ~is=" type U=Bool;",
+    fmt("{type T=%s.T; let x:T}", path),
+  );
+};
+
+/* A family at an argument is its body written out, once or twice. */
+let written_out = d => {
+  let (is_signature, body) =
+    switch (d.head) {
+    | Simple
+    | Apply => (true, ((t, r) => fmt("{let x:%s; let back:[%s]}", t, r)))
+    | Member => (
+        true,
+        ((t, r) => fmt("{type V=%s; let x:V; let back:[%s]}", t, r)),
+      )
+    | Both => (true, ((t, _) => fmt("{let x:%s; let back:[Int]}", t)))
+    | Field
+    | Family => (false, ((t, r) => fmt("(x=%s, back=[%s])", t, r)))
+    };
+  let family = fmt("type R(t)=%s in ", body("t", "R(t)"));
+  let short = t => fmt("R(%s)", t);
+  let long = t => body(t, short(t));
+  let longer = t => body(t, long(t));
+  /* The abstract type T is in A itself or a submodule of it, or in another
+     module, beside the one that has a signature with it. */
+  let inside = (~declared, body) =>
+    switch (d.inside) {
+    | [] => body
+    | [first, ...rest] =>
+      fmt(
+        "module %s%s%s",
+        first,
+        declared ? ":" : "=",
+        wrap(
+          {
+            ...d,
+            inside: rest,
+          },
+          ~declared,
+          "{" ++ body ++ "}",
+        ),
+      )
+    };
+  let at = name => String.concat(~sep=".", d.inside @ [name]);
+  let types = inside(~declared=true, "type T; let w:T");
+  let made =
+    inside(
+      ~declared=false,
+      fmt("type T=%s; let w=%s", ground(d), witness(d)),
+    );
+  let is_beside = d.shadow;
+  let bound = s => {
+    let owner = is_beside ? "E." : "";
+    let (t, w) = (owner ++ at("T"), owner ++ at("w"));
+    let member = (is_signature ? "module N:" : "let n:") ++ s(t);
+    let is =
+      is_signature
+        ? fmt(
+            "module N={%slet x=%s; let back=[]}",
+            Poly.(d.head == Member) ? "type V=" ++ t ++ "; " : "",
+            w,
+          )
+        : fmt("let n=(x=%s, back=[])", w);
+    family
+    ++ (
+      is_beside
+        ? fmt("module E:{%s}={%s} in ", types, made)
+          ++ fmt("module A:{%s}={%s} in ", member, is)
+        : fmt("module A:{%s; %s}={%s; %s} in ", types, member, made, is)
+    );
+  };
+  let t = (is_beside ? "E." : "A.") ++ at("T");
+
+  /* A module with the signature, given where it is expected. */
+  if (is_signature) {
+    List.iter([short, long], ~f=declared =>
+      List.iter([short, long, longer], ~f=expected =>
+        List.iter2_exn(
+          given_to(expected(t), "A.N"),
+          given_to(expected(opposite(d)), "A.N"),
+          ~f=(right, wrong) => {
+            ignore(clean(bound(declared) ++ right): checked);
+            refused(bound(declared) ++ wrong);
+          },
+        )
+      )
+    );
+  };
+
+  /* The types themselves, each at each of the others. */
+  let within = ty =>
+    switch (d.alias) {
+    | Direct => ty
+    | Parens => fmt("[%s]", ty)
+    | Block => fmt("(%s -> Int)", ty)
+    | Pair => fmt("(Int -> %s)", ty)
+    | Lift => fmt("(k=%s)", ty)
+    | Match => fmt("[%s -> [%s]]", ty, ty)
+    };
+  let arg = t => d.other_first ? fmt("[(%s, Int)]", t) : t;
+  let before = bound(short) ++ fmt("type U=%s in ", arg(t));
+  let fits = (a, b) =>
+    before ++ fmt("fun (m:%s) -> (m:%s)", within(a), within(b));
+  let same =
+    List.concat_map([arg(t), "U"], ~f=t =>
+      [short(t), long(t), longer(t)]
+    );
+  let other = long(arg(opposite(d)));
+  List.iter(
+    same,
+    ~f=a => {
+      List.iter(same, ~f=b => ignore(clean(fits(a, b)): checked));
+      refused(fits(a, other));
+      refused(fits(other, a));
+    },
+  );
+};
+
+/* A module that is given whole fits as it does with a submodule named first,
+   `f(A)` as `f({module N=A.N})`, whether the signature expected of the
+   submodule is written short or out. */
+let given_whole = d => {
+  let steps = d.inside @ ["N"];
+  let body = (t, r) => fmt("{type T=%s; let x:T; let back:[%s]}", t, r);
+  let short = t => fmt("R(%s)", t);
+  let long = t => body(t, short(t));
+  let bound =
+    fmt("type R(t)=%s in ", body("t", "R(t)"))
+    ++ "module C:{type T; let x:T}={type T=Int; let x=1} in "
+    ++ fmt(
+         "module A:%s=%s in ",
+         wrap(
+           {
+             ...d,
+             inside: steps,
+           },
+           ~declared=true,
+           "{type T; let x:T; let back:[R(T)]}",
+         ),
+         wrap(
+           {
+             ...d,
+             inside: steps,
+           },
+           ~declared=false,
+           fmt("{type T=%s; let x=%s; let back=[]}", ground(d), witness(d)),
+         ),
+       );
+  let path = String.concat(~sep=".", ["A", ...steps]);
+  let expected = s =>
+    wrap(
+      {
+        ...d,
+        inside: steps,
+      },
+      ~declared=true,
+      s,
+    );
+  /* A itself, and with the first submodule named, and the one in it, ... */
+  let modules =
+    List.init(
+      List.length(steps) + 1,
+      ~f=n => {
+        let named = List.take(steps, n);
+        wrap(
+          {
+            ...d,
+            inside: named,
+          },
+          ~declared=false,
+          String.concat(~sep=".", ["A", ...named]),
+        );
+      },
+    );
+  List.iter(modules, ~f=m =>
+    List.iter(
+      [short, long],
+      ~f=s => {
+        let given = t => given_to(expected(s(t)), m);
+        List.iter(given(path ++ ".T"), ~f=program =>
+          ignore(clean(bound ++ program): checked)
+        );
+        List.iter(given("C.T"), ~f=program => refused(bound ++ program));
+      },
+    )
+  );
+};
+
 /* The difference between a function type declaration and a function
    value is observable even when a member reaches its type through
    the signature's recursive name. */
@@ -2282,6 +2553,43 @@ let entries = [
     ~more=[],
     "only a type that comes to the limit of unfolding notices it",
     holds_at_any_limit,
+  ),
+  law(
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("submodules of submodules", d => !List.is_empty(d.inside)),
+      ("the result of a call", d => d.shadow),
+      ("in parentheses", d => Poly.(d.alias == Parens)),
+    ],
+    "a module by its path fits what it fits by a name",
+    path_or_name,
+  ),
+  law(
+    ~count=32,
+    ~parts=1,
+    ~paths=false,
+    ~more=[
+      ("one deep", d => List.is_empty(d.inside)),
+      ("two deep or more", d => !List.is_empty(d.inside)),
+    ],
+    "a module given whole fits as with its submodules named",
+    given_whole,
+  ),
+  law(
+    ~count=96,
+    ~parts=4,
+    ~paths=false,
+    ~more=[
+      ("types in a submodule", d => !List.is_empty(d.inside) && !d.shadow),
+      ("types beside it", d => d.shadow),
+      ("in functions", d => Poly.(d.alias == Block || d.alias == Pair)),
+      ("in lists", d => Poly.(d.alias == Parens || d.alias == Match)),
+      ("tuples", d => Poly.(d.head == Field || d.head == Family)),
+    ],
+    "a family at an argument is its body written out",
+    written_out,
   ),
   law(
     ~count=96,

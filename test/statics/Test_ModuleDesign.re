@@ -4384,6 +4384,70 @@ let explicit_recursion = [
     Runs("(1, 0)"),
   ),
 ];
+/* A submodule by its path, and a family at a type of a submodule. */
+let paths_of_submodules = {
+  let a = "module A : { module N : { type T; let x : T } } = { module N = { type T = Int; let x = 1 } } in ";
+  let s = "{ type T = A.N.T; let x : T }";
+  let r = "type R(t) = { type T = t; let back : [R(t)] } in module A : { module N : { type T; let back : [R(T)] } } = { module N = { type T = Int; let back = [] } } in ";
+  let e = "type R(t) = { let x : t; let back : [R(t)] } in module A : { module E : { type T } } = { module E = { type T = Int } } in ";
+  [
+    line(
+      "a submodule as an argument",
+      a ++ "let f : " ++ s ++ " -> Int = fun _ -> 0 in f(A.N)",
+      Runs("0"),
+    ),
+    line(
+      "a submodule at an annotation",
+      a ++ "let y : " ++ s ++ " = A.N in 1",
+      Runs("1"),
+    ),
+    line(
+      "a submodule as a module",
+      a ++ "module B : " ++ s ++ " = A.N in 1",
+      Runs("1"),
+    ),
+    line(
+      "a submodule of a submodule at an annotation",
+      "module A : { module K : { module N : { type T; let x : T } } } = { module K = { module N = { type T = Int; let x = 1 } } } in let y : { type T = A.K.N.T; let x : T } = A.K.N in 1",
+      Runs("1"),
+    ),
+    line(
+      "a submodule whose type is not known to be Int",
+      a ++ "let f : { type T = Int; let x : T } -> Int = fun _ -> 0 in f(A.N)",
+      Errors([
+        "A.N: Expecting type { type T = Int; let x:T } but got inconsistent type { type T = A.N.T; let x:T }",
+      ]),
+    ),
+    line(
+      "a recursive signature and the same written out",
+      e
+      ++ "let f : (R(A.E.T) -> Int) -> { let x : A.E.T; let back : [R(A.E.T)] } -> Int = fun g -> g in 1",
+      Runs("1"),
+    ),
+    line(
+      "a recursive signature and the one of another type written out",
+      e
+      ++ "let f : (R(A.E.T) -> Int) -> { let x : Int; let back : [R(A.E.T)] } -> Int = fun g -> g in 1",
+      Errors([
+        "g: Expecting type { let x:Int; let back:[R(A.E.T)] } -> Int but got inconsistent type R(A.E.T) -> Int",
+      ]),
+    ),
+    line(
+      "a recursive signature expected of a submodule",
+      r ++ "let f : { module N : R(A.N.T) } -> Int = fun _ -> 0 in f(A)",
+      Runs("0"),
+    ),
+    line(
+      "a recursive signature of another type expected of a submodule",
+      r
+      ++ "module Z : { type T } = { type T = Int } in let f : { module N : R(Z.T) } -> Int = fun _ -> 0 in f(A)",
+      Errors([
+        "A: Expecting type { module N:R(Z.T) } but got inconsistent type { module N:{ type T = A.N.T; let back:[R(T)] } }",
+      ]),
+    ),
+  ];
+};
+
 let tests = (
   "Statics.ModuleDesign",
   design
@@ -4504,6 +4568,7 @@ let tests = (
       ]),
     ),
   ]
+  @ paths_of_submodules
   @ two_types
   @ [name_is_in_its_ascription, two_wrong_members, missing_of_two_types]
   @ [
