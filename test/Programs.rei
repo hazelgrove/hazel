@@ -127,6 +127,21 @@ let box:
   (~argument: string, ~body: string, box_path) =>
   (string, string, string, string);
 
+module SignaturePrograms: {
+  type observation =
+    | Accept
+    | Mismatch(string)
+    | Unbound(string, string)
+    | Gap(string)
+    | Captured(string);
+  type example = {
+    source: string,
+    observation,
+    client: string,
+  };
+  let law: (string, example => unit) => list(Alcotest.test_case(unit));
+};
+
 /* A law over complete clients using a hidden type through two names. */
 let hidden_law:
   (~quick: int, ~count: int, string, string => bool) =>

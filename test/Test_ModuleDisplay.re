@@ -346,6 +346,20 @@ let copied_receiver = () =>
       );
     },
   );
+
+let check_call = ((src, expected, scope)) => {
+  let (written, info, elab) = checked(src);
+  let result = Option.value_exn(at(Finished, (info, elab)));
+  let ctx = ExpToSegment.result_context(written, info);
+  let text = ReadBack.text_in(ctx, shown_with(~casts=true, ()), result);
+  Alcotest.(check(bool))(
+    text,
+    true,
+    String.is_substring(text, ~substring=expected),
+  );
+  ignore(checked(scope ++ text));
+};
+
 /* A call can have one name in the enclosing module and the other
    in the signature below it. Only the captured root can move. */
 let calls_in_signatures = () =>
@@ -387,18 +401,7 @@ let calls_in_signatures = () =>
         "module M = {} in ",
       ),
     ],
-    ~f=((src, expected, scope)) => {
-      let (written, info, elab) = checked(src);
-      let result = Option.value_exn(at(Finished, (info, elab)));
-      let ctx = ExpToSegment.result_context(written, info);
-      let text = ReadBack.text_in(ctx, shown_with(~casts=true, ()), result);
-      Alcotest.(check(bool))(
-        text,
-        true,
-        String.is_substring(text, ~substring=expected),
-      );
-      ignore(checked(scope ++ text));
-    },
+    ~f=check_call,
   );
 
 let receiver_at_probe = () =>

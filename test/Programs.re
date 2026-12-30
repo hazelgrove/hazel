@@ -2458,6 +2458,420 @@ let drawn = (aims, route) => {
   );
 };
 
+/* The forms that revealed bugs in signatures also occur outside Box.
+   Draw the same families for the static observations and for the stepper.
+   A negative example comes with its well-typed client, keeping the same
+   declarations and changing the disputed use. */
+module SignaturePrograms = {
+  type observation =
+    | Accept
+    | Mismatch(string)
+    | Unbound(string, string)
+    | Gap(string)
+    | Captured(string);
+  type example = {
+    source: string,
+    observation,
+    client: string,
+  };
+  let accept = source => {
+    source,
+    client: source,
+    observation: Accept,
+  };
+  let dispute = (ty, source, client) => {
+    source,
+    observation: Mismatch(ty),
+    client,
+  };
+
+  let examples = (int_, n, inner, name) => {
+    let fmt = Printf.sprintf;
+    let literal = Int.to_string(n);
+    let (rep, x, read) =
+      int_
+        ? ("Int", literal, "z + 1") : ("Bool", "true", "if z then 1 else 0");
+    let h = "{type T;let x:T}";
+    let body = fmt("{type T=%s;let x=%s}", rep, x);
+    let named = "type H=" ++ h ++ " in ";
+    let bind = (b: box) =>
+      b.intro ++ fmt("module A:%s=%s in ", b.view, Option.value_exn(b.impl));
+    let reseal = (b: box) => {
+      let use = owner =>
+        bind(b)
+        ++ fmt(
+             "module N:%s=A in let v:%s%s.T=N%s.x in 1",
+             b.view,
+             owner,
+             b.suffix,
+             b.suffix,
+           );
+      dispute("N" ++ b.suffix ++ ".T", use("A"), use("N"));
+    };
+    let share = (b: box) => {
+      let t = "A" ++ b.suffix ++ ".T";
+      let view = b.written(fmt("{type T=%s;let x:%s}", t, t));
+      accept(bind(b) ++ fmt("let f:%s -> Int=fun _ -> 1 in f(A)", view));
+    };
+    let supply = (b: box, value) => {
+      let t = "M" ++ b.suffix ++ ".T";
+      let (intro, m, input, use, finish) =
+        switch (b.impl) {
+        | Some(m) => (b.intro, m, value, read, "")
+        | None => (
+            b.intro ++ fmt("let f=fun (a:%s) -> ", b.view),
+            "a",
+            "a" ++ b.suffix ++ ".x",
+            literal,
+            " in 0",
+          )
+        };
+      let with_x = x =>
+        intro
+        ++ fmt(
+             "module B:{module M:%s;let y:%s;let run:%s -> Int}={module M=%s;let y=%s;let run(z)=%s} in B.run(B.y)",
+             b.view,
+             t,
+             t,
+             m,
+             x,
+             use,
+           )
+        ++ finish;
+      dispute("String", with_x("\"bad\""), with_x(input));
+    };
+
+    let sibling = (step, alias) => {
+      let b =
+        computed_box(
+          ~argument=alias ? "H" : h,
+          ~body,
+          {
+            steps: [step],
+            family: None,
+          },
+        );
+      {
+        ...b,
+        intro: (alias ? named : "") ++ b.intro,
+      };
+    };
+    let by_name = sibling(Alias, true);
+    let tuple = sibling(Field, true);
+    let call = arg =>
+      bind(by_name)
+      ++ fmt(
+           "let f=fun (m:%s) -> ({type R=Int;let v=1}:{type R;let v:R}) in let p=f(%s) in let q=f(%s) in let v:p.R=q.v in 0",
+           by_name.view,
+           arg,
+           arg,
+         );
+
+    /* The recursive binder is on the tuple or signature itself.
+       No type argument supplies the entry or carries its binder. */
+    let mutual = (~tuple, length): box => {
+      let key = i => (tuple ? "slot" : "Slot") ++ Int.to_string(i);
+      let at = i => "R.." ++ key(i);
+      let child = (~is, next) => fmt("{module Next%s%s }", is, next);
+      let wrap = (~is, t) => Fn.apply_n_times(~n=length - 1, child(~is), t);
+      let leaf = t =>
+        fmt(
+          "%s;let back:[%s]}",
+          String.chop_suffix_exn(t, ~suffix="}"),
+          at(0),
+        );
+      let items =
+        List.init(
+          length,
+          ~f=i => {
+            let next =
+              i == length - 1 ? leaf(h) : child(~is=":", at(i + 1));
+            (tuple ? "" : "type ") ++ key(i) ++ "=" ++ next;
+          },
+        );
+      let def =
+        tuple
+          ? "(" ++ String.concat(~sep=",", items) ++ ")"
+          : "{" ++ String.concat(~sep=";", items) ++ " }";
+      {
+        intro: "type R=" ++ def ++ " in ",
+        view: at(0),
+        impl:
+          Some(
+            wrap(~is="=", fmt("{type T=%s;let x=%s;let back=[]}", rep, x)),
+          ),
+        suffix: String.concat(List.init(length - 1, ~f=_ => ".Next")),
+        hides_beside: false,
+        written: t => wrap(~is=":", leaf(t)),
+      };
+    };
+    let pair = mutual(~tuple=true, 2);
+    let three = mutual(~tuple=false, 3);
+
+    /* With each call one more argument reaches the first position.
+       There is no finite inhabitant, so check the client under a binder. */
+    let shifts = (two): box => {
+      let next = two ? "R(H,H)" : "R(H)";
+      let level = (head, tail) =>
+        fmt("{module I:%s;module Next:%s }", head, tail);
+      let depth = two ? 2 : 1;
+      {
+        intro:
+          named
+          ++ (two ? "type R(a,b)=" : "type R(a)=")
+          ++ level("a", two ? "R(b,H)" : next)
+          ++ " in ",
+        view: two ? "R({},{})" : "R({})",
+        impl: None,
+        suffix: String.concat(List.init(depth, ~f=_ => ".Next")) ++ ".I",
+        hides_beside: false,
+        written: t =>
+          Fn.apply_n_times(~n=depth, level("{}"), level(t, next)),
+      };
+    };
+    let r = shifts(true);
+    let under = rest =>
+      r.intro ++ fmt("let f=fun (a:%s) -> %s in 0", r.view, rest);
+    let fresh = owner =>
+      under(
+        fmt(
+          "module N:%s=a in let v:%s%s.T=N%s.x in 0",
+          r.view,
+          owner,
+          r.suffix,
+          r.suffix,
+        ),
+      );
+
+    /* R({},R(H,{})) has a finite spine even with a recursive back edge. */
+    let chain = (depth): box => {
+      let rec at = n => n == 0 ? "R(H,{})" : "R({}," ++ at(n - 1) ++ ")";
+      let rec go = (~declared, t, n) => {
+        let first = n == 0 ? t : "{}";
+        let next = n == 0 ? "{}" : go(~declared, t, n - 1);
+        declared
+          ? fmt(
+              "{module I:%s;module Next:%s;let xs:[%s]}",
+              first,
+              next,
+              at(n),
+            )
+          : fmt("{module I=%s;module Next=%s;let xs=[]}", first, next);
+      };
+      {
+        intro:
+          named ++ "type R(a,b)={module I:a;module Next:b;let xs:[R(a,b)]} in ",
+        view: at(depth),
+        impl: Some(go(~declared=false, body, depth)),
+        suffix: String.concat(List.init(depth, ~f=_ => ".Next")) ++ ".I",
+        hides_beside: false,
+        written: t => go(~declared=true, t, depth),
+      };
+    };
+
+    let independent =
+      fmt(
+        "type S={module K:{type U;type R={type W=U;type T=%s} };module I:K.R} in ",
+        rep,
+      );
+    let use = t => fmt("let v:%s=%s in v", t, x);
+    let parameter = "fun (m:{type U}) -> ";
+    let ignored = fmt("type Tag(a)=%s in ", rep) ++ parameter;
+    let item = fmt("(%s:Tag(m.U))", x);
+    let path = fmt("%s(%s).T", inner, name);
+    let view = t => fmt("{module %s:{} -> {type T};let x:%s}", inner, t);
+    let captures =
+      fmt("{let %s={};let g=fun (v:%s) -> %s}", name, view(path), literal);
+    let escape = t =>
+      fmt(
+        "type t'=%s in {let %s={};let g=fun (v:%s):%s -> %s}",
+        t,
+        name,
+        view("t'"),
+        view("t'"),
+        literal,
+      );
+    let gap = indent => {
+      let first = "let x = " ++ literal;
+      let src =
+        fmt(
+          "{\n  let x =%s%s\n%s# c #\n%slet y = x + 1\n}",
+          indent ? "\n    " : " ",
+          literal,
+          indent ? "    " : "  ",
+          indent ? "    " : "  ",
+        );
+      {
+        source: src,
+        client: src,
+        observation: Gap(first),
+      };
+    };
+    [
+      ("named sibling, wrong representation", supply(by_name, x)),
+      (
+        "a call bound between two scopes",
+        {
+          source: captures,
+          client: captures,
+          observation: Captured(path),
+        },
+      ),
+      (
+        "a call outside both scopes",
+        {
+          source: escape(path),
+          client: escape(rep),
+          observation: Unbound(inner, name),
+        },
+      ),
+      ("a comment between members", gap(false)),
+      ("a comment below a continued member", gap(true)),
+      (
+        "tuple field, wrong representation",
+        supply(sibling(Field, false), x),
+      ),
+      ("recursive tuple, wrong representation", supply(pair, x)),
+      ("recursive tuple, second seal", reseal(pair)),
+      ("tuple field, sharing", share(tuple)),
+      (
+        "recursive signature, wrong representation",
+        supply(mutual(~tuple=false, 2), x),
+      ),
+      ("recursive signature, second seal", reseal(three)),
+      ("recursive signature, sharing", share(three)),
+      (
+        "sum through a recursive submodule",
+        accept(
+          fmt(
+            "type R={type T;module Next:R;type U=+ Nil + Cons(T,Next.U);let u:U} in fun (m:R) -> case m.u | m.Nil => 0 | m.Cons(_,_) => %s end",
+            literal,
+          ),
+        ),
+      ),
+      (
+        "independent member through a module",
+        accept(
+          independent
+          ++ fmt(
+               "module A:S={module K={type U=Bool;type R={type W=Bool;type T=%s} };module I={type W=Bool;type T=%s} } in ",
+               rep,
+               rep,
+             )
+          ++ use("A.I.T"),
+        ),
+      ),
+      (
+        "independent member through a signature",
+        accept(independent ++ use("S..I..T")),
+      ),
+      (
+        "override drops a hidden type",
+        accept(parameter ++ fmt("((a=%s):((a=m.U) ... (a=%s)))", x, rep)),
+      ),
+      (
+        "inline sibling, wrong representation",
+        supply(sibling(Alias, false), x),
+      ),
+      ("sibling, second seal", reseal(by_name)),
+      (
+        "sibling, seal at each call",
+        dispute("q.R", call("A:" ++ by_name.view), call("A")),
+      ),
+      ("sibling, sharing", share(by_name)),
+      (
+        "recursive projection drops its argument",
+        accept("type F(a)={type T=[T]} in " ++ parameter ++ "([]:F(m.U)..T)"),
+      ),
+      ("argument changes, wrong representation", supply(shifts(false), x)),
+      (
+        "arguments shift, second seal",
+        dispute("N" ++ r.suffix ++ ".T", fresh("a"), fresh("N")),
+      ),
+      (
+        "arguments shift, sharing",
+        accept(
+          under(
+            fmt(
+              "let g:%s -> Int=fun _ -> 0 in g(a)",
+              r.written("{type T=a" ++ r.suffix ++ ".T;let x:T}"),
+            ),
+          ),
+        ),
+      ),
+      (
+        "nested family, implementation",
+        {
+          let b = chain(1);
+          accept(
+            b.intro
+            ++ fmt(
+                 "module B:{module M:%s;let y:M%s.T}={module M=%s;let y=%s} in 0",
+                 b.view,
+                 b.suffix,
+                 Option.value_exn(b.impl),
+                 x,
+               ),
+          );
+        },
+      ),
+      ("nested family, sharing", share(chain(2))),
+      (
+        "unused parameter in a list",
+        accept(ignored ++ "[" ++ item ++ "," ++ x ++ "]"),
+      ),
+      (
+        "unused parameter in a branch",
+        accept(ignored ++ "if true then " ++ item ++ " else " ++ x),
+      ),
+    ];
+  };
+  /* A full draw visits every shape once. Sample a single shape at a
+     time for the quick check so a new client adds no fixed cost to it. */
+  let law = (name, holds) => {
+    let count = 8;
+    let aims =
+      List.map(examples(true, 1, "f", "m"), ~f=((what, _)) =>
+        (what, QuickAndSlow.aim(~minimum=count, what))
+      );
+    let gen = {
+      open QCheck.Gen;
+      let+ int_ = bool
+      and+ n = int_range(1, 9)
+      and+ inner = oneof_list(["f", "make", "pack"])
+      and+ name = oneof_list(["m", "arg", "base"]);
+      examples(int_, n, inner, name);
+    };
+    let single = {
+      open QCheck.Gen;
+      let* cases = gen;
+      let+ example = oneof_list(cases);
+      [example];
+    };
+    QuickAndSlow.law(
+      ~quick=2,
+      ~parts=count,
+      ~count,
+      ~aims=List.map(aims, ~f=snd),
+      ~slow_cases=QCheck.make(gen),
+      name,
+      QCheck.make(single),
+      cases => {
+        List.iter(
+          cases,
+          ~f=((what, example)) => {
+            holds(example);
+            QuickAndSlow.reach(
+              List.Assoc.find_exn(aims, what, ~equal=String.equal),
+            );
+          },
+        );
+        true;
+      },
+    );
+  };
+};
+
 /* A complete client of a module with one hidden type. The selection
    and the annotation may take different paths to the same owner. The
    generator needs no casts through unknown to inhabit the type. */

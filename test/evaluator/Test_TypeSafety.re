@@ -2796,6 +2796,11 @@ module A : B = {
            "Progress and preservation for complete clients of hidden types",
            check_client,
          ),
+         Programs.SignaturePrograms.law(
+           "Each step of a computed signature client preserves its type",
+           ({ client, _ }) =>
+           ignore(check_client(client))
+         ),
          branch_examples,
        ]),
   ],

@@ -4158,6 +4158,45 @@ let computed_signatures = {
   );
 };
 
+let signature_clients =
+  Programs.SignaturePrograms.law(
+    "a computed signature gives its client the declared types and errors",
+    ({ source, observation, _ }) =>
+    switch (observation) {
+    | Accept => ignore(clean(~reader=Programs.parse, source))
+    | Mismatch(ty) => read_mismatch(ty, source)
+    | Unbound(f, m) =>
+      let { errors, _ } = check(~reader=Programs.parse, source);
+      let missing = name => "Variable " ++ name ++ " is not bound";
+      if (List.length(errors) != 2
+          || !
+               List.for_all([f, m], ~f=name =>
+                 List.exists(
+                   errors,
+                   ~f=String.is_substring(~substring=missing(name)),
+                 )
+               )) {
+        fail(
+          source,
+          "expected both roots unbound\n" ++ String.concat(~sep="\n", errors),
+        );
+      };
+    | Gap(first) =>
+      let printed = Test_ModulePrinting.format_twice(source);
+      expect(
+        source,
+        "a comment between two members",
+        "{\n  "
+        ++ first
+        ++ "\n  # c # "
+        ++ Haz3lcore.Token.concave_hole_marker
+        ++ "\n  let y = x + 1\n}",
+        printed,
+      );
+    | Captured(path) => Test_ModuleDisplay.check_call((source, path, ""))
+    }
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -4173,6 +4212,7 @@ let tests = {
         short_visible_law,
         short_calls,
         computed_signatures,
+        signature_clients,
       ],
     ),
   );
