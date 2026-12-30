@@ -475,15 +475,18 @@ let realize =
                declaration is an instance of the very same family.
                Follow explicit children as far as written. Only fold
                an unrequested recursive reference. */
-            let requested =
-              Option.bind(Sig.find_value(against, x), ~f=sig_inside(ctx));
+            let requested = Sig.find_value(against, x);
+            let is_written_out =
+              Option.exists(requested, ~f=ty =>
+                Option.is_some(sig_inside(ctx, ty))
+              );
             let paths = through_member(against, paths, x);
             let* opened =
               /* Of a name for one, as Id(R) is for R, only its head shows it. */
               switch (Typ.recursive_head(Typ.weak_head_normalize(ctx, ty))) {
               | Some(head) when List.mem(opened, head, ~equal=Typ.fast_equal) =>
                 Option.some_if(
-                  Option.is_some(requested) || !List.is_empty(paths),
+                  is_written_out || !List.is_empty(paths),
                   opened,
                 )
               | Some(head) => Some([head, ...opened])
@@ -510,9 +513,10 @@ let realize =
                         ~opened,
                         ~paths,
                         ~against=
-                          Option.value_map(requested, ~default=[], ~f=s =>
-                            Typ.sig_members(~ctx, s)
-                          ),
+                          Option.bind(requested, ~f=Typ.head_sig(ctx))
+                          |> Option.value_map(~default=[], ~f=s =>
+                               Typ.sig_members(~ctx, s)
+                             ),
                         items,
                         Typ.sig_members(~ctx, own),
                       ),
