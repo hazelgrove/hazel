@@ -736,9 +736,7 @@ let write_tests = {
       invalid_model(page({|let x = "hello" in|}, "fun h -> Text(x)"))
     ),
     test_case("model handler captures an outer livelit", `Quick, () =>
-      invalid_model(
-        counter(page("", "fun h -> Text(string_of_int(^ctr(3)))")),
-      )
+      invalid_model(counter(page("", "fun h -> let _ = ^ctr(3) in h")))
     ),
     test_case("model with free greet", `Quick, () =>
       invalid_model(page({|let greet = fun h -> Text("hello") in|}, "greet"))
