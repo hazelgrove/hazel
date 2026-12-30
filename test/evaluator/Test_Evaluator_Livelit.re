@@ -619,6 +619,12 @@ let tests = (
           true,
           has_bad_livelit_model(var_map, var_use),
         );
+        check(
+          Alcotest.int,
+          "let a = 4 in ^slider(a) has only that error",
+          1,
+          List.length(Statics.Map.error_ids(var_map)),
+        );
 
         let with_op = parse_exp("^slider(2 + 3)");
         let (op_map, _) = StandaloneProgram.statics_and_elab(with_op);
@@ -627,6 +633,12 @@ let tests = (
           "^slider(2 + 3) has BadLivelitModel",
           true,
           has_bad_livelit_model(op_map, with_op),
+        );
+        check(
+          Alcotest.int,
+          "^slider(2 + 3) has only that error",
+          1,
+          List.length(Statics.Map.error_ids(op_map)),
         );
 
         let with_lit = parse_exp("^slider(50)");
