@@ -5,28 +5,7 @@ open Alcotest;
    use `^name(model)` has the type the definition declares for Expansion, and
    it evaluates to the definition's expand applied to the model. */
 
-/* A livelit with the members a definition can change spliced in. */
-let def =
-    (
-      ~types="type Model = Int; type Action = Int; type Expansion = Int;",
-      ~init="let init = Pure(1);",
-      ~update="let update = fun m -> fun a -> Pure(m + a);",
-      ~view="let view = fun m -> Pure(Text(\"n\"));",
-      ~expand="let expand = fun m -> m * 2",
-      body,
-    ) =>
-  "let ^dbl = { "
-  ++ types
-  ++ " "
-  ++ init
-  ++ " "
-  ++ update
-  ++ " "
-  ++ view
-  ++ " "
-  ++ expand
-  ++ " } in "
-  ++ body;
+let def = DefinedLivelitPrograms.def;
 
 /* An inner definition of ^dbl, of other types, under the outer one. */
 let shadowing =
@@ -70,10 +49,8 @@ let on_one_line = (text: string): string =>
   |> String.concat(~sep=" ");
 
 /* Each error once, as `term: what is said of it`. */
-let errors = (program: string): list(string) =>
-  Haz3lcore.ErrorPrint.all(
-    Test_Statics_Prelude.statics(Test_Statics_Prelude.parse_exp(program)),
-  )
+let errors_of = term =>
+  Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(term))
   |> List.map(~f=error =>
        error
        |> String.chop_prefix_if_exists(~prefix="Error in term:")
@@ -84,6 +61,8 @@ let errors = (program: string): list(string) =>
        |> on_one_line
      )
   |> List.dedup_and_sort(~compare=String.compare);
+
+let errors = program => errors_of(AtOnce.exp(program));
 
 let statics_cases = [
   (
@@ -264,7 +243,7 @@ let evaluation_cases = [
 
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
-/* The fixture is a single let with a use as its entire body. */
+/* The small example below binds one livelit and uses it as its body. */
 let fixture = () => {
   let term = AtOnce.exp(def("^dbl(3)"));
   switch (term.term) {
@@ -273,8 +252,226 @@ let fixture = () => {
       definition,
       Language.Exp.rep_id(body),
     )
+  /* Only a let definition can be this fixture. */
   | _ => fail("expected the fixture to bind a livelit")
   };
+};
+
+let check_dependency = (name, id, map) => {
+  open Language;
+  let use = Statics.Map.lookup_exp(id, map) |> Option.value_exn;
+  check(
+    bool,
+    "stable use id",
+    true,
+    Util.Id.equal(id, Exp.rep_id(use.elab_term)),
+  );
+  /* The generated models are closed. Each use reads only its definition. */
+  check(
+    list(string),
+    "reads the definition",
+    ["^" ++ name],
+    List.map(use.co_ctx, ~f=fst),
+  );
+};
+
+let run_probed = (~prev=Language.IncrEval.empty, name, ids, term) => {
+  open Language;
+  open Test_Evaluator_Prelude;
+  let probes: probes = {
+    all: false,
+    own: ids,
+  };
+  let (map, elab) = statics_with_probes(probes, term);
+  let eval_info = eval_info_with_probes(probes, term, map);
+  List.iter(
+    ids,
+    ~f=id => {
+      check_dependency(name, id, map);
+      let entry = EvalInfo.find_opt(id, eval_info) |> Option.value_exn;
+      check(
+        bool,
+        "program entry at use",
+        true,
+        Id.equal(id, Exp.rep_id(entry.program_term)),
+      );
+      check(
+        bool,
+        "evaluator sees the definition",
+        true,
+        CoCtx.has_any(entry.co_ctx, ["^" ++ name]),
+      );
+    },
+  );
+  let (answer, state) =
+    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+  List.iter(
+    ids,
+    ~f=id => {
+      let samples =
+        Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
+      check(int, "one sample at this use", 1, List.length(samples));
+    },
+  );
+  (answer, state);
+};
+
+/* Collect the written ids once. Every subsequent run, including a fresh
+   evaluation of an edit, has to report at these same ids. */
+let use_ids = term => {
+  open Language;
+  let ids = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    if (Poly.equal(Exp.cls_of_term(e.term), Exp.LivelitAp)) {
+      ids := [Exp.rep_id(e), ...ids^];
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, term));
+  check(bool, "at least one written use", false, List.is_empty(ids^));
+  ids^;
+};
+
+/* Edit only expand, then undo. A fresh parse would change all the ids
+   and prevent this test from exercising incremental evaluation. */
+let edit_laws = {
+  Language.(
+    Test_Evaluator_Prelude.(
+      Test_Evaluator_Incremental.(
+        QuickAndSlow.law(
+          ~quick=12,
+          ~count=80,
+          "defined uses keep their ids, co-contexts and samples through edits to expand",
+          QCheck.make(
+            ~print=(edit: DefinedLivelitPrograms.edit) => edit.src,
+            DefinedLivelitPrograms.edits,
+          ),
+          edit => {
+            let term = AtOnce.exp(edit.src);
+            let ids = use_ids(term);
+            let run = (~prev=IncrEval.empty, t) =>
+              run_probed(~prev, edit.name, ids, t);
+            let (answer, initial) = run(term);
+            check(dhexp_typ, "before", parse_exp(edit.before), answer);
+            check(
+              bool,
+              "nonempty cache",
+              false,
+              IncrEval.is_empty(initial.incr_eval),
+            );
+            let repair = (prev, term, expected) => {
+              let (fresh, clean) = run(term);
+              let (result, repaired) = run(~prev, term);
+              check(dhexp_typ, "fresh", parse_exp(expected), fresh);
+              check(dhexp_typ, "repaired", fresh, result);
+              check_same_samples(
+                "samples",
+                term,
+                clean.probes,
+                repaired.probes,
+              );
+              repaired.incr_eval;
+            };
+            let edited =
+              replace_int_lit(
+                ~from=edit.old_literal,
+                ~to_=edit.new_literal,
+                term,
+              );
+            let cache = repair(initial.incr_eval, edited, edit.after);
+            ignore(repair(cache, term, edit.before));
+            if (edit.has_stable) {
+              /* Changing the definition leaves the independent binding reusable.
+                 Changing that binding instead leaves the use reusable. */
+              let stable = Exp.rep_id(nth_top_level_rhs(0, term));
+              check(
+                bool,
+                "independent binding reused",
+                true,
+                directly_reused(stable, cache),
+              );
+              let elsewhere = replace_int_lit(~from=47, ~to_=48, term);
+              let expected = Int.to_string(Int.of_string(edit.before) + 1);
+              let reused = repair(initial.incr_eval, elsewhere, expected);
+              List.iter(ids, ~f=id =>
+                check(
+                  bool,
+                  "use reused after unrelated edit",
+                  true,
+                  directly_reused(id, reused),
+                )
+              );
+            };
+            true;
+          },
+        )
+      )
+    )
+  );
+};
+
+let model_laws = {
+  Language.(
+    Test_Evaluator_Prelude.(
+      QuickAndSlow.law(
+        ~quick=12,
+        ~count=60,
+        "closed models ignore surrounding bindings and open models never expand",
+        QCheck.(triple(int_bound(100), int_bound(100), int_bound(3))),
+        ((value, binding, kind)) => {
+          let literal = Int.to_string(value);
+          let program = model =>
+            def(
+              Printf.sprintf(
+                "let x = %d in let f = fun n -> n in ^dbl(%s)",
+                binding,
+                model,
+              ),
+            );
+          let closed = program(literal);
+          /* Reuse the parsed term so both test preludes can share the
+             statics cache entry, including its elaboration. */
+          let closed_term = AtOnce.exp(closed);
+          check(list(string), closed, [], errors_of(closed_term));
+          let alone = AtOnce.exp(def("^dbl(" ++ literal ++ ")"));
+          check(
+            dhexp_typ,
+            "same result under a binding",
+            evaluate(elaborate(alone)),
+            evaluate(elaborate(closed_term)),
+          );
+          let bad =
+            switch (kind) {
+            | 0 => "x"
+            | 1 => "f(" ++ literal ++ ")"
+            | 2 => literal ++ " + 1"
+            | _ => "?"
+            };
+          let source = program(bad);
+          let open_term = AtOnce.exp(source);
+          check(
+            bool,
+            source,
+            true,
+            List.exists(
+              errors_of(open_term),
+              ~f=
+                String.is_suffix(
+                  ~suffix="Expected a closed model value for this livelit",
+                ),
+            ),
+          );
+          check(
+            bool,
+            "no invalid expansion",
+            false,
+            ValueChecker.is_value(evaluate(elaborate(open_term))),
+          );
+          true;
+        },
+      )
+    )
+  );
 };
 
 let tests = (
@@ -303,6 +500,40 @@ let tests = (
     )
   )
   @ [
+    test_case(
+      "a function model cannot capture an outer livelit",
+      `Quick,
+      () => {
+        let apply = body =>
+          def(
+            ~name="apply",
+            ~types=
+              "type Model = Int -> Int; type Action = Int; type Expansion = Int;",
+            ~init="let init = Pure(fun n -> n);",
+            ~update="let update = fun m -> fun a -> Pure(m);",
+            ~expand="let expand = fun m -> m(0)",
+            "^apply(fun n -> " ++ body ++ ")",
+          );
+        check(
+          list(string),
+          "parameter is local",
+          [],
+          errors(def(apply("n + 1"))),
+        );
+        check(
+          bool,
+          "outer livelit is free after elaboration",
+          true,
+          List.exists(
+            errors(def(apply("^dbl(3)"))),
+            ~f=
+              String.is_suffix(
+                ~suffix="Expected a closed model value for this livelit",
+              ),
+          ),
+        );
+      },
+    ),
     test_case("nested model data is closed all the way down", `Quick, () => {
       List.iter(
         [
@@ -318,7 +549,13 @@ let tests = (
           bool,
           src,
           expected,
-          Language.UserLivelit.model_value(AtOnce.exp(src)),
+          {
+            let written = AtOnce.exp(src);
+            Language.UserLivelit.model_value(
+              ~written,
+              ~elaborated=Test_Evaluator_Prelude.elaborate(written),
+            );
+          },
         )
       )
     }),
@@ -347,28 +584,17 @@ let tests = (
         open Language;
         open Test_Evaluator_Prelude;
         let (term, _, id) = fixture();
-        let probes: probes = {
-          all: false,
-          own: [id],
-        };
-        let run = (~prev=IncrEval.empty, e) => {
-          let (map, elab) = statics_with_probes(probes, e);
-          let (result, state) =
-            Evaluator.evaluate(
-              ~prev,
-              ~eval_info=eval_info_with_probes(probes, e, map),
-              ~env=Builtins.env_init,
-              elab,
-            );
+        let run = (~prev=IncrEval.empty, term) => {
+          let (answer, state) = run_probed(~prev, "dbl", [id], term);
           let samples =
-            Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
+            Sample.Map.lookup(id, state.probes) |> Option.value_exn;
           check(
             list(dhexp_typ),
             "sample at use",
-            [result],
+            [answer],
             List.map(samples, ~f=(s: Sample.t) => s.value),
           );
-          (result, state.incr_eval);
+          (answer, state.incr_eval);
         };
         let (first, prev) = run(term);
         check(dhexp_typ, "before", parse_exp("6"), first);
@@ -392,19 +618,7 @@ let tests = (
         let (term, _, id) = fixture();
         let (m, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-        let use = Statics.Map.lookup_exp(id, m) |> Option.value_exn;
-        check(
-          bool,
-          "id of use",
-          true,
-          Util.Id.equal(id, Exp.rep_id(use.elab_term)),
-        );
-        check(
-          bool,
-          "definition dependency",
-          true,
-          CoCtx.has_any(use.co_ctx, ["^dbl"]),
-        );
+        check_dependency("dbl", id, m);
       },
     ),
     test_case(
@@ -424,6 +638,126 @@ let tests = (
       },
     ),
   ]
+  @ [
+    test_case(
+      "Model refers to the definition's own module",
+      `Quick,
+      () => {
+        let types = "module N = { type T = Int }; type Model = N.T; type Action = Int; type Expansion = Int;";
+        let local = def(~types);
+        let bad =
+          def(~types, ~expand="let expand = fun m -> m ++ m", "^dbl(3)");
+        check(bool, bad, false, List.is_empty(errors(bad)));
+        List.iter(
+          ["", "module N = { type T = String } in "],
+          ~f=prefix => {
+            let valid = prefix ++ local("^dbl(3)");
+            check(list(string), valid, [], errors(valid));
+            let invalid = prefix ++ local({|^dbl("x")|});
+            check(bool, invalid, false, List.is_empty(errors(invalid)));
+          },
+        );
+      },
+    ),
+  ]
+  @ [
+    test_case(
+      "navigation and highlights use the nearest livelit definition",
+      `Quick,
+      () => {
+        open Language;
+        open Haz3lcore;
+        let z =
+          PersistentZipper.parse_text(
+            ~source="livelit test",
+            ~root=Exp,
+            shadowing,
+          )
+          |> Option.value_exn;
+        let syntax = CachedSyntax.init(z);
+        let term = MakeTerm.go(syntax.segment).term;
+        let (outer, inner, name) =
+          switch (term.term) {
+          | Let(p, _, { term: Let(q, _, { term: Ap(_, fn, _), _ }), _ }) => (
+              Pat.rep_id(p),
+              Pat.rep_id(q),
+              Exp.rep_id(fn),
+            )
+          /* Only two nested lets and a call give this fixture both
+             competing binder ids and the callee id to navigate from. */
+          | _ => fail("expected two definitions and a use")
+          };
+        let map = Test_Statics_Prelude.statics(term);
+        let info = Statics.Map.lookup(name, map) |> Option.value_exn;
+        let entry =
+          Ctx.lookup_livelit(Info.ctx_of(info), "dbl") |> Option.value_exn;
+        check(
+          bool,
+          "inspector row",
+          true,
+          Id.equal(inner, Ctx.get_id(LivelitEntry(entry))),
+        );
+        check(
+          bool,
+          "go to definition",
+          true,
+          Option.equal(Id.equal, Some(inner), Info.get_binding_site(info)),
+        );
+        let at_use = Move.jump_to_tile(z, name) |> Option.value_exn;
+        let landed =
+          Move.go(
+            ~statics=map,
+            ~problem_ids=Sequence.empty,
+            ~col_target=0,
+            ~measured=syntax.measured,
+            ~refractor_rows=Id.Map.empty,
+            Goal(BindingSiteOfIndicatedVar),
+            at_use,
+          )
+          |> Option.bind(~f=z => Indicated.ci_of(z, map))
+          |> Option.map(~f=Info.id_of);
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "caret lands on inner binder",
+          Some(inner),
+          landed,
+        );
+        let ids = Statics.Map.var_highlight_ids(map, info);
+        let highlighted = id => List.mem(ids, id, ~equal=Id.equal);
+        check(bool, "binder highlighted", true, highlighted(inner));
+        check(bool, "use highlighted", true, highlighted(name));
+        check(bool, "outer binder hidden", false, highlighted(outer));
+      },
+    ),
+    test_case(
+      "built-in and unknown livelits have no source binder", `Quick, () => {
+      Language.(
+        List.iter(
+          ["^slider(50)", "^absent(1)"],
+          ~f=src => {
+            let term = AtOnce.exp(src);
+            let map = Test_Statics_Prelude.statics(term);
+            let name =
+              switch (term.term) {
+              | Ap(_, fn, _) => Exp.rep_id(fn)
+              /* Both examples must be calls. Navigation starts at the
+                 callee tile, whose id differs from the application id. */
+              | _ => fail(src)
+              };
+            let info = Statics.Map.lookup(name, map) |> Option.value_exn;
+            check(
+              bool,
+              src,
+              true,
+              Option.is_none(Info.get_binding_site(info)),
+            );
+          },
+        )
+      )
+    }),
+  ]
+  @ edit_laws
+  @ model_laws
   @ List.map(all_statics_cases, ~f=((name, program, expected)) =>
       test_case(name, `Quick, () =>
         check(list(string), program, expected, errors(program))

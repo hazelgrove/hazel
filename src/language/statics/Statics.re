@@ -2955,7 +2955,14 @@ and uexp_to_info_map_core =
             switch (impl) {
             | Builtin({ expand, _ }) => expand(arg.user_term)
             | Defined(_)
-                when !UserLivelit.closed_model(~ctx, ~model_t, written_model) =>
+                when
+                  !
+                    UserLivelit.closed_model(
+                      ~elaborated=arg_elab,
+                      ~ctx,
+                      ~model_t,
+                      written_model,
+                    ) =>
               None
             | Defined(_) =>
               /* The use owns the outer call. A fresh id here loses its

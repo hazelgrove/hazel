@@ -7,6 +7,8 @@ let unsupported: string => 'a;
 /* The runtime ($R) compiled code calls, as JS source */
 module Runtime: {
   let source: string;
+  let builtins: list(string);
+  let constants: list(string);
 };
 
 /* A number small enough to be a JS number exactly */

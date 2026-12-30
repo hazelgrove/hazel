@@ -88,6 +88,10 @@ const labels = t => Object.hasOwn(t, "$l") ? t.$l : t.map(() => null);
 /* a label as a property key, and back, as HazelJit.label_key and label_of_key have them */
 const key = l => l === "length" || l === "__proto__" || l[0] === "$" ? "$" + l : l;
 const unkey = k => k.length > 1 && k[0] === "$" ? k.slice(1) : k;
+const project = (t, lab) => {
+  if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab);
+  return t[lab];
+};
 const R = {
   append(a, b) { if (a === null) return b; const xs = []; for (let p = a; p !== null; p = p.t) xs.push(p.h);
     let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {h: xs[i], t: r}; return r; },
@@ -149,8 +153,10 @@ const R = {
      limit. esp if we continue to optimize by including certain jit-compiled hazel functions into the main thread") Each
      compiled function counts its call (fuel, exact) and every 16384 calls reads the clock (deadline): a run past either
      throws, and its caller falls back to the interpreter. None by default; a caller sets a budget for one run (limit) and
-     takes it off after (unlimit). (Endless recursion overflows JS's stack first, a RangeError, also thrown; what the budget
-     catches is a run that is finite but long, fib(45), as the interpreter's own timer does.) */
+     takes it off after (unlimit). The separate depth check also covers endless recursion. */
+  /* A recursive call can exhaust the host stack before the fuel check
+     expires. Fall back to the interpreter with room left for unwinding. */
+  depth: 0,
   fuel: Number.MAX_SAFE_INTEGER,
   deadline: Infinity,
   limit(fuel, ms) { this.fuel = fuel; this.deadline = ms === null ? Infinity : performance.now() + ms; },
@@ -180,7 +186,7 @@ const R = {
     string_of_int: n => String(n), string_of_sint: n => String(n), string_of_nat: n => String(n),
     string_of_bool: b => String(b),
     float_of_int: n => Number(n), float_of_sint: n => Number(n), float_of_nat: n => Number(n),
-    int_of_float: f => { if (!Number.isFinite(f)) throw new Error("hazel-jit: invalid operation: int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
+    int_of_float: f => { if (!Number.isFinite(f)) invalid("int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
     int_of_sint: n => n,
     int_of_string: s => { let r; try { if (s.trim() === "") throw 0; r = BigInt(s); } catch (_) { invalid("InvalidOfString"); }
       return norm(r); },
@@ -227,8 +233,8 @@ const R = {
     omit_all_labels: t => Array.isArray(t) ? Array.from(t) : t,
     /* (^ticket(761)) BuiltinsTupleOperations' label builtins: a tuple, then label literals ({lab: name}); a label the
        tuple lacks stops the run (the interpreter's projection is stuck there), as an invalid operation's does */
-    project_labels: ([t, ...ls]) => ls.map(({ lab }) => { if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab); return t[lab]; }),
-    select_labels: ([t, ...ls]) => tup(ls.map(({ lab }) => { if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab); return t[lab]; }),
+    project_labels: ([t, ...ls]) => ls.map(({ lab }) => project(t, lab)),
+    select_labels: ([t, ...ls]) => tup(ls.map(({ lab }) => project(t, lab)),
       ls.map(({ lab }) => lab)),
     /* (^ticket(761)) from_lvs: a list of (label = String, value = v), as a tuple with those labels, in order
        (BuiltinsTupleOperations); one entry is a tuple of one, none the empty tuple */
@@ -685,12 +691,25 @@ let rec exp =
   /* (^ticket(761)) x |> f is Ap(Reverse, f, x) (MakeTerm), stepped as f(x) is (Transition's Ap(dir, ...)): only how it
      is written differs */
   | Ap(Forward | Reverse, f, arg) =>
-    switch (Exp.term_of(f), Exp.term_of(arg)) {
-    | (Constructor(name, t), _) =>
+    /* Type application inserted by elaboration can wrap the constructor
+       of a polymorphic command such as Pure. Erase the same wrappers as
+       exp before deciding whether this call builds data. */
+    let rec callee = f =>
+      switch (Exp.term_of(f)) {
+      | Asc(inner, t)
+      | TypAp(inner, t) =>
+        no_type_hole(t);
+        callee(inner);
+      | Parens(inner)
+      | Projector(_, inner) => callee(inner)
+      | term => term
+      };
+    switch (callee(f)) {
+    | Constructor(name, t) =>
       note_ctor(st, name, t);
       "{c: " ++ js_string(name) ++ ", v: " ++ go(arg) ++ "}";
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
-    }
+    };
   | Fun(p, body, _, _) => func(st, lex, ~term=e, p, body)
   | FixF(p, body, _) =>
     let rec name_of = (p: Pat.t): option(string) =>
@@ -1029,8 +1048,9 @@ and func = (st: state, lex, ~term: Exp.t, p: Pat.t, body: Exp.t): string => {
   ++ arg
   ++ ") => { "
   ++ step
+  ++ "if ($R.depth >= 512) throw new RangeError('hazel-jit: call depth'); ++$R.depth; try { "
   ++ body_with_decls(inner, value)
-  ++ " }, "
+  ++ " } finally { --$R.depth; } }, "
   ++ string_of_int(k)
   ++ ", "
   ++ (

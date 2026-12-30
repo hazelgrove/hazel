@@ -49,11 +49,26 @@ let splice_ref: (string, Exp.t) => Exp.t;
    the code is typed and run in the client's scope as the ref's value. */
 let expose_splice_refs: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => Exp.t;
 
+let write_splice_refs:
+  (
+    ~ctx: Ctx.t,
+    ~model_t: Typ.t,
+    ~strip: Exp.t => Exp.t,
+    ~write: Exp.t => Exp.t,
+    Exp.t
+  ) =>
+  Exp.t;
+let model_splice_ids: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => list(string);
+
 /* A defined use calls the expand member of its binding. */
 let expansion: (~name: string, Exp.t) => Exp.t;
 
 /* Closed model data as written at a use. */
-let model_value: Exp.t => bool;
+let model_value: (~written: Exp.t, ~elaborated: Exp.t) => bool;
 
-let closed_model: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => bool;
+/* init and update return a single evaluated term to write back. */
+let runtime_model_value: Exp.t => bool;
+
+let closed_model:
+  (~elaborated: Exp.t=?, ~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => bool;
 let closed_model_message: string;

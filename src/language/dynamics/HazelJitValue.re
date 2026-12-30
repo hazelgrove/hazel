@@ -218,12 +218,14 @@ and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
 /* ---- back from JS */
 
 type types = {
+  env: Environment.t(Exp.t),
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
   aliases: Stdlib.Hashtbl.t(string, Typ.t),
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 
-let types_of = (c: HazelJit.compiled): types => {
+let types_of = (~env, c: HazelJit.compiled): types => {
+  env,
   ctors: c.ctors,
   aliases: c.aliases,
   funs: c.funs,
@@ -308,7 +310,9 @@ let rec of_js =
                 of_js(~seen=[v, ...seen], ts, None, Js.Unsafe.get(caps, i)),
               )
             );
-      G.Exp.closure(Environment.of_bindings(values), term);
+      /* Compiled code reads globals through the runtime. The handler
+         runs back in Hazel, where the captured locals shadow those globals. */
+      G.Exp.closure(Environment.add_bindings(ts.env, values), term);
     };
   | "function" =>
     unsupported(
@@ -430,7 +434,7 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
   lazy(
     Js.Unsafe.eval_string(
       {|(function diff(a, b) {
-  if (a === b) return null;
+  if (Object.is(a, b)) return null;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return {n: b};
   if (Array.isArray(a)) {
     if (!Array.isArray(b) || a.length !== b.length) return {n: b};
@@ -653,7 +657,7 @@ let compile_view =
         Ok({
           fn,
           members: m,
-          types: types_of(c),
+          types: types_of(~env, c),
         });
       };
     };

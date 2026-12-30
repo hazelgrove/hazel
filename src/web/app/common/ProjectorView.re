@@ -562,6 +562,7 @@ let mk_view =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
+    let direct = Segment.index_splices(splices);
     let splice_sizes = Measured.splice_sizes(p.syntax);
     let render_splice =
       Option.value(
@@ -605,9 +606,7 @@ let mk_view =
             segment,
           ),
         splice_view: id =>
-          switch (
-            List.find(splices, ~f=(s: Base.splice) => Id.equal(s.id, id))
-          ) {
+          switch (Id.Map.find(direct, id)) {
           | Some(s) => render_splice(s)
           | None => Node.none
           },
