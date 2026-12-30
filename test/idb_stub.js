@@ -47,6 +47,16 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
+// js_of_ocaml captures the Blob constructor at startup. Keep the parts for
+// tests that read a download synchronously at URL.createObjectURL.
+if (typeof Blob !== "undefined") {
+  globalThis.Blob = class extends Blob {
+    constructor(parts, options) {
+      super(parts, options);
+      this.parts = parts;
+    }
+  };
+}
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

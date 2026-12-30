@@ -51,7 +51,10 @@ module Update = {
         ...page,
         globals: {
           ...globals,
-          settings: {...globals.settings, agent_globals},
+          settings: {
+            ...globals.settings,
+            agent_globals,
+          },
         },
       };
   };

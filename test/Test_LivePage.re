@@ -178,10 +178,13 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
   all;
 };
 let export = mode =>
-  small_export(mode) |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  small_export(mode)
+  |> Export.yojson_of_all
+  |> Yojson.Safe.to_string
+  |> Keyless.File.of_string;
 let export_off = lazy(export(Off));
 let export_all = lazy(export(All));
-let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
+let export_of = (mode: Haz3lcore.AutoProbe.t): Keyless.File.t =>
   Lazy.force(
     switch (mode) {
     | Off => export_off
@@ -192,7 +195,7 @@ let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
 /* Forces the exports too, as making one clears the store. */
 let start =
   lazy({
-    let _: list(string) =
+    let _: list(Keyless.File.t) =
       List.map([Haz3lcore.AutoProbe.Off, All], ~f=export_of);
     wrap(Page.Store.load()) |> update(Globals(Set(SetAutoprobe(All))));
   });
@@ -241,9 +244,9 @@ let run = (step: step, m: CrashHandling.Model.t): CrashHandling.Model.t =>
   | Scroll(rows) =>
     tracks(m) ? update(Globals(UpdateVisibleRows(Some(rows))), m) : m
   | Import(mode) =>
-    update(Globals(FinishImportAll(Some(Keyless.File.of_string(export_of(mode))))), m)
+    update(Globals(FinishImportAll(Some(export_of(mode)))), m)
   | ImportLog =>
-    update(Globals(Log(FinishImport(Some(Keyless.File.of_string(export_of(Off)))))), m)
+    update(Globals(Log(FinishImport(Some(export_of(Off))))), m)
   | Draw =>
     CrashHandling.last_known_good := Some(m.model);
     m;

@@ -55,13 +55,26 @@ let fake_browser = {|
     };
     this.send = function (body) { request.body = String(body); requests.push(request); };
   };
+  var createURL = URL.createObjectURL, createElement = document.createElement;
+  var downloads = [];
+  URL.createObjectURL = blob => blob.parts.join("");
+  document.createElement = tag => ({
+    setAttribute(k, v) { this[k] = v; },
+    click() { downloads.push({name: this.download, text: this.href}); }
+  });
   globalThis.__fake_browser = {
+    download: function () {
+      if (downloads.length !== 1) throw new Error("Expected one download, got " + downloads.length);
+      return JSON.stringify(downloads.pop());
+    },
     log: function () { return log.join("\n"); },
     kv: function () { return JSON.stringify(kv); },
     log_reads: function () { return String(reads); },
     headers: function () { return headers.join("\n"); },
     requests: function () { return JSON.stringify(requests); },
     restore: function () {
+      URL.createObjectURL = createURL;
+      document.createElement = createElement;
       Object.assign(globalThis, before);
       delete globalThis.__fake_browser;
     }
@@ -77,19 +90,10 @@ let ask_browser = (what: string): string =>
   )
   |> Js_of_ocaml.Js.to_string;
 
-let forget_memory = () => {
-  HazelDB.cache := Maps.StringMap.empty;
-  HazelDB.committed := Maps.StringMap.empty;
-  HazelDB.pending := Maps.StringMap.empty;
-  HazelDB.pending_clears := 0;
-  HazelDB.journaled := Maps.StringMap.empty;
-  HazelDB.journaling := false;
-  HazelDB.saves_suspended := false;
-};
-
-let in_browser = (f: unit => unit): unit => {
+let in_browser = (f: unit => 'a): 'a => {
+  let log_count = LogCount.get();
   let probe_settings = Haz3lcore.ProbeProj.Settings.s^;
-  forget_memory();
+  Test_HazelDB.forget_memory();
   ignore(Js_of_ocaml.Js.Unsafe.eval_string(fake_browser));
   Exn.protect(
     ~f,
@@ -102,7 +106,8 @@ let in_browser = (f: unit => unit): unit => {
         None,
       );
       ignore(Js_of_ocaml.Js.Unsafe.eval_string("__fake_browser.restore()"));
-      forget_memory();
+      Test_HazelDB.forget_memory();
+      LogCount.set(log_count);
       Haz3lcore.ProbeProj.Settings.s := probe_settings;
     },
   );
@@ -123,7 +128,7 @@ let rec apply = (model: Logged.Model.t, action): Logged.Model.t => {
 };
 
 let reload = (): Logged.Model.t => {
-  forget_memory();
+  Test_HazelDB.forget_memory();
   let model = ref(None);
   HazelDB.kv_load_all(() => model := Some(Logged.Model.load()));
   Option.value_exn(model^);
@@ -152,26 +157,29 @@ let log_text = (): string => {
   log^;
 };
 
-/* Exercises, Tutorial and Log Control all call Page.Store.export_submission.
-   Capture the JSON that goes to JsUtil.download_json. */
-let submission = (model: Logged.Model.t): string => {
-  let page = model.current.current;
-  Page.Store.save(page);
-  let settings = page.globals.settings;
-  Export.export_all(
-    ~settings=settings.core,
-    ~instructor_mode=settings.instructor_mode,
-    ~log=log_text(),
-  )
-  |> Yojson.Safe.to_string;
+/* A missing download must fail too. */
+let download = () => {
+  let json = ask_browser("download") |> Yojson.Safe.from_string;
+  let field = name => Yojson.Safe.Util.(member(name, json) |> to_string);
+  (field("name"), field("text"));
 };
 
-let current_chat = (model: Logged.Model.t): Chat.Model.t =>
+/* The same exporter as the Log Control button. */
+let submission = (model: Logged.Model.t) => {
+  Test_ExportAll.leave_out_lessons();
+  Page.Store.export_submission(
+    ~get_log_and=Log.get_and,
+    model.current.current,
+    ~filename=ExerciseSettings.filename,
+  );
+  download();
+};
+
+let current_agent = (model: Logged.Model.t): Agent.Model.t =>
   switch (model.current.current.editors) {
   | Scratch(m) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {
-    | Code({ agent, _ }) =>
-      ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system)
+    | Code({ agent, _ }) => agent
     | Drv(_) => fail("the scratchpad should hold code")
     }
   | Documentation(_)
@@ -180,6 +188,11 @@ let current_chat = (model: Logged.Model.t): Chat.Model.t =>
   | Config(_) => fail("should be in Scratch mode")
   };
 
+let current_chat = model => {
+  let system = current_agent(model).chat_system;
+  ChatSystem.Utils.find_chat(system.current, system);
+};
+
 /* A scratchpad with a chat in which /key was used */
 let ask_for_key = (model: Logged.Model.t): Logged.Model.t => {
   let model = apply(model, Editors(SwitchMode(Scratch)));
@@ -187,7 +200,7 @@ let ask_for_key = (model: Logged.Model.t): Logged.Model.t => {
   apply(model, Editors(Scratch(AgentAction(RunSlashCommandShowKey(id)))));
 };
 
-let hint = ApiKey.(key |> hint_of_text |> hint_to_string);
+let hint = "…7Q2x";
 
 /* === The settings menu === */
 
@@ -231,20 +244,20 @@ let rec map_atoms = (~f, sexp: Sexplib.Sexp.t): Sexplib.Sexp.t =>
 
 /* A chat in which /key was used used to hold the key wherever it now holds
    the hint. */
-let old_chats = (text: string): string =>
+let old_chats = (~key=key, text: string): string =>
   text
   |> Sexplib.Sexp.of_string
   |> map_atoms(~f=String.substr_replace_all(~pattern=hint, ~with_=key))
   |> Sexplib.Sexp.to_string;
 
-let old_settings = (): string =>
+let old_settings = (~key=key, ()): string =>
   Settings.Store.serialize(Settings.Model.init)
   |> String.substr_replace_first(
        ~pattern="(api_key())",
        ~with_="(api_key(" ++ key ++ "))",
      );
 
-let old_log = (~imported=?, ()): list(string) => {
+let old_log = (~key=key, ~imported=?, ()): list(string) => {
   let atom = text => Sexplib.Sexp.to_string(Atom(text));
   let chat_id = Haz3lcore.Id.to_string(Haz3lcore.Id.mk());
   [
@@ -265,19 +278,23 @@ let old_log = (~imported=?, ()): list(string) => {
 };
 
 /* A submission exported by an earlier version */
-let old_submission = (): string => {
+let old_submission = (legacy_key: string): string => {
+  let exported = Test_LivePage.small_export(Off);
   let model = reload() |> apply(_, set_key(key)) |> ask_for_key;
-  let model = apply(model, Save);
-  let exported =
-    submission(model)
-    |> Yojson.Safe.from_string
-    |> Export.all_of_yojson;
+  let _ = apply(model, Save);
+  let scratch =
+    ScratchMode.Persist.export_all(
+      "scratch",
+      ~default_names=[],
+      ~default_current=0,
+    );
+  let key = legacy_key;
   let old =
     Export.yojson_of_all({
       ...exported,
-      settings: old_settings(),
-      scratch: old_chats(exported.scratch),
-      log: "(" ++ String.concat(~sep=" ", old_log()) ++ ")",
+      settings: old_settings(~key, ()),
+      scratch: old_chats(~key, scratch),
+      log: "(" ++ String.concat(~sep=" ", old_log(~key, ())) ++ ")",
     })
     |> Yojson.Safe.to_string;
   check(
@@ -307,6 +324,9 @@ let saved_programs = (): list((string, string)) =>
 let program_survives = (~mode=?, ~setup: list(Page.Update.t)=[], name) =>
   test_case("a program with those words is kept: " ++ name, `Quick, () =>
     in_browser(() => {
+      if (Option.equal(EditorMode.equal, mode, Some(Config))) {
+        Test_SidebarDefaults.small_config();
+      };
       let model = reload();
       let model =
         switch (mode) {
@@ -337,9 +357,147 @@ let program_survives = (~mode=?, ~setup: list(Page.Update.t)=[], name) =>
     })
   );
 
+/* The chat export button includes the message's plain-text fallback. */
+let export_chat = (model: Logged.Model.t) => {
+  let chat = current_chat(model);
+  ChatBottomBar.view(
+    ~globals=model.current.current.globals,
+    ~agent_model=current_agent(model),
+    ~agent_inject=_ => Ui_effect.Ignore,
+    ~signal=_ => Ui_effect.Ignore,
+    ~chunked_chat=ChunkedUIChat.Utils.mk(chat),
+    ~current_chat_id=chat.id,
+  )
+  |> H.unsafe_convert_exn
+  |> H.select_first_exn(~selector="[title=\"Export Messages (JSON)\"]")
+  |> H.trigger(
+       ~event_name="onclick",
+       ~extra_fields=[
+         (
+           "stopPropagation",
+           Js_of_ocaml.Js.(Unsafe.inject(wrap_callback(() => ()))),
+         ),
+       ],
+     );
+  download();
+};
+
+let export_action = (model, action) => {
+  let _ = apply(model, action);
+  download();
+};
+
+let files_and_logs = model => {
+  let chat = export_chat(model);
+  let scratch = export_action(model, Editors(Scratch(Export)));
+  let source = export_action(model, Globals(ExportForInit));
+  let log_control = submission(model);
+  let docs = apply(model, Editors(SwitchMode(Documentation)));
+  let doc = export_action(docs, Editors(Scratch(Export)));
+  Test_SidebarDefaults.small_config(~use_small=true, ());
+  let config = apply(docs, Editors(SwitchMode(Config)));
+  let config_source = export_action(config, Globals(ExportForInit));
+  let tutorial = apply(config, Editors(SwitchMode(Tutorial)));
+  let lesson = action => export_action(tutorial, Editors(Tutorial(action)));
+  let lessons = [
+    ("tutorial", lesson(ExportSubmission)),
+    ("tutorial module", lesson(ExportModule)),
+    ("tutorial transition", lesson(ExportTransitionary)),
+  ];
+  let exercises = apply(tutorial, Editors(SwitchMode(Exercises)));
+  let exercise = action =>
+    export_action(exercises, Editors(Exercises(action)));
+  lessons
+  @ [
+    ("chat", chat),
+    ("scratchpad", scratch),
+    ("source", source),
+    ("documentation", doc),
+    ("configuration", config_source),
+    ("Log Control", log_control),
+    ("exercise", exercise(ExportSubmission)),
+    ("exercise module", exercise(ExportModule)),
+    ("exercise transition", exercise(ExportTransitionary)),
+    ("log", ("entries", log_text())),
+    ("stored log", ("entries", ask_browser("log"))),
+  ];
+};
+
+/* A key set here and one brought in by an older file are absent from every export and log. */
+let no_key_in_exports = (~local, ~imported, files) =>
+  List.iter(files, ~f=((what, (name, text))) =>
+    List.iter([local, imported], ~f=key =>
+      if (String.is_empty(text)
+          || String.is_substring(name, ~substring=key)
+          || String.is_substring(text, ~substring=key)) {
+        QCheck.Test.fail_reportf("no_key_in_exports: %s (%s)", what, name);
+      }
+    )
+  );
+
+/* Importing settings and a chat leaves the recipient's own key in use. */
+let import_keeps_key = (~local, model) =>
+  if (!Option.equal(String.equal, Some(local), key_of(model))) {
+    QCheck.Test.fail_report("import_keeps_key");
+  };
+
+let keys = {
+  open QCheck;
+  let key = prefix =>
+    Gen.map(
+      suffix => "sk-or-v1-" ++ prefix ++ suffix,
+      Gen.string_size(~gen=Gen.char_range('a', 'z'), Gen.int_range(12, 64)),
+    );
+  pair(
+    make(~print=Print.string, key("a")),
+    make(~print=Print.string, key("b")),
+  );
+};
+
+let private_keys = ((local, imported)) => {
+  let file =
+    in_browser(() => old_submission(imported)) |> Keyless.File.of_string;
+  in_browser(() => {
+    let model = reload() |> apply(_, set_key(local));
+    check(
+      string,
+      "setting a key writes no log entry",
+      "",
+      ask_browser("log"),
+    );
+    let model = apply(model, Globals(FinishImportAll(Some(file))));
+    import_keeps_key(~local, model);
+    let model = apply(ask_for_key(model), insert("1"));
+    let files = files_and_logs(model);
+    no_key_in_exports(~local, ~imported, files);
+    let (_, chat) = List.Assoc.find_exn(files, "chat", ~equal=String.equal);
+    check(
+      int,
+      "both /key messages were exported",
+      2,
+      List.length(
+        String.substr_index_all(
+          chat,
+          ~pattern="OpenRouter API key: ",
+          ~may_overlap=false,
+        ),
+      ),
+    );
+    import_keeps_key(~local, reload());
+    true;
+  });
+};
+
 let tests = (
   "ApiKey",
-  [
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=30,
+    "an assistant key is in no export or log and an import keeps the local key",
+    keys,
+    private_keys,
+  )
+  @ [
     test_case("only the request carries the key", `Quick, () =>
       in_browser(() => {
         let model = reload() |> apply(_, set_key(key));
@@ -362,18 +520,6 @@ let tests = (
           Chat.Utils.current_tail(current_chat(model)).content,
         );
 
-        check_absent("submission", submission(model));
-        check_absent("log export", log_text());
-        /* As stored: reading the log also cleans it */
-        check_absent("stored log", ask_browser("log"));
-        check_absent(
-          "chat export",
-          Chat.Utils.json_of_messages(
-            Chat.Utils.get(current_chat(model)),
-            None,
-          )
-          |> Yojson.Safe.to_string,
-        );
         check(
           int,
           "saved once, in its own entry",
@@ -655,7 +801,7 @@ let tests = (
     ),
     test_case("what earlier versions saved exports clean", `Quick, () =>
       in_browser(() => {
-        let imported = old_submission();
+        let imported = old_submission(key);
         Log.DB.clear_and(() => ());
         HazelDB.kv_save("SETTINGS", old_settings());
         let agent_entries =
@@ -690,8 +836,9 @@ let tests = (
           true,
           String.is_substring(log, ~substring="(Insert kept)"),
         );
-        /* Before anything is saved over the old settings and chats */
-        check_absent("submission", submission(Logged.Model.load()));
+        /* Before the shared submission exporter saves over the old settings */
+        check_absent("stored settings export", Settings.Store.export());
+        check_absent("submission", snd(submission(Logged.Model.load())));
         check(
           bool,
           "the chat is still there",
@@ -711,10 +858,9 @@ let tests = (
       "a key in an imported file is ignored",
       `Quick,
       () => {
-        let file = ref("");
-        in_browser(() => file := old_submission());
+        let file = in_browser(() => old_submission(key));
         let import: Page.Update.t =
-          Globals(FinishImportAll(Some(Keyless.File.of_string(file^))));
+          Globals(FinishImportAll(Some(Keyless.File.of_string(file))));
         in_browser(() => {
           let model = apply(reload(), import);
           check_key("not set", None, key_of(model));
@@ -722,19 +868,27 @@ let tests = (
           check_key("nor after a reload", None, key_of(reload()));
           check_absent("stored log", ask_browser("log"));
           check_absent("stored state", ask_browser("kv"));
-          check_absent("submission", submission(model));
+          check_absent("submission", snd(submission(model)));
         });
         in_browser(() => {
           let model = reload() |> apply(_, set_key(other_key));
           let model = apply(model, import);
           check_key("the user's own stays", Some(other_key), key_of(model));
         });
+      },
+    ),
+    /* Import & Reset rebuilds every lesson. */
+    test_case(
+      "replay cannot install a key",
+      `Slow,
+      () => {
+        let file = in_browser(() => old_submission(key));
         in_browser(() => {
           let model =
             apply(
-              reload(),
+              reload() |> apply(_, set_key(other_key)),
               Globals(
-                Log(FinishImport(Some(Keyless.File.of_string(file^)))),
+                Log(FinishImport(Some(Keyless.File.of_string(file)))),
               ),
             );
           check(int, "log to replay", 3, List.length(model.future_log));
