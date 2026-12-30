@@ -201,6 +201,15 @@ let editor = (p, c) => {
   };
 };
 
+/* The active pane always belongs to this division. A command that
+   already settled the fragment needs another join only at a sibling. */
+let focus = p => {
+  let (view, _, border) = editor(p, p.active);
+  let put = z => attach(p.left, border(z), p.right);
+  let neighbours = !List.is_empty(p.left) || !List.is_empty(p.right);
+  (view, put, neighbours);
+};
+
 /* Zoom is one cut in the path to the caret. A signature has the
    same delimiters but the child of its braces has sort Sig. */
 let within = (body, z: Zipper.t) => {

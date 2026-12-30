@@ -157,6 +157,7 @@ module Update = {
 
   let update =
       (
+        ~scope=?,
         ~settings: Language.CoreSettings.t,
         a: Action.t,
         old_statics: CachedStatics.t,
@@ -183,7 +184,15 @@ module Update = {
 
     /* 3. Update the zipper */
     let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+      Perform.go(
+        ~scope?,
+        ~settings,
+        ~statics=old_statics,
+        ~syntax,
+        a,
+        state,
+        ~root,
+      );
 
     Model.{
       root,

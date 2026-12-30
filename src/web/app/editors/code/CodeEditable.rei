@@ -8,7 +8,9 @@ module Update: {
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
   exception CantReset;
-  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  let update:
+    (~scope: Haz3lcore.Perform.scope=?, ~settings: Settings.t, t, Model.t) =>
+    Updated.t(Model.t);
   /* A SetModel is an undo step only if undo would visibly restore
    * something. */
   let model_step:

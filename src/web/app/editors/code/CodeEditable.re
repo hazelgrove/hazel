@@ -114,12 +114,14 @@ module Update = {
   };
 
   let update =
-      (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
+      (~scope=?, ~settings: Settings.t, action: t, model: Model.t)
+      : Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
+          ~scope?,
           ~settings=settings.core,
           action,
           model.statics,

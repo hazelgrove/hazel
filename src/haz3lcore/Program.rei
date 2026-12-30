@@ -20,6 +20,9 @@ let place: (t, cell) => option(Zipper.t);
    Leave a leading break to the border and restore it before a whole edit. */
 let editor: (t, cell) => (Zipper.t, Segment.t, Zipper.t => cell);
 
+/* The visible zipper, its place and whether it has adjacent items. */
+let focus: t => (Zipper.t, Zipper.t => Zipper.t, bool);
+
 /* Cut just inside the given module literal, with a way back to its place. */
 let within: (Id.t, Zipper.t) => option((Zipper.t, Zipper.t => Zipper.t));
 let single: (~assembled: Segment.t=?, Id.t, Zipper.t) => t;

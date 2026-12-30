@@ -880,6 +880,7 @@ let reformat =
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
+      ~neighbours,
       ~grout_id,
       ~statics: CachedStatics.t,
       ~was: Zipper.t,
@@ -894,6 +895,8 @@ let settle =
   /* Layout keeps the code. Structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through
      a form that would be reassembled across one of its ends. */
+  | ToggleLineComment
+  | Structural(_) when neighbours => Settle.go(~was, z, ~root)
   | AdjustIndent(_)
   | Format(_)
   | ToggleLineComment
@@ -997,24 +1000,83 @@ let settle =
   };
 };
 
+/* A pane bounds the operands of a command. Its result still belongs
+   to the program: put the pieces back before repairing syntax. */
+type scope = {
+  view: Zipper.t,
+  layout: CachedSyntax.t,
+  sort: Sort.t,
+  put: Zipper.t => Zipper.t,
+  neighbours: bool,
+};
+
+/* Putting an unchanged zipper back must preserve structural sharing.
+   Clearing or replacing text also clears the probes it owned. */
+let restore = (scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
+  switch (scope) {
+  | None => changed
+  | Some({ view, layout, put, _ }) =>
+    let refractors =
+      switch (a) {
+      | Reparse
+      | Probe(RemoveAll) =>
+        ProbePerform.remove_in(layout.segment, view).refractors
+      | _ => changed.refractors
+      };
+    let z =
+      phys_equal(view.relatives, changed.relatives)
+      && Zipper.equal_caret(view.caret, changed.caret)
+      && phys_equal(view.selection, changed.selection)
+        ? was : put(changed);
+    {
+      ...z,
+      refractors,
+    };
+  };
+
 let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (~scope=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state: state)
     : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
+  let (sort, layout, view) =
+    switch (scope) {
+    | None => (root, syntax, state.zipper)
+    | Some({ sort, layout, view, _ }) =>
+      /* Probe ranges come from whole terms, including continuations.
+         The indicated token still comes from the visible editor. */
+      let layout =
+        switch (a) {
+        | Probe(_) => syntax
+        | _ => layout
+        };
+      let view =
+        Selection.is_buffer(state.zipper.selection)
+          ? view : Zipper.clear_buffer(view);
+      (sort, layout, view);
+    };
+  let (a, z) = resolve(~settings, ~root=sort, a, view);
+  let reformat =
+    reformat(~settings, a, Option.is_some(scope) ? state.zipper : z);
   act(
     ~settings,
     ~statics,
-    ~syntax,
-    ~root,
+    ~syntax=layout,
+    ~root=sort,
     a,
     {
       ...state,
       zipper: z,
     },
   )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+  |> Result.map(~f=((changed, grout_id)) =>
+       restore(scope, a, state.zipper, changed)
+       |> settle(
+            ~neighbours=Option.exists(scope, ~f=s => s.neighbours),
+            ~grout_id,
+            ~statics,
+            ~was=state.zipper,
+            ~root,
+            a,
+          )
        |> reformat
      );
 };

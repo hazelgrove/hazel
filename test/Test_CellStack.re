@@ -293,28 +293,108 @@ let retained = (before, after) => {
   };
 };
 
+/* A border has no character. It never grants permission to edit
+   the next definition or the newline represented by the border. */
+let edge = (side, ()) =>
+  with_slide("let x = 1 in\nlet y = 2 in\nx + y", (m, rows) => {
+    let left = Util.Direction.equal(side, Left);
+    let id = List.nth_exn(rows, left ? 1 : 0).id;
+    let at = key(show(m, id), Move(left ? Start : End));
+    let stop = a => {
+      let next = key(at, a);
+      check(string, Action.show(a), U.text_of(m), U.text_of(next));
+      check(bool, "same caret", true, Poly.equal(site(at), site(next)));
+      check(int, "no undo entry", U.undo_len(at), U.undo_len(next));
+      visible(next, [id]);
+    };
+    List.iter([Action.ByChar, ByToken, BySmart], ~f=by =>
+      stop(Destruct(Local(side, by)))
+    );
+    if (left) {
+      stop(Cut);
+      stop(Destruct(Line(Left)));
+      stop(AdjustIndent(Left, AtBoundary));
+    };
+  });
+
 let comment = () =>
   with_slide("let x = 1 in 0", (m, rows) => {
     let x = List.hd_exn(rows).id;
     let commented = key(show(m, x), ToggleLineComment);
     check(
-      bool,
-      "the comment includes the result",
-      true,
-      String.is_substring(
-        OutlineHarness.text(contents(commented)),
-        ~substring="in 0#",
-      ),
+      string,
+      "the result is still code",
+      "#let x = 1 in# 0",
+      U.text_of(commented),
     );
     let unwrapped = step(commented, Globals(Undo));
+    check(string, "undo the comment", U.text_of(m), U.text_of(unwrapped));
+    retained(commented, unwrapped);
+  });
+
+/* Folding takes a whole term, including the continuation of a let. */
+let fold_edge = () =>
+  with_slide("let x = 1 in x", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let shown = show(m, x);
+    let fold = Action.Project(SetIndicated(Specific(Fold)));
+    let whole = key(key(m, Move(Start)), fold);
+    check(
+      bool,
+      "the whole fold would take the result",
+      true,
+      String.is_substring(U.text_of(whole), ~substring="in x)"),
+    );
+    switch (Frames.update(shown, Globals(ActiveEditor(fold)))) {
+    | exception (Action.Failure.Exception(Cant_project)) => ()
+    | _ => fail("a fold crossed the border")
+    };
+    let one = key(click(shown, x, 0, 9), fold);
     check(
       string,
-      "undo the comment",
-      "let x = 1 in 0",
-      U.text_of(unwrapped),
+      "the operand fits",
+      "let x = ^^fold(1) in x",
+      U.text_of(one),
     );
-    retained(commented, unwrapped);
-    visible(unwrapped, [x, List.last_exn(rows).id]);
+  });
+
+let prefix = () =>
+  with_slide("let x = 1 in let y = 2 in x + y", (m, rows) => {
+    let y = List.nth_exn(rows, 1).id;
+    let at = key(show(m, y), Move(End));
+    let erased = key(at, Destruct(Line(Left)));
+    check(
+      string,
+      "erase y up to the pane border",
+      "let x = 1 in x + y",
+      U.text_of(erased),
+    );
+  });
+
+let indented = () =>
+  with_slide("module M = {\n  let x = 1;\n  let y = x\n} in M", (m, rows) => {
+    let entry = List.hd_exn(rows);
+    let y = List.nth_exn(entry.children, 1).id;
+    let z = step(m, act(Zoom(Option.value_exn(entry.body))));
+    let at = click(show(z, y), y, 0, 2);
+    List.iter(
+      [Action.ByChar, ByToken, BySmart],
+      ~f=by => {
+        let after = key(at, Destruct(Local(Left, by)));
+        let indent =
+          switch (by) {
+          | ByToken => ""
+          | ByChar
+          | BySmart => " "
+          };
+        check(
+          string,
+          "stop at the border, even after spaces",
+          "module M = {\n  let x = 1;\n" ++ indent ++ "let y = x\n} in M",
+          U.text_of(after),
+        );
+      },
+    );
   });
 
 let split = () =>
@@ -414,8 +494,9 @@ let dismiss = () =>
     "let x = 1 in\nlet y = 2 in 0",
     (m, rows) => {
       let x = List.hd_exn(rows).id;
-      let at = click(show(m, x), x, 0, 12);
-      let cut = key(at, Destruct(Local(Right, ByChar)));
+      let at = key(m, Move(Point(Util.Point.mk(~row=0, ~col=12), None)));
+      let joined = key(at, Destruct(Local(Right, ByChar)));
+      let cut = click(show(joined, x), x, 0, 12);
       let offered = key(cut, Destruct(Local(Left, ByChar)));
       check(
         string,
@@ -758,7 +839,7 @@ let attempt = (m, a) =>
 
 /* Run a buffer command on the visible pieces alone. Use the cut
    from the written program to put the result between its neighbours. */
-let in_view = (m, a) => {
+let in_view = (~settle=false, m, a) => {
   let w = editor(m);
   let prefer = List.hd_exn(stack(m).ids);
   let (cut, restore) = cuts(stack(m), w.editor);
@@ -781,6 +862,9 @@ let in_view = (m, a) => {
       |> Program.place(cut)
       |> Option.value_exn
       |> restore;
+    let z =
+      settle && List.length(Program.cells(cut)) > 1
+        ? Settle.go(~root=w.editor.root, ~was=zipper(m), z) : z;
     let model = Editor.Model.mk(~root=w.editor.root, z);
     Ok(
       standalone({
@@ -794,15 +878,60 @@ let in_view = (m, a) => {
   };
 };
 
+/* A bare deletion has no operand at the edge. An inner caret always
+   has its own token, even when a projector shares its column. */
+let at_limit = (m, a: Action.t) => {
+  let z =
+    Zipper.clear_buffer(
+      pane(m, List.hd_exn(stack(m).ids)).editor.state.zipper,
+    );
+  let edge = d =>
+    Selection.is_empty(z.selection)
+    && Zipper.equal_caret(z.caret, Outer)
+    && Option.is_none(Zipper.generalized_neighbor(d, z));
+  switch (a) {
+  | Destruct(Local(d, _) | Line(d)) => edge(d)
+  | Cut
+  | AdjustIndent(_, AtBoundary) => edge(Left)
+  | _ => false
+  };
+};
+let whole_key = (m, action) =>
+  attempt(standalone(editor(m).editor), action);
 let reference = (m, action: Page.Update.t) =>
   switch (action) {
-  | Globals(
-      ActiveEditor(
-        (Format(_) | AdjustIndent(_, Always) | ApplyCompletion(All | One(_))) as a,
-      ),
-    )
-      when !List.is_empty(ids(m)) =>
-    in_view(m, a)
+  | Globals(ActiveEditor(a)) when !List.is_empty(ids(m)) =>
+    switch (a) {
+    | _ when at_limit(m, a) => Ok(m)
+    | Format(_)
+    | AdjustIndent(_, Always)
+    | ApplyCompletion(All | One(_)) => in_view(m, a)
+    | ToggleLineComment => in_view(~settle=true, m, a)
+    | Project(SetIndicated(_)) when Selection.is_empty(zipper(m).selection) =>
+      /* Projecting a let takes its body too. A target must fit in
+         the visible editor, even when it starts at the caret. */
+      let w = editor(m).editor;
+      switch (
+        Select.current_term(
+          w.syntax.term_data,
+          ~defs_exclude_bodies=false,
+          ~case_rules=false,
+          zipper(m),
+        )
+      ) {
+      | None => whole_key(m, action)
+      | Some(term) =>
+        let local = pane(m, List.hd_exn(stack(m).ids)).editor;
+        let visible = Segment.IDs.all(local.syntax.segment) |> Id.Set.of_list;
+        List.for_all(
+          Segment.IDs.all(term.selection.content),
+          ~f=Id.Set.mem(visible),
+        )
+          ? whole_key(m, action) : Error(Action.Failure.show(Cant_project));
+      };
+    | _ => whole_key(m, action)
+    }
+  | Globals(ActiveEditor(_)) => whole_key(m, action)
   | _ =>
     attempt(
       step(m, act(Option.is_some(stack(m).zoom) ? ZoomOut : Join)),
@@ -825,12 +954,19 @@ let compare = (accepted, refused, action, m) => {
   | (Error(a), Error(b)) when String.equal(a, b) =>
     QuickAndSlow.reach(refused);
     m;
-  | _ =>
+  | (expected, actual) =>
+    let outcome = (
+      fun
+      | Ok(m) => "accepted " ++ U.text_of(m)
+      | Error(e) => e
+    );
     QCheck.Test.fail_reportf(
-      "refusal of %s in %s",
+      "expected %s, got %s for %s in %s",
+      outcome(expected),
+      outcome(actual),
       Page.Update.show(action),
       OutlineHarness.text(Zipper.zip(zipper(m))),
-    )
+    );
   };
 };
 
@@ -965,17 +1101,12 @@ let offer_work = () => {
       "let x = 1 in\nlet y = 2 in 0",
       (m, rows) => {
         let x = List.hd_exn(rows).id;
-        let at =
-          opened
-            ? click(show(m, x), x, 0, 12)
-            : key(m, Move(Point(Util.Point.mk(~row=0, ~col=12), None)));
+        let at = key(m, Move(Point(Util.Point.mk(~row=0, ~col=12), None)));
+        let joined = key(at, Destruct(Local(Right, ByChar)));
+        let site = opened ? click(show(joined, x), x, 0, 12) : joined;
         per_key(
-          at,
-          [
-            Destruct(Local(Right, ByChar)),
-            Destruct(Local(Left, ByChar)),
-            Move(Local(Right, ByChar)),
-          ],
+          site,
+          [Destruct(Local(Left, ByChar)), Move(Local(Right, ByChar))],
         );
       },
     );
@@ -1056,5 +1187,14 @@ let tests = (
     test_case("keep a probe in a sibling pane", `Quick, probe),
     test_case("undo a comment across a cell boundary", `Quick, comment),
     test_case("work while suggesting and dropping n", `Quick, offer_work),
+    test_case("delete stops at the next definition", `Quick, edge(Right)),
+    test_case("backspace stops at the border newline", `Quick, edge(Left)),
+    test_case("erase only this pane's prefix", `Quick, prefix),
+    test_case(
+      "indented backspace cannot join hidden lines",
+      `Quick,
+      indented,
+    ),
+    test_case("fold only a term that fits", `Quick, fold_edge),
   ],
 );

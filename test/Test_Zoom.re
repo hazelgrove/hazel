@@ -577,8 +577,11 @@ let reference = (m, a: Action.t) =>
     switch (a) {
     | ToggleLineComment
         when
-          min(here.row, from.row) == span.origin.row
-          || max(here.row, from.row) == span.last.row =>
+          CellStack.active(stack(m), body)
+          && (
+            min(here.row, from.row) == span.origin.row
+            || max(here.row, from.row) == span.last.row
+          ) =>
       `Members(body)
     | _ when !Selection.is_empty(z.selection) => `Program
     | Destruct(Local(d, _)) when edge(d) => `Stop

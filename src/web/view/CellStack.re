@@ -229,11 +229,10 @@ type action =
   | In(Id.t, CodeEditable.Update.t)
   | Here(CodeEditable.Update.t);
 
-let moved =
-    (~edited=false, whole: CellEditor.Model.t, state: Editor.Model.state) => {
+let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
   let w = whole.editor.editor;
   let syntax =
-    edited || Selection.is_buffer(w.state.zipper.selection)
+    Selection.is_buffer(w.state.zipper.selection)
       ? CachedSyntax.mark_old(w.syntax) : w.syntax;
   {
     ...whole,
@@ -243,7 +242,6 @@ let moved =
         ...w,
         state,
         syntax,
-        pending_edit: edited || w.pending_edit,
       },
     },
   };
@@ -304,7 +302,6 @@ let place = (s, whole: CellEditor.Model.t, id, model: CodeEditable.Model.t) =>
          })
       |> Option.map(~f=zipper =>
            moved(
-             ~edited=model.editor.pending_edit,
              whole,
              {
                ...state,
@@ -388,27 +385,25 @@ let use = (s, id, model) => {
     List.map(s.panes, ~f=((i, m)) => (i, Id.equal(i, id) ? model : m)),
 };
 
-/* The program shares one set of probes. Clearing or replacing a
-   fragment can only remove the anchors owned by its written pieces. */
-let clear_here = (before: Editor.t, after: Editor.t) => {
-  let probes =
-    ProbePerform.remove_in(before.syntax.segment, before.state.zipper);
-  let state = after.state;
-  let zipper = {
-    ...state.zipper,
-    refractors: probes.refractors,
-  };
-  {
-    ...after,
-    state: {
-      ...state,
-      zipper,
+/* The visible region is the same cut used to draw the pane, including
+   the break left outside its border. */
+let region = (s, w: Editor.t, local: Editor.t) =>
+  Option.map(
+    divide(s, w),
+    ~f=((sort, p, restore)) => {
+      let (view, put, neighbours) = Program.focus(p);
+      Perform.{
+        sort,
+        layout: local.syntax,
+        view,
+        neighbours,
+        put: z => restore(put(z)),
+      };
     },
-  };
-};
+  );
 
-/* A move, a selection or a transform of the visible buffer uses its
-   own layout. Only the program, with the edit put back, is checked. */
+/* Clicking and selecting use local coordinates. When typing outran
+   statics, catch up on the whole before asking about the selection. */
 let navigate =
     (
       ~settings,
@@ -431,16 +426,7 @@ let navigate =
     },
   };
   open Updated;
-  let before = local.editor;
   let* local = CodeEditable.Update.update(~settings, a, local);
-  let local =
-    switch (a) {
-    | Perform(Probe(RemoveAll) | Reparse) => {
-        ...local,
-        editor: clear_here(before, local.editor),
-      }
-    | _ => local
-    };
   let statics =
     Option.is_none(local.statics.catch_up) ? local.statics : w.statics;
   let whole = {
@@ -461,105 +447,6 @@ let navigate =
   };
 };
 
-/* Commands that delete up to a line edge must stop at an invisible
-   brace if it shares that line. A member boundary is never a brace. */
-let limit = (action: Action.t, z: Zipper.t) => {
-  let edge = CodeEditable.View.at_edge;
-  let touches = d => {
-    let at = Move.unselect_at_focus(Zipper.set_focus(z, d));
-    Option.exists(Move.to_linebreak_raw(d, at), ~f=edge(d));
-  };
-  let stop = (d, z) => edge(d, z) ? `Stop : `Whole;
-  switch (action) {
-  | ToggleLineComment => touches(Left) || touches(Right) ? `Body : `Whole
-  | _ when !Selection.is_empty(z.selection) => `Whole
-  /* Inside the first token even a word deletion takes that token. */
-  | Destruct(Local(d, _)) => stop(d, z)
-  | AdjustIndent(_, AtBoundary)
-  | Cut => stop(Left, z)
-  | Destruct(Line(Left)) =>
-    edge(Left, z) ? `Stop : touches(Left) ? `Body : `Whole
-  | _ => `Whole
-  };
-};
-
-let protected = (s, a: CodeEditable.Update.t, whole: CellEditor.Model.t, run) => {
-  open Updated;
-  let w = whole.editor;
-  let e = w.editor;
-  let in_editor = editor => {
-    ...whole,
-    editor: {
-      ...w,
-      editor,
-    },
-  };
-  switch (s.zoom, a) {
-  | (
-      Some(body),
-      Perform(
-        (Destruct(_) | AdjustIndent(_, AtBoundary) | Cut | ToggleLineComment) as key,
-      ),
-    ) =>
-    let zipper = Zipper.clear_buffer(e.state.zipper);
-    switch (Program.within(body, zipper)) {
-    | None => run(whole)
-    | Some((members, put)) =>
-      switch (limit(key, members)) {
-      | `Whole => run(whole)
-      | `Stop =>
-        return_quiet(
-          ~recalculate=true,
-          (
-            s,
-            moved(
-              whole,
-              {
-                ...e.state,
-                zipper,
-              },
-            ),
-          ),
-        )
-      | `Body =>
-        let syntax =
-          layout(e.syntax, members, Zipper.unselect_and_zip(members), None);
-        let editor: Editor.t = {
-          ...e,
-          root: Mod,
-          state: {
-            ...e.state,
-            zipper: members,
-          },
-          syntax,
-        };
-        let* (s, changed: CellEditor.Model.t) = run(in_editor(editor));
-        let state = changed.editor.editor.state;
-        let editor = {
-          ...changed.editor.editor,
-          root: e.root,
-          state: {
-            ...state,
-            zipper: put(state.zipper),
-          },
-          syntax: CachedSyntax.mark_old(e.syntax),
-        };
-        (
-          s,
-          {
-            ...changed,
-            editor: {
-              ...changed.editor,
-              editor,
-            },
-          },
-        );
-      }
-    };
-  | _ => run(whole)
-  };
-};
-
 let in_cell =
     (
       ~settings,
@@ -574,31 +461,62 @@ let in_cell =
   let stay = () => return_quiet((s, whole));
   let { zipper, col_target }: Editor.Model.state = local.editor.state;
   let bare = Selection.is_empty(zipper.selection);
-  let edit = () => {
+  let edit = (~bounded=true, ()) => {
     let target = active(s, id) ? Some(whole) : place(s, whole, id, local);
     switch (target) {
     | None => stay()
     | Some(w) =>
-      protected(
-        s,
-        a,
-        w,
-        w => {
-          let* edited =
-            CellEditor.Update.update(~settings, MainEditor(a), w);
+      let s =
+        use(
+          s,
+          id,
+          {
+            ...local,
+            context_menu: None,
+          },
+        );
+      let scope = bounded ? region(s, w.editor.editor, local.editor) : None;
+      if (bounded && Option.is_none(scope)) {
+        stay();
+      } else {
+        let* editor =
+          CodeEditable.Update.update(~scope?, ~settings, a, w.editor);
+        (
+          s,
+          {
+            ...w,
+            editor,
+          },
+        );
+      };
+    };
+  };
+  /* The editor border supplies no text. Deleting there can dismiss
+     a suggestion but cannot reach the piece on its other side. */
+  let erase = d => {
+    let written = Zipper.clear_buffer(zipper);
+    if (Selection.is_empty(written.selection)
+        && CodeEditable.View.at_edge(d, written)) {
+      if (Selection.is_buffer(zipper.selection)) {
+        let state = whole.editor.editor.state;
+        return_quiet(
+          ~recalculate=true,
           (
-            use(
-              s,
-              id,
+            s,
+            moved(
+              whole,
               {
-                ...local,
-                context_menu: None,
+                ...state,
+                zipper: Zipper.clear_buffer(state.zipper),
               },
             ),
-            edited,
-          );
-        },
-      )
+          ),
+        );
+      } else {
+        stay();
+      };
+    } else {
+      edit();
     };
   };
   switch (a) {
@@ -606,7 +524,7 @@ let in_cell =
      continue into the next item, or accept part of the offer. */
   | Perform(Move(Local(_)) | Select(Resize(Local(_))))
       when Selection.is_buffer(zipper.selection) =>
-    edit()
+    edit(~bounded=false, ())
 
   | CodeEditable.Update.Perform(Move(Local(d, _)))
       when bare && CodeEditable.View.at_edge(d, zipper) =>
@@ -621,31 +539,28 @@ let in_cell =
       leave(s, whole, id, Right, col, nav)
     | _ => nav()
     };
+  | Perform(Destruct(Local(d, _) | Line(d))) => erase(d)
+  | Perform(Cut | AdjustIndent(_, AtBoundary)) => erase(Left)
+  /* Typing at the caret needs the surrounding grammar. A command
+     that takes a range or a target chooses it in the pane. */
   | Perform(
-      Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
-      Select(_) |
-      Unselect |
-      Reparse |
-      Format(_) |
-      AdjustIndent(_, Always) |
-      ApplyCompletion(All | One(_)) |
-      Probe(RemoveAll),
+      Move(Goal(_)) | Buffer(_) | Paste(_) | Insert(_) | Put_down |
+      ApplyCompletion(Next),
     )
-  | ContextMenu(_) => nav()
+  | TAB => edit(~bounded=false, ())
+  | Perform(Move(_) | Select(_) | Unselect | Copy)
+  | ContextMenu(_)
+  | DebugConsole(_) => nav()
   | Perform(
-      Move(Goal(_)) | Buffer(_) | Paste(_) | Copy | Cut | Destruct(_) |
-      Insert(_) |
-      Put_down |
-      ApplyCompletion(Next) |
-      Introduce |
+      Reparse | Format(_) | AdjustIndent(_, Always) |
+      ApplyCompletion(All | One(_)) |
       Probe(_) |
-      AdjustIndent(_, AtBoundary) |
+      Introduce |
       ToggleLineComment |
       Structural(_) |
       Project(_),
-    )
-  | TAB
-  | DebugConsole(_) => edit()
+    ) =>
+    edit()
   };
 };
 
