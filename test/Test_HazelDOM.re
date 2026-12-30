@@ -200,6 +200,23 @@ let draw = (html: DHExp.t): string =>
 
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
+  (
+    {|Input([Type("file"),Type("text"),Value("x")])|},
+    "input[type=text]{value=x}",
+  ),
+  ({|Input([Type("text"),Type("file"),Value("x")])|}, "input[type=file]"),
+  (
+    {|Div([Style([("color","red")]),Style([("background","pink")])],[])|},
+    "div[style=color: red;background: pink]",
+  ),
+  (
+    {|type Foo = + Text in let f : ? = Text in f("oops")|},
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
+  ),
+  (
+    {|type Foo = + Br(Int) in Br|},
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
+  ),
   ({|Div(?,[Text("hi")])|}, "div[data-hazel-dom-error=?]('hi')"),
   (
     {|Div([Class("box")],Text("ok") :: ?)|},
@@ -400,7 +417,7 @@ let namespace_at = (path: list(string)): string =>
   switch (
     List.fold(
       path,
-      ~init=(HazelDOM.Html, HazelDOM.Html),
+      ~init=(HazelDOM.Html, HazelDOM.In(Html)),
       ~f=((_, parent), tag) => {
         let ns = HazelDOM.namespace_of(~parent, tag);
         (ns, HazelDOM.kids_namespace(ns, tag));
@@ -892,6 +909,18 @@ let math_tests = [
       check(bool, "same math element", true, phys_equal(el, next));
       check(string, "new id", "m", field(next, "id"));
       math("mi", child(next));
+      let graphic =
+        Node.to_dom_js_of_ocaml(
+          view(
+            {|Node("math", [], [Node("annotation-xml", [], [Node("svg", [], [])])])|},
+          ),
+        );
+      check(
+        string,
+        "svg inside annotation-xml",
+        "http://www.w3.org/2000/svg",
+        field(child(child(graphic)), "namespaceURI"),
+      );
       let annotation = encoding => {
         let src =
           {|Math([], [Node("annotation-xml", [Create("encoding", "|}
@@ -2582,6 +2611,11 @@ let mapping_laws = {
           ~f=a =>
           eval("Button([" ++ a ++ ", OnClick(2)], [])")
         )
+        @ [
+          eval(
+            "type Foo = + Whatever in let f : ? = Whatever in Button([OnClick(f(1)), OnClick(2)], [])",
+          ),
+        ]
       );
     let cases = {
       open QCheck.Gen;
@@ -3147,6 +3181,34 @@ let equal_key_tests =
   );
 
 let other_event_tests = [
+  test_case(
+    "a key has the same characters in JSON and the keyboard payload",
+    `Quick,
+    () => {
+      let html =
+        view_with(
+          {|OnKeyDown(fun e -> e.key), On("keydown",fun e ->
+      let find = fun xs -> case xs
+        | [] => "?"
+        | (k, String(v)) :: t => if k == "key" then v else find(t)
+        | _ :: t => find(t)
+      end in case e.fields | Assoc(xs) => find(xs) | _ => "fail" end)|},
+        );
+      List.iter(
+        ["\\", "\n", "\\n"],
+        ~f=key => {
+          let (sent, _, _) = dispatch(html, "keydown", sample(~key, ()));
+          let value = IdTagged.FreshGrammar.Exp.string(key);
+          check(
+            list(Test_Evaluator_Prelude.dhexp_typ),
+            key,
+            [value, value],
+            sent,
+          );
+        },
+      );
+    },
+  ),
   test_case(
     "a mapped handler before an unknown tail stays live",
     `Quick,

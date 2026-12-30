@@ -25,12 +25,14 @@ type namespace =
 /* The namespace of Node(tag, attrs, children), from the namespace its
    parent makes children in, as the browser's parser decides it: svg starts
    SVG, and math starts MathML. */
-let namespace_of: (~parent: namespace, string) => namespace;
+type parent =
+  | In(namespace)
+  | AnnotationXml;
+let namespace_of: (~parent: parent, string) => namespace;
 
 /* The namespace an element makes its children in: its own, except that
    foreignObject, MathML text elements and HTML-encoded annotation-xml hold HTML. */
-let kids_namespace:
-  (~attrs: Language.DHExp.t=?, namespace, string) => namespace;
+let kids_namespace: (~attrs: Language.DHExp.t=?, namespace, string) => parent;
 
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
    does a refused element. Node and Keyed exclude scripts, embedded

@@ -200,7 +200,7 @@ let simple_fields = evt => {
          | _ => None
          };
        });
-  switch (HazelJson.JsonADT.yojson_to_exp(`Assoc(fields))) {
+  switch (HazelJson.JsonADT.yojson_to_value(`Assoc(fields))) {
   | Ok(value) => value
   | Error(_) => Exp.constructor("Null", Some(Some(BuiltinsADT.JSON.t)))
   };

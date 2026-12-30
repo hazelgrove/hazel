@@ -137,6 +137,24 @@ let key_law = {
 let tests = (
   "HazelJson.JsonADT",
   key_law
+  @ [
+    test_case(
+      "a failed cast is not JSON",
+      `Quick,
+      () => {
+        let stuck =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            "let x : ? = Int(7) in (x : String)",
+          );
+        check(
+          bool,
+          "rejected",
+          true,
+          Result.is_error(HazelJson.JsonADT.exp_to_yojson(stuck)),
+        );
+      },
+    ),
+  ]
   @ wrapped_tests
   @ [
     test_round_trip(

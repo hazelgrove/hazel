@@ -365,7 +365,12 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
+  /* As in Transition, a constructor that takes no argument cannot
+     be applied, and a partial application needs known labels. */
+  | Ap(_, ctor, _) when is_nullary(ctor) => false
+  | Tuple(es)
+  | DeferredAp(_, es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+    false
   /* any other form */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };

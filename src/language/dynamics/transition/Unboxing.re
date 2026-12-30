@@ -154,10 +154,17 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (TupleEntriesN(_), Tuple(_)) => IndetMatch
   /* Sum constructors can be either sum constructors or sum constructors
      applied to some value  */
+  /* A known function still waiting for its argument is no data. */
+  | (Variant, Constructor(_, Some(Some(_))))
+      when !Ascriptions.is_nullary(expr) =>
+    IndetMatch
   | (Variant, Constructor(name, _)) => Matches((name, None))
   | (Variant, Ap(_, fn, arg)) =>
-    switch (Option.bind(readable(fn), ~f=DHExp.ctr_name)) {
-    | Some(name) => Matches((name, Some(arg)))
+    switch (readable(fn)) {
+    | Some({ term: Constructor(name, _), _ } as ctor)
+        when !Ascriptions.is_nullary(ctor) =>
+      Matches((name, Some(arg)))
+    | Some(_)
     | None => IndetMatch
     }
   | (SumNoArg(name1), Constructor(name2, _))

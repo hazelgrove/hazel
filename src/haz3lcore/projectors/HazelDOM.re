@@ -208,7 +208,7 @@ type attr =
   | Num(string)
   | Strs(list(string) => Attr.t)
   | Pair(((string, string)) => Attr.t)
-  | Pairs(list((string, string)) => Attr.t)
+  | Style
   /* (name, present) */
   | NamedFlag
   /* the argument is the handler */
@@ -246,15 +246,7 @@ let attrs: list((string, attr)) =
     ("Height", Str(s => Attr.create("height", s))),
     ("ColSpan", Num("colspan")),
     ("RowSpan", Num("rowspan")),
-    (
-      "Style",
-      Pairs(
-        kvs =>
-          List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
-          |> String.concat(~sep=";")
-          |> Attr.create("style"),
-      ),
-    ),
+    ("Style", Style),
     ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
     ("On", General(false)),
     ("OnCustom", General(true)),
@@ -418,7 +410,7 @@ let event_of = (d: DHExp.t): option((string, bool)) => {
   | Num(_)
   | Strs(_)
   | Pair(_)
-  | Pairs(_)
+  | Style
   | NamedFlag => None
   };
 };
@@ -443,7 +435,14 @@ let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
   @ (drops || decides ? [listen("drop", protect)] : []);
 };
 
-let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
+/* A single CSS declaration list retains source order, repeated properties
+   and custom properties. The browser parses even a partly edited style. */
+let style_attr = kvs =>
+  List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
+  |> String.concat(~sep=";")
+  |> Attr.create("style");
+
+let read_attr = (~style, ~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
@@ -474,7 +473,7 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     /* Data's name goes after data-, so it too must be a name's rest. */
     let* key = named(String.equal(name, "Data") ? "data-" ++ k : k);
     allowed_attribute(key, v) ? Some(mk((k, v))) : None;
-  | Pairs(mk) => Some(each(pair, mk, arg))
+  | Style => Some(each(pair, style, arg))
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
     flag(k, b);
@@ -500,8 +499,9 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let render_attr = (~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(~tag, dom, d)) {
+let attribute =
+    (~style, ~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(~style, ~tag, dom, d)) {
   | Some(attr) => attr
   | None =>
     log(
@@ -510,6 +510,8 @@ let render_attr = (~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
     );
     Attr.empty;
   };
+
+let render_attr = attribute(~style=style_attr);
 
 /* An HTML element of any tag. A form, as Form or as Node("form", ...),
    never does the browser's own submit, which reloads the page, OnSubmit or
@@ -539,16 +541,16 @@ type namespace =
    inside an svg and HTML outside it, and every SVG tag (feBlend, animate,
    ...) is SVG without a list of them. An element made in the wrong
    namespace is inert and draws nothing. */
-let namespace_of = (~parent: namespace, tag: string): namespace =>
-  switch (parent) {
-  | Svg => Svg
-  | MathML => MathML
-  | Html =>
-    switch (tag) {
-    | "svg" => Svg
-    | "math" => MathML
-    | _ => Html
-    }
+type parent =
+  | In(namespace)
+  | AnnotationXml;
+let namespace_of = (~parent, tag: string): namespace =>
+  switch (parent, tag) {
+  | (In(Html) | AnnotationXml, "svg") => Svg
+  | (In(Html), "math") => MathML
+  /* Other children use the surrounding namespace. */
+  | (In(ns), _) => ns
+  | (AnnotationXml, _) => MathML
   };
 
 /* Only HTML encodings make annotation-xml an HTML integration point. */
@@ -570,21 +572,18 @@ let html_annotation = attrs => {
   );
 };
 
-let kids_namespace = (~attrs=?, ns: namespace, tag: string): namespace =>
+let kids_namespace = (~attrs=?, ns: namespace, tag: string): parent =>
   switch (ns) {
-  | Svg when String.equal(tag, "foreignObject") => Html
-  | MathML
-      when
-        String.equal(tag, "annotation-xml")
-        && Option.exists(attrs, ~f=html_annotation) =>
-    Html
+  | Svg when String.equal(tag, "foreignObject") => In(Html)
+  | MathML when String.equal(tag, "annotation-xml") =>
+    Option.exists(attrs, ~f=html_annotation) ? In(Html) : AnnotationXml
   | MathML
       when
         List.mem(["mi", "mo", "mn", "ms", "mtext"], tag, ~equal=String.equal) =>
-    Html
-  | MathML
+    In(Html)
+  | Html
   | Svg
-  | Html => ns
+  | MathML => In(ns)
   };
 
 /* Removing a focused input commits an edit even when we immediately
@@ -816,8 +815,8 @@ let with_key = (key, node: Node.t): Node.t => {
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (~parent: namespace): Node.t => {
-  switch (parent) {
+let error_node = (~parent): Node.t => {
+  switch (namespace_of(~parent, "span")) {
   | Html =>
     Node.span(
       ~attrs=[
@@ -885,15 +884,25 @@ let attributes = (dom, ~select=false, tag, d) => {
   let last = select || file ? [] : Option.to_list(Option.map(value, ~f=fst));
   let ordered =
     Option.to_list(Option.map(kind, ~f=fst)) @ List.rev_append(others, last);
+  let styles = ref([]);
+  let style = declarations => {
+    styles := [declarations, ...styles^];
+    Attr.empty;
+  };
+  let drawn = List.map(ordered, ~f=attribute(~style, ~tag, dom));
   let attrs =
-    List.map(ordered, ~f=render_attr(~tag, dom))
+    drawn
+    @ (
+      List.is_empty(styles^)
+        ? [] : [style_attr(List.concat(List.rev(styles^)))]
+    )
     @ drop_target(items)
     @ (Option.is_some(tail) ? [missing_attr] : []);
   (attrs, select ? Option.map(value, ~f=snd) : None);
 };
 
 let rec read_elem =
-        (dom: t, ~parent: namespace, ~key_again: string => unit, d: DHExp.t)
+        (dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t)
         : option(Node.t) => {
   let attrs_of = (tag, d) => fst(attributes(dom, tag, d));
   let kids_of = (~keyed=false, ~parent, d) => {
@@ -944,10 +953,12 @@ let rec read_elem =
         /* This branch handles only parents and Select. */
         | _ => "select"
         };
-      let ns = namespace_of(~parent=Html, tag);
+      let ns = namespace_of(~parent=In(Html), tag);
       let (attrs, selection) =
         attributes(dom, ~select=String.equal(tag, "select"), tag, a);
-      Some(element(~selection, ns, tag, attrs, kids_of(~parent=ns, k)));
+      Some(
+        element(~selection, ns, tag, attrs, kids_of(~parent=In(ns), k)),
+      );
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -995,8 +1006,7 @@ let rec read_elem =
   };
 }
 and render_in =
-    (dom: t, ~parent: namespace, ~key_again: string => unit, d: DHExp.t)
-    : Node.t =>
+    (dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t): Node.t =>
   switch (read_elem(dom, ~parent, ~key_again, d)) {
   | Some(node) => node
   | None => error_node(~parent)
@@ -1015,7 +1025,7 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
         ++ "\"; what is typed into them can change places",
       );
     };
-  render_in(dom, ~parent=Html, ~key_again, d);
+  render_in(dom, ~parent=In(Html), ~key_again, d);
 };
 
 /* Keys typed into the box around what a livelit or projector draws stay
