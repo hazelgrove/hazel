@@ -794,3 +794,17 @@ let with_budget = (f: unit => 'a): 'a => {
     raise(exn);
   };
 };
+
+module For_tests = {
+  /* No constructor declarations, aliases or captured functions are needed
+     for data built from primitive types, lists and tuples. */
+  let types: types = {
+    env: Environment.empty,
+    ctors: Stdlib.Hashtbl.create(0),
+    aliases: Stdlib.Hashtbl.create(0),
+    funs: Stdlib.Hashtbl.create(0),
+  };
+  let round_trip = (ty, value) => of_js(types, Some(ty), to_js(value));
+  let patched = (ty, before, after) =>
+    patch(types, Some(ty), before, diff(to_js(before), to_js(after)));
+};

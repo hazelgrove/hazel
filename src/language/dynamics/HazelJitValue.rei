@@ -23,3 +23,9 @@ let call_update: (view, Exp.t, Exp.t) => result(Exp.t, string);
 
 /* f () under the main thread's budget on the compiled code's runtime */
 let with_budget: (unit => 'a) => 'a;
+
+/* Test the JS boundary on closed data without a compiled definition. */
+module For_tests: {
+  let round_trip: (Typ.t, Exp.t) => Exp.t;
+  let patched: (Typ.t, Exp.t, Exp.t) => Exp.t;
+};
