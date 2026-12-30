@@ -55,6 +55,17 @@ let ______ = ^^text("a\n shift\n   malicious")in
 
 let box: Int = ^^text("\nmalicious") in
 
+# C. An HTML value written out draws as a page.      #
+#    A click handler is a function from that HTML    #
+#    to new HTML; a click puts the new HTML in the   #
+#    program in its place. Click + to count:         #
+
+let counter: HTML = ^^html(Div([], [Text("0"),
+  Button([OnClick(fun h -> case h
+    | Div(a, [Text(n), b]) =>
+      Div(a, [Text(string_of_int(int_of_string(n) + 1)), b])
+    | _ => h end)], [Text("+")])])) in
+
 # The bottom toggle or backspace removes projectors. #
 # Projectors are preserved on in-editor copy/paste   #
 # and are persisted as ^^projector_name(data) when   #

@@ -636,7 +636,10 @@ let tests = (
         let id = Util.Id.mk();
         let ctx = Builtins.ctx_init(Some(Int));
         let (_, definition, _) = fixture();
-        let signature = UserLivelit.signature(ctx, definition);
+        let signature =
+          Option.map(UserLivelit.signature(ctx, definition), ~f=s =>
+            (s, definition)
+          );
         let entry = () => UserLivelit.entry(ctx, ~name="dbl", ~id, signature);
         check(int, "same binding", 0, Poly.compare(entry(), entry()));
       },

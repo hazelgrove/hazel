@@ -216,11 +216,11 @@ let dot_requires_module_or_tuple_parts: list(part) = [
 ];
 
 let bad_livelit_model = "This built-in livelit cannot read the model as written";
-let open_livelit_model = "Expected a closed model value for this livelit";
-let livelit_not_module_parts: list(part) = [
-  Text("Expected a module expression: a livelit is defined by "),
-  Code("{ ... }"),
-];
+let open_livelit_model = UserLivelit.closed_model_message;
+let livelit_not_module_parts: list(part) = {
+  let (words, code) = UserLivelit.not_module_message;
+  [Text(words), Code(code)];
+};
 
 let livelit_binder_parts: list(part) = [
   Text("A livelit name binds only as a let's whole pattern: "),

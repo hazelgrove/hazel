@@ -148,8 +148,8 @@ let go =
     };
   };
 
-let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
-  go(~was=z, Triggers.insert(~ci, z), ~root);
+let trigger = (~ci=None, ~statics_at=_ => None, z: Zipper.t, ~root): Zipper.t =>
+  go(~was=z, Triggers.insert(~ci, ~statics_at, z), ~root);
 
 let type_text =
     (~was: option(Zipper.t)=?, ~auto_indent=true, cs, z: Zipper.t, ~root)

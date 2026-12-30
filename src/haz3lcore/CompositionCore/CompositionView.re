@@ -136,6 +136,7 @@ module Local = {
     | TextArea
     | Table
     | Csv
+    | HTML
     | Keybinding
     | Color => Triggers.projector_to_invoke(pr)
     };

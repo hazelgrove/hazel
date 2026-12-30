@@ -2927,7 +2927,7 @@ and uexp_to_info_map_core =
           let expansion =
             switch (impl) {
             | Builtin({ expand, _ }) => expand(arg.user_term)
-            | Defined
+            | Defined(_)
                 when
                   !
                     UserLivelit.model_value(
@@ -2935,7 +2935,7 @@ and uexp_to_info_map_core =
                       ~elaborated=arg_elab,
                     ) =>
               None
-            | Defined =>
+            | Defined(_) =>
               /* The use owns the outer call. A fresh id here loses its
                  probes and reuse, even when only another definition changed. */
               let call = UserLivelit.expansion(~name=s, arg_elab);
@@ -2969,7 +2969,7 @@ and uexp_to_info_map_core =
               ~elab_syn_ty=expansion_t,
               ~marks=[
                 switch (impl) {
-                | Defined => Mark.OpenLivelitModel
+                | Defined(_) => Mark.OpenLivelitModel
                 | Builtin(_) => Mark.BadLivelitModel(expansion_t)
                 },
               ],
@@ -3554,7 +3554,7 @@ and uexp_to_info_map_core =
                 ctx,
                 ~name,
                 ~id=Pat.rep_id(binder),
-                livelit_sig,
+                Option.map(livelit_sig, ~f=s => (s, b.def_elab)),
               ),
             ),
           )

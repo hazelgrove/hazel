@@ -433,6 +433,13 @@ let get_id: entry => Id.t =
 let lookup_named = (ctx: t, name: string): option(named) =>
   Maps.StringMap.find(names(ctx).terms, name);
 
+let is_builtin = (entry: var_entry): bool =>
+  switch (TyVar.site(entry.name)) {
+  | Some(TyVar.Builtin) => true
+  | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+  | None => false
+  };
+
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   Option.bind(lookup_named(ctx, name), ~f=({ var, _ }) => var);

@@ -104,6 +104,10 @@ type info = {
    * information. Statics may be disabled by the user;
    * this case (None) must be handled by projector authors */
   statics: option(Language.Statics.Info.t),
+  /* The statics of any term in the program, by its id: for a projector
+   * whose syntax means something only with terms elsewhere, as a defined
+   * livelit's use needs its definition and the lets that uses. */
+  statics_at: Id.t => option(Language.Statics.Info.t),
   /* Dynamic information about the syntax including
    * live values of the syntax. Dynamics may be
    * disabled by the user; this case (None) must be

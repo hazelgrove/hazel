@@ -21,9 +21,17 @@ let go:
   Zipper.t;
 /* What a key that was typed and settled sets off: a projector or a probe that is
  * now written out. That reads the terms in the code it takes, so it comes when
- * they are settled, and is settled itself. */
+ * they are settled, and is settled itself. [statics_at] gives the program's
+ * statics, which a defined livelit's new use needs to run init; without it,
+ * none is started. */
 let trigger:
-  (~ci: option(Language.Info.t)=?, Zipper.t, ~root: Sort.t) => Zipper.t;
+  (
+    ~ci: option(Language.Info.t)=?,
+    ~statics_at: Util.Id.t => option(Language.Info.t)=?,
+    Zipper.t,
+    ~root: Sort.t
+  ) =>
+  Zipper.t;
 /* Type the characters `cs` one by one, as the user would. `was` is the settled
  * code before, if some of it is gone since. */
 let type_text:

@@ -39,6 +39,7 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
           syntax: [],
           statics: Some(info),
           dynamics: None,
+          statics_at: _ => None,
           elaborated: None,
           utility,
         },

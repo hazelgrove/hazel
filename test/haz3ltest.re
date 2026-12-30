@@ -115,6 +115,8 @@ let suites =
     @ [Test_LivelitProj.tests]
     @ [Test_HazelDOM.tests]
     @ [Test_UserLivelits.tests]
+    @ [Test_HTMLProj.tests]
+    @ [Test_UserLivelitProj.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests

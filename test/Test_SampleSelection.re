@@ -1636,6 +1636,7 @@ let many_samples_tests = {
             pinned_interval: None,
           })
         : None,
+    statics_at: _ => None,
     elaborated: None,
     utility: Haz3lcore.ProjectorInfo.utility_shown,
   };

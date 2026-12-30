@@ -274,6 +274,7 @@ let tests = (
           syntax: [],
           statics: None,
           dynamics: None,
+          statics_at: _ => None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };
@@ -329,6 +330,7 @@ let tests = (
           id: Id.mk(),
           syntax: [],
           statics: None,
+          statics_at: _ => None,
           dynamics: None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
