@@ -1486,12 +1486,7 @@ let rec parenthesize =
     |> rewrap
   | Theorem(name, thm, e) =>
     Theorem(
-      parenthesize_hyp(
-        ~parenthesization,
-        ~show_filters,
-        ~show_ascriptions,
-        name,
-      ),
+      parenthesize_hyp(~parenthesization, ~show_filters, name),
       parenthesize(thm) |> paren_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
@@ -2333,8 +2328,7 @@ and parenthesize_sig_item =
   | EmptyHole => item
   }
 
-and parenthesize_hyp =
-    (~parenthesization, ~show_filters, ~show_ascriptions, name: Hyp.t): Hyp.t =>
+and parenthesize_hyp = (~parenthesization, ~show_filters, name: Hyp.t): Hyp.t =>
   switch (name.term) {
   | Var(_)
   | Invalid(_)
@@ -2349,7 +2343,7 @@ and parenthesize_hyp =
               parenthesize_any(
                 ~parenthesization,
                 ~show_filters,
-                ~show_ascriptions,
+                ~show_ascriptions=true,
               ),
           ),
         ),
@@ -2645,15 +2639,7 @@ and parenthesize_any =
         l,
       ),
     )
-  | Hyp(h) =>
-    Hyp(
-      parenthesize_hyp(
-        ~parenthesization,
-        ~show_filters,
-        ~show_ascriptions,
-        h,
-      ),
-    )
+  | Hyp(h) => Hyp(parenthesize_hyp(~parenthesization, ~show_filters, h))
   | Any(_) => any
   }
 /* A label's own parts are only a malformed one's kids. They are an operand of
@@ -6693,10 +6679,10 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | ModuleExp(_) => e
     };
   };
-  let f_pat = (continue: Pat.t => Pat.t, p: Pat.t) => {
+  let f_pat = (~hide, continue: Pat.t => Pat.t, p: Pat.t) => {
     let p = continue(p);
     switch (p.term) {
-    | Asc(x, _) when hidden_asc => x
+    | Asc(x, _) when hide => x
     | Atom(_) when hides_spelling(~settings, p.annotation) => {
         ...p,
         annotation: without_spelling(p.annotation),
@@ -6705,17 +6691,20 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | _ => p
     };
   };
-  let rec f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+  /* Hiding the ascription in a misplaced pattern would turn `t : Int`
+     into a valid theorem name and lose the tile carrying the error. */
+  let name_pat = f_pat(~hide=false);
+  let f_pat = f_pat(~hide=hidden_asc);
+  let rec f_hyp = (_, h) =>
+    Hyp.map_term(~f_pat=name_pat, ~f_exp=inner_exp, ~f_typ=inner_typ, h)
+  and inner_exp = (_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, e)
+  and inner_typ = (_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, t)
+  and f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
     /* The types its pattern ascribes are the item's own (see
        parenthesize_sig_item), so f_pat is not for that pattern. What is in
        these types is as in any other. */
-    | SigLet(_) =>
-      Sig.map_term(
-        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, e),
-        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, t),
-        item,
-      )
+    | SigLet(_) => Sig.map_term(~f_exp=inner_exp, ~f_typ=inner_typ, item)
     | SigModule(_)
     | SigType(_)
     | Invalid(_)
@@ -6729,7 +6718,7 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
      place by place. */
   (settings.cut_types ? Any.with_types_cut(any) : any)
   |> Any.written_apart
-  |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+  |> Any.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
 };
 
 let any_to_segment =

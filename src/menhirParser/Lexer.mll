@@ -346,7 +346,7 @@ let token ~is_potential_token lexbuf =
       let kind = Option.bind (Language.Token.of_projector_invoke_base trigger)
         ~f:Language.ProjectorKind.of_name_opt in
       if Option.exists kind ~f:Language.ProjectorKind.is_refractor then true
-      else raise (Failure "Lex error: projector in place of a fact name")
+      else raise (Failure "Lex error: projector in place of a theorem name")
     | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
     | _ -> false in
   last_token := (text, lexeme_end lexbuf, fact_name);
