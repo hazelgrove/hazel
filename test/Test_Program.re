@@ -464,6 +464,25 @@ let offer = () => {
   Alcotest.(check(int))("committed cell", 3, List.length(keys(accepted)));
 };
 
+/* The gap of {} is a real editor too. Replacing its contents must
+   preserve the brace identity, the outside and the new caret. */
+let empty_body = () => {
+  let z = Test_Editing.parse_with_caret("module M = {¦} in M");
+  let id =
+    Piece.id(Option.value_exn(Zipper.generalized_neighbor(Right, z)));
+  let (empty, put) = Option.value_exn(P.within(id, z));
+  Alcotest.(check(bool))("unchanged gap", true, Poly.equal(put(empty), z));
+  let members = Test_Editing.parse_with_caret("let x = 1¦2");
+  let filled = put(members);
+  Alcotest.(check(string))(
+    "written",
+    "module M = {let x = 12} in M",
+    text(Zipper.zip(filled)),
+  );
+  let (local, _) = Option.value_exn(P.within(id, filled));
+  Alcotest.(check(bool))("same site", true, Poly.equal(local, members));
+};
+
 let tests = (
   "Program cells",
   [
@@ -480,6 +499,7 @@ let tests = (
       boundary,
     ),
     Alcotest.test_case("a comment after a separator", `Quick, comment),
+    Alcotest.test_case("put members in an empty module", `Quick, empty_body),
   ]
   @ elsewhere
   @ selecting(~root=Exp)

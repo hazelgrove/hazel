@@ -230,15 +230,36 @@ let within = (body, z: Zipper.t) => {
   | _ =>
     /* The empty pair is a single token. Its gap is a caret inside
        that token. Ordinary insertion at this caret reopens the pair. */
-    switch (z.caret, Zipper.generalized_neighbor(Right, z)) {
-    | (Inner(0), Some(Tile({ id, form: Tok(t), sort: Exp, _ })))
+    switch (z.caret, z.relatives.siblings) {
+    | (Inner(0), (l, [Tile({ id, form: Tok(t), sort: Exp, _ }), ...r]))
         when Id.equal(id, body) && Token.is_empty_module(t) =>
       Some((
         {
           ...Zipper.unzip([]),
           refractors: z.refractors,
         },
-        (_ => z),
+        (
+          (edited: Zipper.t) =>
+            if (List.is_empty(Zipper.zip(edited))) {
+              {
+                ...z,
+                refractors: edited.refractors,
+              };
+            } else {
+              let braces: Ancestor.t = {
+                id,
+                form: Compound(ModBody),
+                sort: Exp,
+                shards: ([0], [1]),
+                children: ([], []),
+              };
+              path(
+                edited,
+                edited.relatives.ancestors
+                @ [(braces, (l, r)), ...z.relatives.ancestors],
+              );
+            }
+        ),
       ))
     | _ => None
     }
