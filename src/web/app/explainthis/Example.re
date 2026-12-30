@@ -104,6 +104,7 @@ let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
 let mk_proof_of = mk_tile(ProofOf, Typ);
+let mk_proof_object = mk_tile(ProofObject, Exp);
 let linebreak = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 

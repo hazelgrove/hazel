@@ -2,11 +2,11 @@ open Haz3lcore;
 open Example;
 open ExplainThisForm;
 
-let typ = typ("t");
+let e = exp("e");
 let proof_of_exp_coloring_ids = (~typ_id: Id.t): list((Id.t, Id.t)) => [
-  (Piece.id(typ), typ_id),
+  (Piece.id(e), typ_id),
 ];
-let proof_of_exp_form = [mk_proof_of([[space(), typ, space()]])];
+let proof_of_exp_form = [mk_proof_object([[space(), e, space()]])];
 let proof_of_exp = (~typ_id: Id.t): form => {
   id: ProofObjectExp,
   syntactic_form: proof_of_exp_form,

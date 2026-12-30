@@ -2062,10 +2062,46 @@ let theorem_links = () => {
   };
 };
 
+let proof_object_syntax = () => {
+  let info_map = info_map_of("proof_object true end");
+  let doc =
+    Id.Map.data(info_map)
+    |> List.find_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoExp({ user_term: { term: ProofObject(_), _ }, _ }) =>
+           doc_of(~docs, info)
+         | InfoExp(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoDrv(_)
+         | InfoLabel(_)
+         | Secondary(_) => None
+         }
+       );
+  switch (doc) {
+  | None => Alcotest.fail("expected ProofObjectExp doc")
+  | Some(d) =>
+    Alcotest.(check(string))(
+      "ProofObjectExp syntactic form uses proof_object",
+      "proof_object e end",
+      Printer.of_segment(~holes="?", d.form.syntactic_form),
+    )
+  };
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "ProofObjectExp shows proof_object expression syntax",
+      `Quick,
+      proof_object_syntax,
+    ),
     Alcotest.test_case(
       "theorem links goal, body, and name to the right subterms",
       `Quick,
