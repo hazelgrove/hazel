@@ -293,6 +293,8 @@ let page_env = (statics, html) => {
 let drawable = result =>
   Option.is_some(
     HazelDOM.read(
+      /* Validation only. Warn once when the result is drawn. */
+      ~log=ignore,
       {
         inject: _ => Effect.Ignore,
         no_msg: (_, _) => Effect.Ignore,
@@ -363,16 +365,7 @@ let escaped_fixpoints = html => {
         | FixF(p, _, _) =>
           names := Pat.bound_vars(p) @ names^;
           e;
-        | Let(p, { term: FixF(bound, def, _), _ }, body)
-            when
-              Printed.equal.pat(
-                StaticsBase.without_inserted_casts(p),
-                StaticsBase.without_inserted_casts(bound),
-              ) =>
-          continue({
-            ...e,
-            term: Let(p, def, body),
-          })
+        | Let(_) => continue(PrintedBinding.hide_matching_fixpoint(e))
         /* All other expressions may contain a captured function. */
         | _ => continue(e)
         },

@@ -2835,7 +2835,21 @@ let equal_key_tests =
               html,
             ),
           );
+        let warnings = ref([]);
+        ignore(
+          HazelDOM.read(
+            ~log=line => warnings := [line, ...warnings^],
+            ignore_msgs,
+            html,
+          ),
+        );
         draw();
+        check(
+          list(string),
+          "projector and renderer warn alike",
+          logged^,
+          warnings^,
+        );
         check(int, "lines", List.length(keys), List.length(logged^));
         check(
           bool,

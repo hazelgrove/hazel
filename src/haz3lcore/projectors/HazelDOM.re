@@ -1134,7 +1134,7 @@ and render_in =
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
+let key_warning = log => {
   /* One line for a drawing, however many keys are repeated in it. */
   let logged = ref(false);
   let key_again = key =>
@@ -1146,15 +1146,24 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
         ++ "\"; what is typed into them can change places",
       );
     };
-  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, ~key_again, d);
+  key_again;
 };
-let read = (dom: t, d: DHExp.t): option(Node.t) =>
+let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t =>
+  render_in(
+    dom,
+    ~parent=Html,
+    ~chosen=None,
+    ~label=None,
+    ~key_again=key_warning(log),
+    d,
+  );
+let read = (~log=prerr_endline, dom: t, d: DHExp.t): option(Node.t) =>
   read_elem(
     dom,
     ~parent=Html,
     ~chosen=None,
     ~label=None,
-    ~key_again=ignore,
+    ~key_again=key_warning(log),
     d,
   );
 

@@ -64,7 +64,7 @@ let render: (~log: string => unit=?, t, DHExp.t) => Node.t;
 
 /* What render draws, or None where it draws only the marked hole: the
    whole value is not of type HTML. */
-let read: (t, DHExp.t) => option(Node.t);
+let read: (~log: string => unit=?, t, DHExp.t) => option(Node.t);
 
 /* A single attribute. Tests can collect diagnostics in place of stderr. */
 let render_attr:
