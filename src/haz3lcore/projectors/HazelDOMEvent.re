@@ -82,14 +82,6 @@ let in_text_field = (~drop=false, evt) => {
   };
 };
 
-/* A link may also offer text/plain. Do not let its default action
-   replace the editor, even when the target normally takes text. */
-let dropped_link = evt => {
-  let types = get(get(evt, "dataTransfer"), "types");
-  call(types, "includes", [|Js.Unsafe.inject(Js.string("text/uri-list"))|])
-  |> Option.exists(~f=Js.to_bool);
-};
-
 /* currentTarget is the element with the listener. offsetX/Y would
    jump when the pointer crosses a child. */
 let position = evt => {

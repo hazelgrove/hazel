@@ -2675,7 +2675,7 @@ let dragover_tests =
 let drop_tests =
   [
     test_case(
-      "a dropped link cannot navigate away from an editable target",
+      "a dropped link cannot navigate away from a read-only input",
       `Quick,
       () => {
         let (_, prevented, _) =
@@ -2685,7 +2685,9 @@ let drop_tests =
             [
               (
                 "target",
-                Js.Unsafe.pure_js_expr("({isContentEditable:true})"),
+                Js.Unsafe.pure_js_expr(
+                  "({tagName:'INPUT',selectionStart:0,matches:()=>false})",
+                ),
               ),
               (
                 "dataTransfer",
@@ -2747,26 +2749,44 @@ let drop_tests =
       )
     );
 
-let drop_in_field_test =
+let drop_in_field_test = (~link) =>
   test_case(
-    "only native text targets keep the browser drop",
+    "only native text targets keep the browser drop of "
+    ++ (link ? "a link" : "text"),
     `Quick,
     () => {
+      let view = view_with({|OnDrop(fun d -> d.text)|});
+      let text = link ? "https://example.org/" : "dropped";
+      let data = transfer(text);
+      if (link) {
+        Js.Unsafe.set(
+          data,
+          "types",
+          Js.Unsafe.pure_js_expr("['text/uri-list','text/plain']"),
+        );
+      };
       let check_target = (label, fields, expected) => {
         let target = Js.Unsafe.obj(Array.of_list(fields));
         List.iter(
           ["dragover", "drop"],
           ~f=name => {
-            let (_, prevented, _) =
+            let (sent, prevented, _) =
               dispatch(
-                view_with({|OnDrop(fun d -> d.text)|}),
+                view,
                 name,
                 [
                   ("target", Js.Unsafe.inject(target)),
-                  ("dataTransfer", transfer("dropped")),
+                  ("dataTransfer", data),
                 ],
               );
             check(bool, label ++ " " ++ name, expected, prevented);
+            check(
+              list(Test_Evaluator_Prelude.dhexp_typ),
+              "one message at drop",
+              String.equal(name, "drop")
+                ? [IdTagged.FreshGrammar.Exp.string(text)] : [],
+              sent,
+            );
           },
         );
       };
@@ -3449,7 +3469,7 @@ let tests = (
   @ attribute_laws
   @ dragover_tests
   @ drop_tests
-  @ [drop_in_field_test]
+  @ [drop_in_field_test(~link=false), drop_in_field_test(~link=true)]
   @ map_examples
   @ mapping_laws
   @ keyed_laws

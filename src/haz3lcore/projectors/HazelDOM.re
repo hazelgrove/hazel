@@ -410,9 +410,9 @@ let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
     List.exists(events, ~f=((event, custom)) =>
       custom && String.equal(event, "dragover")
     );
+  /* Text editors handle links as content and stay on the page. */
   let protect = (evt, _) =>
     HazelDOMEvent.in_text_field(~drop=true, evt)
-    && !HazelDOMEvent.dropped_link(evt)
       ? Effect.Ignore : Effect.Prevent_default;
   let accept = (evt, answered) =>
     answered^ ? Effect.Ignore : protect(evt, answered);
