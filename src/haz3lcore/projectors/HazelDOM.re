@@ -648,7 +648,8 @@ type drawing = {
   preview: Lazy.t(Node.t),
   rows: option(list((string, Node.t))),
   math: option(string),
-  value: option(string),
+  /* Some(None) keeps an uncontrolled field mounted across changes of Value. */
+  value: option(option(string)),
 };
 let plain = node => {
   node,
@@ -673,8 +674,15 @@ let mount = {
   };
   (~root, { node, preview, math, rows, value }) => {
     let finish = (el, old) => {
-      let current = patch_rows(el, old, Option.value(rows, ~default=[]));
-      Option.iter(value, ~f=s => Js.Unsafe.set(el, "value", Js.string(s)));
+      let current =
+        switch (rows) {
+        | None => old
+        | Some(rows) => patch_rows(el, old, rows)
+        };
+      /* Type, bounds and options must be in place before setting a live value. */
+      Option.iter(Option.join(value), ~f=s =>
+        Js.Unsafe.set(el, "value", Js.string(s))
+      );
       ((math, node, current), el);
     };
     let init = () => {
@@ -743,20 +751,29 @@ let mount = {
   };
 };
 
-let element = (~keyed=false, ~selection=None, ns, tag, attrs, kids) => {
-  let make = children =>
+let element = (~keyed=false, ~value=None, ns, tag, attrs, kids) => {
+  let make = (attrs, children) =>
     switch (ns) {
     | Html => html_element(tag, attrs, children)
     | Svg => Node.create_svg(tag, ~attrs, children)
     | MathML => Node.create(tag, ~attrs, children)
     };
-  let preview = lazy(make(List.map(kids, ~f=snd)));
+  let children = List.map(kids, ~f=snd);
+  let node = make(attrs, keyed ? [] : children);
+  let preview =
+    lazy(
+      switch (Option.join(value)) {
+      | Some(s) =>
+        make([Attr.string_property("value", s), ...attrs], children)
+      | None => keyed ? make(attrs, children) : node
+      }
+    );
   {
-    node: keyed ? make([]) : Lazy.force(preview),
+    node,
     preview,
     rows: keyed ? Some(kids) : None,
     math: Poly.equal(ns, MathML) ? Some(tag) : None,
-    value: selection,
+    value,
   };
 };
 
@@ -817,7 +834,14 @@ let control_attr = d =>
   | _ => None
   };
 
-let attributes = (dom, ~select=false, tag, d) => {
+let attributes = (dom, ~ns=Html, tag, d) => {
+  let live =
+    Poly.equal(ns, Html)
+    && List.mem(
+         ["input", "textarea", "select"],
+         tag,
+         ~equal=String.Caseless.equal,
+       );
   let (items, tail) = Unboxing.list_prefix(d);
   let (kind, value, others) =
     List.fold(items, ~init=(None, None, []), ~f=((kind, value, others), d) =>
@@ -832,7 +856,7 @@ let attributes = (dom, ~select=false, tag, d) => {
   let file =
     String.Caseless.equal(tag, "input")
     && Option.exists(kind, ~f=((_, s)) => String.Caseless.equal(s, "file"));
-  let last = select || file ? [] : Option.to_list(Option.map(value, ~f=fst));
+  let last = live ? [] : Option.to_list(Option.map(value, ~f=fst));
   let ordered =
     Option.to_list(Option.map(kind, ~f=fst)) @ List.rev_append(others, last);
   let styles = ref([]);
@@ -849,7 +873,7 @@ let attributes = (dom, ~select=false, tag, d) => {
     )
     @ drop_target(items)
     @ (Option.is_some(tail) ? [missing_attr] : []);
-  (attrs, select ? Option.map(value, ~f=snd) : None);
+  (attrs, live ? Some(file ? None : Option.map(value, ~f=snd)) : None);
 };
 
 let rec read_elem =
@@ -891,7 +915,8 @@ let rec read_elem =
     plain(Node.text(text));
   | (Break, None) => Some(plain(Node.br()))
   | (Leaf(tag), Some(arg)) =>
-    Some(plain(Node.create(tag, ~attrs=attrs_of(tag, arg), [])))
+    let (attrs, value) = attributes(dom, tag, arg);
+    Some(element(~value, Html, tag, attrs, []));
   | ((Parent(_) | Select) as kind, Some(arg)) =>
     let* (a, k) = Unboxing.read_pair(arg);
     let tag =
@@ -901,9 +926,8 @@ let rec read_elem =
       | _ => "select"
       };
     let ns = namespace_of(~parent=In(Html), tag);
-    let (attrs, selection) =
-      attributes(dom, ~select=String.equal(tag, "select"), tag, a);
-    Some(element(~selection, ns, tag, attrs, kids_of(~parent=In(ns), k)));
+    let (attrs, value) = attributes(dom, ~ns, tag, a);
+    Some(element(~value, ns, tag, attrs, kids_of(~parent=In(ns), k)));
   | (Option, Some(arg)) =>
     let* (a, s) = Unboxing.read_pair(arg);
     let+ s = str(s);
@@ -912,20 +936,16 @@ let rec read_elem =
     let* (a, s) = Unboxing.read_pair(arg);
     let a = attrs_of("textarea", a);
     let+ s = str(s);
-    plain(
-      Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []),
-    );
+    element(~value=Some(Some(s)), Html, "textarea", a, []);
   | ((Custom | Keyed) as kind, Some(arg)) =>
     let keyed = Poly.equal(kind, Keyed);
     let* (tag, a, k) = Unboxing.read_triple(arg);
     let* tag = str(tag);
     let* _ = valid_tag(tag) ? Some() : None;
     let ns = namespace_of(~parent, tag);
-    let select =
-      Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
-    let (attrs, selection) = attributes(dom, ~select, tag, a);
+    let (attrs, value) = attributes(dom, ~ns, tag, a);
     let kids = kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), k);
-    Some(element(~keyed, ~selection, ns, tag, attrs, kids));
+    Some(element(~keyed, ~value, ns, tag, attrs, kids));
   | (
       Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom | Keyed,
       None,

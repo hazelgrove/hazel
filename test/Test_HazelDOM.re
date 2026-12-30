@@ -656,6 +656,7 @@ let with_page = f => {
           setAttribute(k,v) {
             this[k] = v;
             if (k === "type" && v === "checkbox") this.dirty = false;
+            if (k === "type" && v === "range") this.value = this.value;
           },
           removeAttribute(k) { delete this[k]; }
         };
@@ -894,6 +895,53 @@ let select_tests = {
     )
   )
   @ [
+    test_case(
+      "only the last live value and type reach the mounted control", `Quick, () =>
+      with_page(() =>
+        List.iter(
+          [
+            (
+              {|Input([Type("file"),Create("TYPE","text"),Value("x"),Value("last")])|},
+              "last",
+            ),
+            ({|Input([Type("text"),Create("type","file"),Value("x")])|}, ""),
+            (
+              {|Node("input",[Type("file"),BoolAttr("type",true),Value("x")],[])|},
+              "x",
+            ),
+            ({|TextArea([Value("x")],"body")|}, "body"),
+          ],
+          ~f=((src, expected)) => {
+            let el = Node.to_dom_js_of_ocaml(view(src));
+            check(
+              string,
+              src,
+              expected,
+              Js.to_string(Js.Unsafe.get(el, "value")),
+            );
+          },
+        )
+      )
+    ),
+    test_case("a range uses the new maximum when patched", `Quick, () =>
+      with_page(() => {
+        let previous = view({|Input([Value("abc")])|});
+        let el = Node.to_dom_js_of_ocaml(previous);
+        let current =
+          view({|Input([Type("range"), Max("300"), Value("250")])|});
+        let next =
+          Node.Patch.apply_js_of_ocaml(
+            Node.Patch.create(~previous, ~current),
+            el,
+          );
+        check(
+          string,
+          "range",
+          "250",
+          Js.to_string(Js.Unsafe.get(next, "value")),
+        );
+      })
+    ),
     test_case("an option loses its reflected value on update", `Quick, () =>
       with_page(() => {
         let previous =
