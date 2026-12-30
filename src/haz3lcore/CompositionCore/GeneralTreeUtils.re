@@ -1,7 +1,11 @@
 open Language;
 open Language.Statics;
-open HighLevelNodeMap.Utils;
 
+/* The infos of the wanted parts of a binding, out of those of the program. A
+   part is not checked again by itself: what it means can depend on where it
+   stands. A function's name in `let f(x) = …` is no constructor pattern, and
+   the definition in `let id : a -> a = fun (x : a) -> x` is checked in the
+   `typfun` that its annotation puts around it. */
 let subtree_of =
     (
       ~info: Info.t,
@@ -11,179 +15,90 @@ let subtree_of =
       ~of_body: bool,
     )
     : Statics.Map.t => {
-  let map =
+  let no_binding = () =>
+    raise(
+      Failure(
+        "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
+      ),
+    );
+  let (pat, def, body) =
     switch (info) {
-    | InfoExp({ user_term: term, _ }) =>
-      switch (Exp.term_of(term)) {
-      | Let(pat, def, body) when Option.is_some(FunctionSugar.detect(pat)) =>
-        /* The surface f(args) binder is only a function definition in
-           its enclosing let. Rechecking it as a standalone pattern
-           incorrectly demands that f be a constructor. Reuse the
-           authoritative statics for the requested surface subtrees. */
-        let roots =
-          (of_pat ? [Pat.rep_id(pat)] : [])
-          @ (of_def ? [Exp.rep_id(def)] : [])
-          @ (of_body ? [Exp.rep_id(body)] : []);
-        Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as child) =>
-          List.mem(roots, id, ~equal=Id.equal)
-          || List.exists(roots, ~f=root =>
-               List.mem(Info.ancestors_of(child), root, ~equal=Id.equal)
-             )
-        );
-      | Let(pat, def, body) =>
-        let pat_info = pat_to_pat(pat, orig_info_map);
-        let def_info = exp_to_exp(def, orig_info_map);
-        let body_info = exp_to_exp(body, orig_info_map);
-
-        let pat_map =
-          of_pat
-            ? {
-              let (_, _, m) =
-                Statics.upat_to_info_map(
-                  ~is_synswitch=false,
-                  ~ctx=pat_info.ctx,
-                  ~co_ctx=pat_info.co_ctx,
-                  ~ana=pat_info.ana,
-                  ~ancestors=pat_info.ancestors,
-                  pat,
-                  Statics.Map.empty,
-                );
-              m;
-            }
-            : Statics.Map.empty;
-
-        let def_map =
-          of_def
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=def_info.ctx,
-                  ~ana=def_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=def_info.ancestors,
-                  def,
-                  pat_map,
-                );
-              m;
-            }
-            : pat_map;
-
-        let body_map =
-          of_body
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=body_info.ctx,
-                  ~ana=body_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=body_info.ancestors,
-                  body,
-                  def_map,
-                );
-              m;
-            }
-            : def_map;
-
-        body_map;
-
-      | TyAlias(tpat, tdef, body) =>
-        let tpat_info = tpat_to_tpat(tpat, orig_info_map);
-        let tdef_info = typ_to_typ(tdef, orig_info_map);
-        let body_info = exp_to_exp(body, orig_info_map);
-
-        let tpat_map =
-          of_pat
-            ? Statics.utpat_to_info_map(
-                ~ctx=tpat_info.ctx,
-                ~ancestors=tpat_info.ancestors,
-                tpat,
-                Statics.Map.empty,
-              )
-              |> snd
-            : Statics.Map.empty;
-        let tpat_map =
-          of_def
-            ? Statics.utyp_to_info_map(
-                ~ctx=tdef_info.ctx,
-                ~ancestors=tdef_info.ancestors,
-                tdef,
-                tpat_map,
-              )
-              |> snd
-            : tpat_map;
-
-        let body_map =
-          of_body
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=body_info.ctx,
-                  ~ana=body_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=body_info.ancestors,
-                  body,
-                  tpat_map,
-                );
-              m;
-            }
-            : tpat_map;
-
-        body_map;
-
-      | ModuleExp(_, def, body) =>
-        let def_info = exp_to_exp(def, orig_info_map);
-        let body_info = exp_to_exp(body, orig_info_map);
-
-        /* ModuleExp is expanded to Let in Statics; the MPat gets the same id as the
-           expanded Pat, so the map has InfoPat not InfoMPat. We don't need to add
-           the MPat - def_info.ctx already has the correct context. */
-        let mp_map = Statics.Map.empty;
-
-        let def_map =
-          of_def
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=def_info.ctx,
-                  ~ana=def_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=def_info.ancestors,
-                  def,
-                  mp_map,
-                );
-              m;
-            }
-            : mp_map;
-
-        let body_map =
-          of_body
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=body_info.ctx,
-                  ~ana=body_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=body_info.ancestors,
-                  body,
-                  def_map,
-                );
-              m;
-            }
-            : def_map;
-
-        body_map;
-
-      | _ =>
-        raise(
-          Failure(
-            "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-          ),
+    | InfoExp({ user_term, _ }) =>
+      switch (Exp.term_of(user_term)) {
+      | Let(pat, def, body) => (
+          Pat.rep_id(pat),
+          Exp.rep_id(def),
+          Exp.rep_id(body),
         )
+      | TyAlias(tpat, def, body) => (
+          TPat.rep_id(tpat),
+          Typ.rep_id(def),
+          Exp.rep_id(body),
+        )
+      | ModuleExp(mpat, def, body) => (
+          MPat.rep_id(mpat),
+          Exp.rep_id(def),
+          Exp.rep_id(body),
+        )
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_) => no_binding()
       }
-    | _ => raise(Failure("Current node is not an expression"))
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoLabel(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
-
-  map;
+  let roots =
+    (of_pat ? [pat] : []) @ (of_def ? [def] : []) @ (of_body ? [body] : []);
+  let is_root = List.mem(roots, ~equal=Id.equal);
+  Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
+    is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)
+  );
 };
 
 /* The names that a binding's pattern binds, with their binding sites. Those of
@@ -196,17 +111,25 @@ let binders_of = (~params: bool, pat: Info.t): Binding.s =>
       List.concat_map(~f=Pat.bindings, params ? [f, ...args] : [f])
     | None => Pat.bindings(user_term)
     }
-  | InfoTPat({ user_term: { term: Var(name), _ } as tpat, _ }) => [
-      {
-        name: TyVar.written(name),
-        id: TPat.rep_id(tpat),
-      },
-    ]
-  | InfoTPat({
-      user_term: { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
-      _,
-    }) =>
-    []
+  | InfoTPat({ user_term, _ }) =>
+    let rec tpat_bindings = (tpat: TPat.t): Binding.s =>
+      switch (tpat.term) {
+      | Var(name) => [
+          {
+            name: TyVar.written(name),
+            id: TPat.rep_id(tpat),
+          },
+        ]
+      | Parens(inner) => tpat_bindings(inner)
+      | Tuple(tps) => List.concat_map(tps, ~f=tpat_bindings)
+      | Param(head, args) =>
+        tpat_bindings(head)
+        @ (params ? List.concat_map(args, ~f=tpat_bindings) : [])
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => []
+      };
+    tpat_bindings(user_term);
   /* Statics has already expanded each module binding to a let, with
      InfoPat at the module pattern's id. */
   | InfoMPat(_)
@@ -251,10 +174,16 @@ let rename_uses =
            })
          )
     | Projector(pr) =>
+      let syntax =
+        switch (Zipper.MapPiece.of_segment(updater, [pr.syntax])) {
+        | [syntax] => syntax
+        | []
+        | [_, _, ..._] => pr.syntax
+        };
       Projector({
         ...pr,
-        syntax: Zipper.MapPiece.of_piece(updater, rename(pr.syntax)),
-      })
+        syntax,
+      });
     | Grout(_)
     | Secondary(_) => p
     }
@@ -281,12 +210,8 @@ let labels_of = (info: Info.t): list(string) =>
   | InfoPat({ user_term: { term: LabelLit(l), _ }, _ }) => [l]
   | InfoSig({ user_term: { term: SigLet(p), _ }, _ }) =>
     Binding.variable_names(Pat.bindings(p))
-  | InfoSig({
-      user_term: { term: SigType({ term: Var(name), _ }, _), _ },
-      _,
-    }) => [
-      TyVar.written(name),
-    ]
+  | InfoSig({ user_term: { term: SigType(tpat, _), _ }, _ }) =>
+    TPat.head_name_of(tpat) |> Option.map(~f=TyVar.written) |> Option.to_list
   | InfoLabel(_)
   | InfoSig(_)
   /* A label inside another form is a term of the sort Label, with the info
@@ -391,22 +316,11 @@ let capture =
       (old, by) as renaming: renaming,
     )
     : option(string) => {
-  /* Statics binds a module's types at the whole pattern, so with an annotation
-     on the module the uses `M.T` are not among those of its name. */
-  let uses = (m, pat, binder: Binding.t) =>
-    Statics.Map.ids_referencing_binding(m, pat)
-    |> Id.Set.to_list
-    |> List.fold(
-         ~init=Statics.Map.ids_referencing_binding(m, binder.id),
-         ~f=Id.Set.add,
-       );
+  let uses = (m, binder: Binding.t) =>
+    Statics.Map.ids_referencing_binding(m, binder.id);
   let uses_before =
-    Option.value_map(
-      old,
-      ~default=Id.Set.empty,
-      ~f=uses(before, pat_before),
-    );
-  let uses_after = uses(after, pat_after, by);
+    Option.value_map(old, ~default=Id.Set.empty, ~f=uses(before));
+  let uses_after = uses(after, by);
   /* Of the uses that both programs have: not the binder itself, nor what
      statics makes up, as the uses that export a module's members. */
   let not_among = (uses', uses) =>
@@ -420,12 +334,6 @@ let capture =
     Id.Map.find(after, id)
     |> Option.bind(~f=Info.get_binding_site)
     |> Option.is_some;
-  let of_types = id =>
-    Id.Map.find(before, id)
-    |> Option.bind(~f=Info.get_binding_site)
-    |> Option.exists(~f=Id.equal(pat_before));
-  let is_annotated =
-    Option.exists(old, ~f=(old: Binding.t) => !Id.equal(old.id, pat_before));
   let lost = not_among(uses_after, uses_before);
   let changes_label =
     switch (old) {
@@ -448,13 +356,6 @@ let capture =
       refusal(
         renaming,
         "a pattern with the name of the only label in its definition stands for what has that label, and this would change for one.",
-      ),
-    );
-  } else if (is_annotated && List.exists(lost, ~f=of_types)) {
-    Some(
-      refusal(
-        renaming,
-        "types of this module are used, and with its annotation those uses are not renamed.",
       ),
     );
   } else if (!List.is_empty(lost)) {

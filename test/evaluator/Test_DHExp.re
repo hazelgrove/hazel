@@ -245,7 +245,61 @@ let assign_name_tests = [
 let variant = (c, payload) =>
   ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, payload);
 
+/* `b` and `b/1` are both free in what is put for `x`, so both binders are
+   renamed. Of the two the body names only the second, so that the new name of the first
+   is known from the binder alone. */
+let neighbours_test =
+  test_case(
+    "neighbouring binders that are both renamed get two names",
+    `Quick,
+    () => {
+      let var = (x): Language.Typ.t => Var(x) |> Language.Typ.temp;
+      let binder = (x): Language.TPat.t => Var(x) |> Language.TPat.temp;
+      let b = TyVar.of_written("b");
+      let renamed = TyVar_Util.renamed("b");
+      let x = binder(TyVar.of_written("x"));
+      let free = Typ.prod([var(b), var(renamed(1))]);
+      let tyvar = testable(TyVar.pp, TyVar.equal);
+      let names = tp => Language.TPat.tyvars_of(tp);
+      let check = (what, tp, ty: Language.Typ.t) => {
+        check(list(tyvar), what, [renamed(2), renamed(3)], names(tp));
+        check(
+          list(tyvar),
+          what ++ ", in the body",
+          [b, renamed(1), renamed(3)],
+          Language.Typ.free_vars(ty),
+        );
+      };
+      List.iter(
+        [("b, b/1", b, renamed(1)), ("b/1, b", renamed(1), b)],
+        ~f=((what, first, second)) => {
+          let body = Typ.arrow(var(TyVar.of_written("x")), var(second));
+          let tp = TPat.tuple([binder(first), binder(second)]);
+          switch (Language.Typ.subst(free, x, Typ.poly(tp, body)).term) {
+          | Poly(tp, body) => check("poly " ++ what, tp, body)
+          /* Substitution keeps the form. */
+          | _ => fail("not a poly")
+          };
+          switch (
+            DHExp.ty_subst(
+              free,
+              x,
+              Exp.typ_fun(tp, Exp.asc(Exp.int(1), body), None),
+            ).
+              term
+          ) {
+          | TypFun(tp, { term: Asc(_, ty), _ }, _) =>
+            check("typfun " ++ what, tp, ty)
+          /* Substitution keeps the form. */
+          | _ => fail("not a typfun")
+          };
+        },
+      );
+    },
+  );
+
 let ty_subst_tests = [
+  neighbours_test,
   test_case("ty_subst replaces the type variable in ascriptions", `Quick, () =>
     check(
       exp,
@@ -383,6 +437,36 @@ let ty_subst_tests = [
           tp_a(),
           typfun(tp_b(), Typ.arrow(b1(), ty_a())),
         ),
+      );
+    },
+  ),
+  test_case(
+    "ty_subst avoids capture by one name of a multi-binder type function",
+    `Quick,
+    () => {
+      let b = () => Typ.var("b");
+      let typfun = (x, y, ty) =>
+        Exp.typ_fun(
+          TPat.parens(TPat.tuple([TPat.var(x), TPat.var(y)])),
+          Exp.asc(Exp.int(1), ty),
+          None,
+        );
+      check(
+        exp_type_alpha,
+        "(typfun (b, c) -> (1 : b -> a))[b/a] renames only the binder b",
+        typfun("d", "c", Typ.arrow(Typ.var("d"), b())),
+        DHExp.ty_subst(
+          b(),
+          tp_a(),
+          typfun("b", "c", Typ.arrow(b(), ty_a())),
+        ),
+      );
+      let shadowing = typfun("c", "a", ty_a());
+      check(
+        Alcotest.bool,
+        "a later binder of the tuple shadows the variable",
+        true,
+        phys_equal(shadowing, DHExp.ty_subst(b(), tp_a(), shadowing)),
       );
     },
   ),
@@ -633,24 +717,29 @@ let ty_comparable_tests = [
     "ty_comparable: list elements must all be mutually comparable",
     `Quick,
     () => {
-      comparable("[]/[]", true, Exp.list_lit([]), Exp.list_lit([]));
+      comparable(
+        "[]/[]",
+        true,
+        Exp.list_lit(~ty=Typ.unknown(Internal), []),
+        Exp.list_lit(~ty=Typ.unknown(Internal), []),
+      );
       comparable(
         "[1, 2]/[3]",
         true,
-        Exp.list_lit([Exp.int(1), Exp.int(2)]),
-        Exp.list_lit([Exp.int(3)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1), Exp.int(2)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(3)]),
       );
       comparable(
         "[1]/[true]",
         false,
-        Exp.list_lit([Exp.int(1)]),
-        Exp.list_lit([Exp.bool(true)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.bool(true)]),
       );
       comparable(
         "[]/[1]",
         true,
-        Exp.list_lit([]),
-        Exp.list_lit([Exp.int(1)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), []),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
       );
     },
   ),
@@ -870,7 +959,8 @@ let poly_equal_tests = [
     "poly_equal: lists",
     `Quick,
     () => {
-      let l = xs => Exp.list_lit(List.map(~f=Exp.int, xs));
+      let l = xs =>
+        Exp.list_lit(~ty=Typ.unknown(Internal), List.map(~f=Exp.int, xs));
       poly("[1, 2] = [1, 2]", Some(true), l([1, 2]), l([1, 2]));
       poly("[1, 2] = [2, 1]", Some(false), l([1, 2]), l([2, 1]));
       poly("[1] = [1, 2]", Some(false), l([1]), l([1, 2]));
@@ -878,8 +968,8 @@ let poly_equal_tests = [
       poly(
         "[?] = [1]",
         None,
-        Exp.list_lit([Exp.empty_hole()]),
-        Exp.list_lit([Exp.int(1)]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.empty_hole()]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [Exp.int(1)]),
       );
     },
   ),
@@ -1154,7 +1244,7 @@ let explicit_nonlabel_value_tests = [
       check(
         string,
         "partial application with hole drops _=",
-        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(?, _))",
+        "(1, ^^fold((fun (x, y):(?, ?) -> x + y))(?, _))",
         eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
       );
       check(
@@ -1253,10 +1343,26 @@ let explicit_nonlabel_value_tests = [
     },
   ),
   test_case(
+    "A probe stays on the value when a type inserts a label", `Quick, () => {
+    List.iter(
+      [
+        "^^probe(1) : (a=Int)",
+        "^^probe(1) : (a=(b=Int))",
+        "let n : (a=Int) = ^^probe(1) in n",
+        "(fun x : (a=Int) -> x)(^^probe(1))",
+        "[^^probe(1)] : [(a=Int)]",
+      ],
+      ~f=src => {
+        let s = eval_probe_sample(src);
+        check(string, src, "1", Haz3lcore.ProbeText.format_value(s.value));
+      },
+    )
+  }),
+  test_case(
     "probe samples show no _= on evaluated multi-entry tuples",
     `Quick,
     () => {
-      let utility = Haz3lcore.ProjectorInfo.utility;
+      let utility = Haz3lcore.ProjectorInfo.utility_shown;
       let s =
         eval_probe_sample("let p : (a=Int, Int) = (1, _=2) in ^^probe(p)");
       check(

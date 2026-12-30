@@ -137,6 +137,10 @@ let hazel_fn_term =
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  /* It is not elaborated, and nothing casts its argument or its result, as those
+     of an Fn. A call casts an argument that has not the type of the parameter;
+     what the body makes is of the declared type by itself. A cast around it
+     would say nothing of either, and take steps at every call. */
   | HazelFn(f) => (f.name, hazel_fn_term(~closure=None, f))
   | Fn({ name, _ }) => (
       name,

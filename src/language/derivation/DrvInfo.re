@@ -25,6 +25,8 @@ type t = {
   status,
   /* the binding site of the variable that a `$x` quotes */
   quotes: option(Id.t),
+  /* Of the program at the quotation, to show the type of what it quotes. */
+  ctx: Ctx.t,
 };
 
 let sort_of: t => DrvSort.t = ({ sort, _ }) => sort;
@@ -112,7 +114,7 @@ let status = (drv: Drv.Any.t, ~sort: DrvSort.t): status =>
   | _ => NotInHole
   };
 
-let derived = (drv: Drv.Any.t, ~ancestors, ~sort): t => {
+let derived = (drv: Drv.Any.t, ~ctx, ~ancestors, ~sort): t => {
   let cls = Cls.Drv(Drv.Any.cls_of(drv));
   let status = status(drv, ~sort);
   {
@@ -122,5 +124,6 @@ let derived = (drv: Drv.Any.t, ~ancestors, ~sort): t => {
     quotes: None,
     ancestors,
     sort,
+    ctx,
   };
 };
