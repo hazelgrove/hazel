@@ -29,12 +29,6 @@ type raw_livelit = {
   view: (model_exp, send_action) => view,
   size: Util.ProjectorShape.t,
 };
-/* Html handlers already produce Hazel actions. Only a virtual DOM
-   drawing needs the callback to send an action itself. */
-type builtin_view('model) =
-  | HtmlView('model => TermBase.Exp.t)
-  | VdomView(('model, send_action) => Virtual_dom.Vdom.Node.t);
-
 module type BuiltinLivelit = {
   let name: string;
   type model_t;
@@ -48,9 +42,10 @@ module type BuiltinLivelit = {
   let expand: model_t => expansion_t;
   let expand_to_hazel: expansion_t => expansion_exp;
   let hazel_action_t: TermBase.Typ.t;
+  let action_to_hazel: action_t => action_exp;
   let action_from_hazel: action_exp => option(action_t);
   let update: (action_t, model_t) => model_t;
-  let view: builtin_view(model_t);
+  let view: (model_t, action_t => Ui_effect.t(unit)) => view;
   let size: Util.ProjectorShape.t;
 };
 let raw_of_builtin: (module BuiltinLivelit) => raw_livelit;

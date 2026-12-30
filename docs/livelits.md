@@ -28,17 +28,10 @@ The module type is `BuiltinLivelit` in `src/language/statics/LivelitCtx.re`:
 type model_exp = TermBase.Exp.t;
 type expansion_exp = TermBase.Exp.t;
 type action_exp = TermBase.Exp.t;
-type send_action = action_exp => Ui_effect.t(unit);
 
 type view =
   | Vdom(Virtual_dom.Vdom.Node.t)
   | Html(TermBase.Exp.t);
-
-/* Html handlers already produce Hazel actions. Only a virtual DOM
-   drawing needs the callback to send an action itself. */
-type builtin_view('model) =
-  | HtmlView('model => TermBase.Exp.t)
-  | VdomView(('model, send_action) => Virtual_dom.Vdom.Node.t);
 
 module type BuiltinLivelit = {
   // Livelit name (used with ^ prefix to invoke)
@@ -60,12 +53,15 @@ module type BuiltinLivelit = {
 
   // Actions that update the model
   let hazel_action_t: TermBase.Typ.t; // defines the type of action_exp
+  let action_to_hazel: action_t => action_exp;
   let action_from_hazel: action_exp => option(action_t);
 
   let update: (action_t, model_t) => model_t;
 
-  // Slider and Emotion supply HtmlView. Js supplies VdomView.
-  let view: builtin_view(model_t);
+  // View: Vdom(node) for virtual DOM made in OCaml, or Html(value) for a
+  // value of type Html(m) (BuiltinsADT.HTML), drawn by HazelDOM, whose handlers
+  // make actions. Slider and Emotion draw this way.
+  let view: (model_t, action_t => Ui_effect.t(unit)) => view;
 
   // Size specification
   let size: Util.ProjectorShape.t;

@@ -50,8 +50,8 @@ module JsonADT = {
     Fresh.Exp.ap(Forward, ctr(name), arg);
 
   /* Convert Yojson to a Hazel expression of the JSON ADT type */
-  let rec convert =
-          (~encode, json: Yojson.Safe.t): result(Language.Exp.t, string) =>
+  let rec yojson_to_exp =
+          (json: Yojson.Safe.t): result(Language.Exp.t, string) =>
     switch (json) {
     | `Null => Ok(ctr("Null"))
     | `Bool(b) => Ok(ap_ctr("Bool", Fresh.Exp.bool(b)))
@@ -60,7 +60,7 @@ module JsonADT = {
     | `String(s) => Ok(ap_ctr("String", Fresh.Exp.string(encode(s))))
     | `List(elements) =>
       elements
-      |> List.map(~f=convert(~encode))
+      |> List.map(~f=yojson_to_exp)
       |> Result.all
       |> Result.map(~f=exps =>
            ap_ctr(
@@ -71,7 +71,7 @@ module JsonADT = {
     | `Assoc(pairs) =>
       pairs
       |> List.map(~f=((key, value)) =>
-           convert(~encode, value)
+           yojson_to_exp(value)
            |> Result.map(~f=v_exp =>
                 Fresh.Exp.tuple([Fresh.Exp.string(encode(key)), v_exp])
               )
@@ -88,24 +88,18 @@ module JsonADT = {
     | `Variant(_) => Error("Variant not supported in JsonADT")
     };
 
-  /* For source literals, quote escapes. Runtime strings such as a
-     KeyboardEvent.key have already been read and need no quoting. */
-  let yojson_to_exp = convert(~encode);
-  let yojson_to_value = convert(~encode=Fn.id);
-  let data = DHExp.strip_value_layers(~casts=false);
-
   let cls_name = (exp: Language.Exp.t): string =>
     Exp.show_cls(Exp.cls_of_term(Exp.term_of(exp)));
 
   /* Convert a Hazel expression of the JSON ADT type back to Yojson */
   let rec exp_to_yojson =
           (exp: Language.Exp.t): result(Yojson.Safe.t, string) => {
-    let exp = data(exp);
+    let exp = DHExp.strip_value_layers(~casts=false, exp);
     switch (Exp.term_of(exp)) {
     | Constructor("Null", _) => Ok(`Null)
     | Ap(_, fn_exp, arg) =>
-      let fn_exp = data(fn_exp);
-      let arg = data(arg);
+      let fn_exp = DHExp.strip_value_layers(~casts=false, fn_exp);
+      let arg = DHExp.strip_value_layers(~casts=false, arg);
       switch (Exp.term_of(fn_exp)) {
       | Constructor("Bool", _) =>
         switch (Exp.term_of(arg)) {
@@ -123,7 +117,7 @@ module JsonADT = {
             Int(Minus) | Float(Minus) | SInt(Minus) | Nat(Minus),
             neg_arg,
           ) =>
-          let neg_arg = data(neg_arg);
+          let neg_arg = DHExp.strip_value_layers(~casts=false, neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Int(i)) =>
             switch (Bigint.to_int(i)) {
@@ -140,7 +134,7 @@ module JsonADT = {
         /* Negated, as Int reads it: before evaluation, -2.5 is a minus
            applied to 2.5. */
         | UnOp(Int(Minus) | Float(Minus), neg_arg) =>
-          let neg_arg = data(neg_arg);
+          let neg_arg = DHExp.strip_value_layers(~casts=false, neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Float(f)) => Ok(`Float(-. f))
           /* Only a float literal is one: every other form of term, including
@@ -188,10 +182,10 @@ module JsonADT = {
   }
   and convert_assoc_pair =
       (pair_exp: Language.Exp.t): result((string, Yojson.Safe.t), string) => {
-    let pair_exp = data(pair_exp);
+    let pair_exp = DHExp.strip_value_layers(~casts=false, pair_exp);
     switch (Exp.term_of(pair_exp)) {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
-      let key_exp = data(key_exp);
+      let key_exp = DHExp.strip_value_layers(~casts=false, key_exp);
       switch (Exp.term_of(key_exp)) {
       /* Unescaped as a String value is, so one literal is one string. */
       | Atom(String(k)) =>

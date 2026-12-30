@@ -180,6 +180,9 @@ let simple_fields = evt => {
       return names;
     })|},
     );
+  /* These are runtime strings, so neither names nor values need the
+     escaping used when converting JSON to source expressions. */
+  let json = HazelJson.JsonADT.ap_ctr;
   let fields =
     Js.Unsafe.fun_call(names, [|Js.Unsafe.inject(evt)|])
     |> Js.to_array
@@ -187,23 +190,23 @@ let simple_fields = evt => {
     |> List.filter_map(~f=k => {
          let name = Js.to_string(k);
          let v = get(evt, name);
+         let field = (tag, value) =>
+           Some(Exp.tuple([Exp.string(name), json(tag, value)]));
          switch (kind(v)) {
          | "boolean" =>
-           Some((name, `Bool(Js.to_bool(Js.Unsafe.coerce(v)))))
+           field("Bool", Exp.bool(Js.to_bool(Js.Unsafe.coerce(v))))
          | "number" =>
-           Some((
-             name,
-             `Float(finite(Js.float_of_number(Js.Unsafe.coerce(v)))),
-           ))
+           field(
+             "Float",
+             Exp.float(finite(Js.float_of_number(Js.Unsafe.coerce(v)))),
+           )
          | "string" =>
-           Some((name, `String(Js.to_string(Js.Unsafe.coerce(v)))))
+           field("String", Exp.string(Js.to_string(Js.Unsafe.coerce(v))))
+         /* Skip objects and other non-primitive fields. */
          | _ => None
          };
        });
-  switch (HazelJson.JsonADT.yojson_to_value(`Assoc(fields))) {
-  | Ok(value) => value
-  | Error(_) => Exp.constructor("Null", Some(Some(BuiltinsADT.JSON.t)))
-  };
+  json("Assoc", Exp.list_lit(~ty=Typ.unknown(Internal), fields));
 };
 
 let general = (name, evt) =>
