@@ -6,6 +6,7 @@ type t = {
   def: Typ.t,
   kind: TypKind.t,
   meaning: Typ.alias_def,
+  is_contractive: bool,
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
@@ -316,7 +317,7 @@ let rec resolve_in =
            ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
            def,
          );
-       let (inside, body) =
+       let (inside, body, is_contractive) =
          Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
@@ -337,6 +338,7 @@ let rec resolve_in =
          def,
          kind,
          meaning,
+         is_contractive,
          needs_entries_of_itself,
          typ,
          inside:

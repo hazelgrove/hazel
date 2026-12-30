@@ -49,11 +49,7 @@ let tpat_view:
   Virtual_dom.Vdom.Node.t;
 
 let warning_view:
-  (
-    ~globals: Globals.t,
-    ~in_sidebar: bool,
-    list(Language.Warning.list_item)
-  ) =>
+  (~in_sidebar: bool, list(Language.Warning.list_item)) =>
   Virtual_dom.Vdom.Node.t;
 
 let label_info_view:

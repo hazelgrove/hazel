@@ -87,7 +87,6 @@ let forms = (): list((string, Typ.t)) => [
     ),
   ),
   ("rec", t(Rec(tvar("r"), t(List(var("r")))))),
-  ("self loop", t(Rec(tvar("r"), var("r")))),
   ("poly", t(Poly(tvar("a"), arrow(var("a"), var("a"))))),
   (
     "poly many",
@@ -452,7 +451,7 @@ let law_tests = [
       ignore(Typ.unroll(ctx(), ty): option(Typ.t));
       ignore(Typ.unfold_once(ctx(), ty): option(Typ.t));
       ignore(Typ.recursive_head(ty): option(Typ.t));
-      ignore(Typ.non_contractive(ctx(), ty): option(TPat.t));
+      ignore(Definition.is_contractive(ctx(), ty): bool);
     })
   ),
   test_case("every form inside every type former", `Quick, () =>

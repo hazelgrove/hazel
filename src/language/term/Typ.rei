@@ -520,28 +520,6 @@ let var_of: t => option(TyVar.t);
    A signature member keeps its name. */
 let written_apart: t => t;
 
-/* Whether [ty] is a loop: a recursive type that reduces only to itself, so
-   that it stands for no type and no value has it.
-
-   A recursive type is contractive when the head of its definition, with its
-   own binder abstract, reduces to a type former or to another variable. The
-   reductions are those of [weak_head_normalize] (aliases, projections, beta)
-   and the unfolding of recursive families, so writing a loop through an alias
-   hides nothing: `type F = F`, `type F(a) = F([a])`, `type F(a) = Id(F(a))`
-   and `type G(a) = Fst(a, G(a)) in type F = G(F)` all define loops, while
-   that G is contractive, as its head is its parameter.
-
-   Only a contractive type unrolls or unfolds. So [meet], which compares
-   recursive types through their unrollings and takes a pair it returns to as
-   consistent, has always matched a type former in between, and a loop is
-   consistent only with holes and loops.
-
-   Some(binder) when [ty] is a loop, with [binder] the binder its head
-   reduces to: the innermost of that name, so the inner one in
-   `rec x -> rec x -> x`. A family still unfolding after a fixed number of
-   steps counts as a loop. */
-let non_contractive: (Ctx.t, t) => option(TPat.t);
-
 /* ctx extended to read [body] under its binder [tp], with the binder and
    body to read: a binder that shadows is first renamed apart from ctx and
    from the body. */
@@ -549,8 +527,7 @@ let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
 
 /* A recursive type by its definition, not reduced: `type T = Either(T, Int)`
    unrolls to `Either(T, Int)`. For what has to see the definition as written;
-   to see what a type is, use unfold_recursive. None when it is a loop
-   ([non_contractive]). */
+   to see what a type is, use unfold_recursive. */
 let unroll: (Ctx.t, t) => option(t);
 
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
@@ -594,8 +571,8 @@ let recursive_binder: t => option(TPat.t);
 
 /* [ty], a recursive type or a recursive family at arguments, unfolded once and
    reduced to its head, which may be recursive again: `F(T(Int), _)` at `Bool`
-   unfolds to `F(T(Int), Bool)`. None for a loop ([non_contractive]), which
-   does not unfold, and for a type that is not recursive.
+   unfolds to `F(T(Int), Bool)`. None for a type that is not
+   recursive.
 
    A recursive type is its definition with the type itself for the binder, so
    any type equal to it may stand there. Where [ty] reaches it by a name, the

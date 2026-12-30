@@ -15,6 +15,9 @@ type t = {
      alias. Ill-kinded parts of [def], which are marked where they are
      written, are the unknown type. */
   meaning: Typ.alias_def,
+  /* If it is not, it only leads back to itself, which is an error, and [def]
+     means `?` (Definition.is_contractive). */
+  is_contractive: bool,
   /* The reduced and written operands that need the alias's own entries to determine its head,
      as A in type A = (a=A.b).a. */
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),

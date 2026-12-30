@@ -6207,12 +6207,8 @@ and upat_to_info_map =
             | Some(Info.InfoPat(info)) =>
               let co_ctx = CoCtx.union([[use], info.co_ctx]);
               let warnings =
-                List.filter(
-                  info.warnings,
-                  ~f=
-                    fun
-                    | Pat(UnusedVar(x)) => !String.equal(name, x)
-                    | _ => true,
+                List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
+                  !String.equal(name, x)
                 );
               add_info(
                 Pat.info_ids(info.user_term),
@@ -7371,7 +7367,7 @@ and mark_own_entries = (m, def, operands) =>
    One type object can be in many places of a type (TypWalk), as in the type of a
    sampled value, and its info is found once. [m] has one entry for it in any case,
    by its ids. What the info says of the type, its kind, its marks and message and
-   its warnings, depends on the type, on what is expected, and on what ctx says of
+   so on, depends on the type, on what is expected, and on what ctx says of
    the names in it, and is the same at each place where those are. Two fields are
    of the first of the places instead: the ancestors, and the names in ctx that the
    type does not have. Those are for the cursor and the editor, which ask about a
@@ -7932,7 +7928,6 @@ and resolved_utyp_to_info_map_once =
         ~typ_kind=kind(m, ty),
         ~marks: list(Mark.t),
         ~message: option(Message.t),
-        ~warnings=[],
         m,
       ) => {
     let cls: Cls.t =
@@ -7959,7 +7954,6 @@ and resolved_utyp_to_info_map_once =
       message,
       expects,
       typ_kind,
-      warnings,
       user_term: utyp,
       ty,
     };
@@ -7972,19 +7966,21 @@ and resolved_utyp_to_info_map_once =
         ~ty: Typ.t,
         ~typ_kind=kind(m, ty),
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
-        ~warnings=[],
+        ~definition_marks=[],
         m,
       ) => {
     let (marks, ok_msg) =
-      status_for_node(~expects, ~typ_kind, ~ap_kinds?, ty, m)
-      |> (
-        status =>
-          switch (expects) {
-          | ProductExpected
-          | EntryExpected => status_with_entries(~expects, status, ty, m)
-          | _ => status
-          }
-      );
+      !List.is_empty(definition_marks)
+        ? (definition_marks, None)
+        : status_for_node(~expects, ~typ_kind, ~ap_kinds?, ty, m)
+          |> (
+            status =>
+              switch (expects) {
+              | ProductExpected
+              | EntryExpected => status_with_entries(~expects, status, ty, m)
+              | _ => status
+              }
+          );
     add_with_status(
       ~expects,
       ~co_ctx,
@@ -7992,7 +7988,6 @@ and resolved_utyp_to_info_map_once =
       ~typ_kind,
       ~marks,
       ~message=Option.map(~f=x => Message.TypOk(x), ok_msg),
-      ~warnings,
       m,
     );
   };
@@ -8540,11 +8535,11 @@ and resolved_utyp_to_info_map_once =
        if it is not the kind it should have, and its body is not again. Its
        variable has it too, so it is found before the body is gone through. */
     let typ_kind = kind(m, ty);
-    let (inside, checked) =
+    let (inside, checked, definition_marks) =
       switch (TPat.tyvar_of_utpat(utpat)) {
       | Some(name) =>
         let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
-        let (inside, checked) =
+        let (inside, checked, is_contractive) =
           Kinding.recursive_body(
             ~forms=seen.forms,
             abstract,
@@ -8553,8 +8548,12 @@ and resolved_utyp_to_info_map_once =
             typ_kind,
             closed_body,
           );
-        (inside, Some((abstract, name, checked)));
-      | None => (closed_body, None)
+        (
+          inside,
+          Some((abstract, name, checked)),
+          is_contractive ? [] : [Mark.TypOnlyItself(TyVar.written(name))],
+        );
+      | None => (closed_body, None, [])
       };
     let ctx_body =
       switch (TPat.tyvar_of_utpat(utpat)) {
@@ -8582,9 +8581,11 @@ and resolved_utyp_to_info_map_once =
       };
     add(
       ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
-      ~ty=Rec(utpat, body.ty) |> rewrap,
+      ~ty=
+        List.is_empty(definition_marks)
+          ? Rec(utpat, body.ty) |> rewrap : Unknown(Internal) |> Typ.temp,
       ~typ_kind,
-      ~warnings=Warning.rec_type(ctx, utpat, ty),
+      ~definition_marks,
       m,
     );
   | Sig(s) =>
@@ -8680,7 +8681,7 @@ and utpat_to_info_map =
       ~alias_kind: option(TypKind.t)=?,
       ~ctx,
       ~ancestors,
-      ~warnings=[],
+      ~definition_marks: list(Mark.t)=[],
       ~duplicate_binders: list(TyVar.t)=[],
       utpat: TPat.t,
       m: Map.t,
@@ -8787,13 +8788,14 @@ and utpat_to_info_map =
     | MultiHole(_) => ([TPatNotAVar(Other)], None)
     };
   let add = (~co_ctx, m) => {
-    let st = status_for_node(utpat);
+    let st =
+      List.is_empty(definition_marks)
+        ? status_for_node(utpat) : (definition_marks, None);
     let info: Info.tpat = {
       cls: Cls.TPat(TPat.cls_of_term(utpat.term)),
       ancestors,
       marks: fst(st),
       message: Option.map(~f=x => Message.TPatOk(x), snd(st)),
-      warnings,
       ctx,
       co_ctx,
       user_term: utpat,
@@ -9125,7 +9127,7 @@ and mod_to_info_map =
   };
 }
 /* The declaration `type tpat = def` where [ctx] is in scope, in an expression,
-   a module or a signature alike: its head, its definition and its warnings.
+   a module or a signature alike: its head and its definition.
    [decl] is what it means there (TypeDecl.resolve). */
 and type_decl_to_info_map =
     (
@@ -9138,14 +9140,14 @@ and type_decl_to_info_map =
       m: Map.t,
     )
     : (type_declared, Map.t) => {
-  let head = (~alias_kind, ~warnings=[], m) =>
+  let head = (~alias_kind, ~definition_marks=?, m) =>
     utpat_to_info_map(
       ~only_type,
       ~at_alias_head=true,
       ~alias_kind,
       ~ctx,
       ~ancestors,
-      ~warnings,
+      ~definition_marks?,
       TPat.to_written(tpat),
       m,
     );
@@ -9154,7 +9156,9 @@ and type_decl_to_info_map =
     let (head, m) =
       head(
         ~alias_kind=decl.kind,
-        ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
+        ~definition_marks=
+          decl.is_contractive
+            ? [] : [TypOnlyItself(TyVar.written(decl.name))],
         m,
       );
 

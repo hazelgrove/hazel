@@ -450,7 +450,8 @@ unknown kind, which is enough as every parameter has kind `Type`. The body is
 then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
 are not both well kinded. Where the body's kind is that of `R` itself (`rec R
 -> R`), or is not finite (`rec R -> abs a -> R`), what stays unknown is
-consistent with any kind, and the type is a loop (see *Loops*).
+consistent with any kind, and the type is an error (see *Contractive
+definitions*).
 
 `Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
 `?`: an unapplied type function, or an application with the wrong number
@@ -688,23 +689,27 @@ that takes no label takes none for any argument: in `F(?)` with
 `type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
 be labeled (`TupleEntry.map_types`).
 
-### Loops
+### Contractive definitions
 
-A recursive type stands for a type only when it is *contractive*: the head of
-its definition, with its own binder abstract, reduces to a type former or to
-another variable. The reductions are the ones types are compared by: alias
-expansion, projection, β, and the unfolding of recursive families. So
-`type F(a) = F(a)` is a loop, and so is `type F(a) = Id(F(a))` where
-`type Id(t) = t`; `type F(a) = Id([F(a)])` is not. `Typ.non_contractive`
-decides this. A loop gets a warning where it is defined, does not unroll or
-unfold, and so has no constructors and no values.
+A definition is *contractive* (Amadio and Cardelli) if looking for its head does
+not lead back to it: the head is a type former or another variable. The
+reductions on the way are the ones types are compared by: alias expansion,
+projection, β, and the unfolding of recursive families. So `type F(a) = F([a])`
+is not contractive, nor is `type F(a) = Id(F(a))` where `type Id(t) = t`;
+`type F(a) = Id([F(a)])` is. This looks through type functions and projections,
+so it says more than a condition on what is written.
+
+`Definition.is_contractive` decides it. A definition that is not contractive is
+an error at its name, and reads `?`: "The type T is only defined as itself. For
+a type without values, write Void". So every type that has been read has a head,
+and nothing after that has a case for one without.
 
 ### Comparing recursive types
 
 `Typ.meet` never needs to unroll two uses of *one* family. A parameter
 *matters* if the definition uses it outside the family's own recursive calls,
 or passes it to a parameter of one that matters: the least such set
-(`Typ.usage`). Two uses are the same type exactly when their arguments agree
+(`Definition.uses_of_parameters`). Two uses are the same type exactly when their arguments agree
 on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type

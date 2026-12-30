@@ -1555,30 +1555,25 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             editor_errors({|type (Int) = Bool in 1|}),
           ),
         );
-        /* Non-contractive warning still fires on rec (L) -> L */
+        /* `rec (L) -> L` is still an error. */
         let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
-        let has_non_contractive =
+        let is_marked =
           Id.Map.exists(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoTyp({ warnings, _ }) =>
+            | Info.InfoTyp({ marks, _ }) =>
               List.exists(
                 ~f=
                   fun
-                  | Warning.Typ(NonContractive("L")) => true
-                  /* Only the non-contractive warning on `L` counts. */
+                  | Mark.TypOnlyItself("L") => true
+                  /* Only that error on `L` counts. */
                   | _ => false,
-                warnings,
+                marks,
               )
-            /* Only type infos are searched for the warning. */
+            /* Only type infos are searched. */
             | _ => false
             }
           );
-        check(
-          bool,
-          "rec (L) -> L still warns NonContractive",
-          true,
-          has_non_contractive,
-        );
+        check(bool, "rec (L) -> L is an error", true, is_marked);
       },
     ),
     test_case(

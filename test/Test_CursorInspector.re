@@ -918,21 +918,13 @@ let without_warnings = (info: Info.t): Info.t =>
       ...i,
       warnings: [],
     })
-  | InfoTPat(i) =>
-    InfoTPat({
-      ...i,
-      warnings: [],
-    })
-  | InfoTyp(i) =>
-    InfoTyp({
-      ...i,
-      warnings: [],
-    })
   | InfoExp(i) =>
     InfoExp({
       ...i,
       warnings: [],
     })
+  | InfoTPat(_)
+  | InfoTyp(_)
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
@@ -1245,11 +1237,6 @@ let tests = (
           ("let (x, _) = (1, true) in 2", ": Int x is unused"),
           ("let (x) = 1 in 2", ": Int x is unused"),
           ("let x : [Int] = [] in 2", ": [Int] x is unused"),
-          ("type T = T in 1", "T has kind ? Type T is defined as itself"),
-          (
-            "let x : rec a -> a = ? in x",
-            "rec a -> a is a type Recursive type rec a is defined as itself",
-          ),
         ],
         ~f=((code, expected)) => {
           let info = find(infos(code), ~f=Info.is_warning);
@@ -1719,26 +1706,6 @@ let tests = (
           )
         )
         |> subject,
-      )
-    ),
-    test_case(
-      "an alias defined as itself is not a link to the alias it shadows",
-      `Quick,
-      () =>
-      check(
-        token,
-        "alias defined as itself",
-        plain("T"),
-        find(infos("type T = Int in type T = T in 1"), ~f=info =>
-          switch (info) {
-          | InfoTPat({ warnings: [_, ..._], _ }) => true
-          | _ => false
-          }
-        )
-        |> inspect(~render=(~inject_global, info) =>
-             List.last_exn(statuses(~inject_global, info))
-           )
-        |> List.hd_exn,
       )
     ),
     test_case(

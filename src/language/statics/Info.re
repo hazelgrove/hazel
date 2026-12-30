@@ -151,8 +151,7 @@ type typ = {
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TypOk(_)) when marks = [] */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -163,8 +162,7 @@ type tpat = {
   co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TPatOk(_)) when marks = [] */
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -622,9 +620,9 @@ let is_error = (ci: t): bool =>
 let warnings_of: t => list(Warning.list_item) =
   fun
   | InfoExp({ warnings, _ })
-  | InfoPat({ warnings, _ })
-  | InfoTyp({ warnings, _ })
-  | InfoTPat({ warnings, _ }) => warnings
+  | InfoPat({ warnings, _ }) => warnings
+  | InfoTyp(_)
+  | InfoTPat(_)
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)

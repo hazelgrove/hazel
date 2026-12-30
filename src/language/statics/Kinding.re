@@ -242,20 +242,25 @@ and judge_form = (scope, ctx, ty) => {
       List.map(TypDeferral.slots(arg), ~f=slot =>
         (slot, TypDeferral.is_deferral(slot) ? None : Some(part(slot)))
       );
-    /* An unknown absorbs a deferral, including one from an error in
-       an earlier definition. A loop like rec R -> R has no result
-       kind to offer but still abstracts over the indicated slots. */
+    /* An unknown absorbs a deferral, including one from an error in an earlier
+       definition. Anything else abstracts over the slots left open, also where
+       its own kind is not known yet, as R's in `rec R -> R(_)`. */
     let at_slots =
       lazy({
         let k = Lazy.force(fn.kind);
         if (TypKind.equal(k, Unknown) && TypDeferral.has_deferral(arg)) {
           switch (Typ.unfold_recursive(ctx, Lazy.force(fn.typ))) {
+          | Some({ term: Unknown(_), _ }) => (k, true)
+          /* A mismatch found in the first reading would be `?` in the
+             second, where it has to be found. */
+          | Some(_) when Option.exists(scope.recursion, ~f=r => r.is_first) => (
+              k,
+              false,
+            )
+          | Some(_)
           | None =>
             let params = List.map(slots, ~f=_ => TypKind.Type);
             (TypKind.arrows(params, Unknown), false);
-          | Some({ term: Unknown(_), _ }) => (k, true)
-          /* Other heads, including an unbound variable, keep the call. */
-          | Some(_) => (k, false)
           };
         } else {
           (k, false);
@@ -332,14 +337,9 @@ and judge_form = (scope, ctx, ty) => {
         typ(() => {
           let typ_kind = Lazy.force(kind);
           let abstract = Typ.bind_apart(~typ_kind, ctx, tp);
-          rewrap(
-            Rec(
-              tp,
-              snd(
-                recursive_body_in(scope, abstract, tp, [], typ_kind, body),
-              ),
-            ),
-          );
+          let (_, body, is_contractive) =
+            recursive_body_in(scope, abstract, tp, [], typ_kind, body);
+          is_contractive ? rewrap(Rec(tp, body)) : body;
         }),
     };
   };
@@ -444,32 +444,42 @@ and recursive_body_in = (scope, ctx, tp, params, typ_kind, body) => {
       ),
     );
   };
-  switch (scope.recursion) {
-  | Some({ is_first: true, _ } as recursion) =>
-    let first = first_in(scope, recursion);
-    (first, first);
-  | Some({ is_first: false, _ } as recursion) => again_in(scope, recursion)
-  | None =>
-    /* What is found in one of the two holds in that one only. */
-    let apart = () => {
-      ...scope,
-      found: TypWalk.visits(),
+  let (inside, checked) =
+    switch (scope.recursion) {
+    | Some({ is_first: true, _ } as recursion) =>
+      let first = first_in(scope, recursion);
+      (first, first);
+    | Some({ is_first: false, _ } as recursion) =>
+      again_in(scope, recursion)
+    | None =>
+      /* What is found in one of the two holds in that one only. */
+      let apart = () => {
+        ...scope,
+        found: TypWalk.visits(),
+      };
+      let recursion = {
+        missing: ref(false),
+        first: ObjectTable.create(),
+        is_first: true,
+      };
+      let first = first_in(apart(), recursion);
+      recursion.missing^
+        ? again_in(
+            apart(),
+            {
+              ...recursion,
+              is_first: false,
+            },
+          )
+        : (first, first);
     };
-    let recursion = {
-      missing: ref(false),
-      first: ObjectTable.create(),
-      is_first: true,
-    };
-    let first = first_in(apart(), recursion);
-    recursion.missing^
-      ? again_in(
-          apart(),
-          {
-            ...recursion,
-            is_first: false,
-          },
-        )
-      : (first, first);
+  let whole = Rec(tp, Typ.type_function(params, checked)) |> Typ.temp;
+  if (Definition.is_contractive(ctx, whole)) {
+    (inside, checked, true);
+  } else {
+    /* What only leads back to itself is no type. */
+    let unknown = Unknown(Internal) |> Typ.temp;
+    (unknown, unknown, false);
   };
 }
 /* What stands for a judged type where a proper type must be. */

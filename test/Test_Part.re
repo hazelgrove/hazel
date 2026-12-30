@@ -1,97 +1,113 @@
 open Alcotest;
 open Language;
 
-let read_and_written = ty => Part.to_typ(Part.of_typ(ty));
-
-/* By the equality that statics has. */
-let typ = ctx =>
-  testable(
-    Fmt.using(Typ.pretty_print, Fmt.string),
-    Typ.equal_up_to_aliases(ctx),
-  );
-
-/* Each type that is written in these, where it is written, as read. */
-let programs = [
-  "type T(a, b) = (a, l=[b], (?), ?) in
-   type R = (x = Int, y = [R..x]) in
-   type L(a) = + Nil + Cons(a, L(a)) in
-   (fun x -> x : T(L(Int), R) -> poly a -> T(a, _)(Bool))",
-  "type S = { type T; type F(a); type U = F(T); let x : T;
-              module N : { type V = [T]; type T = V; type W; let y : (V, T) }; let z : N.T;
-              module K : { type T; let w : (N.W, T) } } in
-   module A : S = ? in
-   (A.x : A.T, A.N.y : (A.N.V, A.F(Int)), ? : S..N)",
-  "type D = { let start : Int; ? } in
-   type P = { type T; let t : T } in
-   let f : D -> poly a -> Int -> P = ? in
-   module A = { let start = 1; let more = 2 } in
-   (? : f(A)@<[Int]>(3).T, ? : f((A : D))@<Bool>(3).T)",
-  "type R = { type T; let x : T; module Next : R } in
-   module A : R = ? in (A.Next.x : A.Next.T)",
-  "fun (a : { type T; let ? : Int }) -> fun (b : { type ?; let x : Int }) -> 1",
-];
-
-let types_of = (program: string): list((Ctx.t, Typ.t)) =>
-  Test_Statics_Prelude.statics_unchecked(
-    Test_Statics_Prelude.parse_exp(program),
-  )
-  |> Id.Map.data
-  |> List.filter_map(~f=(info: Info.t) =>
-       switch (info) {
-       | InfoTyp({ ctx, user_term, _ }) =>
-         switch (user_term.term) {
-         /* Arguments, and no type. */
-         | TypTuple(_)
-         | Deferral => None
-         | _ => Some((ctx, TypeDecl.read(~any_kind=true, ctx, user_term)))
-         }
-       | InfoExp({ ctx, syn_ty, _ }) => Some((ctx, syn_ty))
-       | _ => None
-       }
-     );
-
-let in_programs = () =>
-  List.iter(programs, ~f=program =>
-    List.iter(types_of(program), ~f=((ctx, ty)) =>
-      check(typ(ctx), program, ty, read_and_written(ty))
-    )
-  );
+let parse = Test_Statics_Prelude.parse_typ;
 
 /* What nobody has closed has members that are not known, and is no
    exception. */
-let never_raises = () => {
-  let ty = Test_Statics_Prelude.parse_typ("[{ type T; let x : T }]");
-  check(
-    typ(Ctx.empty),
-    "an open signature",
-    Test_Statics_Prelude.parse_typ("[{ ? }]") |> TypeDecl.close(Ctx.empty),
-    read_and_written(ty),
+let never_raises = () =>
+  switch (Part.of_typ(parse("{ type T; let x : T }")).form) {
+  | Sig({ members: [], _ }) => ()
+  | _ => fail("an open signature")
+  };
+
+/* A type function, an entry of it, and what it needs of each parameter. */
+let uses =
+  Definition.[
+    ("abs (a, b) -> (a, [b] -> a)", [], [Compatible, Compatible]),
+    ("rec L -> abs (a, b) -> (a, L(a, b))", [], [Compatible, Idle]),
+    /* They change places in the call. */
+    (
+      "rec L -> abs (a, b, c) -> + E + C(a, L(b, a, c))",
+      [],
+      [Compatible, Compatible, Idle],
+    ),
+    ("rec T -> abs a -> + E + C(T([a]))", [], [Idle]),
+    /* The entries of one definition. */
+    ("rec T -> abs a -> (x = [T([a])..x], y = a)", ["x"], [Idle]),
+    ("rec T -> abs a -> (x = [T([a])..x], y = a)", ["y"], [Compatible]),
+    /* The extension hides the first `x`. */
+    ("abs (a, b) -> (x = a, y = Int) ... (x = b)", [], [Idle, Compatible]),
+    ("abs (a, b) -> (abs c -> [b])(a)", [], [Idle, Compatible]),
+    ("abs a -> rec R -> (a, abs b -> R)", [], [Compatible]),
+    /* What is bound inside does not count. */
+    ("abs a -> poly a -> a", [], [Idle]),
+    /* After the head there is another parameter. */
+    ("abs a -> abs b -> [b]", [], [Idle, Compatible]),
+  ];
+
+let use =
+  testable(
+    Fmt.of_to_string(
+      fun
+      | Definition.Idle => "idle"
+      | Compatible => "needed"
+      | Exact => "needed in a path",
+    ),
+    Poly.(==),
   );
-};
+
+let needed = () =>
+  List.iter(
+    uses,
+    ~f=((ty, entry, expected)) => {
+      let params = List.is_empty(entry) ? 0 : List.length(expected);
+      check(
+        list(use),
+        ty,
+        expected,
+        Definition.uses_of_parameters(
+          ~casts=false,
+          Ctx.empty,
+          ~params,
+          ~entry,
+          parse(ty),
+        ),
+      );
+    },
+  );
+
+let contractive = () =>
+  List.iter(
+    [
+      ("rec a -> a", false),
+      ("rec a -> [a]", true),
+      ("rec a -> (a)", false),
+      ("rec F -> abs a -> F([a])", false),
+      ("rec F -> (abs a -> a)(F)", false),
+      ("rec F -> abs a -> (abs (b, c) -> b)(a, F(a))", true),
+      ("rec F -> abs a -> F", false),
+      ("rec a -> rec b -> a", false),
+      /* The inner one is not, and is an error of its own. */
+      ("rec a -> rec b -> b", true),
+      ("rec a -> rec ? -> a", false),
+      ("rec F -> (l = F, m = Int)..l", false),
+      ("rec F -> (l = F, m = Int)..m", true),
+      /* Here it is the entry that is wrong. */
+      ("rec a -> a..x", true),
+    ],
+    ~f=((ty, expected)) =>
+    check(
+      bool,
+      ty,
+      expected,
+      Definition.is_contractive(Ctx.empty, parse(ty)),
+    )
+  );
 
 let tests = (
   "Types that have been read",
   [
-    test_case("in programs", `Quick, in_programs),
     test_case("a signature that is not closed", `Quick, never_raises),
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="any type",
-        ~count=100,
-        QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-        ty => {
-          let ty = TypeDecl.read(~any_kind=true, Ctx.empty, ty);
-          Typ.equal_up_to_aliases(Ctx.empty, ty, read_and_written(ty));
-        },
-      ),
-    ),
+    test_case("what a definition needs", `Quick, needed),
+    test_case("contractive", `Quick, contractive),
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
         ~name="one object in many places is read once",
         ~count=30,
         QCheck_Util.arb_shared_typ(~steps=40),
         steps => {
-          ignore(read_and_written(QCheck_Util.shared_typ(steps)));
+          ignore(Part.of_typ(QCheck_Util.shared_typ(steps)): Part.t);
           true;
         },
       ),

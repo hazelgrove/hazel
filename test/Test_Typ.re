@@ -3793,7 +3793,8 @@ let recursive_def_tests = {
           let alias = F.TPat.var("T");
           let loop =
             switch (Typ.recursive_def(alias, F.Typ.var("T"))) {
-            | Recursive(ty) => Typ.non_contractive(Ctx.empty, ty)
+            | Recursive({ term: Rec(binder, _), _ }) => Some(binder)
+            | Recursive(_)
             | Plain => None
             };
           check(
@@ -3829,40 +3830,6 @@ let unroll_tests = {
         "a productive type unrolls one level",
         Some(F.Typ.prod([F.Typ.int(), int_list])),
         int_list,
-      ),
-      case(
-        "a self-loop has no unrolling",
-        None,
-        F.Typ.rec_(x, F.Typ.var("x")),
-      ),
-      case(
-        "binders around a self-loop have no unrolling",
-        None,
-        F.Typ.rec_(x, F.Typ.rec_(y, F.Typ.var("x"))),
-      ),
-      case(
-        "a self-loop in parentheses has no unrolling",
-        None,
-        F.Typ.rec_(x, F.Typ.parens(F.Typ.var("x"))),
-      ),
-      case(
-        "a self-loop under a binder with a hole has no unrolling",
-        None,
-        F.Typ.rec_(x, F.Typ.rec_(F.TPat.empty_hole(), F.Typ.var("x"))),
-      ),
-      case(
-        "a self-loop under a projector has no unrolling",
-        None,
-        F.Typ.rec_(
-          x,
-          F.Typ.projector(
-            {
-              kind: Fold,
-              model: "",
-            },
-            F.Typ.var("x"),
-          ),
-        ),
       ),
       {
         /* each binder stands for the type it binds: the outer for the
@@ -3948,13 +3915,6 @@ let meet_rec_tests = {
         ctx,
         rec_prod,
         F.Typ.bool(),
-        None,
-      ),
-      case(
-        "a self-loop meets nothing",
-        ctx,
-        F.Typ.rec_(F.TPat.var("x"), F.Typ.var("x")),
-        F.Typ.int(),
         None,
       ),
       case(
@@ -4494,34 +4454,6 @@ let type_function_tests = {
             },
           );
         },
-      ),
-      test_case("a non-contractive family does not unfold", `Quick, () =>
-        check(
-          bool,
-          "no unfolding",
-          true,
-          Option.is_none(
-            Typ.unfold_once(
-              ctx,
-              Typ.fresh(
-                TypParamAp(
-                  Typ.fresh(
-                    Rec(
-                      TPat.fresh(Var(TyVar.of_written("L"))),
-                      Typ.fresh(
-                        TypAbs(
-                          TPat.fresh(Var(TyVar.of_written("a"))),
-                          parse("L((a, a))"),
-                        ),
-                      ),
-                    ),
-                  ),
-                  parse("Int"),
-                ),
-              ),
-            ),
-          ),
-        )
       ),
     ],
   );

@@ -289,7 +289,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ("a type as shown", ty => ignore(Typ.as_shown(ty))),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
-  ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
+  ("contractive", ty => ignore(Definition.is_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
   ("names shown", ty => ignore(Naming.called_here(bound, ty))),
   ("a text", ty => ignore(Typ.pretty_print(ty))),

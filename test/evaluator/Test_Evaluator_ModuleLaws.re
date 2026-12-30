@@ -1328,28 +1328,10 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   true;
 };
 
-/* The errors, and the warnings about types. */
 let reported = program => {
   let (map, _) =
     Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(program));
-  let warned =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      List.filter_map(Info.warnings_of(info), ~f=w =>
-        switch (w) {
-        | TPat(_)
-        | Typ(_) =>
-          Some(
-            Haz3lcore.ErrorPrint.term_string_of(info)
-            ++ ": "
-            ++ Warning.show_list_item(w),
-          )
-        /* The names of values differ in what uses them. */
-        | Pat(_) => None
-        }
-      )
-      @ acc
-    );
-  List.sort(Haz3lcore.ErrorPrint.all(map) @ warned, ~compare=String.compare);
+  List.sort(Haz3lcore.ErrorPrint.all(map), ~compare=String.compare);
 };
 /* The type of the expression that [program] puts something around, as an error
    shows it. */
@@ -1429,15 +1411,16 @@ let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   true;
 };
 
+let only_itself = [
+  "Error in term:\n  T\nNature of error: "
+  ++ Haz3lcore.ErrorPrint.only_itself("T"),
+];
 let declarations_reported =
   List.map(
     [
-      ("type T = T in 1", ["T: (TPat (NonContractive \"T\"))"]),
-      ("{ type T = T; let x = 1 }", ["T: (TPat (NonContractive \"T\"))"]),
-      (
-        "fun (m : { type T = T; let x : Int }) -> m.x",
-        ["T: (TPat (NonContractive \"T\"))"],
-      ),
+      ("type T = T in 1", only_itself),
+      ("{ type T = T; let x = 1 }", only_itself),
+      ("fun (m : { type T = T; let x : Int }) -> m.x", only_itself),
       (
         "type Int(a) = (a, a) in 1",
         ["Error in term:\n  Int\nNature of error: Can't shadow type Int"],

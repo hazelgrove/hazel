@@ -88,8 +88,7 @@ type typ = {
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TypOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
@@ -99,8 +98,7 @@ type tpat = {
   co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TPatOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {

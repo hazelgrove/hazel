@@ -431,6 +431,7 @@ let core_mark_err_view =
     | TypDotOnType(_)
     | TypWantModule(_)
     | TypEntryDependsOnItself(_)
+    | TypOnlyItself(_)
     | TypWantConstructorFoundType(_)
     | TypWantConstructorFoundAp
     | TypParseFailure
@@ -449,7 +450,7 @@ let label_not_found_view = (~view_type, name, labels): list(Node.t) =>
     Haz3lcore.ErrorPrint.label_not_found_parts(name, labels),
   );
 
-let warning_view = (~globals, ~in_sidebar, warnings) => {
+let warning_view = (~in_sidebar, warnings) => {
   /* Keep the tooltip and the styled line in the same words. */
   let words = s => (s, text(s));
   let literal = s => (s, code(s));
@@ -460,16 +461,6 @@ let warning_view = (~globals, ~in_sidebar, warnings) => {
     | Pat(UnusedVar(name)) =>
       (in_sidebar ? [words("Warning: Variable")] : [])
       @ [literal(name), words("is unused" ++ stop)]
-    | TPat(NonContractive(name)) => [
-        words(in_sidebar ? "Warning: Type" : "Type"),
-        (name, view_typ_name(~globals, name)),
-        words("is defined as itself" ++ stop),
-      ]
-    | Typ(NonContractive(name)) => [
-        words(in_sidebar ? "Warning: Recursive type" : "Recursive type"),
-        literal("rec " ++ name),
-        words("is defined as itself" ++ stop),
-      ]
     };
   let (labels, nodes) = List.concat_map(warnings, ~f=note) |> List.unzip;
   let tooltip =
@@ -821,6 +812,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     ]
   | TypParseFailure => [text("Parse failure")]
   | TypDoesNotEnd => [text(Haz3lcore.ErrorPrint.type_does_not_end)]
+  | TypOnlyItself(name) => [text(Haz3lcore.ErrorPrint.only_itself(name))]
   | TypEntryDependsOnItself(ty) =>
     entry_depends_on_itself(t => view_type(t), ty)
   | TypWantProduct(ty) =>
@@ -994,6 +986,7 @@ let exp_mark_err_view =
           TypDotOnType(_) |
           TypWantModule(_) |
           TypEntryDependsOnItself(_) |
+          TypOnlyItself(_) |
           TypDoesNotEnd |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
@@ -1169,6 +1162,7 @@ let exp_mark_err_view =
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -1413,6 +1407,7 @@ let mod_view =
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      TypOnlyItself(_) |
       TypDoesNotEnd |
       HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
@@ -1521,6 +1516,8 @@ let tpat_view =
           code("a"),
         ])
       | TPatNotAVar(Other) => div_err([text("Expected an alias")])
+      | TypOnlyItself(name) =>
+        div_err([text(Haz3lcore.ErrorPrint.only_itself(name))])
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
           text("Can't shadow base type"),
@@ -1718,6 +1715,7 @@ let label_info_view =
       SigDuplicateMember(_) |
       ExpectedSignatureName |
       TypEntryDependsOnItself(_) |
+      TypOnlyItself(_) |
       TypDoesNotEnd |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
@@ -1807,6 +1805,7 @@ let sig_view =
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      TypOnlyItself(_) |
       TypDoesNotEnd |
       HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
@@ -1879,6 +1878,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
+      TypOnlyItself(_) |
       TypDoesNotEnd |
       HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
@@ -1938,7 +1938,7 @@ let view_of_info =
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
           when globals.settings.core.display_warnings && !Info.is_error(ci) => [
-          warning_view(~globals, ~in_sidebar=false, warnings),
+          warning_view(~in_sidebar=false, warnings),
         ]
       | []
       | [_, ..._] => []

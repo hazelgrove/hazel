@@ -1414,7 +1414,7 @@ let check_recorded = (m, info: Info.typ) => {
 
 let deferred_entry =
   Alcotest.test_case(
-    "Deferred calls distinguish a loop from an unknown after an error",
+    "A deferred call of a type that is being defined takes what it leaves open",
     `Quick,
     () => {
       let check = (marks, src) => {
@@ -1427,18 +1427,18 @@ let deferred_entry =
         );
         List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
       };
-      /* On a loop each row consumes the slots left by the previous
-         one. Once filled, the loop can defer another row. */
+      /* What S takes is not known when its calls are read, but a call takes as
+         many as it leaves open, and S as many as its last one does. */
       List.iter(
         [
           "module M1 = { type N2(a) = (rec S -> S(_, Int)(Int)(Int, Int, _)(_, _)); type N3(c, a) = c } in 0",
           "type A = rec S -> S(_)(_, _) in 0",
           "type A = A(_, _)(_) in 0",
           "let x : (rec S -> S(_, _)(Int, _)(Int, Int)) = ? in 0",
+          "type A = rec S -> S(_, _)(Int, _)(Int)(_) in 0",
         ],
         ~f=check(["Type parameter application: TypParamApplyArityMismatch"]),
       );
-      check([], "type A = rec S -> S(_, _)(Int, _)(Int)(_) in 0");
       /* The first definition is bound while the errors are recorded. Its
          unbound u is not the binder of the same name further in. */
       let errors = binder =>
@@ -1454,13 +1454,21 @@ let deferred_entry =
         errors("v"),
         errors("u"),
       );
+      /* What is only itself is unknown, and so is a call of it. */
       List.iter(
         [
           "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self..x))..y = ? in 0",
-          "type D = rec R -> R in let x : (rec S -> (y=[S..x], x=D(_)))..y = ? in 0",
           "let x : (rec S -> (x=(rec R -> R)(_), y=S..x, z=S..y))..z = ? in 0",
         ],
-        ~f=check(["Type parameter application: TypKindMismatch"]),
+        ~f=
+          check([
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+          ]),
+      );
+      check(
+        ["Recursive type: TypOnlyItself"],
+        "type D = rec R -> R in let x : (rec S -> (y=[S..x], x=D(_)))..y = ? in 0",
       );
       List.iter(
         [
@@ -1826,7 +1834,7 @@ let recursive_entries =
         "type A = (a=(b=A))..a..b..c in 1",
         ["Type variable: TypWantProduct"],
       ),
-      ("type A = (a=A)..a in 1", []),
+      ("type A = (a=A)..a in 1", ["Type alias: TypOnlyItself"]),
       ("type A = (a=Int, b=[A]) in 1", []),
       ("type A = (a=(b=Int, c=A))..a..b in 1", []),
       ("type A = (a=A)..c..d in 1", ["Label: InvalidLabel"]),
@@ -2586,7 +2594,7 @@ let tests = (
         ),
         (
           "fun (m:rec X -> rec Y -> X) -> (1:m.T)",
-          ["Module reference: TypWantModule"],
+          ["Recursive type: TypOnlyItself"],
         ),
         (
           "fun (m:rec X -> rec Y -> (T=Int)) -> (1:m.T)",
@@ -2638,7 +2646,11 @@ let tests = (
         ),
         (
           "type V = (rec R -> R)(_, Option) in 0",
-          ["Type variable: TypKindMismatch"],
+          [
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+            "Type variable: TypKindMismatch",
+          ],
         ),
       ],
     ),
@@ -2660,19 +2672,19 @@ let tests = (
       ],
     ),
     check_type_errors(
-      "A loop through more or fewer arguments still has no entries",
+      "A type that is only itself at more or fewer arguments is one error",
       [
         (
           "type X = X(Int) in let x : X ... (a=Int) = ? in x",
-          ["Type variable: TypWantProduct"],
+          ["Type alias: TypOnlyItself"],
         ),
         (
           "type X(t) = X(t)(Int) in let x : X(Int)..a = ? in x",
-          ["Type parameter application: TypWantProduct"],
+          ["Parameterized type alias: TypOnlyItself"],
         ),
         (
           "type X = abs a -> X in let x : X(Int)..a = ? in x",
-          ["Type parameter application: TypWantProduct"],
+          ["Type alias: TypOnlyItself"],
         ),
       ],
     ),
@@ -2681,7 +2693,7 @@ let tests = (
       [
         (
           "type First(a,b) = a in type A = (x=rec S -> First(S,A..x), y=A..x) in 1 : A..y",
-          ["Number literal: ExpectationMismatch"],
+          ["Recursive type: TypOnlyItself"],
         ),
         (
           "type First(a,b) = a in type A = (x=rec S -> First(A..x,S)) in 1",
@@ -2698,11 +2710,11 @@ let tests = (
       [
         (
           "type A = rec B -> A in let x : A ... (z=Int) = ? in x",
-          ["Type variable: TypWantProduct"],
+          ["Type alias: TypOnlyItself"],
         ),
         (
           "type A(t) = rec B -> A([t]) in let x : A(Int)..z = ? in x",
-          ["Type parameter application: TypWantProduct"],
+          ["Parameterized type alias: TypOnlyItself"],
         ),
         (
           "type A = (x=rec S -> A..x) in let x : A..x ... (z=Int) = ? in x",
@@ -2710,7 +2722,7 @@ let tests = (
         ),
         (
           "type A = (x=rec S -> rec U -> S, y=A..x) in 1 : A..y",
-          ["Number literal: ExpectationMismatch"],
+          ["Recursive type: TypOnlyItself"],
         ),
         (
           "type A = rec S -> (x=Int, y=A..x, z=[S]) in true : (A ... (w=Int))..y",
@@ -3013,38 +3025,6 @@ let tests = (
           [
             "Expecting type Int but got inconsistent type (A..x, x=Int, c=Bool)",
           ],
-        );
-      },
-    ),
-    Alcotest.test_case(
-      "Deferred loop application reports TypeFunction in AnyKindExpected position",
-      `Quick,
-      () => {
-        let m =
-          statics(
-            Test_Statics_ParameterizedTypes.parse_menhir_exp(
-              "type F = (rec R -> R)(_) in 0",
-            ),
-          );
-        Alcotest.(check(bool))(
-          "(rec R -> R)(_) is a TypeFunction",
-          true,
-          types_in(m)
-          |> List.exists(~f=(info: Info.typ) =>
-               switch (info.user_term.term, info.message) {
-               | (
-                   TypParamAp(_),
-                   Some(
-                     Message.TypOk(
-                       Message.TypeFunction(_, Arrow([Type], Unknown)),
-                     ),
-                   ),
-                 ) =>
-                 true
-               /* Only the deferred application is checked here. */
-               | _ => false
-               }
-             ),
         );
       },
     ),

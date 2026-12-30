@@ -526,7 +526,6 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("expects", TypExpectation.show(info.expects)),
       field_str("typ_kind", TypKind.to_string(info.typ_kind)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -539,7 +538,6 @@ let tpat_view = (~globals, ~raw, info: Info.tpat): list(Node.t) =>
       field_str("ancestors", ancestors_str(info.ancestors)),
       field_any(~globals, ~raw, "user_term", TPat(info.user_term)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );

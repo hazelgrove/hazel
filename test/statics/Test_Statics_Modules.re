@@ -2959,13 +2959,13 @@ f({ let x = 1; type x = { type U = Bool } })(true)|},
     Some(bool()),
   );
 
-/* `type T = T` is read as `rec T -> T`; unrolling it makes no progress. */
+/* `type T = T` is an error, and T is unknown. */
 let test_self_looping_type_member_is_a_mismatch =
   has_mark_test(
-    "A self-looping type member checked against a signature is a mismatch",
+    "A type member that is only itself is an error, and fits any type",
     {|let g = fun (m : { type T = T; let v : T }) -> (m.v : { let q : Int }) in g|},
     fun
-    | Language.Mark.ExpectationMismatch(_) => true
+    | Language.Mark.TypOnlyItself("T") => true
     | _ => false,
   );
 
@@ -5660,7 +5660,7 @@ let test_path_root_by_namespace =
         ),
         (
           {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
-          [],
+          ["TypOnlyItself"],
         ),
         (
           {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m..T } in fun (s : S) -> s.x + 1|},
@@ -5675,8 +5675,7 @@ let test_path_root_by_namespace =
           {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
           [],
         ),
-        /* The bare recursive type has no entries. */
-        ({|type S = { type M = M; let x : M..T } in 1|}, ["TypWantProduct"]),
+        ({|type S = { type M = M; let x : M..T } in 1|}, ["TypOnlyItself"]),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(

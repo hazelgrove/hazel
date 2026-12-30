@@ -172,6 +172,9 @@ type t =
       typ: Typ.t,
     })
   | TypEntryDependsOnItself(Typ.t)
+  /* On the name of a definition, or a `rec`, by its variable: it leads only back
+     to itself, so it is no type. */
+  | TypOnlyItself(string)
   /* A type that unfolding it did not come to the end of (Unfolding), so it
      counts as unknown. On whatever asked for its definition. */
   | TypDoesNotEnd
@@ -270,6 +273,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypDoesNotEnd
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp

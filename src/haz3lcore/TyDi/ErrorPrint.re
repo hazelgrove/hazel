@@ -1,3 +1,8 @@
+let only_itself = name =>
+  "The type "
+  ++ name
+  ++ " is only defined as itself. For a type without values, write "
+  ++ Language.BaseAtom.void_token;
 let type_does_not_end = "This type does not come to an end";
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
 let constructor_path = "A constructor needs a module path. Give the module a name first.";
@@ -590,6 +595,7 @@ let core_mark_string =
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -704,6 +710,7 @@ let exp_mark_to_string =
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -792,6 +799,7 @@ let typ_mark_string =
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypDoesNotEnd => type_does_not_end
+  | TypOnlyItself(name) => only_itself(name)
   | TypEntryDependsOnItself(ty) =>
     prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
   | TypWantProduct(ty) =>
@@ -922,6 +930,7 @@ let sig_mark_string: Mark.t => string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypDoesNotEnd
   | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
@@ -947,6 +956,7 @@ let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
+  | TypOnlyItself(name) => only_itself(name)
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
   | TPatParamNotAtAliasHead(name) =>

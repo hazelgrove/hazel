@@ -155,6 +155,7 @@ type t =
       typ: Typ.t,
     })
   | TypEntryDependsOnItself(Typ.t)
+  | TypOnlyItself(string)
   /* A type that unfolding it did not come to the end of (Unfolding), so it
      counts as unknown. On whatever asked for its definition. */
   | TypDoesNotEnd

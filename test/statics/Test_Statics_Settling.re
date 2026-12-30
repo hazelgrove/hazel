@@ -1166,10 +1166,10 @@ let tests = (
     ),
     marks_by_sort(
       "A recursive type whose binder is named after a base type is marked whole",
-      "let x : rec u -> u = (? : rec Int -> Int) in x",
+      "let x : rec u -> [u] = (? : rec Int -> Int) in x",
       [
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type rec u -> u but got inconsistent type rec Int -> Int",
+        "Typ: Expecting type rec u -> [u] but got inconsistent type rec Int -> Int",
       ],
     ),
     one_mark_on_typ(

@@ -1,39 +1,55 @@
-type t = Annotated.t(term, IdTagged.IdTag.t)
-and term =
+module Typ = TermBase.Typ;
+
+type t = {
+  id: int,
+  typ: Typ.t,
+  form,
+  around: list(binder),
+  mutable busy: bool,
+}
+and form =
   | Unknown(TermBase.type_provenance)
   | Atom(Atom.cls)
   | DrvQuoteTy(DrvSort.t)
   | Label(string)
-  | Var(TyVar.t)
+  | Name(TyVar.t)
+  | Param(int, int)
+  | Again(int, definition)
+  | Own(int, string)
+  | Outside(int, Grammar.member_root)
   | List(t)
   | Arrow(t, t)
-  | Prod(list(entry))
+  | Prod(list(entry(t)))
   | Sum(ConstructorMap.ordered(t))
-  | Abs(list(TPat.t), t)
-  | Poly(list(TPat.t), t)
-  | Rec(TPat.t, t)
+  | Abs(option(int), t)
+  | Poly(option(int), t)
+  | Rec(definition)
   | Apply(t, list(t))
   | Project(t, string)
   | Extend(t, t)
   | Sig(signature)
-  | Member(owner, string)
+  | Member(path, string)
   | Type_of(path)
-and entry = {
-  value: TupleEntry.t(t),
+and entry('a) = {
+  value: TupleEntry.t('a),
   closed: bool,
 }
+and definition = {
+  binder: TPat.t,
+  body: Lazy.t(t),
+}
 and signature = {
-  members: list(member),
+  members: list((string, member)),
   holes: Sig.holes,
   mentions: list(t),
 }
 and member =
-  | Value(string, Id.t, t)
-  | Manifest(string, Id.t, t)
-  | Abstract(string, list(TPat.t))
-and owner =
-  | Around(int)
-  | At(path)
+  | Value(t)
+  | Manifest(definition)
+  | Abstract(int)
+and binder =
+  | Params(int)
+  | Members(Lazy.t(t))
 and path =
   | Root(TyVar.t)
   | Sibling(int, string)
@@ -44,64 +60,152 @@ and path =
   | Literal(Atom.t)
   | Unfinished(TermBase.type_provenance);
 
-let is_closed = (entry: TupleEntry.t(Typ.t)) =>
+/* What the names mean at a place in a type. */
+type scope = {
+  binders: list(binder),
+  depth: int,
+  /* What a name is, and how many binders were around it. */
+  names: Ctx.TyVarMap.t((int, named)),
+  /* The signatures around, innermost first, each with its types. */
+  signatures: list((int, list((string, member)))),
+  read: ObjectTable.t(Typ.t, t),
+}
+and named =
+  | A_param(int)
+  | A_definition(definition);
+
+let nowhere = {
+  binders: [],
+  depth: 0,
+  names: Ctx.TyVarMap.empty,
+  signatures: [],
+  read: ObjectTable.create(),
+};
+
+let next = ref(0);
+let make = (scope, typ, form) => {
+  incr(next);
+  {
+    id: next^,
+    typ,
+    form,
+    around: scope.binders,
+    busy: false,
+  };
+};
+
+let is_closed_entry = (entry: TupleEntry.t(Typ.t)) =>
   switch (TupleEntry.type_claim(entry)) {
   | Open => false
   | Closed
   | Written(_) => true
   };
 
+/* How many parameters a binder has, None if it does not say. */
+let count = tp =>
+  TPat.binds_any_number(tp)
+    ? None : Some(List.length(TPat.binders_of(tp)));
+
+let under_params = (scope, tp) => {
+  let binders = TPat.binders_of(tp);
+  {
+    ...scope,
+    binders: [Params(List.length(binders)), ...scope.binders],
+    depth: scope.depth + 1,
+    names:
+      List.foldi(binders, ~init=scope.names, ~f=(i, names, tp) =>
+        switch (TPat.tyvar_of_utpat(tp)) {
+        | Some(x) =>
+          Ctx.TyVarMap.set(names, ~key=x, ~data=(scope.depth, A_param(i)))
+        | None => names
+        }
+      ),
+    read: ObjectTable.create(),
+  };
+};
+
 /* RIGHT, for a closed type: each form has one case, which gives the same type.
-   What a path is made of is read as a path, all else as a type, and the two
-   agree on what they are given, since only a module can stand before a `.`.
+   What a path is made of is read as a path, all else as a type, and only a
+   module can stand before a `.`.
 
-   Every type is gone through once, though it is in many places (TypWalk). What
-   it is read as depends on nothing around it: a sibling is named by how many
-   signatures out it is, and any other name by its binding. So one table holds
-   for good. */
-let read: ObjectTable.t(Typ.t, t) = ObjectTable.create();
-
-let rec of_typ = (ty: Typ.t): t =>
+   Every object is read once in a scope (TypWalk), and one that has no name of
+   the scope in it once for good: it means the same everywhere. */
+let rec read = (scope: scope, ty: Typ.t): t =>
   switch (ty.term) {
   | Parens(inner)
-  | Projector(_, inner) => of_typ(inner)
+  | Projector(_, inner) => read(scope, inner)
   | _ =>
-    ObjectTable.find_or_add(read, ty, () =>
+    let is_free =
+      scope.depth == 0
+      && Ctx.TyVarMap.is_empty(scope.names)
+      || TypWalk.member_depth(ty) <= 0
+      && !
+           List.exists(
+             TypWalk.free_vars(ty),
+             ~f=Ctx.TyVarMap.mem(scope.names),
+           );
+    let scope = is_free ? nowhere : scope;
+    ObjectTable.find_or_add(scope.read, ty, () =>
       switch (TypDeferral.expand_ap(ty)) {
-      | Some(written_out) => of_typ(written_out)
-      | None => {
-          term: of_term(ty),
-          annotation: ty.annotation,
-        }
+      | Some(written_out) => read(scope, written_out)
+      | None => make(scope, ty, form(scope, ty))
       }
-    )
+    );
   }
-and of_term = (ty: Typ.t): term =>
+and form = (scope, ty: Typ.t): form => {
+  let here = read(scope);
   switch (ty.term) {
   | Unknown(p) => Unknown(p)
   | Atom(c) => Atom(c)
   | DrvQuoteTy(s) => DrvQuoteTy(s)
   | Label(l) => Label(l)
-  | Var(x) => Var(x)
-  | List(ty) => List(of_typ(ty))
-  | Arrow(a, b) => Arrow(of_typ(a), of_typ(b))
+  | Var(x) =>
+    switch (Ctx.TyVarMap.find(scope.names, x)) {
+    | Some((depth, A_param(i))) => Param(scope.depth - depth - 1, i)
+    | Some((depth, A_definition(d))) => Again(scope.depth - depth, d)
+    | None => Name(x)
+    }
+  | List(ty) => List(here(ty))
+  | Arrow(a, b) => Arrow(here(a), here(b))
   | Prod(entries) =>
     Prod(
-      List.map(entries, ~f=entry =>
+      List.map(TupleEntry.without_repeated_labels(entries), ~f=entry =>
         {
-          value: TupleEntry.map(of_typ, entry),
-          closed: is_closed(entry),
+          value: TupleEntry.map(here, entry),
+          closed: is_closed_entry(entry),
         }
       ),
     )
-  | Sum(ctrs) => Sum(ConstructorMap.map_preserving(of_typ, ctrs))
-  | TypAbs(tp, body) => Abs(TPat.binders_of(tp), of_typ(body))
-  | Poly(tp, body) => Poly(TPat.binders_of(tp), of_typ(body))
-  | Rec(tp, body) => Rec(tp, of_typ(body))
-  | TypParamAp(fn, arg) => Apply(of_typ(fn), of_slots(arg))
-  | ProdProjection(ty, label) => project(of_typ(ty), label)
-  | ProdExtension(a, b) => Extend(of_typ(a), of_typ(b))
-  | Sig(Closed(s)) => Sig(of_items(ClosedSig.items(s)))
+  | Sum(ctrs) => Sum(ConstructorMap.map_preserving(here, ctrs))
+  | TypAbs(tp, body) =>
+    Abs(count(tp), read(under_params(scope, tp), body))
+  | Poly(tp, body) => Poly(count(tp), read(under_params(scope, tp), body))
+  | Rec(tp, body) =>
+    let rec definition = {
+      binder: tp,
+      body: lazy(read(Lazy.force(inside), body)),
+    }
+    and inside =
+      lazy(
+        switch (TPat.tyvar_of_utpat(tp)) {
+        | None => scope
+        | Some(x) => {
+            ...scope,
+            names:
+              Ctx.TyVarMap.set(
+                scope.names,
+                ~key=x,
+                ~data=(scope.depth, A_definition(definition)),
+              ),
+            read: ObjectTable.create(),
+          }
+        }
+      );
+    Rec(definition);
+  | TypParamAp(fn, arg) => Apply(here(fn), slots(scope, arg))
+  | ProdProjection(ty, label) => project(here(ty), label)
+  | ProdExtension(a, b) => Extend(here(a), here(b))
+  | Sig(Closed(s)) => signature(scope, ty, ClosedSig.items(s))
   | Sig(Open(_)) =>
     Sig({
       members: [],
@@ -111,94 +215,131 @@ and of_term = (ty: Typ.t): term =>
       },
       mentions: [],
     })
-  | TypeMember({ up, root: TypeRoot(name) }) => Member(Around(up), name)
+  | TypeMember({ up, root: TypeRoot(name) as root }) =>
+    switch (List.nth(scope.signatures, up)) {
+    | None => Outside(up - List.length(scope.signatures), root)
+    | Some((depth, types)) =>
+      switch (List.Assoc.find(types, name, ~equal=String.equal)) {
+      | Some(Manifest(d)) => Again(scope.depth - depth - 1, d)
+      | Some(Abstract(_)) => Own(scope.depth - depth - 1, name)
+      /* Nothing declares it. */
+      | Some(Value(_))
+      | None => Unknown(Internal)
+      }
+    }
   | Path(Select(owner, TypeStep, label)) =>
-    switch (path(owner), Label.name(label)) {
-    | (Some(p), Some(name)) => Member(At(p), name)
+    switch (path(scope, owner), Label.name(label)) {
+    | (Some(p), Some(name)) => Member(p, name)
     | (Some(_), None) => Unknown(Hole(EmptyHole))
-    | (None, _) => project(of_typ(owner), label)
+    | (None, _) => project(here(owner), label)
     }
   | TypeMember({ root: ValueRoot(_), _ })
   | Path(
       Select(_, ModuleStep, _) | Call(_) | Instantiate(_) | Narrow(_) |
       Literal(_),
     ) =>
-    Option.value_map(path(ty), ~default=Unknown(Internal), ~f=p =>
-      Type_of(p)
-    )
+    switch (path(scope, ty)) {
+    | Some(p) => Type_of(p)
+    | None => Unknown(Internal)
+    }
   /* A group of arguments, or one left out, where no type function takes it. */
   | TypTuple(_)
   | Deferral => Unknown(Hole(EmptyHole))
   | Parens(ty)
-  | Projector(_, ty) => of_term(ty)
-  }
-and of_slots = arg => List.map(TypDeferral.slots(arg), ~f=of_typ)
-and project = (ty, label): term =>
+  | Projector(_, ty) => form(scope, ty)
+  };
+}
+and slots = (scope, arg) =>
+  List.map(TypDeferral.slots(arg), ~f=read(scope))
+and project = (ty, label): form =>
   switch (Label.name(label)) {
   | Some(name) => Project(ty, name)
   | None => Unknown(Hole(EmptyHole))
   }
-and of_items = (items: list(Sig.t)): signature => {
-  members:
-    List.filter_map(items, ~f=item =>
-      Sig.member_of_item(item)
-      |> Option.map(~f=(member: Sig.member) =>
-           switch (member) {
-           | Val(x, ty) =>
-             let id =
-               Option.value_map(
-                 Sig.declared_value(item),
-                 ~default=Id.invalid,
-                 ~f=snd,
-               );
-             Value(x, id, of_typ(ty));
-           | TypeManifest(name, ty) =>
-             Manifest(name, named_at(item), of_typ(ty))
-           | TypeAbstract(name, params) => Abstract(name, params)
-           }
-         )
-    ),
-  holes: Sig.holes(items),
-  mentions:
-    List.concat_map(items, ~f=item =>
-      switch (item.term) {
-      | SigHole(_, args) => of_slots(args)
-      | SigLet(_)
-      | SigType(_)
-      | SigModule(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => []
-      }
-    ),
+/* The first item of a name and kind is the member. */
+and signature = (scope, ty, items): form => {
+  let rec whole = lazy(make(scope, ty, Sig(Lazy.force(it))))
+  and types =
+    lazy(
+      List.filter_map(items, ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(TypeManifest(name, def)) =>
+          let binder =
+            switch (item.term) {
+            | SigType(tp, _) => tp
+            /* It declares a type. */
+            | _ => TPat.fresh(EmptyHole)
+            };
+          Some((
+            name,
+            Manifest({
+              binder,
+              body: lazy(read(Lazy.force(inside), def)),
+            }),
+          ));
+        | Some(TypeAbstract(name, params)) =>
+          Some((name, Abstract(List.length(params))))
+        | Some(Val(_))
+        | None => None
+        }
+      )
+    )
+  and inside =
+    lazy({
+      ...scope,
+      binders: [Members(whole), ...scope.binders],
+      depth: scope.depth + 1,
+      signatures: [(scope.depth, Lazy.force(types)), ...scope.signatures],
+      read: ObjectTable.create(),
+    })
+  and it =
+    lazy({
+      members:
+        Lazy.force(types)
+        @ List.filter_map(items, ~f=item =>
+            switch (Sig.member_of_item(item)) {
+            | Some(Val(name, ty)) =>
+              Some((name, Value(read(Lazy.force(inside), ty))))
+            | Some(TypeManifest(_) | TypeAbstract(_))
+            | None => None
+            }
+          ),
+      holes: Sig.holes(items),
+      mentions:
+        List.concat_map(items, ~f=item =>
+          switch (item.term) {
+          | SigHole(_, args) => slots(Lazy.force(inside), args)
+          | SigLet(_)
+          | SigType(_)
+          | SigModule(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => []
+          }
+        ),
+    });
+  Sig(Lazy.force(it));
 }
-and named_at = (item: Sig.t) =>
-  switch (item.term) {
-  | SigType(tp, _) => TPat.rep_id(tp)
-  | SigLet(_)
-  | SigModule(_)
-  | SigHole(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Id.invalid
-  }
 /* None if it is no module. */
-and path = (ty: Typ.t): option(path) =>
+and path = (scope, ty: Typ.t): option(path) => {
+  let here = path(scope);
   switch (ty.term) {
   | Parens(ty)
-  | Projector(_, ty) => path(ty)
+  | Projector(_, ty) => here(ty)
   | Var(x) => Some(Root(x))
-  | TypeMember({ up, root: ValueRoot(name) }) => Some(Sibling(up, name))
+  | TypeMember({ up, root: ValueRoot(name) }) =>
+    List.nth(scope.signatures, up)
+    |> Option.map(~f=((depth, _)) => Sibling(scope.depth - depth - 1, name))
   | Path(Select(p, ModuleStep, label)) =>
-    Option.map2(path(p), Label.name(label), ~f=(p, name) =>
+    Option.map2(here(p), Label.name(label), ~f=(p, name) =>
       Select(p, name)
     )
   | Path(Call(f, x)) =>
-    Option.map2(path(f), path(x), ~f=(f, x) => Call(f, x))
+    Option.map2(here(f), here(x), ~f=(f, x) => Call(f, x))
   | Path(Instantiate(p, args)) =>
-    Option.map(path(p), ~f=p => Instantiate(p, of_slots(args)))
+    Option.map(here(p), ~f=p => Instantiate(p, slots(scope, args)))
   | Path(Narrow(p, s)) =>
-    Option.map(path(p), ~f=p => Narrow(p, of_typ(s)))
+    Option.map(here(p), ~f=p => Narrow(p, read(scope, s)))
   | Path(Literal(a)) => Some(Literal(a))
   | Unknown(p) => Some(Unfinished(p))
   | TypeMember({ root: TypeRoot(_), _ })
@@ -220,98 +361,25 @@ and path = (ty: Typ.t): option(path) =>
   | ProdExtension(_)
   | Sig(_) => None
   };
+};
 
-let binder = (binders: list(TPat.t)): TPat.t =>
-  switch (binders) {
-  | [one] => one
-  | _ => TPat.fresh(Tuple(binders))
-  };
-let label = name => Label.temp(Label(name));
+let of_typ = read(nowhere);
 
-let written: ObjectTable.t(t, Typ.t) = ObjectTable.create();
-
-let rec to_typ = (ty: t): Typ.t =>
-  ObjectTable.find_or_add(written, ty, () =>
-    {
-      term: to_term(ty.term),
-      annotation: ty.annotation,
+let is_value =
+  fun
+  | Value(_) => true
+  | Manifest(_)
+  | Abstract(_) => false;
+let type_member = ({ members, _ }: signature, name) =>
+  List.find_map(members, ~f=((name', member)) =>
+    String.equal(name, name') && !is_value(member) ? Some(member) : None
+  );
+let value_member = ({ members, _ }: signature, name) =>
+  List.find_map(members, ~f=((name', member)) =>
+    switch (member) {
+    | Value(ty) when String.equal(name, name') => Some(ty)
+    | Value(_)
+    | Manifest(_)
+    | Abstract(_) => None
     }
-  )
-and to_term = (term: term): Typ.term =>
-  switch (term) {
-  | Unknown(p) => Unknown(p)
-  | Atom(c) => Atom(c)
-  | DrvQuoteTy(s) => DrvQuoteTy(s)
-  | Label(l) => Label(l)
-  | Var(x) => Var(x)
-  | List(ty) => List(to_typ(ty))
-  | Arrow(a, b) => Arrow(to_typ(a), to_typ(b))
-  | Prod(entries) =>
-    Prod(
-      List.map(entries, ~f=({ value, closed }) =>
-        TupleEntry.map(to_typ, value) |> TupleEntry.close_type_if(closed)
-      ),
-    )
-  | Sum(ctrs) => Sum(ConstructorMap.map_preserving(to_typ, ctrs))
-  | Abs(binders, body) => TypAbs(binder(binders), to_typ(body))
-  | Poly(binders, body) => Poly(binder(binders), to_typ(body))
-  | Rec(tp, body) => Rec(tp, to_typ(body))
-  | Apply(fn, args) => TypParamAp(to_typ(fn), to_slots(args))
-  | Project(ty, name) => ProdProjection(to_typ(ty), label(name))
-  | Extend(a, b) => ProdExtension(to_typ(a), to_typ(b))
-  | Sig(s) => Sig(Closed(ClosedSig.of_items(to_items(s))))
-  | Member(Around(up), name) =>
-    TypeMember({
-      up,
-      root: TypeRoot(name),
-    })
-  | Member(At(p), name) => Path(Select(of_path(p), TypeStep, label(name)))
-  | Type_of(p) => of_path(p).term
-  }
-and to_slots = (args: list(t)): Typ.t =>
-  switch (args) {
-  | [arg] => to_typ(arg)
-  | _ => Typ.temp(TypTuple(List.map(args, ~f=to_typ)))
-  }
-and to_items = ({ members, holes, mentions }): list(Sig.t) =>
-  List.map(
-    members,
-    ~f=
-      fun
-      | Value(name, id, ty) => {
-          let item = Token.is_ctr(name) ? Sig.module_item : Sig.val_item;
-          item(~id, name, to_typ(ty));
-        }
-      | Manifest(name, id, ty) => Sig.type_item(~id, name, to_typ(ty))
-      | Abstract(name, params) =>
-        Sig.item_of_member(TypeAbstract(name, params)),
-  )
-  @ (
-    switch (mentions) {
-    | [] => Sig.common_holes(holes, holes)
-    | [_, ..._] => [
-        Sig.temp(
-          SigHole([], Typ.temp(TypTuple(List.map(mentions, ~f=to_typ)))),
-        ),
-      ]
-    }
-  )
-and of_path = (p: path): Typ.t =>
-  switch (p) {
-  | Root(x) => Typ.temp(Var(x))
-  | Sibling(up, name) =>
-    Typ.temp(
-      TypeMember({
-        up,
-        root: ValueRoot(name),
-      }),
-    )
-  | Unfinished(p) => Typ.temp(Unknown(p))
-  | Select(p, name) =>
-    Typ.temp(Path(Select(of_path(p), ModuleStep, label(name))))
-  | Call(f, x) => Typ.temp(Path(Call(of_path(f), of_path(x))))
-  | Instantiate(p, args) =>
-    Typ.temp(Path(Instantiate(of_path(p), to_slots(args))))
-  | Narrow(p, s) => Typ.temp(Path(Narrow(of_path(p), to_typ(s))))
-  | Literal(a) => Typ.temp(Path(Literal(a)))
-  };
+  );

@@ -1,3 +1,4 @@
+let only_itself: string => string;
 let type_does_not_end: string;
 let want_path: string;
 let constructor_path: string;

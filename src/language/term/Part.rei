@@ -1,63 +1,88 @@
 /* Types that have been read. What decides whether two types are equal, or what
    a type needs, asks this syntax and not Typ's, which is for what is written,
-   shown and run. Two things hold of it by its make:
+   shown and run. Three things hold of it by its make:
 
    - Types and paths are two sorts. A type has a path in it only as the owner
      of a member, so nothing that goes through types can take a part of a path
      for a type and reduce it.
-   - No type is a signature that nobody has read. In a signature here a sibling
-     is always named by where it is. */
+   - No type is a signature that nobody has read.
+   - A name that is bound in the type is where its binder is, and not a name.
+     So a program has finitely many parts, each one object, and an argument is
+     put in without copying any of them (Definition). */
 
-type t = Annotated.t(term, IdTagged.IdTag.t)
-and term =
+/* A part of a type, as it is written. [around]: what binds the names in it,
+   innermost first; none if it has none of them. */
+type t = {
+  id: int,
+  typ: TermBase.Typ.t,
+  form,
+  around: list(binder),
+  /* Whether its head is being looked for (Definition). */
+  mutable busy: bool,
+}
+and form =
   | Unknown(TermBase.type_provenance)
   | Atom(Atom.cls)
   | DrvQuoteTy(DrvSort.t)
   /* The type of a backtick label. */
   | Label(string)
-  | Var(TyVar.t)
+  /* What is not bound in the type: an alias or a type variable. */
+  | Name(TyVar.t)
+  /* A parameter: how many binders further out, and its place there. */
+  | Param(int, int)
+  /* The definition around it, or the one of a sibling, by its name. Its body
+     is inside of as many binders fewer. */
+  | Again(int, definition)
+  /* A sibling without a definition, `T` beside `type T`. */
+  | Own(int, string)
+  /* One of a signature that is not in the type. */
+  | Outside(int, Grammar.member_root)
   | List(t)
   | Arrow(t, t)
-  | Prod(list(entry))
+  | Prod(list(entry(t)))
   | Sum(ConstructorMap.ordered(t))
   /* `abs`, `poly` and an application take their binders and arguments
-     together, as many as were written together. A `_` for an argument is
-     written out as the function that it makes. */
-  | Abs(list(TPat.t), t)
-  | Poly(list(TPat.t), t)
-  | Rec(TPat.t, t)
+     together, as many as were written together; None if that is a hole. A `_`
+     for an argument is written out as the function that it makes. */
+  | Abs(option(int), t)
+  | Poly(option(int), t)
+  | Rec(definition)
   | Apply(t, list(t))
   /* `e..l`, for a type e. */
   | Project(t, string)
   | Extend(t, t)
   | Sig(signature)
   /* `P.T` */
-  | Member(owner, string)
-  /* What the module at a path has for its type. Reading a signature leaves it
-     before `..`, where the signature of a sibling mentions itself. */
+  | Member(path, string)
+  /* What the module at a path has for its type. */
   | Type_of(path)
 /* In `(?, x)` the first entry can still take a label, in `((?), x)` it
    cannot. Parentheses count nowhere else, and are gone here. */
-and entry = {
-  value: TupleEntry.t(t),
+and entry('a) = {
+  value: TupleEntry.t('a),
   closed: bool,
 }
+and definition = {
+  binder: TPat.t,
+  body: Lazy.t(t),
+}
 and signature = {
-  members: list(member),
+  /* The types first. */
+  members: list((string, member)),
   /* What its holes could still be filled with, and the types that a filling
      could name. */
   holes: Sig.holes,
   mentions: list(t),
 }
 and member =
-  /* The id of the pattern that names it, if the program has one. */
-  | Value(string, Id.t, t)
-  | Manifest(string, Id.t, t)
-  | Abstract(string, list(TPat.t))
-and owner =
-  /* The signature that many signatures further out: `T` beside `type T`. */
-  | Around(int)
-  | At(path)
+  | Value(t)
+  | Manifest(definition)
+  /* With so many parameters. */
+  | Abstract(int)
+and binder =
+  | Params(int)
+  /* The signature that it is in. */
+  | Members(Lazy.t(t))
 and path =
   | Root(TyVar.t)
   | Sibling(int, string)
@@ -71,13 +96,13 @@ and path =
   | Unfinished(TermBase.type_provenance);
 
 /* The type that [ty] is, its names resolved and its signatures closed. In a
-   program ask [TypeDecl.part], which does that first.
+   program ask [TypeDecl.part], which does that first. One object for one, for
+   good, so what is found of a part can be kept with it.
 
    It always answers. What is no type, as a `_` or a module, is `?`. So is each
    member of a signature that is not closed. */
-let of_typ: Typ.t => t;
+let of_typ: TermBase.Typ.t => t;
 
-/* A type that [of_typ] gives this for: without the parentheses and the
-   projectors that it was written with. The items of a signature that name
-   nothing come last. */
-let to_typ: t => Typ.t;
+let is_value: member => bool;
+let type_member: (signature, string) => option(member);
+let value_member: (signature, string) => option(t);

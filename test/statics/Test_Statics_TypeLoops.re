@@ -3,14 +3,14 @@ open Test_Statics_Prelude;
 
 let parse_menhir_exp = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
-/* Recursive types and the loops among them (Typ.non_contractive), over
-   random chains of aliases
+/* Recursive types, and definitions that only lead back to themselves, which are
+   `?` (Definition.is_contractive), over random chains of aliases
 
      type A0(t, u) = … in type A1(t, u) = … in …
 
    whose definitions may be a parameter, a type former, a projection, or an
-   application of an earlier alias or of the alias itself. Many are loops, and
-   none contains a hole. */
+   application of an earlier alias or of the alias itself. Many are not
+   contractive. No hole is written. */
 
 let alias = Printf.sprintf("A%d");
 
@@ -66,16 +66,20 @@ let source = ({ aliases, left, right }) =>
     [left, right, "Int", "Bool", "String"] |> String.concat(~sep=", "),
   );
 
-let make = (name, prop) =>
+let make = (~contractive=false, name, prop) =>
   QuickAndSlow.law(
     ~quick=30,
     ~count=500,
     name,
     QCheck.make(chain, ~print=source),
     c => {
+      let infos = statics_unchecked(parse_menhir_exp(source(c)));
+      if (contractive) {
+        QCheck.assume(List.is_empty(errors(infos)));
+      };
       let { ctx, ana, _ }: Info.exp =
         info_where(
-          statics_unchecked(parse_menhir_exp(source(c))),
+          infos,
           fun
           | EmptyHole => true
           /* Only the hole is sought. */
@@ -183,7 +187,8 @@ let exposed =
          the type it projects from. */
       ignore(Typ.normalize(ctx, ty): Typ.t);
       switch (Typ.unfold_recursive(ctx, ty)) {
-      | None => Option.is_some(Typ.non_contractive(ctx, ty))
+      /* Every type that is read has a head. */
+      | None => false
       | Some(shape) =>
         Option.is_none(Typ.recursive_head(shape))
         && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
@@ -238,7 +243,8 @@ let module_chain = n =>
        n,
      );
 
-/* A type function that gives itself, so that it takes arguments without end. */
+/* A type function that gives itself, so that it takes arguments without end. It
+   is an error, and unknown. */
 let endless = [
   "type T = abs a -> T in let x : T(Int) = ? in x",
   "type T(a) = abs b -> T(a) in let x : T(Int)(Bool) = ? in x",
@@ -508,9 +514,7 @@ let x : mk(1).T = mk(1).cur in x|},
       )
     ),
     Alcotest.test_case(
-      "a type function that gives itself is compared in finite time",
-      `Quick,
-      () =>
+      "a type function that gives itself is unknown", `Quick, () =>
       List.iter(
         endless,
         ~f=src => {
@@ -518,7 +522,7 @@ let x : mk(1).T = mk(1).cur in x|},
           Alcotest.check(
             Alcotest.bool,
             src,
-            false,
+            true,
             Typ.is_consistent(ctx, ty, Atom(Int) |> Typ.temp),
           );
         },
@@ -614,18 +618,14 @@ let x : mk(1).T = mk(1).cur in x|},
   @ List.concat([
       /* So `x : T` cannot carry a value from one base type to another. */
       make(
+        ~contractive=true,
         "a type without holes is consistent with at most one base type",
         (ctx, left, _, bases) =>
         List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
       ),
       exposed,
-      make(
-        "a loop has no unrolling, and any other type has one",
-        (ctx, left, _, _) =>
-        Bool.equal(
-          Option.is_some(Typ.non_contractive(ctx, left)),
-          Option.is_none(Typ.unfold_recursive(ctx, left)),
-        )
+      make("every type that is read has a head", (ctx, left, _, _) =>
+        Option.is_some(Typ.unfold_recursive(ctx, left))
       ),
       make("consistency is symmetric", (ctx, left, right, _) =>
         Bool.equal(

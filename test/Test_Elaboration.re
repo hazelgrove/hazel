@@ -1227,11 +1227,10 @@ in 1|},
     ),
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
-    test_case(
-      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+    test_case("A type that is only an alias of itself is unknown", `Quick, () =>
       alco_check(
-        "(()) @< (rec x -> x) >",
-        parse_exp("(()) @< (rec x -> x) >"),
+        "(()) @< ? >",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Internal))),
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
       )
     ),
