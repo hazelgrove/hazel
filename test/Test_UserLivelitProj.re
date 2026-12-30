@@ -1220,6 +1220,22 @@ let foreign_tests = {
         ForeignStore.set("q-labels", int(10));
         read(q, 10);
         read(alias, 10);
+        read(
+          "type Live(a) = Query(a) in let q : Live("
+          ++ answer
+          ++ ") = "
+          ++ record
+          ++ " in ",
+          10,
+        );
+        read(
+          "type A = Query("
+          ++ answer
+          ++ ") in type B = A in type C = B in type D = C in type E = D in type F = E in type G = F in type H = G in type I = H in let q : I = "
+          ++ record
+          ++ " in ",
+          10,
+        );
         check(
           P.dhexp_typ,
           "ordinary record still exposes its own fields",

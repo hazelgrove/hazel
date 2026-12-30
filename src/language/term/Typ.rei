@@ -581,6 +581,8 @@ let weak_head_normalize:
   (
     ~rec_counter: int=?,
     ~apply: bool=?,
+    /* Keep selected alias heads visible through beta reduction. */
+    ~expand: TyVar.t => bool=?,
     ~recursive_names: bool=?,
     ~on_variable: unit => unit=?,
     ~forms: normal_forms=?,

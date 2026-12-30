@@ -40,22 +40,20 @@ let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
     | Some(_) => Some(v)
     | None => Ctx.lookup_in_term(ctx, v)
     };
-  let rec go = (depth: int, t: Typ.t): option(Typ.t) =>
-    switch (Typ.term_of(t)) {
-    | Parens(t) => go(depth, t)
-    | TypParamAp({ term: Var(v), _ }, arg) =>
-      switch (resolved(v)) {
-      | Some(v) when is_query(v) => Some(arg)
-      | Some(_)
-      | None => None
-      }
-    /* a program's alias of a query type, a few deep */
-    | Var(v) when depth < 8 =>
-      Option.bind(Ctx.lookup_alias(ctx, v), ~f=go(depth + 1))
-    /* Any other type is not Query(T) as written. */
-    | _ => None
+  let builtin_query = v =>
+    switch (resolved(v)) {
+    | Some(name) => is_query(name)
+    | None => false
     };
-  go(0, ty);
+  /* Reduce aliases and applications, keeping Query itself opaque so the
+     descriptor and the answer remain distinct. */
+  let head =
+    Typ.weak_head_normalize(~expand=v => !builtin_query(v), ctx, ty);
+  switch (Typ.term_of(head)) {
+  | TypParamAp({ term: Var(v), _ }, arg) when builtin_query(v) => Some(arg)
+  /* No other head denotes a query. */
+  | _ => None
+  };
 };
 /* (fun %q -> %foreign_query((%q.foreign_ref,
      fun %v -> read(%q.project(%v)), %q.period)))(q),
