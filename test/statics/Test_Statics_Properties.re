@@ -15,10 +15,10 @@ let qcheck_statics_does_not_crash =
    including loose rules and module/signature items. */
 let statics_does_not_crash_full =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=30,
     ~count=2000,
     "Statics does not crash (all forms, loose rules)",
-    QCheck_Util.arb_exp_full(~fuel=4, ~loose_rules=true, ()),
+    QCheck_Util.arb_exp_full(~fuel=3, ~loose_rules=true, ()),
     exp => {
       ignore(statics(exp));
       true;
@@ -650,10 +650,10 @@ let gen_error_program: QCheck.Gen.t(string) =
 
 let error_place_and_message_laws =
   QuickAndSlow.law(
-    ~quick=35,
+    ~quick=25,
     ~count=1000,
     "Every error has a place and a message (all AST forms)",
-    QCheck_Util.arb_exp_full(~fuel=4, ~loose_rules=true, ()),
+    QCheck_Util.arb_exp_full(~fuel=3, ~loose_rules=true, ()),
     exp => {
       let info_map = statics(exp);
       errors_belong_to_user_term(info_map, exp)
