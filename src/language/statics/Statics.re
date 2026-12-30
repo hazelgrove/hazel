@@ -3463,15 +3463,32 @@ and uexp_to_info_map_core =
          need not be marked again for it. */
       let body_ana = refined_by_binder(ctx, m_pat, ana, p_elab);
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
+      let (pat_ana, is_of_value) =
+        switch (
+          Typ.meet(ctx, body_ana, e'.elab_syn_ty),
+          Typ.meet(ctx, ana, e'.elab_syn_ty),
+        ) {
+        | (Some(_), Some(ty)) when !Typ.fast_equal(ty, ana) => (ty, true)
+        | (Some(_), Some(_))
+        | (None, _)
+        | (_, None) => (ana, false)
+        };
       let (p'', p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
+        go_pat(
+          ~is_synswitch=false,
+          ~is_of_value,
+          ~co_ctx=e'.co_ctx,
+          ~ana=pat_ana,
+          p,
+          m,
+        );
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let fixf =
         fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
         ~elab_syn_ty=body_ana,
-        ~syn_ty=p'.syn_ty,
+        ~syn_ty=p''.syn_ty,
         ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=

@@ -66,11 +66,10 @@
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
-   - Filling: a fixpoint's pattern and its annotation supply the expected
-     type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
+   - Filling: a fixpoint's annotation supplies the expected type for its body.
+     Filling a label there can add or reorder fields, or leave a cast stuck.
+     The examples below also show how a label given to a constructor's payload
+     by its type can leave equality stuck against a bare payload.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -3709,6 +3708,29 @@ let tests = (
         "let x : {(a=Int, b=Int)} = (a=1, b=2) in ((x : ?) : (b=Int, a=Int)).b",
       )
     ),
+    holds(
+      "A fix binder with a label hole does not reorder its body when the annotation is unknown",
+      () =>
+      precision(
+        ~as_typed=
+          "let x : {(c=Int, a=Bool)} = fix (a=p0, ?=p1) -> (c=1, a=true) in x",
+        "let x : {(c=Int, a=Bool)} = fix (a=p0, ?=p1) -> (1, a=true) in x",
+      )
+    ),
+    holds("Nor does a fix binder with an unlabeled entry", () =>
+      precision(
+        ~as_typed=
+          "let x : {(b=Int, a=Int)} = fix (p0, b=p1) -> (b=1, a=1) in x",
+        "let x : {(b=Int, a=Int)} = fix (p0, b=p1) -> (a=1, b=1) in x",
+      )
+    ),
+    holds("Nor does a fully labeled fix binder, even with a typed entry", () =>
+      precision(
+        ~as_typed=
+          "let x : {(b=Bool, a=Int)} = fix (a=(p0 : Int), b=p1) -> (b=true, a=1) in x",
+        "let x : {(b=Bool, a=Int)} = fix (a=(p0 : Int), b=p1) -> (a=1, b=true) in x",
+      )
+    ),
     /* 2782/F109: these were stuck and did not say why */
     holds("A function is put into a tuple of a recursive type", () =>
       gives_the_same(
@@ -4290,9 +4312,10 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
-    filling_fault(
-      "a label filled in a fixpoint pattern can stop a cast",
-      "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+    holds("Filling a label in a fixpoint pattern does not stop a cast", () =>
+      filling(
+        "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+      )
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",

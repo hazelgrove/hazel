@@ -392,8 +392,8 @@ let tests = (
       "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
     ),
     runs(
-      "a good label beside repeated ones, where nothing is expected",
-      "(a=1, 2, 3)",
+      "a label beside repeated ones does not label an open body",
+      "(1, 2, 3)",
       "fix (a=x, b=y, b=z) -> (1, 2, 3)",
     ),
     runs(
@@ -402,8 +402,8 @@ let tests = (
       "let p : ? = fix (a=x, a=y)::t -> [(1, 2)] in p",
     ),
     runs(
-      "a label in a list whose elements are open",
-      "[(a=1, 2)]",
+      "a label in a list whose elements are open does not label them",
+      "[(1, 2)]",
       "let p : [(?, ?)] = fix [(a=x, y)] -> [(1, 2)] in p",
     ),
     runs(
@@ -422,8 +422,8 @@ let tests = (
       "let p : (b=?, c=Int) = fix (a=(x, y), z) -> (1, 2) in p",
     ),
     runs(
-      "a label within an entry with an empty label",
-      "(1, (a=2, 3))",
+      "a label within an entry with an empty label does not label it",
+      "(1, (2, 3))",
       "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p",
     ),
     runs(

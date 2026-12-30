@@ -887,9 +887,11 @@ let has_written_type = (p: Pat.t): bool => {
    malformed, or a tuple's size -- changes it.
 
    It is defined by recursion on the binder. Where ana is open, the type has
-   the binder's own form, with its parts open in turn. The syn type of a tuple
-   or a list is not used for that: it is built from its labels as they are
-   written, errors and all.
+   the binder's own form, with its parts open in turn; pattern labels do not
+   refine or order open entries, so the body's own order stands unless a type
+   written on the binder fixes it. The syn type of a tuple or a list is not
+   used for that: it is built from its labels as they are written, errors and
+   all.
 
    `p` is the binder's elaboration, whose entries are in the order `ana` has
    them in, and `m` has its infos. */
@@ -921,11 +923,20 @@ let rec refined_by_binder =
       )
     | Unlabeled(_) => false
     };
+  /* Whether any entry of `ps` has an unmarked label at an open position of
+     `tys`: then the body's order is not settled by `ana`, so open entries
+     cannot be refined by position from `ps`. */
+  let has_unplaced_label = (tys, ps) =>
+    List.exists2_exn(tys, ps, ~f=(ty, p) =>
+      Typ.is_open_entry(ty)
+      && Option.is_some(TupleEntry.known_label_name(p))
+      && !label_is_marked(p)
+    );
   /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
-     a name that is not marked says what the label is: any other label is left
-     out, though ty may be open and so would take it. Where it is only a guess
-     that this is the entry's place, its form says nothing, but a type written on
-     it does. */
+     written types on the binder refine `ty`; pattern labels do not add or
+     reorder labels when `ana` leaves them open. Where it is only a guess that
+     this is the entry's place, its form says nothing, but a type written on it
+     does. */
   let entry =
       (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
       : TupleEntry.t(Typ.t) =>
@@ -933,21 +944,7 @@ let rec refined_by_binder =
       ty;
     } else {
       let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
-      let claim: TupleEntry.claim =
-        switch (TupleEntry.known_label_name(p)) {
-        | Some(name) when !label_is_marked(p) =>
-          Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
-        | Some(_)
-        | None => Open
-        };
-      Typ.closed_if(
-        Typ.is_closed(ty),
-        switch (TupleEntry.line_up(Typ.label_claim(ty), claim)) {
-        | Agree(slot)
-        | NotKnownYet(slot) => TupleEntry.with_slot(slot, refined)
-        | Differ => TupleEntry.map(_ => refined, ty)
-        },
-      );
+      Typ.closed_if(Typ.is_closed(ty), TupleEntry.map(_ => refined, ty));
     };
   /* The elements of a list binder, and the binder of the rest of the list,
      if it has one. */
@@ -1002,7 +999,14 @@ let rec refined_by_binder =
     }
   | (Tuple(ps), Unknown(_)) =>
     let open_entry = Grammar.Unlabeled(unknown);
-    Prod(List.map(ps, ~f=entry(~is_guess=false, open_entry))) |> Typ.temp;
+    let tys = List.map(ps, ~f=_ => open_entry);
+    let order_open = has_unplaced_label(tys, ps);
+    Prod(
+      List.map2_exn(tys, ps, ~f=(ty, p) =>
+        order_open ? ty : entry(~is_guess=false, ty, p)
+      ),
+    )
+    |> Typ.temp;
   | (Tuple(ps), Prod(tys)) =>
     /* Which entry of a tuple of the wrong size stands where is a guess, and
        so is the place of one whose label has no place there. */
@@ -1017,9 +1021,12 @@ let rec refined_by_binder =
     /* An entry whose label has no place in ana */
     let is_extra = p => label_is_marked(p) && !fits;
     let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
+    let order_open =
+      List.length(ps) == List.length(tys) && has_unplaced_label(tys, ps);
     switch (
       List.map2(tys, ps, ~f=(ty, p) =>
-        entry(~is_guess=!same_size || is_extra(p), ty, p)
+        order_open && Typ.is_open_entry(ty)
+          ? ty : entry(~is_guess=!same_size || is_extra(p), ty, p)
       )
     ) {
     | Ok(tys) => rebuilt(Prod(tys))
