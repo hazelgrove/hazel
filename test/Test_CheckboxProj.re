@@ -14,11 +14,11 @@ let literal = (b: bool) => Exp.fresh(Atom(Bool(b)));
 
 let info = (b: bool): ProjectorBase.info => {
   id: Id.invalid,
-  syntax: ProjectorInfo.utility.term_to_seg(~inline=true, Exp(literal(b))),
+  syntax: ProjectorInfo.utility_shown.exp_to_seg(~inline=true, literal(b)),
   statics: None,
   dynamics: None,
   elaborated: None,
-  utility: ProjectorInfo.utility,
+  utility: ProjectorInfo.utility_shown,
 };
 
 let status: ProjectorBase.View.status = {
@@ -42,6 +42,7 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
     info: info(b),
     local: _ => Ui_effect.Ignore,
     parent,
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
@@ -93,8 +94,14 @@ let editor_view = (): (unit => Node.t) => {
       Web.ProjectorView.split_views(
         _ => Ui_effect.Ignore,
         Ui_effect.Ignore,
-        Web.FontMetrics.init,
-        ~core_settings=CoreSettings.off,
+        ~globals=
+          Web.Globals.Model.init(
+            ~settings={
+              ...Web.Settings.Model.init,
+              core: CoreSettings.off,
+            },
+            (),
+          ),
         ~skip_inline=false,
         data,
         [data.p.id],

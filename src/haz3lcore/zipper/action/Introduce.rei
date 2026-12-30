@@ -1,3 +1,4 @@
+let introduced_type: (Language.Ctx.t, Language.Typ.t) => Language.Typ.t;
 let can_introduce_exp_type: Language.Typ.t => bool;
 let can_introduce_pat_type: Language.Typ.t => bool;
 module type Introducable = {
@@ -24,7 +25,6 @@ module IntroduceExp: {
 module Make:
   (Introducable) =>
    {
-    let introduce:
-      (Zipper.t, Language.Typ.t, Language.Ctx.t) => option(Zipper.t);
+    let introduce: (Zipper.t, Language.Typ.t) => option(Zipper.t);
   };
 let introduce: (option(Language.Info.t), Zipper.t) => option(Zipper.t);

@@ -166,6 +166,13 @@ let check_family_uniqueness = (): unit =>
     Form.all_of_family,
   );
 
+/* Says nothing of what is right: Alcotest logs each check, which took most of
+   the time of the tests of every label at every sort. */
+let check = (testable, name, expected, actual) =>
+  if (!Alcotest.equal(testable, expected, actual)) {
+    check(testable, name, expected, actual);
+  };
+
 /* classify_label is total and label-preserving; it picks the first
    remold candidate when one fits the sort (storing that sort), and
    otherwise falls back to stored-sort Any with the fallback mold
@@ -178,7 +185,7 @@ let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
   check(label_testable, "label: " ++ name, label, Form.label_of(id));
   /* TokInfix is a backup mold, so it is classified only where the token
      has no form of its own at the sort. Var-shaped delimiter prefixes
-     never reach it (Var/TyVar/TyVarP cover all four IDP sorts), but the
+     never reach it (Var/TyVar/TyVarP cover all the IDP sorts), but the
      symbolic prefixes `-` and `=` have operator forms at only some
      sorts, so e.g. `-` at Typ does classify as TokInfix. */
   check(
@@ -330,7 +337,20 @@ let check_remold = (sort: Sort.t, label: FormLabel.t): unit => {
     switch (label) {
     | [t] =>
       Form.is_infix_delimiter_op_prefix(t)
-      && List.mem([Sort.Exp, Pat, Typ, TPat], sort, ~equal=Sort.equal)
+      && List.mem(
+           [
+             Sort.Exp,
+             Pat,
+             Typ,
+             TPat,
+             Drv(Exp),
+             Drv(Pat),
+             Drv(Typ),
+             Drv(TPat),
+           ],
+           sort,
+           ~equal=Sort.equal,
+         )
     | _ => false
     };
   let tok_infix =
@@ -794,6 +814,28 @@ let tests = (
                 Form.is_infix_delimiter_op_prefix(t),
               ),
           ["", "->", "=>", "let", "foo", ...token_corpus],
+        );
+      },
+    ),
+    /* Typing makes a token of each prefix, so a session sees ever more. */
+    test_case(
+      "the candidates kept per token do not grow with the tokens seen",
+      `Quick,
+      () => {
+        let molds = () =>
+          List.map(~f=t => Form.base_molds([t]), token_corpus);
+        let before = molds();
+        for (i in 1 to 30_000) {
+          ignore(Form.base_molds(["x" ++ Int.to_string(i)]));
+        };
+        let (atomic, base) = Form.remembered_tokens();
+        check(bool, "atomic candidates", true, atomic <= 10_000);
+        check(bool, "base candidates", true, base <= 10_000);
+        check(
+          list(list(mold_testable)),
+          "the same molds afterwards",
+          before,
+          molds(),
         );
       },
     ),

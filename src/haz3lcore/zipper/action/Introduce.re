@@ -1,7 +1,15 @@
 open Language;
 open Poly;
 
-/* Predicates for checking if a type can be introduced.
+/* The type whose form is introduced where an expression of type [ana] is
+   expected. A `typfun` is written only for a `poly` that was: under an implicit
+   one the form that the user means is that of its body. A pattern has no form
+   under a `poly`, whoever wrote it. */
+let introduced_type = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
+  snd(ImplicitQuantification.under_implicit_polys(ctx, ana));
+
+/* Predicates for checking if a type can be introduced: [introduced_type] for
+   an expression, the type's own head for a pattern.
    Used by ContextMenu to show/hide the Introduce action. */
 let can_introduce_exp_type = (ty: Typ.t): bool =>
   switch (ty.term) {
@@ -176,20 +184,37 @@ module IntroduceExp: Introducable with type t = Exp.t = {
               )
             ),
           )
-        | Poly(_, _) =>
-          Some(
-            TPat.empty_hole()
-            |> (
-              exp => (
-                typ_fun(exp, empty_hole(), None),
-                List.hd_exn(exp.annotation.ids),
-                false,
-              )
-            ),
-          )
+        | Poly(tpat, _) =>
+          /* One binder for each of the type's, named as there, since a type
+             application supplies them all at once. The caret goes to the
+             first hole: a binder the type leaves unnamed, or the body. */
+          let binders =
+            List.map(Language.TPat.binders_of(tpat), ~f=binder =>
+              switch (Language.TPat.tyvar_of_utpat(binder)) {
+              | Some(name) => TPat.var(TyVar.written(name))
+              | None => TPat.empty_hole()
+              }
+            );
+          let body = empty_hole();
+          let unnamed =
+            List.find(binders, ~f=binder =>
+              Option.is_none(Language.TPat.tyvar_of_utpat(binder))
+            );
+          let caret_id =
+            switch (unnamed) {
+            | Some(binder) => List.hd_exn(binder.annotation.ids)
+            | None => List.hd_exn(body.annotation.ids)
+            };
+          let binder =
+            switch (binders) {
+            | [binder] => binder
+            | []
+            | [_, _, ..._] => TPat.tuple(binders)
+            };
+          Some((typ_fun(binder, body, None), caret_id, false));
         | List(_) =>
           Some(
-            list_lit([])
+            list_lit(~ty=Language.Typ.unsettled, [])
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), true)),
           )
         | Atom(String) =>
@@ -213,7 +238,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
 module Make =
        (I: Introducable)
        : {
-         let introduce: (Zipper.t, Typ.t, Ctx.t) => option(Zipper.t);
+         let introduce: (Zipper.t, Typ.t) => option(Zipper.t);
        } => {
   let rec move_right_until_id = (id: Id.t, z: Zipper.t): Zipper.t =>
     ZipperBase.MapPiece.left_sib_has_id(z, id)
@@ -236,15 +261,42 @@ module Make =
     |> List.length(_) == 1;
   };
 
-  let add_segment_to_zipper = (move_left, id, seg, z) => {
+  let add_segment_to_zipper = (move_left, id, seg, z: Zipper.t) => {
+    let owed =
+      List.concat_map(z.selection.content, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Grout(g) => List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
+        | Tile(_)
+        | Secondary(_)
+        | Projector(_) => []
+        }
+      );
+    let seg = owed @ seg;
+    /* Keep existing spacing except where the two tokens would lex as
+       one (infun, thenfun, funA). A parent delimiter counts too. */
+    let (l, r) =
+      Zipper.generalized_neighbors({
+        ...z,
+        selection: Selection.empty,
+      });
+    let gap = (l, r) =>
+      switch (
+        Option.bind(l, ~f=SpaceNormalize.last_token),
+        Option.bind(r, ~f=SpaceNormalize.first_token),
+      ) {
+      | (Some(a), Some(b)) when SpaceNormalize.joins(a, b) => [
+          SpaceNormalize.space(),
+        ]
+      | _ => []
+      };
+    let seg = gap(l, List.hd(seg)) @ seg @ gap(List.last(seg), r);
     z
-    |> Zipper.replace_selection(Left, seg, _)
-    |> Zipper.directional_unselect(Left, _)
+    |> Zipper.replace_selected(Left, seg)
     |> move_right_until_id(id, _)
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
-  let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t) => {
+  let introduce = (z: Zipper.t, ty: Typ.t) => {
     open Util.OptUtil.Syntax;
     let selection = z.selection.content;
     let selected_term = I.parse(selection);
@@ -252,7 +304,7 @@ module Make =
     // This is to prevent replacing an pattern that is not an empty hole
     let* _ = I.is_hole(selected_term) ? Some() : None;
 
-    let+ (term, id, move_left) = I.introduce(MatchedTyp.head(ctx, ty));
+    let+ (term, id, move_left) = I.introduce(ty);
 
     let seg =
       I.to_segment(
@@ -270,6 +322,8 @@ module Make =
           show_unknown_as_hole: true,
           use_literal_lexemes: true,
           hole_tiles: false,
+          show_implicit_quantifiers: true,
+          cut_types: false,
         },
         term,
         already_parenthesized(z),
@@ -291,7 +345,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
       }),
     ) =>
     module IE = Make(IntroduceExp);
-    IE.introduce(z, ana, ctx);
+    IE.introduce(z, introduced_type(ctx, ana));
 
   | Some(
       InfoPat({
@@ -302,7 +356,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
       }),
     ) =>
     module IP = Make(IntroducePat);
-    IP.introduce(z, ana, ctx);
+    IP.introduce(z, MatchedTyp.head(ctx, ana));
   | _ => None
   };
 };
