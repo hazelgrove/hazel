@@ -233,6 +233,44 @@ let cuts = (s: CellStack.t, e: Editor.t) => {
     (p, restore);
   };
 };
+/* Projecting marks together must give each pane precisely the marks
+   that the whole slide locates on a piece that pane draws. */
+let displayed_marks = (w: CodeEditable.Model.t, p: CodeEditable.Model.t) => {
+  let s = w.editor.syntax;
+  let local = p.editor.syntax;
+  let here = id =>
+    Option.is_some(Measured.find_opt_by_id(id, local.measured));
+  let expected =
+    List.filter(~f=id =>
+      Option.exists(
+        ErrorSites.located(
+          ~info_map=w.statics.info_map,
+          ~measured=s.measured,
+          id,
+        ),
+        ~f=here,
+      )
+    );
+  let agrees = (all, some) => List.equal(Id.equal, expected(all), some);
+  if (!(
+        agrees(w.statics.error_ids, p.statics.error_ids)
+        && agrees(w.statics.warning_ids, p.statics.warning_ids)
+        && Poly.equal(
+             List.filter(s.missing_shards, ~f=(t: Tile.t) => here(t.id)),
+             local.missing_shards,
+           )
+        && Id.Map.equal(
+             (==),
+             Id.Map.filter_keys(s.refractor_rows, ~f=here),
+             local.refractor_rows,
+           )
+      )) {
+    QCheck.Test.fail_reportf(
+      "wrong marks or drawers in %s",
+      OutlineHarness.text(local.segment),
+    );
+  };
+};
 let displayed = (~borders, m) => {
   let s = stack(m);
   let (cuts, _) = cuts(s, editor(m).editor);
@@ -248,8 +286,13 @@ let displayed = (~borders, m) => {
   if (List.is_empty(s.ids)) {
     Segment.ids(editor(m).editor.syntax.segment) |> Id.Set.of_list;
   } else {
-    List.map2_exn(raw, s.panes, ~f=((i, c), pane) =>
-      pane_pieces(~borders, ~first=i == 0, c, pane)
+    List.map2_exn(
+      raw,
+      s.panes,
+      ~f=((i, c), pane) => {
+        displayed_marks(editor(m), snd(pane));
+        pane_pieces(~borders, ~first=i == 0, c, pane);
+      },
     )
     |> List.concat
     |> Id.Set.of_list;

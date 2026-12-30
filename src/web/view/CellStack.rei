@@ -9,6 +9,14 @@ type t = {
      An undo already comes with the layout of the restored program. */
   layout: [@opaque] [@sexp.opaque] [@yojson.opaque] Measured.t,
 };
+/* Refresh visits, cumulative like TypingWork. */
+module Work: {
+  let closed: ref(int);
+  let drawers: ref(int);
+  let marks: ref(int);
+  let layouts: ref(int);
+  let zips: ref(int);
+};
 let restore: (~zoom: Id.t=?, list(Id.t)) => t;
 let restore_focus: (~saved: t, t) => t;
 let keep_zoom: (t, CellEditor.Model.t) => CellEditor.Model.t;

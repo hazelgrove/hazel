@@ -13,6 +13,14 @@ type t = {
      An undo already comes with the layout of the restored program. */
   layout: [@opaque] [@sexp.opaque] [@yojson.opaque] Measured.t,
 };
+/* Refresh visits, cumulative like TypingWork. */
+module Work = {
+  let closed = ref(0);
+  let drawers = ref(0);
+  let marks = ref(0);
+  let layouts = ref(0);
+  let zips = ref(0);
+};
 let restore = (~zoom=?, ids) => {
   zoom,
   ids,
@@ -40,11 +48,16 @@ let focus = () =>
 let drawer_rows = (rows, segment) =>
   Id.Map.is_empty(rows)
     ? rows
-    : List.fold(Segment.ids(segment), ~init=Id.Map.empty, ~f=(acc, id) =>
-        switch (Id.Map.find(rows, id)) {
-        | None => acc
-        | Some(height) => Id.Map.set(acc, ~key=id, ~data=height)
-        }
+    : List.fold(
+        Segment.ids(segment),
+        ~init=Id.Map.empty,
+        ~f=(acc, id) => {
+          incr(Work.drawers);
+          switch (Id.Map.find(rows, id)) {
+          | None => acc
+          | Some(height) => Id.Map.set(acc, ~key=id, ~data=height)
+          };
+        },
       );
 
 let layout =
@@ -52,11 +65,11 @@ let layout =
       whole: CachedSyntax.t,
       z: Zipper.t,
       segment,
-      prior: option(CodeEditable.Model.t),
+      prior: option(CachedSyntax.t),
+      same,
     ) => {
   let selection_ids = Selection.selection_ids(z.selection);
   let rows = drawer_rows(whole.refractor_rows, segment);
-  let prior = Option.map(prior, ~f=p => p.editor.syntax);
   let refractor_rows =
     Option.value_map(prior, ~default=rows, ~f=old =>
       CachedSyntax.keep_rows(old, rows)
@@ -67,52 +80,103 @@ let layout =
         when
           phys_equal(old.shape_map, whole.shape_map)
           && phys_equal(old.refractor_rows, refractor_rows)
-          && Segment.ptr_eq(old.segment, segment) =>
+          && same =>
       old.measured
-    | _ => Measured.of_segment(segment, whole.shape_map, refractor_rows)
+    | _ =>
+      incr(Work.layouts);
+      Measured.of_segment(segment, whole.shape_map, refractor_rows);
     };
-  let here = id => Option.is_some(Measured.find_opt_by_id(id, measured));
   {
     ...whole,
     segment,
     selection_ids,
     measured,
     refractor_rows,
-    missing_shards:
-      List.filter(whole.missing_shards, ~f=(t: Tile.t) => here(t.id)),
   };
 };
-let local_statics = (measured, syntax: CachedSyntax.t, st: CachedStatics.t) => {
-  let here =
-    /* Resolve hidden terms in the whole program first. In a fragment
-       the nearest visible ancestor could belong to an earlier let. */
-    List.filter(~f=id =>
-      Option.exists(
-        ErrorSites.located(~info_map=st.info_map, ~measured, id), ~f=site =>
-        Option.is_some(Measured.find_opt_by_id(site, syntax.measured))
+/* Resolve a hidden term against the whole slide, then send the mark
+   to the pane that draws that piece. A pane cannot supply its own
+   ancestors and must not look up every problem in the slide. */
+let owners = views => {
+  let index =
+    lazy(
+      List.fold(views, ~init=Id.Map.empty, ~f=(map, (id, (_, seg, _))) =>
+        List.fold(Segment.ids(seg), ~init=map, ~f=(map, key) =>
+          Id.Map.set(map, ~key, ~data=id)
+        )
       )
     );
-  {
-    ...st,
-    error_ids: here(st.error_ids),
-    warning_ids: here(st.warning_ids),
-    catch_up: None,
+  site => Id.Map.find(Lazy.force(index), site);
+};
+let distribute = (whole: CachedSyntax.t, st: CachedStatics.t, owner) => {
+  let each = (site, marks) => {
+    let by_pane =
+      List.fold_right(
+        marks,
+        ~init=Id.Map.empty,
+        ~f=(mark, map) => {
+          incr(Work.marks);
+          switch (Option.bind(site(mark), ~f=owner)) {
+          | None => map
+          | Some(key) => Id.Map.add_multi(map, ~key, ~data=mark)
+          };
+        },
+      );
+    id => Id.Map.find_multi(by_pane, id);
   };
+  let located =
+    ErrorSites.located(~info_map=st.info_map, ~measured=whole.measured);
+  let errors = each(located, st.error_ids);
+  let warnings = each(located, st.warning_ids);
+  let missing = each((t: Tile.t) => Some(t.id), whole.missing_shards);
+  id => (
+    missing(id),
+    {
+      ...st,
+      error_ids: errors(id),
+      warning_ids: warnings(id),
+      catch_up: None,
+    },
+  );
 };
 
-let project = (w: CodeEditable.Model.t, root, p, s, c: Program.cell) => {
-  let prior = pane(s, c.id);
-  let (zipper, segment, _) = Program.editor(p, c);
+let project =
+    (
+      w: CodeEditable.Model.t,
+      root,
+      s,
+      previous,
+      marks,
+      (id, (zipper: Zipper.t, segment, _)),
+    ) => {
+  let prior = Id.Map.find(previous, id);
   let prev = Option.value(prior, ~default=w);
   let e = prev.editor;
+  /* Remolding can produce an equal tile in a new box. Compare the
+     assembled pieces once, for both the caret and the layout. */
+  let same =
+    Option.is_some(prior)
+    && (
+      Segment.ptr_eq(e.syntax.segment, segment)
+      || Poly.equal(e.syntax.segment, segment)
+    );
+  let keep_position = () =>
+    same
+    && (
+      Selection.is_empty(e.state.zipper.selection)
+      && !e.syntax.old
+      || {
+        incr(Work.zips);
+        Poly.equal(Zipper.zip(e.state.zipper), segment);
+      }
+    );
   let state =
-    if (active(s, c.id)) {
+    if (active(s, id)) {
       {
         ...w.editor.state,
         zipper,
       };
-    } else if (Option.is_some(prior)
-               && Poly.equal(Zipper.zip(e.state.zipper), Zipper.zip(zipper))) {
+    } else if (keep_position()) {
       {
         ...e.state,
         zipper: {
@@ -126,19 +190,30 @@ let project = (w: CodeEditable.Model.t, root, p, s, c: Program.cell) => {
         col_target: None,
       };
     };
-  let syntax = layout(w.editor.syntax, state.zipper, segment, prior);
+  let (missing_shards, statics) = marks(id);
+  let syntax =
+    layout(
+      w.editor.syntax,
+      state.zipper,
+      segment,
+      Option.map(prior, ~f=p => p.editor.syntax),
+      same,
+    );
   (
-    c.id,
+    id,
     {
       ...w,
+      statics,
       editor: {
         ...w.editor,
         root,
         state,
-        syntax,
+        syntax: {
+          ...syntax,
+          missing_shards,
+        },
       },
-      context_menu: active(s, c.id) ? prev.context_menu : None,
-      statics: local_statics(w.editor.syntax.measured, syntax, w.statics),
+      context_menu: active(s, id) ? prev.context_menu : None,
     },
   );
 };
@@ -154,17 +229,35 @@ let visible = (s, open_) => {
       )
       |> Id.Set.of_list
     );
-  (id, seg) =>
-    Id.Set.mem(open_, id)
-    || !List.is_empty(s.panes)
-    && Segment.exists_deep(
-         seg,
-         ~f=p => {
-           let id = Piece.id(p);
-           Id.Set.mem(Lazy.force(shown), id)
-           || !Measured.is_laid_out(p, s.layout);
-         },
-       );
+  switch (s.panes) {
+  | [] => ((id, _) => Id.Set.mem(open_, id))
+  | [(_, prior), ..._] =>
+    let needed = p => {
+      incr(Work.closed);
+      Id.Set.mem(Lazy.force(shown), Piece.id(p))
+      || !Measured.is_laid_out(p, s.layout);
+    };
+    /* A closed tile hid all its children. Remolding can copy them.
+       Check the old assembly before looking up each child's visibility. */
+    let changed = (
+      fun
+      | Piece.Tile({ children: [_, ..._] as children, id, _ }) => {
+          let old = TermData.root_tile(id, prior.editor.syntax.term_data);
+          !
+            Option.exists(old, ~f=t =>
+              phys_equal(children, t.children)
+              || Poly.equal(children, t.children)
+            )
+          && List.exists(children, ~f=Segment.exists_deep(~f=needed));
+        }
+      | _ => false
+    );
+    (
+      (id, seg) =>
+        Id.Set.mem(open_, id)
+        || List.exists(seg, ~f=p => needed(p) || changed(p))
+    );
+  };
 };
 /* The same item cuts apply inside a module. Leaving it, for example
    by following a reference to an outer definition, shows the slide. */
@@ -228,7 +321,11 @@ let refresh = (s, whole: CellEditor.Model.t) => {
     let displayed = Id.Set.of_list(present);
     let ordered = List.filter(wanted.ids, ~f=Id.Set.mem(displayed));
     let extra = List.filter(present, ~f=id => !Id.Set.mem(known, id));
-    let panes = List.map(cells, ~f=project(w, root, p, wanted));
+    let views = List.map(cells, ~f=c => (c.id, Program.editor(p, c)));
+    let marks = distribute(w.editor.syntax, w.statics, owners(views));
+    let previous = Id.Map.of_list(s.panes);
+    let panes =
+      List.map(views, ~f=project(w, root, wanted, previous, marks));
     {
       layout: w.editor.syntax.measured,
       zoom: s.zoom,
@@ -477,10 +574,14 @@ let navigate =
       statics,
     },
   };
+  let owner = site =>
+    Option.map(
+      Measured.find_opt_by_id(site, local.editor.syntax.measured), ~f=_ =>
+      id
+    );
   let local = {
     ...local,
-    statics:
-      local_statics(w.editor.syntax.measured, local.editor.syntax, statics),
+    statics: snd(distribute(w.editor.syntax, statics, owner, id)),
   };
   switch (place(s, whole, id, local)) {
   | None => (s, whole)

@@ -1218,6 +1218,187 @@ let nested_folds = () =>
     );
   });
 
+/* Count the refresh after inserting a digit in the first member.
+   Also stress the distribution of marks with one of each per item. */
+module Refresh = {
+  let series = n => {
+    let member = i =>
+      "let x" ++ Int.to_string(i) ++ " = " ++ Int.to_string(i + 1);
+    let text =
+      "module M = {"
+      ++ String.concat(~sep=";", List.init(n, ~f=member))
+      ++ "} in M.x0";
+    let seg = Option.value_exn(FastParse.of_text(~root=Exp, text));
+    let top = List.hd_exn(Outline.build(Outline.create(), seg));
+    let ids = List.map(top.children, ~f=r => r.id);
+    check(int, "members", n, List.length(ids));
+    let at = Zipper.unzip(seg);
+    let goal =
+      Util.Point.mk(
+        ~row=0,
+        ~col=String.length("module M = {" ++ member(0)),
+      );
+    let z =
+      Option.value_exn(
+        Move.to_point(~measured=CachedSyntax.init(at).measured, ~goal, at),
+      );
+    let after =
+      switch (
+        Test_Editing.perform_one(
+          ~statics=CachedStatics.empty,
+          Insert("1"),
+          z,
+        )
+      ) {
+      | Ok(after) => after
+      | Error(_) => fail("first insert refused")
+      };
+    check(
+      bool,
+      "first value edited",
+      true,
+      String.is_substring(
+        OutlineHarness.text(Zipper.unselect_and_zip(after)),
+        ~substring="x0 = 11;",
+      ),
+    );
+    (Option.value_exn(top.body), ids, z, after);
+  };
+
+  let model = (ids, z) => {
+    let editor = Editor.Model.mk(~root=Exp, z);
+    let w = CellEditor.Model.mk(editor);
+    let rows = Id.Map.of_alist_exn(List.map(ids, ~f=id => (id, 2)));
+    let missing_shards =
+      List.map(ids, ~f=id =>
+        Option.value_exn(TermData.root_tile(id, editor.syntax.term_data))
+      );
+    let syntax = {
+      ...editor.syntax,
+      refractor_rows: rows,
+      missing_shards,
+      measured:
+        Measured.of_program_segment(
+          editor.syntax.segment,
+          editor.syntax.shape_map,
+          rows,
+        ),
+    };
+    let statics = {
+      ...w.editor.statics,
+      error_ids: ids,
+      warning_ids: List.rev(ids),
+    };
+    {
+      ...w,
+      editor: {
+        ...w.editor,
+        editor: {
+          ...editor,
+          syntax,
+        },
+        statics,
+      },
+    };
+  };
+
+  let same =
+      (
+        chosen,
+        dense,
+        changed: CellEditor.Model.t,
+        s: CellStack.t,
+        fresh: CellStack.t,
+      ) => {
+    check(
+      bool,
+      "same panes",
+      true,
+      List.equal(Id.equal, chosen, List.map(s.panes, ~f=fst)),
+    );
+
+    List.iter2_exn(
+      s.panes,
+      fresh.panes,
+      ~f=((id, p), (_, q)) => {
+        displayed_marks(changed.editor, p);
+        let syn = p.editor.syntax;
+        let want = dense ? [id] : [];
+        let here = List.equal(Id.equal, want);
+        check(
+          bool,
+          "local marks and drawers",
+          true,
+          here(p.statics.error_ids)
+          && here(p.statics.warning_ids)
+          && here(List.map(syn.missing_shards, ~f=t => t.id))
+          && here(Id.Map.keys(syn.refractor_rows)),
+        );
+        check(
+          bool,
+          "same as fresh",
+          true,
+          Poly.equal(
+            (syn.segment, syn.measured.rows),
+            (q.editor.syntax.segment, q.editor.syntax.measured.rows),
+          ),
+        );
+      },
+    );
+  };
+  let readings = () =>
+    CellStack.Work.[closed^, drawers^, marks^, layouts^, zips^];
+  let counts = (n, ()) => {
+    let (zoom, ids, z, after) = series(n);
+    let measure = dense => {
+      let marks = dense ? ids : [];
+      let before = model(marks, z);
+      let changed = model(marks, after);
+      List.map(
+        [1, 5],
+        ~f=k => {
+          let chosen = List.take(ids, k);
+          let empty = CellStack.restore(~zoom, chosen);
+          let initial = CellStack.refresh(empty, before);
+          let first = readings();
+          let s = CellStack.refresh(initial, changed);
+          let costs = List.map2_exn(readings(), first, ~f=(-));
+          Stdio.printf(
+            "n=%d panes=%d dense=%b closed,drawer,mark,layout,zip=%s\n",
+            n,
+            k,
+            dense,
+            String.concat(~sep=",", List.map(costs, ~f=Int.to_string)),
+          );
+          same(chosen, dense, changed, s, CellStack.refresh(empty, changed));
+          let size =
+            List.sum((module Int), s.panes, ~f=((_, p)) =>
+              List.length(Segment.ids(p.editor.syntax.segment))
+            );
+          /* A member has four outer pieces and three inside its binder.
+             Each synthetic list has one mark per member. */
+          (costs, [4 * n, dense ? size : 0, 3 * List.length(marks), 1, 0]);
+        },
+      );
+    };
+    let runs = measure(false) @ measure(true);
+    List.iter(
+      runs,
+      ~f=((costs, bound)) => {
+        check(int, "one changed layout", 1, List.nth_exn(costs, 3));
+        if (!List.for_all2_exn(costs, bound, ~f=(<=))) {
+          check(
+            list(int),
+            "one pass over the closed spine and marks, one changed pane",
+            bound,
+            costs,
+          );
+        };
+      },
+    );
+  };
+};
+
 let tests = (
   "Module zoom",
   [
@@ -1307,6 +1488,13 @@ let tests = (
       folded((_, _, f, _) =>
         ignore(Test_OutlinePaths.history(~root=Exp, zipper(f)))
       )
+    ),
+    test_case("refresh after an edit among ten", `Quick, Refresh.counts(10)),
+    test_case("refresh after an edit among 100", `Slow, Refresh.counts(100)),
+    test_case(
+      "refresh after an edit among 1000",
+      `Slow,
+      Refresh.counts(1000),
     ),
   ],
 );
