@@ -7,7 +7,9 @@ module Steps = {
   let return = Language.Trampoline.return;
   let bind = (step, next) => Bind(step, next);
 
-  /* Run just the protected computation inside the handler's scope. */
+  /* Run just the protected computation inside the handler's scope.
+     Exceptions are an open type. Alcotest classifies them all, including
+     skips, so pass each one to its handler unchanged. */
   let catch = (f, on_error) =>
     try(return(run(f()))) {
     | exn => on_error(exn)
