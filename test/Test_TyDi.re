@@ -1079,6 +1079,123 @@ let prefix_pruning_is_exact = code => {
 
 let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦";
 
+module ConstructorPruning = {
+  open Test_TypForms;
+
+  /* Only the resolved schemas in the editor context have builtin sites. */
+  let builtins = Builtins.ctx_init(Some(Int));
+  let constructors =
+    List.filter_map(
+      builtins.entries,
+      ~f=
+        fun
+        | ConstructorEntry(entry) => Some(entry)
+        /* Values, types and livelits are outside this filter. */
+        | _ => None,
+    );
+
+  let expectations = () => {
+    let bind = (ctx, x, kind) =>
+      Typ.bind_tvar(ctx, ~name=name(x), tvar(x), kind);
+    let (ctx, a, _) = bind(builtins, "a", Abstract);
+    let (ctx, alias, _) =
+      bind(ctx, "Choice", Singleton(t(Sum([variant("None", None)]))));
+    let app = (x, arg) => t(TypParamAp(var(x), arg));
+    (
+      ctx,
+      [
+        ("Int", int_()),
+        ("Bool", bool_()),
+        ("Float", float_),
+        ("String", string_),
+        ("SInt", t(Atom(SInt))),
+        ("Nat", t(Atom(Nat))),
+        ("list", t(List(int_()))),
+        ("product", tuple([int_(), bool_()])),
+        ("arrow", arrow(int_(), bool_())),
+        ("constructor arrow", arrow(int_(), app("Option", int_()))),
+        (
+          "shared sum",
+          t(Sum([variant("None", None), variant("Some", Some(int_()))])),
+        ),
+        ("disjoint sum", t(Sum([variant("Unrelated", None)]))),
+        (
+          "sum with a hole",
+          t(Sum([variant("Missing", None), BadEntry(unknown())])),
+        ),
+        ("alias", t(Var(alias))),
+        ("type variable", t(Var(a))),
+        ("unknown", unknown()),
+        ("Html(Int)", app("Html", int_())),
+        ("Attr(?)", app("Attr", unknown())),
+        ("Option(String)", app("Option", string_)),
+        (
+          "recursive",
+          t(Rec(tvar("r"), t(Sum([variant("Next", Some(var("r")))])))),
+        ),
+      ],
+    );
+  };
+
+  /* Share the expected types and their filters, as one completion does. */
+  let cases =
+    lazy({
+      let (ctx, types) = expectations();
+      let prepare = ((label, ty)) => {
+        let ty = Typ.resolve_vars(ctx, ty);
+        (label, ty, TyDiCtx.For_testing.possible_constructor(ctx, ty));
+      };
+      (ctx, List.map(types, ~f=prepare));
+    });
+
+  /* Every builtin accepted bare or applied must pass the filter. Only a
+     rejected name needs to pay for the unpruned statics checks. */
+  let keeps_accepted = ({ name, typ, _ }: Ctx.var_entry) => {
+    let (ctx, types) = Lazy.force(cases);
+    List.iter(types, ~f=((label, ty, possible)) =>
+      if (!possible(name, typ)) {
+        List.iter([false, true], ~f=pattern =>
+          if (TyDiCtx.For_testing.accepts(~pattern, ctx, name, ty)) {
+            failf(
+              "pruned accepted %s constructor %s at %s",
+              pattern ? "pattern" : "expression",
+              name,
+              label,
+            );
+          }
+        );
+      }
+    );
+  };
+
+  let tests = (
+    "TyDi.ConstructorPruning",
+    [
+      test_case(
+        "the filter rejects builtin constructors at Int",
+        `Quick,
+        () => {
+          let possible =
+            TyDiCtx.For_testing.possible_constructor(builtins, int_());
+          check(
+            bool,
+            "prunes a resolved schema",
+            true,
+            List.exists(constructors, ~f=({ name, typ, _ }: Ctx.var_entry) =>
+              !possible(name, typ)
+            ),
+          );
+        },
+      ),
+    ]
+    @ List.map(constructors, ~f=(entry: Ctx.var_entry) =>
+        test_case("keeps accepted uses of " ++ entry.name, `Quick, () =>
+          keeps_accepted(entry)
+        )
+      ),
+  );
+};
+
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
   [
@@ -1254,6 +1371,7 @@ let tests = [
   type_tests,
   suppression_tests,
   qualified_tests,
+  ConstructorPruning.tests,
   prefix_pruning_tests,
   recursive_call_tests,
   base_typ_suppression_tests,

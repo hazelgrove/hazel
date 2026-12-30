@@ -206,6 +206,32 @@ let bound_aps =
 
 /* `C(` is suggested only when applying `C` is what yields the expected type:
    where `C` already fits unapplied, it is suggested as it is. */
+let applied_result = (position: ctr_position, name, ty) => {
+  let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
+  let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
+  switch (typ.term) {
+  | Arrow(_, ty_out)
+      when
+        List.is_empty(marks)
+        && Typ.is_consistent(position.scope, ty, ty_out)
+        && !ctr_fits(position, name, ty) =>
+    Some(ty_out)
+  /* A constructor's type is an arrow exactly when it takes an
+     argument, so any other has nothing to be applied to. */
+  | _ => None
+  };
+};
+
+/* Expose the filter and the unpruned statics checks to the soundness law. */
+module For_testing = {
+  let possible_constructor = possible_constructor;
+  let accepts = (~pattern, scope, name, ty) => {
+    let position = pattern ? pat_position(scope) : exp_position(scope);
+    ctr_fits(position, name, ty)
+    || Option.is_some(applied_result(position, name, ty));
+  };
+};
+
 let bound_constructor_aps =
     (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
   let possible = possible_constructor(position.scope, ty);
@@ -213,22 +239,12 @@ let bound_constructor_aps =
     ~f=
       fun
       | Ctx.ConstructorEntry({ name, typ, _ }) when possible(name, typ) => {
-          let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
-          let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
-          switch (typ.term) {
-          | Arrow(_, ty_out)
-              when
-                List.is_empty(marks)
-                && Typ.is_consistent(position.scope, ty, ty_out)
-                && !ctr_fits(position, name, ty) =>
-            Some({
+          Option.map(applied_result(position, name, ty), ~f=ty_out =>
+            {
               content: name ++ "(",
               strategy: position.wrap(FromCtxAp(ty_out)),
-            })
-          /* A constructor's type is an arrow exactly when it takes an
-             argument, so any other has nothing to be applied to. */
-          | _ => None
-          };
+            }
+          );
         }
       | ConstructorEntry(_)
       | VarEntry(_)
