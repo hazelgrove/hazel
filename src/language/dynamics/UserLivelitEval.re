@@ -368,7 +368,7 @@ let js_node = (d: Exp.t): option((string, Exp.t)) =>
   switch (unwrap(d).term) {
   | Ap(Forward, { term: Constructor(c, _), _ }, arg)
       when String.is_prefix(c, ~prefix="%") =>
-    Some((c, unwrap(arg)))
+    Some((c, arg))
   | Constructor(c, _) when String.is_prefix(c, ~prefix="%") =>
     Some((c, F.Exp.tuple([])))
   /* Any other value is no JS node: a program can't write a % name, so only
@@ -485,7 +485,11 @@ let rec walk =
   let js_next = (cmd: Exp.t): result(next, string) =>
     switch (js_node(cmd)) {
     | None => Error("Expected " ++ member ++ " to answer a command")
-    | Some(("%Pure", v)) => Ok(Answer(v, [], waiting))
+    /* A failed cast remains an ascription. Inspect it before unwrapping
+       the command payload or applying the next continuation. */
+    | Some(("%Checked", { term: Asc(_), _ })) =>
+      Error("The action returned a value of the wrong type.")
+    | Some(("%Checked" | "%Pure", v)) => Ok(Answer(unwrap(v), [], waiting))
     | Some(("%Bind", body)) =>
       switch (pair(body)) {
       | Some((m, k)) => Ok(Descend(m, [k, ...waiting]))
@@ -764,9 +768,11 @@ let run_update = (~member: string, ~finish, value: Exp.t, args: list(Exp.t)) => 
   r;
 };
 
+let init_with = (~finish, value) =>
+  run_update(~member="init", ~finish, value, []);
 let init_effects =
     (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
-  run_update(~member="init", ~finish=x => Ok(x), value, []);
+  init_with(~finish=x => Ok(x), value);
 
 let update_with = (~finish, value, model, action) =>
   run_update(~member="update", ~finish, value, [model, action]);

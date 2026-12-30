@@ -272,6 +272,26 @@ let test_limited_cut_off = () => {
 let tests = (
   "Evaluator: an action with a hole",
   [
+    test_case(
+      "step previews release only their own array and object handles",
+      `Quick,
+      () => {
+        let (h, _) = floats([4.]);
+        let sizes = () => (
+          Stdlib.Hashtbl.length(BuiltinsAct.arrays),
+          Stdlib.Hashtbl.length(BuiltinsAct.objects),
+        );
+        let before = sizes();
+        BuiltinsAct.dry_run(() => {
+          ignore(parse_and_evaluate("ints32(2)"));
+          ignore(parse_and_evaluate("obj((x = 0, y = 1))"));
+          let (a, b) = before;
+          check(pair(int, int), "allocated", (a + 1, b + 1), sizes());
+        });
+        check(pair(int, int), "after preview", before, sizes());
+        check(string, "existing handle", "[4]", contents(h));
+      },
+    ),
     stopped_test(
       "a hole in a value written",
       inc_then("bind(set(cell(a, 1), ?), fun _ -> get(cell(a, 0)))"),

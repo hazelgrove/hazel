@@ -1413,6 +1413,42 @@ let splice_store_tests = {
   };
   [
     test_case(
+      "rejecting a duplicate splice during init rolls back earlier writes",
+      `Quick,
+      () => {
+        let value =
+          defined_value(
+            {|let ^dup = { type Model = (SpliceRef, SpliceRef); type Action = Int; type Expansion = Int; let init = Bind((foreign_set((ForeignRef(("f-dup", 0)), 7)), fun u -> Bind((new_splice((IntT, Some("1"))), fun r -> Pure((r, r)))))); let update = fun m -> fun x -> Pure(m); let view = fun m -> Pure(Text("dup")); let expand = fun m -> 0 } in ^^livelit(^dup(?, ?))|},
+            "dup",
+          );
+        let finish = ((model, effects)) =>
+          SpliceStore.write_model(
+            ~ctx=Lazy.force(ctx),
+            ~model_t=pair("SpliceRef"),
+            ~parse=SpliceCode.parse,
+            ~effects,
+            ~existing=[],
+            model,
+          );
+        switch (UserLivelitEval.init_with(~finish, value)) {
+        | Error(err) =>
+          check(
+            bool,
+            err,
+            true,
+            String.is_substring(err, ~substring="twice"),
+          )
+        | Ok(_) => fail("duplicate accepted")
+        };
+        check(
+          bool,
+          "no foreign write",
+          true,
+          Option.is_none(ForeignStore.find("f-dup")),
+        );
+      },
+    ),
+    test_case(
       "only the labeled SpliceRef field owns an editor",
       `Quick,
       () => {
@@ -1846,6 +1882,83 @@ let error_count = (code: string): int =>
 
 /* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
 let action_tests = [
+  test_case(
+    "either side of a mixed conditional runs before the next read",
+    `Quick,
+    () => {
+      let before = ForeignStore.snapshot();
+      List.iter(
+        [("true", 7, 0), ("false", 0, 9)],
+        ~f=((condition, n, written)) => {
+          let value =
+            defined_value(
+              {|let ^mixed = { type Model = Int; type Action = Int; type Expansion = Int; let init = pure(0); let update = fun m -> fun x -> let a = ints32(1) in let r = ForeignRef(("f-mixed", 0)) in let w = if |}
+              ++ condition
+              ++ {| then set(cell(a, 0), 7) else foreign_set(r, 9) in (w; get(cell(a, 0))); let view = fun m -> Pure(Text("mixed")); let expand = fun m -> m } in ^^livelit(^mixed(0))|},
+              "mixed",
+            );
+          let num = IdTagged.FreshGrammar.Exp.int;
+          switch (UserLivelitEval.update_effects(value, num(0), num(0))) {
+          | Error(err) => fail(err)
+          | Ok((v, _)) =>
+            check(Test_Evaluator_Prelude.dhexp_typ, "array", num(n), v)
+          };
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "store",
+            num(written),
+            ForeignStore.get("f-mixed", ~init=num(0)),
+          );
+          ForeignStore.replace_all(before);
+        },
+      );
+    },
+  ),
+  test_case(
+    "command casts check the result of a bind",
+    `Quick,
+    () => {
+      let run = (target, body) => {
+        let value =
+          defined_value(
+            {|let ^counter = { type Model = Int; type Action = Int; type Expansion = Int; let init = pure(0); let update = fun m -> fun x -> let hidden : ? = |}
+            ++ body
+            ++ " in let result : "
+            ++ target
+            ++ {| = hidden in result; let view = fun m -> Pure(Text("counter")); let expand = fun m -> m } in ^^livelit(^counter(0))|},
+            "counter",
+          );
+        let zero = IdTagged.FreshGrammar.Exp.int(0);
+        UserLivelitEval.update_effects(value, zero, zero);
+      };
+      List.iter(
+        [
+          ("JS(Int)", "Pure(", ")"),
+          ("UpdateCmd(Int)", "pure(", ")"),
+          ("JS(Int)", "Bind((Pure(0), fun u -> Pure(", ")))"),
+          ("UpdateCmd(Int)", "bind(pure(0), fun u -> pure(", "))"),
+        ],
+        ~f=((target, before, after)) => {
+          switch (run(target, before ++ "7" ++ after)) {
+          | Error(err) => fail(err)
+          | Ok((v, _)) =>
+            check(
+              Test_Evaluator_Prelude.dhexp_typ,
+              target,
+              IdTagged.FreshGrammar.Exp.int(7),
+              v,
+            )
+          };
+          check(
+            bool,
+            target,
+            true,
+            Result.is_error(run(target, before ++ "true" ++ after)),
+          );
+        },
+      );
+    },
+  ),
   test_case(
     "reusing a mixed bind runs its writes",
     `Quick,

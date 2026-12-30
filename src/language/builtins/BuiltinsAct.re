@@ -116,6 +116,7 @@ let undo_if_stopped = (): unit =>
    makes put back when it ends, however it ends: what the stepper does to see the next steps (decompose runs an
    action's step to know what it is) leaves the store as it found it */
 let dry_run = (f: unit => 'a): 'a => {
+  let first = next^;
   let t = {
     undo: [],
     stopped: false,
@@ -130,6 +131,13 @@ let dry_run = (f: unit => 'a): 'a => {
         }
       );
     undo(t);
+    /* The stepper reruns the chosen step. Its preview owns every new
+       handle since entry, including any created in a nested transaction.
+       Leave the counter monotone so an old handle cannot be reused. */
+    for (h in first to next^ - 1) {
+      Stdlib.Hashtbl.remove(arrays, h);
+      Stdlib.Hashtbl.remove(objects, h);
+    };
   };
   switch (f()) {
   | r =>

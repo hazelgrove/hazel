@@ -7,7 +7,25 @@ let syn_marks_match =
       SynTy.meet_of(Id, SynTy.unknown_internal()),
       [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
     )
-  | Some(ty) => (ty, [])
+  | Some(ty) =>
+    /* The meet keeps the command's structure for casts. A branch that
+       may run JS must still be sequenced as JS by its caller. */
+    let joined =
+      switch (Typ.update_cmd_payload(ty)) {
+      | Some(_)
+          when
+            List.exists(tys, ~f=t =>
+              switch (Typ.weak_head_normalize(ctx, t).term) {
+              | Named("JS", [_]) => true
+              /* Other branches alone do not introduce JS. */
+              | _ => false
+              }
+            ) =>
+        StaticsBase.as_js(ctx, ty)
+      | Some(_)
+      | None => ty
+      };
+    (joined, []);
   };
 
 let ctr_ana_typ =

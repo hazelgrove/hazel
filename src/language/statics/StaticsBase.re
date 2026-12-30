@@ -1906,47 +1906,42 @@ module type ExpressionStatics = {
     (Info.exp, Exp.t, Map.t);
 };
 
-/* m; e with m an action by its type, JS(T), elaborates as bind(m, fun _ ->
-   e), whatever its form: an action in an if, from a helper, or a scoped one,
-   which a test of its form (ActSugar.is_action) would miss. A scoped action,
-   ST(s, T), binds the same way: bind_in builds the same %Bind as bind, and
-   its type applications are erased when run. */
-let seq_elab = (ctx: Ctx.t, m_ty: Typ.t, m: Exp.t, e: Exp.t): Exp.term =>
-  switch (Typ.weak_head_normalize(ctx, m_ty).term) {
-  | Named("JS", [_])
-  | Named("ST", [_, _]) => ActSugar.seq_bind(m, e)
-  | _ => Seq(m, e)
+/* A JS computation can end in an editor command. Preserve its outer
+   JS type when sequencing or joining branches, so later uses still run it. */
+let as_js = (ctx, ty) =>
+  switch (Typ.update_cmd_payload(Typ.weak_head_normalize(ctx, ty))) {
+  | Some(answer) => Typ.temp(Named("JS", [answer]))
+  | None => ty
   };
 
-/* The marks on m; e when m is an action by its type: e is what the bind's
-   continuation answers, so it must be an action too, of m's kind, JS(_)
-   after JS(_), and ST(s, _) after ST(s, _) in the same scope s. Otherwise
-   the run is stuck at a %Bind where e's type promised a value, or a scoped
-   action escapes its scope; so the Seq is marked, by what e should have
-   been. A hole's type, unknown, may be either. */
-let seq_marks = (ctx: Ctx.t, m_ty: Typ.t, e_ty: Typ.t): list(Mark.t) => {
-  let norm = t => Typ.weak_head_normalize(ctx, t);
-  let unknown = Unknown(Internal) |> Typ.temp;
-  let expected = ana =>
+let sequence = (ctx, left, right, m, e) => {
+  let unknown = Typ.temp(Unknown(Internal));
+  let expected = ty => [
     Mark.ExpectationMismatch({
-      ana: ana |> Typ.temp,
-      syn: e_ty,
+      ana: ty,
+      syn: right,
       written_size: None,
-    });
-  switch (norm(m_ty).term, norm(e_ty).term) {
-  | (Named("JS", [_]), _)
-      when
-        Option.is_some(
-          Typ.meet(ctx, Typ.temp(Named("JS", [unknown])), e_ty),
-        ) =>
-    []
-  | (Named("JS", [_]) | Named("ST", [_, _]), Unknown(_)) => []
-  | (Named("ST", [s1, _]), Named("ST", [s2, _]))
-      when Typ.fast_equal(norm(s1), norm(s2)) =>
-    []
-  | (Named("JS", [_]), _) => [expected(Named("JS", [unknown]))]
-  | (Named("ST", [s, _]), _) => [expected(Named("ST", [s, unknown]))]
-  /* m is not an action: m; e is a plain Seq, which says nothing of e. */
-  | _ => []
+    }),
+  ];
+  switch (Typ.weak_head_normalize(ctx, left).term) {
+  | Named("JS", [_]) =>
+    let js = Typ.temp(Named("JS", [unknown]));
+    let marks =
+      Option.is_some(Typ.meet(ctx, js, right)) ? [] : expected(js);
+    (ActSugar.seq_bind(m, e), as_js(ctx), marks);
+  | Named("ST", [scope, _]) =>
+    let norm = Typ.weak_head_normalize(ctx);
+    let marks =
+      switch (norm(right).term) {
+      | Unknown(_) => []
+      | Named("ST", [other, _])
+          when Typ.fast_equal(norm(scope), norm(other)) =>
+        []
+      /* A scoped continuation must stay in the original scope. */
+      | _ => expected(Typ.temp(Named("ST", [scope, unknown])))
+      };
+    (ActSugar.seq_bind(m, e), Fn.id, marks);
+  /* A plain sequence discards the value on its left. */
+  | _ => (Seq(m, e): Exp.term, Fn.id, [])
   };
 };
