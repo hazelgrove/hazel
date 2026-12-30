@@ -38,9 +38,12 @@ let kids_namespace: (~attrs: Language.DHExp.t=?, namespace, string) => parent;
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
    does a refused element. Node and Keyed exclude scripts, embedded
    documents, document metadata and SVG animation. Event attributes
-   must use Hazel listeners. URL attributes accept relative references,
-   http, https, mailto and tel. This renderer shares the page and does
-   not isolate styles or external resources. An
+   must use Hazel listeners. To exclude addresses that can run a script,
+   href, xlink:href, src, action, formaction and data accept only relative
+   references and http, https, mailto or tel schemes. Other resource
+   attributes such as poster, ping and srcset are outside this check.
+   Links retain native navigation. This renderer shares the page and
+   does not isolate styles or external resources. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console.
    ~log is told once if children of a Keyed have equal keys. */

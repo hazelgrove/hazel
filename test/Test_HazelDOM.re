@@ -201,6 +201,14 @@ let draw = (html: DHExp.t): string =>
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
   (
+    {|Anchor([Href("blocked:test"), Src("blocked:test"),Create("ACTION","blocked:test"), Create("formAction","blocked:test"), Create("xlink:href","blocked:test"),Create("data","blocked:test"), Create("ping","blocked:test")],[])|},
+    "a[ping=blocked:test]",
+  ),
+  (
+    {|Video([Create("poster","blocked:test")],[Source([Create("srcset","blocked:test 2x")])])|},
+    "video[poster=blocked:test](source[srcset=blocked:test 2x])",
+  ),
+  (
     {|Keyed("div",[],[(?,Text("known")),("b",Text("ok"))])|},
     "div(span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'known' 'ok')",
   ),
@@ -412,6 +420,28 @@ let render_table: list((string, string)) = [
     "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
 ];
+
+let animation_test =
+  test_case("SVG animation cannot rewrite addresses", `Quick, () =>
+    List.iter(
+      ["animate", "set", "animateMotion", "animateTransform"],
+      ~f=tag => {
+        let src =
+          {|Node("svg",[],[Node("|}
+          ++ tag
+          ++ {|",[Create("attributeName","href")],[])])|};
+        check(
+          bool,
+          tag,
+          true,
+          String.is_substring(
+            draw(Test_Evaluator_Prelude.parse_and_evaluate(src)),
+            ~substring="hazel-dom-error",
+          ),
+        );
+      },
+    )
+  );
 
 let render_tests =
   List.map(render_table, ~f=((src, expected)) =>
@@ -3995,6 +4025,7 @@ let tests = (
   allowed_tests
   @ typing_tests
   @ eval_tests
+  @ [animation_test]
   @ render_tests
   @ namespace_tests
   @ drawn_namespace_tests
