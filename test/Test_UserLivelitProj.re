@@ -1171,6 +1171,40 @@ let foreign_tests = {
       },
     ),
     test_case(
+      "an unsampled query splice sees the next foreign write",
+      `Quick,
+      () => {
+        let source =
+          P.parse_exp(
+            {|foreign_query(ForeignRef(("history-splice", 0)), fun x : Int -> x, 1.)|},
+          );
+        let splice = Exp.rep_id(source);
+        let (statics, code) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), source);
+        let read = () =>
+          switch (
+            UserLivelitEval.splice_value(
+              ~statics_at=id => Statics.Map.lookup(id, statics),
+              ~splice,
+              code,
+            )
+          ) {
+          | Ok(v) => v
+          | Error(e) => fail(e)
+          };
+        Stdlib.Fun.protect(
+          ~finally=() => forget(["history-splice"]),
+          () => {
+            check(P.dhexp_typ, "initial count", int(0), read());
+            ForeignStore.set("history-splice", int(1));
+            check(P.dhexp_typ, "after the first game", int(1), read());
+            ForeignStore.set("history-splice", int(2));
+            check(P.dhexp_typ, "after the second game", int(2), read());
+          },
+        );
+      },
+    ),
+    test_case(
       "foreign_query reads the store",
       `Quick,
       () => {
