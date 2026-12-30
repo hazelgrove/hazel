@@ -276,6 +276,26 @@ module Update = {
     };
   };
 
+  /* The prelude occurs twice, once before the lemmas and again without
+     its theorems. Probes in the goal capture bindings from the second
+     copy. Give its tiles distinct ids that survive another check of the
+     same source. The empty application and temporary ids are sentinels. */
+  let copy_prelude = prelude => {
+    open Language;
+    let copy = id =>
+      Id.equal(id, Id.nullary_ap_flag) || Id.equal(id, Id.invalid)
+        ? id : Id.derive(~salt="theorem-prelude", id);
+    Grammar.map_exp_annotation(
+      (tag: IdTagged.IdTag.t) =>
+        IdTagged.IdTag.mk(
+          ~lexeme=tag.lexeme,
+          List.map(tag.ids, ~f=copy),
+          IdTagged.IdTag.empty_secondary,
+        ),
+      ProofHacks.strip_theorems(prelude),
+    );
+  };
+
   let calculate =
       (
         ~settings,
@@ -313,14 +333,11 @@ module Update = {
     let stitched_scratch =
       EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
     let stitched_theorem =
-      stitched_scratch
-      |> EditorUtil.append_exp(
-           _,
-           just_prelude_term
-           |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
-         )
-      |> EditorUtil.append_exp(_, just_theorem_term);
+      lazy(
+        stitched_scratch
+        |> EditorUtil.append_exp(_, copy_prelude(just_prelude_term))
+        |> EditorUtil.append_exp(_, just_theorem_term)
+      );
 
     // Worker Setup
     let requests = EvalRequest.mk();
@@ -359,7 +376,7 @@ module Update = {
                ~statics_mode,
                ~queue_worker=Some(EvalRequest.queue(requests, "theorem")),
                ~stitch=_ =>
-               stitched_theorem
+               Lazy.force(stitched_theorem)
              ),
       };
 

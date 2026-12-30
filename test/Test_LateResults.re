@@ -895,5 +895,34 @@ let tests = (
       histories,
       history =>
       play(history)
+    )
+  @ [
+    replay(
+      "Caret probes on the theorem exercise (history 155998191)", `Slow, _ =>
+      draw(155998191)
     ),
+    Alcotest.test_case(
+      "Rechecking a theorem leaves its finished run alone", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        act(page, Editors(SwitchMode(Exercises)));
+        let index = Test_SaveLeft.index_of_kind(`Theorem);
+        act(page, Editors(Exercises(SwitchExercise(index))));
+        List.iter(
+          [Haz3lcore.AutoProbe.Caret, All, Off],
+          ~f=mode => {
+            act(page, Globals(Set(SetAutoprobe(mode))));
+            refresh(page);
+            finish();
+            refresh(page);
+            if (Option.is_some(page.request^)) {
+              Alcotest.fail(
+                "another request with automatic probes "
+                ++ Haz3lcore.AutoProbe.show(mode),
+              );
+            };
+          },
+        );
+      })
+    ),
+  ],
 );
