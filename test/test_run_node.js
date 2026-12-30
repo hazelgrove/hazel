@@ -869,8 +869,10 @@ test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
   assert.match(stdout, /^Law: a law: /m);
 });
 
-test('a case\'s time is written beside the report, one line per case', runner, () => {
-  const { times } = expectStatus(0, ['test', '^Passes$']);
+test('the report and the timings list each case in execution order', runner, () => {
+  const { times, xml } = expectStatus(0, ['test', '^Passes$']);
+  const names = Array.from(xml.matchAll(/<testcase name="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(names, ['quick', 'slow']);
   assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
   const failed = expectStatus(1, ['test', '^Fails$']);
   assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
