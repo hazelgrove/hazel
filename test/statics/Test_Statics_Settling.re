@@ -373,6 +373,7 @@ let other_marks_on_a_typ =
           Redundant,
           ExpectedConstructor,
           ExpectedSignatureName,
+          ExpectedTheoremName,
           IsMulti,
           DuplicateVar("x", ty),
           ModuleMissingMembers(["x"]),
