@@ -1921,10 +1921,35 @@ let bool_or_examples = () => {
   );
 };
 
+let float_minus_example = () => {
+  let id = Id.mk_str("op");
+  let forms = Web.OpExp.float_minus(~left_id=id, ~right_id=id).forms;
+  let results =
+    List.concat_map(forms, ~f=(f: Web.ExplainThisForm.form) =>
+      List.map(
+        f.examples,
+        ~f=(ex: Web.ExplainThisForm.example) => {
+          let (errs, res) = eval_example(ex);
+          (errs, res, String.is_substring(ex.message, ~substring=res));
+        },
+      )
+    );
+  Alcotest.(check(list(triple(int, string, bool))))(
+    "float_minus example evaluates to the value stated in its message",
+    [(0, "1.5", true)],
+    results,
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "float_minus example matches its stated result",
+      `Quick,
+      float_minus_example,
+    ),
     Alcotest.test_case(
       "bool_or examples evaluate to their stated results",
       `Quick,
