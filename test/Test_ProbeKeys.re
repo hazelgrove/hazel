@@ -343,7 +343,10 @@ let toggling_a_probe_focuses_the_editor = () => {
       true,
       switch (FocusEffect.scheduled^) {
       | Some(Editor) => true
-      | Some(Cell | Probe(_) | TextArea(_) | EditorIfMissing(_) | Stay(_))
+      | Some(
+          Cell | Probe(_) | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) |
+          Stay(_),
+        )
       | None => false
       },
     );
