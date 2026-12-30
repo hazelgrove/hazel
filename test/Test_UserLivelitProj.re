@@ -735,6 +735,11 @@ let write_tests = {
     test_case("model with free x", `Quick, () =>
       invalid_model(page({|let x = "hello" in|}, "fun h -> Text(x)"))
     ),
+    test_case("model handler captures an outer livelit", `Quick, () =>
+      invalid_model(
+        counter(page("", "fun h -> Text(string_of_int(^ctr(3)))")),
+      )
+    ),
     test_case("model with free greet", `Quick, () =>
       invalid_model(page({|let greet = fun h -> Text("hello") in|}, "greet"))
     ),
@@ -792,7 +797,7 @@ let event_laws = {
           let model =
             Test_LivelitProj.model_of(Exp(AtOnce.exp(use)))
             |> Option.value_exn;
-          check(bool, use, true, UserLivelit.model_value(model));
+          check(bool, use, true, UserLivelit.runtime_model_value(model));
           check(list(string), "closed", [], Exp.free_vars(model));
           let result = shadow =>
             evaluate(elaborate(AtOnce.exp(source(shadow, use))));

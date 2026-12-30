@@ -175,10 +175,12 @@ module M: Projector = {
     | None =>
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
-    | Some(_) when !UserLivelit.model_value(model) =>
-      Error(Language.UserLivelit.closed_model_message)
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
+      | Some(model_elab)
+          when
+            !UserLivelit.model_value(~written=model, ~elaborated=model_elab) =>
+        Error(Language.UserLivelit.closed_model_message)
       | Some(model_elab) =>
         let view = UserLivelitEval.view(~use=info.id);
         Result.bind(
@@ -283,7 +285,7 @@ module M: Projector = {
       Error(
         "The model still refers to " ++ name ++ ". It needs a closed value.",
       )
-    | None when !UserLivelit.model_value(value) =>
+    | None when !UserLivelit.runtime_model_value(value) =>
       Error("The update did not return a value.")
     | None => Ok(value)
     };

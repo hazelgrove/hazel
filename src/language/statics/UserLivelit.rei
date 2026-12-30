@@ -45,6 +45,9 @@ let pattern_var:
 let expansion: (~name: string, Exp.t) => Exp.t;
 
 /* Closed model data as written at a use. */
-let model_value: Exp.t => bool;
+let model_value: (~written: Exp.t, ~elaborated: Exp.t) => bool;
+
+/* init and update return a single evaluated term to write back. */
+let runtime_model_value: Exp.t => bool;
 
 let closed_model_message: string;

@@ -2927,7 +2927,14 @@ and uexp_to_info_map_core =
           let expansion =
             switch (impl) {
             | Builtin({ expand, _ }) => expand(arg.user_term)
-            | Defined(_) when !UserLivelit.model_value(arg.user_term) => None
+            | Defined(_)
+                when
+                  !
+                    UserLivelit.model_value(
+                      ~written=arg.user_term,
+                      ~elaborated=arg_elab,
+                    ) =>
+              None
             | Defined(_) =>
               /* The use owns the outer call. A fresh id here loses its
                  probes and reuse, even when only another definition changed. */

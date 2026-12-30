@@ -141,7 +141,7 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
    written with a unary operator. Only constructor applications build
    data directly. Other applications and new forms require an explicit
    decision before they can be stored. */
-let rec model_value = (e: Exp.t): bool =>
+let rec written_value = (e: Exp.t): bool =>
   switch (Exp.strip_wrappers(e).term) {
   | Atom(_)
   | LabelLit(_)
@@ -152,16 +152,22 @@ let rec model_value = (e: Exp.t): bool =>
      cannot rely on a binding around the use when written back. */
   | Fun(_)
   | TypFun(_) => List.is_empty(Exp.free_vars(e))
-  | Asc(inner, _) => model_value(inner)
+  | Asc(inner, _) => written_value(inner)
   | Tuple(entries) =>
     List.for_all(entries, ~f=entry =>
       !TupleEntry.label_unknown(entry)
-      && model_value(TupleEntry.value(entry))
+      && written_value(TupleEntry.value(entry))
     )
-  | ListLit((items, _)) => List.for_all(items, ~f=model_value)
-  | Ap(_, fn, arg) => Option.is_some(Exp.ctr_name(fn)) && model_value(arg)
+  | ListLit((items, _)) => List.for_all(items, ~f=written_value)
+  | Ap(_, fn, arg) =>
+    Option.is_some(Exp.ctr_name(fn)) && written_value(arg)
   | _ => false
   };
+
+/* A nested ^name becomes a variable only after elaboration. Check the
+   written value shape and the dependencies of the model we will run. */
+let model_value = (~written, ~elaborated) =>
+  written_value(written) && List.is_empty(Exp.free_vars(elaborated));
 
 /* `^name.expand(model)`, which evaluates the use. */
 let expansion = (~name: string, model: Exp.t): Exp.t =>
@@ -253,5 +259,8 @@ let pattern_var =
   | Some(_)
   | None => ([], ctx)
   };
+
+let runtime_model_value = value =>
+  model_value(~written=value, ~elaborated=value);
 
 let closed_model_message = "Expected a closed model value for this livelit";
