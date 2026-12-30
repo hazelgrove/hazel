@@ -438,6 +438,21 @@ let tests = (
       [],
     ),
     check_unused(
+      "livelit: a variable of its name is not read",
+      "let slider = 1 in ^slider(5)",
+      ["slider"],
+    ),
+    check_unused(
+      "livelit that cannot expand: only its model reads variables",
+      "let slider = 1 in let n = 2 in ^slider(n)",
+      ["slider"],
+    ),
+    check_unused(
+      "livelit that does not exist: a variable of its name is not read",
+      "let foo = 1 in ^foo(5)",
+      ["foo"],
+    ),
+    check_unused(
       "select_labels: hole in label position",
       {|let y = 1 in select_labels((x=2), ?)|},
       [],

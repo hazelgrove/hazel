@@ -2,7 +2,7 @@
 
 ## Overview
 
-Hazel's module system provides ML-style module syntax as a **syntactic gloss over labeled tuples**. Modules use curly-brace syntax with `let` and `type` declarations, but are semantically equivalent to nested definitions producing a labeled tuple value. Module type annotations use **signature syntax** (`Sig` sort) in type position.
+Hazel's module system provides ML-style module syntax as a **syntactic gloss over labeled tuples**. Modules use curly-brace syntax with `let`, `type` and `module` definitions, but are semantically equivalent to nested definitions producing a labeled tuple value. Module type annotations use **signature syntax** (`Sig` sort) in type position.
 
 ## Syntax
 
@@ -31,9 +31,10 @@ let m : { let x : Int; let y : Bool } = { let x = 1; let y = true }
 let m : { type T = Int; let x : T }   = { type T = Int; let x = 1 }
 type MSig = { let x : Int }
 let m : MSig = { let x = 1 }
+module Outer : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } }
 ```
 
-Signature items use `let name : Type` (note: colon, not equals) for value declarations, and `type T = Type` for type aliases.
+Signature items use `let name : Type` (note: colon, not equals) for value declarations, `type T = Type` for type aliases, and `module Name : Signature` for modules. A `module` item is read as a `let` of the same type, but its name may be capitalized. Without `: Signature`, the module may be any.
 
 ### Field Access
 
@@ -167,10 +168,10 @@ Sig annotations in type position are desugared to labeled tuples before type che
 
 ### No width subtyping
 
-Signatures must exactly match the module's exported bindings:
+A module must have the members of its signature and no others, in any order. Each member has its own error: one that is too many, or of another type, at its name or its definition, and one that is missing at the module:
 
 ```
--- This ERRORS (module has extra member y):
+-- This ERRORS, at y:
 let m : { let x : Int } = { let x = 1; let y = 2 }
 
 -- Unlike real ML modules, the signature must be precise.
@@ -178,6 +179,8 @@ let m : { let x : Int } = { let x = 1; let y = 2 }
 ```
 
 Similarly, a singleton module doesn't match an empty signature, and a singleton signature doesn't match a multi-member module, even though width subtyping would allow this in a full module system.
+
+A signature names each `let` or `module` once: if two have the same name, each is an error there, and the module has neither by that name.
 
 ### Capitalized names require `module` keyword
 
@@ -191,16 +194,16 @@ let M = { let x = 1 } in M.x      -- WRONG: M parsed as Constructor pattern
 
 The statics has a fallback: if a capitalized name isn't a known constructor, it checks variable bindings. So `M.x` works in the body.
 
-### Type declarations in signatures don't work
+### Type declarations in signatures are not checked against the module
 
-Sig-level `type T = Int` entries are parsed but ignored during desugaring to labeled tuples. Only `let` entries in signatures contribute to the desugared type. This means:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to define `T`, or to define it as `Int`, and `m.T` is the module's own:
 
 ```
--- This doesn't check T properly:
-let m : { type T = Int; let x : T } = { type T = Int; let x = 1 }
+-- No error, though the module defines no T:
+let m : { type T = Int; let x : T } = { let x = 1 }
 ```
 
-The `type T = Int` in the signature is simply dropped.
+A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
 
 ### Labeled tuple edge cases
 
@@ -219,7 +222,7 @@ let m : { let x : Int } = { let x = 1 }
 Three sorts were added for the module system:
 
 - **Mod** (`Sort.Mod`): Module items — `let x = 1`, `type T = Int`, bare expressions
-- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`
+- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`, `module M : S`
 - **MPat** (`Sort.MPat`): Module name patterns — `M`, `M : { let x : Int }`
 
 All follow the established sort patterns with forms, remolding, and MakeTerm parsing.
@@ -238,6 +241,7 @@ All follow the established sort patterns with forms, remolding, and MakeTerm par
 
 - `SigLet(pat)` — value declaration (pattern includes optional `: Type`)
 - `SigType(tpat, typ)` — type alias declaration
+- `SigModule(mpat)` — module declaration (the module name pattern includes the optional `: Signature`)
 - `Invalid`, `EmptyHole`, `MultiHole` — error cases
 
 **Module name patterns** (`mpat_term` in `Grammar.re`):
@@ -267,7 +271,7 @@ The expanded form uses nested `let`/`type` bindings with a final labeled tuple c
 
 ### Type-Directed Expansion
 
-When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to `let` patterns for proper error attribution:
+When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to the names that `let` and `module` items bind, for proper error attribution:
 
 ```
 let m : { let x : Int } = { let x = true }
@@ -276,15 +280,23 @@ let m : { let x : Int } = { let x = true }
   -- Error appears on `true` (type mismatch: Bool vs Int)
 ```
 
-Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` handles stripping Parens and extracting the label-to-type mapping.
+Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` extracts the label-to-type mapping, also of a signature given by an alias. The added annotation has an implicit id, so that it does not count as one of the item: the item cannot name the type variables of its line (see *Implicit quantification* in `parameterized-types.md`).
 
 ### Sig Desugaring
 
 Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 
 ```
-{ let x : Int; let y : Bool }  -->  (x=Int, y=Bool)
+{ let x : Int; module M : { let y : Bool } }  -->  (x=Int, M=(y=Bool))
 ```
+
+A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:
+
+```
+{ type T = Int; let x : T; let f : T -> T }  -->  (x=Int, f=Int -> Int)
+```
+
+`Typ.normalize`, statics and the type printer all go through `desugar_sig`. Before that, when statics reads a written signature (`ImplicitQuantification.resolve_written`), each `let` line quantifies the type variables that nothing binds there, so `{ let id : a -> a }` desugars to `(id=poly a -> a -> a)`. The module itself is not quantified. A free name in a `type` line is unbound.
 
 This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
 
@@ -309,19 +321,22 @@ Resolution uses the existing `ProdProjection` normalization: `M.T` parses as `Pr
 
 **Module aliasing in `collect_type_exports`**: `ModuleMod(Geo, Geometry)` where the RHS is a variable reference (not a literal module body) resolves the RHS variable's TVarEntry to propagate its type exports into the parent module's exports.
 
+**Parameterized type aliases inside modules**: `module M = { type T(a) = +A(a) +B }` exports `T` with kind `(Type) -> Type`. `collect_type_exports` mirrors the parameterized-`TyAlias` statics: it builds a `TypAbs`-chain (the type-level type function) over the params (wrapped in `Rec` if self-referential) and stores it in the exports tuple. `M.T(Int)` then normalizes through the existing `TypParamAp` higher-kinded reduction — `weak_head_normalize` resolves the projection to the `TypAbs`/`Rec` form and β-reduces with the supplied argument.
+
+For this resolution to work, `dot` precedence (10) must be tighter than `type_sum_ap` (11), so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`. `Kinding.judge` for `ProdProjection(_)` resolves the projection through `weak_head_normalize` before reading the kind, so a parameterized export reports `(Type, …) -> Type` instead of an unconditional `Type`.
+
+**Constructors declared inside modules** are not added to the outer ctx as `ConstructorEntry` records — modules export only type aliases. So when `Cons(0) : M.List` is used outside the module, `Ctx.lookup_ctr` returns nothing. The type-checker handles this via `ctr_ana_typ` (which walks the analysis target's `get_sum_constructors`), and `Info.get_binding_site` mirrors the same path for var-highlight: peel `Arrow` layers from the constructor's analysis target (constructor-as-function position), call `Typ.get_sum_constructors`, find the variant by name, and use the variant's `ann.ids[0]` (the original declaration's tile id) as the binding-site id.
+
 **Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
 - Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
 - Function return values: `let m = some_fn() in m.T`
-- Signature type preservation: `SigType` entries dropped by `desugar_sig`
+- Signature type preservation: `desugar_sig` replaces a `SigType` entry's uses by its definition and keeps no member
 
 ### Sort Fallback Patterns
 
-**Mod→Exp**: Bare expressions are valid module items. When in Mod context and no Mod form matches, the system falls back to Exp forms. This affects:
-
-- Remolding (`remold_mod` in `Segment.re`)
-- Form expansion (`effective_sort` in `Insert.re`)
-
-**Sig→Typ**: Parallel fallback for signatures. Bare types in sig context fall back to Typ sort for robustness during partial editing.
+When a token has no matching item form, `Form.Expansion.effective_sort`
+falls back from Mod or Sig to Exp. This lets modules contain expressions
+and gives unfinished signature items the same reading as `remold_sig`.
 
 **Semicolon special case**: When `;` is typed in Mod/Sig context, prefer ModSeq/SigSeq over CellJoin (Exp-sort `;`). This ensures semicolons act as item separators inside modules.
 
@@ -338,7 +353,9 @@ SigType => mk_pre_c'(L, ["type", "="], P.let_, Sig, [TPat], Typ) -- out=Sig, bod
 
 ### Sort-Specific Grout Precedence
 
-When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — when `Mod` or `Sig`, grout uses the looser `mod_seq` precedence (47) instead.
+When a semicolon is deleted between module items, the resulting grout placeholder needs to separate items the same way semicolons do. In expression context, concave grout has tight precedence (34) so it gets absorbed into let/fun bodies. In Mod/Sig context, `Skel.mk` accepts an optional `~sort` parameter — signatures use `mod_seq` (47), and modules use `mod_gap` (46) so a real semicolon ends even a broken item. In a module, MakeTerm groups adjacent operands of the definition’s sort back into its body. For example, `{let x=1 2}` has a missing operator inside the definition of `x`.
+
+When pasted text lacks a semicolon, the editor can open the next definition as an expression awaiting `in`. At a gap, `CanonicalCompletion` looks up the opener in the module forms before filling in delimiters. This keeps both definitions in `{let x=10 let y=3}` and leaves the gap marked.
 
 The sort is threaded from `MakeTerm.re` where tile children are processed — the child sort is known from the tile's mold, so module body segments (`{...}`) get `sort=Mod` while expression bodies inside modules still get `sort=Exp`.
 
@@ -347,14 +364,14 @@ The sort is threaded from `MakeTerm.re` where tile children are processed — th
 - **Mod items inside Module expressions**: Stored as `InfoExp` with `Cls.Mod(...)` (not `InfoMod`). This is because the `Module(items)` case in `uexp_to_info_map` expands items into nested Let/TyAlias expressions that share IDs with the Mod items. The elaborator looks up these IDs expecting `InfoExp` data (`self`, `ty`, etc.), so we cannot replace `InfoExp` with `InfoMod` without breaking elaboration. Instead, after expansion, we overwrite the cls field to `Cls.Mod(...)` so the cursor inspector displays the correct Mod sort and cls.
 - **Sig items**: Stored as `InfoSig` (dedicated variant in `Info.t`). Sig items don't go through expression expansion, so there's no elaborator conflict.
 - **InfoMod variant**: Exists in `Info.t` but is only used for edge cases (e.g., Mod items in MultiHole from parse errors). Not used for Mod items inside Module expressions.
-- **Mod item cls names**: "Let declaration", "Type declaration", "Module expression"
-- **Sig item cls names**: "Let declaration", "Type declaration"
+- **Mod item cls names**: "Let definition", "Type definition", "Module definition", "Module expression"
+- **Sig item cls names**: "Let declaration", "Type declaration", "Module declaration"
 - **Sort colors**: Both Mod and Sig have dedicated colors in the cursor inspector header, gamma icon, toggle switch, and dividers
 - **Cursor inspector type display**: Mod and Sig items show only the cls name, not a type. The binding type is not directly available from `InfoExp` fields (it lives in the Pat's `InfoPat.ty` in the statics map, which the cursor inspector doesn't receive). Showing the module tuple type would be misleading.
 
 ### Menhir Parser
 
-The Menhir parser preserves `ModuleExp`/`ModuleMod` structure (matching MakeTerm) rather than desugaring to `Let`/`ModItemLet`. The AST has `ModuleExp(pat, exp, exp)` and `ModItemModule(pat, exp)` nodes. `Conversion.re` provides `mpat_of_pat`/`pat_of_mpat` helpers for bidirectional mapping between Menhir AST patterns and Hazel MPat terms. Both `IDENT` and `CONSTRUCTOR_IDENT` produce `VarPat` after the `MODULE` token.
+The Menhir parser preserves `ModuleExp`/`ModuleMod` structure (matching MakeTerm) rather than desugaring to `Let`/`ModItemLet`. A module's name has a sort of its own there too, `mpat`, which `ModuleExp`, `ModItemModule` and `SigItemModule` hold and `Conversion.MPat` maps to Hazel's MPat terms.
 
 Notable resolved issues: singleton labeled tuple types `(x=Int)` required a dedicated grammar rule; capitalized names after dot are handled via Constructor-to-Label conversion in `Conversion.re`; `QUOTED_LABEL` was added as an expression production for backtick-quoted labels.
 
@@ -381,14 +398,14 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `src/haz3lcore/tiles/Mold.re`           | `mk_pre'` for heterogeneous prefix forms                           |
 | `src/haz3lcore/tiles/Segment.re`        | `remold_mod`/`remold_sig`/`remold_mpat` with fallback patterns     |
 | `src/haz3lcore/tiles/Skel.re`           | ModSeq/SigSeq semicolons chainable, sort-specific grout precedence |
-| `src/haz3lcore/zipper/action/Insert.re` | `effective_sort` with Mod→Exp / Sig→Typ fallback                   |
+| `src/haz3lcore/lang/Form.re`            | `Expansion.effective_sort` with Mod or Sig fallback to Exp         |
 | `src/haz3lcore/lang/MakeTerm.re`        | Module/Sig parsing with flattening                                 |
 | `src/language/statics/ModuleHelpers.re` | Module lowering to nested let/type + labeled tuple                 |
 | `src/language/statics/Statics.re`       | Module type checking, `desugar_sig` in Asc, Mod/Sig item info, module elaboration for dynamics |
 | `src/language/statics/Info.re`          | `sort_of` returns Mod for InfoExp with Mod cls                     |
 | `src/language/term/Typ.re`              | `desugar_sig` function                                             |
 | `src/haz3lcore/pretty/ExpToSegment.re`  | Module and Sig pretty-printing to segments                         |
-| `src/language/term/Abbreviate.re`       | Module abbreviation for probe display                              |
+| `src/haz3lcore/pretty/Abbreviate.re`    | Probe display of modules and signatures                            |
 | `src/web/app/editors/decoration/Arms.re` | Module semicolon decoration                                       |
 
 ### CSS
@@ -411,13 +428,13 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `test/Test_Elaboration.re`                 | 4 module elaboration tests (module → labeled tuple)                       |
 | `test/Test_ExpToSegment.re`                | 6 module/sig roundtrip tests + 1 skipped (empty module structural diff)   |
 | `test/Test_Editing.re`                     | 4 module editing tests (brace insertion, let inside module)               |
-| `test/Test_Abbreviate.re`                  | 2 module abbreviation tests                                               |
+| `test/Test_Abbreviate.re`                  | Field names in abbreviated module values                                  |
 | `test/Test_TyDi.re`                        | Dot-label, qualified, type-level dot completion and suppression tests     |
 | `test/Test_Menhir.re`                      | 73 tests including module keyword, sig annotations, QCheck round-trips    |
 | `test/Test_Equality.re`                    | Module alpha-equivalence tests (ModLet, MPat, ModuleMod)                  |
 | `test/Test_Indentation.re`                 | Module body indentation and nesting tests                                 |
 | `test/Test_RefractorSerialization.re`      | Module syntax round-trip through parse/print                              |
-| `test/Test_MultiProbe.re`                  | Multi-probe in modules: probes definition exprs, not declarations         |
+| `test/Test_MultiProbe.re`                  | Multi-probe in modules: probes definition exprs, not whole items          |
 
 ### In-Editor Documentation
 

@@ -27,7 +27,7 @@ let elaborates_to_fixpoint = (name, exp: Exp.t): bool => {
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
   let uses_itself = (p, def) =>
-    Option.equal(String.equal, Pat.get_var(p), Some(name))
+    Option.equal(String.equal, Pat.is_var(p), Some(name))
     && List.mem(Exp.free_vars(def), name, ~equal=String.equal);
   let found = ref(false);
   let f_exp = (continue, e: Exp.t) => {

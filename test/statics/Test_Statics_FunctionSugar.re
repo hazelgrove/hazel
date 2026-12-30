@@ -98,10 +98,10 @@ let binder_info_shape = (name, src, expected_arrow) =>
   );
 
 /* What follows the binding structure of a term that is not elaborated sees
-   the sugar as the `fun` it stands for. One law, as parsing takes the time. */
+   the sugar as the `fun` it stands for. */
 let sugar_binds_as_fun =
   QuickAndSlow.law(
-    ~quick=15,
+    ~quick=25,
     ~count=100,
     "function sugar binds as the fun it stands for",
     QCheck.make(
