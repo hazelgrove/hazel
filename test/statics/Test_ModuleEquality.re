@@ -102,6 +102,7 @@ let var_type = (c: Laws.checked, name: string) =>
        | InfoExp({ user_term: { term: Var(x), _ }, elab_syn_ty, ctx, _ })
            when String.equal(x, name) =>
          Some((ctx, elab_syn_ty))
+       /* Only variable occurrences carry the type we inspect. */
        | _ => None
        }
      )
@@ -534,7 +535,8 @@ let prop_order_independent =
     | (_, Limit) => Option.iter(limit, ~f=QuickAndSlow.reach)
     | (Clean(_), Clean(_))
     | (Refused(_), Refused(_)) => ()
-    | _ =>
+    | (Clean(_), Refused(_))
+    | (Refused(_), Clean(_)) =>
       fail_prop(
         label,
         src_a ++ "\n--- vs ---\n" ++ src_b,
