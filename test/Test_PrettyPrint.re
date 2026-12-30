@@ -1406,6 +1406,13 @@ f(2)",
     (),
   ),
   test_respace(
+    ~name=
+      "nullary application hugs the function while unit literal keeps space",
+    ~input="let x = () in f () + (g) ()",
+    ~expected="let x = () in f() + (g)()",
+    (),
+  ),
+  test_respace(
     ~name="curried application stays tight",
     ~input="(compose(f)) (x)",
     ~expected="(compose(f))(x)",

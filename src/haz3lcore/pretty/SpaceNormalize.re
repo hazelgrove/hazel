@@ -50,7 +50,7 @@ let is_ap_open = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
     switch (Tile.effective_label(t)) {
-    | ["(" | "[", ..._] =>
+    | ["(" | "[" | "()", ..._] =>
       switch (fst(Tile.nibs(t)).shape) {
       | Concave(_) => true
       | Convex => false
