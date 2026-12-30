@@ -1,18 +1,45 @@
 open Util.OptUtil.Syntax;
 module Info = Info;
 
+/* The terms whose info came first after a type has come to the limit of
+   unfolding: while it was found, or while the infos of its parts were put
+   together. They are marked at the end (mark_endless), as an info can be
+   replaced until then. */
+let endless: ref(list(Id.t)) = ref([]);
+let note_endless = (info: Info.t) =>
+  if (Unfolding.is_unmarked^) {
+    switch (info) {
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_) =>
+      Unfolding.is_unmarked := false;
+      endless := [Info.id_of(info), ...endless^];
+    /* What is around it is an expression. */
+    | InfoTPat(_)
+    | InfoHyp(_)
+    | InfoLabel(_)
+    | InfoMPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoDrv(_)
+    | Secondary(_) => ()
+    };
+  };
+
 module Map = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(Info.t);
 
   let empty = Id.Map.empty;
   let lookup = (id, m) => Id.Map.find(m, id);
-  let add_info = (ids: list(Id.t), info: Info.t, m: t): t =>
+  let add_info = (ids: list(Id.t), info: Info.t, m: t): t => {
+    note_endless(info);
     ids
     |> List.fold_left(
          ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=info),
          ~init=m,
        );
+  };
 
   let add_missing_info = (ids: list(Id.t), info: Info.t, m: t): t =>
     ids
@@ -753,6 +780,34 @@ let refine_entries = (~entry, tys, entries, ~f) => {
   List.map2_exn(tys, entries, ~f);
 };
 
+/* The infos and what [find] gives beside them, where each term at which a type
+   came to the limit of unfolding has an error for it. [e]: all of the program,
+   which has it if the term is not there any more. */
+let with_endless_marked = (e: Exp.t, find: unit => (Map.t, 'a)): (Map.t, 'a) => {
+  let (before, was_unmarked) = (endless^, Unfolding.is_unmarked^);
+  endless := [];
+  Unfolding.is_unmarked := false;
+  let (m, found) = find();
+  let sites =
+    Unfolding.is_unmarked^ ? [Exp.rep_id(e), ...endless^] : endless^;
+  endless := before;
+  Unfolding.is_unmarked := was_unmarked;
+  let mark = (m, id) =>
+    switch (Map.lookup(id, m)) {
+    | Some(Info.InfoTyp({ user_term, _ })) =>
+      append_mark_any(m, Typ(user_term), [TypDoesNotEnd])
+    | Some(Info.InfoPat({ user_term, _ })) =>
+      append_mark_any(m, Pat(user_term), [TypDoesNotEnd])
+    | Some(Info.InfoExp({ user_term, _ })) =>
+      append_mark_exp(m, user_term, [TypDoesNotEnd])
+    /* No other sort of term is noted. */
+    | Some(_)
+    | None => append_mark_exp(m, e, [TypDoesNotEnd])
+    };
+  let sites = List.dedup_and_sort(sites, ~compare=Id.compare);
+  (List.fold(sites, ~init=m, ~f=mark), found);
+};
+
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
    otherwise, for products of one size (entry by entry, unless the two have
    different labels), arrows, lists, the arguments of the constructors two
@@ -945,11 +1000,15 @@ let refined_where_consistent =
             switch (Typ.unroll(ctx, ana_head), Typ.unroll(ctx, syn_head)) {
             | (Some(ana_unrolled), Some(syn_unrolled)) =>
               let refined =
-                go(
-                  ~seen=[(ana_head, syn_head), ...seen],
-                  ctx,
-                  ana_unrolled,
-                  syn_unrolled,
+                Unfolding.one_more(
+                  ~otherwise=() => syn_unrolled,
+                  () =>
+                    go(
+                      ~seen=[(ana_head, syn_head), ...seen],
+                      ctx,
+                      ana_unrolled,
+                      syn_unrolled,
+                    ),
                 );
               Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
             /* A type with no unrolling has no parts. */

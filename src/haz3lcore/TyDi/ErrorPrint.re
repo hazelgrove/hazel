@@ -1,3 +1,4 @@
+let type_does_not_end = "This type does not come to an end";
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
 let constructor_path = "A constructor needs a module path. Give the module a name first.";
 open Language;
@@ -520,6 +521,7 @@ let core_mark_string =
   | DuplicateVar(_, _) => "Duplicate variable"
   | ExpectedSignatureName => "Expected a variable name in a signature"
   | ExpectedTheoremName => "Not a valid theorem name"
+  | TypDoesNotEnd => type_does_not_end
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -623,6 +625,7 @@ let exp_mark_to_string =
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
+  | TypDoesNotEnd => common_from_core()
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
@@ -788,6 +791,7 @@ let typ_mark_string =
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
+  | TypDoesNotEnd => type_does_not_end
   | TypEntryDependsOnItself(ty) =>
     prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
   | TypWantProduct(ty) =>
@@ -918,6 +922,7 @@ let sig_mark_string: Mark.t => string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
+  | TypDoesNotEnd
   | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
@@ -986,6 +991,7 @@ let tpat_mark_string: Mark.t => string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
+  | TypDoesNotEnd
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure

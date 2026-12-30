@@ -118,10 +118,14 @@ let definitions_in =
           ? own
           : own
             @ List.concat_map(children, ~f=((label, typ)) =>
-                go(
-                  ~parents,
-                  Typ.project(~last=ModuleStep, path, [label]),
-                  typ,
+                Unfolding.one_more(
+                  ~otherwise=() => [],
+                  () =>
+                    go(
+                      ~parents,
+                      Typ.project(~last=ModuleStep, path, [label]),
+                      typ,
+                    ),
                 )
               );
       };

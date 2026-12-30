@@ -155,6 +155,9 @@ type t =
       typ: Typ.t,
     })
   | TypEntryDependsOnItself(Typ.t)
+  /* A type that unfolding it did not come to the end of (Unfolding), so it
+     counts as unknown. On whatever asked for its definition. */
+  | TypDoesNotEnd
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure

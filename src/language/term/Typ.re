@@ -3944,13 +3944,14 @@ let for_one_call = (forms: normal_forms): normal_forms => {
    VALID by the type names in scope. Both the scope and the recursive
    types in it are weak keys. */
 let normal_forms_in: Ctx.t => normal_forms = {
-  let of_scope = ObjectTable.create();
+  let of_scope = Unfolding.kept_until_stopped(ObjectTable.create);
   let create = () => new_normal_forms();
-  let of_empty_scope = create();
+  let of_empty_scope = Unfolding.kept_until_stopped(create);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
-    | [] => of_empty_scope
-    | [_, ..._] as scope => ObjectTable.find_or_add(of_scope, scope, create)
+    | [] => of_empty_scope()
+    | [_, ..._] as scope =>
+      ObjectTable.find_or_add(of_scope(), scope, create)
     };
 };
 
@@ -4339,13 +4340,23 @@ let comes_back = (unfolding: list(found), found: found): bool => {
 };
 
 /* Whether the normal form of an entry is known at its arguments, and that it is
-   from now on. */
-let is_unfolded = ({ of_, key, args, _ }: found): bool =>
-  Hashtbl.find_multi(of_.unfolds, key)
-  |> List.exists(~f=List.equal(fast_equal, args));
+   from now on. One that uses no parameter is the same at any. */
+let arguments_used = ({ of_, args, head, _ }: found): list(t) => {
+  let free = free_vars(head);
+  let is_used = tp =>
+    List.exists(TPat.tyvars_of(tp), ~f=List.mem(free, ~equal=TyVar.equal));
+  List.exists(of_.params, ~f=is_used) ? args : [];
+};
+let is_unfolded = (found: found): bool =>
+  Hashtbl.find_multi(found.of_.unfolds, found.key)
+  |> List.exists(~f=List.equal(fast_equal, arguments_used(found)));
 let set_unfolded = (found: found) =>
   if (!is_unfolded(found)) {
-    Hashtbl.add_multi(found.of_.unfolds, ~key=found.key, ~data=found.args);
+    Hashtbl.add_multi(
+      found.of_.unfolds,
+      ~key=found.key,
+      ~data=arguments_used(found),
+    );
   };
 
 /* What an argument of a recursive family stands for where only
@@ -4371,8 +4382,12 @@ let has_module_ref =
     | _ => false
     }
   );
-let shared_readings: ObjectTable.t(list(Sig.t), option(Sig.prefix)) =
-  ObjectTable.create();
+let shared_readings: unit => ObjectTable.t(list(Sig.t), option(Sig.prefix)) =
+  Unfolding.kept_until_stopped(ObjectTable.create);
+
+/* A step of unfolding a type, which is unknown past the limit. */
+let one_more_unfolding =
+  Unfolding.one_more(~otherwise=() => temp(Unknown(Internal)));
 type signature_scope = {
   readings: ObjectTable.t(list(Sig.t), Sig.prefix),
   hidden: ObjectTable.t(t, bool),
@@ -4796,11 +4811,12 @@ let rec weak_head_normalize =
                    when it really is a recursive entry. */
                 switch (term_of(definition)) {
                 | Path(Select(_))
-                | ProdProjection(_) => go(definition)
+                | ProdProjection(_) =>
+                  one_more_unfolding(() => go(definition))
                 | _ => definition
                 };
               | Callee
-              | Reduced => go(defined(found))
+              | Reduced => one_more_unfolding(() => go(defined(found)))
               }
             /* What its head is, it is at any arguments. */
             | Some(entry) when has_head(found.of_, found.head) => entry
@@ -4808,18 +4824,20 @@ let rec weak_head_normalize =
             | Some(entry) =>
               let blocked = ref(false);
               let head =
-                weak_head_normalize(
-                  ~rec_counter=rec_counter + 1,
-                  ~apply,
-                  ~on_variable=
-                    operand => {
-                      blocked := true;
-                      on_variable(operand);
-                    },
-                  ~on_cycle,
-                  ~forms,
-                  ctx,
-                  defined(found),
+                one_more_unfolding(() =>
+                  weak_head_normalize(
+                    ~rec_counter=rec_counter + 1,
+                    ~apply,
+                    ~on_variable=
+                      operand => {
+                        blocked := true;
+                        on_variable(operand);
+                      },
+                    ~on_cycle,
+                    ~forms,
+                    ctx,
+                    defined(found),
+                  )
                 );
               blocked^ ? head : entry;
             };
@@ -5096,7 +5114,11 @@ and resolve_entry = (of_: opened, path: list(step)): entry => {
         List.exists(key, ~f=((_, name)) =>
           String.is_prefix(name, ~prefix=position_mark)
         );
-      let entry = work_out_entry(~positions, of_, path);
+      let entry =
+        Unfolding.one_more(
+          ~otherwise=() => Head(temp(Unknown(Internal))),
+          () => work_out_entry(~positions, of_, path),
+        );
       of_.asked := before;
       Hashtbl.set(of_.found, ~key, ~data=entry);
       entry;
@@ -5107,7 +5129,12 @@ and work_out_entry =
     (~positions, { own, params, body, scope, forms, _ } as of_, path) => {
   let circle = ref(None);
   let find = find_entry(forms, scope);
-  let rec settle = (ty: t): entry => {
+  let rec settle_unfolded = found =>
+    Unfolding.one_more(
+      ~otherwise=() => Head(temp(Unknown(Internal))),
+      () => settle(defined(found)),
+    )
+  and settle = (ty: t): entry => {
     let ty =
       weak_head_normalize(
         ~recursive_names=true,
@@ -5130,7 +5157,7 @@ and work_out_entry =
       | Ok({ of_: target, head, ty, _ }) when has_head(target, head) =>
         SameAs(ty)
       /* What an argument is taken from can be known here. */
-      | Ok(found) => settle(defined(found))
+      | Ok(found) => settle_unfolded(found)
       }
     /* A closed recursive type by itself cannot depend on this demand.
        Follow a projection or an open type before closing the binder.
@@ -5145,7 +5172,7 @@ and work_out_entry =
       | Ok({ of_, head, ty, _ }) when !is_type && has_head(of_, head) =>
         Head(ty)
       | Ok(found) =>
-        switch (settle(defined(found))) {
+        switch (settle_unfolded(found)) {
         /* Checking that a field has a head does not unroll its type.
            In particular the arguments of a recursive application are
            still present when the field is closed. Its references must
@@ -5546,6 +5573,11 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
       List.equal(String.equal, path, query) && same_family(family, other)
     );
   let rec visit = (active, ty, path) =>
+    Unfolding.one_more(
+      ~otherwise=() => false,
+      () => visit_unfolded(active, ty, path),
+    )
+  and visit_unfolded = (active, ty, path) =>
     switch (signature_head(ctx, ty)) {
     | None => false
     | Some((head, s)) =>
@@ -5659,7 +5691,7 @@ and signature_reading = (ctx, s): Sig.prefix => {
       Sig.read_in_order(items, ~f=read_item(scope, `Alone));
     switch (
       ObjectTable.find_or_add(
-        shared_readings,
+        shared_readings(),
         items,
         () => {
           let any = f =>
@@ -6276,7 +6308,8 @@ and normalize_term =
         if (List.exists(entries, ~f=comes_back(forms.unfolding))) {
           reduced(~tries=tries - 1);
         } else {
-          let normal = normal();
+          let normal =
+            List.is_empty(entries) ? normal() : one_more_unfolding(normal);
           if (List.exists(entries, ~f=is_known)) {
             reduced(~tries=tries - 1);
           } else {
@@ -7803,15 +7836,19 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
             let vars = List.map(stand_ins, ~f=((x, _)) => temp(Var(x)));
             switch (unfold_once(inner, instance_at(instance, vars))) {
             | Some(body) =>
-              go(
-                ~mode,
-                ~aliases,
-                ~seen=[(head, flags), ...seen],
-                ~known,
-                ~visits,
-                ~resting=ObjectTable.create(),
-                inner,
-                body,
+              Unfolding.one_more(
+                ~otherwise=() => None,
+                () =>
+                  go(
+                    ~mode,
+                    ~aliases,
+                    ~seen=[(head, flags), ...seen],
+                    ~known,
+                    ~visits,
+                    ~resting=ObjectTable.create(),
+                    inner,
+                    body,
+                  ),
               )
               |> Option.map(
                    ~f=
@@ -9236,7 +9273,7 @@ and meet_terms =
             is2,
             came_up: false,
           };
-          let met =
+          let meet_definitions = () =>
             meet_within(
               ~work,
               ~known,
@@ -9248,6 +9285,18 @@ and meet_terms =
               bind_apart(ctx, tp),
               ty1',
               ty2',
+            );
+          let met =
+            (
+              /* Arguments that grow have a limit of their own. */
+              growing > 0
+                ? meet_definitions()
+                : Unfolding.one_more(
+                    /* The two are taken to agree. */
+                    ~otherwise=
+                      () => Some(is_first(temp(Unknown(Internal)))),
+                    meet_definitions,
+                  )
             )
             |> Option.map(~f=met =>
                  {

@@ -22,6 +22,7 @@ module Written = {
     switch (pending^) {
     | None => StaticsBase.Map.add_info(ids, info, m)
     | Some(table) =>
+      StaticsBase.note_endless(info);
       List.iter(ids, ~f=key => Hashtbl.set(table, ~key, ~data=info));
       m;
     };
@@ -9528,29 +9529,40 @@ let upat_to_info_map =
   );
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 
-let mk_uncached = ((ana, ctx, e, probe_ids)) => {
-  /* A type from outside names bindings as a program would. */
-  let ana = Typ.resolve_vars(ctx, ana);
-  let (_, elab, m) =
-    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
-  /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-     Ensure they all resolve to the same info entry for cursor features. */
-  let m_ref = ref(m);
-  Exp.each_tag(
-    ({ ids, _ }) =>
-      switch (ids) {
-      | []
-      | [_] => ()
-      | [_, _, ..._] =>
-        List.find_map(ids, ~f=Id.Map.find(m_ref^))
-        |> Option.iter(~f=info =>
-             m_ref := add_missing_info(ids, info, m_ref^)
-           )
-      },
+let mk_uncached = ((ana, ctx, e, probe_ids)) =>
+  with_endless_marked(
     e,
+    () => {
+      /* A type from outside names bindings as a program would. */
+      let ana = Typ.resolve_vars(ctx, ana);
+      let (_, elab, m) =
+        uexp_to_info_map(
+          ~ana,
+          ~ctx,
+          ~ancestors=[],
+          ~probe_ids,
+          e,
+          Id.Map.empty,
+        );
+      /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
+         Ensure they all resolve to the same info entry for cursor features. */
+      let m_ref = ref(m);
+      Exp.each_tag(
+        ({ ids, _ }) =>
+          switch (ids) {
+          | []
+          | [_] => ()
+          | [_, _, ..._] =>
+            List.find_map(ids, ~f=Id.Map.find(m_ref^))
+            |> Option.iter(~f=info =>
+                 m_ref := add_missing_info(ids, info, m_ref^)
+               )
+          },
+        e,
+      );
+      (m_ref^, elab);
+    },
   );
-  (m_ref^, elab);
-};
 
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by

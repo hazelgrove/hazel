@@ -151,6 +151,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
   | (TypWantPath, TypWantPath)
+  | (TypDoesNotEnd, TypDoesNotEnd)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
   | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) =>
@@ -225,6 +226,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypDotOnType(_) |
       TypWantModule(_) |
       TypEntryDependsOnItself(_) |
+      TypDoesNotEnd |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |

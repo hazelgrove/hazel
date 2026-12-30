@@ -448,7 +448,8 @@ let realize =
               Option.bind(Sig.find_value(against, x), ~f=sig_inside(ctx));
             let paths = through_member(against, paths, x);
             let* opened =
-              switch (Typ.recursive_head(ty)) {
+              /* Of a name for one, as Id(R) is for R, only its head shows it. */
+              switch (Typ.recursive_head(Typ.weak_head_normalize(ctx, ty))) {
               | Some(head) when List.mem(opened, head, ~equal=Typ.fast_equal) =>
                 Option.some_if(
                   Option.is_some(requested) || !List.is_empty(paths),
@@ -468,17 +469,22 @@ let realize =
                   Option.map(owner, ~f=p =>
                     Typ.project(~last=ModuleStep, p, [x])
                   );
+                let items = Sig.items(signature);
                 let inner =
-                  fill(
-                    ~owner?,
-                    ~opened,
-                    ~paths,
-                    ~against=
-                      Option.value_map(requested, ~default=[], ~f=s =>
-                        Typ.sig_members(~ctx, s)
+                  Unfolding.one_more(
+                    ~otherwise=() => items,
+                    () =>
+                      fill(
+                        ~owner?,
+                        ~opened,
+                        ~paths,
+                        ~against=
+                          Option.value_map(requested, ~default=[], ~f=s =>
+                            Typ.sig_members(~ctx, s)
+                          ),
+                        items,
+                        Typ.sig_members(~ctx, own),
                       ),
-                    Sig.items(signature),
-                    Typ.sig_members(~ctx, own),
                   );
                 Typ.temp(Sig(Closed(ClosedSig.of_items(inner))));
               },
@@ -607,7 +613,12 @@ let narrowed =
                    Option.map(self, ~f=p =>
                      Typ.project(~last=ModuleStep, p, [x])
                    );
-                 (x, go(~self?, ~sig_of=sig_inside(ctx), ana, ty));
+                 let inner =
+                   Unfolding.one_more(
+                     ~otherwise=() => ty,
+                     () => go(~self?, ~sig_of=sig_inside(ctx), ana, ty),
+                   );
+                 (x, inner);
                })
           | TypeAbstract(_)
           | TypeManifest(_) => None
@@ -673,7 +684,12 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
         |> Sig.map_values(~f=(x, kept) =>
              switch (Sig.find_value(own, x)) {
              | Some(ty) when !Typ.fast_equal(kept, ty) =>
-               Some(cast(~sig_of=sig_inside(ctx), ~kept, ty))
+               Some(
+                 Unfolding.one_more(
+                   ~otherwise=() => kept,
+                   () => cast(~sig_of=sig_inside(ctx), ~kept, ty),
+                 ),
+               )
              | Some(ty)
                  when
                    StaticsBase.holds_of_definitions(
