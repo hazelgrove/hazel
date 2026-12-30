@@ -208,21 +208,21 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-  | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-    let tys = Typ.of_source(tys);
-    prn(
-      "Expecting %s to have consistent types but got types: %s",
-      String.lowercase(Cls.elements_noun(cls)),
-      List.map(~f=Print.typ_among(ctx, tys), tys)
-      |> String.concat(~sep=", "),
-    )
-    |> with_unsaid(ctx, tys);
-  | NoMeet(wrap, _tys) =>
+  | NoMeet(wrap, tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-    switch (Typ.meet(ctx, ana, syn)) {
-    | Some(_) => "(static error)"
-    | None =>
+    switch (wrap, Typ.is_syn_switch(ana), Typ.meet(ctx, ana, syn)) {
+    | (PolyEq, _, _)
+    | (_, true, _)
+    | (_, false, Some(_)) =>
+      let tys = Typ.of_source(tys);
+      prn(
+        "Expecting %s to have consistent types but got types: %s",
+        String.lowercase(Cls.elements_noun(cls)),
+        List.map(~f=Print.typ_among(ctx, tys), tys)
+        |> String.concat(~sep=", "),
+      )
+      |> with_unsaid(ctx, tys);
+    | (_, false, None) =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
       /* Only a label has a message of its own. The general one shows the
@@ -398,22 +398,26 @@ let exp_mark_to_string =
   };
 };
 
-let pat_marks_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
-  switch (marks) {
-  | [Redundant, ...tl] =>
-    switch (Mark.highest(tl)) {
-    | None => "Redundant"
-    | Some(m) =>
-      core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
-    }
-  | [ExpectedConstructor, ..._] => "Expected a constructor"
-  | _ =>
-    switch (Mark.highest(marks)) {
-    | None => "(static error)"
-    | Some(m) => core_mark_string(~cls, ctx, ana, m)
-    }
+let pat_mark_to_string =
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string =>
+  switch (m) {
+  | ExpectedConstructor => "Expected a constructor"
+  /* Every other mark on a pattern is formatted by core_mark_string. */
+  | _ => core_mark_string(~cls, ctx, ana, m)
   };
+
+let pat_marks_to_string =
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string => {
+  let (redundants, others) =
+    List.partition_tf(marks, ~f=Poly.equal(Mark.Redundant));
+  switch (redundants, Mark.highest(others)) {
+  | ([_, ..._], None) => "Redundant"
+  | ([_, ..._], Some(m)) =>
+    pat_mark_to_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
+  | ([], Some(m)) => pat_mark_to_string(~cls, ctx, ana, m)
+  | ([], None) => "(static error)"
+  };
+};
 
 let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {

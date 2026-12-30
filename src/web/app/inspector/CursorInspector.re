@@ -384,22 +384,22 @@ let core_mark_err_view =
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
-    | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-      let tys = Typ.of_source(tys);
-      [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...List.intersperse(
-             List.map(~f=ty => view_type(~together=tys, ty), tys),
-             ~sep=text(","),
-           ),
-      ]
-      @ hidden_label_view(~globals, ~ctx, tys);
-    | NoMeet(wrap, _) =>
+    | NoMeet(wrap, tys) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-      switch (Typ.meet(ctx, ana, syn)) {
-      | Some(_) => [text("Type error")]
-      | None =>
+      switch (wrap, Typ.is_syn_switch(ana), Typ.meet(ctx, ana, syn)) {
+      | (PolyEq, _, _)
+      | (_, true, _)
+      | (_, false, Some(_)) =>
+        let tys = Typ.of_source(tys);
+        [
+          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+          ...List.intersperse(
+               List.map(~f=ty => view_type(~together=tys, ty), tys),
+               ~sep=text(","),
+             ),
+        ]
+        @ hidden_label_view(~globals, ~ctx, tys);
+      | (_, false, None) =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [
             text("Malformed label: "),
@@ -875,9 +875,14 @@ let exp_mark_err_view =
     let cls_str = Cls.show(cls);
     let additional =
       switch (Mark.highest(inner_marks)) {
-      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
-      | Some(NoMeet(Id | List, tys)) =>
-        Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
+      | Some(NoMeet(wrap, tys)) =>
+        let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
+        switch (wrap, Typ.is_syn_switch(ana), Typ.meet(ctx, ana, syn)) {
+        | (PolyEq, _, _)
+        | (_, true, _)
+        | (_, false, Some(_)) => Some(Typ.of_source(tys))
+        | (_, false, None) => None
+        };
       | Some(
           BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
           InvalidUseMode(_) |
@@ -1141,48 +1146,34 @@ let pat_marks_err_view =
   let marks = info.marks;
   let ana = info.ana;
   let inferred_label = info.inferred_label;
-  switch (marks) {
-  | [Redundant, ..._] =>
-    switch (mark) {
-    | None => div_err([text("Pattern is redundant")])
-    | Some(m) =>
-      div_err([
-        div_err(
-          core_mark_err_view(
-            ~globals,
-            ~show_type_colon,
-            ~inferred_label,
-            ~introduced_labels,
-            ~lifted_ty,
-            ~ctx,
-            ~ana,
-            cls,
-            m,
-          ),
-        )
-        |> code_box_container,
-        text("; pattern is redundant"),
-      ])
-    }
-  | [ExpectedConstructor, ..._] => div_err([text("Expected a constructor")])
-  | _ =>
-    switch (mark) {
-    | None => div_err([text("(internal) pattern error but no pat syn mark")])
-    | Some(m) =>
-      div_err(
-        core_mark_err_view(
-          ~globals,
-          ~show_type_colon,
-          ~inferred_label,
-          ~introduced_labels,
-          ~lifted_ty,
-          ~ctx,
-          ~ana,
-          cls,
-          m,
-        ),
+  let pat_mark_view = m =>
+    switch (m) {
+    | Mark.ExpectedConstructor => [text("Expected a constructor")]
+    /* Every other mark on a pattern is rendered by core_mark_err_view. */
+    | _ =>
+      core_mark_err_view(
+        ~globals,
+        ~show_type_colon,
+        ~inferred_label,
+        ~introduced_labels,
+        ~lifted_ty,
+        ~ctx,
+        ~ana,
+        cls,
+        m,
       )
-    }
+    };
+  let is_redundant = List.exists(marks, ~f=Poly.equal(Mark.Redundant));
+  switch (is_redundant, mark) {
+  | (true, None) => div_err([text("Pattern is redundant")])
+  | (true, Some(m)) =>
+    div_err([
+      div_err(pat_mark_view(m)) |> code_box_container,
+      text("; pattern is redundant"),
+    ])
+  | (false, None) =>
+    div_err([text("(internal) pattern error but no pat syn mark")])
+  | (false, Some(m)) => div_err(pat_mark_view(m))
   };
 };
 

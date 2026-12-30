@@ -219,17 +219,14 @@ let pat = (info: Info.pat) => {
     || !List.is_empty(introduced_labels)
     || reordered;
   /* Redundancy is reported after any error on the pattern. */
-  let mark =
-    switch (info.marks) {
-    | [Redundant, ...others] => Mark.highest(others)
-    | marks => Mark.highest(marks)
-    };
+  let (redundants, others) =
+    List.partition_tf(info.marks, ~f=Poly.equal(Mark.Redundant));
+  let mark = Mark.highest(others);
   let types =
-    switch (mark, info.marks, info.message) {
+    switch (mark, redundants, info.message) {
     | (Some(m), _, _) => marked(m, info.syn_ty, info.ana)
-    | (None, [Redundant, ..._], _) =>
-      marked(Redundant, info.syn_ty, info.ana)
-    | (None, _, Pat(msg)) =>
+    | (None, [_, ..._], _) => marked(Redundant, info.syn_ty, info.ana)
+    | (None, [], Pat(msg)) =>
       let ok =
         switch (msg) {
         | Default => Message.Syn(info.syn_ty)
