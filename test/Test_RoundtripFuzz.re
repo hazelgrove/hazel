@@ -455,15 +455,9 @@ let fuzz_roundtrip = {
   );
 };
 
-/* Repro helper: rebuild an edit-derived state from typed text (for
-   promoting shrunk fuzz counterexamples to targeted tests). For
-   counterexamples that need moves/destructs, fold action_of over the
-   shrunk int list instead. */
+/* Keep regressions as keys so changes to the generator cannot change them. */
 let type_string = (name: string, s: string): Zipper.t =>
-  s
-  |> String.to_list
-  |> List.map(~f=c => Action.Insert(String.make(1, c)))
-  |> apply_all_exn(name);
+  apply_all_exn(name, Test_Editing.string_to_ltr_actions(s));
 
 let typed_case = (name, str) =>
   Alcotest.test_case(
@@ -553,10 +547,6 @@ let actions_case = (name, actions: list(Action.t)) =>
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
-
-/* The same, from the int list the fuzzer reports. */
-let replay_case = (name, ns) =>
-  actions_case(name, List.map(~f=action_of, ns));
 
 /* A missing delimiter implies a hole, which is not printed; the whitespace
    and comments the user typed beside it are. The caret first steps past the
@@ -698,59 +688,89 @@ let replay_regressions = (
       ":(| :+,l",
       [4, 5, 7, 6, 0, 2, 1, 3],
     ),
-    replay_case("glom () over stray grout", [230, 107, 220, 0]),
-    replay_case("nested orphan closers", [230, 107, 270, 230]),
-    replay_case("parens-vs-ap mold drift", [230, 276, 196, 230, 0]),
-    replay_case("orphan ] between : and *", [270, 160, 127, 220, 250]),
-    replay_case("crossed synthesized delimiters", [220, 280, 6, 220, 250]),
+    actions_case(
+      "glom () over stray grout",
+      [Insert(")"), Move(Local(Left, ByChar)), Insert("("), Insert("l")],
+    ),
+    actions_case(
+      "nested orphan closers",
+      [Insert(")"), Move(Local(Left, ByChar)), Insert(":"), Insert(")")],
+    ),
+    typed_case("parens-vs-ap mold drift", ")\n\n)l"),
+    actions_case(
+      "orphan ] between : and *",
+      [
+        Insert(":"),
+        Insert("*"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert("]"),
+      ],
+    ),
     beside_implied_hole("space before an orphan closer", " )"),
     beside_implied_hole("line before an orphan closer", "\n]"),
     beside_implied_hole("comment before an orphan closer", "# c #\n)"),
-    replay_case(
+    actions_case(
       "prefix witness right after an orphan closer",
-      [20, 177, 250, 177, 0, 30, 37, 15, 18, 50],
-    ),
-    /* From fuzz seeds 123 and 208 */
-    replay_case("> typed into a type's brackets", [270, 250, 167, 240, 180]),
-    replay_case(
-      "* typed into a type's brackets",
-      [250, 147, 270, 0, 0, 0, 240, 160],
-    ),
-    /* From fuzz seed 108 */
-    replay_case(
-      "operator in two unclosed parens at typ",
       [
-        768193,
-        393873,
-        636646,
-        264504,
-        982623,
-        138554,
-        143124,
-        681723,
-        878011,
+        Insert("t"),
+        Move(Local(Left, ByChar)),
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert("l"),
+        Insert("i"),
+        Move(Local(Left, ByChar)),
+        Insert(" "),
+        Move(Local(Right, ByChar)),
+        Insert("f"),
       ],
     ),
+    /* From fuzz seeds 123 and 208 */
+    actions_case(
+      "> typed into a type's brackets",
+      [
+        Insert(":"),
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert("["),
+        Insert(">"),
+      ],
+    ),
+    actions_case(
+      "* typed into a type's brackets",
+      [
+        Insert("]"),
+        Move(Local(Left, ByChar)),
+        Insert(":"),
+        Insert("l"),
+        Insert("l"),
+        Insert("l"),
+        Insert("["),
+        Insert("*"),
+      ],
+    ),
+    /* From fuzz seed 108 */
+    typed_case("operator in two unclosed parens at typ", ":f\ntd(+(>"),
     /* From fuzz seed 116: `:\n2():i` */
-    replay_case(
+    actions_case(
       "a call in a type, on a line of its own",
       [
-        920151,
-        293981,
-        38549,
-        53136,
-        369602,
-        682984,
-        287457,
-        954320,
-        142622,
-        592452,
+        Insert(":"),
+        Insert(","),
+        Destruct(Local(Left, ByChar)),
+        Insert("\n"),
+        Insert("2"),
+        Insert("i"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert(")"),
+        Insert(":"),
       ],
     ),
     deleted_in_an_unfinished_form,
     hole_between_delimiters,
     hole_turned,
-    replay_case("complete non-ctor post-parens at typ", [270, 30, 50]),
+    typed_case("complete non-ctor post-parens at typ", ":if"),
     /* #3354, shrunk to [520530, 55585, 710760, 0, 0, 1896, 0, 618769]. The
        newline turns the string into a text projector, leaving
        `?: ^^text("ll\n")`: a string where the type belongs. */
