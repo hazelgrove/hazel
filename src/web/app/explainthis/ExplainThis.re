@@ -590,7 +590,7 @@ let decide_deduction =
     | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
-          "❓ Correct until stop at a hole %s)",
+          "❓ Correct until stop at a hole %s",
           RuleVerify.show_linked(specced),
         );
       } else {

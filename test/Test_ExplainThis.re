@@ -2382,10 +2382,45 @@ let no_raw_backticks_in_rendered_docs = () => {
   );
 };
 
+let deduction_partial_correct_no_stray_paren = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let specced: Language.RuleVerify.specced = (
+    Exp(Language.Drv.Exp.fresh(Var("x"))),
+    Exp(Language.Drv.Exp.fresh(ExpHole)),
+  );
+  let text =
+    ET.view(
+      ~globals,
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=docs,
+      {
+        cursor: None,
+        indicated: None,
+        deduction:
+          Some({
+            rule: None,
+            res: PartialCorrect(specced),
+          }),
+      },
+    )
+    |> H.unsafe_convert_exn
+    |> H.inner_text;
+  Alcotest.(check(bool))(
+    "PartialCorrect message has no stray closing paren: " ++ text,
+    false,
+    String.contains(text, ')'),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "derivation PartialCorrect message has no stray closing paren",
+      `Quick,
+      deduction_partial_correct_no_stray_paren,
+    ),
     Alcotest.test_case(
       "DrvQuoteTy, invalid type parameters, and example captions render no raw backticks",
       `Quick,
