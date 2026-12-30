@@ -133,8 +133,8 @@ module Slider: BuiltinLivelit = {
   /* Drawn as a value of type Html(m): the range input,
      whose handler makes the SetModel action. */
   let view = (model: model_t, _send_action) => {
-    open HtmlValue;
     open IdTagged.FreshGrammar.Exp;
+    open HtmlValue;
     let n = Bigint.to_string(model);
     let field = name =>
       tuple([
