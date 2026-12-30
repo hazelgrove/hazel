@@ -282,6 +282,24 @@ let read_data = (request: unbox_request('a), d): option('a) =>
     }
   );
 
+/* Positional payloads used by the Html mapper and the renderer.
+   The tuple request enforces both the arity and absence of labels. */
+let read_pair = d =>
+  switch (read_data(Tuple(2), d)) {
+  | Some([a, b]) => Some((a, b))
+  /* The request rejects every other length. */
+  | Some(_)
+  | None => None
+  };
+
+let read_triple = d =>
+  switch (read_data(Tuple(3), d)) {
+  | Some([a, b, c]) => Some((a, b, c))
+  /* The request rejects every other length. */
+  | Some(_)
+  | None => None
+  };
+
 /* Evaluation leaves a cons spine when its tail cannot be read. */
 let list_prefix = d => {
   let rec loop = (rev, d) =>

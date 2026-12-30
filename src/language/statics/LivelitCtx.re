@@ -35,6 +35,12 @@ type raw_livelit = {
 };
 
 // referenced in docs/livelits.md
+/* Html handlers already produce Hazel actions. Only a virtual DOM
+   drawing needs the callback to send an action itself. */
+type builtin_view('model) =
+  | HtmlView('model => TermBase.Exp.t)
+  | VdomView(('model, send_action) => Virtual_dom.Vdom.Node.t);
+
 module type BuiltinLivelit = {
   let name: string;
   type model_t;
@@ -51,11 +57,10 @@ module type BuiltinLivelit = {
   let expand_to_hazel: expansion_t => expansion_exp;
 
   let hazel_action_t: TermBase.Typ.t; /* defines action_exp type */
-  let action_to_hazel: action_t => action_exp;
   let action_from_hazel: action_exp => option(action_t);
 
   let update: (action_t, model_t) => model_t;
-  let view: (model_t, action_t => Ui_effect.t(unit)) => view;
+  let view: builtin_view(model_t);
   let size: ProjectorShape.t;
 };
 
@@ -79,7 +84,11 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
     ),
   view: (model: model_exp, send_action: send_action) => {
     switch (B.model_from_hazel(model)) {
-    | Some(m) => B.view(m, action => send_action(B.action_to_hazel(action)))
+    | Some(m) =>
+      switch (B.view) {
+      | HtmlView(draw) => Html(draw(m))
+      | VdomView(draw) => Vdom(draw(m, send_action))
+      }
     | None => Vdom(Virtual_dom.Vdom.Node.text("Error: invalid model"))
     };
   },

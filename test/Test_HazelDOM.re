@@ -1360,30 +1360,8 @@ let event_table: list((string, string, string)) = [
   ),
 ];
 
-let trigger = (node, ~event_name, ~extra_fields) => {
-  let name = "hazel-event-" ++ String.drop_prefix(event_name, 2);
-  let (_, handle) =
-    H.get_hook_value_opt(node, ~name, ~type_id=HazelDOM.listener_id)
-    |> Option.value_exn;
-  let e = Js.Unsafe.obj(Array.of_list(extra_fields));
-  Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
-    ~on_exn=raise,
-    e,
-    handle(e, ref(false)),
-  );
-};
-let control = (node, extra, event_name, text) => {
-  let target =
-    Js.Unsafe.obj([|
-      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
-      ("value", Js.Unsafe.inject(Js.string(text))),
-    |]);
-  trigger(
-    node,
-    ~event_name,
-    ~extra_fields=[("target", Js.Unsafe.inject(target)), ...extra],
-  );
-};
+let trigger = FakePage.trigger_hazel;
+let control = FakePage.control_hazel;
 
 let boundary_tests = {
   let evaluate = Test_Evaluator_Prelude.parse_and_evaluate;
@@ -2153,8 +2131,7 @@ let arb_value =
     gen_value(~fuel, ~shortest, ty),
   );
 
-/* A handler may be installed as a property or by addEventListener.
-   Send one event to both, as on the page. */
+/* Send one event to each hook, which runs its handlers in order. */
 let event_names = (el: H.element) =>
   List.filter_map(el.hooks, ~f=((name, _)) =>
     String.chop_prefix(name, ~prefix="hazel-event-")
@@ -2837,6 +2814,39 @@ let map_examples = {
       },
     );
   [
+    test_case(
+      "html_map reads wrapped tuples as the renderer does",
+      `Quick,
+      () => {
+        let map =
+          List.find_exn(BuiltinsHtml.builtins, ~f=fn =>
+            String.equal(fn.name, "html_map")
+          );
+        let id = eval("fun x -> x");
+        List.iter(
+          [{|Div([], [Text("ok")])|}, {|Node("div", [], [Text("ok")])|}],
+          ~f=src => {
+            let view = eval(src);
+            let wrapped =
+              switch (view.term) {
+              | Ap(dir, ctor, args) =>
+                DHExp.fresh(Ap(dir, ctor, DHExp.fresh(Parens(args))))
+              /* Both examples have a tuple payload. */
+              | _ => fail("expected a constructor application")
+              };
+            check(string, src, "div('ok')", draw(wrapped));
+            let result =
+              map.imp(IdTagged.FreshGrammar.Exp.tuple([wrapped, id]));
+            check(
+              option(string),
+              src,
+              Some(draw(wrapped)),
+              Option.map(result, ~f=draw),
+            );
+          },
+        );
+      },
+    ),
     test_case("html_map stays only around what it cannot read", `Quick, () =>
       List.iter(
         [
@@ -2940,75 +2950,87 @@ let keyed_laws = {
     );
   };
   let child = (el, i) => Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), i);
+  /* Move a dirty field while changing the message its handler returns. */
+  let move = (order, focus) => {
+    let n = List.length(order);
+    let sent = ref([]);
+    let dom: HazelDOM.t = {
+      inject: msg => {
+        sent := [msg, ...sent^];
+        Virtual_dom.Vdom.Effect.Ignore;
+      },
+    };
+    let previous = view(dom, List.range(0, n), 100);
+    let app = Node.to_dom_js_of_ocaml(Node.div([]));
+    let root = Node.to_dom_js_of_ocaml(previous);
+    let _: unit =
+      Js.Unsafe.meth_call(app, "appendChild", [|Js.Unsafe.inject(root)|]);
+    let old =
+      Array.init(
+        n,
+        ~f=i => {
+          let field = child(root, i);
+          Js.Unsafe.set(field, "value", Js.string("typed " ++ key(i)));
+          field;
+        },
+      );
+    Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
+    Js.Unsafe.set(old[focus], "dirty", Js._true);
+    let patch = Node.Patch.create(~previous, ~current=view(dom, order, 200));
+    let next = Node.Patch.apply_js_of_ocaml(patch, root);
+    let messages = label =>
+      check(
+        Alcotest.list(Test_Evaluator_Prelude.dhexp_typ),
+        label,
+        _,
+        List.rev(sent^),
+      );
+    (next, old, messages);
+  };
+  /* Each key still owns the same field and its unsent text. */
+  let same_fields = (order, next, old) =>
+    List.iteri(
+      order,
+      ~f=(i, k) => {
+        let field = child(next, i);
+        check(
+          bool,
+          "same field for " ++ key(k),
+          true,
+          phys_equal(old[k], field),
+        );
+        check(
+          string,
+          "typed text",
+          "typed " ++ key(k),
+          Js.to_string(Js.Unsafe.get(field, "value")),
+        );
+      },
+    );
+  /* Moving a field preserves focus and sends nothing. */
+  let silent_move = (field, messages) => {
+    messages("none for the move", []);
+    check(
+      bool,
+      "focus",
+      true,
+      phys_equal(field, Js.Unsafe.get(FakePage.document(), "activeElement")),
+    );
+  };
+  /* The eventual blur commits just once, to the second view. */
+  let current_commit = (field, focus, messages) => {
+    let _: unit = Js.Unsafe.meth_call(field, "blur", [||]);
+    messages(
+      "commit once to the current view, then blur",
+      [Exp.int(200 + focus), Exp.int(focus)],
+    );
+  };
   let reordering = ((order, focus)) =>
     with_page(() => {
-      let n = List.length(order);
-      let sent = ref([]);
-      let dom: HazelDOM.t = {
-        inject: msg => {
-          sent := [msg, ...sent^];
-          Virtual_dom.Vdom.Effect.Ignore;
-        },
-      };
-      let previous = view(dom, List.range(0, n), 100);
-      let app = Node.to_dom_js_of_ocaml(Node.div([]));
-      let root = Node.to_dom_js_of_ocaml(previous);
-      let _: unit =
-        Js.Unsafe.meth_call(app, "appendChild", [|Js.Unsafe.inject(root)|]);
-      let old =
-        Array.init(
-          n,
-          ~f=i => {
-            let field = child(root, i);
-            Js.Unsafe.set(field, "value", Js.string("typed " ++ key(i)));
-            field;
-          },
-        );
-      Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
-      Js.Unsafe.set(old[focus], "dirty", Js._true);
-      let patch =
-        Node.Patch.create(~previous, ~current=view(dom, order, 200));
-      let next = Node.Patch.apply_js_of_ocaml(patch, root);
-      let messages = label =>
-        check(
-          Alcotest.list(Test_Evaluator_Prelude.dhexp_typ),
-          label,
-          _,
-          List.rev(sent^),
-        );
-      messages("none for the move", []);
-      List.iteri(
-        order,
-        ~f=(i, k) => {
-          let field = child(next, i);
-          check(
-            bool,
-            "same field for " ++ key(k),
-            true,
-            phys_equal(old[k], field),
-          );
-          check(
-            string,
-            "typed text",
-            "typed " ++ key(k),
-            Js.to_string(Js.Unsafe.get(field, "value")),
-          );
-        },
-      );
-      check(
-        bool,
-        "focus",
-        true,
-        phys_equal(
-          old[focus],
-          Js.Unsafe.get(FakePage.document(), "activeElement"),
-        ),
-      );
-      let _: unit = Js.Unsafe.meth_call(old[focus], "blur", [||]);
-      messages(
-        "commit once to the current view, then blur",
-        [Exp.int(200 + focus), Exp.int(focus)],
-      );
+      let (next, old, messages) = move(order, focus);
+      silent_move(old[focus], messages);
+      same_fields(order, next, old);
+      current_commit(old[focus], focus, messages);
       true;
     });
   let cases = {

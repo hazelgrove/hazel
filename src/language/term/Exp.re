@@ -109,8 +109,8 @@ let strip_projectors =
 
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
-   Asc is NOT stripped here; whether an ascription is transparent depends on
-   the call site. */
+   The caller chooses whether to look through closures and filters
+   (~value) and through ascriptions (~casts). */
 let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   let under = (inner: t, layer: t => term) => {
     let (core, rewrap) = split_layers(~value, ~casts, inner);

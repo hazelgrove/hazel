@@ -402,9 +402,11 @@ let tests = (
         let sent = ref(None);
         let view = view_of(~on_syntax=s => sent := Some(s), info, p);
         Virtual_dom_test_helpers.Node_helpers.(
-          User_actions.input_text(
+          FakePage.control_hazel(
             select_first_exn(view, ~selector="input"),
-            ~text="9",
+            [],
+            "oninput",
+            "9",
           )
         );
         check(
@@ -480,9 +482,11 @@ let tests = (
           let sent = ref(None);
           let view = view_of(~on_syntax=s => sent := Some(s), info, p);
           Virtual_dom_test_helpers.Node_helpers.(
-            User_actions.input_text(
+            FakePage.control_hazel(
               select_first_exn(view, ~selector="input"),
-              ~text="9",
+              [],
+              "oninput",
+              "9",
             )
           );
           check(

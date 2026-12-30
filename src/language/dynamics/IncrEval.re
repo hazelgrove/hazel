@@ -361,7 +361,7 @@ let clean_reuse_map_of_env = {
   fun
   | Environment.Empty => empty_reuse_map
   | (E(_) | Fact(_)) as env =>
-    ObjectTable.find_or_add(maps, env, () => clean_bindings(env))
+    ObjectTable.find_or_add(maps, env, () => clean_bindings(env));
 };
 
 let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>

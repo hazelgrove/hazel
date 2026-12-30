@@ -1,6 +1,16 @@
-open BuiltinsUtil;
 open Util.OptUtil.Syntax;
+module Fresh = BuiltinsUtil.Fresh;
 module E = Fresh.Exp;
+
+let binary = (f, d) => {
+  let* (a, b) = Unboxing.read_pair(d);
+  f(a, b);
+};
+
+let ternary = (f, d) => {
+  let* (a, b, c) = Unboxing.read_triple(d);
+  f(a, b, c);
+};
 
 /* Like option_map, these take a value and a function. Rebuild all the
    constructors at the result type. Even Text in an Html(Int) still has
@@ -10,7 +20,7 @@ let applied = name => Fresh.Typ.typ_param_ap(Fresh.Typ.var(name), unknown);
 let instance = name => {
   let ctx = Ctx.of_entries(BuiltinsADT.constructor_entries);
   let ty = Typ.normalize(ctx, applied(name));
-  let annotation = constructor_type(ty);
+  let annotation = BuiltinsUtil.constructor_type(ty);
   let constructor = name => {
     let+ ty = annotation(name);
     E.constructor(name, Some(Some(ty)));

@@ -25,15 +25,10 @@ let str = d => unbox(Atom(String), d);
 let missing_attr = Attr.create("data-hazel-dom-error", "?");
 let items = d => fst(Unboxing.list_prefix(d));
 let pair = d => {
-  let* parts = unbox(Tuple(2), d);
-  switch (parts) {
-  | [k, v] =>
-    let+ k = str(k)
-    and+ v = str(v);
-    (k, v);
-  /* Tuple(2) unboxes only to two parts. */
-  | _ => None
-  };
+  let* (k, v) = Unboxing.read_pair(d);
+  let+ k = str(k)
+  and+ v = str(v);
+  (k, v);
 };
 let each = (read, mk, d) => {
   let (items, tail) = Unboxing.list_prefix(d);
@@ -353,15 +348,10 @@ let allowed_attribute = (key, value) =>
   || allowed_reference(value);
 
 let named_flag = arg => {
-  let* parts = unbox(Tuple(2), arg);
-  switch (parts) {
-  | [k, b] =>
-    let+ k = Option.bind(str(k), ~f=named)
-    and+ b = unbox(Atom(Bool), b);
-    (k, b);
-  /* Tuple(2) unboxes only to two parts. */
-  | _ => None
-  };
+  let* (k, b) = Unboxing.read_pair(arg);
+  let+ k = Option.bind(str(k), ~f=named)
+  and+ b = unbox(Atom(Bool), b);
+  (k, b);
 };
 
 /* Most boolean attributes are true by being there. */
@@ -382,14 +372,9 @@ let flag = (name, b) =>
 
 /* The argument of On and OnCustom: an event's name and its handler. */
 let named_handler = arg => {
-  let* parts = unbox(Tuple(2), arg);
-  switch (parts) {
-  | [event, handler] =>
-    let* event = str(event);
-    String.is_empty(event) ? None : Some((event, handler));
-  /* Tuple(2) unboxes only to two parts. */
-  | _ => None
-  };
+  let* (event, handler) = Unboxing.read_pair(arg);
+  let* event = str(event);
+  String.is_empty(event) ? None : Some((event, handler));
 };
 
 /* The event an attribute listens to, and whether it decides about the
@@ -478,8 +463,6 @@ let read_attr = (~style, ~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     let+ (k, b) = named_flag(arg);
     flag(k, b);
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
-  /* A general handler is a pair. A successful Tuple(2) read always
-     has exactly two parts. */
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
     listen(
@@ -718,9 +701,9 @@ let patch_with_focus =
   );
 };
 
-/* MathML needs createElementNS, and a keyed list needs to preserve
-   focus across the patch. In both cases virtual_dom still reconciles all
-   attributes, listeners and children. */
+/* MathML needs createElementNS, a keyed list preserves focus and a
+   select sets its value after insertion. In each case virtual_dom
+   reconciles attributes, listeners and children. */
 let element = {
   open Js_of_ocaml;
   let id = Type_equal.Id.create(~name="HazelDOM", sexp_of_opaque);
@@ -914,8 +897,8 @@ let rec read_elem =
       } else {
         let seen = String.Hash_set.create();
         List.map(kids, ~f=pair =>
-          switch (unbox(Tuple(2), pair)) {
-          | Some([k, child]) =>
+          switch (Unboxing.read_pair(pair)) {
+          | Some((k, child)) =>
             switch (str(k)) {
             | None => error_node(~parent)
             /* Only the first sibling with a given key owns that key. */
@@ -926,8 +909,6 @@ let rec read_elem =
               Hash_set.add(seen, key);
               with_key(key, render(child));
             }
-          /* A successfully unboxed pair always has a key and a child. */
-          | Some(_)
           | None => error_node(~parent)
           }
         );
@@ -944,60 +925,37 @@ let rec read_elem =
   | (Leaf(tag), Some(arg)) =>
     Some(Node.create(tag, ~attrs=attrs_of(tag, arg), []))
   | ((Parent(_) | Select) as kind, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, k] =>
-      let tag =
-        switch (kind) {
-        | Parent(tag) => tag
-        /* This branch handles only parents and Select. */
-        | _ => "select"
-        };
-      let ns = namespace_of(~parent=In(Html), tag);
-      let (attrs, selection) =
-        attributes(dom, ~select=String.equal(tag, "select"), tag, a);
-      Some(
-        element(~selection, ns, tag, attrs, kids_of(~parent=In(ns), k)),
-      );
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
+    let* (a, k) = Unboxing.read_pair(arg);
+    let tag =
+      switch (kind) {
+      | Parent(tag) => tag
+      /* This branch handles only parents and Select. */
+      | _ => "select"
+      };
+    let ns = namespace_of(~parent=In(Html), tag);
+    let (attrs, selection) =
+      attributes(dom, ~select=String.equal(tag, "select"), tag, a);
+    Some(element(~selection, ns, tag, attrs, kids_of(~parent=In(ns), k)));
   | (Option, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, s] =>
-      let+ s = str(s);
-      Node.option(~attrs=attrs_of("option", a), [Node.text(s)]);
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
+    let* (a, s) = Unboxing.read_pair(arg);
+    let+ s = str(s);
+    Node.option(~attrs=attrs_of("option", a), [Node.text(s)]);
   | (TextArea, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, s] =>
-      let a = attrs_of("textarea", a);
-      let+ s = str(s);
-      Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
+    let* (a, s) = Unboxing.read_pair(arg);
+    let a = attrs_of("textarea", a);
+    let+ s = str(s);
+    Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
   | ((Custom | Keyed) as kind, Some(arg)) =>
     let keyed = Poly.equal(kind, Keyed);
-    let* parts = unbox(Tuple(3), arg);
-    switch (parts) {
-    | [tag, a, k] =>
-      let* tag = str(tag);
-      let* _ = valid_tag(tag) ? Some() : None;
-      let ns = namespace_of(~parent, tag);
-      let select =
-        Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
-      let (attrs, selection) = attributes(dom, ~select, tag, a);
-      let kids =
-        kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), k);
-      Some(element(~keyed, ~selection, ns, tag, attrs, kids));
-    /* Tuple(3) unboxes only to three parts. */
-    | _ => None
-    };
+    let* (tag, a, k) = Unboxing.read_triple(arg);
+    let* tag = str(tag);
+    let* _ = valid_tag(tag) ? Some() : None;
+    let ns = namespace_of(~parent, tag);
+    let select =
+      Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
+    let (attrs, selection) = attributes(dom, ~select, tag, a);
+    let kids = kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), k);
+    Some(element(~keyed, ~selection, ns, tag, attrs, kids));
   | (
       Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom | Keyed,
       None,
