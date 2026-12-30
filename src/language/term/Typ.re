@@ -2429,6 +2429,12 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | TypeMember(_) => None
   };
 
+/* Whether it is a path from a module, as `A.E` and `A.E.T` are. */
+let is_of_a_value = (ctx: Ctx.t, path: t): bool =>
+  Option.exists(long_path_root(path), ~f=root =>
+    Option.is_some(Ctx.lookup_var_named(ctx, root))
+  );
+
 let member_aliases = (ctx, path) =>
   long_path_root(path)
   |> Option.bind(~f=Ctx.lookup_var_named(ctx))
@@ -6324,11 +6330,7 @@ and normalize_term =
           | Path(Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) => reduct
           /* An abstract type is already in normal form. Its root is a
              module value. Normalizing that root as a type loses its site. */
-          | Path(Select(_, TypeStep, _))
-              when
-                Option.exists(long_path_root(reduct), ~f=root =>
-                  Option.is_some(Ctx.lookup_var_named(ctx, root))
-                ) => reduct
+          | Path(Select(_, TypeStep, _)) when is_of_a_value(ctx, reduct) => reduct
           | Path(Select(_))
           | ProdProjection(_) =>
             let (operand, path) = operand_and_path(reduct);
@@ -6538,6 +6540,9 @@ let reduce_within = {
       );
     switch (term_of(ty')) {
     | _ when blocked^ => TypWalk.map_parts(go, ty)
+    /* Of the path `A.E.T` to an abstract type, `A.E` is a module. As a type it
+       would be its signature, which has a T of its own. */
+    | Path(Select(_, TypeStep, _)) when is_of_a_value(ctx, ty') => ty'
     | TypParamAp(_)
     | Path(_)
     | ProdProjection(_)
