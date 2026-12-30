@@ -334,7 +334,12 @@ let rec type_of =
       let ty2 = go(e2);
       one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
-      ignore(go(e0));
+      Option.iter(go(e0), ~f=ty => {
+        let bool_ty = Atom(Bool) |> temp;
+        if (!Typ.is_consistent(Ctx.empty, ty, bool_ty)) {
+          at(e, Types([ty, bool_ty]));
+        };
+      });
       let ty1 = go(e1);
       let ty2 = go(e2);
       one([ty1, ty2]);
@@ -515,22 +520,45 @@ let rec type_of =
       ignore(go(e1));
       go(e2);
     | BinOp(op, e1, e2) =>
-      ignore(go(e1));
-      ignore(go(e2));
+      let t1 = go(e1);
+      let t2 = go(e2);
+      let check_arg = (actual, expected_kind) => {
+        let expected = Atom(Atom.cls_of_kind(expected_kind)) |> temp;
+        Option.iter(actual, ~f=ty =>
+          if (!Typ.is_consistent(Ctx.empty, ty, expected)) {
+            at(e, Types([ty, expected]));
+          }
+        );
+      };
       switch (Operators.semantics_of_bin_op(op)) {
-      | Defined(_, _, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
+      | Defined(in1, in2, out, _) =>
+        check_arg(t1, in1);
+        check_arg(t2, in2);
+        Some(Atom(Atom.cls_of_kind(out)) |> temp);
       | DefinedPoly(_) => Some(Atom(Bool) |> temp)
       | Undefined(_) => None
       };
-    | UnOp(op, e) =>
-      ignore(go(e));
+    | UnOp(op, e') =>
+      let t = go(e');
       switch (Operators.semantics_of_un_op(op)) {
-      | Defined(_, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
+      | Defined(ty_in, out, _) =>
+        let expected = Atom(Atom.cls_of_kind(ty_in)) |> temp;
+        Option.iter(t, ~f=ty =>
+          if (!Typ.is_consistent(Ctx.empty, ty, expected)) {
+            at(e, Types([ty, expected]));
+          }
+        );
+        Some(Atom(Atom.cls_of_kind(out)) |> temp);
       | Undefined(_) => None
       };
-    | Test(e)
-    | HintedTest(e, _) =>
-      ignore(go(e));
+    | Test(e')
+    | HintedTest(e', _) =>
+      Option.iter(go(e'), ~f=ty => {
+        let bool_ty = Atom(Bool) |> temp;
+        if (!Typ.is_consistent(Ctx.empty, ty, bool_ty)) {
+          at(e, Types([ty, bool_ty]));
+        };
+      });
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)
