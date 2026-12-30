@@ -58,8 +58,9 @@ let kids_namespace:
    is, and URL lists. URL attributes accept relative references and HTTP(S), mailto and tel
    without ASCII control characters below space. An
    attribute that is not a value of type Attr (a hole, say), or names one
-   the DOM refuses, is left off its element, and logged to the console. */
-let render: (t, DHExp.t) => Node.t;
+   the DOM refuses, is left off its element, and logged to the console.
+   ~log is told once if children of a Keyed have equal keys. */
+let render: (~log: string => unit=?, t, DHExp.t) => Node.t;
 
 /* What render draws, or None where it draws only the marked hole: the
    whole value is not of type HTML. */

@@ -704,7 +704,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | [] => Id.mk()
       };
     {
-      ...IdTagged.IdTag.mk_internal([id]),
+      ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
     };
   };
@@ -720,12 +720,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  let fresh_pat = (continue, original) =>
+    Pat.keep_inserted_cast(~original, f(continue, original));
   /* A type object gets new ids once, wherever it is. */
   (
     e =>
       map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -736,7 +738,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ty =>
       Typ.map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -745,18 +747,6 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ty,
       ),
   );
-};
-
-let unfix = (e: t, p: Pat.t) => {
-  switch (e.term) {
-  | FixF(p1, e1, _) =>
-    if (Pat.fast_equal(p, p1)) {
-      e1;
-    } else {
-      e;
-    }
-  | _ => e
-  };
 };
 
 /* `e` and the expressions inside it that its value comes from as it is, but for
@@ -887,19 +877,13 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find_by_id = (id: Id.t, exp: t): option(t) => {
+let find_subterm = (~f: t => bool, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
   switch (
     map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(rep_id(exp), id)) {
-            raise(M.Found(exp));
-          } else {
-            cont(exp);
-          },
+      ~f_exp=(cont, exp) => f(exp) ? raise(M.Found(exp)) : cont(exp),
       exp,
     )
   ) {
@@ -907,6 +891,9 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   | _ => None
   };
 };
+
+let find_by_id = (id: Id.t): (t => option(t)) =>
+  find_subterm(~f=exp => Id.equal(rep_id(exp), id));
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {

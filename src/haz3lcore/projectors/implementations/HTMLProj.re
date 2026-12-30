@@ -364,10 +364,15 @@ let escaped_fixpoints = html => {
         | FixF(p, _, _) =>
           names := Pat.bound_vars(p) @ names^;
           e;
-        | Let(p, def, body) =>
+        | Let(p, { term: FixF(bound, def, _), _ }, body)
+            when
+              Printed.equal.pat(
+                StaticsBase.without_inserted_casts(p),
+                StaticsBase.without_inserted_casts(bound),
+              ) =>
           continue({
             ...e,
-            term: Let(p, Exp.unfix(def, p), body),
+            term: Let(p, def, body),
           })
         /* All other expressions may contain a captured function. */
         | _ => continue(e)
