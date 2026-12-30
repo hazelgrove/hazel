@@ -42,20 +42,8 @@ module JsonADT = {
   /* A handler can return these values or match on them. Give each
      constructor its applied type, just as elaboration would. */
   let ctr = {
-    let json = BuiltinsADT.JSON.t;
-    let variants =
-      Typ.get_sum_constructors(Ctx.empty, json) |> Option.value_exn;
-    name => {
-      let ty =
-        Option.map(
-          ConstructorMap.get_entry(name, variants),
-          ~f=
-            fun
-            | None => json
-            | Some(arg) => Fresh.Typ.arrow(arg, json),
-        );
-      Fresh.Exp.constructor(name, Some(ty));
-    };
+    let annotation = BuiltinsUtil.constructor_type(BuiltinsADT.JSON.t);
+    name => Fresh.Exp.constructor(name, Some(annotation(name)));
   };
 
   let ap_ctr = (name: string, arg: Language.Exp.t): Language.Exp.t =>

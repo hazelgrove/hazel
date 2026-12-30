@@ -10,15 +10,10 @@ let applied = name => Fresh.Typ.typ_param_ap(Fresh.Typ.var(name), unknown);
 let instance = name => {
   let ctx = Ctx.of_entries(BuiltinsADT.constructor_entries);
   let ty = Typ.normalize(ctx, applied(name));
-  let variants = Typ.get_sum_constructors(Ctx.empty, ty) |> Option.value_exn;
+  let annotation = constructor_type(ty);
   let constructor = name => {
-    let+ arg = ConstructorMap.get_entry(name, variants);
-    let annotation =
-      switch (arg) {
-      | Some(arg) => Fresh.Typ.arrow(arg, ty)
-      | None => ty
-      };
-    E.constructor(name, Some(Some(annotation)));
+    let+ ty = annotation(name);
+    E.constructor(name, Some(Some(ty)));
   };
   (ty, constructor);
 };

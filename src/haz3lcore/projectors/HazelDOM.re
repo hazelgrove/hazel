@@ -332,7 +332,33 @@ let name_char = c =>
   || Char.equal(c, '.');
 let valid_name = (~first, ~rest, s: string): bool =>
   String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=rest);
-let valid_tag = valid_name(~first=Char.is_alpha, ~rest=name_char);
+/* A drawing shares the editor's document. Exclude elements that run
+   code, embed documents, change document metadata or rewrite attributes
+   through SVG animation. Apply the same check to Node and Keyed. */
+let valid_tag = tag =>
+  valid_name(~first=Char.is_alpha, ~rest=name_char, tag)
+  && !
+       List.mem(
+         [
+           "script",
+           "iframe",
+           "frame",
+           "object",
+           "embed",
+           "base",
+           "meta",
+           "link",
+           "style",
+           "animate",
+           "animatemotion",
+           "animatetransform",
+           "animatecolor",
+           "set",
+           "discard",
+         ],
+         tag,
+         ~equal=String.Caseless.equal,
+       );
 let valid_attr_name =
   valid_name(
     ~first=
@@ -340,7 +366,45 @@ let valid_attr_name =
     ~rest=c => name_char(c) || Char.equal(c, ':'),
   );
 let named = (k: string): option(string) =>
-  valid_attr_name(k) ? Some(k) : None;
+  /* Browser event attributes interpret their text as code. Events
+     go through the typed listeners instead. */
+  valid_attr_name(k)
+  && !String.is_prefix(String.lowercase(k), ~prefix="on")
+  && !String.Caseless.equal(k, "srcdoc")
+    ? Some(k) : None;
+
+/* Relative references and ordinary web links. A scheme ends before the
+   first /, ? or #. Reject unrecognized schemes, including ones containing
+   whitespace or controls that the browser would remove. */
+let allowed_reference = s => {
+  let rec scan = i =>
+    if (i == String.length(s)) {
+      true;
+    } else {
+      switch (s.[i]) {
+      | '/'
+      | '?'
+      | '#' => true
+      | ':' =>
+        List.mem(
+          ["https", "http", "mailto", "tel"],
+          String.prefix(s, i),
+          ~equal=String.Caseless.equal,
+        )
+      | _ => scan(i + 1)
+      };
+    };
+  scan(0);
+};
+
+let allowed_attribute = (key, value) =>
+  !
+    List.mem(
+      ["href", "src", "xlink:href", "action", "formaction", "data"],
+      key,
+      ~equal=String.Caseless.equal,
+    )
+  || allowed_reference(value);
 
 let named_flag = arg => {
   let* parts = unbox(Tuple(2), arg);
@@ -451,7 +515,9 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* arg = arg;
   let* kind = lookup(attrs, name);
   switch (kind) {
-  | Str(mk) => Option.map(str(arg), ~f=mk)
+  | Str(mk) =>
+    let* s = str(arg);
+    allowed_attribute(name, s) ? Some(mk(s)) : None;
   | Value =>
     /* An input needs the property once someone has typed in it. On
        progress and meter that property takes only finite numbers. Let
@@ -473,13 +539,15 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   | Pair(mk) =>
     let* (k, v) = pair(arg);
     /* Data's name goes after data-, so it too must be a name's rest. */
-    let+ _ = named(String.equal(name, "Data") ? "data-" ++ k : k);
-    mk((k, v));
+    let* key = named(String.equal(name, "Data") ? "data-" ++ k : k);
+    allowed_attribute(key, v) ? Some(mk((k, v))) : None;
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
     flag(k, b);
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
+  /* A general handler is a pair. A successful Tuple(2) read always
+     has exactly two parts. */
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
     listen(name, evt =>
@@ -703,7 +771,9 @@ let with_key = (key, node: Node.t): Node.t => {
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (~parent: namespace): Node.t =>
+let error_node = (~parent: namespace, ~label): Node.t => {
+  /* The browser includes the visible hole in an option's text. */
+  Option.iter(label, ~f=buf => Stdlib.Buffer.add_char(buf, '?'));
   switch (parent) {
   | Html =>
     Node.span(
@@ -736,6 +806,7 @@ let error_node = (~parent: namespace): Node.t =>
       ],
     )
   };
+};
 
 /* Whether an attribute is a Value: it is set last, after the attributes
    that bound it (a range's Type, Min, Max, Step), which would otherwise
@@ -860,7 +931,7 @@ let rec read_elem =
         switch (unbox(Tuple(2), pair)) {
         | Some([k, child]) =>
           switch (str(k)) {
-          | None => error_node(~parent)
+          | None => error_node(~parent, ~label)
           /* Only the first sibling with a given key owns that key. */
           | Some(key) when Hash_set.mem(seen, key) =>
             key_again(key);
@@ -869,7 +940,9 @@ let rec read_elem =
             Hash_set.add(seen, key);
             with_key(key, render(child));
           }
-        | _ => error_node(~parent)
+        /* A successfully unboxed pair always has a key and a child. */
+        | Some(_)
+        | None => error_node(~parent, ~label)
         }
       );
     };
@@ -960,14 +1033,7 @@ let rec read_elem =
           option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
           nodes,
         );
-      | (Html, _) =>
-        let+ nodes =
-          kids(
-            ~label=String.Caseless.equal(tag, "script") ? None : label,
-            k,
-          );
-        element(~keyed, ns, tag, attrs, nodes);
-      | (MathML | Svg, _) =>
+      | (Html | MathML | Svg, _) =>
         let+ nodes = kids(k);
         element(~keyed, ns, tag, attrs, nodes);
       };
@@ -993,7 +1059,7 @@ and render_in =
     : Node.t =>
   switch (read_elem(dom, ~parent, ~chosen, ~label, ~key_again, d)) {
   | Some(node) => node
-  | None => error_node(~parent)
+  | None => error_node(~parent, ~label)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */

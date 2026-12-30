@@ -80,6 +80,9 @@ type named = {
 /* The newest entry of each name among some entries. */
 type names = {
   terms: Maps.StringMap.t(named),
+  /* Builtin and local sites are disjoint keys. Keep the builtin index
+     separate so adding prelude aliases cannot deepen local lookups. */
+  builtin_types: TyVarMap.t(tvar_entry),
   tvars: TyVarMap.t(tvar_entry),
   /* By what a term calls the variable (in_term). */
   tvars_in_term: TyVarMap.t(tvar_entry),
@@ -114,6 +117,7 @@ let of_entries = (~use_mode=None, entries: list(entry)): t => {
 
 let no_names: names = {
   terms: Maps.StringMap.empty,
+  builtin_types: TyVarMap.empty,
   tvars: TyVarMap.empty,
   tvars_in_term: TyVarMap.empty,
   livelits: Maps.StringMap.empty,
@@ -161,12 +165,23 @@ let add_name = (entry: entry, names: names): names => {
       ...names,
       terms: Maps.StringMap.set(names.terms, ~key=c.name, ~data),
     };
-  | TVarEntry(v) => {
-      ...names,
-      tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
-      tvars_in_term:
-        TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
-    }
+  | TVarEntry(v) =>
+    let tvars_in_term =
+      TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v);
+    switch (TyVar.site(v.name)) {
+    | Some(Builtin) => {
+        ...names,
+        tvars_in_term,
+        builtin_types:
+          TyVarMap.set(names.builtin_types, ~key=v.name, ~data=v),
+      }
+    | Some(Binder(_))
+    | None => {
+        ...names,
+        tvars_in_term,
+        tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
+      }
+    };
   | LivelitEntry(l) => {
       ...names,
       livelits: Maps.StringMap.set(names.livelits, ~key=l.name, ~data=l),
@@ -259,8 +274,16 @@ let extend_alias =
     },
   );
 
-let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
-  TyVarMap.find(names(ctx).tvars, name);
+let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) => {
+  let index = names(ctx);
+  let types =
+    switch (TyVar.site(name)) {
+    | Some(Builtin) => index.builtin_types
+    | Some(Binder(_))
+    | None => index.tvars
+    };
+  TyVarMap.find(types, name);
+};
 
 let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
   Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.kind);

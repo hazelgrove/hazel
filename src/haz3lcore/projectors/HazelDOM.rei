@@ -33,7 +33,11 @@ let kids_namespace:
   (~attrs: Language.DHExp.t=?, namespace, string) => namespace;
 
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
-   does an element whose tag the DOM refuses. An
+   does a refused element. Node and Keyed exclude scripts, embedded
+   documents, document metadata and SVG animation. Event attributes
+   must use Hazel listeners. URL attributes accept relative references,
+   http, https, mailto and tel. This renderer shares the page and does
+   not isolate styles or external resources. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console.
    ~log is told once if children of a Keyed have equal keys. */
