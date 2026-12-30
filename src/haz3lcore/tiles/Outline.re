@@ -96,9 +96,14 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
   );
   /* The implementation can have a signature on either side of =. */
   let body = def =>
-    List.find_map(Exp.value_path(def), ~f=e =>
-      Exp.is_module(e) ? Some(Exp.rep_id(e)) : None
-    );
+    Exp.value_path(def)
+    |> List.take_while(~f=(e: Exp.t) =>
+         switch (e.term) {
+         | Projector({ kind, _ }, _) => ProjectorCore.Kind.equal(kind, Fold)
+         | _ => true
+         }
+       )
+    |> List.find_map(~f=e => Exp.is_module(e) ? Some(Exp.rep_id(e)) : None);
   let md = (mp, def) => (
     Module,
     Option.value(MPat.name(mp), ~default="?"),
@@ -217,10 +222,10 @@ let written_ids = (source, program, masks) => {
         )
       )
     );
-  let kept = Id.Set.of_list(Segment.ids(program));
+  let kept = Id.Set.of_list(Segment.IDs.all(program));
   let (_, pieces) =
     List.fold(
-      Segment.ids(source),
+      Segment.IDs.all(source),
       ~init=(None, Id.Map.empty),
       ~f=((before, pieces), id) => {
         let owner =
@@ -405,11 +410,17 @@ let build = (~root=Sort.Exp, cache, source) =>
               let under =
                 collect((add, own) => {
                   own(id);
-                  Option.iter(Piece.is_tile(p), ~f=t =>
-                    List.iter(Tile.sorted_children(t), ~f=((sort, child)) =>
-                      add(level(~root=sort, ~top=false, child))
-                    )
-                  );
+                  let descend = ((sort, child)) =>
+                    add(level(~root=sort, ~top=false, child));
+                  switch (p) {
+                  | Tile(t) => List.iter(Tile.sorted_children(t), ~f=descend)
+                  | Projector({ kind: Fold, syntax, _ }) =>
+                    descend((
+                      fst(Piece.sort(syntax)),
+                      Piece.unparenthesize(syntax),
+                    ))
+                  | _ => ()
+                  };
                 });
               switch (
                 wrap && Option.exists(head, ~f=phys_equal(p))

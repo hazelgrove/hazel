@@ -1094,6 +1094,129 @@ let edge_history = (edit_b, ()) =>
     check_site(live, step(undone, Globals(Redo)));
   });
 
+let fold_at = (m, id) =>
+  key(
+    key(m, Move(Goal(TileId(id)))),
+    Project(SetIndicated(Specific(Fold))),
+  );
+
+let folded = run =>
+  with_slide("module M = { let a = 1 } in M", (m, rows) => {
+    let entry = List.hd_exn(rows);
+    let f = fold_at(m, Option.value_exn(entry.body));
+    check(
+      string,
+      "folded",
+      "module M = ^^fold({ let a = 1 }) in M",
+      U.text_of(f),
+    );
+    let src = MakeTerm.semantic_source(zipper(f));
+    let row = List.hd_exn(Outline.build(Outline.create(), src));
+    run(m, entry, f, row);
+  });
+
+/* Folding hides code, not its definition or the definitions it contains. */
+let folded_rows = () =>
+  folded((_, entry, _, row) => {
+    check(string, "same names", "M [a]", OutlineHarness.show([row]));
+    check(
+      bool,
+      "same body",
+      true,
+      Option.equal(Id.equal, entry.body, row.body),
+    );
+    check(
+      bool,
+      "same target",
+      true,
+      Id.equal(
+        List.hd_exn(entry.children).id,
+        List.hd_exn(row.children).id,
+      ),
+    );
+  });
+
+/* Each destination behind a fold must work. Undo puts the fold back. */
+let through_fold = (action, ()) =>
+  folded((m, entry, f, row) => {
+    let a = List.hd_exn(entry.children).id;
+    let after =
+      switch (action) {
+      | `Zoom => snd(enter(f, row))
+      | `Jump => step(f, Globals(JumpToTile(a)))
+      | `Open => show(f, a)
+      };
+    check(string, "exposed", U.text_of(m), U.text_of(after));
+    switch (action) {
+    | `Zoom =>
+      check(
+        string,
+        "members",
+        " let a = 1 ",
+        OutlineHarness.text(contents(after)),
+      )
+    | `Open
+    | `Jump =>
+      visible(after, Poly.equal(action, `Open) ? [entry.id] : []);
+      let there = step(m, Globals(JumpToTile(a)));
+      check(bool, "at a", true, Poly.equal(site(there), site(after)));
+    };
+    check(
+      string,
+      "undo restores fold",
+      U.text_of(f),
+      U.text_of(step(after, Globals(Undo))),
+    );
+  });
+
+/* Opening the inner implementation exposes the two folds leading to
+   it, while a folded sibling and the original probe survive the trip. */
+let nested_folds = () =>
+  with_slide(
+    "module M = {module N = {let a = 1}; module P = {}} in M", (m, rows) => {
+    let entry = List.hd_exn(rows);
+    let n = List.hd_exn(entry.children);
+    let brace = (e: Outline.entry) => Option.value_exn(e.body);
+    let p = fold_at(m, brace(List.last_exn(entry.children)));
+    let probed =
+      key(key(p, Move(Goal(TileId(brace(n))))), Probe(ToggleManual));
+    let probes = m => zipper(m).refractors.manuals;
+    check(
+      int,
+      "on the inner implementation",
+      1,
+      List.length(probes(probed)),
+    );
+    let both = fold_at(fold_at(probed, brace(n)), brace(entry));
+    let src = MakeTerm.semantic_source(zipper(both));
+    let folded = List.hd_exn(Outline.build(Outline.create(), src));
+    check(
+      string,
+      "all names",
+      "M [N [a], P]",
+      OutlineHarness.show([folded]),
+    );
+    let (_, after) = enter(both, List.hd_exn(folded.children));
+    check(
+      string,
+      "only P still folded",
+      U.text_of(probed),
+      U.text_of(after),
+    );
+    check(
+      bool,
+      "same probe",
+      true,
+      Poly.equal(probes(probed), probes(after)),
+    );
+    check(
+      string,
+      "one undo",
+      U.text_of(both),
+      U.text_of(step(after, Globals(Undo))),
+    );
+  });
+
 let tests = (
   "Module zoom",
   [
@@ -1173,6 +1296,16 @@ let tests = (
         "module M = ((",
         " : { let x : Int }) : { let x : Int }) in M.x",
       ),
+    ),
+    test_case("folded module still has a member", `Quick, folded_rows),
+    test_case("zoom through a fold", `Quick, through_fold(`Zoom)),
+    test_case("jump through a fold", `Quick, through_fold(`Jump)),
+    test_case("open through a fold", `Quick, through_fold(`Open)),
+    test_case("two enclosing folds and one sibling", `Quick, nested_folds),
+    test_case("folds in the parsed outline", `Quick, () =>
+      folded((_, _, f, _) =>
+        ignore(Test_OutlinePaths.history(~root=Exp, zipper(f)))
+      )
     ),
   ],
 );

@@ -584,15 +584,74 @@ let in_cell =
   };
 };
 
+/* A target inside folded code is not a caret position. Remove only
+   the folds on its path, like the user's own unfold, including probe
+   migration and settling. The click is one undo step. */
+let reveal = (~settings, id, whole: CellEditor.Model.t) => {
+  let e = whole.editor.editor;
+  let uncover = (w: CellEditor.Model.t, pr: Base.projector) => {
+    let state = w.editor.editor.state;
+    let z = Zipper.clear_buffer(state.zipper);
+    let zipper =
+      switch (Select.tile(pr.id, z)) {
+      | Some(
+          { selection: { content: [Projector({ kind: Fold, _ })], _ }, _ } as z,
+        ) => z
+      | _ => Updated.raise_invalid_action(w)
+      };
+    CellEditor.Update.update(
+      ~settings,
+      MainEditor(Perform(Project(RemoveIndicated))),
+      moved(
+        w,
+        {
+          ...state,
+          zipper,
+        },
+      ),
+    ).
+      model;
+  };
+  if (Id.Map.is_empty(e.syntax.projectors)
+      || Option.is_some(Measured.find_opt_by_id(id, e.syntax.measured))) {
+    whole;
+  } else {
+    switch (
+      Move.projector_path(
+        id,
+        Zipper.unselect_and_zip(Zipper.clear_buffer(e.state.zipper)),
+      )
+    ) {
+    | Some(path)
+        when
+          List.for_all(path, ~f=pr => ProjectorCore.Kind.equal(pr.kind, Fold)) =>
+      List.fold(path, ~init=whole, ~f=uncover)
+    | _ => whole
+    };
+  };
+};
+
 let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
+  let destination = (id, visit) => {
+    let w = reveal(~settings, id, whole);
+    switch (visit(w)) {
+    | None => return_quiet((s, whole))
+    | Some(result) when phys_equal(w, whole) => result
+    | Some(result) => {
+        ...result,
+        is_edit: true,
+        historic: true,
+      }
+    };
+  };
   let stay = () => return_quiet((s, whole));
   let join = () =>
     switch (s.zoom) {
     | None => focus_view(empty, whole)
     | Some(body) => focus_view(restore(~zoom=body, [body]), whole)
     };
-  let here = a =>
+  let here = (whole, a) =>
     switch (List.hd(s.ids), current(s)) {
     | (Some(id), Some(local)) => in_cell(~settings, s, whole, id, a, local)
     | _ =>
@@ -625,28 +684,36 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   };
   switch (action) {
   | Zoom(body) =>
-    switch (enter(body, whole)) {
-    | None => stay()
-    | Some(w) => focus_view(restore(~zoom=body, [body]), w)
-    }
+    destination(body, w =>
+      Option.map(enter(body, w), ~f=at =>
+        focus_view(restore(~zoom=body, [body]), at)
+      )
+    )
   | ZoomOut => focus_view(empty, whole)
   | Join => join()
   | Close(id) => close(id)
   | Open(id) =>
-    let result =
-      CellEditor.Update.update(
-        ~settings,
-        MainEditor(Perform(Move(Goal(TileId(id))))),
-        whole,
-      );
-    let s =
-      switch (s.zoom) {
-      | Some(_) when Option.is_none(scope(s, result.model.editor.editor)) => empty
-      | Some(body) when active(s, body) => restore(~zoom=body, [])
-      | _ => s
-      };
-    focus_view(select(s, id), result.model);
-  | Here(a) => here(a)
+    destination(
+      id,
+      whole => {
+        let result =
+          CellEditor.Update.update(
+            ~settings,
+            MainEditor(Perform(Move(Goal(TileId(id))))),
+            whole,
+          );
+        let s =
+          switch (s.zoom) {
+          | Some(_) when Option.is_none(scope(s, result.model.editor.editor)) => empty
+          | Some(body) when active(s, body) => restore(~zoom=body, [])
+          | _ => s
+          };
+        Some(focus_view(select(s, id), result.model));
+      },
+    )
+  | Here(Perform(Move(Goal(TileId(id)))) as a) =>
+    destination(id, w => Some(here(w, a)))
+  | Here(a) => here(whole, a)
   | In(id, a) =>
     switch (pane(s, id)) {
     | Some(local) => in_cell(~settings, s, whole, id, a, local)

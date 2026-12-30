@@ -21,9 +21,24 @@ let seg = (~root=Sort.Exp, s) =>
 
 let text = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
+/* Read through folds directly, leaving their storage parentheses
+   in place. The syntax id and the target beneath it must survive. */
+let unfold =
+  ZipperBase.MapPiece.of_segment(
+    fun
+    | Projector({ kind: Fold, syntax, _ }) => [syntax]
+    | p => [p],
+  );
+
 /* Jumping from a row reaches its own written piece and marks that row. */
-let reachable = (program, paths, r: entry) =>
-  switch (Move.jump_to_tile(Zipper.unzip(program), r.id)) {
+let reachable = (program, paths, r: entry) => {
+  let jump = source => Move.jump_to_tile(Zipper.unzip(source), r.id);
+  let reached =
+    switch (jump(program)) {
+    | Some(_) as at => at
+    | None => jump(unfold(program))
+    };
+  switch (reached) {
   | Some(z) =>
     let marked = List.last(EntryPath.at_caret(~jumped=r.id, paths, z));
     let (left, right) = Zipper.generalized_neighbors(z);
@@ -34,6 +49,7 @@ let reachable = (program, paths, r: entry) =>
     && Option.exists(marked, ~f=m => Id.equal(m.id, r.id));
   | None => false
   };
+};
 
 let check_jumps = (program, paths, rows) =>
   List.iter(flatten(rows), ~f=row =>
@@ -84,8 +100,8 @@ let parsed = (~root, source) => {
   ignore(Exp.map_term(~f_exp, ~f_mod, parse.term));
   /* A missing opener can leave just the closing shard. Its children
      still follow the parent in the tree, even if written before it. */
-  let written = Id.Set.of_list(Segment.ids(source));
-  List.filter(Segment.ids(completion.completed), ~f=id =>
+  let written = Id.Set.of_list(Segment.ids(unfold(source)));
+  List.filter(Segment.ids(unfold(completion.completed)), ~f=id =>
     Id.Set.mem(heads^, id) && Id.Set.mem(written, id)
   )
   |> List.stable_dedup(~compare=Id.compare);
