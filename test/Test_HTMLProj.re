@@ -512,7 +512,17 @@ let program_name_tests = [
       };
       let (writes, held) = run({|let string_of_int = fun n -> "mine" in |});
       check(list(string), "no substituted builtin", [], writes);
-      check(bool, "refusal", true, snd(message_in(~holding=held, src)));
+      let (message, marked) = message_in(~holding=held, src);
+      check(bool, "refusal", true, marked);
+      check(
+        bool,
+        "name the hidden builtin",
+        true,
+        String.is_substring(
+          Option.value_exn(message),
+          ~substring="string_of_int",
+        ),
+      );
       let (ok, _) = run("");
       check(int, "ordinary computed label", 1, List.length(ok));
     },

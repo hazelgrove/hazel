@@ -64,26 +64,36 @@ let unbound_names = (~statics, ~before: Exp.t, after: Exp.t): list(string) => {
     List.filter(suspect, ~f=x =>
       List.mem(external_names, x, ~equal=String.equal)
     );
+  /* Without an expression context there is no scope to recheck in.
+     Keep the possible escape rather than write an unverified name. */
   | (_, _) => suspect
   };
 };
 
-/* Names a msg uses that it does not bind and the builtins do not define:
-   the program's own, which a msg cannot reach yet, as it runs with the
-   builtins alone (HazelDOM.msg_of). */
-let program_names = (msg: Exp.t): list(string) =>
+/* Diagnose against the environment that actually ran the message,
+   including any builtins removed because the program shadows them. */
+let program_names = (env, msg: Exp.t): list(string) =>
   List.filter(Exp.free_vars(msg), ~f=x =>
-    Option.is_none(Environment.lookup(Builtins.env_init, x))
+    Option.is_none(Environment.lookup(env, x))
   );
 
 /* Why a msg, or the handler that makes one, made nothing: the names only
    the program defines, if it or the HTML it was applied to uses any, as
    that is what to change; else err. */
-let failure = (~html: option(Exp.t)=?, code: Exp.t, err: string): string =>
+let failure =
+    (
+      ~env=Builtins.env_init,
+      ~html: option(Exp.t)=?,
+      code: Exp.t,
+      err: string,
+    )
+    : string =>
   switch (
     Util.ListUtil.dedup(
-      program_names(code)
-      @ Option.value_map(html, ~default=[], ~f=program_names),
+      program_names(env, code)
+      @ Option.value_map(html, ~default=[], ~f=html =>
+          program_names(env, html)
+        ),
     )
   ) {
   | [] => err
@@ -125,33 +135,34 @@ let writable_strings = (html: Exp.t): result(Exp.t, string) => {
 /* A free name may exist in both environments. Running the builtin
    would silently change the meaning of the program. Check only the
    handler being fired, so other buttons remain independent. */
+let builtin_issue = (statics, name) =>
+  switch (Environment.lookup(Builtins.env_init, name)) {
+  /* A name absent from the runtime cannot silently resolve to a builtin.
+     The usual evaluator failure explains a missing program name. */
+  | None => None
+  | Some(_) =>
+    switch (
+      Option.bind(statics, ~f=ci => Ctx.lookup_var(Info.ctx_of(ci), name))
+    ) {
+    | Some({ id, _ }) when Id.equal(id, Id.invalid) => None
+    | Some(_) =>
+      Some(
+        "this handler cannot use the program's definition of "
+        ++ name
+        ++ " in place of the builtin",
+      )
+    | None =>
+      Some(
+        "cannot check the binding of "
+        ++ name
+        ++ " until statics are available",
+      )
+    }
+  };
+
 let check_handler = (info: info, handler: Exp.t) =>
   List.find_map(Exp.free_vars(handler), ~f=name =>
-    switch (Environment.lookup(Builtins.env_init, name)) {
-    /* A name absent from the runtime cannot silently resolve to a builtin.
-       The usual evaluator failure explains a missing program name. */
-    | None => None
-    | Some(_) =>
-      switch (
-        Option.bind(info.statics, ~f=ci =>
-          Ctx.lookup_var(Info.ctx_of(ci), name)
-        )
-      ) {
-      | Some({ id, _ }) when Id.equal(id, Id.invalid) => None
-      | Some(_) =>
-        Some(
-          "this handler cannot use the program's definition of "
-          ++ name
-          ++ " in place of the builtin",
-        )
-      | None =>
-        Some(
-          "cannot check the binding of "
-          ++ name
-          ++ " until statics are available",
-        )
-      }
-    }
+    builtin_issue(info.statics, name)
   );
 
 /* A computed label runs while the page argument is evaluated. Remove
@@ -160,17 +171,7 @@ let check_handler = (info: info, handler: Exp.t) =>
 let page_env = (statics, html) => {
   let hidden =
     List.filter(Exp.free_vars(html), ~f=name =>
-      Option.is_some(Environment.lookup(Builtins.env_init, name))
-      && (
-        switch (
-          Option.bind(statics, ~f=ci =>
-            Ctx.lookup_var(Info.ctx_of(ci), name)
-          )
-        ) {
-        | Some(entry) => !Id.equal(entry.id, Id.invalid)
-        | None => true
-        }
-      )
+      Option.is_some(builtin_issue(statics, name))
     );
   switch (hidden) {
   | [] => Builtins.env_init
@@ -183,8 +184,9 @@ let page_env = (statics, html) => {
   };
 };
 
-let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
-  switch (HazelDOM.msg_of(~env=page_env(statics, html), msg, html)) {
+let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) => {
+  let env = page_env(statics, html);
+  switch (HazelDOM.msg_of(~env, msg, html)) {
   | Ok(result) when is_html(result) =>
     switch (unbound_names(~statics, ~before=html, result)) {
     | [] => writable_strings(result)
@@ -197,8 +199,9 @@ let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   /* Written back, it would no longer be the projector's to draw: the edit
      would take the projector off. */
   | Ok(_) => Error("it made something other than HTML")
-  | Error(err) => Error(failure(~html, msg, err))
+  | Error(err) => Error(failure(~env, ~html, msg, err))
   };
+};
 
 /* Why syntax init took can still not be drawn: it has an HTML
    constructor's name, but its argument is not written out (computed, as in
