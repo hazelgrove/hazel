@@ -50,7 +50,7 @@ let site = m => {
   );
 };
 
-let page = (~root=Sort.Exp, ~doc=false, ~assist=false, source) => {
+let standalone = (~doc=false, ~assist=false, model) => {
   let globals = Globals.Model.init();
   let settings = {
     ...globals.settings,
@@ -60,8 +60,7 @@ let page = (~root=Sort.Exp, ~doc=false, ~assist=false, source) => {
       statics: true,
     },
   };
-  let editor =
-    CellEditor.Model.mk(Editor.Model.mk(~root, Zipper.unzip(source)));
+  let editor = CellEditor.Model.mk(model);
   let slide = ScratchMode.Scratchpad.mk_code(~name="Cells", ~editor, ());
   let deck: ScratchMode.Model.t = {
     scratchpads: [slide],
@@ -83,6 +82,8 @@ let page = (~root=Sort.Exp, ~doc=false, ~assist=false, source) => {
   };
   Frames.finish(Updated.return(m));
 };
+let page = (~root=Sort.Exp, ~doc=false, ~assist=false, source) =>
+  standalone(~doc, ~assist, Editor.Model.mk(~root, Zipper.unzip(source)));
 let with_slide = (~doc=false, ~assist=false, text, run) => {
   let source = OutlineHarness.seg(text);
   run(page(~doc, ~assist, source), Outline.build(Outline.create(), source));
@@ -218,22 +219,23 @@ let pane_pieces =
   };
 };
 
-let displayed = (~borders, m) => {
-  let s = stack(m);
-  let cuts =
-    switch (s.zoom) {
-    | None =>
-      Program.divide(
-        ~root=editor(m).editor.root,
-        ~prefer=?List.hd(s.ids),
-        zipper(m),
-      )
-    | Some(id) =>
-      let (body, _) = Option.value_exn(Program.within(id, zipper(m)));
+let cuts = (s: CellStack.t, e: Editor.t) => {
+  let prefer = List.hd(s.ids);
+  let z = e.state.zipper;
+  switch (s.zoom) {
+  | None => (Program.divide(~root=e.root, ~prefer?, z), Fn.id)
+  | Some(id) =>
+    let (body, restore) = Option.value_exn(Program.within(id, z));
+    let p =
       CellStack.active(s, id)
         ? Program.single(id, body)
-        : Program.divide(~root=Mod, ~prefer=?List.hd(s.ids), body);
-    };
+        : Program.divide(~root=Mod, ~prefer?, body);
+    (p, restore);
+  };
+};
+let displayed = (~borders, m) => {
+  let s = stack(m);
+  let (cuts, _) = cuts(s, editor(m).editor);
   let raw =
     Program.cells(cuts)
     |> List.filter_mapi(~f=(i, c: Program.cell) =>
@@ -254,8 +256,7 @@ let displayed = (~borders, m) => {
 };
 
 /* Every formerly visible piece that survives anywhere, and every
-   new piece of the displayed scope, must still be on screen. Formatting
-   can insert whitespace outside a zoom, where it belongs to the slide. */
+   new piece of the displayed scope, must still be on screen. */
 let contents = (m: History.Model.t) =>
   List.concat_map(stack(m).panes, ~f=((_, pane)) =>
     MakeTerm.semantic_source(pane.editor.state.zipper)
@@ -628,6 +629,14 @@ let probe = () =>
       true,
       Poly.equal(manual, zipper(typed).refractors.manuals),
     );
+    List.iter([Action.Probe(RemoveAll), Reparse], ~f=a =>
+      check(
+        bool,
+        "replacing y keeps x's probe",
+        true,
+        Poly.equal(manual, zipper(key(typed, a)).refractors.manuals),
+      )
+    );
   });
 
 /* Compare the pane with a direct click in the uncut program. Starting
@@ -747,9 +756,62 @@ let attempt = (m, a) =>
   | update => Ok(Frames.finish(update))
   };
 
+/* Run a buffer command on the visible pieces alone. Use the cut
+   from the written program to put the result between its neighbours. */
+let in_view = (m, a) => {
+  let w = editor(m);
+  let prefer = List.hd_exn(stack(m).ids);
+  let (cut, restore) = cuts(stack(m), w.editor);
+  let (_, _, border) = Program.editor(cut, Program.active(cut));
+  let local = pane(m, prefer).editor;
+  switch (
+    Editor.Update.update(
+      ~settings=m.current.globals.settings.core,
+      a,
+      w.statics,
+      w.dynamics,
+      local,
+    )
+  ) {
+  | Error(e) => Error(Action.Failure.show(e))
+  | Ok(changed) =>
+    let z =
+      changed.state.zipper
+      |> border
+      |> Program.place(cut)
+      |> Option.value_exn
+      |> restore;
+    let model = Editor.Model.mk(~root=w.editor.root, z);
+    Ok(
+      standalone({
+        ...model,
+        state: {
+          ...changed.state,
+          zipper: z,
+        },
+      }),
+    );
+  };
+};
+
+let reference = (m, action: Page.Update.t) =>
+  switch (action) {
+  | Globals(
+      ActiveEditor(
+        (Format(_) | AdjustIndent(_, Always) | ApplyCompletion(All | One(_))) as a,
+      ),
+    )
+      when !List.is_empty(ids(m)) =>
+    in_view(m, a)
+  | _ =>
+    attempt(
+      step(m, act(Option.is_some(stack(m).zoom) ? ZoomOut : Join)),
+      action,
+    )
+  };
+
 let compare = (accepted, refused, action, m) => {
-  let whole = step(m, act(Option.is_some(stack(m).zoom) ? ZoomOut : Join));
-  switch (attempt(whole, action), attempt(m, action)) {
+  switch (reference(m, action), attempt(m, action)) {
   | (Ok(expected), Ok(actual)) =>
     same_editor(
       Page.Update.show(action),

@@ -105,6 +105,29 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> maybe_rm_pin(ids)
   |> maybe_reset_cursor;
 
+/* Probe state belongs to the whole program, even during a replacement
+   of one part. Include anchors under folds and release a pin only when
+   its probe goes away. */
+let remove_in = (segment, z: Zipper.t) => {
+  let ids = Segment.IDs.all(segment);
+  let inside = Id.Set.of_list(ids);
+  let outside = id => !Id.Set.mem(inside, id);
+  let keep = map => Id.Map.filter_keys(map, ~f=outside);
+  Zipper.update_refractors(z, r =>
+    {
+      ...r,
+      manuals: List.filter(r.manuals, ~f=((id, _)) => outside(id)),
+      multis: {
+        ids: keep(r.multis.ids),
+        suppressed: keep(r.multis.suppressed),
+        ephemerals: keep(r.multis.ephemerals),
+      },
+    }
+  )
+  |> maybe_rm_pin(ids)
+  |> maybe_reset_cursor;
+};
+
 /* A saved program can have a probe on a labeled entry: put it on the value. */
 let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   List.fold_left(

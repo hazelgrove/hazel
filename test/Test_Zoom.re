@@ -921,6 +921,78 @@ let wrap_keyword = (view, ()) => {
     },
   );
 };
+/* Buffer commands mean this editor. Run the same command on the
+   members on their own, then compare all three parts of the slide. */
+let bounded = (before, members, after, action, ()) =>
+  with_slide(
+    before ++ members ++ after,
+    (m, rows) => {
+      let entry = List.find_exn(rows, ~f=r => Option.is_some(r.body));
+      let (body, z) = enter(m, entry);
+      let plain = page(~root=Mod, OutlineHarness.seg(~root=Mod, members));
+      let run = m => key(key(m, Move(Start)), action);
+      let expected = U.text_of(run(plain));
+      check(
+        bool,
+        "the command changes the members",
+        false,
+        String.equal(expected, U.text_of(plain)),
+      );
+      let actual = run(z);
+      check(
+        string,
+        Action.show(action),
+        before ++ expected ++ after,
+        U.text_of(actual),
+      );
+      check(bool, "still in the same module", true, inside(actual, body));
+    },
+  );
+
+let indent = d =>
+  bounded(
+    "  module M = {",
+    " let a = 1 ",
+    "} in M",
+    AdjustIndent(d, Always),
+  );
+let spacing =
+  bounded(
+    "let   outside   =   ?   in\nmodule M = {",
+    "\n  let   a =     1\n",
+    "} in\nM.a + outside",
+    Format(Spacing),
+  );
+let complete =
+  bounded(
+    "module M = {",
+    " let a = if true ",
+    "} in if true",
+    ApplyCompletion(All),
+  );
+
+/* Remove every probe in the editor and keep the very same probes outside. */
+let remove_probes = () =>
+  with_slide(
+    "let outside = 1 + 2 in\nmodule M = {\n  let a = 3\n} in\nM.a + outside",
+    (m, rows) => {
+    let probe = m => key(m, Probe(ToggleManual));
+    let out =
+      probe(key(m, Move(Point(Util.Point.mk(~row=0, ~col=16), None))));
+    let manuals = m => zipper(m).refractors.manuals;
+    check(int, "outside", 1, List.length(manuals(out)));
+    let (body, z) = enter(out, List.nth_exn(rows, 1));
+    let both = probe(click(z, body, 1, 11));
+    check(int, "outside and inside", 2, List.length(manuals(both)));
+    let left = key(both, Probe(RemoveAll));
+    check(
+      bool,
+      "only the outside probe",
+      true,
+      Poly.equal(manuals(out), manuals(left)),
+    );
+  });
+
 let tests = (
   "Module zoom",
   [
@@ -963,5 +1035,10 @@ let tests = (
     test_case("wrap part of let in the slide", `Quick, wrap_keyword(`Slide)),
     test_case("wrap part of let in a pane", `Quick, wrap_keyword(`Pane)),
     test_case("wrap part of let while zoomed", `Quick, wrap_keyword(`Zoom)),
+    test_case("outdent only inside the zoom", `Quick, indent(Left)),
+    test_case("indent only inside the zoom", `Quick, indent(Right)),
+    test_case("format only inside the zoom", `Quick, spacing),
+    test_case("complete only inside the zoom", `Quick, complete),
+    test_case("remove probes only inside the zoom", `Quick, remove_probes),
   ],
 );

@@ -229,10 +229,11 @@ type action =
   | In(Id.t, CodeEditable.Update.t)
   | Here(CodeEditable.Update.t);
 
-let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
+let moved =
+    (~edited=false, whole: CellEditor.Model.t, state: Editor.Model.state) => {
   let w = whole.editor.editor;
   let syntax =
-    Selection.is_buffer(w.state.zipper.selection)
+    edited || Selection.is_buffer(w.state.zipper.selection)
       ? CachedSyntax.mark_old(w.syntax) : w.syntax;
   {
     ...whole,
@@ -242,6 +243,7 @@ let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
         ...w,
         state,
         syntax,
+        pending_edit: edited || w.pending_edit,
       },
     },
   };
@@ -302,6 +304,7 @@ let place = (s, whole: CellEditor.Model.t, id, model: CodeEditable.Model.t) =>
          })
       |> Option.map(~f=zipper =>
            moved(
+             ~edited=model.editor.pending_edit,
              whole,
              {
                ...state,
@@ -385,8 +388,27 @@ let use = (s, id, model) => {
     List.map(s.panes, ~f=((i, m)) => (i, Id.equal(i, id) ? model : m)),
 };
 
-/* Clicking and selecting use local coordinates. When typing outran
-   statics, catch up on the whole before asking about the selection. */
+/* The program shares one set of probes. Clearing or replacing a
+   fragment can only remove the anchors owned by its written pieces. */
+let clear_here = (before: Editor.t, after: Editor.t) => {
+  let probes =
+    ProbePerform.remove_in(before.syntax.segment, before.state.zipper);
+  let state = after.state;
+  let zipper = {
+    ...state.zipper,
+    refractors: probes.refractors,
+  };
+  {
+    ...after,
+    state: {
+      ...state,
+      zipper,
+    },
+  };
+};
+
+/* A move, a selection or a transform of the visible buffer uses its
+   own layout. Only the program, with the edit put back, is checked. */
 let navigate =
     (
       ~settings,
@@ -409,7 +431,16 @@ let navigate =
     },
   };
   open Updated;
+  let before = local.editor;
   let* local = CodeEditable.Update.update(~settings, a, local);
+  let local =
+    switch (a) {
+    | Perform(Probe(RemoveAll) | Reparse) => {
+        ...local,
+        editor: clear_here(before, local.editor),
+      }
+    | _ => local
+    };
   let statics =
     Option.is_none(local.statics.catch_up) ? local.statics : w.statics;
   let whole = {
@@ -593,19 +624,22 @@ let in_cell =
   | Perform(
       Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
       Select(_) |
-      Unselect,
+      Unselect |
+      Reparse |
+      Format(_) |
+      AdjustIndent(_, Always) |
+      ApplyCompletion(All | One(_)) |
+      Probe(RemoveAll),
     )
   | ContextMenu(_) => nav()
   | Perform(
-      Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
-      Destruct(_) |
+      Move(Goal(_)) | Buffer(_) | Paste(_) | Copy | Cut | Destruct(_) |
       Insert(_) |
       Put_down |
-      ApplyCompletion(_) |
+      ApplyCompletion(Next) |
       Introduce |
       Probe(_) |
-      Format(_) |
-      AdjustIndent(_) |
+      AdjustIndent(_, AtBoundary) |
       ToggleLineComment |
       Structural(_) |
       Project(_),
