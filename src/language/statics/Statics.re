@@ -3538,8 +3538,7 @@ and uexp_to_info_map_core =
               let p = List.nth_exn(ps, row);
               switch (Id.Map.find_exn(m, IdTagged.rep_id(p))) {
               | Info.InfoPat(info) =>
-                let info =
-                  prepend_pat_mark(info, Mark.Redundant, ~warnings=[], ());
+                let info = prepend_pat_mark(info, Mark.Redundant, ());
                 add_info(Pat.info_ids(p), InfoPat(info), m);
               | _ => failwith("Invalid sort for pattern.")
               };
@@ -4063,7 +4062,8 @@ and upat_to_info_map =
       warnings
       @ (
         switch (user_term.term) {
-        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
+        | Var(name) when warn_unused && !is_ap_head =>
+          Warning.var_is_unused(co_ctx, name)
         | _ => []
         }
       );
@@ -4832,7 +4832,7 @@ and upat_to_info_map =
         | None when not_a_name => ana
         | None => Arrow(syn, ana) |> Typ.temp
         };
-      /* The head binds nothing, so a variable there repeats none. */
+      /* The head binds nothing, so a variable there repeats none and cannot be unused. */
       let (fn', fn_elab, m) =
         go(
           ~ctx,
