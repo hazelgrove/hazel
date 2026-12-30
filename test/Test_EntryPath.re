@@ -525,7 +525,7 @@ let stream_law =
 
 /* Reading every error in the Problems panel gives exactly the total on
    visible rows, for every choice of folded levels. */
-let counted = (source, bits) => {
+let counted = (~expected=?, source, bits) => {
   let syntax = CachedSyntax.init(Zipper.unzip(source));
   let checked = statics(source);
   let rows = Outline.build(Outline.create(), source);
@@ -550,6 +550,7 @@ let counted = (source, bits) => {
       | Projector => 0
       }
     );
+  Option.iter(expected, ~f=n => check(int, "errors in Problems", n, total));
   let rec visit = (bits, rows) =>
     List.sum(
       (module Int),
@@ -723,6 +724,14 @@ let inferred = () => {
   visit(snapshot.completed, true);
   visit(source, false);
 };
+/* Completion can discard a leading hole or a gap at an opaque
+   projector. Each written error still belongs to the result row. */
+let removed_gap = (expected, initial, actions, ()) => {
+  let z = Test_Editing.parse_with_caret(initial);
+  let after = Test_Editing.perform(~settings=CoreSettings.on, z, actions);
+  counted(~expected, MakeTerm.semantic_source(after), 0);
+};
+
 let tests = (
   "EntryPath",
   error_law
@@ -751,5 +760,26 @@ let tests = (
       inferred,
     ),
   ]
-  @ statement_law,
+  @ statement_law
+  @ [
+    test_case(
+      "the gap after a projector at a missing parenthesis",
+      `Quick,
+      removed_gap(2, "¦\n1", [Insert("("), Paste("^^probe()")]),
+    ),
+    test_case(
+      "a leading gap when removing a projector",
+      `Quick,
+      removed_gap(
+        1,
+        "¦ 1",
+        [
+          Paste("^^probe()"),
+          Probe(ToggleManual),
+          Project(SetIndicated(Specific(Fold))),
+          Project(SetIndicated(Specific(Fold))),
+        ],
+      ),
+    ),
+  ],
 );

@@ -202,10 +202,30 @@ let parse = (~root, source) => {
   (terms, program, masks);
 };
 
+/* Track the pieces a row can see. A projector's storage cannot
+   take ownership of a gap on the other side of the projector. */
+let children = (p: Piece.t) =>
+  switch (p) {
+  | Tile({ children: [], _ }) => []
+  | Tile(t) => Tile.sorted_children(t)
+  | Projector({ kind: Fold, syntax, _ }) => [
+      (fst(Piece.sort(syntax)), Piece.unparenthesize(syntax)),
+    ]
+  | _ => []
+  };
+let rec visible_ids = segment =>
+  List.concat_map(segment, ~f=p =>
+    [
+      Piece.id(p),
+      ...List.concat_map(children(p), ~f=((_, seg)) => visible_ids(seg)),
+    ]
+  );
+
 /* The rows come from completion but the caret and Problems use the
    written pieces. Attach a partial delimiter (tes in tes true end) to
    its tile, and a replaced gap (1 2 in let x = 1 2) to the piece before
-   it. An invented piece has no location of its own. */
+   it, or to the first survivor if nothing preceded it. An invented
+   piece has no location of its own. */
 let written_ids = (source, program, masks) => {
   open IdTagged.IdTag;
   let prefixes =
@@ -222,17 +242,20 @@ let written_ids = (source, program, masks) => {
         )
       )
     );
-  let kept = Id.Set.of_list(Segment.IDs.all(program));
+  let kept = Id.Set.of_list(visible_ids(program));
+  let surviving = id =>
+    switch (Id.Map.find(prefixes, id)) {
+    | Some(_) as key => key
+    | None => Id.Set.mem(kept, id) ? Some(id) : None
+    };
+  let ids = visible_ids(source);
+  let first = List.find_map(ids, ~f=surviving);
   let (_, pieces) =
     List.fold(
-      Segment.IDs.all(source),
-      ~init=(None, Id.Map.empty),
+      ids,
+      ~init=(first, Id.Map.empty),
       ~f=((before, pieces), id) => {
-        let owner =
-          switch (Id.Map.find(prefixes, id)) {
-          | Some(_) as key => key
-          | None => Id.Set.mem(kept, id) ? Some(id) : before
-          };
+        let owner = Option.first_some(surviving(id), before);
         let pieces =
           switch (owner) {
           | Some(key) =>
@@ -318,7 +341,7 @@ let provenance = (source, program, masks) =>
       };
     (
       List.concat_map(~f=written),
-      part => List.filter_map(Segment.IDs.all(part), ~f=changed),
+      part => List.filter_map(visible_ids(part), ~f=changed),
     );
   };
 
@@ -446,15 +469,7 @@ let build = (~root=Sort.Exp, cache, source) =>
                   own(id);
                   let descend = ((sort, child)) =>
                     add(level(~root=sort, ~top=false, before, after, child));
-                  switch (p) {
-                  | Tile(t) => List.iter(Tile.sorted_children(t), ~f=descend)
-                  | Projector({ kind: Fold, syntax, _ }) =>
-                    descend((
-                      fst(Piece.sort(syntax)),
-                      Piece.unparenthesize(syntax),
-                    ))
-                  | _ => ()
-                  };
+                  List.iter(children(p), ~f=descend);
                 });
               switch (
                 wrap && Option.exists(head, ~f=phys_equal(p))
