@@ -1069,6 +1069,17 @@ let check_example = (info, exp, elab) =>
   | Breaks(why) => Alcotest.fail(why)
   };
 
+let check_client = src => {
+  let exp = Programs.parse(src);
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  check_example(info, exp, elab)
+  || QCheck.Test.fail_report(
+       src
+       ++ "\nexpected a complete client\n"
+       ++ String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(info)),
+     );
+};
+
 /* Programs normally picks exhaustive cases and safe divisors and
    exponents. Call the same function just below, at and above a
    literal. Each call tests both a pattern whose payload type is open
@@ -2783,12 +2794,7 @@ module A : B = {
            ~quick=2,
            ~count=80,
            "Progress and preservation for complete clients of hidden types",
-           src => {
-             let exp = Programs.parse(src);
-             let (info, elab) = StandaloneProgram.statics_and_elab(exp);
-             check_example(info, exp, elab)
-             || QCheck.Test.fail_report("the client was not complete");
-           },
+           check_client,
          ),
          branch_examples,
        ]),

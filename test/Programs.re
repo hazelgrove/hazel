@@ -1986,52 +1986,166 @@ type box_path =
   | Direct
   | Alias
   | Identity
+  | NamedApplication
   | Deferred
   | Member
+  | NestedMember
   | AppliedMember
+  | DependentMember
   | Projection
   | Field
   | Extension;
 type entry =
-  | Plain
+  | Whole
   | TupleEntry
   | SignatureEntry
   | AppliedEntry;
+type family =
+  | Wraps({
+      entry,
+      inside: box_path,
+      depth: int,
+      cycle: int,
+    })
+  | Shifts(int);
 type route = {
   steps: list(box_path),
-  entry,
+  family: option(family),
 };
 type box = {
   intro: string,
   view: string,
-  impl: string,
+  impl: option(string),
   suffix: string,
+  hides_beside: bool,
+  written: string => string,
 };
 let box_paths = [
   (Direct, "direct parameter"),
   (Alias, "sibling alias S"),
   (Identity, "sibling identity F(s)"),
+  (NamedApplication, "sibling alias of F(s)"),
   (Deferred, "deferred application"),
   (Member, "sibling path K.S"),
+  (NestedMember, "sibling path K.L.S"),
   (AppliedMember, "sibling path K.S via F(s)"),
+  (DependentMember, "sibling path K.S beside a hidden type"),
   (Projection, "sibling projection F(s)..S"),
   (Field, "sibling tuple field"),
   (Extension, "overriding tuple field"),
 ];
+let entries = [
+  (Whole, "recursive family"),
+  (TupleEntry, "recursive tuple entry"),
+  (SignatureEntry, "recursive signature entry"),
+  (AppliedEntry, "applied recursive entry"),
+];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
 let gen_route = {
   open QCheck.Gen;
-  let step = oneof_list(List.tl_exn(box_paths) |> List.map(~f=fst));
-  let+ steps = list_size(int_range(1, 3), step)
-  and+ entry =
-    oneof_list([Plain, Plain, TupleEntry, SignatureEntry, AppliedEntry]);
+  let all =
+    List.filter_map(box_paths, ~f=((step, _)) =>
+      Option.some_if(Poly.(step != Direct), step)
+    );
+  let step = oneof_list(all);
+  /* A family has no hidden type of its own. */
+  let step_inside =
+    oneof_list(List.filter(all, ~f=x => Poly.(x != DependentMember)));
+  let wraps = {
+    let* entry = oneof_list(List.map(entries, ~f=fst))
+    and* inside = oneof_weighted([(1, pure(Direct)), (2, step_inside)])
+    and* depth = oneof_list_weighted([(4, 1), (3, 2), (2, 3)]);
+    let+ cycle =
+      Poly.(entry == Whole)
+        ? pure(1) : oneof_list_weighted([(3, 1), (2, 2), (1, 3)]);
+    Wraps({
+      entry,
+      inside,
+      depth,
+      cycle,
+    });
+  };
+  let shifts = map(n => Shifts(n), int_range(1, 3));
+  let family = oneof_weighted([(4, wraps), (1, shifts)]);
+  let+ steps =
+    oneof_weighted([
+      (1, pure([Direct])),
+      (12, list_size(int_range(1, 3), step)),
+    ])
+  and+ family = option(~ratio=0.7, family);
   {
     steps,
-    entry,
+    family,
   };
 };
 
-let describe = ({ steps, entry }) => {
+/* Shrink the derivation, preserving its declarations and owner paths. */
+let shrink_route = ({ steps, family }, yield) => {
+  if (List.length(steps) > 1) {
+    List.iteri(steps, ~f=(i, _) =>
+      yield({
+        steps: List.filteri(steps, ~f=(j, _) => i != j),
+        family,
+      })
+    );
+  };
+  if (Poly.(steps != [Direct])) {
+    yield({
+      steps: [Direct],
+      family,
+    });
+  };
+  let smaller = f =>
+    yield({
+      steps,
+      family: Some(f),
+    });
+  switch (family) {
+  | None => ()
+  | Some(f) =>
+    yield({
+      steps,
+      family: None,
+    });
+    switch (f) {
+    | Shifts(n) =>
+      if (n > 1) {
+        smaller(Shifts(n - 1));
+      }
+    | Wraps(w) =>
+      if (w.depth > 1) {
+        smaller(
+          Wraps({
+            ...w,
+            depth: w.depth - 1,
+          }),
+        );
+      };
+      if (w.cycle > 1) {
+        smaller(
+          Wraps({
+            ...w,
+            cycle: w.cycle - 1,
+          }),
+        );
+      };
+      if (Poly.(w.inside != Direct)) {
+        smaller(
+          Wraps({
+            ...w,
+            inside: Direct,
+          }),
+        );
+      };
+    };
+  };
+};
+let is_computed_inside = "a step inside the family";
+let is_nested = "the family at itself";
+let is_deep = "the family at itself twice";
+let is_mutual = "entries naming one another";
+let is_shifting = "arguments that change at each call";
+let describe = ({ steps, family }) => {
   let used = x => List.mem(steps, x, ~equal=Poly.equal);
   List.filter_map(box_paths, ~f=((step, name)) =>
     Option.some_if(used(step), name)
@@ -2042,89 +2156,263 @@ let describe = ({ steps, entry }) => {
       : Int.to_string(List.length(steps)) ++ " signature steps",
   ]
   @ (
-    switch (entry) {
-    | Plain => []
-    | TupleEntry => ["recursive tuple entry"]
-    | SignatureEntry => ["recursive signature entry"]
-    | AppliedEntry => ["applied recursive entry"]
+    switch (family) {
+    | None => []
+    | Some(Shifts(_)) => [is_shifting]
+    | Some(Wraps({ entry, inside, depth, cycle })) =>
+      [List.Assoc.find_exn(entries, entry, ~equal=Poly.equal)]
+      @ (Poly.(inside != Direct) ? [is_computed_inside] : [])
+      @ (depth > 1 ? [is_nested] : [])
+      @ (depth > 2 ? [is_deep] : [])
+      @ (cycle > 1 ? [is_mutual] : [])
     }
   );
 };
 
-/* Write each step twice, once for Box's parameter and once for
+/* One step: the items that go before, named by [id], and what then
+   computes to [t], or to [around(t)] if the step puts [t] in a larger
+   signature. The items are those of a signature if [declared], else of a
+   module that implements it. */
+let signature_step = (~declared, ~id, step, t) => {
+  let fmt = Printf.sprintf;
+  let (p, q, k) = ("P" ++ id, "Q" ++ id, "K" ++ id);
+  let is = declared ? ":" : "=";
+  switch (step) {
+  | Direct => ("", t)
+  | Alias => (fmt("type %s=%s; ", p, t), p)
+  | Identity => (fmt("type %s(a)=a; ", p), fmt("%s(%s)", p, t))
+  | NamedApplication => (
+      fmt("type %s(a)=a; type %s=%s(%s); ", p, q, p, t),
+      q,
+    )
+  | Deferred => (fmt("type %s(a,b)=b; ", p), fmt("%s(Int, _)(%s)", p, t))
+  | Field => (fmt("type %s=(field=%s); ", p, t), p ++ "..field")
+  | Extension => (
+      fmt("type %s=(field=Bool) ... (field=%s); ", p, t),
+      p ++ "..field",
+    )
+  | Member => (fmt("module %s%s{type S=%s }; ", k, is, t), k ++ ".S")
+  | NestedMember => (
+      fmt("module %s%s{module L%s{type S=%s } }; ", k, is, is, t),
+      k ++ ".L.S",
+    )
+  | AppliedMember =>
+    let family = fmt("type %s(a)={type S=a}; ", p);
+    let member =
+      declared
+        ? fmt("module %s:%s(%s); ", k, p, t)
+        : fmt("module %s={type S=%s }; ", k, t);
+    (family ++ member, k ++ ".S");
+  | DependentMember => (
+      fmt(
+        "module %s%s{type U%s; type S={type W=U; module L:%s } }; ",
+        k,
+        is,
+        declared ? "" : "=Bool",
+        t,
+      ),
+      k ++ ".S",
+    )
+  | Projection => (
+      fmt("type %s(a)={type S=a}; ", p),
+      fmt("%s(%s)..S", p, t),
+    )
+  };
+};
+let around = (~declared, ~id, step, t) =>
+  switch (step) {
+  | DependentMember =>
+    declared
+      ? Printf.sprintf("{type W=K%s.U; module L:%s }", id, t)
+      : Printf.sprintf("{type W=Bool; module L=%s }", t)
+  | Direct
+  | Alias
+  | Identity
+  | NamedApplication
+  | Deferred
+  | Member
+  | NestedMember
+  | AppliedMember
+  | Projection
+  | Field
+  | Extension => t
+  };
+
+/* What a family needs to know: its definition, the instance at a type, the
+   signature (or the module, unless [declared]) that this instance is around
+   [inner], and the way from there to [inner]. */
+type instance = {
+  definition: string,
+  at: string => string,
+  spelled: (~declared: bool, ~argument: string, string) => string,
+  way: string,
+};
+let instance_of = family => {
+  let fmt = Printf.sprintf;
+  let is = declared => declared ? ":" : "=";
+  switch (family) {
+  | None => {
+      definition: "",
+      at: Fn.id,
+      spelled: (~declared as _, ~argument as _, inner) => inner,
+      way: "",
+    }
+  /* R(a0,a1)={module J:a0;module Next:R(a1,a1)} has the last argument at
+     J after one call. No module implements it, as it never ends. */
+  | Some(Shifts(n)) =>
+    let calls = args => fmt("R(%s)", String.concat(~sep=",", args));
+    let a = i => "a" ++ Int.to_string(i);
+    let level = (first, next) =>
+      fmt("{module J:%s;module Next:%s }", first, next);
+    {
+      definition:
+        fmt(
+          "type %s=%s in ",
+          calls(List.init(n + 1, ~f=a)),
+          level(a(0), calls(List.init(n, ~f=i => a(i + 1)) @ [a(n)])),
+        ),
+      at: t => calls(List.init(n, ~f=_ => "{}") @ [t]),
+      spelled: (~declared as _, ~argument, inner) =>
+        Fn.apply_n_times(
+          ~n,
+          level("{}"),
+          level(inner, calls(List.init(n + 1, ~f=_ => argument))),
+        ),
+      way: String.concat(List.init(n, ~f=_ => ".Next")) ++ ".J",
+    };
+  | Some(Wraps({ entry, inside, depth, cycle })) =>
+    let within = (~declared, t) =>
+      signature_step(~declared, ~id="", inside, t);
+    let level = (~declared, ~back, t, inner) =>
+      fmt(
+        "{%smodule J%s%s;let back%s%s }",
+        fst(within(~declared, t)),
+        is(declared),
+        inner,
+        is(declared),
+        back,
+      );
+    /* The entries before the last only lead to the next one. */
+    let leading = (~declared, inner) =>
+      fmt("{module J%s%s }", is(declared), inner);
+    let name = (first, i) => i == 0 ? first : first ++ Int.to_string(i);
+    let at = (i, t) =>
+      switch (entry) {
+      | Whole => fmt("R(%s)", t)
+      | TupleEntry => fmt("R(%s)..%s", t, name("slot", i))
+      | SignatureEntry => fmt("R(%s)..%s", t, name("Slot", i))
+      | AppliedEntry => fmt("R..%s(%s)", name("Slot", i), t)
+      };
+    /* Inside its own definition an entry has the same spelling. */
+    let last =
+      level(
+        ~declared=true,
+        ~back="[" ++ at(0, "a") ++ "]",
+        "a",
+        snd(within(~declared=true, "a")),
+      );
+    let bodies =
+      List.init(cycle, ~f=i =>
+        i == cycle - 1 ? last : leading(~declared=true, at(i + 1, "a"))
+      );
+    let each = (~sep, define) =>
+      String.concat(~sep, List.mapi(bodies, ~f=define));
+    let define = (head, i, body) => fmt("%s=%s", name(head, i), body);
+    let definition =
+      switch (entry) {
+      | Whole => "type R(a)=" ++ last
+      | TupleEntry => fmt("type R(a)=(%s)", each(~sep=", ", define("slot")))
+      | SignatureEntry =>
+        fmt("type R(a)={%s }", each(~sep="; ", define("type Slot")))
+      | AppliedEntry =>
+        let define = (i, body) =>
+          fmt("type %s(a)=%s", name("Slot", i), body);
+        fmt("type R={%s }", each(~sep="; ", define));
+      };
+    let nested = (t, n) => Fn.apply_n_times(~n, at(0), t);
+    let rec spelled = (~declared, ~argument, n, inner) =>
+      if (n == 0) {
+        inner;
+      } else {
+        let t = nested(argument, n - 1);
+        level(
+          ~declared,
+          ~back=declared ? "[" ++ at(0, t) ++ "]" : "[]",
+          t,
+          spelled(~declared, ~argument, n - 1, inner),
+        )
+        |> Fn.apply_n_times(~n=cycle - 1, leading(~declared));
+      };
+    {
+      definition: definition ++ " in ",
+      at: t => nested(t, depth),
+      spelled: (~declared, ~argument, inner) =>
+        spelled(~declared, ~argument, depth, inner),
+      way: String.concat(List.init(depth * cycle, ~f=_ => ".J")),
+    };
+  };
+};
+
+/* A space before a closing brace, as the reader of the menhir grammar
+   takes three in a row for the end of a livelit's model.
+
+   Write each step twice, once for Box's parameter and once for
    the implementing value. Only the type of I changes between the
    computed signature and the one written out. Even the recursive
    entries have a finite inhabitant because back can be empty. */
-let computed_box = (~direct=false, ~argument, ~body, { steps, entry }) => {
+let computed_box = (~direct=false, ~argument, ~body, { steps, family }) => {
   let fmt = Printf.sprintf;
-  let prefix = (~declared, argument) =>
+  let prefix = (~declared, t) =>
     List.foldi(
       steps,
-      ~init=("", argument),
+      ~init=("", t),
       ~f=(i, (before, t), step) => {
-        let p = "P" ++ Int.to_string(i);
-        let k = "K" ++ Int.to_string(i);
-        let selected = declared ? ":" : "=";
-        let (item, next) =
-          switch (step) {
-          | Direct => ("", t)
-          | Alias => (fmt("type %s=%s; ", p, t), p)
-          | Identity => (fmt("type %s(a)=a; ", p), fmt("%s(%s)", p, t))
-          | Deferred => (
-              fmt("type %s(a,b)=b; ", p),
-              fmt("%s(Int, _)(%s)", p, t),
-            )
-          | Field => (fmt("type %s=(field=%s); ", p, t), p ++ "..field")
-          | Extension => (
-              fmt("type %s=(field=Bool) ... (field=%s); ", p, t),
-              p ++ "..field",
-            )
-          | Member => (
-              fmt("module %s%s{type S=%s}; ", k, selected, t),
-              k ++ ".S",
-            )
-          | AppliedMember =>
-            let family = fmt("type %s(a)={type S=a}; ", p);
-            let member =
-              declared
-                ? fmt("module %s:%s(%s); ", k, p, t)
-                : fmt("module %s={type S=%s}; ", k, t);
-            (family ++ member, k ++ ".S");
-          | Projection => (
-              fmt("type %s(a)={type S=a}; ", p),
-              fmt("%s(%s)..S", p, t),
-            )
-          };
-        (before ++ item, next);
+        let (items, next) =
+          signature_step(~declared, ~id=Int.to_string(i), step, t);
+        (before ++ items, next);
       },
+    );
+  let around = (~declared, t) =>
+    List.foldi(steps, ~init=t, ~f=(i, t, step) =>
+      around(~declared, ~id=Int.to_string(i), step, t)
+    );
+  let { definition, at, spelled, way } = instance_of(family);
+  let spelled = (~declared, ~argument, inner) =>
+    spelled(
+      ~declared,
+      ~argument=around(~declared=true, argument),
+      around(~declared, inner),
     );
   let (declared, computed) = prefix(~declared=true, "s");
   let (supplied, _) = prefix(~declared=false, argument);
-  let (intro, at) =
-    switch (entry) {
-    | Plain => ("", Fn.id)
-    | TupleEntry => (
-        "type R(a)=(slot={module J:a;let back:[R(a)..slot]}) in ",
-        (t => fmt("R(%s)..slot", t)),
-      )
-    | SignatureEntry => (
-        "type R(a)={type Slot={module J:a;let back:[R(a)..Slot]}} in ",
-        (t => fmt("R(%s)..Slot", t)),
-      )
-    | AppliedEntry => (
-        "type R={type Slot(a)={module J:a;let back:[R..Slot(a)]}} in ",
-        (t => fmt("R..Slot(%s)", t)),
-      )
-    };
-  let nested = Poly.(entry != Plain);
-  let written = nested ? fmt("{module J:s;let back:[%s]}", at("s")) : "s";
-  let view = direct ? written : at(computed);
-  let inner = nested ? fmt("{module J=%s; let back=[]}", body) : body;
+  let view =
+    direct ? spelled(~declared=true, ~argument="s", "s") : at(computed);
+  let dependent = List.count(steps, ~f=step => Poly.(step == DependentMember));
   {
-    intro: intro ++ fmt("type Box(s)={%smodule I:%s} in ", declared, view),
+    intro:
+      definition ++ fmt("type Box(s)={%smodule I:%s } in ", declared, view),
     view: fmt("Box(%s)", argument),
-    impl: fmt("{%smodule I=%s}", supplied, inner),
-    suffix: nested ? ".I.J" : ".I",
+    impl:
+      switch (family) {
+      | Some(Shifts(_)) => None
+      | Some(Wraps(_))
+      | None =>
+        Some(
+          fmt(
+            "{%smodule I=%s }",
+            supplied,
+            spelled(~declared=false, ~argument, body),
+          ),
+        )
+      },
+    suffix: ".I" ++ way ++ String.concat(List.init(dependent, ~f=_ => ".L")),
+    hides_beside: dependent > 0,
+    written: leaf =>
+      fmt(
+        "{%smodule I:%s }",
+        fst(prefix(~declared=true, argument)),
+        spelled(~declared=true, ~argument, leaf),
+      ),
   };
 };
 let box = (~argument, ~body, path) => {
@@ -2134,30 +2422,34 @@ let box = (~argument, ~body, path) => {
       ~body,
       {
         steps: [path],
-        entry: Plain,
+        family: None,
       },
     );
-  (b.intro, b.view, b.impl);
+  (
+    b.intro,
+    b.view,
+    Option.value_exn(
+      ~message="a route without a family has a module",
+      b.impl,
+    ),
+    b.suffix,
+  );
 };
 
 let route_aims = (~minimum) => {
-  let paths =
-    List.map(box_paths, ~f=((step, what)) =>
-      (
-        what,
-        QuickAndSlow.aim(~minimum=Poly.(step == Direct) ? 0 : minimum, what),
-      )
-    );
-  let lengths = [
-    "1 signature step",
-    "2 signature steps",
-    "3 signature steps",
-    "recursive tuple entry",
-    "recursive signature entry",
-    "applied recursive entry",
-  ];
-  paths
-  @ List.map(lengths, ~f=what => (what, QuickAndSlow.aim(~minimum, what)));
+  let paths = List.map(box_paths, ~f=snd);
+  let others =
+    [
+      "1 signature step",
+      "2 signature steps",
+      "3 signature steps",
+      is_shifting,
+    ]
+    @ List.map(entries, ~f=snd)
+    @ [is_computed_inside, is_nested, is_deep, is_mutual];
+  List.map(paths @ others, ~f=what =>
+    (what, QuickAndSlow.aim(~minimum, what))
+  );
 };
 let drawn = (aims, route) => {
   let names = describe(route);
@@ -2222,26 +2514,41 @@ let hidden_law = (~quick, ~count, name, holds) => {
     let alias = percent(50, st);
     let (pre, view) =
       alias ? ("type H = " ++ sig_ ++ " in ", "H") : ("", sig_);
-    let (decl, m, features) =
+    let (decl, m, features, finish) =
       if (percent(60, st)) {
         let route =
           percent(30, st)
             ? {
               steps: [gen_box(st)],
-              entry: Plain,
+              family: None,
             }
             : gen_route(st);
         let b = computed_box(~argument=view, ~body, route);
         let features = [wrapped, ...drawn(routes, route) @ features];
         let features = alias ? [named, ...features] : features;
+        let (intro, finish) =
+          switch (b.impl) {
+          | Some(impl) => (
+              fmt("module A : %s = %s in ", b.view, impl),
+              Fn.id,
+            )
+          /* A changing family has no finite inhabitant. The client
+             runs under a binder. Consume its result while all its
+             owners are in scope, including a local maker of modules. */
+          | None => (
+              fmt("fun (a:%s) -> module A=a in ", b.view),
+              (use => "let _=(" ++ use ++ ") in 0"),
+            )
+          };
         (
-          b.intro ++ fmt("module A : %s = %s in ", b.view, b.impl),
+          b.intro ++ intro,
           "A" ++ b.suffix,
           Poly.(route.steps == [Direct])
             ? features : [siblings, ...features],
+          finish,
         );
       } else if (percent(50, st)) {
-        (fmt("module A : %s = %s in ", view, body), "A", features);
+        (fmt("module A : %s = %s in ", view, body), "A", features, Fn.id);
       } else {
         (
           fmt(
@@ -2251,6 +2558,7 @@ let hidden_law = (~quick, ~count, name, holds) => {
           ),
           "A.B",
           features,
+          Fn.id,
         );
       };
     /* Check the same clients at applications. The expression and its
@@ -2299,7 +2607,7 @@ let hidden_law = (~quick, ~count, name, holds) => {
         ],
         st,
       );
-    (pre ++ decl ++ names ++ client, features);
+    (pre ++ decl ++ names ++ finish(client), features);
   };
   QuickAndSlow.law(
     ~quick,

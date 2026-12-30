@@ -1633,8 +1633,9 @@ let program =
     switch (wrap) {
     | None => ("", signature, body, "")
     | Some(path) =>
-      let (pre, view, impl) = Programs.box(~argument="H", ~body, path);
-      ("type H=" ++ signature ++ " in " ++ pre, view, impl, ".I");
+      let (pre, view, impl, suffix) =
+        Programs.box(~argument="H", ~body, path);
+      ("type H=" ++ signature ++ " in " ++ pre, view, impl, suffix);
     };
   pre
   ++ with_names(

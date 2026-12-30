@@ -88,39 +88,44 @@ type box_path =
   | Direct
   | Alias
   | Identity
+  | NamedApplication
   | Deferred
   | Member
+  | NestedMember
   | AppliedMember
+  | DependentMember
   | Projection
   | Field
   | Extension;
-type entry =
-  | Plain
-  | TupleEntry
-  | SignatureEntry
-  | AppliedEntry;
-type route = {
-  steps: list(box_path),
-  entry,
-};
+/* One to three steps, optionally passed through an ordinary or recursive
+   family, a tuple or a signature entry, or an applied entry. */
+type route;
+/* [suffix] leads from the instance to the module of the argument, and
+   [written] spells out the signature of the instance around another
+   signature in the argument's place. [hides_beside]: a step declares a
+   hidden type of its own. */
 type box = {
   intro: string,
   view: string,
-  impl: string,
+  impl: option(string),
   suffix: string,
+  hides_beside: bool,
+  written: string => string,
 };
 
 let gen_route: QCheck.Gen.t(route);
-let describe: route => list(string);
+let shrink_route: (route, route => unit) => unit;
 let route_aims: (~minimum: int) => list((string, QuickAndSlow.aim));
 let drawn:
   (list((string, QuickAndSlow.aim)), route) => list(QuickAndSlow.aim);
 let computed_box:
   (~direct: bool=?, ~argument: string, ~body: string, route) => box;
 let gen_box: QCheck.Gen.t(box_path);
-/* A declaration of Box, the instance, and an implementation containing I. */
+/* A declaration of Box, the instance, an implementation, and the way to the
+   module of the argument. */
 let box:
-  (~argument: string, ~body: string, box_path) => (string, string, string);
+  (~argument: string, ~body: string, box_path) =>
+  (string, string, string, string);
 
 /* A law over complete clients using a hidden type through two names. */
 let hidden_law:
