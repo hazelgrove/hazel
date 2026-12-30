@@ -63,20 +63,9 @@ let mk = (dir, evt): t => {
   alt: to_held(alt_held(evt)),
 };
 
-/* Keyboard event handler for focusable components.
- * Adds tabindex(0) so the element can receive focus and key events. */
-let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
-  Virtual_dom.Vdom.(
-    Attr.many([
-      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
-      Attr.tabindex(0),
-    ])
-  );
-
 /* Keyboard event listener without tabindex.
  * For elements that catch bubbled key events (e.g. a page-level
- * container) but shouldn't themselves become focusable. */
+ * container) or set their own tabindex (like a code cell). */
 let listener_except =
     (
       ~ignore: Js.t(Dom_html.keyboardEvent) => bool,

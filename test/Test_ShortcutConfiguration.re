@@ -137,6 +137,45 @@ let slide_is_formatted = () => {
   );
 };
 
+/* Leaf-level negative control: a slide with the exact expected section/action
+   record shape whose action values are Ints instead of Shortcuts must fail
+   against expected_type (catches an unresolved Shortcut alias). */
+let expected_type_rejects_non_shortcut_leaf = () => {
+  module A = Web.ShortcutAction;
+  let bad_term =
+    IdTagged.FreshGrammar.Exp.(
+      tuple_entries(
+        List.map(
+          ~f=
+            s =>
+              labeled(
+                A.section_label(s),
+                tuple_entries(
+                  List.map(
+                    ~f=a => labeled(A.label(a), int(1)),
+                    A.in_section(s),
+                  ),
+                ),
+              ),
+          A.populated_sections,
+        ),
+      )
+    );
+  let (info_map, _) =
+    Statics.mk(
+      ~ana=Web.ShortcutConfiguration.expected_type,
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      bad_term,
+    );
+  check(
+    bool,
+    "analyzing Int leaves against Shortcut expected_type reports an error",
+    true,
+    List.length(Statics.Map.error_ids(info_map)) > 0,
+  );
+};
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
@@ -166,6 +205,11 @@ let tests = [
         "deleting an action keeps the other keys",
         `Quick,
         deleted_action,
+      ),
+      test_case(
+        "expected type rejects non-Shortcut leaves",
+        `Quick,
+        expected_type_rejects_non_shortcut_leaf,
       ),
     ],
   ),

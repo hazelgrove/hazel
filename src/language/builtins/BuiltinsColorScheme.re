@@ -134,6 +134,7 @@ let role_groups: list((string, list(string))) = [
       "background",
       "heading",
       "muted-text",
+      "faint-text",
       "toggle-track",
       "meter",
       "table-row-hover",
