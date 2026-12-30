@@ -241,8 +241,7 @@ let rec map_atoms = (~f, sexp: Sexplib.Sexp.t): Sexplib.Sexp.t =>
   | List(sexps) => List(List.map(sexps, ~f=map_atoms(~f)))
   };
 
-/* A chat in which /key was used used to hold the key wherever it now holds
-   the hint. */
+/* An old /key message held the key wherever it now holds the hint. */
 let old_chats = (~key=key, text: string): string =>
   text
   |> Sexplib.Sexp.of_string
@@ -250,7 +249,14 @@ let old_chats = (~key=key, text: string): string =>
   |> Sexplib.Sexp.to_string;
 
 let old_settings = (~key=key, ()): string =>
-  Settings.Store.serialize(Settings.Model.init)
+  Settings.Store.serialize({
+    ...Settings.Model.init,
+    agent_globals: {
+      ...Settings.Model.init.agent_globals,
+      show_thinking: false,
+    },
+  })
+  |> String.substr_replace_first(~pattern="(key_refusal())", ~with_="")
   |> String.substr_replace_first(
        ~pattern="(api_key())",
        ~with_="(api_key(" ++ key ++ "))",
@@ -338,14 +344,6 @@ let program_survives = (~mode=?, ~setup: list(Page.Update.t)=[], name) =>
       let _ = apply(model, Save);
       let saved = saved_programs();
       check(int, "saved in one entry", 1, List.length(saved));
-      List.iter(saved, ~f=((entry, data)) =>
-        check(
-          option(string),
-          "reads as saved",
-          Some(data),
-          HazelDB.kv_get(entry),
-        )
-      );
       let _ = apply(reload(), Save);
       check(
         list(string),
@@ -552,6 +550,7 @@ let tests = (
             ~on_chunk=_ => (),
             ~on_done=() => (),
           );
+        OpenRouter.AvailableLLMs.Utils.get_models(~key=api_key, ~handler);
         OpenRouter.Credits.Utils.get_credits(~key=api_key, ~handler);
         OpenRouter.KeyInfo.Utils.get_key(~key=api_key, ~handler);
         let requests =
@@ -564,7 +563,13 @@ let tests = (
           list(string),
           "where to",
           List.map(
-            ["chat/completions", "chat/completions", "credits", "key"],
+            [
+              "chat/completions",
+              "chat/completions",
+              "models",
+              "credits",
+              "key",
+            ],
             ~f=path =>
             "https://openrouter.ai/api/v1/" ++ path
           ),
@@ -928,6 +933,12 @@ let tests = (
         in_browser(() => {
           let model = apply(reload(), import);
           check_key("not set", None, key_of(model));
+          check(
+            bool,
+            "the other assistant settings were imported",
+            false,
+            model.current.current.globals.settings.agent_globals.show_thinking,
+          );
           let model = apply(model, Save);
           check_key("nor after a reload", None, key_of(reload()));
           check_absent("stored log", ask_browser("log"));

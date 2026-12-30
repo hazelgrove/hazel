@@ -320,8 +320,7 @@ module IDBStore: {
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
-/* As saved. What reads an entry in which an earlier version may have saved an
-   API key cleans it: see Keyless. */
+/* Raw values. Settings and ScratchMode handle old keys when reading. */
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 /* Has no result: nothing needs all that is saved, which includes the API key

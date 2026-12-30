@@ -156,13 +156,18 @@ module Model = {
   type persistent = t;
 };
 
-module Store =
-  Store.F({
+module Store = {
+  include Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
     let default = () => Model.init;
   });
+
+  /* The generic store exports saved bytes verbatim. Read settings through
+     ApiKey.slot first, since earlier versions wrote the key here. */
+  let export = () => serialize(load());
+};
 
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]

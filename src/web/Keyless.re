@@ -58,12 +58,12 @@ and clean_import = (text: string): option(string) =>
 and clean_file = (fields: list((string, Yojson.Safe.t))): string =>
   `Assoc(
     List.map(fields, ~f=((name, value)) =>
-      switch (value) {
-      | `String(text) => (
+      switch (name, value) {
+      | ("settings" | "scratch" | "documentation" | "log", `String(text)) => (
           name,
           `String(Option.value(clean(text), ~default="")),
         )
-      /* Not our type: every field of an exported file is a string */
+      /* The other fields hold no assistant settings, chats or actions. */
       | _ => (name, value)
       }
     ),
@@ -90,21 +90,19 @@ and clean_sexp = (sexp: Sexp.t): Sexp.t =>
     List([output, ApiKey.sexp_of_hint(ApiKey.hint_of_text(key))])
   | List([Atom("agent_globals" | "assistant") as name, List(fields)]) =>
     List([name, List(List.map(fields, ~f=clean_agent_field))])
-  | List(sexps) =>
-    List(
-      List.map(sexps, ~f=field =>
-        switch (field) {
-        | List([Atom("content") as content, Atom(text)])
-            when
-              String.is_prefix(text, ~prefix=key_message)
-              && List.exists(sexps, ~f=key_output) =>
-          let key = String.drop_prefix(text, String.length(key_message));
-          let hint = ApiKey.hint_of_text(key) |> ApiKey.hint_to_string;
-          Sexp.List([content, Atom(key_message ++ hint)]);
-        | _ => clean_sexp(field)
-        }
-      ),
-    )
+  | List(sexps) => List(List.map(sexps, ~f=clean_field(sexps)))
+  }
+
+and clean_field = (siblings, field: Sexp.t): Sexp.t =>
+  switch (field) {
+  | List([Atom("content") as content, Atom(text)])
+      when
+        String.is_prefix(text, ~prefix=key_message)
+        && List.exists(siblings, ~f=key_output) =>
+    let key = String.drop_prefix(text, String.length(key_message));
+    let hint = ApiKey.hint_of_text(key) |> ApiKey.hint_to_string;
+    List([content, Atom(key_message ++ hint)]);
+  | _ => clean_sexp(field)
   }
 
 and clean_agent_field = (field: Sexp.t): Sexp.t =>

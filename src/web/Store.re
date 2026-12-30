@@ -43,22 +43,6 @@ let key_to_string =
   | Derivation(key) => "DERIVATIONS" ++ Haz3lcore.Id.to_string(key)
   | Exercise(id) => "TUTORIAL" ++ Haz3lcore.Id.to_string(id);
 
-/* The settings of earlier versions held the user's API key: see Keyless. The
-   others never did, and hold the user's work, so they are read as saved. */
-let without_api_key = (key: key, data: string): option(string) =>
-  switch (key) {
-  | Settings => Keyless.clean(data)
-  | ExplainThis
-  | Mode
-  | Configuration
-  | Tutorial(_)
-  | CurrentTutorial
-  | CurrentExercise
-  | Exercise(_)
-  | CurrentDerivation
-  | Derivation(_) => Some(data)
-  };
-
 /* The items of `to_` (the current index and all items) that are off screen
    and that the store may lack, given that everything off screen in `from`
    is stored: the one that just left the screen, and any that `from` holds
@@ -111,24 +95,26 @@ module F =
     default();
   };
 
-  /* From the IndexedDB cache, falling back to legacy localStorage for
-     migration of pre-existing data. */
-  let read = (): option(string) =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => without_api_key(key, data)
-    | None => Option.bind(legacy_get(key_string), ~f=without_api_key(key))
-    };
-
+  /* Load from IndexedDB cache, falling back to legacy localStorage
+     for migration of pre-existing data. */
   let load = (): t =>
-    switch (read()) {
+    switch (HazelDB.kv_get(key_string)) {
     | Some(data) => deserialize(data, default)
-    | None => default()
+    | None =>
+      switch (legacy_get(key_string)) {
+      | None => default()
+      | Some(data) => deserialize(data, default)
+      }
     };
 
   let export = () =>
-    switch (read()) {
+    switch (HazelDB.kv_get(key_string)) {
     | Some(data) => data
-    | None => serialize(default())
+    | None =>
+      switch (legacy_get(key_string)) {
+      | None => serialize(default())
+      | Some(data) => data
+      }
     };
 
   let import = data => {
