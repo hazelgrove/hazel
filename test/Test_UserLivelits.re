@@ -453,6 +453,40 @@ let tests = (
     )
   )
   @ [
+    test_case(
+      "a function model cannot capture an outer livelit",
+      `Quick,
+      () => {
+        let apply = body =>
+          def(
+            ~name="apply",
+            ~types=
+              "type Model = Int -> Int; type Action = Int; type Expansion = Int;",
+            ~init="let init = Pure(fun n -> n);",
+            ~update="let update = fun m -> fun a -> Pure(m);",
+            ~expand="let expand = fun m -> m(0)",
+            "^apply(fun n -> " ++ body ++ ")",
+          );
+        check(
+          list(string),
+          "parameter is local",
+          [],
+          errors(def(apply("n + 1"))),
+        );
+        check(
+          bool,
+          "outer livelit is free after elaboration",
+          true,
+          List.exists(
+            errors(def(apply("^dbl(3)"))),
+            ~f=
+              String.is_suffix(
+                ~suffix="Expected a closed model value for this livelit",
+              ),
+          ),
+        );
+      },
+    ),
     test_case("nested model data is closed all the way down", `Quick, () => {
       List.iter(
         [
