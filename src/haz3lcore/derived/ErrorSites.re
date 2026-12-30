@@ -21,9 +21,9 @@ let located =
       is_measured(Exp.rep_id(v)) ? Some(Exp.rep_id(v)) : on_body(v)
     );
   };
-  if (is_measured(id)) {
-    Some(id);
-  } else {
+  switch (Measured.shown_id(id, measured)) {
+  | Some(shown) => Some(shown)
+  | None =>
     let body =
       Option.bind(Statics.Map.lookup_exp(id, info_map), ~f=info =>
         on_body(info.user_term)
@@ -31,7 +31,10 @@ let located =
     switch (body) {
     | Some(_) as site => site
     | None =>
-      List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured)
+      List.find_map(
+        Statics.Map.ancestors_of(id, info_map),
+        ~f=Measured.shown_id(_, measured),
+      )
     };
   };
 };
