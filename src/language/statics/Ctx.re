@@ -427,8 +427,8 @@ let get_id: entry => Id.t =
   fun
   | VarEntry({ id, _ })
   | ConstructorEntry({ id, _ })
-  | TVarEntry({ id, _ }) => id
-  | LivelitEntry({ name, _ }) => Id.mk_str(name);
+  | TVarEntry({ id, _ })
+  | LivelitEntry({ id, _ }) => id;
 
 let lookup_named = (ctx: t, name: string): option(named) =>
   Maps.StringMap.find(names(ctx).terms, name);

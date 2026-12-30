@@ -215,6 +215,8 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
+let bad_livelit_model = "This built-in livelit cannot read the model as written";
+let open_livelit_model = UserLivelit.closed_model_message;
 let livelit_not_module_parts: list(part) = {
   let (words, code) = UserLivelit.not_module_message;
   [Text(words), Code(code)];
@@ -515,8 +517,8 @@ let exp_mark_to_string =
   | LivelitDefNotModule => string_of_parts(livelit_not_module_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
-  | BadLivelitModel(_) => "This built-in livelit cannot read the model as written"
-  | OpenLivelitModel => Language.UserLivelit.closed_model_message
+  | BadLivelitModel(_) => bad_livelit_model
+  | OpenLivelitModel => open_livelit_model
   | BadTheorem(typ) =>
     prn(
       "Theorem pattern is not of the form p : t, got %s",
