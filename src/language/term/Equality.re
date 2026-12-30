@@ -1744,11 +1744,12 @@ let semantic_settings = {
 
 let semantic = equality(semantic_settings);
 
-let ignoring_ascriptions =
-  equality({
-    ...semantic_settings,
-    ignore_ascriptions: true,
-  });
+let ignoring_ascriptions_settings = {
+  ...semantic_settings,
+  ignore_ascriptions: true,
+};
+
+let ignoring_ascriptions = equality(ignoring_ascriptions_settings);
 
 /* Whether [ty] is made of types only (TypWalk.parts), and has no binder, label,
    signature item or expression, which have annotations of their own. */

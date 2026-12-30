@@ -58,6 +58,7 @@ let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
+let ignoring_ascriptions_settings: settings;
 let ignoring_ascriptions: equality;
 /* Whether two equal terms are also shown alike, by the same lexemes and the
    same names of types. */

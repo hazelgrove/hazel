@@ -219,6 +219,35 @@ k(false); h(true)|},
         );
       },
     ),
+    test_case(
+      "a lemma about a member of a module is offered and rewrites the goal",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "module M = { let n = 1 } in theorem h = M.n == 1 in theorem g = M.n == 1 in ()",
+            "1 == 1",
+          ),
+          (
+            "module M = { let n(x : Int) = x } in theorem h = forall x : Int -> M.n(x) == x in theorem g = forall x : Int -> M.n(x) == x in ()",
+            "x == x",
+          ),
+        ],
+        ~f=((source, expected)) => {
+          let (_, _, goal) as proof =
+            enter_goal(AtOnce.exp(source), source, ~is_goal=(_, name) =>
+              String.equal(name, "g")
+            );
+          check(
+            string,
+            source,
+            expected,
+            rewrite(proof, "h", lhs(goal)) |> QCheck_Util.show_core_exp,
+          );
+        },
+      )
+    ),
     test_case("only the instructor can set the goal", `Quick, () =>
       same_goal(
         reverse_reverse(),

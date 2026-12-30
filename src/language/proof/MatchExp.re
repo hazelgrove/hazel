@@ -266,10 +266,36 @@ let rec match_exp =
     let* ctx = match_exp(alphas, ctx, e, e2);
     Some(ctx);
   | (Use(_, _), _) => None
-  /* Proof rules are not stated over modules, so nothing matches one. */
+  /* A module is matched as a whole, not item by item: its items bind names
+     for one another. */
+  | (Module(_), Module(_))
+  | (ModuleExp(_), ModuleExp(_)) =>
+    equal_modules(alphas, ctx, exp_r, exp) ? Some(ctx) : None
   | (Module(_), _)
   | (ModuleExp(_), _) => None
   };
+}
+
+/* Whether the two are one program, where [alphas] says which variables bound
+   around them are the same. No variable to be matched may occur in [exp_r],
+   as [ctx] would not learn what it stands for. */
+and equal_modules =
+    (alphas: alphas, ctx: match_ctx, exp_r: Exp.t, exp: Exp.t): bool => {
+  let to_be_matched = x =>
+    match_ctx_has(ctx, x) && !is_in_alphas_l(alphas, x);
+  let same_variable = (x, e: Exp.t) =>
+    switch (e.term) {
+    | Var(y) => are_alpha_equiv(alphas, x, y)
+    /* airtight: only a variable is the same as a variable */
+    | _ => false
+    };
+  let equality =
+    Equality.equality({
+      ...Equality.ignoring_ascriptions_settings,
+      free_var_handler: Some((_, x, e) => same_variable(x, e)),
+    });
+  !List.exists(~f=to_be_matched, Exp.free_vars(exp_r))
+  && equality.exp(exp_r, exp);
 }
 
 and match_any = (_: match_ctx, _: Any.t, _: Any.t): option(unit) => None
