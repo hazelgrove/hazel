@@ -662,6 +662,31 @@ let x = 1 in
 x|},
     (),
   ),
+  test_format_seg(
+    ~name="Inline comment after infix operator stays after operator",
+    ~width=25,
+    ~input="1 + # c # 2",
+    ~expected="1 + # c # 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="Inline comment after label = stays after = and is idempotent",
+    ~width=10,
+    ~input="(a = # c # 1)",
+    ~expected={|(
+  a = # c #
+  1
+)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Inline comment after type ascription : stays after :",
+    ~width=40,
+    ~input="let x : # c # Int = 1 in x",
+    ~expected={|let x : # c # Int = 1 in
+x|},
+    (),
+  ),
   /* Sum type constructors with trailing comments:
      infix + stays attached to following constructor */
   test_format_seg(

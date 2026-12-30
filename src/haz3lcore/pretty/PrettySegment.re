@@ -1419,28 +1419,29 @@ and build_infix_chain_doc =
             } else if (is_label_eq(op)) {
               cats([
                 acc,
-                comment_suffix,
                 Space,
                 piece_doc(op),
+                comment_suffix,
                 Break,
                 operand_doc,
               ]);
             } else if (hangable) {
               cats([
                 acc,
-                comment_suffix,
                 Space,
                 piece_doc(op),
+                comment_suffix,
                 Space,
                 operand_doc,
               ]);
             } else {
+              let after_op = List.is_empty(leading_comments) ? Space : Break;
               cats([
                 acc,
-                comment_suffix,
                 Break,
                 piece_doc(op),
-                Space,
+                comment_suffix,
+                after_op,
                 operand_doc,
               ]);
             };
