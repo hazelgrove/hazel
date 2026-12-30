@@ -111,3 +111,28 @@ let paths = (k: t) => {
     );
   List.rev(found^);
 };
+
+type place = list(string);
+let compare_places = (a: place, b: place) =>
+  switch (Int.compare(List.length(a), List.length(b))) {
+  | 0 => List.compare(String.compare, a, b)
+  | shorter => shorter
+  };
+
+let places = (k: t): list((typ, place)) => {
+  let rec go = (way, { at, parts }: t) =>
+    Option.to_list(Option.map(at, ~f=p => (p, List.rev(way))))
+    @ (
+      switch (parts) {
+      | Members(ks) =>
+        List.concat_map(ks, ~f=((name, k)) => go([name, ...way], k))
+      /* No path leads to a part of these. */
+      | Nothing
+      | Entries(_)
+      | Result(_)
+      | Elements(_) => []
+      }
+    );
+  go([], k)
+  |> List.stable_sort(~compare=((_, a), (_, b)) => compare_places(a, b));
+};

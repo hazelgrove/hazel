@@ -1,5 +1,3 @@
-open Util.OptUtil.Syntax;
-
 let is_bound = (ctx, path) =>
   List.for_all(Typ.free_vars(path), ~f=Typ.is_bound(ctx));
 let here = (ctx, { at, _ }: Known.t) =>
@@ -104,34 +102,13 @@ let exported = (ctx, entries: list((string, Ctx.var_entry))) =>
     },
   );
 
-/* Which part of a module: the names of the members on the way to it. */
-type place = list(string);
-let compare_places = (a, b) =>
-  switch (Int.compare(List.length(a), List.length(b))) {
-  | 0 => List.compare(String.compare, a, b)
-  | shorter => shorter
-  };
-
+type place = Known.place;
+let compare_places = Known.compare_places;
 /* The modules in a thing, each by its first name, with the places where it is. */
-let places = (ctx, k: Known.t): list((Typ.t, place)) => {
-  let rec go = (way, k: Known.t) =>
-    Option.to_list(
-      Option.map(k.at, ~f=p => (by_first_name(ctx, p), List.rev(way))),
-    )
-    @ (
-      switch (k.parts) {
-      | Members(ks) =>
-        List.concat_map(ks, ~f=((name, k)) => go([name, ...way], k))
-      /* No path leads to a part of these. */
-      | Nothing
-      | Entries(_)
-      | Result(_)
-      | Elements(_) => []
-      }
-    );
-  go([], k)
-  |> List.stable_sort(~compare=((_, a), (_, b)) => compare_places(a, b));
-};
+let places = (ctx, k: Known.t): list((Typ.t, place)) =>
+  List.map(Known.places(k), ~f=((path, place)) =>
+    (by_first_name(ctx, path), place)
+  );
 
 let names = List.map(~f=(it: Grammar.hidden(_)) => it.name);
 let speaks_of = (own, ty) =>
@@ -559,112 +536,57 @@ let common = (~joining=no_branches, ctx, typ, ks: list(Known.t)) =>
   List.reduce(ks, ~f=(acc, k) => join_two(~joining, ctx, typ, k, acc))
   |> Option.value(~default=Known.nothing);
 
-/* RULE (the page, §6, members). A thing with a name `h` that has ended, and that is
-   at a place that has a name now, `x`, `x.m` or a member of a module that ends, is
-   called by that. `h` goes, if nothing that stays speaks of it: no type of these
-   things or around them, and nothing that is known of what has no such place, nor
-   an entry of one of these. Of the first thing at a place nothing is said then. */
-let called_by_places = (ctx, ~at, tys, k: Known.t): Known.t => {
-  let all = Known.paths(k);
-  let at_places =
-    lazy(
-      List.filter_map(
-        places(ctx, k),
-        ~f=((path, place)) => {
-          let+ h =
-            switch (path.term) {
-            | Path(Hidden({ name, _ })) => Some(name)
-            | _ => None
-            };
-          (h, at(place));
-        },
-      )
-    );
-  let has_place = (it: Grammar.hidden(_)) =>
-    List.Assoc.mem(Lazy.force(at_places), it.name, ~equal=TyVar.equal);
-  let hidden = List.concat_map(all, ~f=TypWalk.hidden_in);
-  if (!List.exists(hidden, ~f=has_place)) {
-    k;
-  } else {
-    let stay =
-      names(
-        TypWalk.with_entries(List.filter(hidden, ~f=h => !has_place(h))),
-      )
-      @ outside_of(ctx, tys);
-    let place_of = x =>
-      List.mem(stay, x, ~equal=TyVar.equal)
-        ? None
-        : List.Assoc.find(Lazy.force(at_places), x, ~equal=TyVar.equal);
-    let called =
-      TypWalk.map_roots(path =>
-        switch (path.term) {
-        | Path(Hidden({ name, _ })) =>
-          Option.value(place_of(name), ~default=path)
-        | _ => path
-        }
+/* RULE (the page, §6, members). A module that is written out says `m : ρ@m′` of each
+   member, and in the types of its members `m′` is always written `ζ.m`: by the first
+   place, if more than one is `m′`. So the name that a type has does not depend on
+   what else the module has. [siblings]: the names of the members, where [ty] is. */
+let of_members = (ctx, ~siblings, k, ty) => {
+  let places = lazy(places(ctx, k));
+  let owners =
+    lazy({
+      let owners = Hashtbl.Poly.create();
+      Ctx.TyVarMap.iteri(siblings, ~f=(~key, ~data) =>
+        Hashtbl.set(owners, ~key=data, ~data=key)
       );
-    let rec go = (way, k: Known.t): Known.t => {
-      let place = List.rev(way);
-      let at =
-        Option.map(k.at, ~f=path => called(by_first_name(ctx, path)))
-        |> Option.filter(~f=path => !Typ.equal(path, at(place)));
-      let parts =
-        switch (k.parts) {
-        | Members(ks) =>
-          Known.members(
-            List.map(ks, ~f=((name, k)) => (name, go([name, ...way], k))),
-          ).
-            parts
-        | (Nothing | Entries(_) | Result(_) | Elements(_)) as parts => parts
-        };
-      {
-        at,
-        parts,
-      };
-    };
-    go([], k);
-  };
-};
-
-let of_members = (ctx, ty) =>
-  called_by_places(
-    ctx,
-    ~at=Typ.project(~last=ModuleStep, Typ.temp(Path(This))),
-    [ty],
-  );
-
-let bind = (~ctx, ~scope, names) => {
-  let names =
-    List.filter_map(names, ~f=((x, k)) =>
-      Option.map(Ctx.lookup_var_named(scope, x), ~f=entry =>
-        (entry, Known.map(k, ~f=path => Some(by_first_name(ctx, path))))
-      )
+      owners;
+    });
+  let sibling = label =>
+    Hashtbl.find(Lazy.force(owners), Grammar.ValueRoot(label))
+    |> Option.map(~f=x => Typ.temp(Var(x)));
+  let place_of = h =>
+    List.find_map(Lazy.force(places), ~f=((path, place)) =>
+      switch (path.term, place) {
+      | (Path(Hidden({ name, _ })), [first, ...rest])
+          when TyVar.equal(name, h) =>
+        Option.map(sibling(first), ~f=owner =>
+          Typ.project(~last=ModuleStep, owner, rest)
+        )
+      /* Another thing, or the module itself, which has no name in it. */
+      | _ => None
+      }
     );
-  /* One after the other they have a name each, as members have. */
-  let number = Printf.sprintf("%06d");
-  let entry_at = i => fst(List.nth_exn(names, Int.of_string(i)));
-  let at = place =>
-    switch (place) {
-    | [i, ...rest] =>
-      Typ.project(~last=ModuleStep, Typ.temp(Var(entry_at(i).name)), rest)
-    | [] => Typ.temp(Path(This))
-    };
-  let k =
-    Known.members(List.mapi(names, ~f=(i, (_, k)) => (number(i), k)))
-    |> called_by_places(
-         ctx,
-         ~at,
-         List.map(names, ~f=((entry: Ctx.var_entry, _)) => entry.typ),
-       );
-  List.foldi(
-    names,
-    ~init=Ctx.TyVarMap.empty,
-    ~f=(i, map, ({ name, _ }: Ctx.var_entry, _)) => {
-      let k = relative(~this=name, Known.member(k, number(i)));
-      Known.is_nothing(k) ? map : Ctx.TyVarMap.set(map, ~key=name, ~data=k);
-    },
-  );
+  ty
+  |> TypWalk.map_roots(path =>
+       switch (path.term) {
+       | Path(Hidden({ name, _ })) =>
+         Option.value(place_of(name), ~default=path)
+       | _ => path
+       }
+     )
+  |> Typ.bind_paths(~siblings);
 };
+
+let bind = (~ctx, ~scope, names) =>
+  List.fold(names, ~init=Ctx.TyVarMap.empty, ~f=(map, (x, k)) =>
+    switch (Ctx.lookup_var_named(scope, x)) {
+    | Some({ name, _ }: Ctx.var_entry) =>
+      let k =
+        Known.map(k, ~f=path => Some(by_first_name(ctx, path)))
+        |> relative(~this=name);
+      Known.is_nothing(k) ? map : Ctx.TyVarMap.set(map, ~key=name, ~data=k);
+    | None => map
+    }
+  );
 
 /* `·`: a type of what is gone, where nothing asks for it. */
 let rec forget = (ctx, own, ty: Typ.t): Typ.t => {

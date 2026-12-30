@@ -3464,10 +3464,11 @@ and uexp_to_info_map_core =
           | EmptyHole
           | MultiHole(_) => (unknown, [], None, None)
           };
-        /* RULE (the page, §6). `e.x` for an e without a path is `let z = e in z.x`.
-           So z ends as any other name does. */
-        let as_let =
-          lazy({
+        let (elab_syn_ty, known) =
+          switch (self, l.term) {
+          /* RULE (the page, §6). `e.x` for an e without a path is
+             `let z = e in z.x`. So z ends as any other name does. */
+          | (None, Label(name)) when !IdTagged.IdTag.selected(l.annotation) =>
             let (inner, z) =
               Typ.bind_var(
                 ctx,
@@ -3487,17 +3488,18 @@ and uexp_to_info_map_core =
               );
             let self = Typ.temp(Var(z));
             let leave = leaving(~inner);
-            let name = Option.value(Label.name(l), ~default="");
             let exported = ConstructorStaticsHelpers.exports(inner, s);
             let typ =
               switch (exported.select(~self, ~before_dot, name)) {
               | Field(ty) => leave.typ(ty)
-              /* The type that needs z is that of a field. */
+              /* A constructor needs a path that is written, and what is
+                 missing is `?`: they have their marks. */
               | Variant(_)
               | NeedsPath
-              | Missing => unknown
+              | Missing => elab_syn_ty
               };
-            let known =
+            (
+              typ,
               leave.known(
                 Path.member(
                   {
@@ -3506,25 +3508,27 @@ and uexp_to_info_map_core =
                   },
                   name,
                 ),
-              );
-            (typ, known);
-          });
-        let (elab_syn_ty, marks) =
-          switch (self, Typ.dependency(elab_syn_ty)) {
+              ),
+            );
           /* After substitution there is no longer a path to the
              sealed value. Its selections have already been checked
              at the abstract type and now run at its erasure. */
-          | (None, Some(_)) when IdTagged.IdTag.selected(l.annotation) => (
+          | (None, Label(name)) => (
               Typ.map_dependencies(elab_syn_ty, ~f=(~out, ~call as _, _, ty) =>
                 out == 0 ? unknown : ty
               ),
-              [],
+              Path.member(info_e1.known, name),
             )
-          | (None, Some(_)) => (fst(Lazy.force(as_let)), [])
-          | _ => (elab_syn_ty, [])
+          | (Some(_), Label(name)) => (
+              elab_syn_ty,
+              Path.member(info_e1.known, name),
+            )
+          | (_, ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_)) => (
+              elab_syn_ty,
+              Known.nothing,
+            )
           };
         dot(
-          ~marks,
           ~cls=ModuleProjection,
           ~qualified?,
           ~checked_selection=
@@ -3541,20 +3545,7 @@ and uexp_to_info_map_core =
           ~message?,
           ~label_marks,
           ~labels,
-          ~known=
-            switch (l.term) {
-            | Label(_)
-                when
-                  Option.is_none(self)
-                  && !IdTagged.IdTag.selected(l.annotation)
-                  && Typ.may_have_module(ctx, elab_syn_ty) =>
-              snd(Lazy.force(as_let))
-            | Label(name) => Path.member(info_e1.known, name)
-            | ExplicitNonlabel
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => Known.nothing
-            },
+          ~known,
           elab_syn_ty,
         );
       | None =>
@@ -5872,10 +5863,10 @@ and uexp_to_info_map_core =
           ~outer=ctx,
           (),
         );
+      let known = leave.known(Known.members(c.known));
       let closed =
-        Typ.bind_paths(~siblings=c.siblings, leave.typ(as_sig(c.members)));
-      let known =
-        Path.of_members(ctx, closed, leave.known(Known.members(c.known)));
+        leave.typ(as_sig(c.members))
+        |> Path.of_members(ctx, ~siblings=c.siblings, known);
       let (checked, have_items) =
         switch (published) {
         | Some(s) => (c.items, ClosedSig.items(s))

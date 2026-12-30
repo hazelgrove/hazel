@@ -43,6 +43,10 @@ let same =
 let make =
   counter
   ++ "let make = fun (n : Int) -> ({ type T = Int; let start = n; let next(k) = k + 1; let read(k) = k } : Counter) in\n";
+let sealed = name =>
+  "module "
+  ++ name
+  ++ " : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n }";
 let local = "module M : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in ";
 let other = "module N : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = if b then 1 else 0 } in ";
 let ordering = "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet makeSet = fun (o : Ord) ->\n  module S : { type S; let empty : S; let add : (o.T, S) -> S; let size : S -> Int } =\n    { type S = [o.T]; let empty = []; let add(x, s) = x :: s; let size(s) = case s | [] => 0 | _ :: _ => 1 end } in\n  S in\n";
@@ -1067,6 +1071,65 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         Gives({
           ty: "Int",
           value: "2",
+        }),
+      ),
+      row(
+        "a member that nothing else in its module speaks of, and a module",
+        counter
+        ++ "let (x, r) = (if true then (module A = { "
+        ++ sealed("I")
+        ++ " } in (A.I.start, A.I.read)) else ("
+        ++ local
+        ++ "(M.start, M.read))) in\nr(x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a member beside one more, and a module",
+        counter
+        ++ "let (x, r) = (if true then (module A = { "
+        ++ sealed("I")
+        ++ "; let v = 3 } in (A.I.start, A.I.read)) else ("
+        ++ local
+        ++ "(M.start, M.read))) in\nr(x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a member, and what a function in the same module gives of it",
+        counter
+        ++ "let r = { "
+        ++ sealed("A")
+        ++ "; let q = fun (i : Int) -> { module B = A; let w = A.start } } in\nr.q(1).B.read(r.A.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "two members of another module that are one thing",
+        counter
+        ++ "let r = { "
+        ++ sealed("A")
+        ++ "; let q = fun (i : Int) -> A } in\nlet s = { module C = r.A; module D = r.q(2) } in\ns.D.read(s.C.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a member and an element of a list beside it",
+        counter
+        ++ "let r = { module Q = { "
+        ++ sealed("A")
+        ++ "; let v = A.start }; let l = [Q] } in\ncase r.l | [y] => r.Q.A.read(y.v) | _ => 1 end",
+        Gives({
+          ty: "Int",
+          value: "0",
         }),
       ),
       row(

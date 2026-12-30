@@ -37,3 +37,11 @@ let map_members: (~f: typ => typ, t) => t;
 
 /* All paths in it. */
 let paths: t => list(typ);
+
+/* Which part of a module: the names of the members on the way to it, a shorter way
+   first and then by the names. */
+type place = list(string);
+let compare_places: (place, place) => int;
+
+/* The modules in a thing of which it is known which they are, by their places. */
+let places: t => list((typ, place));

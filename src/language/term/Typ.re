@@ -2385,36 +2385,24 @@ let at_this = (this: t, path: t): t =>
 let resolved = (~this: t) =>
   Known.map_members(~f=TypWalk.map_roots(at_this(this)));
 
-/* The parts of the module [owner] that are other modules, each with that one's
-   path. */
-let rec aliases_in = (~owner, known: Known.t): list((t, t)) =>
-  switch (known.parts) {
-  | Members(ks) =>
-    List.concat_map(
-      ks,
-      ~f=((name, k)) => {
-        let part = project(~last=ModuleStep, owner, [name]);
-        switch (k.at) {
-        | Some(first) => [(part, first)]
-        | None => aliases_in(~owner=part, k)
-        };
+/* The places of a name that are other modules, itself first if it is one, each with
+   that one's path. */
+let aliases_of: Ctx.var_entry => list((t, t)) = {
+  let found = ObjectTable.create();
+  entry =>
+    ObjectTable.find_or_add(
+      found,
+      entry,
+      () => {
+        let owner = temp(Var(entry.name));
+        List.map(
+          Known.places(resolved(~this=owner, entry.known)),
+          ~f=((first, place)) =>
+          (project(~last=ModuleStep, owner, place), first)
+        );
       },
-    )
-  /* A path goes through modules only. */
-  | Nothing
-  | Entries(_)
-  | Result(_)
-  | Elements(_) => []
-  };
-let aliases_in = (~owner, known) =>
-  aliases_in(~owner, resolved(~this=owner, known));
-let member_aliases = (ctx, path) =>
-  long_path_root(path)
-  |> Option.bind(~f=Ctx.lookup_var_named(ctx))
-  |> Option.value_map(~default=[], ~f=({ name, known, _ }: Ctx.var_entry) =>
-       Option.is_some(known.at)
-         ? [] : aliases_in(~owner=temp(Var(name)), known)
-     );
+    );
+};
 
 /* The name that a path was written by, where it can still be read. */
 let written_spelling = (scope, alias) =>
@@ -2423,8 +2411,48 @@ let written_spelling = (scope, alias) =>
   )
   |> Option.value(~default=alias);
 
-/* For reading the same path back: by the first names of the modules in it, with
-   the views that its arguments need to be passed. */
+/* VALID in the scope: the first place there of each hidden name. */
+let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
+  let by_scope = ObjectTable.create();
+  (ctx, h) =>
+    switch (Ctx.type_scope(ctx)) {
+    | [] => None
+    | [_, ..._] as scope =>
+      Hashtbl.find_or_add(
+        ObjectTable.find_or_add(by_scope, scope, Hashtbl.Poly.create),
+        h,
+        ~default=() =>
+        List.fold(scope, ~init=None, ~f=(found, entry: Ctx.entry) =>
+          switch (entry) {
+          | VarEntry(entry) =>
+            List.find_map(aliases_of(entry), ~f=((place, path)) =>
+              switch (path.term) {
+              | Path(Hidden({ name, _ })) when TyVar.equal(name, h) =>
+                Some(place)
+              | _ => None
+              }
+            )
+            |> Option.first_some(_, found)
+          | TVarEntry(_)
+          | ConstructorEntry(_)
+          | TheoremEntry(_)
+          | LivelitEntry(_) => found
+          }
+        )
+      )
+    };
+};
+let hidden_in_scope = ctx =>
+  TypWalk.map_roots(path =>
+    switch (path.term) {
+    | Path(Hidden({ name, _ })) =>
+      Option.value(place_in_scope(ctx, name), ~default=path)
+    | _ => path
+    }
+  );
+
+/* For reading the same path back: by the first names of the modules in it that
+   are in scope, with the views that its arguments need to be passed. */
 let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
@@ -2455,12 +2483,19 @@ let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
         |> Option.bind(~f=(entry: Ctx.var_entry) => entry.known.at)
         |> by(p)
       | Path(Select(_, ModuleStep, _)) =>
-        List.Assoc.find(member_aliases(ctx, p), p, ~equal) |> by(p)
+        long_path_root(p)
+        |> Option.bind(~f=Ctx.lookup_var_named(ctx))
+        |> Option.bind(~f=entry =>
+             List.Assoc.find(aliases_of(entry), p, ~equal)
+           )
+        |> by(p)
       | _ => p
       };
     },
     path,
-  );
+  )
+  |> hidden_in_scope(ctx)
+  |> (spelled => equal(spelled, path) ? path : spelled);
 };
 
 type shown_var = {
@@ -3655,6 +3690,8 @@ let rec name_of = (ty: t): option(t) =>
 and prefix_name = (ty: t): option(t) =>
   switch (term_of(ty)) {
   | Path(Call(_) | Instantiate(_) | Narrow(_)) => Some(ty)
+  /* Nobody can read it: a place in scope is shown for it (spelled_path). */
+  | Path(Hidden(_)) => Some(ty)
   | TypParamAp(f, arg) =>
     let+ f = prefix_name(f);
     TypParamAp(f, arg) |> temp;
@@ -3678,8 +3715,11 @@ let rebase = (~find, path: t): option(t) => {
    and the path that stays where another name of the module ends. */
 let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
   let canonical = spelled_path(~at=ctx, ctx, name);
-  List.map(
-    phys_equal(canonical, name) ? [name] : [name, canonical], ~f=name =>
+  /* One that has no place in scope is no name to be shown. */
+  let is_name =
+    !phys_equal(canonical, name)
+    && List.is_empty(TypWalk.hidden_in(canonical));
+  List.map(is_name ? [name, canonical] : [name], ~f=name =>
     {
       IdTagged.IdTag.name,
       args: [],
@@ -5382,8 +5422,9 @@ let leave_scope =
     | _ => false
     };
   };
+  /* [ty] is by first names, which can start at a hidden name. */
   let is_defined = (~keep, ty) =>
-    is_member(~keep, ty)
+    (is_member(~keep, ty) || !List.is_empty(TypWalk.hidden_in(ty)))
     && Option.is_none(hidden_path(inner, ty))
     && Option.is_none(folded_member(inner, ty));
   /* Whether a type variable is in it that a binder around it has. */
@@ -5444,8 +5485,13 @@ let leave_scope =
       | TypParamAp(_) when is_member(~keep, fst(head_and_args(ty))) =>
         let ty = by_first_names(ty);
         let (front, args) = head_and_args(ty);
+        let in_scope = hidden_in_scope(outer, ty);
         if (!is_defined(~keep, front)) {
           continue(ty);
+        } else if (List.is_empty(TypWalk.hidden_in(in_scope))
+                   && !changes(in_scope)) {
+          /* A thing that has a name outside is called by it there. */
+          in_scope;
         } else if (List.is_empty(args)) {
           let it = head(inner, ty);
           let definition = path_definition(inner, ty);
@@ -5473,6 +5519,10 @@ let leave_scope =
         } else {
           written_out(ty, folded_head(inner, ty));
         };
+      | Prod(entries) => {
+          ...ty,
+          term: Prod(map_entries(go, entries)),
+        }
       | _ => continue(ty)
       };
     };

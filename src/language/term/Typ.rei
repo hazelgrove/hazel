@@ -462,12 +462,19 @@ let written_spelling: (Ctx.t, t) => t;
 /* The same for reading it back [at] another scope: with the views that its
    arguments need to be passed. */
 let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
+/* RULE (the page, §3 on holes). Each hidden name in a path by the first place in
+   scope that is it: the name that was bound first, and in one thing a shorter way
+   first, then by the names, as `A.I` for the `I` that ended in
+   `module A = {module I : S = E}`. One that has none stays. */
+let hidden_in_scope: (Ctx.t, t) => t;
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings
    can close the types inside its remaining steps at the same time. */
 let rebase: (~find: t => option(t), t) => option(t);
-let aliases_in: (~owner: t, Known.t) => list((t, t));
+/* The places of a name that are other modules, itself first if it is one, each with
+   that one's path. */
+let aliases_of: Ctx.var_entry => list((t, t));
 /* What is known of a thing, with this path to it for [This]. */
 let resolved: (~this: t, Known.t) => Known.t;
 

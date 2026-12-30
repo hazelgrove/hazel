@@ -36,9 +36,10 @@ let bind:
   (~ctx: Ctx.t, ~scope: Ctx.t, list((TyVar.t, Known.t))) =>
   Ctx.TyVarMap.t(Known.t);
 
-/* What is known of a module where it ends, of this type. A member is a module of its
-   own name there, and nothing is known of the first that is one thing. */
-let of_members: (Ctx.t, Typ.t, Known.t) => Known.t;
+/* The type of a module that is written out, of whose members this is known. */
+let of_members:
+  (Ctx.t, ~siblings: Ctx.TyVarMap.t(Grammar.member_root), Known.t, Typ.t) =>
+  Typ.t;
 
 /* RULE (the page, §6, two ends). The body of a function and an element of a list
    stand for many things, so no name of a thing that has ended there goes out. Such

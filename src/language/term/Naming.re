@@ -33,6 +33,7 @@ let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
     Option.is_none(
       TypWalk.find_root(~f=Fn.non(is_readable(~as_root=true, ctx)), name),
     )
+    && List.is_empty(TypWalk.hidden_in(name))
     && List.for_all(TypWalk.path_types(name), ~f=t =>
          List.for_all(Typ.free_vars(t), ~f=is_free_var_readable(ctx))
        )
@@ -194,17 +195,10 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
       Ctx.type_scope(ctx),
       ~f=
         fun
-        | Ctx.VarEntry({ name, known, _ }) => {
-            let name = Typ.temp(Var(name));
-            List.filter_map(
-              switch (known.at) {
-              | Some(first) => [(name, first)]
-              | None => Typ.aliases_in(~owner=name, known)
-              },
-              ~f=((alias, from)) =>
-              via(from, alias)
-            );
-          }
+        | Ctx.VarEntry(entry) =>
+          List.filter_map(Typ.aliases_of(entry), ~f=((alias, from)) =>
+            via(from, alias)
+          )
         | TVarEntry(_)
         | ConstructorEntry(_)
         | TheoremEntry(_)
@@ -494,7 +488,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Some(definition) =>
       called(~fuel=fuel - 1, ~definitions, scope, definition)
     };
+  let in_scope = (itself: IdTagged.IdTag.called) => {
+    ...itself,
+    name: Typ.hidden_in_scope(ctx, itself.name),
+  };
   switch (written_name(ty)) {
+  | Some(itself) when !List.is_empty(TypWalk.hidden_in(itself.name)) =>
+    otherwise(~itself=[in_scope(itself)], ~written_out=() =>
+      defined(itself)
+    )
   /* A name as written means what it reads as. */
   | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>
     /* It can be all that is left of another name, as `a` is of `F(a)` where

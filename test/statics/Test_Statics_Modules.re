@@ -5987,6 +5987,13 @@ let tests = (
       | _ => false,
     ),
     has_mark_test(
+      "A label stays closed where the name of the module ends",
+      {|(let m = (? : { type T = ?; let v : (T, Int) }) in m.v).a|},
+      fun
+      | Language.Mark.LabelNotFound("a", []) => true
+      | _ => false,
+    ),
+    has_mark_test(
       "A nested signature also keeps its enclosing member's label closed",
       {|(? : { type T = ?; module N : { let v : (T, Int) } }).N.v.a|},
       fun

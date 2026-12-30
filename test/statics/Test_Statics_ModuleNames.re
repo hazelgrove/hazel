@@ -4,7 +4,10 @@ open Test_Statics_Prelude;
 
 /* Which module a name stands for (ModuleNames), as its context entry notes. */
 
-let show_path = Typ.pretty_print;
+/* As it is shown where [ctx] is in scope. None if [x] is the first name there. */
+let show_path = (ctx, x, path) =>
+  Some(Typ.pretty_print(Typ.spelled_path(~at=ctx, ctx, path)))
+  |> Option.filter(~f=shown => !String.equal(shown, x));
 
 /* The context at the program's one `here`. */
 let ctx_at_here = (map: Statics.Map.t): Ctx.t =>
@@ -32,7 +35,7 @@ let notes_test = (name, binding, expected: list((string, option(string)))) =>
           Alcotest.(check(option(string)))(
             x ++ " in " ++ source,
             module_,
-            Option.map(known.at, ~f=show_path),
+            Option.bind(known.at, ~f=show_path(ctx, x)),
           )
         | None => Alcotest.fail(x ++ " is not bound in " ++ source)
         }
@@ -50,9 +53,9 @@ let note_tests = [
     [("x", a)],
   ),
   notes_test(
-    "Owning a module owns a submodule exported earlier",
+    "A submodule that is exported by itself, too, goes by the shorter way",
     "module P = (module L = {module N = {type T = Bool}} in {module I = L.N; module J = L}) in let x = P.I in",
-    [("x", Some("P.J.N"))],
+    [("x", Some("P.I"))],
   ),
   notes_test(
     "A member with two names goes by the first of them",
@@ -149,7 +152,7 @@ let note_tests = [
   notes_test(
     "Members of a module gone out of scope, before it",
     "let (d, c, b) = (module C = { module I = { module J = { type T = Int } } } in (C.I.J, C.I, C)) in",
-    [("b", None), ("c", Some("b.I")), ("d", Some("b.I.J"))],
+    [("b", None), ("c", None), ("d", None)],
   ),
   notes_test(
     "Through an annotation with no hidden member",
@@ -495,9 +498,8 @@ let laws =
               | Some({ typ, known, _ })
                   when Option.is_some(Typ.head_sig(ctx, typ)) =>
                 Some(
-                  switch (known.at) {
-                  | Some(path) =>
-                    Printf.sprintf("(%s.id == %s.id)", x, show_path(path))
+                  switch (Option.bind(known.at, ~f=show_path(ctx, x))) {
+                  | Some(path) => Printf.sprintf("(%s.id == %s.id)", x, path)
                   | None =>
                     Printf.sprintf(
                       "(%s.id >= %d)",
