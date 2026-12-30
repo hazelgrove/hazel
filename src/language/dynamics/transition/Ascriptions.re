@@ -297,8 +297,10 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   /* A meta constructor stands for any term (Equality) */
   | Constructor(name, _) =>
     String.is_prefix(name, ~prefix="$") ? None : Some([])
-  | Ap(_, { term: Constructor(name, _), _ }, d) =>
-    String.is_prefix(name, ~prefix="$") ? None : Some([d])
+  /* As in Transition, one that takes no argument cannot be applied. */
+  | Ap(_, { term: Constructor(name, _), _ } as ctor, d) =>
+    String.is_prefix(name, ~prefix="$") || is_nullary(ctor)
+      ? None : Some([d])
   | Closure(_, d) => parts_of_value(d)
   /* A function may have its own type with it, as a constructor and a partial
      application have. Any other cast has failed. */
@@ -401,8 +403,12 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
-  /* any other form */
+  /* A label that is a hole is still to be filled in. */
+  | Tuple(es)
+  | DeferredAp(_, es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+    false
+  /* parts_of_value names every form, and gives None for each that is no
+     value yet. */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
