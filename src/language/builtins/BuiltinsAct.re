@@ -67,6 +67,17 @@ type scope = {
 };
 let scopes: Stdlib.Hashtbl.t(int, scope) = Stdlib.Hashtbl.create(4);
 
+/* A stepper can keep the last read after the run returns. Its saved
+   integer term owns the replay data weakly. A run with no saved step
+   leaves no permanent root for the arrays or objects it copied. */
+module Replays =
+  Stdlib.Ephemeron.K1.Make({
+    type t = DHExp.term;
+    let equal = phys_equal;
+    let hash = Stdlib.Hashtbl.hash;
+  });
+let replays: Replays.t(scope) = Replays.create(4);
+
 let suspended_scopes = () => Stdlib.Hashtbl.length(scopes);
 
 /* The store, as an evaluation sees it.
@@ -167,6 +178,7 @@ let reset = (): unit => {
   Stdlib.Hashtbl.reset(arrays);
   Stdlib.Hashtbl.reset(objects);
   Stdlib.Hashtbl.reset(scopes);
+  Replays.clear(replays);
   incr(touches);
 };
 let transaction = (f: unit => 'a): 'a => {
@@ -577,11 +589,11 @@ let rec run_step = (~run, ~scope, m: DHExp.t): option(DHExp.t) =>
 /* The continuation retains the scope across binds. Release all copies
    together when the action answers, without touching the caller's store. */
 let scoped_name = "%run_scoped";
-let scoped = (id, m) =>
+let scoped = (saved, m) =>
   Fresh.Exp.ap(
     Forward,
     Fresh.Exp.builtin_fun(scoped_name),
-    Fresh.Exp.tuple([m, Fresh.Exp.int(id)]),
+    Fresh.Exp.tuple([m, saved]),
   );
 let scoped_step = d =>
   switch (parts(d)) {
@@ -591,8 +603,14 @@ let scoped_step = d =>
       ~f=id => {
         incr(touches);
         let current = Stdlib.Hashtbl.find_opt(scopes, id);
+        let token = DHExp.term_of(saved);
+        let prior =
+          switch (current) {
+          | Some(_) => current
+          | None => Replays.find_opt(replays, token)
+          };
         let scope =
-          Option.value_or_thunk(current, ~default=() =>
+          Option.value_or_thunk(prior, ~default=() =>
             {
               local_arrays: Stdlib.Hashtbl.create(4),
               local_objects: Stdlib.Hashtbl.create(4),
@@ -601,7 +619,7 @@ let scoped_step = d =>
         let continuing = ref(false);
         let run = next => {
           continuing := true;
-          scoped(id, next);
+          scoped(saved, next);
         };
         let result = run_step(~run, ~scope=Some(scope), m);
         switch (current, continuing^, result) {
@@ -613,7 +631,14 @@ let scoped_step = d =>
           on_undo(() => Stdlib.Hashtbl.remove(scopes, id));
         | (Some(_), false, Some(_)) =>
           Stdlib.Hashtbl.remove(scopes, id);
-          on_undo(() => Stdlib.Hashtbl.replace(scopes, id, scope));
+          Replays.replace(replays, token, scope);
+          on_undo(() => {
+            Replays.remove(replays, token);
+            Stdlib.Hashtbl.replace(scopes, id, scope);
+          });
+        /* A continuing run that already has copies keeps its entry.
+           A blocked step can resume. A run without copies or a replay
+           that just returned needs no new entry. */
         | _ => ()
         };
         result;
@@ -883,7 +908,7 @@ let fns: list(fn) = [
       let id = next^;
       incr(next);
       incr(touches);
-      Some(scoped(id, Fresh.Exp.typ_ap(m, q())));
+      Some(scoped(Fresh.Exp.int(id), Fresh.Exp.typ_ap(m, q())));
     },
     custom_statics: None,
   },

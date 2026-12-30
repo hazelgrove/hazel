@@ -247,13 +247,15 @@ let scoped = [
       };
       let pair = (a, b) => F.tuple([a, b]);
       let step = call("%run_scoped");
-      let extra = (e: Exp.t) =>
+      let continuation_state = (e: Exp.t) =>
         switch (e.term) {
         | Grammar.Ap(_, _, { term: Tuple([_, state]), _ }) =>
           TupleEntry.value(state)
+        /* Every suspended action is %run_scoped((next, state)).
+           A terminal answer cannot supply the next step's state. */
         | _ => fail("expected a scoped continuation")
         };
-      let initial = extra(call("run_in", F.int(0)));
+      let initial = continuation_state(call("run_in", F.int(0)));
       let before = BuiltinsAct.suspended_scopes();
       let cells =
         List.init(
@@ -267,7 +269,7 @@ let scoped = [
       let bind = call("bind");
       let get = call("get");
       let write = (state, c, n) =>
-        extra(
+        continuation_state(
           step(
             pair(bind(pair(set(pair(c, F.int(n))), F.int(0))), state),
           ),
@@ -305,6 +307,10 @@ let scoped = [
         step(pair(get(first), saved)),
       );
       check(int, "scope released", before, BuiltinsAct.suspended_scopes());
+      let seventh = List.nth_exn(cells, 6);
+      let final_read = pair(get(seventh), saved);
+      check(dhexp_typ, "replay the saved read", F.int(7), step(final_read));
+      check(dhexp_typ, "repeat the saved read", F.int(7), step(final_read));
     },
   ),
   test_case(
