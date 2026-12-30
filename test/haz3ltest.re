@@ -70,6 +70,7 @@ let suites =
       Test_Printed.tests,
       Test_Programs.tests,
       Test_Substitution.tests,
+      Test_Environment.tests,
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
@@ -133,7 +134,7 @@ let suites =
     @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ [Test_ProofHacks.tests]
+    @ [Test_ProofHacks.tests, Test_ProofCtx.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,

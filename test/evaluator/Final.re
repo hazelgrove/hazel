@@ -39,24 +39,6 @@ let has_mark = (info, f) =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
   );
 
-/* The body of a theorem can change on substitution. An error on its
-   binder still has to identify this pattern. */
-let marked_theorem = (info, p) =>
-  List.exists(Statics.Map.error_ids(info), ~f=id =>
-    switch (Statics.Map.lookup_exp(id, info)) {
-    | Some({ elab_term: { term: Theorem(q, _, _), _ }, marks, _ }) =>
-      Equality.ignoring_ascriptions.pat(p, q)
-      && List.exists(
-           marks,
-           ~f=
-             fun
-             | BadTheorem(_) => true
-             | _ => false,
-         )
-    | _ => false
-    }
-  );
-
 let marked_projection = (info, name) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     switch (Statics.Map.lookup_exp(id, info)) {
@@ -74,6 +56,31 @@ let marked_projection = (info, name) =>
     | _ => false
     }
   );
+
+/* A result has ids of its own, so the error is found by the name it is on, as
+   it is in the program: any two holes are the same to the other comparisons. */
+let marked_theorem = (info, name: Hyp.t) => {
+  let written =
+    Equality.equality({
+      ...Equality.semantic_settings,
+      exp_alpha: false,
+      ignore_ascriptions: true,
+      ignore_constructor_types: true,
+      ignore_unknown_provenance: false,
+    });
+  Id.Map.exists(info, ~f=(i: Info.t) =>
+    switch (i) {
+    | InfoExp({
+        program: { program_term: { term: Theorem(h, _, _), _ }, _ },
+        _,
+      }) =>
+      Option.exists(Id.Map.find(info, Hyp.rep_id(h)), ~f=Info.is_error)
+      && written.any(Hyp(h), Hyp(name))
+    /* The mark must be on a theorem's name. */
+    | _ => false
+    }
+  );
+};
 
 let arrow = t =>
   switch (Types.head(t)) {
@@ -144,7 +151,6 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
-    | ProofObject(_)
     | Fun(_)
     | BuiltinFun(_)
     | DeferredAp(_)
@@ -174,7 +180,6 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
   | (LabelLit(a), Label(b)) => String.equal(a, b)
   | (DrvQuote(_, a), DrvQuoteTy(b)) => DrvSort.equal(a, b)
-  | (ProofObject(a), ProofOf(b)) => Exp.fast_equal_ignoring_list_types(a, b)
   | (Constructor(_, Some(Some(s))), Sum(_))
   | (
       Ap(
@@ -454,8 +459,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_)
-  | LabelLit(_)
-  | ProofObject(_) => None
+  | LabelLit(_) => None
   /* All elements and fields must be final. A hole in a label
      can also keep a tuple indeterminate. */
   | ListLit((vs, _)) => all(vs)
@@ -577,9 +581,22 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       may_hide(left, right) || may_hide(right, left) ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
-  /* A theorem can be blocked by a marked binder. Every remaining
-     form must step or have disappeared during elaboration. */
-  | Theorem(p, _, _) => marked_theorem(info, p) ? Some(Marked) : stuck()
+  /* With a name the theorem must step. What is written in its place has an
+     error of its own, or is a hole. */
+  | Theorem(h, _, _) =>
+    switch (h.term) {
+    | Var(_) => stuck()
+    | EmptyHole => Some(Hole)
+    | MultiHole(_)
+    | Invalid(_) =>
+      if (marked_theorem(info, h)) {
+        Some(Marked);
+      } else if (Hyp.is_unfinished(h)) {
+        Some(Hole);
+      } else {
+        stuck();
+      }
+    }
   | Parens(_)
   | Projector(_)
   | Closure(_)

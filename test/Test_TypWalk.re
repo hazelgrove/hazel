@@ -650,10 +650,10 @@ let programs = [
   at_once(
     ~count=IdTagged.built,
     ~n=6,
-    "EvalInfo on a program with ProofOf in a shared type DAG",
+    "EvalInfo on a program with signatures in a shared type DAG",
     n => {
       let src =
-        "type R0 = (proof_of true end, proof_of true end) in "
+        "type R0 = ({ let x : Int }, { let y : Bool }) in "
         ++ chain(n, (i, before) =>
              Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
            )
