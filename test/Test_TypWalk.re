@@ -1204,7 +1204,7 @@ let shown_together = {
   let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
   [
     at_once(
-      ~count=looks, ~n=20, ~growth=3, "a message on inconsistent types", n =>
+      ~count=looks, ~n=20, ~growth=1, "a message on inconsistent types", n =>
       Haz3lcore.ErrorPrint.string_of_marks(
         Lazy.force(info),
         [
