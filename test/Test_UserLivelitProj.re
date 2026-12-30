@@ -217,6 +217,37 @@ let ^r = {
 } in ^^livelit(^r((x + 2)))|};
   [
     test_case(
+      "constructor payloads preserve splice candidates when loaded",
+      `Quick,
+      () => {
+        let nested = {|let x = 1 in
+let ^r = {
+  type Model = + Box(SpliceRef);
+  type Action = Int;
+  type Expansion = Int;
+  let init = Bind((new_splice((IntT, Some("1"))), fun r -> Pure(Box(r))));
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> case m | Box(r) => Pure(Splice(r)) end;
+  let expand = fun m -> 0
+} in ^^livelit(^r(Box((x + 2))))|};
+        let (p, _) = Test_LivelitProj.info_of_first_projector(nested);
+        check(
+          int,
+          "one typed editor inside Box",
+          1,
+          List.length(
+            H.select(inline(nested), ~selector=".livelit-splice"),
+          ),
+        );
+        check(
+          int,
+          "one candidate inside Box",
+          1,
+          List.length(Segment.direct_splices(p.syntax)),
+        );
+      },
+    ),
+    test_case(
       "a single SpliceRef draws its editable cell",
       `Quick,
       () => {

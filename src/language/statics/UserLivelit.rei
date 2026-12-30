@@ -58,6 +58,8 @@ let write_splice_refs:
     Exp.t
   ) =>
   Exp.t;
+/* Parenthesis tiles to reserve when loading a use before typing. */
+let splice_candidates: Exp.t => Util.Id.Set.t;
 let model_splice_ids: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => list(string);
 
 /* A defined use calls the expand member of its binding. */

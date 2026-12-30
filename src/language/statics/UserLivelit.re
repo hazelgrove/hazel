@@ -321,6 +321,12 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
   | _ => None
   };
 
+/* Text loading precedes statics. Follow the same model paths in both
+   phases, reserving candidate syntax until the type can select editors. */
+type splice_slot =
+  | BeforeTyping
+  | ModelSlot(Ctx.t, Typ.t);
+
 /* A use's model argument with each splice where Model says SpliceRef read
    as the ref to it, `SpliceRef(("<id>", <the splice>))`, before it is
    analyzed.
@@ -335,8 +341,21 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
 
    A rewrite of the argument, not a rule about splices: a splice anywhere
    else is transparent, as a table's cells are. */
-let map_splices =
-    (~runtime=?, ~ctx: Ctx.t, ~model_t: Typ.t, ~mk_ref, arg: Exp.t): Exp.t => {
+let walk_splices = (~runtime=?, ~mk_ref, root, arg: Exp.t): Exp.t => {
+  let is_ref = slot =>
+    switch (slot) {
+    | BeforeTyping => false
+    | ModelSlot(ctx, ty) => is_splice_ref_ty(ctx, ty)
+    };
+  let child = (slot, lookup) =>
+    switch (slot) {
+    | BeforeTyping => Some(BeforeTyping)
+    | ModelSlot(ctx, ty) =>
+      Option.map(
+        lookup(Typ.term_of(Typ.weak_head_normalize(ctx, ty))), ~f=t =>
+        ModelSlot(ctx, t)
+      )
+    };
   let label_of = (l: Label.t): option(string) =>
     switch (l.term) {
     | Label(s) => Some(s)
@@ -344,26 +363,12 @@ let map_splices =
        entry is read by its position. */
     | _ => None
     };
-  let rec expose = (ty: Typ.t, v: Exp.t): Exp.t =>
-    switch (runtime) {
-    | Some((strip, write)) =>
-      let value = strip(v);
-      is_splice_ref_ty(ctx, ty) ? write(value) : descend(ty, value);
-    | None => descend(ty, v)
-    }
-  and descend = (ty, v: Exp.t) =>
-    switch (splice_id(v), v.term) {
-    | (Some(id), _) when is_splice_ref_ty(ctx, ty) => mk_ref(id, v)
-    | (Some(_), _) => v
-    | (None, Parens(_)) when is_splice_ref_ty(ctx, ty) =>
-      mk_ref(Exp.rep_id(v), v)
-    | (None, Parens(inner)) => {
-        ...v,
-        term: Parens(expose(ty, inner)),
-      }
-    | (None, Tuple(entries)) =>
+  let fields = (slot, count) =>
+    switch (slot) {
+    | BeforeTyping => Some((_, _) => BeforeTyping)
+    | ModelSlot(ctx, ty) =>
       switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
-      | Prod(tys) when List.length(tys) == List.length(entries) =>
+      | Prod(tys) when List.length(tys) == count =>
         /* Resolve labels once, preserving the first match for malformed
            products with duplicate labels. Positional fallback stays linear. */
         let named = Hashtbl.create((module String));
@@ -380,68 +385,129 @@ let map_splices =
               }
             ),
           );
-        let at = i => positions[i];
-        {
+        Some(
+          (i, label) =>
+            ModelSlot(
+              ctx,
+              Option.value(
+                Option.bind(label, ~f=Hashtbl.find(named)),
+                ~default=positions[i],
+              ),
+            ),
+        );
+      /* A mismatched product gives no safe field correspondence. */
+      | _ => None
+      }
+    };
+  let rec expose = (slot, v: Exp.t): Exp.t =>
+    switch (runtime) {
+    | Some((strip, write)) =>
+      let value = strip(v);
+      is_ref(slot) ? write(value) : descend(slot, value);
+    | None => descend(slot, v)
+    }
+  and descend = (slot, v: Exp.t) =>
+    switch (splice_id(v), v.term) {
+    | (Some(id), _) when is_ref(slot) => mk_ref(id, v)
+    | (Some(_), _) => v
+    | (None, Parens(inner)) =>
+      let reserve =
+        switch (slot, inner.term) {
+        /* Tuple delimiters group fields. Their children own the candidates. */
+        | (BeforeTyping, Tuple(_)) => false
+        | (BeforeTyping, _) => true
+        | (ModelSlot(_), _) => is_ref(slot)
+        };
+      reserve
+        ? mk_ref(Exp.rep_id(v), v)
+        : {
+          ...v,
+          term: Parens(expose(slot, inner)),
+        };
+    | (None, Tuple(entries)) =>
+      switch (fields(slot, List.length(entries))) {
+      | None => v
+      | Some(at) => {
           ...v,
           term:
             Tuple(
               List.mapi(entries, ~f=(i, entry) =>
                 switch (entry) {
                 | Grammar.Labeled(ann, l, e) =>
-                  let t =
-                    Option.value(
-                      Option.bind(label_of(l), ~f=Hashtbl.find(named)),
-                      ~default=at(i),
-                    );
-                  Grammar.Labeled(ann, l, expose(t, e));
+                  Grammar.Labeled(ann, l, expose(at(i, label_of(l)), e))
                 | Grammar.Unlabeled(e) =>
-                  Grammar.Unlabeled(expose(at(i), e))
+                  Grammar.Unlabeled(expose(at(i, None), e))
                 }
               ),
             ),
-        };
-      /* Model's type there is not a product of this many entries, so it
-         says nothing of where the tuple's splices are: none are exposed. */
-      | _ => v
+        }
       }
     | (None, ListLit((xs, t))) =>
-      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
-      | List(elt) => {
+      switch (
+        child(slot, (term: Typ.term) =>
+          switch (term) {
+          | List(elt) => Some(elt)
+          /* Only lists supply an element type. */
+          | _ => None
+          }
+        )
+      ) {
+      | Some(elt) => {
           ...v,
           term: ListLit((List.map(xs, ~f=expose(elt)), t)),
         }
-      /* Not a list type there: as for a tuple, nothing is exposed. */
-      | _ => v
+      | None => v
       }
     | (None, Ap(dir, { term: Constructor(name, _), _ } as c, payload)) =>
-      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
-      | Sum(variants) =>
-        switch (
-          List.find_map(variants, ~f=variant =>
-            switch (variant) {
-            | ConstructorMap.Variant(n, _, Some(t))
-                when String.equal(n, name) =>
-              Some(t)
-            | ConstructorMap.Variant(_)
-            | ConstructorMap.BadEntry(_) => None
-            }
-          )
-        ) {
-        | Some(t) => {
-            ...v,
-            term: Ap(dir, c, expose(t, payload)),
+      switch (
+        child(slot, (term: Typ.term) =>
+          switch (term) {
+          | Sum(variants) =>
+            List.find_map(variants, ~f=variant =>
+              switch (variant) {
+              | ConstructorMap.Variant(n, _, Some(t))
+                  when String.equal(n, name) =>
+                Some(t)
+              | ConstructorMap.Variant(_)
+              | ConstructorMap.BadEntry(_) => None
+              }
+            )
+          /* Only sums supply a constructor payload type. */
+          | _ => None
           }
-        | None => v
+        )
+      ) {
+      | Some(t) => {
+          ...v,
+          term: Ap(dir, c, expose(t, payload)),
         }
-      /* Not a sum there: as for a tuple, nothing is exposed. */
-      | _ => v
+      | None => v
       }
     /* Any other form carries no parts a model's type gives a SpliceRef
        to: write_model (SpliceStore) writes refs back into only these
        forms, so the two agree on where splices are. */
     | (None, _) => v
     };
-  expose(model_t, arg);
+  expose(root, arg);
+};
+
+let map_splices = (~runtime=?, ~ctx, ~model_t, ~mk_ref, arg) =>
+  walk_splices(~runtime?, ~mk_ref, ModelSlot(ctx, model_t), arg);
+
+let splice_candidates = arg => {
+  let ids = ref(Id.Set.empty);
+  ignore(
+    walk_splices(
+      ~mk_ref=
+        (id, v) => {
+          ids := Id.Set.add(ids^, id);
+          v;
+        },
+      BeforeTyping,
+      arg,
+    ),
+  );
+  ids^;
 };
 
 /* The same product, list and constructor paths govern runtime writes,
