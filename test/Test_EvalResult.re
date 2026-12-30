@@ -199,6 +199,94 @@ let calculate = (~queue_worker=None, model, term) => {
   );
 };
 
+let result_statics = program =>
+  switch (calculate(Web.EvalResult.Model.init, program).display) {
+  | Evaluation(Calculated(Some((_, editor)))) => editor.statics
+  | _ => fail("no result editor")
+  };
+
+/* The evaluator applies closures, but a result has none: they are substituted
+   away at its end. So the function of a stuck call is found and marked. Here
+   its type shows the missing case already, in test_unmatched only the value. */
+let test_unmatched_literal = () => {
+  open Language;
+  let shown = src => {
+    let statics = result_statics(Test_Evaluator_Prelude.parse_exp(src));
+    switch (statics.term.term) {
+    | Ap(_, { term: Fun(_), _ } as fn, _) =>
+      check(
+        bool,
+        "marked: " ++ src,
+        true,
+        List.exists(
+          Info.marks_of(Id.Map.find_exn(statics.info_map, Exp.rep_id(fn))),
+          ~f=
+            fun
+            | InexhaustiveMatch(_) => true
+            | _ => false,
+        ),
+      )
+    | _ => fail("not a call of a bare function: " ++ src)
+    };
+  };
+  List.iter(
+    ~f=shown,
+    [
+      "(fun 3 -> 0)(2)",
+      "((fun 3 -> 0))(2)",
+      "((fun 3 -> 0) : Int -> Int)(2)",
+      "let y = 5 in let f = fun 3 -> y in f(2)",
+    ],
+  );
+};
+
+/* A result still knows which value was missed when the coverage
+   check on types alone could not give an example. */
+let test_unmatched = () => {
+  open Language;
+  let shown = (src, expected) => {
+    let program = Test_Evaluator_Prelude.parse_exp(src);
+    let (info, _) = StandaloneProgram.statics_and_elab(program);
+    check(
+      int,
+      "no source error in " ++ src,
+      0,
+      List.length(Statics.Map.error_ids(info)),
+    );
+    let statics = result_statics(program);
+    let witnesses =
+      List.concat_map(statics.error_ids, ~f=id =>
+        List.filter_map(
+          Info.marks_of(Id.Map.find_exn(statics.info_map, id)),
+          ~f=
+            fun
+            | InexhaustiveMatch(_, _, Exp(v)) =>
+              Some(Test_Statics_ElabTypes.text(v))
+            | _ => None,
+        )
+      );
+    check(
+      list(string),
+      src,
+      List.sort(expected, ~compare=String.compare),
+      List.sort(witnesses, ~compare=String.compare),
+    );
+  };
+  /* K is all there is of its sum, so that no case is missing at what it says. */
+  let types = "type T = + C(?) in type U = + K in type V = + L(Int) in ";
+  let shown = (src, expected) => shown(types ++ src, expected);
+  shown("(fun K : ? -> 3)(L(2))", ["L(2)"]);
+  shown("let f = fun K : ? -> 3 in (f(L(2)), f(L(4)))", ["L(2)", "L(4)"]);
+  shown("let y = 5 in let f = fun K : ? -> y in f(L(2))", ["L(2)"]);
+  shown("((fun K : ? -> 3) : ? -> Int)(L(2))", ["L(2)"]);
+  shown("case C(L(2)) | C(K) => 0 end", ["C(L(2))"]);
+  shown("let C(K) = C(L(2)) in 0", ["C(L(2))"]);
+  shown("case C(2) | C(1) => 0 | _ => 1 end", []);
+  shown("case C(?) | C(1) => 0 | _ => 1 end", []);
+  shown("fun x -> (fun K : ? -> 3)(L(2))", []);
+  shown("if ? then (fun K : ? -> 3)(L(2)) else 3", []);
+};
+
 let test_after_empty_case = () => {
   open Language;
   let before =
@@ -383,6 +471,16 @@ let tests = (
       "with evaluation off, nothing is said of the last result's editor",
       `Quick,
       check_result_hidden_by_settings,
+    ),
+    test_case(
+      "unmatched values are identified at the result, including inside a tuple",
+      `Quick,
+      test_unmatched,
+    ),
+    test_case(
+      "a function in the result is marked where its pattern misses",
+      `Quick,
+      test_unmatched_literal,
     ),
     test_case(
       "an edit after an empty case updates the cell's tests",

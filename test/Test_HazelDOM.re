@@ -216,6 +216,12 @@ let render_table: list((string, string)) = [
     {|Video([BoolAttr("controls", true), Create("poster", "frame.png")], [Source([Src("movie")]), Track([Create("label", "CC")])])|},
     "video[controls=controls,poster=frame.png](source[src=movie] track[label=CC])",
   ),
+  ({|Video([BoolAttr("muted", true)], [])|}, "video{muted=true}"),
+  ({|Video([BoolAttr("muted", false)], [])|}, "video{muted=false}"),
+  (
+    {|Div([BoolAttr("draggable", true), BoolAttr("contenteditable", true), BoolAttr("spellcheck", false), BoolAttr("aria-hidden", false)], [])|},
+    "div[aria-hidden=false,contenteditable=true,draggable=true,spellcheck=false]",
+  ),
   ({|Text("hi")|}, "'hi'"),
   ({|Div([], [Text("a"), Br])|}, "div('a' br)"),
   (
@@ -643,7 +649,9 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
 module Js = Js_of_ocaml.Js;
 
 /* Give virtual_dom the few document operations it needs to create
-   elements and patch a tree. The diff and patch themselves are real. */
+   elements and patch a tree. The diff and patch themselves are real. As in
+   the app, a focus that is lost goes to the root, not to the body: Bonsai
+   puts it there within the blur event (incr_dom's Focus_stealer). */
 let with_page = f => {
   let make =
     Js.Unsafe.pure_js_expr(
@@ -662,7 +670,7 @@ let with_page = f => {
             if (this["on" + e.type]) this["on" + e.type](e);
             for (const f of this.listeners.get(e.type) || []) f(e);
           },
-          focus() { document.activeElement = this; },
+          focus() { document.activeElement = this; this.dispatchEvent({ type: "focus" }); },
           contains(n) {
             for (; n; n = n.parentNode) if (this === n) return true;
             return false;
@@ -673,8 +681,16 @@ let with_page = f => {
           },
           appendChild(n) { this.insertBefore(n, null); },
           removeChild(n) {
-            for (let p = document.activeElement; p; p = p.parentNode) {
-              if (p === n) { document.activeElement = document.body; break; }
+            const field = document.activeElement;
+            for (let p = field; p; p = p.parentNode) {
+              if (p === n) {
+                document.activeElement = document.body;
+                field.dispatchEvent({ type: "blur" });
+                let root = this;
+                while (root.parentNode) root = root.parentNode;
+                if (document.activeElement === document.body) root.focus();
+                break;
+              }
             }
             this.childNodes.splice(this.childNodes.indexOf(n), 1);
             n.parentNode = null;
@@ -979,7 +995,7 @@ let named_laws =
           check(
             bool,
             "default prevented",
-            String.equal(name, "submit"),
+            List.mem(["submit", "drop"], name, ~equal=String.equal),
             prevented,
           );
           check(bool, "propagation stopped", false, stopped);
@@ -2021,7 +2037,7 @@ type delivery = {
   stop: bool,
   messages: list(int),
 };
-let observe = html => {
+let observe = (~holes=false, html) => {
   let sent = ref([]);
   let inject = msg => {
     switch (Unboxing.unbox(Atom(Int), DHExp.strip_value_wrappers(msg))) {
@@ -2043,7 +2059,7 @@ let observe = html => {
         bool,
         "no marked hole",
         false,
-        H.has_class(node, ~cls="hazel-dom-error"),
+        !holes && H.has_class(node, ~cls="hazel-dom-error"),
       );
       let here =
         List.map(
@@ -2064,11 +2080,19 @@ let observe = html => {
                 ("stopPropagation", set(stop)),
               ],
             );
-            /* Every form also prevents navigation without sending a message. */
-            if (!(
-                  String.Caseless.equal(el.tag_name, "form")
-                  && String.equal(name, "submit")
-                )) {
+            /* Every form also prevents navigation without sending a message,
+               and an element that listens to drop prevents dragover. */
+            if (!holes
+                && !(
+                     String.Caseless.equal(el.tag_name, "form")
+                     && String.equal(name, "submit")
+                     || String.equal(name, "dragover")
+                     && List.mem(
+                          event_names(el),
+                          "drop",
+                          ~equal=String.equal,
+                        )
+                   )) {
               check(bool, name, false, List.is_empty(sent^));
             };
             {
@@ -2130,7 +2154,11 @@ let changed = (node: H.t) =>
 
 let leaves_a_trace = attr => {
   let (node, deliveries) = observe(span(attr));
-  List.iter(deliveries, ~f=d => check(list(int), d.name, [1], d.messages));
+  List.iter(deliveries, ~f=d =>
+    if (!String.equal(d.name, "dragover")) {
+      check(list(int), d.name, [1], d.messages);
+    }
+  );
   changed(node);
 };
 
@@ -2323,9 +2351,198 @@ let mapping_laws = {
       Exp.tuple([list([]), list([span(click), d])]),
     );
   };
+  /* Holes in place of some members of its lists: children, attributes,
+     keyed pairs, style pairs and classes, at any depth. */
+  let with_holes = (d, seed) => {
+    let state = Stdlib.Random.State.make([|seed|]);
+    let f_exp = (continue, e: Exp.t) =>
+      switch (e.term) {
+      | ListLit((items, ty)) =>
+        let items =
+          List.map(items, ~f=item =>
+            Stdlib.Random.State.int(state, 4) == 0 ? Exp.empty_hole() : item
+          );
+        continue(Exp.list_lit(~ty, items));
+      /* Only the members of lists are replaced. */
+      | _ => continue(e)
+      };
+    Language.Exp.map_term(~f_exp, d);
+  };
+  let around_holes = {
+    let plus = lazy(eval("fun n -> n + 3"));
+    let arb = arb =>
+      QCheck.(
+        map(((d, seed)) => with_holes(nested(d), seed), pair(arb, int))
+        |> set_print(QCheck_Util.show_core_exp)
+      );
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=200,
+      ~slow_cases=arb(arb_value(~shortest=1, BuiltinsADT.HTML.t)),
+      "html_map maps all that is drawn around a hole",
+      arb(arb_value(~fuel=1, ~shortest=1, BuiltinsADT.HTML.t)),
+      d => {
+        let seen = d => {
+          let (node, sent) = observe(~holes=true, d);
+          (shape(node), sent);
+        };
+        let (tree, sent) = seen(d);
+        let mapped =
+          Exp.ap(
+            Forward,
+            Exp.builtin_fun("html_map"),
+            Exp.tuple([d, Lazy.force(plus)]),
+          )
+          |> Test_Evaluator_Prelude.evaluate
+          |> seen;
+        let expected =
+          List.map(sent, ~f=delivery =>
+            {
+              ...delivery,
+              messages: List.map(delivery.messages, ~f=n => n + 3),
+            }
+          );
+        check(
+          bool,
+          "drawn alike",
+          true,
+          Poly.equal((tree, expected), mapped),
+        );
+        true;
+      },
+    );
+  };
   case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
-  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span);
+  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span)
+  @ around_holes;
 };
+
+/* Whether a drag over an element with these attributes may drop there. */
+let dragover_tests =
+  List.map(
+    [
+      ({|OnDrop(fun d -> d.text)|}, true, []),
+      ({|On("drop", fun e -> e.drag.text)|}, true, []),
+      (
+        {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
+        true,
+        ["over"],
+      ),
+      ({|OnDragOver(fun d -> "over")|}, false, ["over"]),
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="no", preventDefault=false, stopPropagation=false))|},
+        false,
+        ["no"],
+      ),
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="yes", preventDefault=true, stopPropagation=false))|},
+        true,
+        ["yes"],
+      ),
+    ],
+    ~f=((attrs, prevents, messages)) =>
+    test_case(
+      "dragover with " ++ attrs,
+      `Quick,
+      () => {
+        let (sent, prevented, stopped) =
+          dispatch(view_with(attrs), "dragover", sample());
+        check(bool, "prevented", prevents, prevented);
+        check(bool, "stopped", false, stopped);
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "messages",
+          List.map(messages, ~f=s => IdTagged.FreshGrammar.Exp.string(s)),
+          sent,
+        );
+      },
+    )
+  );
+
+/* Whether the browser is kept from its own reaction to a drop, as opening a
+   dropped link in place of the editor. */
+let drop_tests =
+  List.map(
+    [
+      ({|OnDrop(fun d -> d.text)|}, true, ["dropped"]),
+      ({|On("drop", fun e -> e.drag.text)|}, true, ["dropped"]),
+      /* A handler that fails sends nothing, and the link must not open. */
+      ({|OnDrop(fun d -> ?)|}, true, []),
+      (
+        {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
+        true,
+        ["dropped"],
+      ),
+      (
+        {|OnCustom("drop", fun e -> (message="own", preventDefault=false, stopPropagation=false))|},
+        true,
+        ["own"],
+      ),
+      ({|OnDragOver(fun d -> "over")|}, false, []),
+      /* The program decides what may be dropped there. */
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="yes", preventDefault=true, stopPropagation=false))|},
+        false,
+        ["dropped"],
+      ),
+    ],
+    ~f=((attrs, prevents, messages)) =>
+    test_case(
+      "drop with " ++ attrs,
+      `Quick,
+      () => {
+        let (sent, prevented, stopped) =
+          dispatch(view_with(attrs), "drop", sample());
+        check(bool, "prevented", prevents, prevented);
+        check(bool, "stopped", false, stopped);
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "messages",
+          List.map(messages, ~f=s => IdTagged.FreshGrammar.Exp.string(s)),
+          sent,
+        );
+      },
+    )
+  );
+
+let drop_in_field_test =
+  test_case(
+    "a text field in a drop target keeps taking text",
+    `Quick,
+    () => {
+      let prevented = (event, field) => {
+        let target =
+          Js.Unsafe.obj([|
+            (
+              "matches",
+              Js.Unsafe.inject(Js.wrap_callback(_ => Js.bool(field))),
+            ),
+          |]);
+        let (_, prevented, _) =
+          dispatch(
+            view_with({|OnDrop(fun d -> d.text)|}),
+            event,
+            [
+              ("target", Js.Unsafe.inject(target)),
+              ("dataTransfer", transfer("dropped")),
+            ],
+          );
+        prevented;
+      };
+      List.iter(
+        ["dragover", "drop"],
+        ~f=event => {
+          check(
+            bool,
+            event ++ " in the field",
+            false,
+            prevented(event, true),
+          );
+          check(bool, event ++ " beside it", true, prevented(event, false));
+        },
+      );
+    },
+  );
 
 let map_examples = {
   let eval = Test_Evaluator_Prelude.parse_and_evaluate;
@@ -2346,6 +2563,30 @@ let map_examples = {
       },
     );
   [
+    test_case("html_map stays only around what it cannot read", `Quick, () =>
+      List.iter(
+        [
+          (
+            {|html_map(Div([?, OnClick(1)], [Text("a"), ?, Div([], [?])]), fun n -> n + 1)|},
+            {|Div([attr_map(?, fun n -> n + 1), OnClick(2)], [Text("a"), html_map(?, fun n -> n + 1), Div([], [html_map(?, fun n -> n + 1)])])|},
+          ),
+          (
+            {|html_map(Keyed("p", [], [("a", ?), ("b", Button([OnClick(1)], []))]), fun n -> n + 1)|},
+            {|Keyed("p", [], [("a", html_map(?, fun n -> n + 1)), ("b", Button([OnClick(2)], []))])|},
+          ),
+        ],
+        ~f=((mapped, expected)) =>
+        check(
+          testable(
+            Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+            Alcotest.equal(Test_Evaluator_Prelude.dhexp_typ),
+          ),
+          mapped,
+          eval(expected),
+          eval(mapped),
+        )
+      )
+    ),
     send(
       {|let v : Html(Int) = Button([OnClick(3)], [Br, Text("three")]) in html_map(v, fun n -> n == 3) : Html(Bool)|},
       "click",
@@ -2391,14 +2632,20 @@ let keyed_laws = {
     | n => "k" ++ Int.to_string(n)
     };
   let list = Exp.list_lit(~ty=Typ.unknown(Internal));
-  let view = order => {
+  let view = (dom, order) => {
+    let on = (event, n) =>
+      Exp.ap(Forward, Exp.constructor(event, None), Exp.int(n));
     let row = n =>
       Exp.tuple([
         Exp.string(key(n)),
-        Exp.ap(Forward, Exp.constructor("Input", None), list([])),
+        Exp.ap(
+          Forward,
+          Exp.constructor("Input", None),
+          list([on("OnFocus", n), on("OnBlur", n)]),
+        ),
       ]);
     HazelDOM.render(
-      ignore_msgs,
+      dom,
       Exp.ap(
         Forward,
         Exp.constructor("Keyed", None),
@@ -2414,8 +2661,18 @@ let keyed_laws = {
   let reordering = ((order, focus)) =>
     with_page(() => {
       let n = List.length(order);
-      let previous = view(List.range(0, n));
+      let sent = ref([]);
+      let dom: HazelDOM.t = {
+        inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      };
+      let previous = view(dom, List.range(0, n));
+      let app = Node.to_dom_js_of_ocaml(Node.div([]));
       let root = Node.to_dom_js_of_ocaml(previous);
+      let _: unit =
+        Js.Unsafe.meth_call(app, "appendChild", [|Js.Unsafe.inject(root)|]);
       let old =
         Array.init(
           n,
@@ -2426,8 +2683,16 @@ let keyed_laws = {
           },
         );
       Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
-      let patch = Node.Patch.create(~previous, ~current=view(order));
+      let patch = Node.Patch.create(~previous, ~current=view(dom, order));
       let next = Node.Patch.apply_js_of_ocaml(patch, root);
+      let messages = label =>
+        check(
+          Alcotest.list(Test_Evaluator_Prelude.dhexp_typ),
+          label,
+          _,
+          List.rev(sent^),
+        );
+      messages("none for the move", []);
       List.iteri(
         order,
         ~f=(i, k) => {
@@ -2455,6 +2720,13 @@ let keyed_laws = {
           Js.Unsafe.get(FakePage.document(), "activeElement"),
         ),
       );
+      let _: unit =
+        Js.Unsafe.meth_call(
+          old[focus],
+          "dispatchEvent",
+          [|Js.Unsafe.pure_js_expr("({type: 'blur'})")|],
+        );
+      messages("one for leaving the field later", [Exp.int(focus)]);
       true;
     });
   let cases = {
@@ -2465,7 +2737,7 @@ let keyed_laws = {
   QuickAndSlow.law(
     ~quick=40,
     ~count=300,
-    "every permutation keeps the page object of each key, text and focus",
+    "every permutation keeps the page object of each key, text and focus, silently",
     QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
     reordering,
   )
@@ -2493,6 +2765,59 @@ let keyed_laws = {
     ),
   ];
 };
+
+let equal_key_tests =
+  List.map(
+    [
+      ({|Keyed("p", [], [("a", Br), ("b", Br)])|}, []),
+      /* The key of one list is free in another. */
+      (
+        {|Div([], [Keyed("p", [], [("a", Br)]), Keyed("p", [], [("a", Keyed("p", [], [("a", Br)]))])])|},
+        [],
+      ),
+      (
+        {|Div([], [Keyed("p", [], [("a", Br), ("a", Br), ("a", Br)]), Keyed("p", [], [("b", Br), ("b", Br)])])|},
+        ["a"],
+      ),
+    ],
+    ~f=((src, keys)) =>
+    test_case(
+      "equal keys in " ++ src,
+      `Quick,
+      () => {
+        let logged = ref([]);
+        let html = Test_Evaluator_Prelude.parse_and_evaluate(src);
+        let draw = () =>
+          ignore(
+            HazelDOM.render(
+              ~log=line => logged := [line, ...logged^],
+              ignore_msgs,
+              html,
+            ),
+          );
+        draw();
+        check(int, "lines", List.length(keys), List.length(logged^));
+        check(
+          bool,
+          "the key",
+          true,
+          List.for_all(keys, ~f=key =>
+            List.exists(
+              logged^,
+              ~f=String.is_substring(~substring="\"" ++ key ++ "\""),
+            )
+          ),
+        );
+        draw();
+        check(
+          int,
+          "again for the next drawing",
+          2 * List.length(keys),
+          List.length(logged^),
+        );
+      },
+    )
+  );
 
 let other_event_tests = [
   test_case(
@@ -2628,8 +2953,12 @@ let tests = (
   @ payload_tests
   @ type_laws
   @ attribute_laws
+  @ dragover_tests
+  @ drop_tests
+  @ [drop_in_field_test]
   @ map_examples
   @ mapping_laws
   @ keyed_laws
+  @ equal_key_tests
   @ other_event_tests,
 );

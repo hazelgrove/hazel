@@ -39,8 +39,9 @@ let kids_namespace:
    http, https, mailto and tel. This renderer shares the page and does
    not isolate styles or external resources. An
    attribute that is not a value of type Attr (a hole, say), or names one
-   the DOM refuses, is left off its element, and logged to the console. */
-let render: (t, DHExp.t) => Node.t;
+   the DOM refuses, is left off its element, and logged to the console.
+   ~log is told once if children of a Keyed have equal keys. */
+let render: (~log: string => unit=?, t, DHExp.t) => Node.t;
 
 /* A single attribute. Tests can collect diagnostics in place of stderr. */
 let render_attr:

@@ -3,6 +3,8 @@ let transition:
 let transition_multiple: DHExp.t => DHExp.t;
 let cast: (DHExp.t, Typ.t) => DHExp.t;
 let cast_elements: (list(DHExp.t), ~from: Typ.t, Typ.t) => list(DHExp.t);
+/* Finished data and functions, without going into their bodies. */
+let is_finished: DHExp.t => bool;
 /* The argument of a call of `fn` that is stuck, cast to the type that `fn` takes
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
@@ -30,7 +32,3 @@ let says_nothing_new: (DHExp.t, Typ.t) => bool;
 
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;
-
-/* A completed value with no failed cast in its data. Function bodies
-   are checked when applied. */
-let is_finished: DHExp.t => bool;

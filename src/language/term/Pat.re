@@ -33,6 +33,18 @@ let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
 let fresh: term => t = IdTagged.fresh;
 
+/* A cast on a recursive binder has to stay recognizable in a result.
+   An implicit id would mark it as an annotation from a module signature,
+   whose names statics need not resolve again. */
+let keep_inserted_cast = (~original: t, copy: t): t =>
+  switch (original.term, copy.term) {
+  | (Asc(before, _), Asc(after, _))
+      when IdTagged.is_elab_ascription(original, before) =>
+    IdTagged.elab_ascription(after, copy.term)
+  /* Only a copy of an inserted cast needs a derived id. */
+  | _ => copy
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Pat.term =>
   switch (tms) {
   | [] => EmptyHole
@@ -237,7 +249,7 @@ let info_ids = (p: t): list(Id.t) =>
   | Asc(_) => IdTagged.ids(p)
   };
 
-let rec bindings = (dp: t): Binding.s =>
+let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
   switch (dp |> term_of) {
   | EmptyHole
   | MultiHole(_)
@@ -248,22 +260,28 @@ let rec bindings = (dp: t): Binding.s =>
   | Constructor(_) => []
   | Asc(y, _)
   | Parens(y)
-  | Projector(_, y) => bindings(y)
-  | Var(name) => [
-      {
-        name,
-        id: rep_id(dp),
-      },
-    ]
+  | Projector(_, y)
+  | Ap(_, y) => map_bindings(y, ~f)
+  | Var(name) => [f(name, dp)]
   | Tuple(dps) =>
-    List.concat_map(~f=entry => bindings(TupleEntry.value(entry)), dps)
-  | Cons(dp1, dp2) => bindings(dp1) @ bindings(dp2)
-  | ListLit(dps) => List.concat_map(~f=bindings, dps)
-  | Ap(_, dp1) => bindings(dp1)
+    List.concat_map(
+      ~f=entry => map_bindings(TupleEntry.value(entry), ~f),
+      dps,
+    )
+  | Cons(dp1, dp2) => map_bindings(dp1, ~f) @ map_bindings(dp2, ~f)
+  | ListLit(dps) => List.concat_map(~f=map_bindings(~f), dps)
   };
 
+let bindings = (dp: t): Binding.s =>
+  map_bindings(dp, ~f=(name, pat) =>
+    Binding.{
+      name,
+      id: rep_id(pat),
+    }
+  );
+
 let bound_vars = (dp: t): list(Var.t) =>
-  dp |> bindings |> List.map(~f=(b: Binding.t) => b.name);
+  map_bindings(dp, ~f=(name, _) => name);
 
 /* What a pattern binds, if it is one thing. */
 let only_binding = (dp: t): option(Binding.t) =>

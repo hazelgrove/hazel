@@ -80,10 +80,17 @@ let map_attr = (f, d) => {
 };
 
 let map_list = (ty, map, d) => {
-  let* (items, _) = Unboxing.read_data(ListLit, d);
-  let+ items = Util.OptUtil.traverse(map, items);
-  E.list_lit(~ty, items);
+  let+ (items, _) = Unboxing.read_data(ListLit, d);
+  E.list_lit(~ty, List.map(items, ~f=map));
 };
+
+/* A part that cannot be read yet, such as a hole, keeps its own call, so
+   that it does not hide the parts around it. */
+let within = (name, map, f, d) =>
+  switch (map(f, d)) {
+  | Some(mapped) => mapped
+  | None => call(E.builtin_fun(name), E.tuple([d, f]))
+  };
 
 let rec map_html = (f, d) => {
   let* (name, arg) = Unboxing.read_data(Variant, d);
@@ -91,8 +98,10 @@ let rec map_html = (f, d) => {
     List.Assoc.find(BuiltinsADT.HTML.elements, ~equal=String.equal, name);
   let (ty, constructor) = Lazy.force(html);
   let* ctor = constructor(name);
-  let attrs = map_list(fst(Lazy.force(attr)), map_attr(f));
-  let children = map_list(ty, map_html(f));
+  let attrs =
+    map_list(fst(Lazy.force(attr)), within("attr_map", map_attr, f));
+  let child = within("html_map", map_html, f);
+  let children = map_list(ty, child);
   let node = (children, prefix, a, k) => {
     let+ a = attrs(a)
     and+ k = children(k);
@@ -111,16 +120,15 @@ let rec map_html = (f, d) => {
   | Select => with_arg(binary(node(children, [])))
   | Custom => with_arg(ternary((tag, a, k) => node(children, [tag], a, k)))
   | Keyed =>
-    let pair = Fresh.Typ.prod([Fresh.Typ.string(), ty]);
-    let keyed =
-      map_list(
-        pair,
-        binary((key, child) => {
-          let+ child = map_html(f, child);
-          E.tuple([key, child]);
-        }),
-      );
-    with_arg(ternary((tag, a, k) => node(keyed, [tag], a, k)));
+    let keyed = pair =>
+      switch (binary((key, d) => Some(E.tuple([key, child(d)])), pair)) {
+      | Some(mapped) => mapped
+      | None =>
+        let part = name => call(E.builtin_fun(name), pair);
+        E.tuple([part("fst"), child(part("snd"))]);
+      };
+    let children = map_list(Fresh.Typ.prod([Fresh.Typ.string(), ty]), keyed);
+    with_arg(ternary((tag, a, k) => node(children, [tag], a, k)));
   | Option
   | TextArea =>
     with_arg(

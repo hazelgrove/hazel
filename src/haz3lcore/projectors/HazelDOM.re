@@ -168,10 +168,16 @@ let listener_id = Listener.For_testing.type_id;
 let hook = (name, f) =>
   Attr.create_hook("hazel-event-" ++ name, Listener.create((name, f)));
 
+/* While a keyed list is patched. A row that is moved loses focus and gets
+   it back, which is no news to the program: a message for it could move the
+   rows again, without end. */
+let moving = ref(false);
+
 /* Use virtual_dom's handlers where the editor already uses them, and
    addEventListener for events without a corresponding property. */
 let listen = (name, f) => {
-  let handle = evt => f(Js_of_ocaml.Js.Unsafe.inject(evt));
+  let handle = evt =>
+    moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt));
   switch (name) {
   | "click" => Attr.on_click(handle)
   | "dblclick" => Attr.on_double_click(handle)
@@ -412,6 +418,101 @@ let named_flag = arg => {
   };
 };
 
+/* Most boolean attributes are true by being there. */
+let flag = (name, b) =>
+  switch (String.lowercase(name)) {
+  /* The attribute counts only when the browser's parser makes the element.
+     The property is set when the drawing changes, so that a user who turns
+     the sound on keeps it. */
+  | "muted" => Attr.bool_property("muted", b)
+  /* These say true or false, and any other value counts as neither. */
+  | "draggable"
+  | "contenteditable"
+  | "spellcheck" => Attr.create(name, Bool.to_string(b))
+  | lower when String.is_prefix(lower, ~prefix="aria-") =>
+    Attr.create(name, Bool.to_string(b))
+  | _ => b ? Attr.create(name, name) : Attr.empty
+  };
+
+/* The argument of On and OnCustom: an event's name and its handler. */
+let named_handler = arg => {
+  let* parts = unbox(Tuple(2), arg);
+  switch (parts) {
+  | [event, handler] =>
+    let* event = str(event);
+    String.is_empty(event) ? None : Some((event, handler));
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+
+/* The event an attribute listens to, and whether it decides about the
+   browser's own reaction. */
+let event_of = (d: DHExp.t): option((string, bool)) => {
+  let* (name, arg) = constructor_of(d);
+  let* arg = arg;
+  let* kind = lookup(attrs, name);
+  switch (kind) {
+  | Handler(event, _) => Some((event, false))
+  | General(custom) =>
+    let+ (event, _) = named_handler(arg);
+    (event, custom);
+  | Str(_)
+  | Value
+  | Flag(_)
+  | BoolProp(_)
+  | Num(_)
+  | Strs(_)
+  | Pair(_)
+  | Pairs(_)
+  | NamedFlag => None
+  };
+};
+
+/* Whether an event is aimed at a field whose text the user edits, which
+   has shortcuts of its own, as its undo, and takes dropped text by itself.
+   :read-write is exactly those: no range, checkbox, button, submit, file or
+   hidden input, and no contenteditable=false. */
+let in_text_field = (evt): bool =>
+  Js_of_ocaml.Js.(
+    HazelDOMEvent.call(
+      HazelDOMEvent.get(evt, "target"),
+      "matches",
+      [|
+        Unsafe.inject(
+          string(
+            "textarea:read-write, input:read-write, [contenteditable]:read-write",
+          ),
+        ),
+      |],
+    )
+  )
+  |> Option.exists(~f=Js_of_ocaml.Js.to_bool);
+
+/* The browser drops only where dragover is prevented, so an element that
+   listens to drop prevents it, unless the program decides about dragover
+   itself. The browser's own reaction to that drop, which can be to open a
+   dropped link in place of the editor, is then prevented too. A text field
+   takes a drop anyway, and inserts the text only if neither is prevented. */
+let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
+  let events = List.filter_map(attrs, ~f=event_of);
+  let drops =
+    List.exists(events, ~f=((event, _)) => String.equal(event, "drop"));
+  let decides =
+    List.exists(events, ~f=((event, custom)) =>
+      custom && String.equal(event, "dragover")
+    );
+  drops && !decides
+    ? List.map(
+        ["dragover", "drop"],
+        ~f=
+          listen(_, evt =>
+            in_text_field(evt) ? Effect.Ignore : Effect.Prevent_default
+          ),
+      )
+    : [];
+};
+
 let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
@@ -446,32 +547,15 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
-    b ? Attr.create(k, k) : Attr.empty;
+    flag(k, b);
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
   /* A general handler is a pair. A successful Tuple(2) read always
      has exactly two parts. */
   | General(custom) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [event, handler] =>
-      let* name = str(event);
-      if (String.is_empty(name)) {
-        None;
-      } else {
-        Some(
-          listen(name, evt =>
-            send(
-              ~custom,
-              dom,
-              name,
-              handler,
-              HazelDOMEvent.general(name, evt),
-            )
-          ),
-        );
-      };
-    | _ => None
-    };
+    let+ (name, handler) = named_handler(arg);
+    listen(name, evt =>
+      send(~custom, dom, name, handler, HazelDOMEvent.general(name, evt))
+    );
   };
 };
 
@@ -564,34 +648,43 @@ let kids_namespace = (~attrs=?, ns: namespace, tag: string): namespace =>
   };
 
 /* A keyed move in virtual_dom removes the child, then reinserts the
-   same object. Removal can leave focus on the body. Give it back only
-   if the old field survived and nothing else took focus. */
+   same object. Removal leaves focus on the body, or on the root of the
+   app, where Bonsai at once puts a focus that is lost. Give it back only
+   if the old field survived and nothing beside the list took focus. */
 let patch_with_focus =
     (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
   open Js_of_ocaml;
   let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
   let before = active();
-  let el = Node.Patch.apply_js_of_ocaml(patch, el);
-  Option.iter(
-    before,
-    ~f=field => {
-      let vacant =
-        switch (active()) {
-        | None => true
-        | Some(now) =>
-          phys_equal(
-            now,
-            (Dom_html.document##.body :> Js.t(Dom_html.element)),
-          )
-        };
-      if (vacant && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
-        Js.Unsafe.coerce(field)##focus(
-          Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+  let outer = moving^;
+  moving := true;
+  Exn.protect(
+    ~finally=() => moving := outer,
+    ~f=
+      () => {
+        let el = Node.Patch.apply_js_of_ocaml(patch, el);
+        Option.iter(
+          before,
+          ~f=field => {
+            let vacant =
+              switch (active()) {
+              | None => true
+              | Some(now) =>
+                Js.to_bool(now##contains((el :> Js.t(Dom.node))))
+              };
+            if (vacant
+                && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
+              Js.Unsafe.coerce(field)##focus(
+                Js.Unsafe.obj([|
+                  ("preventScroll", Js.Unsafe.inject(Js._true)),
+                |]),
+              );
+            };
+          },
         );
-      };
-    },
+        el;
+      },
   );
-  el;
 };
 
 /* MathML needs createElementNS, and a keyed list needs to preserve
@@ -811,6 +904,7 @@ let rec read_elem =
           ~parent: namespace,
           ~chosen: option(string => bool),
           ~label: option(Stdlib.Buffer.t),
+          ~key_again: string => unit,
           d: DHExp.t,
         )
         : option(Node.t) => {
@@ -825,11 +919,12 @@ let rec read_elem =
           && List.exists(others, ~f=file_type)
             ? others : others @ values,
           ~f=render_attr(~tag, dom),
-        );
+        )
+        @ drop_target(items);
       },
     );
   let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
-    let render = render_in(dom, ~parent, ~chosen, ~label);
+    let render = render_in(dom, ~parent, ~chosen, ~label, ~key_again);
     let+ kids = items(d);
     if (!keyed) {
       List.map(kids, ~f=render);
@@ -841,7 +936,9 @@ let rec read_elem =
           switch (str(k)) {
           | None => error_node(~parent, ~label)
           /* Only the first sibling with a given key owns that key. */
-          | Some(key) when Hash_set.mem(seen, key) => render(child)
+          | Some(key) when Hash_set.mem(seen, key) =>
+            key_again(key);
+            render(child);
           | Some(key) =>
             Hash_set.add(seen, key);
             with_key(key, render(child));
@@ -959,38 +1056,30 @@ and render_in =
       ~parent: namespace,
       ~chosen: option(string => bool),
       ~label: option(Stdlib.Buffer.t),
+      ~key_again: string => unit,
       d: DHExp.t,
     )
     : Node.t =>
-  switch (read_elem(dom, ~parent, ~chosen, ~label, d)) {
+  switch (read_elem(dom, ~parent, ~chosen, ~label, ~key_again, d)) {
   | Some(node) => node
   | None => error_node(~parent, ~label)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t =>
-  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, d);
-
-/* Whether a key event is aimed at a field whose text the user edits,
-   which has shortcuts of its own, as its undo. :read-write is exactly
-   those: no range, checkbox, button, submit, file or hidden input, and no
-   contenteditable=false. */
-let in_text_field = (evt): bool =>
-  Js_of_ocaml.Js.(
-    to_bool(
-      Unsafe.meth_call(
-        Unsafe.get(evt, "target"),
-        "matches",
-        [|
-          Unsafe.inject(
-            string(
-              "textarea:read-write, input:read-write, [contenteditable]:read-write",
-            ),
-          ),
-        |],
-      ),
-    )
-  );
+let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
+  /* One line for a drawing, however many keys are repeated in it. */
+  let logged = ref(false);
+  let key_again = key =>
+    if (! logged^) {
+      logged := true;
+      log(
+        "HazelDOM: two children in a Keyed have the key \""
+        ++ key
+        ++ "\"; what is typed into them can change places",
+      );
+    };
+  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, ~key_again, d);
+};
 
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
