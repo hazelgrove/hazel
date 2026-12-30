@@ -881,7 +881,6 @@ let attributes = (dom, ~ns=Html, tag, d) => {
 let rec read_elem =
         (dom: t, ~parent: parent, ~key_again: string => unit, d: DHExp.t)
         : option(drawing) => {
-  let attrs_of = (tag, d) => fst(attributes(dom, tag, d));
   let kids_of = (~keyed=false, ~parent, d) => {
     let render = render_in(dom, ~parent, ~key_again, ~root=false);
     let (kids, tail) = Unboxing.list_prefix(d);
@@ -894,19 +893,22 @@ let rec read_elem =
     let missing = () => free(mount(~root=false, error_node(~parent)));
     let row = d =>
       switch (Unboxing.read_pair(d)) {
-      | None => missing()
+      | None => [missing()]
       | Some((k, child)) =>
         switch (str(k)) {
-        | None => missing()
+        | None => [missing(), free(render(child))]
         | Some(key) when Hash_set.mem(seen, key) =>
           key_again(key);
-          free(render(child));
+          [free(render(child))];
         | Some(key) =>
           Hash_set.add(seen, key);
-          (":" ++ key, render(child));
+          [(":" ++ key, render(child))];
         }
       };
-    let nodes = List.map(kids, ~f=d => keyed ? row(d) : ("", render(d)));
+    let nodes =
+      keyed
+        ? List.concat_map(kids, ~f=row)
+        : List.map(kids, ~f=d => ("", render(d)));
     Option.is_some(tail) ? nodes @ [missing()] : nodes;
   };
   let* (name, arg) = constructor_of(d);
@@ -930,15 +932,28 @@ let rec read_elem =
     let ns = namespace_of(~parent=In(Html), tag);
     let (attrs, value) = attributes(dom, ~ns, tag, a);
     Some(element(~value, ns, tag, attrs, kids_of(~parent=In(ns), k)));
-  | (Option, Some(arg)) =>
+  | ((Option | TextArea) as control, Some(arg)) =>
     let* (a, s) = Unboxing.read_pair(arg);
-    let+ s = str(s);
-    plain(Node.option(~attrs=attrs_of("option", a), [Node.text(s)]));
-  | (TextArea, Some(arg)) =>
-    let* (a, s) = Unboxing.read_pair(arg);
-    let a = attrs_of("textarea", a);
-    let+ s = str(s);
-    element(~value=Some(Some(s)), Html, "textarea", a, []);
+    let option = Poly.equal(control, Option);
+    let tag = option ? "option" : "textarea";
+    let (attrs, value) = attributes(dom, tag, a);
+    let text = str(s);
+    let attrs = Option.is_some(text) ? attrs : [missing_attr, ...attrs];
+    if (option) {
+      Some(
+        plain(
+          Node.option(
+            ~attrs,
+            [Node.text(Option.value(text, ~default="?"))],
+          ),
+        ),
+      );
+    } else {
+      let contents =
+        Option.first_some(text, Option.join(value))
+        |> Option.value(~default="?");
+      Some(element(~value=Some(Some(contents)), Html, tag, attrs, []));
+    };
   | ((Custom | Keyed) as kind, Some(arg)) =>
     let keyed = Poly.equal(kind, Keyed);
     let* (tag, a, k) = Unboxing.read_triple(arg);

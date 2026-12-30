@@ -162,9 +162,9 @@ let rec map_html = (f, d) => {
     let keyed = pair =>
       switch (binary((key, d) => Some(E.tuple([key, child(d)])), pair)) {
       | Some(mapped) => mapped
-      | None =>
-        let part = name => call(E.builtin_fun(name), pair);
-        E.tuple([part("fst"), child(part("snd"))]);
+      /* One unreadable row is one gap. Projecting it into a key and
+         child would turn a single hole into two. */
+      | None => pair
       };
     let children = map_list(Fresh.Typ.prod([Fresh.Typ.string(), ty]), keyed);
     with_arg(ternary((tag, a, k) => node(children, [tag], a, k)));

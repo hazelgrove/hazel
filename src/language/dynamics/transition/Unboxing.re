@@ -300,10 +300,32 @@ let read_triple = d =>
   | None => None
   };
 
-/* Evaluation leaves a cons spine when its tail cannot be read. */
+/* Evaluation can leave a cons spine or a concatenation when its tail
+   cannot be read. Keep the unknown remainder intact for html_map. */
 let list_prefix = d => {
   let rec loop = (rev, d) =>
     switch (readable(d)) {
+    | Some({ term: ListConcat(left, right, ty), _ } as concat) =>
+      switch (read_data(ListLit, left)) {
+      | Some((xs, from)) =>
+        /* Apply the same element casts as Transition's ListConcat. */
+        loop(
+          List.rev_append(Ascriptions.cast_elements(xs, ~from, ty), rev),
+          right,
+        )
+      | None =>
+        let (known, tail) = loop(rev, left);
+        switch (tail) {
+        | Some(rest) => (
+            known,
+            Some({
+              ...concat,
+              term: Grammar.ListConcat(rest, right, ty),
+            }),
+          )
+        | None => loop(List.rev(known), right)
+        };
+      }
     | Some({ term: Cons(x, xs, _), _ }) => loop([x, ...rev], xs)
     | Some({ term: ListLit((xs, _)), _ }) => (
         List.rev_append(rev, xs),

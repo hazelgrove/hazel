@@ -201,6 +201,20 @@ let draw = (html: DHExp.t): string =>
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
   (
+    {|Keyed("div",[],[(?,Text("known")),("b",Text("ok"))])|},
+    "div(span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'known' 'ok')",
+  ),
+  (
+    {|TextArea([Id("known"),Value("x")],?)|},
+    "textarea[data-hazel-dom-error=?,id=known]{value=x}",
+  ),
+  ({|TextArea([],?)|}, "textarea[data-hazel-dom-error=?]{value=?}"),
+  ({|Option([Value("b")],?)|}, "option[data-hazel-dom-error=?,value=b]('?')"),
+  (
+    {|Div([OnClick(1)] @ ?, [Text("prefix")] @ ?)|},
+    "div[data-hazel-dom-error=?]('prefix' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?'))",
+  ),
+  (
     {|Input([Type("file"),Type("text"),Value("x")])|},
     "input[type=text]{value=x}",
   ),
@@ -821,6 +835,7 @@ let select_tests = {
   };
   List.map(
     [
+      ({|Select([Value("b")],[Option([Value("b")],?)])|}, 0, "b"),
       (
         {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
         1,
@@ -2564,13 +2579,15 @@ let mapping_laws = {
           List.map(items, ~f=item =>
             Stdlib.Random.State.int(state, 4) == 0 ? Exp.empty_hole() : item
           );
-        let list =
-          if (Stdlib.Random.State.int(state, 4) == 0) {
-            List.fold_right(items, ~init=Exp.empty_hole(), ~f=Exp.cons(~ty));
-          } else {
-            Exp.list_lit(~ty, items);
-          };
-        continue(list);
+        let choice = Stdlib.Random.State.int(state, 6);
+        if (choice == 0) {
+          continue(
+            List.fold_right(items, ~init=Exp.empty_hole(), ~f=Exp.cons(~ty)),
+          );
+        } else {
+          let list = continue(Exp.list_lit(~ty, items));
+          choice == 1 ? Exp.list_concat(~ty, list, Exp.empty_hole()) : list;
+        };
       /* Only the members of lists are replaced. */
       | _ => continue(e)
       };
@@ -2610,11 +2627,12 @@ let mapping_laws = {
               messages: List.map(delivery.messages, ~f=n => n + 3),
             }
           );
+        check(string, "drawn alike", tree, fst(mapped));
         check(
           bool,
-          "drawn alike",
+          "messages around gaps",
           true,
-          Poly.equal((tree, expected), mapped),
+          Poly.equal(expected, snd(mapped)),
         );
         true;
       },
@@ -2922,6 +2940,28 @@ let map_examples = {
       },
     );
   [
+    send(
+      {|Div([OnClick(1)] @ ?, [Text("prefix")] @ ?)|},
+      "click",
+      "1",
+      false,
+      false,
+    ),
+    send(
+      {|html_map(Div([OnClick(1)] @ ?, [Text("prefix")] @ ?),fun n -> 7)|},
+      "click",
+      "7",
+      false,
+      false,
+    ),
+    send(
+      {|html_map(TextArea([OnClick(3)],?),fun n -> n+1)|},
+      "click",
+      "4",
+      false,
+      false,
+    ),
+    send({|Option([OnClick(5)],?)|}, "click", "5", false, false),
     test_case(
       "html_map reads wrapped tuples as the renderer does",
       `Quick,
@@ -2952,6 +2992,19 @@ let map_examples = {
               Option.map(result, ~f=draw),
             );
           },
+        );
+      },
+    ),
+    test_case(
+      "a hole for a keyed row stays one hole under html_map",
+      `Quick,
+      () => {
+        let src = {|Keyed("div",[],[?,(?,Text("kept"))])|};
+        check(
+          string,
+          "same gaps",
+          draw(eval(src)),
+          draw(eval("html_map(" ++ src ++ ",fun n -> 7)")),
         );
       },
     ),
