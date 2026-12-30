@@ -93,6 +93,11 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
     | Atom(atom) => Atom.equal_cls(Atom.cls_of_t(atom), cls)
     | _ => false
     }
+  | List(elem_ty) =>
+    switch (Exp.strip_wrappers(v).term) {
+    | ListLit((es, _)) => List.for_all(es, ~f=has_type(_, elem_ty))
+    | _ => false
+    }
   | Prod(tys) =>
     switch (Exp.strip_wrappers(v).term) {
     | Tuple(es) =>
@@ -216,6 +221,17 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
       |> Option.all
       |> Option.map(~f=_ => false)
     };
+  | ListLit((es, _)) =>
+    switch (Exp.strip_wrappers(v').term) {
+    | ListLit((es', _)) when List.length(es) == List.length(es') =>
+      List.map2_exn(es, es', ~f=same_value(~holes))
+      |> Option.all
+      |> Option.map(~f=List.for_all(~f=Fn.id))
+    | _ =>
+      List.map(es, ~f=e => same_value(~holes, e, e))
+      |> Option.all
+      |> Option.map(~f=_ => false)
+    }
   | Constructor(name, _) when Ascriptions.is_nullary(Exp.strip_wrappers(v)) =>
     switch (Exp.strip_wrappers(v').term) {
     | Constructor(name', _) => Some(String.equal(name, name'))
@@ -485,8 +501,17 @@ let gives_the_same =
       | None => SaysNothing
       | Some(v') =>
         switch (same_value(~holes, v, v')) {
-        | None
         | Some(true) => Holds
+        | None =>
+          Fails(
+            Printf.sprintf(
+              "`%s` gives %s, but `%s` is stuck at %s",
+              src,
+              show(v),
+              src',
+              show(v'),
+            ),
+          )
         | Some(false) when except(v') => SaysNothing
         | Some(false) =>
           Fails(
@@ -1193,10 +1218,16 @@ let raw_function_lift: Gen.t(string) = {
 let raw_poly: Gen.t(string) = {
   let* es = entries;
   let* ty = type_near(~vars=["A"], es);
-  let* ty' = type_near(~vars=["A"], es);
+  let* compatible = Gen.bool;
+  let* ty' = compatible ? Gen.return(ty) : type_near(~vars=["A"], es);
   let* body = body(es);
+  let value_ty =
+    List.exists(es, ~f=((_, v)) => String.equal(v, "true"))
+      ? "Bool" : "Int";
   let* arg =
-    weighted([(1, "?"), (2, "Int"), (2, "Bool"), (2, "(a=Int)")]);
+    compatible
+      ? weighted([(3, value_ty), (2, "?")])
+      : weighted([(1, "?"), (2, "Int"), (2, "Bool"), (2, "(a=Int)")]);
   let f = Printf.sprintf("typfun A -> fun (x : %s) -> %s", ty, body);
   let to_poly = String.substr_replace_all(~pattern="A", ~with_="B");
   let* program =
@@ -1695,8 +1726,15 @@ let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
   | (Tuple(es), Some(Prod(tys))) =>
     List.length(es) != List.length(tys)
     || List.exists2_exn(es, tys, ~f=(e, ty) =>
-         is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))
+         !
+           TupleEntry.may_line_up(
+             TupleEntry.value_claim(e),
+             Typ.label_claim(ty),
+           )
+         || is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))
        )
+  | (ListLit((es, _)), Some(List(ty))) =>
+    List.exists(es, ~f=is_of_another_type(_, ty))
   /* no value, or nothing is known of it */
   | _ => false
   };
@@ -1764,6 +1802,7 @@ let two_ways: Gen.t(two_ways) = {
         String.concat(~sep=", ", names),
       ),
       Printf.sprintf("fun (t : %s) -> t", ty),
+      Printf.sprintf("(type S = + C%s in C)", ty),
     ]);
   /* The arguments: mostly those of the parameters, in some order */
   let* order =
@@ -2694,12 +2733,35 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
       | _ => tys
       },
     );
-  let* use =
+  let* (use_known, use_unknown) =
     pick([
-      Printf.sprintf("(v : %s)", ty),
-      Printf.sprintf("(let x : %s = v in x)", ty),
-      Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
-      Printf.sprintf("([v] : [%s])", ty),
+      (Printf.sprintf("(v : %s)", ty), Printf.sprintf("(v : %s)", ty)),
+      (
+        Printf.sprintf("(let x : %s = v in x)", ty),
+        Printf.sprintf("(let x : %s = v in x)", ty),
+      ),
+      (
+        Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+        Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+      ),
+      (
+        Printf.sprintf("([v] : [%s])", ty),
+        Printf.sprintf("([v] : [%s])", ty),
+      ),
+      (
+        Printf.sprintf("(let f = fun ([p : %s]) -> p in f([v]))", ty),
+        Printf.sprintf("(let f = fun ([p : %s]) -> p in (f : ?)([v]))", ty),
+      ),
+      (
+        Printf.sprintf(
+          "(let f = fun (xs : [%s], _ : Int) -> xs in f(_, 1)([v]))",
+          ty,
+        ),
+        Printf.sprintf(
+          "(let f = fun (xs : [%s], _ : Int) -> xs in (f(_, 1) : ?)([v]))",
+          ty,
+        ),
+      ),
     ]);
   let names = List.map(~f=fst);
   let sorted = es => List.sort(names(es), ~compare=String.compare);
@@ -2712,8 +2774,8 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
         )
       : es;
   Gen.return({
-    ...of_unknown_type(es, use),
-    known: of_unknown_type(in_order, use).known,
+    ...of_unknown_type(es, use_unknown),
+    known: of_unknown_type(in_order, use_known).known,
   });
 };
 
@@ -2785,7 +2847,9 @@ let matches_as_checked = ({ known, unknown, _ }): verdict =>
       );
     let default = parse_exp("(0, 7)");
     switch (result(known), finished(v)) {
-    | (_, None) => Holds
+    | (_, None) =>
+      shows_why(v) || stops_at_a_pattern(v)
+        ? Holds : fails("is stuck at " ++ show(v))
     | (None, Some(v)) =>
       Poly.equal(same_value(~holes=false, v, default), Some(true))
         ? Holds : fails("has errors")
@@ -3098,6 +3162,65 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
       )
     )
   );
+
+/* Projecting a label from a list of labeled tuples (including behind a type
+   alias or recursive row) agrees with projecting it from each element. */
+let list_column_projection: Gen.t((string, string)) = {
+  let* l = pick(["a", "b"]);
+  let* style = pick([`Plain, `Alias, `Recursive, `Unknown]);
+  let* n = pick([0, 1, 2]);
+  let rows =
+    switch (style) {
+    | `Recursive =>
+      List.init(n, ~f=i => Printf.sprintf("(a=%d, b=[])", i + 1))
+    | `Plain
+    | `Alias
+    | `Unknown =>
+      List.init(n, ~f=i => Printf.sprintf("(a=%d, b=%b)", i + 1, i % 2 == 0))
+    };
+  let list_src = "[" ++ String.concat(~sep=", ", rows) ++ "]";
+  let expected_list =
+    "["
+    ++ String.concat(
+         ~sep=", ",
+         List.map(rows, ~f=r => Printf.sprintf("(%s).%s", r, l)),
+       )
+    ++ "]";
+  let (decl, ty) =
+    switch (style) {
+    | `Plain => ("", "[(a=Int, b=Bool)]")
+    | `Alias => ("type Row = (a=Int, b=Bool) in ", "[Row]")
+    | `Recursive => ("type Row = (a=Int, b=[Row]) in ", "[Row]")
+    | `Unknown => ("", "?")
+    };
+  let col_src =
+    Printf.sprintf("%slet xs : %s = %s in xs.%s", decl, ty, list_src, l);
+  let elem_src = Printf.sprintf("%s%s", decl, expected_list);
+  Gen.return((col_src, elem_src));
+};
+
+/* Converting an all-labeled tuple to label-value pairs and back yields the
+   same tuple, whether its type is known or unknown. */
+let lvs_round_trip: Gen.t((string, string)) = {
+  let* n = pick([1, 2, 3]);
+  let* names = Gen.shuffle_list(["a", "b", "c"]);
+  let picked = List.take(names, n);
+  let* vals =
+    Gen.list_size(Gen.return(n), pick(["1", "2", "true", "false"]));
+  let tuple =
+    "("
+    ++ String.concat(
+         ~sep=", ",
+         List.map2_exn(picked, vals, ~f=(l, v) => l ++ "=" ++ v),
+       )
+    ++ ")";
+  let* hidden = Gen.bool;
+  let round_trip =
+    hidden
+      ? Printf.sprintf("let t : ? = %s in from_lvs(to_lvs(t))", tuple)
+      : Printf.sprintf("from_lvs(to_lvs(%s))", tuple);
+  Gen.return((round_trip, tuple));
+};
 
 let tests = (
   "LabelSoundness",
@@ -3508,6 +3631,27 @@ let tests = (
       shows_label(src)
       || String.exists(src, ~f=c => Char.equal(c, '`') || Char.equal(c, '{'))
         ? SaysNothing : plainness(src)
+    ),
+    law(
+      "Column projection on a list of labeled tuples matches element projection",
+      ~count=160,
+      ~enough=120,
+      ~print=((col, elem)) => col ++ " and " ++ elem,
+      list_column_projection,
+      ((col, elem)) =>
+        switch (soundness(col)) {
+        | Fails(_) as f => f
+        | SaysNothing
+        | Holds => gives_the_same(col, elem)
+        },
+    ),
+    law(
+      "from_lvs of to_lvs gives back the same labeled tuple",
+      ~count=160,
+      ~enough=160,
+      ~print=((rt, orig)) => rt ++ " and " ++ orig,
+      lvs_round_trip,
+      ((rt, orig)) => gives_the_same(rt, orig),
     ),
   ])
   @ [
