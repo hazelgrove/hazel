@@ -461,6 +461,25 @@ let curated = [
       };
     },
   ),
+  test_case(
+    "ApplyCompletion(All) on a witness keeps the caret at the completion site",
+    `Quick,
+    () => {
+      let z =
+        type_string(Zipper.init(), "let a = 1 in let b = 2 in let x = 1 i");
+      switch (go(z, ApplyCompletion(All))) {
+      | Error(e) =>
+        fail("ApplyCompletion(All) failed: " ++ Action.Failure.show(e))
+      | Ok(z') =>
+        check(
+          string,
+          "caret stays before completed in",
+          "let a = 1 in let b = 2 in let x = 1 ¦in?",
+          Test_Editing.printer(z'),
+        )
+      };
+    },
+  ),
 ];
 
 /* Random editor-reachable states (the roundtrip fuzzer's action
