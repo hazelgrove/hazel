@@ -842,16 +842,22 @@ let signature_module_item =
    distinguishable from "not reachable at all". */
 /* Folds `f` over every doc decision the corpus produces, with every form of
    every reached group selected in turn. */
+let corpus_docs: Lazy.t(list((Id.Map.t(Info.t), ET.doc))) =
+  lazy(
+    corpus
+    |> List.concat_map(~f=((_name, src)) => {
+         let info_map = info_map_of(src);
+         Id.Map.fold(
+           info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+           List.map(~f=d => (info_map, d), swept_docs(info)) @ acc
+         );
+       })
+  );
+
 let over_corpus_docs =
     (f: (Id.Map.t(Info.t), ET.doc) => list('a)): list('a) =>
-  corpus
-  |> List.concat_map(~f=((_name, src)) => {
-       let info_map = info_map_of(src);
-       Id.Map.fold(
-         info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
-         List.concat_map(~f=f(info_map), swept_docs(info)) @ acc
-       );
-     });
+  Lazy.force(corpus_docs)
+  |> List.concat_map(~f=((info_map, d)) => f(info_map, d));
 
 let reached_groups = () =>
   over_corpus_docs((_info_map, d: ET.doc) =>
@@ -1013,6 +1019,149 @@ let pairing_case =
       over_corpus_docs(stray_colorings)
       |> List.dedup_and_sort(~compare=Poly.compare),
     )
+  );
+
+/* Every piece in a form's syntactic form has a distinct piece ID. */
+let syntactic_form_ids_are_distinct = (_info_map, d: ET.doc): list(string) => {
+  let ids = Segment.ids(d.form.syntactic_form);
+  let unique = List.dedup_and_sort(ids, ~compare=Id.compare);
+  List.length(ids) == List.length(unique)
+    ? []
+    : [
+      Web.ExplainThisForm.show_form_id(d.form.id)
+      ++ " reuses a piece ID inside its syntactic_form",
+    ];
+};
+
+/* Every user-term ID in a form's colorings is linked in its explanation so the
+   syntactic form and explanation highlight the same subterms. */
+let every_colored_term_is_linked = (info_map, d: ET.doc): list(string) => {
+  let (color_map, _) =
+    ET.mk_translation(~globals, ~inject=_ => (), d.explanation) |> snd;
+  d.colorings
+  |> List.filter(~f=((_sf_id, code_id)) => !Id.Map.mem(color_map, code_id))
+  |> List.map(~f=((_sf_id, code_id)) =>
+       Web.ExplainThisForm.show_form_id(d.form.id)
+       ++ " colors "
+       ++ canonical_id(info_map, code_id)
+       ++ " without linking it in the explanation"
+     );
+};
+
+/* Every form in a multi-form group anchors a non-empty specificity menu entry
+   on a piece inside its own syntactic form. */
+let multi_form_groups_have_anchored_expanders =
+    (_info_map, d: ET.doc): list(string) =>
+  List.length(d.group.forms) < 2
+    ? []
+    : (
+      switch (d.form.expandable_id) {
+      | None => [
+          Web.ExplainThisForm.show_form_id(d.form.id)
+          ++ " has no expandable_id in multi-form group "
+          ++ Web.ExplainThisForm.show_group_id(d.group.id),
+        ]
+      | Some((anchor, seg)) =>
+        let sf_ids = Segment.ids(d.form.syntactic_form);
+        let errs =
+          (
+            List.mem(sf_ids, anchor, ~equal=Id.equal)
+              ? []
+              : [
+                Web.ExplainThisForm.show_form_id(d.form.id)
+                ++ " expandable_id anchor is not in its syntactic_form",
+              ]
+          )
+          @ (
+            List.is_empty(seg)
+              ? [
+                Web.ExplainThisForm.show_form_id(d.form.id)
+                ++ " expandable_id menu segment is empty",
+              ]
+              : []
+          );
+        errs;
+      }
+    );
+
+let form_integrity_cases = [
+  Alcotest.test_case(
+    "form integrity (distinct piece IDs, linked colorings, anchored expanders)",
+    `Quick,
+    () => {
+      let check_all = (info_map, d) =>
+        syntactic_form_ids_are_distinct(info_map, d)
+        @ every_colored_term_is_linked(info_map, d)
+        @ multi_form_groups_have_anchored_expanders(info_map, d);
+      Alcotest.(check(list(string)))(
+        "form integrity violations",
+        [],
+        over_corpus_docs(check_all)
+        |> List.dedup_and_sort(~compare=String.compare),
+      );
+    },
+  ),
+];
+
+/* LabelTerm accepts any non-empty label token (including operators and keywords)
+   without raising. */
+let label_term_accepts_any_token = (name: string): bool => {
+  let g = Web.LabelTerm.labels(name);
+  !List.is_empty(g.forms);
+};
+
+/* String pattern explanations preserve the exact quoted literal inside a
+   rendered Markdown code span for any string, including empty strings and
+   backticks. */
+let string_pattern_preserves_quoted_literal = (s: string): bool => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let id = Id.mk_str("q");
+  let expected = Token.string_quote(s);
+  let forms = [
+    List.hd_exn(Web.TerminalPat.strlit(s).forms),
+    List.hd_exn(
+      Web.FunctionExp.functions_str(~pat_id=id, ~body_id=id, ~s).forms,
+    ),
+    List.hd_exn(
+      Web.LetExp.lets_str(~def_id=id, ~pat_id=id, ~s, ~body_id=id).forms,
+    ),
+  ];
+  List.for_all(forms, ~f=(f: Web.ExplainThisForm.form) => {
+    let text =
+      ET.mk_explanation(
+        ~globals,
+        ~inject=_ => Ui_effect.Ignore,
+        f.id,
+        f.id,
+        f.explanation,
+        docs,
+      )
+      |> fst
+      |> H.unsafe_convert_exn
+      |> H.inner_text;
+    String.is_substring(text, ~substring=expected);
+  });
+};
+
+let gen_tricky_token =
+  QCheck.Gen.(
+    oneof([
+      oneof_list(["+", "-", "->", "=", "::", "let", "fun", "in", "end", "..."]),
+      string_size(
+        int_range(0, 12),
+        ~gen=oneof_list(['a', '1', '`', '*', '_', ' ', '"', '+']),
+      ),
+    ])
+  );
+
+let qcheck_labels_and_string_patterns =
+  QCheck.Test.make(
+    ~name="label_term_accepts_any_token and string_pattern_preserves_quoted_literal",
+    ~count=100,
+    QCheck.make(~print=Printf.sprintf("%S"), gen_tricky_token),
+    s =>
+    (String.is_empty(s) || String.contains(s, '`') || label_term_accepts_any_token(s))
+    && string_pattern_preserves_quoted_literal(s)
   );
 
 let golden_case = ((name, src)) =>
@@ -2532,22 +2681,13 @@ let fun_and_let_invalid_pat = () => {
 };
 
 let deferred_ap_unique_piece_ids = () => {
-  let rec piece_ids = (seg: Segment.t) =>
-    List.concat_map(seg, ~f=p =>
-      switch (p) {
-      | Piece.Tile(t) => [t.id, ...List.concat_map(t.children, ~f=piece_ids)]
-      | Grout(g) => [g.id]
-      | Secondary(s) => [s.id]
-      | Projector(pr) => [pr.id, ...piece_ids([pr.syntax])]
-      }
-    );
   let id = Id.mk_str("d");
   let form =
     List.hd_exn(
       Web.AppExp.deferredaps(~x_id=id, ~supplied_id=id, ~deferred_id=id).
         forms,
     );
-  let ids = piece_ids(form.syntactic_form);
+  let ids = Segment.ids(form.syntactic_form);
   let unique_ids = List.dedup_and_sort(ids, ~compare=Id.compare);
   Alcotest.(check(int))(
     "DeferredApExp syntactic_form has distinct piece IDs",
@@ -2817,9 +2957,14 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
-    parameterized_types_vdom_case,
-    invalid_type_name,
-    signature_module_item,
-    ...type_name_cases @ List.map(~f=golden_case, corpus),
+    ...form_integrity_cases
+    @ [
+      QCheck_alcotest.to_alcotest(qcheck_labels_and_string_patterns),
+      parameterized_types_vdom_case,
+      invalid_type_name,
+      signature_module_item,
+    ]
+    @ type_name_cases
+    @ List.map(~f=golden_case, corpus),
   ],
 );
