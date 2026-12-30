@@ -64,12 +64,15 @@ let edits = (st): edit => {
     | `Shadowed =>
       /* Both uses read the same spelling and model. Only the first reads
          the edited definition. The inner expansion doubles a model <= 20,
-         so the last two digits isolate its answer across edit and undo. */
-      let inner = def(~name, "outside * 100 + " ++ call);
+         so a radix above 40 separates the answers. Keep it outside both
+         literal ranges so editing expand cannot also rewrite the body. */
+      let radix = 1000;
+      let inner =
+        def(~name, Printf.sprintf("outside * %d + %s", radix, call));
       let body = "let outside = " ++ call ++ " in " ++ inner;
       (
         def(~name, ~expand, body),
-        (n => value(model, n) * 100 + model * 2),
+        (n => value(model, n) * radix + model * 2),
         false,
       );
     | `Downstream =>
