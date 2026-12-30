@@ -626,6 +626,16 @@ let prop_no_subtyping = (~limit=?, ~equal, pre, s, t) => {
   );
 };
 
+/* Law 6b: Nor is there subtyping where the module has a name: it shows a type that
+   the parameter hides, or has a member that it does not list. */
+let prop_no_subtyping_at_a_name = (~limit=?, ~equal, pre, s, t) => {
+  let source =
+    fmt("%sfun (m : %s) -> fun (takes : (%s) -> Int) -> takes(m)", pre, s, t);
+  equal
+    ? ignore(accept(~property="a name as an argument", ~limit?, source))
+    : refuse(~property="a name as an argument", source);
+};
+
 /* Law 7: A name for a module, and nothing else, changes no verdict and no type:
    neither for the function of a call nor for its argument. */
 let prop_named_module = (~limit=?, pre, client, f, arg) => {
@@ -2739,6 +2749,11 @@ let gen_wider_pair: Gen.t(typ_pair) = rs => {
           "{ type T; let x : T }",
         ),
         (
+          "a second type that is the first",
+          fmt("{ type T; type U = T; let x : (T, U, %s) }", ty),
+          fmt("{ type T; type U; let x : (T, U, %s) }", ty),
+        ),
+        (
           "a submodule's member more",
           fmt("{ module M : { let x : %s; let y : Int } }", ty),
           fmt("{ module M : { let x : %s } }", ty),
@@ -3083,6 +3098,7 @@ let law_no_subtyping = {
     ),
     ((equal, p)) => {
       prop_no_subtyping(~limit, ~equal, p.pre, p.s, p.t);
+      prop_no_subtyping_at_a_name(~limit, ~equal, p.pre, p.s, p.t);
       equal ? reach_pair(p) : QuickAndSlow.reach(wider);
       true;
     },

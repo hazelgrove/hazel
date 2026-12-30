@@ -189,6 +189,7 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
           ana,
           syn: own.syn_ty,
           written_size,
+          is_undecided: false,
         }),
       ],
     );

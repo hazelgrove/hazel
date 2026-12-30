@@ -1071,6 +1071,7 @@ let tests = (
                     ana: { term: Var(ana_var), _ },
                     syn: { term: Atom(String), _ },
                     written_size: None,
+                    is_undecided: false,
                   }),
                 ],
               _,

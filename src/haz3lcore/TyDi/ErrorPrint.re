@@ -452,7 +452,14 @@ let type_member_mismatch_string = (~ctx, name, ~expected, ~actual) =>
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
 let expectation_message =
-    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
+    (
+      ~written_size=?,
+      ~is_undecided=false,
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~syn: Typ.t,
+    )
+    : string =>
   switch (
     LabeledTupleStaticsHelpers.shape_mismatch_message(
       ~written_size?,
@@ -462,7 +469,7 @@ let expectation_message =
     )
   ) {
   | Some(parts) => string_of_parts(ctx, parts)
-  | None when is_stopped(ctx, [ana, syn]) => comparison_stopped
+  | None when is_undecided || is_stopped(ctx, [ana, syn]) => comparison_stopped
   | None =>
     /* Without a signature to compare to, either arm of a conditional
        can supply this unexpected module. There is no preferred order.
@@ -561,8 +568,8 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | ExpectationMismatch({ ana, syn, written_size }) =>
-    expectation_message(~written_size?, ctx, ~ana, ~syn)
+  | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
+    expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
     ++ Option.value(signature_hint(ctx, ~ana, ~syn), ~default="")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
@@ -866,8 +873,8 @@ let typ_mark_string =
       expected == 1 ? "" : "s",
       actual,
     )
-  | ExpectationMismatch({ ana, syn, written_size }) =>
-    expectation_message(~written_size?, ctx, ~ana, ~syn)
+  | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
+    expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
   | BadLabel(_) => "Invalid label"
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */

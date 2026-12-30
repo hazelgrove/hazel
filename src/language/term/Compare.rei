@@ -37,7 +37,9 @@ type fit =
       values: list((string, fit)),
       others_fit: bool,
     })
-  | Misfit;
+  | Misfit
+  /* Nothing was found that does not fit, up to the limit. */
+  | Undecided;
 let does_fit: fit => bool;
 
 /* Whether a thing of the first type, of which this is known, fits the second: as an

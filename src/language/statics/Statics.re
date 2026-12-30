@@ -984,22 +984,27 @@ and uexp_to_info_map_core =
     /* It can still fit by what is known of it and by its parts. Then it is one of
        ana from here on, in the elaboration too. */
     let fit = fit_at(~known, ~leaves_out, ~ctx, ~ana);
-    let coerced =
+    let (coerced, is_undecided) =
       switch (met) {
-      | Some(_) => None
+      | Some(_) => (None, false)
       | None =>
-        let fit = fit(elab_syn_ty);
-        Option.some_if(
-          Compare.does_fit(fit),
-          ModuleHelpers.at_expected(
-            ~keep_definitions=false,
-            ~self=?Path.here(ctx, known),
-            ctx,
-            fit,
-            ~ana,
-            elab_syn_ty,
-          ),
-        );
+        switch (fit(elab_syn_ty)) {
+        | Undecided => (None, true)
+        | fit => (
+            Option.some_if(
+              Compare.does_fit(fit),
+              ModuleHelpers.at_expected(
+                ~keep_definitions=false,
+                ~self=?Path.here(ctx, known),
+                ctx,
+                fit,
+                ~ana,
+                elab_syn_ty,
+              ),
+            ),
+            false,
+          )
+        }
       };
     let (casts, elab_syn_ty, syn_ty, met) =
       switch (coerced) {
@@ -1038,7 +1043,13 @@ and uexp_to_info_map_core =
        casts at unknown types erase its members. */
     let found = reported(syn_ty);
     let mismatch =
-      expectation_mismatch_mark(~written_size?, ~met, ana, found);
+      expectation_mismatch_mark(
+        ~written_size?,
+        ~is_undecided,
+        ~met,
+        ana,
+        found,
+      );
     let marks =
       switch (mismatch) {
       | None => marks
@@ -2190,6 +2201,7 @@ and uexp_to_info_map_core =
               ana,
               syn,
               written_size: Some(List.length(entries)),
+              is_undecided: false,
             }),
           ],
         );
@@ -4041,6 +4053,7 @@ and uexp_to_info_map_core =
                     ana: ty_in,
                     syn,
                     written_size: None,
+                    is_undecided: false,
                   }),
                 ]
               | None =>
@@ -4059,6 +4072,7 @@ and uexp_to_info_map_core =
                         )
                         |> Typ.temp,
                       written_size: None,
+                      is_undecided: false,
                     }),
                   ]
                   : []
@@ -6422,6 +6436,7 @@ and upat_to_info_map =
               ana,
               syn: entry.syn_ty,
               written_size: Some(List.length(entries)),
+              is_undecided: false,
             }),
             (),
           );

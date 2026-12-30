@@ -2145,6 +2145,7 @@ let labeled_tuple_additional_error = {
                     ])
                   ),
                 written_size: Some(2),
+                is_undecided: false,
               }),
             ]),
           )

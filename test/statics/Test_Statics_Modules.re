@@ -5060,6 +5060,7 @@ let test_sig_let_name =
           ana: bool,
           syn: int,
           written_size: None,
+          is_undecided: false,
         });
       List.iter(
         [

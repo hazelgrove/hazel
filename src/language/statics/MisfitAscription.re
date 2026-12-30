@@ -331,6 +331,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
           part,
           [
             ExpectationMismatch({
+              is_undecided: false,
               ana,
               syn:
                 Typ.strip_wrappers(part)

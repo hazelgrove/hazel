@@ -195,6 +195,7 @@ let d = D(true) in
             ana: Atom(Int) |> Typ.temp,
             syn: Atom(Bool) |> Typ.temp,
             written_size: None,
+            is_undecided: false,
           }),
         ],
         {|let c : Option(Int) = Some(true) in c|},

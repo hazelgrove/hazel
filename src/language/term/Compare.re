@@ -518,7 +518,8 @@ type fit =
       values: list((string, fit)),
       others_fit: bool,
     })
-  | Misfit;
+  | Misfit
+  | Undecided;
 
 let rec does_fit =
   fun
@@ -526,15 +527,25 @@ let rec does_fit =
   | Entries(fits) => List.for_all(fits, ~f=does_fit)
   | Members({ values, others_fit }) =>
     others_fit && List.for_all(values, ~f=((_, fit)) => does_fit(fit))
-  | Misfit => false;
+  | Misfit
+  | Undecided => false;
+
+/* What [fits] has found of two things so far. */
+type finding = {mutable is: found}
+and found =
+  | Settled(fit)
+  | Of_entries(list(finding))
+  | Of_members(list((string, finding)), bool);
 
 /* RULE (the page, §5). `σ` fits `ρ`, for a thing of type σ of which something is
    known. If `σ ~ ρ`, every `@` forgotten, it fits. If not, by parts: a tuple
    against a tuple; `Σ` without a path against `Σ′`, where the types agree as in
    §4 at a new `ζ`; and `Σ@P` against `Σ′`, both read at `P`: the same names, where
    one that is missing is done at a hole; for `T(ā) = τ′` of `Σ′`, `P.T(ā) ~ τ′`;
-   for an abstract `T` of `Σ′`, `P.T(ā)` is abstract and `P`'s own, `P′.T(ā)` with
-   `P′ ≡ P`; and `m`'s type fits `m`'s, at `P.m`.
+   for an abstract `T` of `Σ′`, `P.T(ā)` is abstract and `P`'s own `T`, `P′.T(ā)`
+   with `P′ ≡ P`; and `m`'s type fits `m`'s, at `P.m`. So where `Σ` says
+   `type U = T`, no abstract `U` is met: that they are one is not hidden by passing
+   the module on, only by a signature that is written at it.
 
    [seal]: the same, but `Σ` may have more members, and an abstract `T` takes any
    definition of its arity. `Σ′` is read at the definitions of `Σ` here.
@@ -542,9 +553,10 @@ let rec does_fit =
    In both, a name of `Σ′` is read with what is known of the parts of `Σ`, so
    `{ module I = A; let x = A.x }` has an `x : I.T`.
 
-   Coming back to a signature counts for the limit, as it is at a longer path each
-   time. A thing that is not all of its type's finite parts is none that fits: a
-   seal takes finitely many members away.
+   What is still to be looked at is in a queue, outer parts first. Where the types
+   of two signatures do not fit, or a member is missing, nothing below can make them
+   fit, and it is not gone into. Coming back to a signature counts for the limit, as
+   it is at a longer path each time.
 
    [holes]: those of the module itself, where it is written out. */
 let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
@@ -584,11 +596,12 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       };
     | (Closure(_) | Made(_) | Unknown_type(_), _) => ()
     };
-  /* Whether a definition is a type of [p]'s own that it hides, by any name. */
-  let is_own = (p, n, definition) => {
+  /* Whether a definition is [p]'s own hidden type of this name. */
+  let is_own = (p, name, n, definition) => {
     let is_hidden_at_p =
       fun
-      | Hidden(q, _) => is_yes(Paths(p, q))
+      | Hidden(q, its_name) =>
+        String.equal(name, its_name) && is_yes(Paths(p, q))
       | _ => false;
     switch (head_of(s, definition)) {
     | Abs(Some(m), body, env) when n == m =>
@@ -622,52 +635,47 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     | _ => false
     };
   };
-  let rec fit = (~holes, p, a, b) =>
+  let queue = Queue.create();
+  let found = ref([]);
+  /* What is found of a part, now or when it is its turn. [go_on]: whether it is of
+     use to look at its parts. */
+  let look_at = (~go_on=true, ~holes=Sig.no_holes, p, a, b) => {
+    let finding = { is: Settled(Misfit) };
     switch (run(s, Types(Consistent, a, b))) {
-    | Yes => As_it_is
-    | No => by_parts(~holes, p, a, b)
+    | Yes => finding.is = Settled(As_it_is)
+    | No when go_on => Queue.enqueue(queue, (finding, holes, p, a, b))
+    | No => ()
     /* No difference was found up to the limit. By parts the same is asked, at a
-       path, and it would be stopped there too, once for each level. */
-    | Stopped =>
-      returned := max_heads;
-      Misfit;
-    }
-  and by_parts = (~holes, p, a, b) => {
-    comes_back(a, b);
-    switch (head_of(s, a), head_of(s, b)) {
-    | _ when returned^ >= max_heads => Misfit
-    | (Prod(xs), Prod(ys)) =>
-      let (xs, ys) = (Lazy.force(xs.entries), Lazy.force(ys.entries));
-      switch (
-        TupleEntry.line_up_all(
-          List.map(xs, ~f=claim),
-          List.map(ys, ~f=claim),
-        )
-      ) {
-      | Misfit => Misfit
-      | Fit(_)
-      | MayFit(_) =>
-        List.map2_exn(
-          xs, ys, ~f=(x: Part.entry(value), y: Part.entry(value)) =>
-          (TupleEntry.value(x.value), TupleEntry.value(y.value))
-        )
-        |> List.mapi(~f=(i, (a, b)) =>
-             fit(
-               ~holes=Sig.no_holes,
-               at_new(Known.entry(p.about, i), a),
-               a,
-               b,
-             )
-           )
-        |> (fits => Entries(fits))
-      };
-    | (Sig(x, env1), Sig(y, env2)) =>
-      members(~holes, p, (x, env1), b, (y, env2))
-    /* Nothing else has a module as its part. */
-    | _ => Misfit
+       path, and it would be stopped there too. */
+    | Stopped => finding.is = Settled(Undecided)
     };
-  }
-  and members = (~holes, p, (x, env1), b, (y, env2)) => {
+    found := [finding, ...found^];
+    finding;
+  };
+  let by_entries = (p, xs: Part.tuple(value), ys: Part.tuple(value)) => {
+    let (xs, ys) = (Lazy.force(xs.entries), Lazy.force(ys.entries));
+    switch (
+      TupleEntry.line_up_all(List.map(xs, ~f=claim), List.map(ys, ~f=claim))
+    ) {
+    | Misfit => Settled(Misfit)
+    | Fit(_)
+    | MayFit(_) =>
+      Of_entries(
+        List.mapi(
+          List.zip_exn(xs, ys),
+          ~f=(i, (x: Part.entry(value), y: Part.entry(value))) => {
+            let (a, b) = (
+              TupleEntry.value(x.value),
+              TupleEntry.value(y.value),
+            );
+            look_at(at_new(Known.entry(p.about, i), a), a, b);
+          },
+        ),
+      )
+    };
+  };
+  let by_members =
+      (~holes, p, (x: Part.signature, env1), b, (y: Part.signature, env2)) => {
     let read = (p, part: Part.t, env) =>
       value(s, part, List.is_empty(part.around) ? [] : [Self(p), ...env]);
     let of_a = part => read(p, part, env1);
@@ -698,7 +706,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
               kind(s, definition),
               TypKind.of_param_count(n),
             )
-          : is_a_path(p) && is_own(p, n, definition);
+          : is_a_path(p) && is_own(p, name, n, definition);
       | (Abstract(_), Manifest(u)) =>
         let expected = of_b(body(u));
         is_a_path(p)
@@ -709,8 +717,8 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       | (Value(_), _)
       | (_, Value(_)) => Part.impossible("a value and a type by one name")
       };
-    let found =
-      List.map(
+    let (values, others) =
+      List.partition_map(
         by_name(in_one_order(x.members), in_one_order(y.members)),
         ~f=((name, found)) => {
           let name = String.drop_prefix(name, 1);
@@ -718,25 +726,76 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
           | `Left(member) => Either.Second(seal || covers(y.holes, member))
           | `Right(member) =>
             Second(covers(x.holes, member) || covers(holes, member))
-          | `Both(Part.Value(t), Part.Value(u)) =>
-            let (a, b) = (of_a(t), of_b(u));
-            First((
-              name,
-              fit(~holes=Sig.no_holes, field(s, p, name), a, b),
-            ));
+          | `Both(Part.Value(t), Part.Value(u)) => First((name, t, u))
           | `Both(x, y) => Second(type_fits(name, x, y))
           };
         },
       );
-    let (values, others) = List.partition_map(found, ~f=Fn.id);
-    Members({
-      values,
-      others_fit: List.for_all(others, ~f=Fn.id),
-    });
+    let others_fit = List.for_all(others, ~f=Fn.id);
+    Of_members(
+      List.map(values, ~f=((name, t, u)) =>
+        (
+          name,
+          look_at(~go_on=others_fit, field(s, p, name), of_a(t), of_b(u)),
+        )
+      ),
+      others_fit,
+    );
   };
+  let rec go = () =>
+    switch (Queue.dequeue(queue)) {
+    | None => ()
+    | Some((finding, holes, p, a, b)) =>
+      comes_back(a, b);
+      finding.is =
+        returned^ >= max_heads
+          ? Settled(Undecided)
+          : (
+            switch (head_of(s, a), head_of(s, b)) {
+            | (Prod(xs), Prod(ys)) => by_entries(p, xs, ys)
+            | (Sig(x, env1), Sig(y, env2)) =>
+              by_members(~holes, p, (x, env1), b, (y, env2))
+            /* Nothing else has a module as its part. */
+            | _ => Settled(Misfit)
+            }
+          );
+      go();
+    };
   let (a, b) = (of_typ(s, a), of_typ(s, b));
-  let found = fit(~holes, at_new(known, a), a, b);
-  returned^ >= max_heads ? Misfit : found;
+  let whole = look_at(~holes, at_new(known, a), a, b);
+  go();
+  /* A part was found after what it is a part of. So each is settled before that is
+     asked for, however deep they are. */
+  let settled = finding =>
+    switch (finding.is) {
+    | Settled(fit) => fit
+    | Of_entries(_)
+    | Of_members(_) => Misfit
+    };
+  let differs = ref(false);
+  let is_undecided = ref(false);
+  List.iter(found^, ~f=finding =>
+    switch (finding.is) {
+    | Settled(As_it_is) => ()
+    | Settled(Undecided) => is_undecided := true
+    | Settled(_) => differs := true
+    | Of_entries(parts) =>
+      finding.is = Settled(Entries(List.map(parts, ~f=settled)))
+    | Of_members(values, others_fit) =>
+      if (!others_fit) {
+        differs := true;
+      };
+      finding.is =
+        Settled(
+          Members({
+            values: List.map(values, ~f=((x, part)) => (x, settled(part))),
+            others_fit,
+          }),
+        );
+    }
+  );
+  /* A difference is one, whatever was not looked at. */
+  ! is_undecided^ ? settled(whole) : differs^ ? Misfit : Undecided;
 };
 
 /* The one form of the question whether two types are consistent, and what the

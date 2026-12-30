@@ -302,7 +302,7 @@ let core_mark_err_view =
     )
     |> Option.map(~f=parts_view(~view_type));
   let expectation_view =
-      (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
+      (~written_size: option(int), ~is_undecided, ~ana: Typ.t, ~syn: Typ.t) =>
     switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
     | (Some(message), _, _) =>
       message @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
@@ -313,7 +313,8 @@ let core_mark_err_view =
           label_view(an_label),
         ]),
       ]
-    | (None, _, _) when Haz3lcore.ErrorPrint.is_stopped(ctx, [ana, syn]) => [
+    | (None, _, _)
+        when is_undecided || Haz3lcore.ErrorPrint.is_stopped(ctx, [ana, syn]) => [
         text(Haz3lcore.ErrorPrint.comparison_stopped),
       ]
     | (None, _, _) =>
@@ -360,8 +361,8 @@ let core_mark_err_view =
     | DuplicateLabel(name, _) => duplicate_label_view(name)
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
-    | ExpectationMismatch({ ana, syn, written_size }) =>
-      expectation_view(~written_size, ~ana, ~syn)
+    | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
+      expectation_view(~written_size, ~is_undecided, ~ana, ~syn)
       @ List.map(
           Option.to_list(
             Haz3lcore.ErrorPrint.signature_hint(ctx, ~ana, ~syn),
@@ -397,7 +398,13 @@ let core_mark_err_view =
           ]
         /* Only a label has a message of its own. The general one shows the
            two types, whatever their forms. */
-        | _ => expectation_view(~written_size=None, ~ana, ~syn)
+        | _ =>
+          expectation_view(
+            ~written_size=None,
+            ~is_undecided=false,
+            ~ana,
+            ~syn,
+          )
         }
       };
     | ExpectedSignatureName => [
@@ -850,7 +857,8 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
       text("Malformed label: "),
       view_any(~globals, label),
     ]
-  | ExpectationMismatch({ ana, syn, written_size }) =>
+  /* Not of a type that is written: it is no module. */
+  | ExpectationMismatch({ ana, syn, written_size, is_undecided: _ }) =>
     switch (
       LabeledTupleStaticsHelpers.shape_mismatch_message(
         ~written_size?,

@@ -1413,7 +1413,13 @@ let syn_ana_ok_common =
   };
 
 let expectation_mismatch_mark =
-    (~written_size=?, ~met: option(Typ.t), ana: Typ.t, elab_syn_ty: Typ.t)
+    (
+      ~written_size=?,
+      ~is_undecided=false,
+      ~met: option(Typ.t),
+      ana: Typ.t,
+      elab_syn_ty: Typ.t,
+    )
     : option(Mark.t) =>
   switch (met) {
   | Some(_) => None
@@ -1423,6 +1429,7 @@ let expectation_mismatch_mark =
         ana: expected_in_message(ana, elab_syn_ty),
         syn: elab_syn_ty,
         written_size,
+        is_undecided,
       }),
     )
   };

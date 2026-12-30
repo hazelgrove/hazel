@@ -90,6 +90,8 @@ type t =
       syn: Typ.t,
       /* How many entries the marked tuple is written with, if it is one */
       written_size: option(int),
+      /* No difference was found, up to the limit (Compare.fits). */
+      is_undecided: bool,
     })
   | ModuleTypeMemberMismatch({
       name: Var.t,

@@ -85,7 +85,14 @@ let settled_typ: (~met: option(Typ.t), Typ.t, Typ.t) => Typ.t;
 let syn_ana_ok_common:
   (~met: option(Typ.t), Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
-  (~written_size: int=?, ~met: option(Typ.t), Typ.t, Typ.t) => option(Mark.t);
+  (
+    ~written_size: int=?,
+    ~is_undecided: bool=?,
+    ~met: option(Typ.t),
+    Typ.t,
+    Typ.t
+  ) =>
+  option(Mark.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;

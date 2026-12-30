@@ -596,6 +596,7 @@ let mismatch = (ana, syn) =>
         ana,
         syn,
         written_size: None,
+        is_undecided: false,
       }),
     ]),
   );

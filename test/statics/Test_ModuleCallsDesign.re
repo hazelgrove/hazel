@@ -414,7 +414,6 @@ f@<{ type T; ? }>(1).v + 1|},
   (
     "what fits by its parts",
     {
-      let own = "module A : { type T; type U = T; let x : U; let read : T -> Int } = { type T = Int; type U = T; let x = 3; let read(n) = n } in\nlet f = fun (m : { type T; type U; let x : U; let read : T -> Int }) -> 1 in\n";
       let wide = "module B = { let x = 1; let y = 2 } in\nlet p = (B, 5) in\n";
       let of_a = "{ type T = A.T; let start : T; let next : T -> T; let read : T -> Int }";
       [
@@ -451,17 +450,26 @@ f@<{ type T; ? }>(1).v + 1|},
             "p: Expecting type ({ let x:Int }, Int) but got inconsistent type ({ let x:Int; let y:Int }, Int); to leave out its other members, write the signature at the module, e.g. (m : S)",
           ]),
         ),
+        /* That U is T is known of A. Passing A on does not hide it. */
         row(
-          "a second name of a type that is hidden",
-          own ++ "f(A)",
-          int("1"),
+          "a type that the module says is another of its own",
+          "module A : { type T; type U = T; let x : U; let read : T -> Int } = { type T = Int; type U = T; let x = 3; let read(n) = n } in\nlet f = fun (m : { type T; type U; let x : U; let read : T -> Int }) -> 1 in f(A)",
+          Errors([
+            "A: Expecting type { type T; type U; let x:U; let read:T -> Int } but got inconsistent type { type T; type U = T; let x:U; let read:T -> Int }. To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
+          ]),
         ),
         row(
-          "but of no module that has a name",
-          own
-          ++ "let same = fun (n : Int) -> (A : { type T; type U = T; let x : U; let read : T -> Int }) in f(same(1 + 1))",
+          "a module that goes on inside, of one type all along",
+          "type SameAs(a) = { type T = a; module Next : SameAs(a) } in\ntype R = { type T; module Next : R } in\nlet f : R -> Int = fun _ -> 0 in\nmodule A : R = ? in fun (b : SameAs(A.T)) -> f(b.Next.Next)",
           Errors([
-            "same(1 + 1): Expecting type { type T; type U; let x:U; let read:T -> Int } but got inconsistent type { type T; type U = T; let x:U; let read:T -> Int }. To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
+            "b.Next.Next: Expecting type R but got inconsistent type SameAs(A.T)",
+          ]),
+        ),
+        row(
+          "a member more at each step inside",
+          "type E = { let x : Int; let y : Int; module Next : E } in\ntype S = { let x : Int; module Next : S } in\nfun (m : E) -> (m : S)",
+          Errors([
+            "m: These two types may be equal. Hazel stopped comparing them after 1,000 steps. Use one definition for both.",
           ]),
         ),
         row(

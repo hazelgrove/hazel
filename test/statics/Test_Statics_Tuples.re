@@ -1094,6 +1094,7 @@ module ProductProjection = {
                               ),
                             syn: string(),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ]),
                       )
@@ -1183,6 +1184,7 @@ module ExplicitlyUnlabeledTuples = {
                               ana: string(),
                               syn: int(),
                               written_size: None,
+                              is_undecided: false,
                             }),
                           ])
                         ),
@@ -1340,6 +1342,7 @@ let tests = (
                               ),
                             syn: prod([int(), int()]),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ])
                       ),
@@ -1388,6 +1391,7 @@ let tests = (
                           ana: string(),
                           syn: int(),
                           written_size: None,
+                          is_undecided: false,
                         }),
                       ])
                     ),
@@ -1701,6 +1705,7 @@ let tests = (
                     prod_entries([labeled("a", int()), labeled("b", int())])
                   ),
                 written_size: Some(2),
+                is_undecided: false,
               }),
             ]),
           );

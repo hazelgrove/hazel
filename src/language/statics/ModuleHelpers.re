@@ -356,7 +356,8 @@ let rec at_expected =
         (~keep_definitions, ~self=?, ctx, fit: Compare.fit, ~ana, ty) =>
   switch (fit) {
   | As_it_is
-  | Misfit => ty
+  | Misfit
+  | Undecided => ty
   | Entries(fits) =>
     map_entries(
       ~f=
@@ -486,7 +487,8 @@ let rec at_expected =
 let rec at_odds = (~seal, ~self=?, ctx, fit: Compare.fit, ~ana, ty) =>
   switch (fit) {
   | As_it_is
-  | Misfit => ty
+  | Misfit
+  | Undecided => ty
   | Entries(fits) =>
     map_entries(
       ~f=(fit, ~ana, ty) => at_odds(~seal, ctx, fit, ~ana, ty),
@@ -509,7 +511,7 @@ let rec at_odds = (~seal, ~self=?, ctx, fit: Compare.fit, ~ana, ty) =>
                 Typ.project(~last=ModuleStep, p, [x])
               );
             Some((x, at_odds(~seal, ~self?, ctx, fit, ~ana, ty)));
-          | (As_it_is | Misfit, _, _)
+          | (As_it_is | Misfit | Undecided, _, _)
           | (_, None, _)
           | (_, _, None) => None
           }
