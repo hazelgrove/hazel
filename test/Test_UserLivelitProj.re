@@ -1155,7 +1155,75 @@ let jit_tests = {
     | None => fail("expected a defined livelit")
     };
   };
-  [
+  /* Compare each decoded answer with the interpreter's Hazel value.
+     Direct calls make an unexpected fallback fail the law. Each engine
+     consumes its own last model, including a whole-valued Float field. */
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=80,
+    "compiled views and consecutive updates agree with Hazel",
+    QCheck.(quad(bool, int_bound(100), int_bound(100), int_bound(100))),
+    ((subtract, start, first, second)) => {
+      let op = subtract ? "-" : "+";
+      let src =
+        def(
+          ~name="stepper",
+          ~model="(Int, Float)",
+          ~init=Printf.sprintf("Pure((%d, 1.0))", start),
+          ~update=
+            "fun m -> fun a -> case m | (n, x) => Pure((n "
+            ++ op
+            ++ " a, if n < a then 2.0 else x)) end",
+          ~view=
+            {|fun m -> case m | (n, x) => Pure(Text(string_of_int(n))) end|},
+          ~expand="fun m -> case m | (n, x) => n end",
+          "^^livelit(^stepper(0, 1.0))",
+        );
+      let value = defined_value(src, "stepper");
+      let compiled = compile_definition(src, "stepper");
+      let (initial, effects) =
+        require_ok(UserLivelitEval.init_effects(value));
+      check(int, "pure init", 0, List.length(effects));
+      let rec trace = (expected, actual, actions) => {
+        let drawing =
+          require_ok(UserLivelitEval.view(~use=Id.mk(), value, expected));
+        let command =
+          HazelJitValue.with_budget(() =>
+            switch (HazelJitValue.call_view_why(compiled, actual)) {
+            | Ok(js) => require_ok(HazelJitValue.answer_of(compiled, js))
+            | Error(Model(why) | Call(why)) => fail(why)
+            }
+          );
+        check(
+          Test_Evaluator_Prelude.testable_exp(
+            ~ignore_constructor_types=true,
+            (),
+          ),
+          "view",
+          drawing,
+          require_ok(UserLivelitEval.view_of_command(command)),
+        );
+        switch (actions) {
+        | [] => true
+        | [a, ...rest] =>
+          let action = an_int(a);
+          let (next, effects) =
+            require_ok(
+              UserLivelitEval.update_effects(value, expected, action),
+            );
+          check(int, "pure update", 0, List.length(effects));
+          let decoded =
+            HazelJitValue.with_budget(() =>
+              require_ok(HazelJitValue.call_update(compiled, actual, action))
+            );
+          check(Test_Evaluator_Prelude.dhexp_typ, "model", next, decoded);
+          trace(next, decoded, rest);
+        };
+      };
+      trace(initial, initial, [first, second]);
+    },
+  )
+  @ [
     test_case(
       "compiled counter constructs Pure and updates without fallback",
       `Quick,
