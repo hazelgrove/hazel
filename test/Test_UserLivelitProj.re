@@ -1846,6 +1846,40 @@ let error_count = (code: string): int =>
 
 /* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
 let action_tests = [
+  test_case(
+    "a refused final model rolls back the array write",
+    `Quick,
+    () => {
+      let value =
+        defined_value(
+          {|let ^counter = { type Model = Int; type Action = Ints32; type Expansion = Int; let init = pure(0); let update = fun m -> fun a -> bind(set(cell(a, 0), 9), fun _ -> pure(m)); let view = fun m -> Pure(Text("counter")); let expand = fun m -> m } in ^^livelit(^counter(0))|},
+          "counter",
+        );
+      let xs = [|2.|];
+      let (_, action) = BuiltinsAct.adopt(I32, xs);
+      let update = finish =>
+        UserLivelitEval.update_with(
+          ~finish,
+          value,
+          IdTagged.FreshGrammar.Exp.int(0),
+          action,
+        );
+      let refused =
+        update(_ => {
+          check(int, "write reached conversion", 9, Float.to_int(xs[0]));
+          Error("rejected model");
+        });
+      check(
+        result(unit, string),
+        "refusal",
+        Error("rejected model"),
+        refused,
+      );
+      check(int, "rolled back", 2, Float.to_int(xs[0]));
+      check(result(unit, string), "accepted", Ok(), update(_ => Ok()));
+      check(int, "committed", 9, Float.to_int(xs[0]));
+    },
+  ),
   test_case("a splice command may follow a JS action", `Quick, () =>
     check(
       int,

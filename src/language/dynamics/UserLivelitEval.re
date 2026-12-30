@@ -741,9 +741,7 @@ let model_source = result =>
 
 /* An init or update run, its foreign writes noted while it runs and
    written to ForeignStore when it reaches its model. */
-let run_update =
-    (~member: string, value: Exp.t, args: list(Exp.t))
-    : result((Exp.t, list(splice_effect)), string) => {
+let run_update = (~member: string, ~finish, value: Exp.t, args: list(Exp.t)) => {
   Stdlib.Hashtbl.reset(foreign_now);
   let r =
     /* a transaction (BuiltinsAct): a JS computation's writes to arrays and
@@ -753,6 +751,7 @@ let run_update =
       switch (
         run(~budget=update_budget(), ~member, ~step=update_step, value, args)
         |> model_source
+        |> Result.bind(~f=finish)
       ) {
       | Ok(_) as ok =>
         Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
@@ -772,12 +771,15 @@ let run_update =
 
 let init_effects =
     (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
-  run_update(~member="init", value, []);
+  run_update(~member="init", ~finish=x => Ok(x), value, []);
+
+let update_with = (~finish, value, model, action) =>
+  run_update(~member="update", ~finish, value, [model, action]);
 
 let update_effects =
     (value: Exp.t, model: Exp.t, action: Exp.t)
     : result((Exp.t, list(splice_effect)), string) =>
-  run_update(~member="update", value, [model, action]);
+  update_with(~finish=x => Ok(x), value, model, action);
 
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a

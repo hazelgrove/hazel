@@ -739,38 +739,45 @@ module M: Projector = {
                          compiled_update(closed, base, action)
                        )
                      );
+                   /* Prepare first. Conversion can reject an otherwise successful
+                      update, so publish only after the transaction commits. */
+                   let finish = result =>
+                     switch (result) {
+                     | (new_model, []) when List.is_empty(existing) =>
+                       Result.map(writable(new_model), ~f=(model, ()) =>
+                         write(model)
+                       )
+                     | (new_model, effects) =>
+                       Result.bind(
+                         SpliceStore.write_model(
+                           ~ctx,
+                           ~model_t,
+                           ~parse=info.utility.string_to_exp,
+                           ~effects,
+                           ~existing,
+                           new_model,
+                         ),
+                         ~f=model =>
+                         UserLivelit.closed_model(~ctx, ~model_t, model)
+                           ? Ok(() => write_term(model))
+                           : Error(
+                               "The update did not return closed model data.",
+                             )
+                       )
+                     };
                    switch (
                      switch (compiled) {
-                     | Some(new_model) => Ok((new_model, []))
+                     | Some(new_model) => finish((new_model, []))
                      | None =>
-                       UserLivelitEval.update_effects(value, base, action)
+                       UserLivelitEval.update_with(
+                         ~finish,
+                         value,
+                         base,
+                         action,
+                       )
                      }
                    ) {
-                   /* A use with no splices before or after is written as a
-                      built-in's is. */
-                   | Ok((new_model, [])) when List.is_empty(existing) =>
-                     switch (writable(new_model)) {
-                     | Ok(model) => write(model)
-                     | Error(err) => refuse(err)
-                     }
-                   | Ok((new_model, effects)) =>
-                     let written =
-                       SpliceStore.write_model(
-                         ~ctx,
-                         ~model_t,
-                         ~parse=info.utility.string_to_exp,
-                         ~effects,
-                         ~existing,
-                         new_model,
-                       );
-                     switch (written) {
-                     | Error(reason) => refuse(reason)
-                     | Ok(model)
-                         when UserLivelit.closed_model(~ctx, ~model_t, model) =>
-                       write_term(model)
-                     | Ok(_) =>
-                       refuse("The update did not return closed model data.")
-                     };
+                   | Ok(publish) => publish()
                    | Error(err) => refuse(err)
                    };
                  };

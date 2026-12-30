@@ -51,6 +51,16 @@ let of_foreign_ref: Exp.t => option((string, Exp.t));
    foreign writes (foreign_new, foreign_set) go to ForeignStore when they
    run to their model. */
 let init_effects: Exp.t => result((Exp.t, list(splice_effect)), string);
+/* Prepare the editable model while writes can still be rolled back.
+   The caller publishes it only after a successful return. */
+let update_with:
+  (
+    ~finish: ((Exp.t, list(splice_effect))) => result('a, string),
+    Exp.t,
+    Exp.t,
+    Exp.t
+  ) =>
+  result('a, string);
 let update_effects:
   (Exp.t, Exp.t, Exp.t) => result((Exp.t, list(splice_effect)), string);
 
