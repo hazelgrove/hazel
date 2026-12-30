@@ -469,8 +469,11 @@ let show_history = ({ words, _ } as history: history): string => {
 
 /* --- Ids --- */
 
-/* The forms with several delimiters, by the words that these are */
-let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
+/* Match delimiters by their original words and offsets within them.
+   One run of symbols like >>> can supply several identical tokens. */
+let forms =
+    (~singles=false, there: list(word), z: Zipper.t)
+    : list((list((int, int)), Tile.t)) => {
   let words =
     List.folding_map(
       there,
@@ -482,10 +485,14 @@ let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
     );
   let words_at = (at, stop) =>
     List.filter_map(words, ~f=((id, from, until)) =>
-      from < stop && at < until ? Some(id) : None
+      from < stop && at < until ? Some((id, max(0, at - from))) : None
     );
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let tiles = EditingPrelude.find_tiles(Tile.is_multidelimiter, seg);
+  let tiles =
+    EditingPrelude.find_tiles(
+      t => singles || Tile.is_multidelimiter(t),
+      seg,
+    );
   let tokens = Order.reading(seg).tokens;
   List.map(
     tiles,
@@ -508,14 +515,15 @@ let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
    id: what hangs on it, as a probe, stays there. The first that has not */
 let lost_id =
     (
+      ~singles,
       (there, z): (list(word), Zipper.t),
       (after, z'): (list(word), Zipper.t),
     )
     : option(string) => {
-  let before = forms(there, z);
-  List.find_map(forms(after, z'), ~f=((words, t')) =>
+  let before = forms(~singles, there, z);
+  List.find_map(forms(~singles, after, z'), ~f=((words, t')) =>
     List.find(before, ~f=((words', t)) =>
-      List.equal(Int.equal, words, words')
+      List.equal(Poly.equal, words, words')
       && Tile.is_complete(t)
       && Tile.is_complete(t')
       && List.equal(String.equal, Tile.label(t), Tile.label(t'))
@@ -541,12 +549,27 @@ let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
     | Over(_)
     | Undo(_) => []
     };
-  let is_selected = id => List.mem(selected, id, ~equal=Int.equal);
+  let is_selected = ((id, _)) => List.mem(selected, id, ~equal=Int.equal);
   List.exists(forms(there, z), ~f=((words, _)) =>
     List.exists(words, ~f=is_selected)
     && !List.for_all(words, ~f=is_selected)
   );
 };
+
+/* A paste can type several keys in one step. Even a word that ends up
+   unchanged can be part of a keyword in between ("fix " before "x]"). */
+let checks_single_tokens = (edit: edit) =>
+  switch (edit) {
+  | Add(Typed, _)
+  | Over(Typed, _, _)
+  | Remove(_)
+  | Wrap(_) => true
+  | Add(Pasted, _)
+  | Over(Pasted, _, _)
+  | Copy(_)
+  | Move(_)
+  | Undo(_) => false
+  };
 
 /* The first edit after which a form has another id, and the form. Not of an edit
    of several keys, where the form can be another one in between, nor of an undo,
@@ -575,7 +598,11 @@ let first_lost_id =
         (after, z'),
         known((there, z), after, edit)
           ? None
-          : lost_id((there, z), (after, z'))
+          : lost_id(
+              ~singles=checks_single_tokens(edit),
+              (there, z),
+              (after, z'),
+            )
             |> Option.map(~f=form => (form, text_of(after))),
       );
     | (_, [_, ..._]) => ((after, List.last_exn(steps).z), None)
@@ -1138,8 +1165,8 @@ let finished_texts = {
   );
 };
 
-/* A finished form that has the same words before and after an edit keeps its
-   id, except when wrapped in part. */
+/* A single key preserves the id of each complete tile whose words survive,
+   except where a wrap splits a form. */
 let forms_keep_their_ids = (~observe, history): bool =>
   switch (first_lost_id(~observe, ~known=splits_a_form, history)) {
   | None => true
@@ -1155,11 +1182,11 @@ let same_ids = {
   let several =
     QuickAndSlow.aim(~minimum=400, "edits that leave two forms or more");
   QuickAndSlow.law(
-    ~quick=1,
+    ~quick=10,
     ~count=400,
     ~aims=[several],
     ~slow_cases=histories(~size=6, ~upto=6, ()),
-    "a form that is the same before and after an edit keeps its id",
+    "a single key preserves the ids of unchanged tiles",
     histories(~size=3, ~upto=3, ()),
     forms_keep_their_ids(~observe=n =>
       if (n > 1) {
@@ -1879,7 +1906,8 @@ let paste_before_form =
           let { z, _ } = List.last_exn(steps);
           let (ids, tile) =
             List.find_exn(forms(after, z), ~f=((ids, t)) =>
-              Poly.equal(List.hd(ids), Some(2)) && Tile.is_complete(t)
+              Poly.equal(Option.map(List.hd(ids), ~f=fst), Some(2))
+              && Tile.is_complete(t)
             );
           (ids, tile.id);
         };
