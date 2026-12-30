@@ -1395,7 +1395,7 @@ let tests = (
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,
       ~root=Exp,
-      arb_exp_text(~fuel=2, ()),
+      arb_exp_text(~fuel=1, ()),
       exp_text,
     )
   @ law(

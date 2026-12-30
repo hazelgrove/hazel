@@ -467,7 +467,7 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-let complete_middle_shards = (t: Tile.t): Tile.t => {
+let complete_middle_shards = (~hole_id, t: Tile.t): Tile.t => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   if (List.length(t.shards) == hi - lo + 1) {
@@ -505,7 +505,7 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
             | Some(k) when k < List.length(t.children) =>
               List.nth_exn(t.children, k)
             | _ =>
-              slot_id := Id.next(slot_id^);
+              slot_id := hole_id(slot_id^);
               [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
@@ -2261,7 +2261,7 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(t))
+                    Piece.Tile(complete_middle_shards(~hole_id=case_id, t))
                   | pc => pc
                   }
                 );
@@ -2618,10 +2618,10 @@ and complete_deep =
 
 let complete_segment_deep =
     (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
-  /* Accept-all can make a synthesized case permanent. If its rules
-     become orphaned again, the old case can survive in another
-     partition or child. Reserve IDs across the whole input and all
-     passes, but only scan it if a rule chain needs a wrapper. */
+  /* Accept-all can make a synthesized case or a middle hole permanent.
+     A later edit can leave the old piece in another partition or child.
+     Reserve IDs across the whole input and all passes, but only scan it
+     if we need a wrapper or a hole. */
   let used = lazy(Hash_set.of_list((module Id.Key), Segment.IDs.all(seg)));
   let rec case_id = base => {
     let id = Id.next(base);

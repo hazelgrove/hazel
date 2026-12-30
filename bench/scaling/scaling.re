@@ -140,19 +140,15 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
-    hold(2., Statics, ["typed module"]),
-    /* IncrEval.restrict_to_co_ctx projects the growing set of module
-       dependencies at each binding until the separate cache change lands. */
-    hold(2., Eval, ["typed module"]),
-    hold(2., Reeval, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
     /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
        resolve the inner expressions in each enclosing scope. */
     hold(2., Statics, ["nested proof types with types"]),
+    /* Each enclosing let visits a growing list of uses in CoCtx.union
+       and of names in CoCtx.program_names, quadratic over the module. */
+    hold(2., Statics, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -608,6 +604,38 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
+/* A proof step saves the place of x and uses it to find x again. Neither
+   search should visit the tuple that follows it. */
+let proof_work = n => {
+  let (x, term) = {
+    open IdTagged.FreshGrammar;
+    let x = Exp.var("x");
+    let rest = Exp.tuple(List.init(n, _ => Exp.var("x")));
+    (x, Exp.tuple([x, rest]));
+  };
+  skip_uncounted();
+  let (found, work) =
+    count(() => ProofHacks.nth_exp(x, ProofHacks.exp_idx(x, term), term));
+  if (!Id.equal(Exp.rep_id(x), Exp.rep_id(Option.get(found)))) {
+    failwith("Proof step found a different occurrence");
+  };
+  work;
+};
+
+let check_constant = (name, work) => {
+  let small = work(50);
+  let large = work(500);
+  if (large > 2. *. small) {
+    Printf.eprintf(
+      "%s grew from %.0f blocks (50 items) to %.0f (500)\n",
+      name,
+      small,
+      large,
+    );
+    exit(1);
+  };
+};
+
 let tile = (sort, label, children) =>
   Piece.mk_tile(Form.classify_label(sort, label), children);
 let token = (sort, token) => tile(sort, [token], []);
@@ -874,20 +902,66 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* Isolate export collection and lowering. The rest of statics still
+   does quadratic work, which can hide a walk over every suffix here. */
+let export_work = (~signed, n) => {
+  open IdTagged.FreshGrammar;
+  let items =
+    List.init(n, i =>
+      Mod.mod_let(Pat.var("x" ++ string_of_int(i)), Exp.int(i))
+    );
+  /* With a signature, lowering must also give each visible binding
+     its line without revisiting the pattern for every remaining field. */
+  let collect =
+    if (signed) {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let ana =
+        Typ.prod_entries(
+          List.init(n, i => Typ.labeled("x" ++ string_of_int(i), Typ.int())),
+        );
+      () => ModuleHelpers.lower(~ctx, ~ana, items).value_exports;
+    } else {
+      () => ModuleHelpers.value_exports(items);
+    };
+  skip_uncounted();
+  let (exports, work) = count(collect);
+  if (List.length(exports) != n) {
+    Printf.eprintf(
+      "value_exports (n=%d): expected %d exports, got %d\n",
+      n,
+      n,
+      List.length(exports),
+    );
+    exit(1);
+  };
+  work;
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
-    let small = caret_work(50);
-    let large = caret_work(500);
-    if (large > 2. *. small) {
-      Printf.eprintf(
-        "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
-        small,
-        large,
-      );
-      exit(1);
-    };
+    check_constant("Caret move: MakeTerm", caret_work);
+    /* For four times the input allow 4^1.5 for the set of exports.
+       With a signature most work is linear, so even a quadratic scan
+       of remaining labels can hide under that limit. */
+    List.iter(
+      ((label, signed, limit)) => {
+        let small = export_work(~signed, 32);
+        let large = export_work(~signed, 128);
+        if (large > limit *. small) {
+          Printf.eprintf(
+            "%s: grew from %.0f blocks (32 items) to %.0f (128)\n",
+            label,
+            small,
+            large,
+          );
+          exit(1);
+        };
+      },
+      [("value_exports", false, 8.), ("lower with signature", true, 5.)],
+    );
+    check_constant("Finding the first occurrence in a proof", proof_work);
     check_read(
       "unfinished definitions",
       open_definitions,

@@ -4222,6 +4222,98 @@ let pad_ids_tests = (
         );
       },
     ),
+    /* A parsed declaration carries one id, so its commas take theirs from it.
+       Print the two apart, as two pastes do: in one print
+       uniquify_repeated_tiles would give a repeated id anew. */
+    Alcotest.test_case(
+      "comma ids differ between type declarations printed apart",
+      `Quick,
+      () => {
+        let ids = name =>
+          Exp.fresh(
+            TyAlias(
+              TPat.fresh(
+                Param(
+                  TPat.fresh(Var(TyVar.of_written(name))),
+                  [
+                    TPat.fresh(Var(TyVar.of_written("x"))),
+                    TPat.fresh(Var(TyVar.of_written("y"))),
+                  ],
+                ),
+              ),
+              Typ.fresh(Atom(Int)),
+              Exp.fresh(Atom(Int(Util.Bigint.of_int(0)))),
+            ),
+          )
+          |> exp_to_segment
+          |> tile_ids;
+        let ids = ids("A") @ ids("B");
+        Alcotest.(check(int))(
+          "no duplicate tile ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "ids of derivation terms are theirs alone, and the same at each print",
+      `Quick,
+      () => {
+        let rec ids = seg =>
+          List.concat_map(
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) => [
+                  t.id,
+                  ...List.concat_map(t.children, ~f=ids),
+                ]
+              | Grout({ id, _ })
+              | Projector({ id, _ }) => [id]
+              | Secondary(_) => [],
+          );
+        /* Each form that prints as several tiles, on its own */
+        List.iter(
+          [
+            "x.fst",
+            "x.snd",
+            "L(x)",
+            "R(x)",
+            "roll(x)",
+            "unroll(x)",
+            "fun a -> (x, y)",
+            "fun a -> [x, y, z]",
+            "let (a, b) = x in a",
+            "case x | L(a) => a | R(b) => b end",
+            /* holes with several parts, of each sort */
+            "x y z",
+            "fun a b c -> a",
+            "fun a : T U V -> a",
+            "fun a : rec s t -> T -> a",
+          ],
+          ~f=text => {
+            let parse = () =>
+              Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)));
+            let printed = term => ids(exp_to_segment(term));
+            let term = parse();
+            Alcotest.(check(bool))(
+              text ++ ", parsed twice",
+              false,
+              List.contains_dup(
+                printed(term) @ printed(parse()),
+                ~compare=Id.compare,
+              ),
+            );
+            /* The printer gives a repeated id's second tile a new one. */
+            Alcotest.(check(list(string)))(
+              text ++ ", printed twice",
+              List.map(printed(term), ~f=Id.to_string),
+              List.map(printed(term), ~f=Id.to_string),
+            );
+          },
+        );
+      },
+    ),
   ],
 );
 

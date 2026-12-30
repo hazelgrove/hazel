@@ -53,6 +53,7 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 type work_kind =
   | Steps
   | Nodes
+  | Bytes
   | Tiles
   | Printed
   | Calls
@@ -65,6 +66,7 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Bytes => "bytes"
     | Tiles => "tiles remolded"
     | Printed => "pieces printed"
     | Calls => "calls"
@@ -170,6 +172,38 @@ let edit_test = () => {
     ),
     true,
     steps * 20 < cold,
+  );
+};
+
+/* The slider is unchanged. Even a variable called slider is independent
+   of ^slider, so editing it must not force fib to run again. */
+let livelit_edit_test = () => {
+  let rerun = (name, body) => {
+    let exp =
+      parse_exp(
+        {|let fib : Int -> Int =
+            fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2) in |}
+        ++ body,
+      );
+    let (_, prev, _) = work(exp);
+    check(
+      bool,
+      Printf.sprintf("cold run qualifies for reuse (%d steps)", prev.steps),
+      true,
+      prev.steps >= WorkerServer.incremental_min_prev_steps,
+    );
+    let edited = replace_int_lit(~from=777, ~to_=778, exp);
+    let (result, _, steps) = work(~prev, edited);
+    check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
+    within_budget(name, ~budget=168, steps);
+  };
+  rerun(
+    "edit after a slider",
+    "let l = ^slider(18) in let r = fib(l) in let knob = 777 in (r, knob)",
+  );
+  rerun(
+    "edit a variable named slider",
+    "let slider = 777 in let l = ^slider(18) in let r = fib(l) in (r, slider)",
   );
 };
 
@@ -1469,6 +1503,41 @@ let other_memos_among_others_test = () => {
   check_table("Statics.mk", statics);
 };
 
+/* After its last read, the first a is no longer a dependency of
+   the intervening members. Only that first definition contains 1. */
+let shadowed_member_test = () => {
+  let members =
+    List.init(40, ~f=i => Printf.sprintf("let b%d = %d; ", i, 100 + i))
+    |> String.concat;
+  let exp =
+    AtOnce.exp(
+      "module M = { let a = 1; let _ = a; " ++ members ++ "let a = 5 } in M.b0",
+    );
+  let (_, prev, _) = work(exp);
+  let edited = replace_int_lit(~from=1, ~to_=71, exp);
+  check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
+  let (result, _, steps) = work(~prev, edited);
+  check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
+  within_budget("edit before a shadowing binding", ~budget=120, steps);
+};
+
+/* Each successive member depends on the earlier exports. Marshal
+   counts the shared parts of their projected maps only once. */
+let module_cache_test = () => {
+  let members =
+    List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
+    |> String.concat(~sep="; ");
+  let (result, cache, _) =
+    work(AtOnce.exp("module M = { " ++ members ++ " } in M.x0"));
+  check(dhexp_typ, "first export", parse_exp("0"), result);
+  within_budget(
+    "Cache for 64 module members",
+    ~what=Bytes,
+    ~budget=33500,
+    String.length(Stdlib.Marshal.to_string(cache, [])),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1477,6 +1546,8 @@ let tests = (
   cold_editor_tests
   @ [
     test_case("Probe candidates stay small", `Quick, probe_test),
+    test_case("Module cache size", `Quick, module_cache_test),
+    test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
@@ -1500,6 +1571,7 @@ let tests = (
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
+    test_case("Reuse after a livelit", `Quick, livelit_edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
       "Reads of an annotated variable: nodes within budget",
