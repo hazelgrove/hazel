@@ -1253,6 +1253,73 @@ let jit_tests = {
       },
     )
   @ [
+    /* Encoding the two lists independently cannot exercise diff's
+       shared-tail branches. Let compiled Hazel keep the tail itself. */
+    test_case(
+      "compiled prepend and removal reuse the original elements",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="stack",
+            ~model="[Int]",
+            ~init="Pure([1, 2])",
+            ~update=
+              "fun m -> fun a -> if a == 0 then (case m | _ :: tail => Pure(tail) | [] => Pure(m) end) else Pure(a :: m)",
+            ~view={|fun m -> Pure(Text("stack"))|},
+            ~expand="fun m -> 0",
+            "^^livelit(^stack([1, 2]))",
+          );
+        let value = defined_value(src, "stack");
+        let v = compile_definition(src, "stack");
+        let initial = fst(require_ok(UserLivelitEval.init_effects(value)));
+        let step = ((expected, actual), a) => {
+          let action = an_int(a);
+          let next =
+            fst(
+              require_ok(
+                UserLivelitEval.update_effects(value, expected, action),
+              ),
+            );
+          let decoded =
+            require_ok(HazelJitValue.call_update(v, actual, action));
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "list model",
+            next,
+            decoded,
+          );
+          (next, decoded);
+        };
+        let after_push = step((initial, initial), 7);
+        let (_, popped) = step(after_push, 0);
+        switch (
+          Exp.term_of(initial),
+          Exp.term_of(snd(after_push)),
+          Exp.term_of(popped),
+        ) {
+        | (
+            ListLit(([first, _], _)),
+            ListLit(([_, kept, _], _)),
+            ListLit(([back, _], _)),
+          ) =>
+          check(
+            bool,
+            "insert keeps the head of the tail",
+            true,
+            phys_equal(first, kept),
+          );
+          check(
+            bool,
+            "remove keeps the head of the tail",
+            true,
+            phys_equal(first, back),
+          );
+        /* The operations above require exactly these three lengths. */
+        | _ => fail("expected two, three and two list elements")
+        };
+      },
+    ),
     test_case(
       "a stuck update cannot produce a compiled answer",
       `Quick,
