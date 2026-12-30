@@ -264,12 +264,13 @@ let block = text => {
       ),
       (2, map(n => [Slide(n)], pick)),
       (2, map(n => [Cell(n)], pick)),
-      /* Put a pending run in history, then post another before undo.
-         Give the restored state time to settle before redo or another
-         edit can hide a lost request. Worker steps still interleave. */
-      (3, return([digit, Check, digit, Check, Key(Undo), Drain])),
+      /* Save a pending run, then overtake it or let it finish on a
+         different page state. A pin is historic without being an edit.
+         Undoing it has no typing timer to rescue a stranded cell. */
+      (1, return([digit, Check, digit, Check, Key(Undo), Drain])),
+      (3, return([digit, Check, Pin, Drain, Key(Undo), Drain])),
       (
-        3,
+        2,
         return([
           Check,
           Hear(Final, 0),

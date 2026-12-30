@@ -155,7 +155,10 @@ let timeouts = aim("timeouts");
 let docs = aim("documentation starts");
 let exercises = aim("exercise starts");
 let interrupted =
-  QuickAndSlow.aim(~minimum=8, "histories undoing to an interrupted run");
+  QuickAndSlow.aim(
+    ~minimum=8,
+    "histories undoing to an interrupted run without editing",
+  );
 let aims = [
   late,
   crossed,
@@ -701,12 +704,14 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
       let run =
         fun
         | Key(Undo) => {
-            /* Count the histories that reach a snapshot whose run already
-               had no reply left BEFORE undo. Observe it before Calculate
-               can issue a replacement request. */
+            /* Undo of an edit arms a check. Count the harder case, when
+               the restored snapshot already had no reply left and there
+               is no edit to help. Observe it before Calculate can reask. */
+            let before = edits^;
             let live = can_finish();
             let restored = after =>
-              if (! counted_undo^
+              if (edits^ == before
+                  && ! counted_undo^
                   && List.exists(cells(after), ~f=((key, c)) =>
                        Option.exists(c.result.asked, ~f=id => !live(key, id))
                      )) {

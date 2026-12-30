@@ -176,10 +176,12 @@ entry and wrap. The deadline fires if the live worker never answers.
 and empty caches. A scripted failure is checked on both pages before retry.
 
 After each step a cell on Running must have a live request, a queued
-terminal reply, or a deferred check with a timer. One block of keys
-posts two runs and undoes the second edit. We count a history once
-if undo restores a request that already has no way to finish. This
-is measured before Calculate can replace it.
+terminal reply, or a deferred check with a timer. We generate both
+an edit that overtakes a run and a probe pin that lets the run finish
+before undo. The coverage count is for histories where undo restores
+a request with no way to finish and the action is not an edit. We
+measure this before Calculate can replace it. Undoing an edit can
+also recover via the typing timer.
 
 Delivery counts are per cell message. A late message arrives after an edit, a
 crossed one after a reply to a newer request. A message can count in both.
