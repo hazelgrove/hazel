@@ -264,6 +264,8 @@ let as_expression =
     | Path(Call(f, x)) =>
       Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
+    /* `F(?).T`: a hole can be a thing, too. */
+    | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
     | _ => Error(p)
     };
   };

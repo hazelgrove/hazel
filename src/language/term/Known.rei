@@ -16,6 +16,15 @@ let nothing: t;
 let is_nothing: t => bool;
 let at: typ => t;
 
+/* RULE (the page on holes, §1). `•`: which thing it is depends on a hole. As a path it
+   is written `?`. A part of such a thing is `•`, too. */
+let hole: t;
+let is_hole: t => bool;
+let is_a_hole: typ => bool;
+/* The member that a hole of a module stands for: it can have any name, so it is asked for
+   where there is none of a name, and it is the first by the names. */
+let any_name: string;
+
 /* Nothing is kept of parts of which nothing is known. */
 let entries: list(t) => t;
 let members: list((string, t)) => t;

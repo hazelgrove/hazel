@@ -1815,9 +1815,8 @@ let recursive_hole = d => {
    the hole still sees the argument at each application. Check one
    filling that observes the argument and one that ignores it. */
 let instantiated_hole = d => {
-  /* A declaration before the hole is captured in its own signature.
-     Neither that name nor its family can make the result of an
-     application at the signature unknown. */
+  /* Which module a call gives depends on the hole in its type argument, so
+     its hidden type is `?`. The value is what it was. */
   let member = d.other_first ? "type T(a)" : "type T";
   let arg = subviews(d, fmt("{%s; ?}", member));
   let start =
@@ -1831,9 +1830,7 @@ let instantiated_hole = d => {
     "true",
     value(clean(start)),
   );
-  if (List.is_empty(check(start ++ " + 1").errors)) {
-    fail(start, "the result lost its hidden type");
-  };
+  let _: checked = clean(start ++ " + 1");
   let test = (second, item) => {
     let sig_ = subviews(d, "{" ++ item ++ "}");
     let arg = t => Poly.(d.head == Member) ? "[" ++ t ++ "]" : t;
@@ -2619,7 +2616,7 @@ let entries = [
       ("equalities", d => d.other_first),
       ("type definitions", d => d.shadow),
     ],
-    "a shared signature hole remembers its type arguments at a cast",
+    "a hole in a signature argument is open, and remembers its arguments at a cast",
     instantiated_hole,
   ),
   law(

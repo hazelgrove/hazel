@@ -1875,7 +1875,7 @@ let recursive_applications =
       /* A projection selects a type member. A value of the same name
          contributes nothing to its head, so the value's annotation
          cannot force a circular lookup. If there is only the value,
-         the missing type is the error and A is unknown. */
+         it could be a module, and its annotation is asked. */
       (
         "type A = { type b = A..c }..b in 1",
         ["Type variable: TypWantProduct"],
@@ -1886,11 +1886,11 @@ let recursive_applications =
       ),
       (
         "type A = { let b : A..c }..b in 1",
-        ["Module member: ModuleTypeMemberNotFound"],
+        ["Type variable: TypWantProduct"],
       ),
       (
         "type A = { type B = Int; let a : A..b }..a in 1",
-        ["Module member: ModuleTypeMemberNotFound"],
+        ["Type variable: TypWantProduct"],
       ),
       ("type A = { type b = (c=Int); let b : A..c }..b in 1", []),
       (

@@ -1,8 +1,5 @@
 /* A hole adds no error: a program without errors stays without one if an
-   expression in it becomes a hole, or a written type becomes `?`.
-
-   It does not hold yet where a type names a thing by a path. What it finds there
-   is marked, and goes with the rule for `?` in a path. */
+   expression in it becomes a hole, or a written type becomes `?`. */
 
 open Language;
 module Laws = Test_ModuleEquality;
@@ -31,14 +28,12 @@ type row = {
   /* With a □ for the part. */
   body: string,
   part: string,
-  adds_an_error: bool,
 };
-let row = (~adds_an_error=true, name, pre, body, part) => {
+let row = (name, pre, body, part) => {
   name,
   pre,
   body,
   part,
-  adds_an_error,
 };
 let rows = [
   row(
@@ -93,6 +88,25 @@ let rows = [
     "N.x",
   ),
   row(
+    "a member of a hole, as an argument",
+    s0
+    ++ "module G : Int -> S = fun n -> ({ type T = Int; let x = n; let read(k) = k } : S) in let r = { let n = 1 + 1; module M = G(n) } in ",
+    "G(□.n).read(r.M.x)",
+    "r",
+  ),
+  row(
+    "a signature in what a function gives, whose module ends there",
+    f0,
+    "let f : S -> { module I : □; let v : I.T } = fun m -> (module M = F(m) in { module I = M; let v = M.x }) in f(A).I",
+    "S",
+  ),
+  row(
+    "the type of what ends in a function",
+    f0,
+    "let f : S -> { module I : S; let v : □ } = fun m -> (module M = F(m) in { module I = M; let v = M.x }) in f(A).I",
+    "I.T",
+  ),
+  row(
     "the member that shows a type of a parameter",
     s0,
     "fun (m : S) -> { module M = □; let v = m.x }",
@@ -122,22 +136,14 @@ let rows = [
     "type B = { module I : □ } in let y : B..I..T = 1 in y",
     "K..S",
   ),
+  row("a module itself", a0, "module B = □ in A.read(B.x)", "A"),
   row(
-    ~adds_an_error=false,
-    "a module itself",
-    a0,
-    "module B = □ in A.read(B.x)",
-    "A",
-  ),
-  row(
-    ~adds_an_error=false,
     "the signature of a module",
     a0,
     "module B : □ = A in B.read(B.x)",
     "S",
   ),
   row(
-    ~adds_an_error=false,
     "a type by a call",
     f0,
     "let g : □ -> Int = F(A).read in g(F(A).x)",
@@ -145,27 +151,21 @@ let rows = [
   ),
 ];
 
-let test_row = ({ name, pre, body, part, adds_an_error }) =>
+let test_row = ({ name, pre, body, part }) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
       let with_ = part =>
         pre ++ String.substr_replace_all(body, ~pattern="□", ~with_=part);
-      let found = part => errors(read(with_(part)));
-      Alcotest.(check(list(string)))(with_(part), [], found(part));
-      let found = found("?");
-      if (Bool.equal(List.is_empty(found), adds_an_error)) {
-        Alcotest.fail(
-          with_("?")
-          ++ "\n"
-          ++ (
-            adds_an_error
-              ? "adds no error now: take the mark away"
-              : String.concat(~sep="\n", found)
-          ),
+      let adds_none = part =>
+        Alcotest.(check(list(string)))(
+          with_(part),
+          [],
+          errors(read(with_(part))),
         );
-      };
+      adds_none(part);
+      adds_none("?");
     },
   );
 
@@ -209,19 +209,13 @@ let with_hole = (n, e: Exp.t): Exp.t => {
   holed(n % next^);
 };
 
-/* What it adds until `?` in a path has its rule. */
-let until_then = [
-  "but got inconsistent type",
-  "Expecting branches to have consistent types",
-  "A call in a type needs a stable path",
-  "goes out of scope here",
-  "Module has no type member",
-];
-/* For good: a type that is not written has no constructors. */
-let of_constructors = [
+/* A type that is not written has no constructors, and no type variable that is
+   quantified where it is used. */
+let of_what_it_bound = [
   "Constructor is not defined",
   "Expected a constructor",
   "Module has no member",
+  "Expecting type poly",
 ];
 
 let gen: Gen.t((string, int)) = {
@@ -273,7 +267,7 @@ let law = {
         | [] => QuickAndSlow.reach(holds)
         | found =>
           let is_known = e =>
-            List.exists(until_then @ of_constructors, ~f=substring =>
+            List.exists(of_what_it_bound, ~f=substring =>
               String.is_substring(e, ~substring)
             );
           switch (List.filter(found, ~f=e => !is_known(e))) {

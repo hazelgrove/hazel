@@ -35,9 +35,9 @@ let by_name = (xs, ys) => {
 let when_ = (condition, questions) => condition ? Some(questions) : None;
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
-/* `P ≡ Q`, by their first names: the same root and the same steps. A `?` is a
-   constant here. Arguments are asked as paths are, so that one which is in many
-   places is asked once.
+/* `P ≡ Q`, by their first names: the same root and the same steps. A path that is
+   `•` was asked for before this ([run]). Arguments are asked as paths are, so that
+   one which is in many places is asked once.
 
    RULE (the page, §6, branches). Two things [of_branches], each hidden by a
    branch of its own, are joined to one if their types are, with what is known of
@@ -54,7 +54,6 @@ let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
-    | (Unfinished(_), Unfinished(_))
     | (Nobody, Nobody) => Some([])
     | (Module(_) | Ended(_) | The(_) | Literal(_) | Unfinished(_) | Nobody, _) =>
       None
@@ -432,8 +431,6 @@ let run = (~of_branches=_ => false, s, question): answer => {
   let not_gone_into = ref([]);
   let same = v =>
     not_gone_into := [lazy(has_a_hole(s, v)), ...not_gone_into^];
-  let same_module = p =>
-    not_gone_into := [lazy(path_has_a_hole(s, p)), ...not_gone_into^];
   let heads = ref(0);
   /* Which definitions these heads were of, until they are too many. Only then
      it matters which of them grow. */
@@ -480,6 +477,10 @@ let run = (~of_branches=_ => false, s, question): answer => {
           };
         };
       }
+    /* `•` is what any other is, by a hole. */
+    | Some(Paths(p, q)) when is_open(s, p) || is_open(s, q) =>
+      used := true;
+      go();
     /* The same two cases for paths: the root and the steps, and nothing is put
        in for a parameter. */
     | Some(Paths(p, q)) =>
@@ -487,23 +488,11 @@ let run = (~of_branches=_ => false, s, question): answer => {
         Question.key_of_argument(s, Module(p)),
         Question.key_of_argument(s, Module(q)),
       );
-      if (equal_key(key1, key2)) {
-        same_module(p);
-        go();
-      } else if (!is_new(Equal, key1, key2)) {
+      if (equal_key(key1, key2) || !is_new(Equal, key1, key2)) {
         go();
       } else {
         switch (same_path(s, ~of_branches, p, q)) {
-        | Some(questions) =>
-          switch (p.root) {
-          | Unfinished(_) => used := true
-          | Module(_)
-          | Ended(_)
-          | The(_)
-          | Literal(_)
-          | Nobody => ()
-          };
-          ask(questions);
+        | Some(questions) => ask(questions)
         | None => No
         };
       };
@@ -665,8 +654,19 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       };
     | (Closure(_) | Made(_) | Unknown_type(_), _) => ()
     };
-  /* Whether a definition is [p]'s own hidden type of this name. */
+  /* Whether a definition is [p]'s own hidden type of this name. A `?` can be. */
   let is_own = (p, name, n, definition) => {
+    let is_hole = head => {
+      let is =
+        switch (head) {
+        | Unknown(_) => true
+        | _ => false
+        };
+      if (is) {
+        use(lazy(true));
+      };
+      is;
+    };
     let is_hidden_at_p =
       fun
       | Hidden(q, its_name) =>
@@ -686,9 +686,12 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
              | Made(_) => false
              }
            )
-      | _ => false
+      | head => is_hole(head)
       };
-    | head => Poly.equal(arity(s, head), Some(n)) && is_hidden_at_p(head)
+    | head =>
+      is_hole(head)
+      || Poly.equal(arity(s, head), Some(n))
+      && is_hidden_at_p(head)
     };
   };
   let is_erased = definition => {

@@ -1253,6 +1253,8 @@ let rec project =
         (~last: Grammar.selection=TypeStep, ty: t, labels: list(string)): t =>
   switch (labels) {
   | [] => ty
+  /* `•.m = •`, and a type of it is `?`. */
+  | [_, ..._] when Known.is_a_hole(ty) => temp(Unknown(Internal))
   | [name, ...more] =>
     let kind = List.is_empty(more) ? last : Grammar.ModuleStep;
     let step =
@@ -3962,7 +3964,13 @@ let canonical_path = {
     written;
   };
   let canonical = (s, path: t): t =>
-    switch (Option.map(Definition.path_of_typ(s, path), ~f=written(s))) {
+    switch (
+      Definition.path_of_typ(s, path)
+      |> Option.map(~f=p =>
+           Definition.is_open(s, p)
+             ? temp(Unknown(Internal)) : written(s, p)
+         )
+    ) {
     | Some(it) when !equal(it, path) =>
       switch (path.term) {
       /* It can have views that its arguments need to be passed (spelled_path). */
@@ -4561,9 +4569,9 @@ let signature_head =
     };
   };
 
-let hides_members = (ctx, ty) => {
+let hides_members = (~by_a_hole=?, ctx, ty) => {
   let s = Definition.scope(ctx);
-  Definition.hides(s, Definition.of_typ(s, ty));
+  Definition.hides(~by_a_hole?, s, Definition.of_typ(s, ty));
 };
 let may_have_module = (ctx, ty) => {
   let s = Definition.scope(ctx);
@@ -5693,9 +5701,11 @@ let has_synswitch =
     }
   );
 
-/* Which things branches hide, and what two of them are joined to. */
+/* Which things branches hide, what is left of a type of one where another has a `?`, and
+   what two of them are joined to. */
 type joining = {
   of_branches: TyVar.t => bool,
+  with_a_hole: t => t,
   of_two:
     (Grammar.hidden(IdTagged.IdTag.t), Grammar.hidden(IdTagged.IdTag.t)) =>
     Grammar.hidden(IdTagged.IdTag.t),
@@ -5772,11 +5782,19 @@ let meet_of =
     | Projector(_, ty) => without_parens(ty)
     | _ => ty
     };
+  /* RULE (the page on holes, §2). `τ` joined with `?` is `?` where τ speaks of a thing
+     that its branch hides, and else τ. */
+  let with_a_hole = ty =>
+    Option.value_map(joining, ~default=ty, ~f=({ with_a_hole, _ }) =>
+      with_a_hole(ty)
+    );
   let rec meet = (~making: list(making), ~bound, ctx, a, b): t => {
-    /* What says all of the other is no join of the two. */
+    /* What says all of the other is no join of the two. Where it says more by a hole of
+       the other, it is their join if it speaks of nothing that its branch hides. */
     let says_all = (a, b) =>
       switch (Compare.types(~casts=labels_known, More_precise, ctx, a, b)) {
-      | Yes(_) => true
+      | Yes(by_a_hole) =>
+        phys_equal(with_a_hole(a), a) || !Lazy.force(by_a_hole)
       | No
       | Stopped => false
       };
@@ -5785,8 +5803,8 @@ let meet_of =
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(_), _) => b
-    | (_, Unknown(_)) => a
+    | (Unknown(_), _) => with_a_hole(b)
+    | (_, Unknown(_)) => with_a_hole(a)
     | _ when keep_members =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ctx, a, b)
@@ -5916,8 +5934,8 @@ let meet_of =
       meet(~making, ~bound=TPat.tyvars_of(tp) @ bound, bind_apart(ctx, tp));
     let made = (term: term) => temp(term);
     switch (term_of(a), term_of(b)) {
-    | (Unknown(_), _) => b
-    | (_, Unknown(_)) => a
+    | (Unknown(_), _) => with_a_hole(b)
+    | (_, Unknown(_)) => with_a_hole(a)
     | (List(x), List(y)) => made(List(part(x, y)))
     | (Arrow(x1, y1), Arrow(x2, y2)) =>
       made(Arrow(part(x1, x2), part(y1, y2)))
@@ -5936,13 +5954,26 @@ let meet_of =
       | None => a
       }
     | (TypParamAp(f, x), TypParamAp(g, y)) =>
-      made(TypParamAp(part(f, g), part(x, y)))
+      switch (part(f, g)) {
+      | { term: Unknown(_), _ } as unknown => unknown
+      | fn => made(TypParamAp(fn, part(x, y)))
+      }
     | (TypTuple(xs), TypTuple(ys)) when List.length(xs) == List.length(ys) =>
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
+    /* `h.T, k.T` give `z.T` if the entries of h and k are joined without a hole. */
     | (Path(_), Path(_)) =>
-      Option.value_map(joining, ~default=a, ~f=joining =>
-        join_paths(~part, ~joining, ctx, a, b)
-      )
+      switch (joining) {
+      | None => a
+      | Some({ of_branches, _ } as joining) =>
+        switch (Compare.types(~of_branches, Consistent, ctx, a, b)) {
+        | Yes(by_a_hole) when Lazy.force(by_a_hole) =>
+          temp(Unknown(Internal))
+        | Yes(_) => join_paths(~part, ~joining, ctx, a, b)
+        /* They are no two that are consistent. */
+        | No
+        | Stopped => a
+        }
+      }
     | (Sig(Closed(xs)), Sig(Closed(ys))) =>
       items(~part, ~same=is(Equal, ctx), ctx, xs, ys)
     /* No other two heads have parts, or they are no two that are consistent. A
@@ -6907,7 +6938,7 @@ let shared_names = shared_names_with(~args=TypWalk.visits());
 
 /* RULE (the page, §6, branches). The entry of z has the join of the two. Its name
    is made from theirs, so that the same two are the same z. */
-let joining = (ctx, ~of_branches, ~known): joining => {
+let joining = (ctx, ~of_branches, ~without, ~known): joining => {
   let made = Hashtbl.Poly.create();
   let place = x =>
     switch (TyVar.site(x)) {
@@ -6915,13 +6946,15 @@ let joining = (ctx, ~of_branches, ~known): joining => {
     | Some(Builtin)
     | None => Part.impossible("a thing that ended without a place")
     };
+  /* What two were joined to is joined to one of the next branch. */
+  let of_branches = x =>
+    of_branches(x)
+    || Hashtbl.exists(made, ~f=(z: Grammar.hidden(_)) =>
+         TyVar.equal(z.name, x)
+       );
   let rec joining = {
-    /* What two were joined to is joined to one of the next branch. */
-    of_branches: x =>
-      of_branches(x)
-      || Hashtbl.exists(made, ~f=(z: Grammar.hidden(_)) =>
-           TyVar.equal(z.name, x)
-         ),
+    of_branches,
+    with_a_hole: without(of_branches),
     of_two: (h, k) =>
       Hashtbl.find_or_add(
         made,
@@ -6951,17 +6984,23 @@ let joining = (ctx, ~of_branches, ~known): joining => {
   };
   joining;
 };
-let meet_all = (~joining=?, ~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
-  List.fold_left(
-    ~f=
-      (acc, ty) => {
-        let* acc = acc;
-        let+ met = meet(~joining?, ctx, ty, acc);
-        shared_names(ctx, ~met, ty, acc);
-      },
-    ~init=Some(empty),
-    ts,
-  );
+let meet_all = (~joining=?, ~empty: t, ctx: Ctx.t, ts: list(t)): option(t) => {
+  let with_ = (~joining=?, acc, ty) => {
+    let* acc = acc;
+    let+ met = meet(~joining?, ctx, ty, acc);
+    shared_names(ctx, ~met, ty, acc);
+  };
+  switch (ts) {
+  | [] => Some(empty)
+  /* [empty] is a `?`, but no branch has it. */
+  | [first, ...rest] =>
+    List.fold_left(
+      ~f=with_(~joining?),
+      ~init=with_(Some(empty), first),
+      rest,
+    )
+  };
+};
 
 let called_as = (ctx: Ctx.t, a: t, b: t): t =>
   is_more_precise(ctx, a, b) ? shared_names(ctx, ~met=a, a, b) : a;

@@ -93,13 +93,14 @@ let programs: list((string, list(row))) = [
         int("4"),
       ),
       row(
-        "a signature hole after an abstract type keeps a call's identity",
+        "which module a call gives depends on a hole in its type argument",
         {|type S = { type T; let v : T } in
 let f : poly a -> Int -> S = fun _ -> { type T = Bool; let v = true } in
 f@<{ type T; ? }>(1).v + 1|},
-        Errors([
-          "f @< { type T; } > (1).v: Expecting type Int but got inconsistent type f@<{ type T; ? }>(1).T",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "true + 1",
+        }),
       ),
       row(
         "a hidden type as the argument",
@@ -544,9 +545,10 @@ f@<{ type T; ? }>(1).v + 1|},
         "a type and ?",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<?>(IntOrd) in\nt.list(s.add(1, s.empty))",
-        Errors([
-          "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
-        ]),
+        Gives({
+          ty: "[?]",
+          value: "[1]",
+        }),
       ),
       row(
         "a call in a type that does not end",
@@ -1244,9 +1246,9 @@ let call_paths = {
     ),
     check("holes agree", "let x : f@<?>(A).T = f@<?>(A).v in 0", true),
     check(
-      "holes are not wildcards",
+      "a hole can be any type",
       "let x : f@<?>(A).T = f@<Int>(A).v in 0",
-      false,
+      true,
     ),
     check(
       "call argument checked in a path",

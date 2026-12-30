@@ -1672,6 +1672,18 @@ let uses_a_hole = {
       "yes, by a hole",
     ),
     row(
+      "a signature without a hole",
+      "{ type T; let x : T; let f : T -> Int }",
+      "{ type T; let x : T; let f : T -> Int }",
+      "yes",
+    ),
+    row(
+      "a hole below a signature, beside a type of it",
+      "{ type T = Int; let x : T; let y : [?] }",
+      "{ type T = Int; let x : T; let y : [?] }",
+      "yes, by a hole",
+    ),
+    row(
       "a hole in each signature",
       "{ let x : Int; ? }",
       "{ let x : Int; ? }",

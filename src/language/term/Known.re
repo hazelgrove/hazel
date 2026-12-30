@@ -18,6 +18,15 @@ let at = (path: typ): t => {
   parts: Nothing,
 };
 
+let hole = at(IdTagged.fresh(Unknown(Internal): typ_term(_)));
+let is_a_hole = (path: typ) =>
+  switch (path.term) {
+  | Unknown(_) => true
+  /* Any other path names a thing. */
+  | _ => false
+  };
+let is_hole = ({ at, _ }: t) => Option.exists(at, ~f=is_a_hole);
+
 let of_parts = (parts): t => {
   at: None,
   parts,
@@ -32,40 +41,63 @@ let members = ks =>
 let result = k => is_nothing(k) ? nothing : of_parts(Result(k));
 let elements = k => is_nothing(k) ? nothing : of_parts(Elements(k));
 
-let entry = ({ parts, _ }: t, i) =>
-  switch (parts) {
-  | Entries(ks) => Option.value(List.nth(ks, i), ~default=nothing)
-  | Nothing
-  | Members(_)
-  | Result(_)
-  | Elements(_) => nothing
-  };
-let member = ({ parts, _ }: t, name) =>
-  switch (parts) {
-  | Members(ks) =>
-    List.Assoc.find(ks, name, ~equal=String.equal)
-    |> Option.value(~default=nothing)
-  | Nothing
-  | Entries(_)
-  | Result(_)
-  | Elements(_) => nothing
-  };
-let result_of = ({ parts, _ }: t) =>
-  switch (parts) {
-  | Result(k) => k
-  | Nothing
-  | Entries(_)
-  | Members(_)
-  | Elements(_) => nothing
-  };
-let element_of = ({ parts, _ }: t) =>
-  switch (parts) {
-  | Elements(k) => k
-  | Nothing
-  | Entries(_)
-  | Members(_)
-  | Result(_) => nothing
-  };
+/* `•.m = •`, `•(P) = •`: a part of a thing that depends on a hole does, too, unless it
+   is known which one it is. */
+let part_of = (k, part) =>
+  is_hole(k) && Option.is_none(part.at)
+    ? {
+      ...part,
+      at: hole.at,
+    }
+    : part;
+let any_name = "";
+let entry = (k: t, i) =>
+  part_of(
+    k,
+    switch (k.parts) {
+    | Entries(ks) => Option.value(List.nth(ks, i), ~default=nothing)
+    | Nothing
+    | Members(_)
+    | Result(_)
+    | Elements(_) => nothing
+    },
+  );
+let member = (k: t, name) =>
+  part_of(
+    k,
+    switch (k.parts) {
+    | Members(ks) =>
+      let find = List.Assoc.find(ks, ~equal=String.equal);
+      Option.first_some(find(name), find(any_name))
+      |> Option.value(~default=nothing);
+    | Nothing
+    | Entries(_)
+    | Result(_)
+    | Elements(_) => nothing
+    },
+  );
+let result_of = (k: t) =>
+  part_of(
+    k,
+    switch (k.parts) {
+    | Result(k) => k
+    | Nothing
+    | Entries(_)
+    | Members(_)
+    | Elements(_) => nothing
+    },
+  );
+let element_of = (k: t) =>
+  part_of(
+    k,
+    switch (k.parts) {
+    | Elements(k) => k
+    | Nothing
+    | Entries(_)
+    | Members(_)
+    | Result(_) => nothing
+    },
+  );
 
 /* [k] with [parts] of its own kind. */
 let with_parts = (at, made: t): t => {

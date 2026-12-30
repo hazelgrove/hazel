@@ -1424,6 +1424,14 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         Errors(["x: Expecting type Int but got inconsistent type M~.T"]),
       ),
       row(
+        "a call with a member of a module whose name has ended",
+        counter
+        ++ "module F : Int -> Counter = fun n -> { type T = Int; let start = n; let next(k) = k + 1; let read(k) = k } in\nF((module M : { type T; let n : Int } = { type T = Int; let n = 1 } in M.n)).start && true",
+        Errors([
+          "F((module M:{ type T; let n:Int } = { type T = Int; let n = 1 } in M.n)).start: Expecting type Bool but got inconsistent type F(M~.n).T",
+        ]),
+      ),
+      row(
         "a function's result",
         counter ++ "fun (n : Int) -> (" ++ local ++ "M.start)",
         Errors([

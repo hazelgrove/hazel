@@ -65,6 +65,7 @@ and path = {
   called,
   known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
+  mutable open_: option(bool),
   mutable path_key: option((int, key)),
 }
 and called =
@@ -319,6 +320,7 @@ let at_root = (~in_scope=true, root, typ) => {
   called: Itself(root),
   known_as: None,
   needed_by: None,
+  open_: None,
   path_key: None,
 };
 /* What stands for the binders around a part, where nothing is known of them. */
@@ -392,6 +394,7 @@ let step_into = (p: path, step, typ) => {
     ),
   known_as: None,
   needed_by: None,
+  open_: None,
   path_key: None,
 };
 
@@ -757,6 +760,8 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
       | (Done({ head: Sig(_), _ }) | Is(_)) as found => then_(found)
       /* A parameter can be the type of a module. */
       | Done({ head, _ }) as found when is_variable(head) => then_(found)
+      /* It can be a module, or needs itself: then the error is there. */
+      | Done({ head: Unknown(_), _ }) as found => then_(found)
       /* A value of any other type is no module: an error at the name
          (Mark.ModuleTypeMemberNotFound). */
       | Done(_) => nothing
@@ -1037,6 +1042,7 @@ and path_of_known = (s, ~this, ty) =>
   path_of_part(s, Part.of_known(ty), [Self(this)])
 and path_of_part = (s, part, env) =>
   switch (part) {
+  | { form: Unknown(p), _ } => Some(path(s, Unfinished(p), env))
   /* A context has a path as a type. */
   | { form: Type_of(p), _ } => Some(path(s, p, env))
   | { form: Name(x), _ } => Some(module_named(s, x))
@@ -1268,6 +1274,342 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
       parts @ List.map(args, ~f=v => Value(v)),
     );
   };
+
+/* What says yes to a question 'q in the head of a type: something of its own, or
+   a part of it if that does, a member of a signature with its name. */
+type says('q, 'found) =
+  | Here('found)
+  | In(option(string), 'q, value);
+/* How far down the nearest thing is that says yes: in the part itself, and by way of
+   each type that a name around it stands for, given by how many binders further out
+   it is and its place there. */
+type distances('q) = {
+  own: option(int),
+  through: list((('q, int, int), int)),
+};
+
+/* RULE (the page, §7). Whether a type says yes to a question, and where the nearest
+   part is that does, by the names of the members it is under. The least set over
+   the parts, found in rounds as [needs] is: a parameter says what its argument
+   does, so `F([a])`, which grows without end, is asked nothing new. The rounds end,
+   as there are finitely many parts and a distance only gets less. */
+let nearest_that_says =
+    (
+      type q,
+      ~look,
+      s,
+      ~says: (q, seen) => list(says(q, 'found)),
+      q: q,
+      v: value,
+    )
+    : option((list(string), 'found)) => {
+  /* A part can be under a module, and under a signature that is nobody's. Only
+     that is told of what it is under. */
+  let places = env =>
+    List.map(
+      env,
+      ~f=
+        fun
+        | Args(_) => None
+        | Self({ root: The(_) | Nobody, _ }) => Some(false)
+        | Self({ root: Module(_) | Ended(_) | Literal(_) | Unfinished(_), _ }) =>
+          Some(true),
+    );
+  let min = Option.merge(~f=Int.min);
+  let further = (n, { own, through }) => {
+    own: Option.map(own, ~f=d => d + n),
+    through: List.map(through, ~f=((x, d)) => (x, d + n)),
+  };
+  let none = {
+    own: None,
+    through: [],
+  };
+  /* What the first has stays in its place, so that [settle] sees when nothing is
+     new. */
+  let nearest: list(distances(q)) => distances(q) =
+    List.fold(~init=none, ~f=(all, one) =>
+      {
+        own: min(all.own, one.own),
+        through:
+          List.fold(one.through, ~init=all.through, ~f=(all, (x, d)) =>
+            List.Assoc.mem(all, x, ~equal=Poly.equal)
+              ? List.map(all, ~f=((y, e)) =>
+                  (y, Poly.equal(x, y) ? Int.min(d, e) : e)
+                )
+              : all @ [(x, d)]
+          ),
+      }
+    );
+  let found = Hashtbl.Poly.create();
+  let asked = ref([]);
+  let changed = ref(false);
+  /* VALID for one round: an argument can be one object in many places. */
+  let of_closures = ref(ObjectTable.create());
+  let argument = (env, up, i) =>
+    switch (List.nth(env, up)) {
+    | Some(Args(args)) => args[i]
+    | Some(Self(_))
+    | None => Part.impossible("a parameter without its binder")
+    };
+  let of_part = (q, part: Part.t, env) =>
+    Hashtbl.find_or_add(
+      found,
+      (q, part.id, places(env)),
+      ~default=() => {
+        let env =
+          List.mapi(env, ~f=up =>
+            fun
+            | Args(args) =>
+              Args(
+                Array.mapi(args, ~f=(i, _) => Unknown_type(Around(up, i))),
+              )
+            | Self(_) as self => self
+          );
+        asked :=
+          [((q, part.id, places(env)), q, value(s, part, env)), ...asked^];
+        changed := true;
+        none;
+      },
+    );
+  let rec of_value = (q, v) =>
+    switch (v) {
+    | Unknown_type(Around(up, i)) => {
+        own: None,
+        through: [((q, up, i), 0)],
+      }
+    | Unknown_type(Self_around(_) | Self_outside(_) | New(_)) => none
+    | Made(_) => of_seen(q, look(s, v))
+    | Closure({ part, env, _ } as c) =>
+      let before = () =>
+        Option.value(ObjectTable.find(of_closures^, c), ~default=[]);
+      switch (List.Assoc.find(before(), q, ~equal=Poly.equal)) {
+      | Some(distances) => distances
+      | None =>
+        let { own, through } = of_part(q, part, env);
+        let distances =
+          nearest([
+            {
+              own,
+              through: [],
+            },
+            ...List.map(through, ~f=(((q, up, i), d)) =>
+                 further(d, of_value(q, argument(env, up, i)))
+               ),
+          ]);
+        ObjectTable.set(of_closures^, c, [(q, distances), ...before()]);
+        distances;
+      };
+    }
+  and of_seen = (q, seen) =>
+    switch (seen.at) {
+    | Unknown_type(_) => of_value(q, seen.at)
+    | Closure(_)
+    | Made(_) =>
+      says(q, seen)
+      |> List.map(
+           ~f=
+             fun
+             | Here(_) => {
+                 own: Some(0),
+                 through: [],
+               }
+             | In(_, q, v) => further(1, of_value(q, v)),
+         )
+      |> nearest
+    };
+  let rec distance = (q, v): option(int) => {
+    let { own, _ } = of_value(q, v);
+    List.iter(
+      asked^,
+      ~f=((key, q, v)) => {
+        let before = Hashtbl.find_exn(found, key);
+        let after = nearest([before, of_seen(q, look(s, v))]);
+        if (!Poly.equal(before, after)) {
+          Hashtbl.set(found, ~key, ~data=after);
+          changed := true;
+        };
+      },
+    );
+    if (changed^) {
+      changed := false;
+      of_closures := ObjectTable.create();
+      distance(q, v);
+    } else {
+      /* What was found is final now, and nothing below is new. */
+      asked := [];
+      own;
+    };
+  };
+  let rec go = (q, v, n) =>
+    List.find_map(
+      says(q, look(s, v)),
+      ~f=
+        fun
+        | Here(it) => Option.some_if(n == 0, ([], it))
+        | In(name, q, v) =>
+          Option.equal(Int.equal, distance(q, v), Some(n - 1))
+            ? go(q, v, n - 1)
+              |> Option.map(~f=((names, it)) =>
+                   (Option.to_list(name) @ names, it)
+                 )
+            : None,
+    );
+  Option.bind(distance(q, v), ~f=go(q, v));
+};
+
+let inside_of = (at, env) => [
+  Self(at_root(The(New(0)), lazy(Some(at)))),
+  ...env,
+];
+/* What the types are made of that the head of [at] has, under its binder, at new types
+   or in the signature that it is. */
+let under = (s, ~at, body: Part.t, env) => {
+  let env =
+    switch (body.around) {
+    | [Params(xs), ..._] => [
+        Args(Array.init(List.length(xs), ~f=i => Unknown_type(New(i)))),
+        ...env,
+      ]
+    | [Members(_), ..._] => inside_of(at, env)
+    | [] => env
+    };
+  value(s, body, env);
+};
+/* The types that a path is made with, those of its arguments, too, and a `?` for each
+   module in it that is a hole. An argument can be one object in many places, and is
+   gone into once. */
+let types_in_path = (p: path): list(value) => {
+  let seen = ObjectTable.create();
+  let rec go = p =>
+    switch (ObjectTable.find(seen, p)) {
+    | Some () => []
+    | None =>
+      ObjectTable.set(seen, p, ());
+      let root =
+        switch (p.root) {
+        | Unfinished(provenance) => [Made(Unknown(provenance))]
+        | Module(_)
+        | Ended(_)
+        | The(_)
+        | Literal(_)
+        | Nobody => []
+        };
+      root
+      @ List.concat_map(
+          p.steps,
+          ~f=
+            fun
+            | Field(_) => []
+            | Argument(p) => go(p)
+            | Types(args) => args,
+        );
+    };
+  go(p);
+};
+
+/* Whether a type with this head has a part that [is_here] holds of, in the tree
+   that one gets by going on below each constructor. [in_paths]: and in the types
+   that its paths are made with. */
+let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
+  let says = ((), { head, at, _ }: seen) =>
+    if (is_here(head)) {
+      [Here()];
+    } else {
+      let part = v => In(None, (), v);
+      List.concat_map(
+        snd(parts_of(s, head)),
+        ~f=
+          fun
+          | Value(v) => [part(v)]
+          | Under(body, env) => [part(under(s, ~at, body, env))]
+          | In_a_path(v) => in_paths ? [part(v)] : []
+          | An_argument(p) =>
+            in_paths ? List.map(types_in_path(p), ~f=part) : []
+          | Variable_of(_)
+          | In_a_hole(_) => [],
+      );
+    };
+  Option.is_some(nearest_that_says(~look, s, ~says, (), v));
+};
+
+let rec is_a_hole =
+  fun
+  | Unknown(_)
+  | Hidden({ root: Unfinished(_), _ }, _)
+  | Abs(None, _, _)
+  | Poly(None, _, _) => true
+  | Applied(fn, _) => is_a_hole(fn)
+  | Sum(ctrs) => ConstructorMap.has_bad_entry(ctrs)
+  | Sig({ holes, _ }, _) => holes.values || holes.types
+  | Prod(tuple) =>
+    List.exists(
+      Lazy.force(tuple.entries), ~f=({ value, _ }: Part.entry(value)) =>
+      switch (value) {
+      | Labeled(_, label, _) =>
+        Label.equal_status(Label.status(label), UnknownLabel)
+      | Unlabeled(_) => false
+      }
+    )
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Variable(_)
+  | List(_)
+  | Arrow(_)
+  | Hidden(_)
+  | Abs(Some(_), _, _)
+  | Poly(Some(_), _, _) => false;
+let has_a_hole = is_in_tree(~look, ~in_paths=true, ~is_here=is_a_hole);
+let path_has_a_hole = (s, p) =>
+  List.exists(types_in_path(p), ~f=has_a_hole(s));
+
+/* RULE (the page on holes, §1). `σ@•`: which thing it is depends on a hole. A path is
+   `•` if it starts at a hole, or a `?` is in the tree of a type that it is made with,
+   in an argument, too: `•.m = •`, `P(•) = •`, `P@<?> = •`. No abstract type of it is
+   one of a thing that is known, so `(Σ@•).T(τ̄) = ?`.
+
+   What is in a tree is asked of the heads as [reduce] finds them, where `P@<D>.T` is
+   still a type of P@<D>: such a type can be in the tree of D itself. There a `?` is
+   in the tree of `P@<?>.T` as one is in what the path is made with, so the answer is
+   the same. All others ask for a head by the [look] that is below. */
+let is_open = (s, p) =>
+  switch (p.open_) {
+  | Some(is) => is
+  | None =>
+    let is = path_has_a_hole(s, p);
+    p.open_ = Some(is);
+    is;
+  };
+let rec is_of_open_path = (s, head) =>
+  switch (head) {
+  | Hidden(p, _) => is_open(s, p)
+  | Applied(fn, _) => is_of_open_path(s, fn)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Variable(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | Abs(_)
+  | Poly(_)
+  | Sig(_) => false
+  };
+let look = (s, v) => {
+  let seen = look(s, v);
+  is_of_open_path(s, seen.head)
+    ? {
+      ...seen,
+      head: unknown,
+      at: Made(unknown),
+    }
+    : seen;
+};
+let head_of = (s, v) => look(s, v).head;
+let nearest_that_says = (s, ~says, q, v) =>
+  nearest_that_says(~look, s, ~says, q, v);
 
 /* RULE. A name is needed in a type if it occurs in the tree that one gets by
    going on below each constructor, in the path of an abstract type too. This is
@@ -1628,201 +1970,10 @@ let kind = (s, v: value): TypKind.t => {
   };
 };
 
-/* What says yes to a question 'q in the head of a type: something of its own, or
-   a part of it if that does, a member of a signature with its name. */
-type says('q, 'found) =
-  | Here('found)
-  | In(option(string), 'q, value);
-/* How far down the nearest thing is that says yes: in the part itself, and by way of
-   each type that a name around it stands for, given by how many binders further out
-   it is and its place there. */
-type distances('q) = {
-  own: option(int),
-  through: list((('q, int, int), int)),
-};
-
-/* RULE (the page, §7). Whether a type says yes to a question, and where the nearest
-   part is that does, by the names of the members it is under. The least set over
-   the parts, found in rounds as [needs] is: a parameter says what its argument
-   does, so `F([a])`, which grows without end, is asked nothing new. The rounds end,
-   as there are finitely many parts and a distance only gets less. */
-let nearest_that_says =
-    (type q, s, ~says: (q, seen) => list(says(q, 'found)), q: q, v: value)
-    : option((list(string), 'found)) => {
-  /* A part can be under a module, and under a signature that is nobody's. Only
-     that is told of what it is under. */
-  let places = env =>
-    List.map(
-      env,
-      ~f=
-        fun
-        | Args(_) => None
-        | Self({ root: The(_) | Nobody, _ }) => Some(false)
-        | Self({ root: Module(_) | Ended(_) | Literal(_) | Unfinished(_), _ }) =>
-          Some(true),
-    );
-  let min = Option.merge(~f=Int.min);
-  let further = (n, { own, through }) => {
-    own: Option.map(own, ~f=d => d + n),
-    through: List.map(through, ~f=((x, d)) => (x, d + n)),
-  };
-  let none = {
-    own: None,
-    through: [],
-  };
-  /* What the first has stays in its place, so that [settle] sees when nothing is
-     new. */
-  let nearest: list(distances(q)) => distances(q) =
-    List.fold(~init=none, ~f=(all, one) =>
-      {
-        own: min(all.own, one.own),
-        through:
-          List.fold(one.through, ~init=all.through, ~f=(all, (x, d)) =>
-            List.Assoc.mem(all, x, ~equal=Poly.equal)
-              ? List.map(all, ~f=((y, e)) =>
-                  (y, Poly.equal(x, y) ? Int.min(d, e) : e)
-                )
-              : all @ [(x, d)]
-          ),
-      }
-    );
-  let found = Hashtbl.Poly.create();
-  let asked = ref([]);
-  let changed = ref(false);
-  /* VALID for one round: an argument can be one object in many places. */
-  let of_closures = ref(ObjectTable.create());
-  let argument = (env, up, i) =>
-    switch (List.nth(env, up)) {
-    | Some(Args(args)) => args[i]
-    | Some(Self(_))
-    | None => Part.impossible("a parameter without its binder")
-    };
-  let of_part = (q, part: Part.t, env) =>
-    Hashtbl.find_or_add(
-      found,
-      (q, part.id, places(env)),
-      ~default=() => {
-        let env =
-          List.mapi(env, ~f=up =>
-            fun
-            | Args(args) =>
-              Args(
-                Array.mapi(args, ~f=(i, _) => Unknown_type(Around(up, i))),
-              )
-            | Self(_) as self => self
-          );
-        asked :=
-          [((q, part.id, places(env)), q, value(s, part, env)), ...asked^];
-        changed := true;
-        none;
-      },
-    );
-  let rec of_value = (q, v) =>
-    switch (v) {
-    | Unknown_type(Around(up, i)) => {
-        own: None,
-        through: [((q, up, i), 0)],
-      }
-    | Unknown_type(Self_around(_) | Self_outside(_) | New(_)) => none
-    | Made(_) => of_seen(q, look(s, v))
-    | Closure({ part, env, _ } as c) =>
-      let before = () =>
-        Option.value(ObjectTable.find(of_closures^, c), ~default=[]);
-      switch (List.Assoc.find(before(), q, ~equal=Poly.equal)) {
-      | Some(distances) => distances
-      | None =>
-        let { own, through } = of_part(q, part, env);
-        let distances =
-          nearest([
-            {
-              own,
-              through: [],
-            },
-            ...List.map(through, ~f=(((q, up, i), d)) =>
-                 further(d, of_value(q, argument(env, up, i)))
-               ),
-          ]);
-        ObjectTable.set(of_closures^, c, [(q, distances), ...before()]);
-        distances;
-      };
-    }
-  and of_seen = (q, seen) =>
-    switch (seen.at) {
-    | Unknown_type(_) => of_value(q, seen.at)
-    | Closure(_)
-    | Made(_) =>
-      says(q, seen)
-      |> List.map(
-           ~f=
-             fun
-             | Here(_) => {
-                 own: Some(0),
-                 through: [],
-               }
-             | In(_, q, v) => further(1, of_value(q, v)),
-         )
-      |> nearest
-    };
-  let rec distance = (q, v): option(int) => {
-    let { own, _ } = of_value(q, v);
-    List.iter(
-      asked^,
-      ~f=((key, q, v)) => {
-        let before = Hashtbl.find_exn(found, key);
-        let after = nearest([before, of_seen(q, look(s, v))]);
-        if (!Poly.equal(before, after)) {
-          Hashtbl.set(found, ~key, ~data=after);
-          changed := true;
-        };
-      },
-    );
-    if (changed^) {
-      changed := false;
-      of_closures := ObjectTable.create();
-      distance(q, v);
-    } else {
-      /* What was found is final now, and nothing below is new. */
-      asked := [];
-      own;
-    };
-  };
-  let rec go = (q, v, n) =>
-    List.find_map(
-      says(q, look(s, v)),
-      ~f=
-        fun
-        | Here(it) => Option.some_if(n == 0, ([], it))
-        | In(name, q, v) =>
-          Option.equal(Int.equal, distance(q, v), Some(n - 1))
-            ? go(q, v, n - 1)
-              |> Option.map(~f=((names, it)) =>
-                   (Option.to_list(name) @ names, it)
-                 )
-            : None,
-    );
-  Option.bind(distance(q, v), ~f=go(q, v));
-};
-
-/* What the types are made of that a head has, under a binder at new types. */
-let under = (s, body: Part.t, env) => {
-  let bound =
-    switch (body.around) {
-    | [Params(xs), ..._] => [
-        Args(Array.init(List.length(xs), ~f=i => Unknown_type(New(i)))),
-      ]
-    | [Members(_), ..._]
-    | [] => []
-    };
-  value(s, body, bound @ env);
-};
 let entries = (tuple: Part.tuple(value)) =>
   List.map(Lazy.force(tuple.entries), ~f=({ value, _ }: Part.entry(value)) =>
     TupleEntry.value(value)
   );
-let inside_of = (at, env) => [
-  Self(at_root(The(New(0)), lazy(Some(at)))),
-  ...env,
-];
 
 /* The parts of a type that its values hold something of. [`Functions]: whether
    there is a function; [`Equality]: or a type that is hidden; [`Equation]: the
@@ -1848,7 +1999,7 @@ let obstacle = s => {
     | Poly(_) when !Poly.equal(asked, `Equation) => [Here(A_function(at))]
     | Arrow(a, b) => all([a, b])
     | Poly(_, body, env)
-    | Abs(_, body, env) => all([under(s, body, env)])
+    | Abs(_, body, env) => all([under(s, ~at, body, env)])
     | List(v) => all([v])
     | Prod(tuple) => all(entries(tuple))
     | Sum(ctrs) =>
@@ -1891,10 +2042,15 @@ let obstacle = s => {
 
 /* RULE (the page, §5). A type hides one if it is a signature with an abstract
    type, or if one of its modules or tuples hides one. What stands in any other
-   type was compared by `~`, where an abstract type meets only an abstract one. */
-let hides = (s, v): bool => {
+   type was compared by `~`, where an abstract type meets only an abstract one.
+   [by_a_hole]: or if it can once its holes are filled. */
+let hides = (~by_a_hole=false, s, v): bool => {
   let says = ((), { head, at, _ }: seen) =>
     switch (head) {
+    | Unknown(_) when by_a_hole => [Here()]
+    | Sig({ holes, _ }, _) when by_a_hole && (holes.values || holes.types) => [
+        Here(),
+      ]
     | Sig({ members, _ }, env) =>
       List.filter_map(
         members,
@@ -1911,103 +2067,16 @@ let hides = (s, v): bool => {
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
 
-/* The types that a path is made with, those of its arguments, too, and a `?` for each
-   module in it that is a hole. An argument can be one object in many places, and is
-   gone into once. */
-let types_in_path = (p: path): list(value) => {
-  let seen = ObjectTable.create();
-  let rec go = p =>
-    switch (ObjectTable.find(seen, p)) {
-    | Some () => []
-    | None =>
-      ObjectTable.set(seen, p, ());
-      let root =
-        switch (p.root) {
-        | Unfinished(provenance) => [Made(Unknown(provenance))]
-        | Module(_)
-        | Ended(_)
-        | The(_)
-        | Literal(_)
-        | Nobody => []
-        };
-      root
-      @ List.concat_map(
-          p.steps,
-          ~f=
-            fun
-            | Field(_) => []
-            | Argument(p) => go(p)
-            | Types(args) => args,
-        );
-    };
-  go(p);
-};
-
-/* Whether a type with this head has a part that [is_here] holds of, in the tree
-   that one gets by going on below each constructor. [in_paths]: and in the types
-   that its paths are made with. */
-let is_in_tree = (~in_paths, ~is_here: head => bool, s, v): bool => {
-  let says = ((), { head, _ }: seen) =>
-    if (is_here(head)) {
-      [Here()];
-    } else {
-      let part = v => In(None, (), v);
-      List.concat_map(
-        snd(parts_of(s, head)),
-        ~f=
-          fun
-          | Value(v) => [part(v)]
-          | Under(body, env) => [part(under(s, body, env))]
-          | In_a_path(v) => in_paths ? [part(v)] : []
-          | An_argument(p) =>
-            in_paths ? List.map(types_in_path(p), ~f=part) : []
-          | Variable_of(_)
-          | In_a_hole(_) => [],
-      );
-    };
-  Option.is_some(nearest_that_says(s, ~says, (), v));
-};
-
 /* A module that a path goes through is none of this type's. */
 let may_have_module =
   is_in_tree(
+    ~look,
     ~in_paths=false,
     ~is_here=
       fun
       | Sig(_) => true
       | _ => false,
   );
-
-let rec is_a_hole =
-  fun
-  | Unknown(_)
-  | Hidden({ root: Unfinished(_), _ }, _)
-  | Abs(None, _, _)
-  | Poly(None, _, _) => true
-  | Applied(fn, _) => is_a_hole(fn)
-  | Sum(ctrs) => ConstructorMap.has_bad_entry(ctrs)
-  | Sig({ holes, _ }, _) => holes.values || holes.types
-  | Prod(tuple) =>
-    List.exists(
-      Lazy.force(tuple.entries), ~f=({ value, _ }: Part.entry(value)) =>
-      switch (value) {
-      | Labeled(_, label, _) =>
-        Label.equal_status(Label.status(label), UnknownLabel)
-      | Unlabeled(_) => false
-      }
-    )
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | Variable(_)
-  | List(_)
-  | Arrow(_)
-  | Hidden(_)
-  | Abs(Some(_), _, _)
-  | Poly(Some(_), _, _) => false;
-let has_a_hole = is_in_tree(~in_paths=true, ~is_here=is_a_hole);
-let path_has_a_hole = (s, p) =>
-  List.exists(types_in_path(p), ~f=has_a_hole(s));
 
 let hidden_by = (~through=false, s, ty: Typ.t): option(string) =>
   switch (Part.of_typ(ty)) {

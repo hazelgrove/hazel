@@ -438,6 +438,17 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
           @ Option.to_list(Option.bind(defined_as(name), ~f=written_name)),
       itself @ Typ.names_of(ty),
     );
+  /* A member of a thing that has no name here is called by it, as `X~.n`. It is a thing,
+     and no type to be written out. */
+  let rec argument = (x: Typ.t): Typ.t =>
+    switch (x.term) {
+    | Path(Select(owner, ModuleStep, label))
+        when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) => {
+        ...x,
+        term: Path(Select(argument(owner), ModuleStep, label)),
+      }
+    | _ => go(x)
+    };
   let structure = (): Typ.t =>
     switch (term) {
     | Var(_)
@@ -461,7 +472,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
     /* With the view that an argument needs to be passed. */
     | Path(Call(f, x)) =>
-      Path(Call(go(f), go(Typ.written_spelling(ctx, x)))) |> rewrap
+      Path(Call(go(f), argument(Typ.written_spelling(ctx, x)))) |> rewrap
     | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap

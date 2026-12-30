@@ -273,9 +273,9 @@ let note_tests = [
     [("m", a), ("n", None)],
   ),
   notes_test(
-    "A pattern with some labels, and a hole",
+    "A pattern with some labels, and a hole, which could be any module",
     "let (y=m, n) = (A, ?) in",
-    [("m", a), ("n", None)],
+    [("m", a), ("n", Some("?"))],
   ),
   notes_test(
     "A pattern with some labels, against a tuple with others",

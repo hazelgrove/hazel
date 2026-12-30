@@ -1267,7 +1267,14 @@ and uexp_to_info_map_core =
       (~ctx=ctx, ~inner=ctx, ~ana, ~parameter=_ => false, e: Info.exp, m) => {
     let leave = Typ.leave_scope(~inner, ~outer=ctx, ());
     let elab = leave.typ(e.elab_syn_ty);
-    let ending = Path.result(~ctx, ~ana, ~typ=elab, leave.known(e.known));
+    let ending =
+      Path.result(
+        ~ctx,
+        ~ana,
+        ~expected=leave.typ(e.ana),
+        ~typ=elab,
+        leave.known(e.known),
+      );
     let (elab_syn_ty, lost) = ending.typ(elab);
     let other = ty => fst(ending.typ(leave.typ(ty)));
     let m =
@@ -1299,7 +1306,7 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(~ctx, ~ana=syn, ~typ=ty, Known.nothing).typ(
+    Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
       Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
     );
   /* Both a function and a fixpoint bind a pattern. Check what
@@ -2375,6 +2382,7 @@ and uexp_to_info_map_core =
     | EmptyHole =>
       add(
         ~elab_term=EmptyHole |> rewrap,
+        ~known=Known.hole,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[],
         ~co_ctx=hole_co_ctx,
@@ -3642,9 +3650,23 @@ and uexp_to_info_map_core =
           | TypeMember(_)
           | Sig(_) => not_a_tuple()
           }
-        /* a hole may be filled with a tuple */
+        /* a hole may be filled with a tuple, or with a module: `•.m = •` */
         | Unknown(_) =>
-          dot(~cls=TupleProjection, ~label_marks=[], ~labels=[], unknown)
+          let known =
+            switch (l.term) {
+            | Label(name) => Path.member(info_e1.known, name)
+            | ExplicitNonlabel
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => Known.nothing
+            };
+          dot(
+            ~cls=TupleProjection,
+            ~label_marks=[],
+            ~labels=[],
+            ~known,
+            unknown,
+          );
         | Parens(_)
         | Projector(_)
         | Atom(_)
@@ -5864,7 +5886,12 @@ and uexp_to_info_map_core =
           ~outer=ctx,
           (),
         );
-      let known = leave.known(Known.members(c.known));
+      let holes = Mod.holes(items);
+      let known =
+        Known.members(
+          (holes.values ? [(Known.any_name, Known.hole)] : []) @ c.known,
+        )
+        |> leave.known;
       let closed =
         leave.typ(as_sig(c.members))
         |> Path.of_members(ctx, ~siblings=c.siblings, known);
@@ -5879,7 +5906,6 @@ and uexp_to_info_map_core =
           Typ.temp(Sig(Closed(s)))
         | _ => as_sig(items)
         };
-      let holes = Mod.holes(items);
       let leaves_out = If_written_out(holes);
       /* [syn_items] are the members with what is marked in one, or not known of
          one, as the signature has it. */
@@ -8510,6 +8536,16 @@ and resolved_utyp_to_info_map_once =
               s,
             );
           let members = path_members(m, t.ty, items);
+          /* One of type `?` can be a module, though it is not offered as one. */
+          let is_open_member = name =>
+            switch (step) {
+            | Some(TypeStep) => false
+            | Some(ModuleStep)
+            | None =>
+              Option.exists(Sig.find_value(Sig.members(items), name), ~f=ty =>
+                Typ.is_unknown(Typ.head(ctx, ty))
+              )
+            };
           let holes = Sig.holes(items);
           let may_name =
             switch (step) {
@@ -8519,7 +8555,10 @@ and resolved_utyp_to_info_map_once =
             };
           let marks =
             switch (label.term) {
-            | Label(name) when !List.mem(members, name, ~equal=String.equal) =>
+            | Label(name)
+                when
+                  !List.mem(members, name, ~equal=String.equal)
+                  && !is_open_member(name) =>
               let hidden = from_module ? None : hidden_by(m, t.ty, name);
               switch (hidden) {
               | Some(dependency) => [

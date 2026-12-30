@@ -105,6 +105,8 @@ and path = {
   /* What the thing that it is a second name of is known by, as a type. */
   known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
+  /* Whether it is `•` ([is_open]). */
+  mutable open_: option(bool),
   mutable path_key: option((int, key)),
 }
 and called =
@@ -323,8 +325,9 @@ type obstacle =
    program runs. [`Equation]: in what a signature says that a type is. */
 let obstacle: (scope, asked, value) => option((list(string), obstacle));
 
-/* Whether a module or tuple of this type hides a type, at any depth. */
-let hides: (scope, value) => bool;
+/* Whether a module or tuple of this type hides a type, at any depth. [by_a_hole]: or
+   could, once its holes are filled. */
+let hides: (~by_a_hole: bool=?, scope, value) => bool;
 /* Whether a module is in a value of this type, or in what a function of it gives. */
 let may_have_module: (scope, value) => bool;
 /* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or
@@ -333,7 +336,9 @@ let may_have_module: (scope, value) => bool;
    `F(G@<?>(A)).T`. */
 let is_a_hole: head => bool;
 let has_a_hole: (scope, value) => bool;
-let path_has_a_hole: (scope, path) => bool;
+/* Whether a path is `•`: which thing is there depends on a hole. Its abstract types are
+   `?`. */
+let is_open: (scope, path) => bool;
 
 /* RULE. `Σ..l` is an error if its type needs the ζ of Σ, which has nothing to stand
    for it: the abstract type of Σ that it needs, by its name in Σ. [through]: a

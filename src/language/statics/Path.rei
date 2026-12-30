@@ -50,8 +50,8 @@ let of_members:
    What a type asks of `n` is asked of the result, if that is `n`, or else of the first
    member that is `n` and shows it, a shorter way first and then by the names; as an
    argument, of the first that the function takes. What no member shows is an error,
-   if the type needs it (Definition.needs), and `?` if not. An `@` of what has no
-   place is forgotten. */
+   if the type needs it (Definition.needs) and what is [expected] of it has no `?`, and
+   else it is `?`. An `@` of what has no place is forgotten. */
 type lost = {
   path: Typ.t,
   /* The first name in it that has ended and that the type needs. */
@@ -62,4 +62,5 @@ type ending = {
   typ: Typ.t => (Typ.t, option(lost)),
   known: Known.t,
 };
-let result: (~ctx: Ctx.t, ~ana: Typ.t, ~typ: Typ.t, Known.t) => ending;
+let result:
+  (~ctx: Ctx.t, ~ana: Typ.t, ~expected: Typ.t, ~typ: Typ.t, Known.t) => ending;
