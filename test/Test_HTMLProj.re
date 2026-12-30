@@ -424,13 +424,19 @@ let program_name_tests = [
     `Quick,
     () => {
       let src = {|Div([], [Text(string_of_int(1)), Button([OnClick(fun h -> h)], [Text("go")])])|};
-      let run = prefix => {
+      let run = (~without_statics=false, prefix) => {
         let (_, info) =
           Test_LivelitProj.info_of_first_projector(
             prefix ++ "^^html(" ++ src ++ ")",
           );
         fire_in(
-          ~info,
+          ~info=
+            without_statics
+              ? {
+                ...info,
+                statics: None,
+              }
+              : info,
           ~selector="button",
           node => H.User_actions.click_on(node),
           src,
@@ -439,6 +445,8 @@ let program_name_tests = [
       let (writes, held) = run({|let string_of_int = fun n -> "mine" in |});
       check(list(string), "no substituted builtin", [], writes);
       check(bool, "refusal", true, snd(message_in(~holding=held, src)));
+      let (unknown, _) = run(~without_statics=true, "");
+      check(list(string), "no computed label without statics", [], unknown);
       let (ok, _) = run("");
       check(int, "ordinary computed label", 1, List.length(ok));
     },

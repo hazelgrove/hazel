@@ -59,35 +59,36 @@ let failure = (code: Exp.t, err: string): string =>
   };
 
 /* A free name may exist in both environments. Running the builtin
-   would silently change the meaning of the program. Check only the
-   handler being fired, so other buttons remain independent. */
+   would silently change the meaning of the program. */
+let builtin_issue = (statics, name) =>
+  switch (Environment.lookup(Builtins.env_init, name)) {
+  /* A name absent from the runtime cannot silently resolve to a builtin.
+     The usual evaluator failure explains a missing program name. */
+  | None => None
+  | Some(_) =>
+    switch (
+      Option.bind(statics, ~f=ci => Ctx.lookup_var(Info.ctx_of(ci), name))
+    ) {
+    | Some(entry) when Ctx.is_builtin(entry) => None
+    | Some(_) =>
+      Some(
+        "this handler cannot use the program's definition of "
+        ++ name
+        ++ " in place of the builtin",
+      )
+    | None =>
+      Some(
+        "cannot check the binding of "
+        ++ name
+        ++ " until statics are available",
+      )
+    }
+  };
+
+/* Check only the handler being fired, so other buttons remain independent. */
 let check_handler = (info: info, handler: Exp.t) =>
   List.find_map(Exp.free_vars(handler), ~f=name =>
-    switch (Environment.lookup(Builtins.env_init, name)) {
-    /* A name absent from the runtime cannot silently resolve to a builtin.
-       The usual evaluator failure explains a missing program name. */
-    | None => None
-    | Some(_) =>
-      switch (
-        Option.bind(info.statics, ~f=ci =>
-          Ctx.lookup_var(Info.ctx_of(ci), name)
-        )
-      ) {
-      | Some(entry) when Ctx.is_builtin(entry) => None
-      | Some(_) =>
-        Some(
-          "this handler cannot use the program's definition of "
-          ++ name
-          ++ " in place of the builtin",
-        )
-      | None =>
-        Some(
-          "cannot check the binding of "
-          ++ name
-          ++ " until statics are available",
-        )
-      }
-    }
+    builtin_issue(info.statics, name)
   );
 
 /* A computed label runs while the page argument is evaluated. Remove
@@ -96,17 +97,7 @@ let check_handler = (info: info, handler: Exp.t) =>
 let page_env = (statics, html) => {
   let hidden =
     List.filter(Exp.free_vars(html), ~f=name =>
-      Option.is_some(Environment.lookup(Builtins.env_init, name))
-      && (
-        switch (
-          Option.bind(statics, ~f=ci =>
-            Ctx.lookup_var(Info.ctx_of(ci), name)
-          )
-        ) {
-        | Some(entry) => !Ctx.is_builtin(entry)
-        | None => true
-        }
-      )
+      Option.is_some(builtin_issue(statics, name))
     );
   switch (hidden) {
   | [] => Builtins.env_init
