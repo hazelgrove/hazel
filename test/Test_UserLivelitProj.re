@@ -1942,6 +1942,7 @@ let action_tests = [
         List.iter(
           [
             ("(Int, Int)", "(1, 2)", "(1, true)"),
+            ("(Int, Floats32 -> Int)", "(1, size)", "(true, size)"),
             ("[Int]", "[1, 2]", "[1, true]"),
           ],
           ~f=((typ, good, bad)) => {
