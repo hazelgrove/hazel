@@ -484,11 +484,12 @@ let act =
   /* `resolve` leaves none */
   | Format(Preferred) => ok(z)
   | Format(Spacing) =>
-    /* Re-indent, then canonicalize within-line spacing. Linebreaks
-       and comments untouched; caret restored as in Format(Pretty). */
+    /* Re-indent, then canonicalize within-line spacing; follow_comments
+       realigns multiline comments whose opening `#` moved on the line. */
     let z = reindent_zipper(z);
     Some(
-      CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
+      CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true))
+      |> LocalReformat.follow_comments(~before=z),
     )
     |> return(CantReparse);
   | Format(Pretty) =>
