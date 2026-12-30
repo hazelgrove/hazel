@@ -933,6 +933,30 @@ let junction_tests = [
     ~expected="let x y 1 = ? in 2",
     ~expected_no_sep="let x ~y ~1 =?in 2",
   ),
+  test_sep(
+    ~name="let missing equals drops before folded value",
+    ~input="let x ^^fold(1) in 2",
+    ~expected="let x = ^^fold(1) in 2",
+    ~expected_no_sep="let x =^^fold(1) in 2",
+  ),
+  test_sep(
+    ~name="if missing then drops before folded branch",
+    ~input="if true ^^fold(1) else 2",
+    ~expected="if true then ^^fold(1) else 2",
+    ~expected_no_sep="if true then^^fold(1) else 2",
+  ),
+  test_sep(
+    ~name="if missing then drops after folded condition",
+    ~input="if ^^fold(true) 1 else 2",
+    ~expected="if ^^fold(true) then 1 else 2",
+    ~expected_no_sep="if ^^fold(true) then1 else 2",
+  ),
+  test_sep(
+    ~name="case rule missing arrow drops before folded body",
+    ~input="case x | 1 ^^fold(2) end",
+    ~expected="case x | 1 => ^^fold(2) end",
+    ~expected_no_sep="case x | 1 =>^^fold(2) end",
+  ),
 ];
 
 let frontier_tests = [
