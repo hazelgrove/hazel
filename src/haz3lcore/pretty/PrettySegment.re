@@ -584,16 +584,17 @@ let split_at_next_rule =
   go([], pieces);
 };
 
-/* Split pieces at the first comma. Returns None if no comma found.
-   Commas bind more loosely than compound prefixes (fun, if, let),
-   so we scan ahead to ensure commas split the segment before
-   compound prefixes absorb past them. */
+/* Split pieces at the first comma belonging to an outer tuple/list.
+   Commas bind looser than fun and if (Precedence.comma = 44 > 37, 36)
+   but tighter than let/type/use/... (45), so stop scanning once an
+   ends_with_in binding begins. */
 let split_at_comma =
     (pieces: list(Piece.t))
     : option((list(Piece.t), Piece.t, list(Piece.t))) => {
   let rec go = (before_rev, pieces) =>
     switch (pieces) {
     | [] => None
+    | [Piece.Tile(t), ..._] when Tile.ends_with_in(t) => None
     | [p, ...rest] when Piece.is_comma(p) =>
       Some((List.rev(before_rev), p, rest))
     | [p, ...rest] => go([p, ...before_rev], rest)
@@ -849,13 +850,19 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       /* Alt: indent if block form (else <block>). Included inside the
          tile_doc Group so its HardBreak (when block) forces the whole
          if/then/else to break, not just the alt. */
+      let (alt_pieces, comma_tail) =
+        switch (split_at_comma(rest)) {
+        | Some((before, comma, after)) => (before, Some((comma, after)))
+        | None => (rest, None)
+        };
       let alt_doc =
-        switch (rest) {
+        switch (alt_pieces) {
         | [] => Empty
         | _ =>
-          let alt_starts_block = segment_starts_with_block(rest);
+          let alt_starts_block = segment_starts_with_block(alt_pieces);
           let alt_sep = alt_starts_block ? HardBreak : Space;
-          let alt_inner = cats([alt_sep, Group(segment_to_doc(s, rest))]);
+          let alt_inner =
+            cats([alt_sep, Group(segment_to_doc(s, alt_pieces))]);
           alt_starts_block ? Nest(indent_unit, alt_inner) : alt_inner;
         };
       let tile_doc =
@@ -872,7 +879,19 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
             alt_doc,
           ]),
         );
-      tile_doc;
+      switch (comma_tail) {
+      | None => tile_doc
+      | Some((comma, after)) =>
+        let (comments, rest_after) = absorb_comments(after);
+        cats([
+          tile_doc,
+          piece_with_comments(comma, comments),
+          switch (rest_after) {
+          | [] => Empty
+          | _ => cats([Break, segment_to_doc(s, rest_after)])
+          },
+        ]);
+      };
     | _ => fallback()
     }
 

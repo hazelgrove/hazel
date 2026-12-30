@@ -444,6 +444,28 @@ p|},
 ]|},
     (),
   ),
+  test_format_seg(
+    ~name="If in tuple breaks at comma",
+    ~width=15,
+    ~input="(if true then 1 else 2, 3)",
+    ~expected={|(
+  if true
+  then 1
+  else 2,
+  3
+)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="Tuple of ifs breaks symmetrically",
+    ~width=25,
+    ~input="(if true then 1 else 2, if false then 3 else 4)",
+    ~expected={|(
+  if true then 1 else 2,
+  if false then 3 else 4
+)|},
+    (),
+  ),
 ];
 
 /* === Real-world patterns (from emojipaint) === */
