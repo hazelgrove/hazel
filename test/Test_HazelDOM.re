@@ -633,7 +633,8 @@ let with_page = f => {
           commit() {
             if (this.dirty) {
               this.dirty = false;
-              this.dispatchEvent({type:"change", bubbles:true});
+              if (this.beforeEdit !== this.value) this.dispatchEvent({type:"change", bubbles:true});
+              delete this.beforeEdit;
             }
           },
           blur() {
@@ -691,17 +692,20 @@ let with_page = f => {
           setAttribute(k,v) {
             this[k] = v;
             if (k === "type" && v === "checkbox") this.dirty = false;
-            if (k === "type" && v === "range") this.value = this.value;
+            if ((k === "type" || k === "max") && this.type === "range") this.value = this.value;
           },
           removeAttribute(k) { delete this[k]; }
         };
-        if (tagName.toUpperCase() === "INPUT") {
+        if (["INPUT", "TEXTAREA"].includes(tagName.toUpperCase())) {
           let value = "";
           Object.defineProperty(el, "value", {
             get() { return value; },
             set(v) {
               if (this.type === "file" && v) throw Error("nonempty file value");
-              value = this.type === "range" ? String(Math.min(+v, +(this.max ?? 100))) : v;
+              this.writes = (this.writes ?? 0) + 1;
+              const next = this.type === "range" ? String(Math.min(+v, +(this.max ?? 100))) : v;
+              if (next !== value) this.selectionStart = this.selectionEnd = next.length;
+              value = next;
             }
           });
         }
@@ -854,6 +858,21 @@ let select_tests = {
       ignore_msgs,
       Test_Evaluator_Prelude.parse_and_evaluate(src),
     );
+  let redraw = (el, previous, current, expected) => {
+    let next =
+      Node.Patch.apply_js_of_ocaml(
+        Node.Patch.create(~previous, ~current),
+        el,
+      );
+    check(bool, "same field", true, phys_equal(el, next));
+    check(
+      string,
+      "live value",
+      expected,
+      Js.to_string(Js.Unsafe.get(next, "value")),
+    );
+    current;
+  };
   let selection = (el, index, value) => {
     check(int, "selectedIndex", index, Js.Unsafe.get(el, "selectedIndex"));
     check(string, "value", value, Js.to_string(Js.Unsafe.get(el, "value")));
@@ -963,23 +982,58 @@ let select_tests = {
         )
       )
     ),
+    test_case(
+      "a redraw preserves textarea edits and skips redundant writes",
+      `Quick,
+      () =>
+      with_page(() => {
+        let area = s => view({|TextArea([],"|} ++ s ++ {|")|});
+        let a = area("a");
+        let el = Node.to_dom_js_of_ocaml(a);
+        Js.Unsafe.set(el, "value", Js.string("ab"));
+        let again = redraw(el, a, area("a"), "ab");
+        let accepted = redraw(el, again, area("ab"), "ab");
+        ignore(redraw(el, accepted, area("ab"), "ab"));
+        check(
+          int,
+          "only the initial value and the edit were written",
+          2,
+          Js.Unsafe.get(el, "writes"),
+        );
+      })
+    ),
+    test_case(
+      "a clipped range retries the declared value until edited", `Quick, () =>
+      with_page(() => {
+        let range = max =>
+          view(
+            {|Input([Type("range"),Max("|} ++ max ++ {|"),Value("250")])|},
+          );
+        let previous = range("100");
+        let el = Node.to_dom_js_of_ocaml(previous);
+        check(
+          string,
+          "initial clamp",
+          "100",
+          Js.to_string(Js.Unsafe.get(el, "value")),
+        );
+        let wide = redraw(el, previous, range("300"), "250");
+        /* Lowering max clamps the value during the patch. It was still
+           unedited before the patch, so widening must recover 250. */
+        let narrow = redraw(el, wide, range("150"), "150");
+        let wide = redraw(el, narrow, range("300"), "250");
+        Js.Unsafe.set(el, "value", Js.string("140"));
+        let again = redraw(el, wide, range("350"), "140");
+        ignore(redraw(el, again, range("400"), "140"));
+      })
+    ),
     test_case("a range uses the new maximum when patched", `Quick, () =>
       with_page(() => {
         let previous = view({|Input([Value("abc")])|});
         let el = Node.to_dom_js_of_ocaml(previous);
         let current =
           view({|Input([Type("range"), Max("300"), Value("250")])|});
-        let next =
-          Node.Patch.apply_js_of_ocaml(
-            Node.Patch.create(~previous, ~current),
-            el,
-          );
-        check(
-          string,
-          "range",
-          "250",
-          Js.to_string(Js.Unsafe.get(next, "value")),
-        );
+        ignore(redraw(el, previous, current, "250"));
       })
     ),
     test_case("an option loses its reflected value on update", `Quick, () =>
@@ -3157,24 +3211,31 @@ module FormHistory = {
     | Select
     | Enter
     | Blur
-    | View(list(int));
+    | View(list(int))
+    | Redraw
+    | SetText(int, string);
   let list = Exp.list_lit(~ty=Typ.unknown(Internal));
   let app = (name, arg) =>
     Exp.ap(Forward, Exp.constructor(name, None), arg);
   let handler = n => Exp.fn(Pat.var("e"), Exp.int(n), None, None);
   let on = (name, n) =>
     app("On", Exp.tuple([Exp.string(name), handler(n)]));
-  let view = (dom, ids, version) => {
+  let view = (dom, ids, version, declared) => {
     let field = i =>
       app(
         "Input",
-        list([
-          app("Id", Exp.string(Int.to_string(i))),
-          app("OnChange", handler(version + i)),
-          app("OnBlur", Exp.int(10 + i)),
-          app("OnClick", Exp.int(20 + i)),
-          on("selectionchange", 30 + i),
-        ]),
+        list(
+          Option.to_list(
+            Option.map(declared[i], ~f=s => app("Value", Exp.string(s))),
+          )
+          @ [
+            app("Id", Exp.string(Int.to_string(i))),
+            app("OnChange", handler(version + i)),
+            app("OnBlur", Exp.int(10 + i)),
+            app("OnClick", Exp.int(20 + i)),
+            on("selectionchange", 30 + i),
+          ],
+        ),
       );
     let rows =
       List.filter_map(ids, ~f=i =>
@@ -3202,15 +3263,18 @@ module FormHistory = {
     mutable ids: list(int),
     mutable version: int,
     mutable focus: option(int),
-    edits: array(int),
-    mutable dirty: bool,
+    declared: array(option(string)),
+    live: array(string),
+    mutable before_edit: option(string),
     mutable selected: bool,
   };
   let has = (m, i) => List.mem(m.ids, i, ~equal=Int.equal);
   /* Enter and blur commit the current edit before any later message. */
   let commit = (m, i) => {
-    let messages = m.dirty ? [m.version + i, 41] : [];
-    m.dirty = false;
+    let changed =
+      Option.exists(m.before_edit, ~f=s => !String.equal(s, m.live[i]));
+    let messages = changed ? [m.version + i, 41] : [];
+    m.before_edit = None;
     messages;
   };
   let blur = m =>
@@ -3226,21 +3290,34 @@ module FormHistory = {
   let update = (m, ids) => {
     m.ids = ids;
     m.version = m.version + 100;
-    Array.iteri(m.edits, ~f=(i, _) =>
+    Array.iteri(m.live, ~f=(i, _) =>
       if (!has(m, i)) {
-        m.edits[i] = 0;
+        m.live[i] = Option.value(m.declared[i], ~default="");
       }
     );
     if (Option.exists(m.focus, ~f=i => !has(m, i))) {
       m.focus = None;
-      m.dirty = false;
+      m.before_edit = None;
       m.selected = false;
     };
     [];
   };
+  /* A new declaration replaces the edit. An unchanged one leaves it alone. */
+  let set_text = (m, i, s) => {
+    if (!Option.equal(String.equal, m.declared[i], Some(s))) {
+      m.declared[i] = Some(s);
+      m.live[i] = s;
+      if (Option.equal(Int.equal, m.focus, Some(i))) {
+        m.selected = false;
+      };
+    };
+    update(m, m.ids);
+  };
   let predict = (m, step) =>
     switch (step) {
     | View(ids) => update(m, ids)
+    | Redraw => update(m, m.ids)
+    | SetText(i, s) => set_text(m, i, s)
     | Focus(i)
     | Click(i) when has(m, i) =>
       let before = Option.equal(Int.equal, m.focus, Some(i)) ? [] : blur(m);
@@ -3257,8 +3334,10 @@ module FormHistory = {
       | Some(i) =>
         switch (step) {
         | Type =>
-          m.dirty = true;
-          m.edits[i] = m.selected ? 1 : m.edits[i] + 1;
+          if (Option.is_none(m.before_edit)) {
+            m.before_edit = Some(m.live[i]);
+          };
+          m.live[i] = m.selected ? "x" : m.live[i] ++ "x";
           m.selected = false;
           [];
         | Select =>
@@ -3326,6 +3405,9 @@ module FormHistory = {
     | Type =>
       current(el => {
         let start = Js.Unsafe.get(el, "selectionStart");
+        if (!Js.to_bool(Js.Unsafe.get(el, "dirty"))) {
+          Js.Unsafe.set(el, "beforeEdit", Js.string(value(el)));
+        };
         Js.Unsafe.set(
           el,
           "value",
@@ -3348,7 +3430,9 @@ module FormHistory = {
         event(form, "submit");
       })
     | Blur => current(el => fire(el, "blur"))
-    | View(_) => assert(false)
+    | View(_)
+    | Redraw
+    | SetText(_) => assert(false)
     };
   };
   /* Deliver pending selection notifications after the synchronous patch. */
@@ -3368,8 +3452,9 @@ module FormHistory = {
     List.iter(
       inputs,
       ~f=el => {
-        let len = m.edits[id(el)];
-        check(string, "live text", String.make(len, 'x'), value(el));
+        let expected = m.live[id(el)];
+        let len = String.length(expected);
+        check(string, "live text", expected, value(el));
         if (m.selected && phys_equal(active(), el)) {
           check(int, "start", 0, Js.Unsafe.get(el, "selectionStart"));
           check(int, "end", len, Js.Unsafe.get(el, "selectionEnd"));
@@ -3387,15 +3472,17 @@ module FormHistory = {
           Virtual_dom.Vdom.Effect.Ignore;
         },
       };
+      let declared = [|Some("a"), None, Some("b"), None, Some("")|];
       let m = {
         ids: [0, 1, 2],
         version: 100,
         focus: None,
-        edits: Array.create(~len=5, 0),
-        dirty: false,
+        declared,
+        live: Array.map(declared, ~f=Option.value(~default="")),
+        before_edit: None,
         selected: false,
       };
-      let node = ref(view(dom, m.ids, m.version));
+      let node = ref(view(dom, m.ids, m.version, m.declared));
       let form = ref(Node.to_dom_js_of_ocaml(node^));
       let app = Node.to_dom_js_of_ocaml(Node.div([]));
       let _: unit =
@@ -3410,8 +3497,10 @@ module FormHistory = {
           sent := [];
           let expected = predict(m, step);
           switch (step) {
-          | View(_) =>
-            let current = view(dom, m.ids, m.version);
+          | View(_)
+          | Redraw
+          | SetText(_) =>
+            let current = view(dom, m.ids, m.version, m.declared);
             form :=
               Node.Patch.apply_js_of_ocaml(
                 Node.Patch.create(~previous=node^, ~current),
@@ -3435,6 +3524,8 @@ module FormHistory = {
     });
   let show =
     fun
+    | Redraw => "redraw"
+    | SetText(i, s) => "set " ++ Int.to_string(i) ++ "=" ++ s
     | View(ids) => "view" ++ QCheck.Print.list(Int.to_string, ids)
     | Type => "type"
     | Focus(i) => "focus" ++ Int.to_string(i)
@@ -3447,7 +3538,8 @@ module FormHistory = {
     let move = View([0, 2, 1]);
     let* start =
       oneof_list([
-        [Focus(2), Type, move, Enter],
+        [Focus(2), Type, Redraw, Redraw, move, Enter],
+        [Focus(0), Type, SetText(0, "a"), SetText(0, "c"), Blur],
         [Focus(2), Type, Select, move],
         [Focus(0), Type, View([1, 2])],
         [Click(1), Type, View([0, 2, 3])],
@@ -3461,7 +3553,12 @@ module FormHistory = {
     let step =
       oneof([
         change,
-        change,
+        pure(Redraw),
+        map2(
+          (i, s) => SetText(i, s),
+          oneof_list([0, 2, 4]),
+          oneof_list(["a", "b", "c", ""]),
+        ),
         map(i => Focus(i), int_bound(4)),
         map(i => Click(i), int_bound(4)),
         oneof_list([Type, Type, Blur, Enter, Select]),

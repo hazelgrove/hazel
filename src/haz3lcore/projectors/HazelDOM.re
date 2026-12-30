@@ -634,6 +634,38 @@ let plain = node => {
   value: None,
 };
 
+/* Bounds and type may have normalized the last value we supplied.
+   Compare with that result before patching, and keep it across edits. */
+type field_value = {
+  declared: string,
+  shown: string,
+};
+let live_value = el => Js_of_ocaml.Js.(to_string(Unsafe.get(el, "value")));
+
+let sync_value = (el, value, edit) => {
+  open Js_of_ocaml;
+  let* declared = Option.join(value);
+  let set = () => Js.Unsafe.set(el, "value", Js.string(declared));
+  if (String.Caseless.equal(Js.to_string(el##.tagName), "select")) {
+    /* Re-select after the options change, even for duplicate or empty values. */
+    set();
+    None;
+  } else {
+    switch (edit) {
+    | Some(last) when String.equal(last.declared, declared) => edit
+    | Some(_)
+    | None =>
+      if (!String.equal(live_value(el), declared)) {
+        set();
+      };
+      Some({
+        declared,
+        shown: live_value(el),
+      });
+    };
+  };
+};
+
 /* A DOM object can carry only one virtual_dom widget state. The root
    therefore uses the same widget as MathML, keyed lists and controls. */
 let mount = {
@@ -643,22 +675,19 @@ let mount = {
     if (!Hashtbl.is_empty(old)) {
       ignore(patch_rows(el, old, []));
     };
-  let destroy = ((_, previous, old), el) => {
+  let destroy = ((_, previous, old, _), el) => {
     clear(el, old);
     ignore(patch(previous, Node.text(""), el));
   };
   (~root, { node, preview, math, rows, value }) => {
-    let finish = (el, old) => {
+    let finish = (el, old, edit) => {
       let current =
         switch (rows) {
         | None => old
         | Some(rows) => patch_rows(el, old, rows)
         };
       /* Type, bounds and options must be in place before setting a live value. */
-      Option.iter(Option.join(value), ~f=s =>
-        Js.Unsafe.set(el, "value", Js.string(s))
-      );
-      ((math, node, current), el);
+      ((math, node, current, sync_value(el, value, edit)), el);
     };
     let init = () => {
       let el =
@@ -672,9 +701,9 @@ let mount = {
             );
           patch(Node.create(tag, []), node, el);
         };
-      finish(el, String.Table.create());
+      finish(el, String.Table.create(), None);
     };
-    let update = ((was_math, previous, old) as state, el) =>
+    let update = ((was_math, previous, old, last) as state, el) =>
       if (!Option.equal(String.equal, math, was_math)) {
         let result = init();
         /* Replace inside the guard, before virtual_dom returns to its caller. */
@@ -689,14 +718,20 @@ let mount = {
         destroy(state, el);
         result;
       } else {
+        let edit =
+          Option.filter(last, ~f=previous =>
+            !String.equal(previous.shown, live_value(el))
+          );
         if (Option.is_none(rows)) {
           clear(el, old);
         };
         let next = patch(previous, node, el);
-        if (!phys_equal(el, next)) {
+        if (phys_equal(el, next)) {
+          finish(next, old, edit);
+        } else {
           clear(el, old);
+          finish(next, old, None);
         };
-        finish(next, old);
       };
     if (root
         || Option.is_some(rows)
