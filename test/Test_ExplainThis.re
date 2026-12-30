@@ -1126,27 +1126,41 @@ let string_pattern_preserves_quoted_literal = (s: string): bool => {
       Web.LetExp.lets_str(~def_id=id, ~pat_id=id, ~s, ~body_id=id).forms,
     ),
   ];
-  List.for_all(forms, ~f=(f: Web.ExplainThisForm.form) => {
-    let text =
-      ET.mk_explanation(
-        ~globals,
-        ~inject=_ => Ui_effect.Ignore,
-        f.id,
-        f.id,
-        f.explanation,
-        docs,
-      )
-      |> fst
-      |> H.unsafe_convert_exn
-      |> H.inner_text;
-    String.is_substring(text, ~substring=expected);
-  });
+  List.for_all(
+    forms,
+    ~f=(f: Web.ExplainThisForm.form) => {
+      let text =
+        ET.mk_explanation(
+          ~globals,
+          ~inject=_ => Ui_effect.Ignore,
+          f.id,
+          f.id,
+          f.explanation,
+          docs,
+        )
+        |> fst
+        |> H.unsafe_convert_exn
+        |> H.inner_text;
+      String.is_substring(text, ~substring=expected);
+    },
+  );
 };
 
 let gen_tricky_token =
   QCheck.Gen.(
     oneof([
-      oneof_list(["+", "-", "->", "=", "::", "let", "fun", "in", "end", "..."]),
+      oneof_list([
+        "+",
+        "-",
+        "->",
+        "=",
+        "::",
+        "let",
+        "fun",
+        "in",
+        "end",
+        "...",
+      ]),
       string_size(
         int_range(0, 12),
         ~gen=oneof_list(['a', '1', '`', '*', '_', ' ', '"', '+']),
@@ -1156,11 +1170,16 @@ let gen_tricky_token =
 
 let qcheck_labels_and_string_patterns =
   QCheck.Test.make(
-    ~name="label_term_accepts_any_token and string_pattern_preserves_quoted_literal",
+    ~name=
+      "label_term_accepts_any_token and string_pattern_preserves_quoted_literal",
     ~count=100,
     QCheck.make(~print=Printf.sprintf("%S"), gen_tricky_token),
     s =>
-    (String.is_empty(s) || String.contains(s, '`') || label_term_accepts_any_token(s))
+    (
+      String.is_empty(s)
+      || String.contains(s, '`')
+      || label_term_accepts_any_token(s)
+    )
     && string_pattern_preserves_quoted_literal(s)
   );
 
@@ -2591,7 +2610,8 @@ let drvdoc_matched_arrow_and_let = () => {
     true,
     String.is_substring(
       let_msg,
-      ~substring="binding of the variable x to the expression e_def in the expression e_body",
+      ~substring=
+        "binding of the variable x to the expression e_def in the expression e_body",
     ),
   );
 };
@@ -2958,13 +2978,13 @@ let tests = (
     coverage_case,
     pairing_case,
     ...form_integrity_cases
-    @ [
-      QCheck_alcotest.to_alcotest(qcheck_labels_and_string_patterns),
-      parameterized_types_vdom_case,
-      invalid_type_name,
-      signature_module_item,
-    ]
-    @ type_name_cases
-    @ List.map(~f=golden_case, corpus),
+       @ [
+         QCheck_alcotest.to_alcotest(qcheck_labels_and_string_patterns),
+         parameterized_types_vdom_case,
+         invalid_type_name,
+         signature_module_item,
+       ]
+       @ type_name_cases
+       @ List.map(~f=golden_case, corpus),
   ],
 );
