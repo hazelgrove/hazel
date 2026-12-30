@@ -293,6 +293,16 @@ let variable_tests = (
       ~code="let x : String = st¦",
       ~expect=Some("ring_capitalize("),
     ),
+    tydi_test(
+      ~name="Singleton labeled tuple suggests open application without )",
+      ~code="let myf : Int -> Int = fun x -> x in let p : (a=Int) = my¦",
+      ~expect=Some("f("),
+    ),
+    tydi_test(
+      ~name="List lookahead works through a type alias",
+      ~code="type Ints = [Int] in let num = 1 in let xs : Ints = nu¦",
+      ~expect=Some("m::"),
+    ),
   ],
 );
 

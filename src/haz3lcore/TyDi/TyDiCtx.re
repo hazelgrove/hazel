@@ -462,11 +462,14 @@ let suggest_lookahead_variable =
       @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
     /* Under a `poly`, a tuple type keeps its written parentheses. */
-    switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
+    switch (Typ.weak_head_normalize(scope_intro, ana_intro) |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
       @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
-    | Prod([entry, ...tys]) =>
+    | Prod([entry]) =>
+      let ty = TupleEntry.value(entry);
+      exp_aps(~within=intro, ty) @ exp_refs(~within=intro, ty);
+    | Prod([entry, ...[_, ..._] as tys]) =>
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
@@ -489,11 +492,14 @@ let suggest_lookahead_variable =
       free_variables(~scope, ~prefix?, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
-    switch (ana |> Typ.term_of) {
+    switch (Typ.weak_head_normalize(scope, ana) |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
-    | Prod([entry, ...tys]) =>
+    | Prod([entry]) =>
+      let ty = TupleEntry.value(entry);
+      pat_aps(ty) @ pat_refs(ty);
+    | Prod([entry, ...[_, ..._] as tys]) =>
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
