@@ -63,11 +63,9 @@ let equal = fast_equal;
 let annotation_trace = (e: t): IdTagged.annotation_trace =>
   Equality.annotation_trace(Exp(e));
 
-/* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant or Equality.syntactic_with_annotations, or lexeme-only and
-   completion-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+/* The page must notice where a parenthesis or projector is, as well as
+   changes to lexemes and completion. A probe there can have a new value. */
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.exp;
 
 /* Whether two terms are the same term, one of them perhaps reached at
    runtime: a list built along another path carries a different element
@@ -699,7 +697,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | [] => Id.mk()
       };
     {
-      ...IdTagged.IdTag.mk_internal([id]),
+      ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
     };
   };
@@ -715,12 +713,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  let fresh_pat = (continue, original) =>
+    Pat.keep_inserted_cast(~original, f(continue, original));
   /* A type object gets new ids once, wherever it is. */
   (
     e =>
       map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -731,7 +731,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ty =>
       Typ.map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -740,18 +740,6 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ty,
       ),
   );
-};
-
-let unfix = (e: t, p: Pat.t) => {
-  switch (e.term) {
-  | FixF(p1, e1, _) =>
-    if (Pat.fast_equal(p, p1)) {
-      e1;
-    } else {
-      e;
-    }
-  | _ => e
-  };
 };
 
 /* `e` and the expressions inside it that its value comes from as it is, but for
@@ -882,19 +870,13 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find_by_id = (id: Id.t, exp: t): option(t) => {
+let find_subterm = (~f: t => bool, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
   switch (
     map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(rep_id(exp), id)) {
-            raise(M.Found(exp));
-          } else {
-            cont(exp);
-          },
+      ~f_exp=(cont, exp) => f(exp) ? raise(M.Found(exp)) : cont(exp),
       exp,
     )
   ) {
@@ -902,6 +884,9 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   | _ => None
   };
 };
+
+let find_by_id = (id: Id.t): (t => option(t)) =>
+  find_subterm(~f=exp => Id.equal(rep_id(exp), id));
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
@@ -975,13 +960,17 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  * free. */
 let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
+  let find = (bound, x) =>
+    if (!List.mem(bound, x, ~equal=String.equal)) {
+      found := [x, ...found^];
+    };
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Var(x) =>
-      if (!List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
-      }
+    | Var(x) => find(bound, x)
+    /* A derivation term reads the names that it quotes. */
+    | DrvQuote(drv, _) =>
+      List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1020,7 +1009,6 @@ let free_vars = (e: t): list(Var.t) => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | Constructor(_)
     | ListLit(_)
     | TypFun(_)

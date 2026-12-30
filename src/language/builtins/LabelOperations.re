@@ -37,6 +37,7 @@ let value = (parts: list(part(Exp.t))): Exp.t =>
       | Named(name, e) => TupleEntry.labeled(name, e)
       | AsItWas(entry) => entry,
   )
+  |> TupleEntry.without_repeated_labels
   |> Exp.to_tuple;
 
 let type_ = (parts: list(part(Typ.t))): Typ.t => {
@@ -55,12 +56,14 @@ let type_ = (parts: list(part(Typ.t))): Typ.t => {
   | []
   | [_]
   | [_, _, ..._] =>
-    let duplicate_labels =
-      LabeledTuple.get_duplicate_labels(Typ.get_label, entries);
     Prod(
-      Typ.remove_duplicate_labels(~duplicate_labels, entries)
+      TupleEntry.take_repeated_labels(entries)
+      |> List.map(~f=entry => {
+           let (taken, _) = TupleEntry.value(entry);
+           Typ.closed_if(Option.is_some(taken), TupleEntry.map(snd, entry));
+         })
       |> Typ.drop_explicit_nonlabel,
     )
-    |> Typ.temp;
+    |> Typ.temp
   };
 };

@@ -79,8 +79,7 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
-      /* How many entries the marked tuple is written with, if it is one:
-         syn leaves out those that repeat a label. */
+      /* How many entries the marked tuple is written with, if it is one */
       written_size: option(int),
     })
   | BadToken(string)
@@ -131,6 +130,7 @@ type t =
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
+  | TypEntryDependsOnItself(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -142,6 +142,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
@@ -206,6 +207,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | IsDeferral(_)
@@ -215,6 +217,7 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
@@ -227,6 +230,8 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat
+  | Sig
+  | MPat
   | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
@@ -249,7 +254,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | Any
   | TPat
   | Rul
-  | Mod
-  | Sig
-  | MPat => false
+  | Mod => false
   };

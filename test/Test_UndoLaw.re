@@ -299,7 +299,14 @@ let outcome_of = (c: CellEditor.Model.t): outcome => {
        ),
 };
 let same_samples = (program: Exp.t, a: Sample.Map.t, b: Sample.Map.t): bool =>
-  switch (Test_Evaluator_Prelude.check_same_samples("", program, a, b)) {
+  switch (
+    Test_Evaluator_Prelude.check_same_samples(
+      "",
+      Test_Evaluator_Prelude.written_ids(program),
+      a,
+      b,
+    )
+  ) {
   | () => true
   | exception _ => false
   };

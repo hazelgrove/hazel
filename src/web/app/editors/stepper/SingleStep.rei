@@ -12,6 +12,7 @@ type action'('step) =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   |;
+let justification_view: Language.Transition.step_kind => Util.WebUtil.Node.t;
 module F:
   (Stepper: StepInterface.STEPPER) =>
    {

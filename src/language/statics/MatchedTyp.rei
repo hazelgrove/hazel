@@ -32,6 +32,10 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
+/* The declaration and type of the constructor expected here. */
+let constructor:
+  (Ctx.t, Constructor.t, Typ.t) => (ana_ctr_decl, option(Typ.t));
+
 /* Whether the sum that the expected type [ana] (or its result, for
    `C(arg)`) denotes declares the constructor [name]. */
 let ana_ctr_decl: (Ctx.t, Constructor.t, Typ.t) => ana_ctr_decl;
