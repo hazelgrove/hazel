@@ -1087,6 +1087,9 @@ and Typ: {
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
     | Path(Literal(a)) => PathLiteral(a)
+    /* Neither is written. */
+    | Path(Hidden({ name, _ })) => TypVar(Language.TyVar.written(name))
+    | Path(This) => raise(Failure("no type is written so"))
     | Path(Instantiate(p, t)) => PathInst(of_core(p), of_core(t))
     /* PathAsc supplies its own parentheses. Keep any further grouping. */
     | Parens({ term: Path(Narrow(p, t)), _ })

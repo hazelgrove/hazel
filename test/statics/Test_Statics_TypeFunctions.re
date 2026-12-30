@@ -75,7 +75,8 @@ let discarded_argument_test =
             bool,
             Printf.sprintf("%s takes %d", uses, work),
             true,
-            work < 10_000,
+            /* Fewer steps than the argument has parts. */
+            work < Int.pow(2, levels),
           );
         },
       );

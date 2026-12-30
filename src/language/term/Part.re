@@ -70,12 +70,15 @@ and path =
   | Call(path, path)
   | Instantiate(path, list(t))
   | Narrow(path, t)
+  | Ended(Grammar.hidden(IdTagged.IdTag.t))
+  | This(option(int))
   | Literal(Atom.t)
   | Unfinished(TermBase.type_provenance)
 and named_around = {
   depth: int,
   bound: Ctx.TyVarMap.t((int, named)),
   signatures: list(int),
+  this: option(int),
 }
 and named =
   | A_param(int)
@@ -89,6 +92,8 @@ type scope = {
   names: Ctx.TyVarMap.t((int, named)),
   /* The signatures around, innermost first, each with its types. */
   signatures: list((int, list((string, member)))),
+  /* The thing that this is known of, where it is. */
+  this: option(int),
   read: ObjectTable.t(Typ.t, t),
   paths: ObjectTable.t(Typ.t, option(path)),
 };
@@ -102,6 +107,7 @@ let nowhere = {
   depth: 0,
   names: Ctx.TyVarMap.empty,
   signatures: [],
+  this: None,
   read: ObjectTable.create(),
   paths: ObjectTable.create(),
 };
@@ -118,6 +124,7 @@ let make = (scope, typ, form) => {
       depth: scope.depth,
       bound: scope.names,
       signatures: List.map(scope.signatures, ~f=fst),
+      this: scope.this,
     },
     busy: false,
   };
@@ -199,7 +206,8 @@ let rec read = (scope: scope, ty: Typ.t): t =>
     let is_free =
       scope.depth == 0
       && Ctx.TyVarMap.is_empty(scope.names)
-      || TypWalk.member_depth(ty) <= 0
+      || !(Option.is_some(scope.this) && TypWalk.holds_this(ty))
+      && TypWalk.member_depth(ty) <= 0
       && !
            List.exists(
              TypWalk.free_vars(ty),
@@ -293,7 +301,9 @@ and form = (scope, ty: Typ.t): form => {
   | TypeMember({ root: ValueRoot(_), _ })
   | Path(
       Select(_, ModuleStep, _) | Call(_) | Instantiate(_) | Narrow(_) |
-      Literal(_),
+      Literal(_) |
+      Hidden(_) |
+      This,
     ) =>
     switch (path(scope, ty)) {
     | Some(p) => Type_of(p)
@@ -409,6 +419,9 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   | Path(Narrow(p, s)) =>
     Option.map(here(p), ~f=p => Narrow(p, read(scope, s)))
   | Path(Literal(a)) => Some(Literal(a))
+  | Path(Hidden(entry)) => Some(Ended(entry))
+  | Path(This) =>
+    Some(This(Option.map(scope.this, ~f=depth => scope.depth - depth - 1)))
   | Unknown(p) => Some(Unfinished(p))
   | TypeMember({ root: TypeRoot(_), _ })
   | Path(Select(_, TypeStep, _))
@@ -432,6 +445,19 @@ and path_form = (scope, ty: Typ.t): option(path) => {
 };
 
 let of_typ = read(nowhere);
+let of_known = {
+  let no_signature =
+    lazy(of_typ(IdTagged.fresh(Unknown(Internal): Typ.term)));
+  read({
+    binders: [Members(no_signature)],
+    depth: 1,
+    names: Ctx.TyVarMap.empty,
+    signatures: [],
+    this: Some(0),
+    read: ObjectTable.create(),
+    paths: ObjectTable.create(),
+  });
+};
 
 let operands = part =>
   switch (part.form) {

@@ -60,8 +60,10 @@ and path = {
   steps: list(step),
   typ: Lazy.t(option(value)),
   about: Known.t,
+  base: option(path),
   in_scope: bool,
   called,
+  known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
   mutable path_key: option((int, key)),
 }
@@ -73,6 +75,7 @@ and called =
   | View_of(called, value)
 and root =
   | Module(TyVar.t)
+  | Ended(Grammar.hidden(IdTagged.IdTag.t))
   | The(unknown)
   | Literal(Atom.t)
   | Unfinished(TermBase.type_provenance)
@@ -163,15 +166,17 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
   };
 };
 
-/* What is found in the entries of a ctx from one on ([Ctx.scope_of]): of a part,
-   and of the module that this one binds. */
+/* What is found in the entries of a ctx from one on ([Ctx.scope_of]): of a part, of
+   a thing whose name has ended, and of the module that this one binds. */
 type found = {
   of_part: ObjectTable.t(Part.t, facts),
+  of_ended: ObjectTable.t(Grammar.hidden(IdTagged.IdTag.t), path),
   mutable module_: option(path),
 };
 let found_in: (scope, list(TyVar.t)) => found = {
   let make = () => {
     of_part: ObjectTable.create(),
+    of_ended: ObjectTable.create(),
     module_: None,
   };
   let tables = () => (make(), ObjectTable.create());
@@ -303,8 +308,10 @@ let at_root = (~in_scope=true, root, typ) => {
   steps: [],
   typ,
   about: Known.nothing,
+  base: None,
   in_scope,
   called: Itself(root),
+  known_as: None,
   needed_by: None,
   path_key: None,
 };
@@ -356,6 +363,12 @@ let step_into = (p: path, step, typ) => {
     | Argument(_)
     | Types(_) => Known.result_of(p.about)
     },
+  base:
+    switch (step) {
+    | Field(_) => Some(Option.value(p.base, ~default=p))
+    | Argument(_)
+    | Types(_) => None
+    },
   called:
     switch (step) {
     | Field(name) => Field_of(p.called, name)
@@ -371,6 +384,7 @@ let step_into = (p: path, step, typ) => {
       | Types(_) => true
       }
     ),
+  known_as: None,
   needed_by: None,
   path_key: None,
 };
@@ -896,6 +910,13 @@ and path = (s, p: Part.path, env: env): path => {
   and read = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
+    | Ended(entry) => ended(s, entry)
+    | This(up) =>
+      switch (Option.bind(up, ~f=List.nth(env))) {
+      | Some(Self(p)) => p
+      | Some(Args(_)) => Part.impossible("a thing that is no module")
+      | None => at_root(Nobody, lazy(None))
+      }
     | Literal(a) => at_root(Literal(a), lazy(None))
     | Unfinished(p) => at_root(Unfinished(p), known(Made(Unknown(p))))
     | Sibling(up, name) =>
@@ -953,42 +974,65 @@ and module_named = (s, x) =>
     switch (found.module_) {
     | Some(p) => p
     | None =>
-      let p =
-        {
-          ...at_root(Module(x), lazy(None)),
-          about: known,
-        }
-        |> by_first_name(s, lazy(Some(of_typ(s, typ))));
+      let p = named(s, Module(x), typ, known);
       found.module_ = Some(p);
       p;
     };
   }
+/* The same for one whose name has ended: its entry says what it is. */
+and ended = (s, { typ, known, _ } as entry: Grammar.hidden(_)) => {
+  let names =
+    List.concat_map([typ, ...Known.paths(known)], ~f=TypWalk.free_vars);
+  ObjectTable.find_or_add(found_in(s, names).of_ended, entry, () =>
+    named(s, Ended(entry), typ, known)
+  );
+}
+and named = (s, root, typ, known) =>
+  {
+    ...at_root(root, lazy(None)),
+    about: known,
+  }
+  |> by_first_name(s, lazy(Some(of_typ(s, typ))))
 /* [p], or the path that it is a second name of. What is known of its parts by
    both names is the same. */
-and by_first_name = (s, typ, p: path): path =>
-  switch (Option.bind(p.about.at, ~f=path_of_typ(s))) {
+and by_first_name = (s, typ, p: path): path => {
+  let this = Option.value(p.base, ~default=p);
+  switch (Option.bind(p.about.at, ~f=path_of_known(s, ~this))) {
   | None => {
       ...p,
       typ,
     }
-  | Some(first) => {
-      ...first,
-      typ,
-      about:
-        switch (p.about.parts) {
-        | Nothing => first.about
-        | _ => {
+  | Some(first) =>
+    let (about, base) =
+      switch (p.about.parts) {
+      | Nothing => (first.about, first.base)
+      | Entries(_)
+      | Members(_)
+      | Result(_)
+      | Elements(_) => (
+          {
             ...p.about,
             at: None,
-          }
-        },
+          },
+          p.base,
+        )
+      };
+    {
+      ...first,
+      typ,
+      about,
+      base,
       called: p.called,
-    }
-  }
-and path_of_typ = (s, ty: Typ.t) =>
-  switch (Part.of_typ(ty)) {
+      known_as: Option.first_some(first.known_as, p.about.at),
+    };
+  };
+}
+and path_of_known = (s, ~this, ty) =>
+  path_of_part(s, Part.of_known(ty), [Self(this)])
+and path_of_part = (s, part, env) =>
+  switch (part) {
   /* A context has a path as a type. */
-  | { form: Type_of(p), _ } => Some(path(s, p, []))
+  | { form: Type_of(p), _ } => Some(path(s, p, env))
   | { form: Name(x), _ } => Some(module_named(s, x))
   | _ => None
   }
@@ -1012,6 +1056,8 @@ and field = (s, p: path, name) => {
     );
   step_into(p, Field(name), typ) |> by_first_name(s, typ);
 };
+
+let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
 
 let at_known = (s, root, known, typ) => {
   let typ = lazy(Some(typ));
@@ -1080,7 +1126,8 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
   );
   let (text, parts) =
     switch (root) {
-    | Module(x) => rooted(A_name(x))
+    | Module(x)
+    | Ended({ name: x, _ }) => rooted(A_name(x))
     | The(x) => rooted(An_unknown(x))
     | Literal(a) => ("l" ++ quoted(Atom.show(a)), [])
     | Unfinished(_) => ("?", [])
@@ -1362,6 +1409,7 @@ let needs = (s, v: value): list(need) => {
             },
           ]
         | Module(_)
+        | Ended(_)
         | The(_)
         | Literal(_)
         | Unfinished(_) => []
@@ -1604,7 +1652,7 @@ let nearest_that_says =
         fun
         | Args(_) => None
         | Self({ root: The(_) | Nobody, _ }) => Some(false)
-        | Self({ root: Module(_) | Literal(_) | Unfinished(_), _ }) =>
+        | Self({ root: Module(_) | Ended(_) | Literal(_) | Unfinished(_), _ }) =>
           Some(true),
     );
   let min = Option.merge(~f=Int.min);

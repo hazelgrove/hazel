@@ -168,6 +168,35 @@ and path_step('a) =
   | Literal(Atom.t)
   | Instantiate(typ_t('a), typ_t('a))
   | Narrow(typ_t('a), typ_t('a))
+  /* Only statics makes it; it is not written, and prints as its name. */
+  | Hidden(hidden('a))
+  /* In what is known of a thing, that thing: the start of a path to a part. */
+  | This
+/* RULE (the page, §6). A thing whose name has ended and that a type still speaks
+   of: an entry `h : ρ` of `H`. The name carries its entry, so that `H` is what a
+   type names, and no rule has to hand it on. Two are one if their names are: the
+   entry is what is known of it. */
+and hidden('a) = {
+  name: TyVar.t,
+  typ: typ_t('a),
+  known: known('a),
+}
+/* What is known of a value beside its type (Known): a path to it, and
+   what is known of its parts. */
+and known('a) = {
+  at: option(typ_t('a)),
+  parts: known_parts('a),
+}
+and known_parts('a) =
+  | Nothing
+  /* Of a tuple, in the order of the entries of its type. */
+  | Entries(list(known('a)))
+  /* Of a module: those of its values of which something is known. */
+  | Members(list((string, known('a))))
+  /* Of what a function gives, whatever it is given. */
+  | Result(known('a))
+  /* Of each element of a list. */
+  | Elements(known('a))
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
    may mention an earlier type member), or closed (TypeDecl.close). */
@@ -255,6 +284,7 @@ and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
 };
+let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);
 let map_pat_annotation: ('a => 'b, pat_t('a)) => pat_t('b);

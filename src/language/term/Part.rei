@@ -112,15 +112,22 @@ and path =
   | Instantiate(path, list(t))
   /* `(P : S)`, an argument with fewer members. It is the module P. */
   | Narrow(path, t)
+  /* A thing whose name has ended (Grammar.hidden). */
+  | Ended(Grammar.hidden(IdTagged.IdTag.t))
+  /* What this is known of: the module of so many binders further out. None in a
+     type that is not known of a thing. */
+  | This(option(int))
   | Literal(Atom.t)
   /* An argument that is not known. */
   | Unfinished(TermBase.type_provenance)
 /* What a name in a part is, and how many binders were around its own.
-   [signatures]: the same for the signatures around, innermost first. */
+   [signatures]: the same for the signatures around, innermost first. [this]: for
+   what it is known of. */
 and named_around = {
   depth: int,
   bound: Ctx.TyVarMap.t((int, named)),
   signatures: list(int),
+  this: option(int),
 }
 and named =
   | A_param(int)
@@ -133,6 +140,9 @@ and named =
    What is no type, as a `_` or a module, is `?`. A signature that is not closed
    raises [Sig.OpenSignature]. */
 let of_typ: TermBase.Typ.t => t;
+/* The same for a type or a path in what is known of a thing. That is the module of
+   the one binder around it. */
+let of_known: TermBase.Typ.t => t;
 
 /* For what the form of a part rules out, as a name without its binder. It
    fails: a `?` would agree with every type, and so hide the mistake. */

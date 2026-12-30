@@ -55,9 +55,9 @@ let note_tests = [
     [("x", Some("P.J.N"))],
   ),
   notes_test(
-    "Aliases of a departing module move to its new owner",
+    "A member with two names goes by the first of them",
     "module P = (module L = {module N = {type T = Bool}; module M = N} in {module I = L}) in let x = P.I.M in",
-    [("x", Some("P.I.N"))],
+    [("x", Some("P.I.M"))],
   ),
   notes_test(
     "A name exported by another module",

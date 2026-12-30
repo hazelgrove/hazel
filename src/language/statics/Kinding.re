@@ -192,7 +192,7 @@ and judge_form = (scope, ctx, ty) => {
     })
   /* The expression rule checks the values. Keep checking every type
      argument here too, before a projection can reduce the maker. */
-  | Path(Literal(_)) => as_written(Type)
+  | Path(Literal(_) | Hidden(_) | This) => as_written(Type)
   | Path(Call(f, a)) =>
     proper(() => Path(Call(proper_part(f), proper_part(a))))
   | Path(Instantiate(p, t)) =>

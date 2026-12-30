@@ -397,14 +397,14 @@ f@<{ type T; ? }>(1).v + 1|},
           "another module in one branch",
           two ++ passes ++ "F(O).read(F(if true then O else A).start)",
           Errors([
-            "F(if true then O else A).start: Type T is hidden. Give its module a name with let first",
+            "F(if true then O else A).start: Expecting type F(O).T but got inconsistent type it~.T",
           ]),
         ),
         row(
           "sealed again",
           two ++ passes ++ "F(O).read(F((O : Counter)).start)",
           Errors([
-            "F((O:Counter)).start: Type T is hidden. Give its module a name with let first",
+            "F((O:Counter)).start: Expecting type F(O).T but got inconsistent type it~.T",
           ]),
         ),
       ];
@@ -508,8 +508,7 @@ f@<{ type T; ? }>(1).v + 1|},
         "something else",
         makes ++ "make(1 + 1).read(make(1 + 1).start)",
         Errors([
-          "make(1 + 1).read: Type T is hidden. Give its module a name with let first",
-          "make(1 + 1).start: Type T is hidden. Give its module a name with let first",
+          "make(1 + 1).start: Expecting type it~.T but got inconsistent type it~.T",
         ]),
       ),
       row(
@@ -1154,9 +1153,7 @@ let call_paths = {
           setup ++ "let v = (module C = { let n = 2 } in f@<Int>(C).v) in 0";
         Alcotest.(check(list(string)))(
           program,
-          [
-            "f @< Int > (C).v: Type f@<Int>(C).T is hidden and C goes out of scope here. Return it in a module together with C",
-          ],
+          ["Int", "0"],
           show(given(program)),
         );
       },

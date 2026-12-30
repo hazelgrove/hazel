@@ -981,7 +981,7 @@ let differing =
   Id.Map.iter(
     ~f=
       fun
-      | Info.InfoExp({ known, elab_term, elab_syn_ty, ctx, _ }) =>
+      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
         switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
         | None => ()
         /* An ascription that is written takes the place of the one that was
@@ -992,15 +992,7 @@ let differing =
              surrounding names have gone. A sibling may still name the
              owner. Its equation is part of the exact comparison. */
           let recorded =
-            (
-              switch (Typ.normalize(ctx, elab_syn_ty)) {
-              | { term: Sig(_), _ } as ty when Typ.has_projection(ty) =>
-                ModuleNames.leaving(~inner=ctx, ~outer=Ctx.empty, ~known, ty)
-                |> fst
-              | ty => ty
-              }
-            )
-            |> at_evaluation(info_map, ctx);
+            Typ.normalize(ctx, elab_syn_ty) |> at_evaluation(info_map, ctx);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
               && Exp.fast_equal(e, elab_term)) {
             differences :=

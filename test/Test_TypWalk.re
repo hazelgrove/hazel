@@ -724,7 +724,11 @@ let resolved =
               ),
             ),
           );
-        ignore(Typ.leave_scope(~inner, ~outer=Ctx.empty, doubled(n, leaf)));
+        ignore(
+          Typ.leave_scope(~inner, ~outer=Ctx.empty, ()).typ(
+            doubled(n, leaf),
+          ),
+        );
       },
     ),
   ];

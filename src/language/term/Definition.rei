@@ -96,10 +96,14 @@ and path = {
   typ: Lazy.t(option(value)),
   /* What is known of its parts, and of what it gives (Known). */
   about: Known.t,
+  /* The path that [about] calls [This], None if it is this one. */
+  base: option(path),
   /* Whether all the modules that it names are in scope. */
   in_scope: bool,
   /* The same as it was written, for showing. */
   called,
+  /* What the thing that it is a second name of is known by, as a type. */
+  known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
   mutable path_key: option((int, key)),
 }
@@ -111,6 +115,7 @@ and called =
   | View_of(called, value)
 and root =
   | Module(TyVar.t)
+  | Ended(Grammar.hidden(IdTagged.IdTag.t))
   | The(unknown)
   | Literal(Atom.t)
   | Unfinished(TermBase.type_provenance)

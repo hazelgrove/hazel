@@ -465,6 +465,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
+    /* With the view that an argument needs to be passed. */
+    | Path(Call(f, x)) =>
+      Path(Call(go(f), go(Typ.written_spelling(ctx, x)))) |> rewrap
     | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap

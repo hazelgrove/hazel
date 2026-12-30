@@ -457,6 +457,8 @@ let has_call: t => bool;
 /* A path by the first name of each module in it, `A.I` for `B.I` after
    `module B = A` (Ctx.var_entry's known). Two paths to one thing are one then. */
 let canonical_path: (Ctx.t, t) => t;
+/* A path as it was written, where the names in that can still be read. */
+let written_spelling: (Ctx.t, t) => t;
 /* The same for reading it back [at] another scope: with the views that its
    arguments need to be passed. */
 let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
@@ -464,9 +466,10 @@ let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings
    can close the types inside its remaining steps at the same time. */
-let rebase: (~find: t => option(t), ~in_type: t => t=?, t) => option(t);
-let member_aliases: (Ctx.t, t) => list((t, t));
+let rebase: (~find: t => option(t), t) => option(t);
 let aliases_in: (~owner: t, Known.t) => list((t, t));
+/* What is known of a thing, with this path to it for [This]. */
+let resolved: (~this: t, Known.t) => Known.t;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */
@@ -552,10 +555,6 @@ let head_and_args: t => (t, list(t));
 /* The head alone. */
 let callee: t => t;
 
-/* What entries are taken from, under all the projections, and their labels, the
-   first taken first: `T(a)` and `x`, `y` for `T(a).x.y`. */
-type step;
-let operand_and_path: t => (t, list(step));
 /* Substitute the judged receiver at the same dot, preserving its selection. */
 let reproject: (t, t, Label.t) => t;
 
@@ -691,6 +690,13 @@ let has_projection: t => bool;
 let erase_hidden: (Ctx.t, t) => t;
 /* An abstract type `P.T`: its module, its name and how many types it takes. */
 let hidden_path: (Ctx.t, t) => option((t, string, int));
+/* A type of a module that comes back to itself and needs the module: the module, its
+   signature and the name. */
+let folded_member: (Ctx.t, t) => option((t, t, string));
+/* [ty] with [f] of the arguments of the names that it was written by, and with
+   [paths] of the names, those that [keep] holds of. */
+let map_names:
+  (~paths: bool=?, ~keep: (t, list(t)) => bool=?, ~f: t => t, t) => t;
 
 /* The signature of a module path, its items read on their own. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
@@ -726,28 +732,17 @@ let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 /* The signature [ty] is, if it is one, its items as they are. */
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
-/* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
-   being [outer] with some values and type aliases bound: each type path rooted
-   at one of those (`m` in `m.T`) is replaced by the path of the module it is
-   another name for, if that is in scope in [outer], or else by what it denotes
-   in [inner], `?` where it denotes nothing there, so no type names a value
-   outside its scope. A bare alias or a recursive one leaving scope
-   is substituted as a whole.
-   Those that [keep] holds of may stay named. [on_hidden] can supply a
-   surviving path there and then, before leaving the signatures that
-   bind its siblings. [reopen] reads their references in [scope].
-   [depth] counts the signatures around the occurrence. */
+/* What is found where [inner] is in scope, as read where [outer] is, [inner] being
+   [outer] with some values and type aliases bound: a type, and what is known of
+   a thing. No name of [inner] is left in it but those that [keep] holds of, which
+   a signature binds. A type of a module that has ended still names that
+   (Grammar.hidden), and this is where such names are made. */
+type leaving = {
+  typ: t => t,
+  known: Known.t => Known.t,
+};
 let leave_scope:
-  (
-    ~on_hidden:
-      (~depth: int, ~scope: Ctx.t, ~reopen: t => t, t, TyVar.t) => option(t)
-        =?,
-    ~keep: TyVar.t => bool=?,
-    ~inner: Ctx.t,
-    ~outer: Ctx.t,
-    t
-  ) =>
-  t;
+  (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, unit) => leaving;
 
 /* In a signature, a module step selects a value and a type step
    selects a manifest type. A type projection first looks for a
@@ -814,12 +809,27 @@ let recursive_def: (TPat.t, t) => alias_def;
    two tuples fit, as a label hole could be filled so that they do not: a hole
    that is written at one place of both is one hole (TupleEntry.line_up_all,
    `shared_holes`), and a hole of a signature fits only a copy of that one. */
-let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
+let compare:
+  (~labels_known: bool=?, ~of_branches: TyVar.t => bool=?, Ctx.t, t, t) =>
+  Compare.answer;
+
+/* Which things the branches of an `if` or a `case` hide, what two are joined to
+   among them, and what one of the first and one of the second are joined to (the
+   page, §6). With it a meet is such a join. */
+type joining = {
+  of_branches: TyVar.t => bool,
+  of_two:
+    (Grammar.hidden(IdTagged.IdTag.t), Grammar.hidden(IdTagged.IdTag.t)) =>
+    Grammar.hidden(IdTagged.IdTag.t),
+};
+/* The path that two are joined to, where they are ([Compare.paths]). */
+let join_paths: (~part: (t, t) => t, ~joining: joining, Ctx.t, t, t) => t;
 
 /* The most precise type that both stand for, if they are consistent, and None
    too where the comparison was stopped. A message that they are not says which
    ([compare]). A signature has the members of the first in their order. */
-let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
+let meet:
+  (~labels_known: bool=?, ~joining: joining=?, Ctx.t, t, t) => option(t);
 
 /* Fill unknowns in a public definition from the checked private
    instance. The definition keeps its own abstract sibling references. */
@@ -844,8 +854,17 @@ let shared_names: (Ctx.t, ~met: t, t, t) => t;
 let in_message_order: t => t;
 /* The first type, by the names it shares with the second, unless it says less. */
 let called_as: (Ctx.t, t, t) => t;
+/* The things [of_branches], and how what is [known] of two of them is joined where
+   their types are joined to the one given. */
+let joining:
+  (
+    Ctx.t,
+    ~of_branches: TyVar.t => bool,
+    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t
+  ) =>
+  joining;
 /* The meet of all, by the names they share. */
-let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
+let meet_all: (~joining: joining=?, ~empty: t, Ctx.t, list(t)) => option(t);
 
 /* Whether all of them meet. */
 let all_consistent: (Ctx.t, list(t)) => bool;

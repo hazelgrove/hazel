@@ -1,8 +1,11 @@
 include StaticsBase;
 
 let syn_marks_match =
-    (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
-  switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
+    (~joining=?, ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t))
+    : (Typ.t, list(Mark.t)) =>
+  switch (
+    Typ.meet_all(~joining?, ~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)
+  ) {
   | None => (
       SynTy.meet_of(Id, SynTy.unknown_internal()),
       [Mark.NoMeet(Id, Typ.add_source(ids, tys))],

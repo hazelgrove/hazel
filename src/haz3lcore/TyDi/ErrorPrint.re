@@ -520,8 +520,6 @@ let hidden_type = (error: Mark.hidden_error) =>
       "The signature hides type %s. Select it through a module instead",
       name,
     )
-  | Unnamed(name) =>
-    prn("Type %s is hidden. Give its module a name with let first", name)
   | Escapes(path, owner) =>
     prn(
       "Type %s is hidden and %s goes out of scope here. Return it in a module together with %s",
@@ -583,6 +581,7 @@ let core_mark_string =
           |> String.concat(~sep=", "),
         )
         |> with_unsaid(ctx, tys);
+  | HiddenType(error) => hidden_type(error)
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {
@@ -626,7 +625,6 @@ let core_mark_string =
   | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
-  | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
   | TypWantModule(_)

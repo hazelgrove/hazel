@@ -15,134 +15,6 @@ let rec result_of = (e: Exp.t) =>
   | _ => e
   };
 
-/* Close the result once with all the identities known at its exit.
-   A direct sibling keeps its label. A hidden path without an owner
-   here may still have one among the returned module's second names. */
-let leaving =
-    (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~known=Known.nothing, ty) => {
-  let remaining = ref(None);
-  let aliases = lazy(Hashtbl.create((module Int)));
-  let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
-  /* Test each route through the signature the client actually
-     receives. A coercion can preserve identity and still remove
-     the very member we need. Another alias may keep it. */
-  let rec destination = (via: Typ.t) => {
-    open Util.OptUtil.Syntax;
-    let* (receiver, label) =
-      switch (via.term) {
-      | TypeMember({ root: ValueRoot(label), _ }) => Some((ty, label))
-      | Path(Select(owner, ModuleStep, { term: Label(label), _ })) =>
-        let* (signature, parent) = destination(owner);
-        let+ receiver =
-          Sig.find_value(Typ.sig_members(~ctx=inner, signature), parent);
-        (receiver, label);
-      | _ => None
-      };
-    let+ signature = Typ.head_sig(inner, receiver);
-    (signature, label);
-  };
-  let on_hidden = (~depth, ~scope, ~reopen, path, root) => {
-    let up = depth - 1;
-    let available =
-      up < 0
-        ? []
-        : Hashtbl.find_or_add(Lazy.force(aliases), up, ~default=() =>
-            Path.places_in(inner, ~up, known)
-          );
-    /* Match the identity of a prefix, retaining the view used by
-       the original expression. In particular, in f((m:Small)) a
-       name for m can supply the wide argument before the cast,
-       or a name for (m:Small) can supply the argument directly. */
-    /* The maker can be a relative g inside P and P.g on the way out.
-       Use the declaration of g to recover the same checked identity.
-       Temporary nodes share an id and cannot identify a declaration. */
-    let original = p => {
-      let site =
-        switch (Typ.term_of(reopen(p))) {
-        | Var(x) => TyVar.site(x)
-        | _ => None
-        };
-      let at_site = via =>
-        switch (site) {
-        | Some(Binder(id)) when !Id.equal(id, Id.invalid) =>
-          Option.exists(destination(via), ~f=((s, name)) =>
-            Option.exists(
-              Sig.value_name_id(Sig.items(s), name),
-              ~f=Id.equal(id),
-            )
-          )
-        | _ => false
-        };
-      List.find_map(available, ~f=((from, via)) =>
-        Option.some_if(same(p, via) || at_site(via), from)
-      );
-    };
-    let find = p => {
-      let source =
-        phys_equal(inner, scope)
-          ? p
-          : Typ.rebase(~find=original, p)
-            |> Option.value(~default=p)
-            |> reopen;
-      let source = Typ.canonical_path(scope, source);
-      let same_view = via =>
-        destination(via)
-        |> Option.bind(~f=((s, label)) =>
-             Sig.find_value(Typ.sig_members(~ctx=inner, s), label)
-           )
-        |> Option.exists(~f=dest =>
-             switch (
-               Typ.path_sig(scope, reopen(p)),
-               Typ.head_sig(inner, dest),
-             ) {
-             | (Some(a), Some(b)) =>
-               Typ.equal_up_to_aliases(
-                 inner,
-                 Typ.temp(Sig(Closed(a))),
-                 Typ.temp(Sig(b)),
-               )
-             | (None, None) => true
-             | _ => false
-             }
-           );
-      List.find_map(available, ~f=((old, via)) =>
-        Option.some_if(same(source, old) && same_view(via), via)
-      );
-    };
-    /* A call has more than one root. Naming its function alone
-       does not make its argument available, nor the reverse. */
-    let alias = Typ.rebase(~find, path);
-    let lost =
-      switch (alias) {
-      | None => Some(root)
-      | Some(p) =>
-        TypWalk.find_root(p, ~f=x =>
-          !Ctx.TyVarMap.mem(siblings, x)
-          && Option.is_none(Ctx.lookup_var_named(outer, x))
-        )
-      };
-    switch (lost) {
-    | Some(x) =>
-      /* Keep the original owner for the diagnostic. A partially
-         rewritten path has no declaration in either scope. */
-      remaining := Some((path, x));
-      Some(reopen(path));
-    | None => alias
-    };
-  };
-  let ty =
-    Typ.leave_scope(
-      ~keep=Ctx.TyVarMap.mem(siblings),
-      ~on_hidden,
-      ~inner,
-      ~outer,
-      ty,
-    );
-  let closed =
-    Ctx.TyVarMap.is_empty(siblings) ? ty : Typ.bind_paths(~siblings, ty);
-  (closed, remaining^);
-};
-
 /* The entries of a tuple pattern in the order statics matched them with the
    fields of the type, as it noted. */
 let as_matched =
@@ -267,11 +139,7 @@ let checked_exports = (~ctx, ~known: Known.t, closed, items) => {
     );
   let lookup =
     if (paths) {
-      let (view, _) = leaving(~inner=ctx, ~outer=Ctx.empty, ~known, closed);
-      switch (Typ.term_of(view)) {
-      | Sig(s) => Sig.lookup(Typ.sig_members(~ctx, s))
-      | _ => assert(false)
-      };
+      Sig.lookup(Typ.sig_members(~ctx, signature));
     } else {
       _ => Sig.Missing;
     };

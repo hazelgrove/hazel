@@ -1,6 +1,7 @@
 include (module type of StaticsBase);
 let syn_marks_match:
-  (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
+  (~joining: Typ.joining=?, Ctx.t, list(Typ.t), list(Id.t)) =>
+  (Typ.t, list(Mark.t));
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
 /* Parameters and constructors of a sum declaration. [disputed] (default true):
    also those of a type member that is `?` for being declared in two ways. */

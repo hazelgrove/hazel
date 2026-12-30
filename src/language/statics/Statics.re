@@ -1257,79 +1257,85 @@ and uexp_to_info_map_core =
     || Compare.does_fit(fit_at(~known, ~leaves_out, ~ctx, ~ana, ty));
   /* Replacing the node itself keeps the ancestors of the original. */
   let outer_ancestors = ancestors;
-  /* A program may end in a value of a local abstract type. Inside
-     a program its client needs an owner that survives this scope. */
-  let leaving = (~inner, ~final=false, ~body: Info.exp, ty, m) => {
-    let (ty, lost) =
-      ModuleNames.leaving(~inner, ~outer=ctx, ~known=body.known, ty);
-    let m =
-      switch (lost) {
-      | Some((path, root)) when !final =>
-        /* A parameter's own member can be shared by quantifying its
-           type. A call's result still needs an owner of its own. */
-        let name = Typ.pretty_print(path);
-        let owner = TyVar.written(root);
-        let error =
-          switch (term) {
-          | Fun(_) when !Typ.has_call(path) => Mark.Dependent(name, owner)
-          | _ => Mark.Escapes(name, owner)
-          };
-        append_mark_exp(
-          m,
-          ModuleNames.result_of(body.user_term),
-          [HiddenType(error)],
-        );
-      | _ => m
-      };
-    (ty, m);
-  };
-  /* All recorded types cross the same boundary. A sibling that
-     supplies an owner for the elaboration supplies it for the
-     independently synthesized type and its disputed parts too. */
-  let outside = (~inner, body: Info.exp, ty) =>
-    fst(ModuleNames.leaving(~inner, ~outer=ctx, ~known=body.known, ty));
-  /* A local binding can be a root of a path even when it
-     binds a non-module argument to a maker. */
-  let leaving_body = (~inner, body: Info.exp, m) => {
-    let leave = outside(~inner, body);
-    let (elab_syn_ty, m) =
-      leaving(~inner, ~body, ~final=result, body.elab_syn_ty, m);
-    let syn_ty =
-      phys_equal(body.syn_ty, body.elab_syn_ty)
-        ? elab_syn_ty : leave(body.syn_ty);
-    let disputed = _ => ModuleHelpers.map_dispute(body.disputed, ~f=leave);
-    let known = Path.leave(~inner, ~outer=ctx, body.known);
-    (elab_syn_ty, syn_ty, disputed, known, m);
-  };
-  /* Both a function and a fixpoint bind a pattern. Check what
-     leaves it in the body even if the pattern said nothing about
-     that type. A dependent annotation already marks the escape. */
-  let leaving_binder = (~inner, ~pat, parameter, body: Info.exp, m) => {
-    let (parameter, lost) =
-      ModuleNames.leaving(~inner, ~outer=ctx, parameter);
+  /* What a part has when it leaves the scope [inner] of what this binds. All types
+     that it has leave alike. */
+  let leaving = (~inner) => Typ.leave_scope(~inner, ~outer=ctx, ());
+  /* The same where the part stands for many things: the body of a function, or an
+     element of a list. What nothing in it can name any more is marked. */
+  let leaving_many =
+      (~ctx=ctx, ~inner=ctx, ~ana, ~parameter=_ => false, e: Info.exp, m) => {
+    let leave = Typ.leave_scope(~inner, ~outer=ctx, ());
+    let elab = leave.typ(e.elab_syn_ty);
+    let ending = Path.result(~ctx, ~ana, ~typ=elab, leave.known(e.known));
+    let (elab_syn_ty, lost) = ending.typ(elab);
+    let other = ty => fst(ending.typ(leave.typ(ty)));
     let m =
       switch (lost) {
       | None => m
-      | Some((path, root)) =>
+      | Some({ path, owner }) =>
+        let (name, by) = (Typ.pretty_print(path), TyVar.written(owner));
+        /* A parameter's own member can be shared by quantifying its type. What a
+           call gives needs a module of its own. */
+        let error =
+          parameter(owner) && !Typ.has_call(path)
+            ? Mark.Dependent(name, by) : Escapes(name, by);
+        append_mark_exp(
+          m,
+          ModuleNames.result_of(e.user_term),
+          [HiddenType(error)],
+        );
+      };
+    let ended = {
+      ...e,
+      elab_syn_ty,
+      syn_ty:
+        phys_equal(e.syn_ty, e.elab_syn_ty) ? elab_syn_ty : other(e.syn_ty),
+      disputed: ModuleHelpers.map_dispute(e.disputed, ~f=other),
+      known: ending.known,
+    };
+    (ended, m);
+  };
+  /* The type of a pattern outside of it. What it asks of its own names nothing
+     there can say. */
+  let outside_pattern = (~ctx=ctx, ~inner, ty) =>
+    Path.result(~ctx, ~ana=syn, ~typ=ty, Known.nothing).typ(
+      Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
+    );
+  /* Both a function and a fixpoint bind a pattern. Check what
+     leaves it in the body even if the pattern said nothing about
+     that type. A dependent annotation already marks the escape. */
+  let leaving_binder = (~inner: Ctx.t, ~pat, written, body: Info.exp, m) => {
+    let (parameter, lost) = outside_pattern(~inner, written);
+    let of_parameter = x =>
+      Option.is_some(Ctx.lookup_var_named(inner, x))
+      && Option.is_none(Ctx.lookup_var_named(ctx, x));
+    let (body, marked) =
+      leaving_many(~inner, ~ana, ~parameter=of_parameter, body, m);
+    let m =
+      switch (lost) {
+      | None => marked
+      | Some({ path, owner }) =>
         let mark = [
           Mark.HiddenType(
-            Dependent(Typ.pretty_print(path), TyVar.written(root)),
+            Dependent(Typ.pretty_print(path), TyVar.written(owner)),
           ),
         ];
-        /* An inferred entry can have no type occurrence of its own. */
-        Option.value_or_thunk(append_mark_typ(m, path, mark), ~default=() =>
+        /* The smallest type written there that has it. An inferred entry can
+           have none. */
+        let rec at_type = ty =>
+          switch (outside_pattern(~inner, ty)) {
+          | (_, None) => None
+          | (_, Some(_)) =>
+            Option.first_some(
+              List.find_map(TypWalk.parts(ty), ~f=at_type),
+              append_mark_typ(m, ty, mark),
+            )
+          };
+        Option.value_or_thunk(at_type(written), ~default=() =>
           append_mark_any(m, Pat(pat), mark)
         );
       };
-    let (returned, m) =
-      leaving(
-        ~inner,
-        ~body,
-        ~final=Option.is_some(lost),
-        body.elab_syn_ty,
-        m,
-      );
-    (parameter, returned, m);
+    (parameter, body, m);
   };
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
@@ -1478,8 +1484,8 @@ and uexp_to_info_map_core =
             | Some(ty) when phys_equal(ty, ana) => ana
             | Some(synthesized) =>
               let pattern = check(synthesized);
-              let ty =
-                Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty);
+              let (ty, _) =
+                outside_pattern(~ctx, ~inner=pattern.ctx, pattern.ty);
               Typ.equal_up_to_aliases(ctx, ty, ana) ? ty : ana;
             };
           (check(ty).ctx, ty);
@@ -1575,7 +1581,7 @@ and uexp_to_info_map_core =
       | _ =>
         let pattern = binder_info(~is_synswitch=true, ~ana=syn, p);
         (
-          Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty),
+          fst(outside_pattern(~ctx, ~inner=pattern.ctx, pattern.ty)),
           pattern.ctx,
         );
       };
@@ -1840,14 +1846,21 @@ and uexp_to_info_map_core =
         let (def_base, def_base_elab, _) = Lazy.force(probe);
         /* Analyze pattern to incorporate def type into ctx */
         let def_ctx = binder_info(~ana=def_base.elab_syn_ty, p).ctx;
+        /* It is the body of a `fix`, where its own names end. */
+        let ended = (def, def_elab, m) => {
+          let (def, m) =
+            leaving_many(~ctx, ~inner=def_ctx, ~ana=def_ana, def, m);
+          let (def_ty, _) =
+            outside_pattern(~ctx, ~inner=probe_ctx, def_base.elab_syn_ty);
+          (def, def_elab, def_ty, m);
+        };
+        /* Where the probe is reused, pass 2 would give its type, so
+           ana_ty_fn would pick def_ana, and pass 3 would repeat it. */
         switch (
           only_type
             ? Some((def_base, def_base_elab, m)) : reuse_probe(def_ctx)
         ) {
-        | Some((def, def_elab, m)) =>
-          /* Where the probe is reused, pass 2 would give its type, so
-             ana_ty_fn would pick def_ana, and pass 3 would repeat it. */
-          (def, def_elab, def_base.elab_syn_ty, m)
+        | Some((def, def_elab, m)) => ended(def, def_elab, m)
         | None =>
           let (def_base2, _, _) =
             go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m);
@@ -1891,7 +1904,7 @@ and uexp_to_info_map_core =
               )
             };
           let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
-          (def, def_elab, def_base.elab_syn_ty, m);
+          ended(def, def_elab, m);
         };
       };
     let ty_p =
@@ -2459,6 +2472,15 @@ and uexp_to_info_map_core =
           anas,
           es,
         );
+      let (m, es) =
+        List.fold_map(
+          es,
+          ~init=m,
+          ~f=(m, e) => {
+            let (e, m) = leaving_many(~ana=inner_ana_ty, e, m);
+            (m, e);
+          },
+        );
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       /* As for Cons and ListConcat, keep the element type already on
          an evaluated list. Dropping one element's cast to ? must not let
@@ -2554,7 +2576,11 @@ and uexp_to_info_map_core =
           ~syn_ty=list_syn_ty,
           ~known=
             Known.elements(
-              Path.common(ctx, List.map(es, ~f=(e: Info.exp) => e.known)),
+              Path.common(
+                ctx,
+                ty,
+                List.map(es, ~f=(e: Info.exp) => e.known),
+              ),
             ),
           ~disputed,
           ~marks=[],
@@ -2575,6 +2601,7 @@ and uexp_to_info_map_core =
           hd,
           m,
         );
+      let (hd, m) = leaving_many(~ana=head_ana_ty, hd, m);
       /* The head's elab syn type is the element type: it is already settled
          against the element-level ana. Beside the term it is read in ctx, and
          keeps its names. Only the term holds it expanded and with temporary ids,
@@ -2626,7 +2653,11 @@ and uexp_to_info_map_core =
           |> Typ.temp,
         ~known=
           Known.elements(
-            Path.common(ctx, [hd.known, Known.element_of(tl.known)]),
+            Path.common(
+              ctx,
+              inner_elab_syn_ty,
+              [hd.known, Known.element_of(tl.known)],
+            ),
           ),
         ~marks=[],
         ~co_ctx=CoCtx.union([hd.co_ctx, tl.co_ctx]),
@@ -2722,6 +2753,7 @@ and uexp_to_info_map_core =
             Known.elements(
               Path.common(
                 ctx,
+                elem_ty,
                 List.map([e1, e2], ~f=(e: Info.exp) =>
                   Known.element_of(e.known)
                 ),
@@ -3432,6 +3464,51 @@ and uexp_to_info_map_core =
           | EmptyHole
           | MultiHole(_) => (unknown, [], None, None)
           };
+        /* RULE (the page, §6). `e.x` for an e without a path is `let z = e in z.x`.
+           So z ends as any other name does. */
+        let as_let =
+          lazy({
+            let (inner, z) =
+              Typ.bind_var(
+                ctx,
+                ~name="it",
+                ~id=Exp.rep_id(e1),
+                ~typ=info_e1.elab_syn_ty,
+                (),
+              );
+            let inner =
+              Ctx.note_known(
+                Ctx.TyVarMap.set(
+                  Ctx.TyVarMap.empty,
+                  ~key=z,
+                  ~data=info_e1.known,
+                ),
+                inner,
+              );
+            let self = Typ.temp(Var(z));
+            let leave = leaving(~inner);
+            let name = Option.value(Label.name(l), ~default="");
+            let exported = ConstructorStaticsHelpers.exports(inner, s);
+            let typ =
+              switch (exported.select(~self, ~before_dot, name)) {
+              | Field(ty) => leave.typ(ty)
+              /* The type that needs z is that of a field. */
+              | Variant(_)
+              | NeedsPath
+              | Missing => unknown
+              };
+            let known =
+              leave.known(
+                Path.member(
+                  {
+                    ...info_e1.known,
+                    at: Some(self),
+                  },
+                  name,
+                ),
+              );
+            (typ, known);
+          });
         let (elab_syn_ty, marks) =
           switch (self, Typ.dependency(elab_syn_ty)) {
           /* After substitution there is no longer a path to the
@@ -3443,25 +3520,22 @@ and uexp_to_info_map_core =
               ),
               [],
             )
-          | (None, Some(name)) => (
-              unknown,
-              [Mark.HiddenType(Unnamed(name))],
-            )
+          | (None, Some(_)) => (fst(Lazy.force(as_let)), [])
           | _ => (elab_syn_ty, [])
           };
         dot(
           ~marks,
           ~cls=ModuleProjection,
           ~qualified?,
-          ~checked_selection=?
-            Option.map(self, ~f=(path): IdTagged.IdTag.checked =>
-              if (Typ.has_projection(elab_syn_ty)) {
-                let owner = Typ.canonical_path(ctx, path);
-                phys_equal(path, owner) ? Selected : SelectedAt(owner);
-              } else {
-                Selected;
-              }
-            ),
+          ~checked_selection=
+            switch (self) {
+            | Some(path) when Typ.has_projection(elab_syn_ty) =>
+              let owner = Typ.canonical_path(ctx, path);
+              phys_equal(path, owner) ? Selected : SelectedAt(owner);
+            /* What stands there before a step is not what stands there after it. */
+            | Some(_)
+            | None => IdTagged.IdTag.Selected
+            },
           ~labels_to_apply=exported.with_payload,
           ~label_cls=Cls.Exp(ModuleMember),
           ~message?,
@@ -3469,6 +3543,12 @@ and uexp_to_info_map_core =
           ~labels,
           ~known=
             switch (l.term) {
+            | Label(_)
+                when
+                  Option.is_none(self)
+                  && !IdTagged.IdTag.selected(l.annotation)
+                  && Typ.may_have_module(ctx, elab_syn_ty) =>
+              snd(Lazy.force(as_let))
             | Label(name) => Path.member(info_e1.known, name)
             | ExplicitNonlabel
             | Invalid(_)
@@ -4153,10 +4233,9 @@ and uexp_to_info_map_core =
           p,
           m,
         );
-      let leave = outside(~inner=p.ctx, e);
       let (p_ty, returned, m) =
         leaving_binder(~inner=p.ctx, ~pat=p.user_term, p.ty, e, m);
-      let elab_syn_ty_fun = Arrow(p_ty, returned) |> Typ.temp;
+      let elab_syn_ty_fun = Arrow(p_ty, returned.elab_syn_ty) |> Typ.temp;
       /* Once, for the coverage check and the elaboration: it can be large. */
       let param_ty = embedded_typ(ctx, p_ty);
       /* Irrefutable patterns exhaust any type: skip the coverage check. */
@@ -4180,9 +4259,8 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
-        ~syn_ty=Arrow(p_ty, leave(e.syn_ty)) |> Typ.temp,
-        ~known=
-          Known.result(Path.leave_many(~inner=p.ctx, ~outer=ctx, e.known)),
+        ~syn_ty=Arrow(p_ty, returned.syn_ty) |> Typ.temp,
+        ~known=Known.result(returned.known),
         ~marks=marks_fun,
         ~co_ctx=CoCtx.union([p.typ_co_ctx, CoCtx.mk(ctx, p.ctx, e.co_ctx)]),
         ~probe_targets=
@@ -4277,14 +4355,12 @@ and uexp_to_info_map_core =
           body,
           m,
         );
+      let (body, m) = leaving_many(~inner=ctx_body, ~ana, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
         ~syn_ty=Poly(utpat, leave(body.syn_ty)) |> Typ.temp,
-        ~known=
-          Known.result(
-            Path.leave_many(~inner=ctx_body, ~outer=ctx, body.known),
-          ),
+        ~known=Known.result(body.known),
         ~marks=[],
         ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
         ~probe_targets=body.probe_targets,
@@ -4298,14 +4374,13 @@ and uexp_to_info_map_core =
         go(~result, ~guide, ~ctx=b.ctx_scope, ~ana, body, m);
       let (f, m) =
         let_finish(~ctx, ~user_pat=p, b, ~scope_co_ctx=body.co_ctx, m);
-      let (elab_syn_ty, syn_ty, disputed, known, m) =
-        leaving_body(~inner=b.ctx_scope, body, m);
+      let leave = leaving(~inner=b.ctx_scope);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
-        ~elab_syn_ty,
-        ~syn_ty,
-        ~disputed,
-        ~known,
+        ~elab_syn_ty=leave.typ(body.elab_syn_ty),
+        ~syn_ty=leave.typ(body.syn_ty),
+        ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave.typ),
+        ~known=leave.known(body.known),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -4363,15 +4438,16 @@ and uexp_to_info_map_core =
       /* A later binder can mention an earlier module. Both the type
          embedded on the fixpoint and the one exported to the enclosing
          expression must be readable outside the binder. */
-      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
+      let leave = ty => fst(outside_pattern(~inner=p'.ctx, ty));
       let (whole, returned, m) =
         leaving_binder(~inner=p'.ctx, ~pat=p, body_ana, e', m);
-      let fixf = fixpoint(ctx, ~whole, p_elab, e_elab, returned, env);
+      let fixf =
+        fixpoint(ctx, ~whole, p_elab, e_elab, returned.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
         ~elab_syn_ty=whole,
         ~syn_ty=leave(p'.syn_ty),
-        ~disputed=_ => ModuleHelpers.map_dispute(e'.disputed, ~f=leave),
+        ~disputed=_ => returned.disputed,
         ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=
@@ -4385,8 +4461,15 @@ and uexp_to_info_map_core =
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
       let (cons, cons_elab, m) = go(~guide, ~ana, e1, m);
       let (alt, alt_elab, m) = go(~guide, ~ana, e2, m);
+      let joining =
+        Path.branches(
+          ctx,
+          ~ana,
+          [(cons.elab_syn_ty, cons.known), (alt.elab_syn_ty, alt.known)],
+        );
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
+          ~joining,
           ctx,
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
@@ -4403,9 +4486,14 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=syn_if,
         ~disputed=
           ModuleHelpers.join_disputes(ctx, [cons.disputed, alt.disputed]),
-        ~known=Path.common(ctx, [cons.known, alt.known]),
+        ~known=Path.common(~joining, ctx, syn_if, [cons.known, alt.known]),
         ~syn_ty=
-          meet_syn_types(ctx, ~settled=syn_if, [cons.syn_ty, alt.syn_ty]),
+          meet_syn_types(
+            ~joining,
+            ctx,
+            ~settled=syn_if,
+            [cons.syn_ty, alt.syn_ty],
+          ),
         ~marks=cms_if,
         ~co_ctx=CoCtx.union([cond.co_ctx, cons.co_ctx, alt.co_ctx]),
         ~probe_targets=
@@ -4442,18 +4530,38 @@ and uexp_to_info_map_core =
         );
       let (es, es_elabs) = List.unzip(es_and_elabs);
 
-      let (m, e_syn_tys) =
-        List.fold_map(
-          List.zip_exn(es, p_ctxs),
-          ~init=m,
-          ~f=(m, (e: Info.exp, inner)) => {
-            let (ty, m) = leaving(~inner, ~body=e, e.elab_syn_ty, m);
-            (m, ty);
+      let leaves = List.map(p_ctxs, ~f=inner => leaving(~inner));
+      /* As they are outside of their branches. */
+      let es =
+        List.map2_exn(
+          es,
+          leaves,
+          ~f=(e: Info.exp, leave) => {
+            let known = leave.known(e.known);
+            {
+              ...e,
+              elab_syn_ty: leave.typ(e.elab_syn_ty),
+              syn_ty: leave.typ(e.syn_ty),
+              disputed: ModuleHelpers.map_dispute(e.disputed, ~f=leave.typ),
+              known,
+            };
           },
         );
+      let e_syn_tys = List.map(es, ~f=(e: Info.exp) => e.elab_syn_ty);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
+      let joining =
+        Path.branches(
+          ctx,
+          ~ana,
+          List.map(es, ~f=(e: Info.exp) => (e.elab_syn_ty, e.known)),
+        );
       let (syn_ty_match, marks_match) =
-        ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
+        ConstructorStaticsHelpers.syn_marks_match(
+          ~joining,
+          ctx,
+          e_syn_tys,
+          branch_ids,
+        );
       let (m, infos_and_elabs) =
         List.fold_map(
           List.zip_exn(List.zip_exn(ps, modules), e_co_ctxs),
@@ -4530,24 +4638,23 @@ and uexp_to_info_map_core =
           ty =>
             ModuleHelpers.join_disputes(
               ctx,
-              List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-                ModuleHelpers.map_dispute(e.disputed, ~f=outside(~inner, e))
-              ),
+              List.map(es, ~f=(e: Info.exp) => e.disputed),
               ty,
             ),
         ~syn_ty=
           meet_syn_types(
+            ~joining,
             ctx,
             ~settled=syn_ty_match,
-            List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-              outside(~inner, e, e.syn_ty)
-            ),
+            List.map(es, ~f=(e: Info.exp) => e.syn_ty),
           ),
         ~known=
-          List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-            Path.leave(~inner, ~outer=ctx, e.known)
-          )
-          |> Path.common(ctx),
+          Path.common(
+            ~joining,
+            ctx,
+            syn_ty_match,
+            List.map(es, ~f=(e: Info.exp) => e.known),
+          ),
         ~marks=marks_match',
         ~co_ctx,
         ~probe_targets,
@@ -4581,13 +4688,13 @@ and uexp_to_info_map_core =
       /* Make sure types don't escape their scope. The elaborated body
          mentions no alias: a type is written out where it goes into an
          elaborated term (embedded_typ). */
-      let escape = Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx);
+      let leave = leaving(~inner=d.ctx_scope);
       add(
         ~elab_term=body_elab,
-        ~elab_syn_ty=escape(ty_body),
-        ~syn_ty=escape(syn_ty_body),
-        ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=escape),
-        ~known=Path.leave(~inner=d.ctx_scope, ~outer=ctx, known),
+        ~elab_syn_ty=leave.typ(ty_body),
+        ~syn_ty=leave.typ(syn_ty_body),
+        ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=leave.typ),
+        ~known=leave.known(known),
         ~marks=[],
         ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
         ~probe_targets,
@@ -5274,7 +5381,7 @@ and uexp_to_info_map_core =
         );
       };
       let leave_dispute = (~inner, ty) =>
-        Typ.leave_scope(~inner, ~outer=ctx, Typ.signature_member(inner, ty));
+        leaving(~inner).typ(Typ.signature_member(inner, ty));
       let rec go_items =
               (
                 ~view,
@@ -5758,17 +5865,17 @@ and uexp_to_info_map_core =
       let published = sealed(items);
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
-      let known = Known.members(c.known);
-      /* A later item may export an earlier owner under a new label.
-         Close the whole signature with every such path available. */
-      let (closed, lost) =
-        ModuleNames.leaving(
+      let leave =
+        Typ.leave_scope(
+          ~keep=Ctx.TyVarMap.mem(c.siblings),
           ~inner=c.inner,
           ~outer=ctx,
-          ~siblings=c.siblings,
-          ~known,
-          as_sig(c.members),
+          (),
         );
+      let closed =
+        Typ.bind_paths(~siblings=c.siblings, leave.typ(as_sig(c.members)));
+      let known =
+        Path.of_members(ctx, closed, leave.known(Known.members(c.known)));
       let (checked, have_items) =
         switch (published) {
         | Some(s) => (c.items, ClosedSig.items(s))
@@ -5872,16 +5979,6 @@ and uexp_to_info_map_core =
             fits(~known, ~leaves_out, as_sig(with_missing)),
           );
         };
-      let marks =
-        switch (lost) {
-        | Some((path, root)) => [
-            Mark.HiddenType(
-              Escapes(Typ.pretty_print(path), TyVar.written(root)),
-            ),
-            ...marks,
-          ]
-        | None => marks
-        };
       let elab_syn_ty = full(have_items);
       add(
         ~elab_term=Module(checked) |> rewrap,
@@ -5902,7 +5999,7 @@ and uexp_to_info_map_core =
                 },
               )
             },
-        ~known=Path.leave(~inner=c.inner, ~outer=ctx, known),
+        ~known,
         ~marks,
         /* What is marked in it, or a hole that may be what it lacks, may be all
            that keeps it from fitting. */
@@ -8314,7 +8411,7 @@ and resolved_utyp_to_info_map_once =
       ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
       m,
     );
-  | Path(Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) =>
+  | Path(Hidden(_) | This | Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) =>
     let invalid = (t, m) =>
       add_with_status(
         ~utyp=t,

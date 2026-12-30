@@ -164,7 +164,8 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
-  | Path(Literal(_)) => []
+  | Path(Literal(_) | This) => []
+  | Path(Hidden({ typ, known, _ })) => [typ, ...Known.paths(known)]
   | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
@@ -1224,6 +1225,15 @@ and Typ: {
           Path(Instantiate(typ_map_term(l), typ_map_term(r)))
         | Path(Narrow(l, r)) =>
           Path(Narrow(typ_map_term(l), typ_map_term(r)))
+        | Path(This) => term
+        | Path(Hidden({ name, typ, known })) =>
+          Path(
+            Hidden({
+              name,
+              typ: typ_map_term(typ),
+              known: Grammar.map_known(typ_map_term, known),
+            }),
+          )
         | ProdExtension(t1, t2) =>
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))

@@ -16,30 +16,48 @@ let member: (Known.t, string) => Known.t;
 let call: (Ctx.t, Known.t, Known.t) => Known.t;
 let instantiate: (Ctx.t, Known.t, Typ.t) => Known.t;
 let ascribed: (Ctx.t, Typ.t, Known.t) => Known.t;
-let common: (Ctx.t, list(Known.t)) => Known.t;
+/* How the branches of an `if` or a `case` are joined, that have these types and
+   of which this is known. */
+let branches: (Ctx.t, ~ana: Typ.t, list((Typ.t, Known.t))) => Typ.joining;
+/* What all of these things know, of the type that theirs are joined to: the
+   branches, or without [joining] the elements of a list. */
+let common: (~joining: Typ.joining=?, Ctx.t, Typ.t, list(Known.t)) => Known.t;
 
 /* The path of an expression, if the modules it names are in scope. */
 let here: (Ctx.t, Known.t) => option(Typ.t);
-
-/* The same outside of a scope. A path to what ends there is kept: two things at
-   it are one still, until [bind] gives that a name again. */
-let leave: (~inner: Ctx.t, ~outer: Ctx.t, Known.t) => Known.t;
-/* Where one text stands for many things, as the body of a function and an element
-   of a list do, no such path is kept. */
-let leave_many: (~inner: Ctx.t, ~outer: Ctx.t, Known.t) => Known.t;
 
 /* What the values of a module that is written out are, each what its binding is. */
 let exported:
   (Ctx.t, list((string, Ctx.var_entry))) => list((string, Known.t));
 
 /* What names are known to be that are bound together, at the parts of one
-   definition. [scope] has these names. A thing that has gone out of scope is
-   called by the first of the places, `x` or `x.m`, that it is at, one that others
-   are made from before those. */
+   definition that is in [ctx], by first names. [scope] has the names. */
 let bind:
   (~ctx: Ctx.t, ~scope: Ctx.t, list((TyVar.t, Known.t))) =>
   Ctx.TyVarMap.t(Known.t);
 
-/* The modules in a module, each with a path to it from inside of the module's
-   type, [up] signatures further in. */
-let places_in: (Ctx.t, ~up: int, Known.t) => list((Typ.t, Typ.t));
+/* What is known of a module where it ends, of this type. A member is a module of its
+   own name there, and nothing is known of the first that is one thing. */
+let of_members: (Ctx.t, Typ.t, Known.t) => Known.t;
+
+/* RULE (the page, §6, two ends). The body of a function and an element of a list
+   stand for many things, so no name of a thing that has ended there goes out. Such
+   a name is one that neither the scope [ctx] nor the expected type [ana] speaks of,
+   as a type has its names from these or from what is hidden inside.
+
+   What a type asks of `n` is asked of the result, if that is `n`, or else of the first
+   member that is `n` and shows it, a shorter way first and then by the names; as an
+   argument, of the first that the function takes. What no member shows is an error,
+   if the type needs it (Definition.needs), and `?` if not. An `@` of what has no
+   place is forgotten. */
+type lost = {
+  path: Typ.t,
+  /* The first name in it that has ended and that the type needs. */
+  owner: TyVar.t,
+};
+type ending = {
+  /* For each type that the result has, as elaborated or not. */
+  typ: Typ.t => (Typ.t, option(lost)),
+  known: Known.t,
+};
+let result: (~ctx: Ctx.t, ~ana: Typ.t, ~typ: Typ.t, Known.t) => ending;

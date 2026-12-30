@@ -15,9 +15,10 @@
       spellings; and module strengthening across depths, aliases and functors.
    2. Congruence: s = t inside every type former and every signature item,
       one and two deep.
-   3. Interchangeable everywhere: the same verdict and type for a client with
+      3. Interchangeable everywhere: the same verdict and type for a client with
       s and one with t (annotation, argument, definition, list, case, `==`,
-      and leaving a module scope).
+      the result of a function whose parameter it names, and leaving a module
+      scope).
    4. Order independence: the verdict on an expression does not depend on
       what was checked before it, with or without an earlier use, in either
       order (both in one program and across checks sharing a context).
@@ -26,19 +27,21 @@
       type for an abstract one stay different through every way of writing.
    6. No subtyping: where no module is known by a path, a type is taken exactly
       if it is equal.
-   7. Names: `let y = Q in y` is `Q`, as a function and as an argument.
+      7. Names: `let y = Q in y` is `Q`, as a function and as an argument.
+   8. Leaving a scope: a program gives the same type wherever a `let` in it
+      stands, but for one under a function, in a list or in a branch; with a
+      path put in for its name; and as every branch of a `case`.
 
-   Left out (not faults): functor application at a module literal in place of
-   a path, results that name the parameter (#3838), programs with holes, and
-   the known faults gated by flags below. */
+   Types are the same if they are equal up to what the things are called whose
+   names have ended.
+
+      Left out (not faults): functor application at a module literal in place of
+   a path, results that name the parameter (#3838), and programs with holes. */
 
 open Language;
 module Laws = Test_ModuleNameLaws;
 module Gen = QCheck.Gen;
 let fmt = Printf.sprintf;
-
-/* Known faults being repaired elsewhere. Flip to false once repaired. */
-let skip_known_unused_param_escape = true; /* L(Int, m.U) refused as escaping though its parameter is not used */
 
 /* -------------------------------------------------------------------------
    1. Checking helpers and verdict comparison (reusing Test_ModuleNameLaws)
@@ -103,6 +106,33 @@ let var_type = (c: Laws.checked, name: string) =>
      )
   |> Option.value_exn(~message="missing " ++ name ++ " in\n" ++ c.source);
 
+/* [ty] with a number for each different type of a thing whose name has ended, in
+   the order in which they occur. */
+let hidden_numbered = (ctx, ty: Typ.t): Typ.t => {
+  let seen = ref([]);
+  let number = ty =>
+    switch (
+      List.findi(seen^, ~f=(_, other) =>
+        Typ.equal_up_to_aliases(ctx, ty, other)
+      )
+    ) {
+    | Some((i, _)) => i
+    | None =>
+      seen := seen^ @ [ty];
+      List.length(seen^) - 1;
+    };
+  let rec go = (ty: Typ.t): Typ.t =>
+    switch (ty.term) {
+    | Path(Select(_, TypeStep, _)) =>
+      let ty = TypWalk.map_path_types(go, ty);
+      List.is_empty(TypWalk.hidden_in(ty))
+        ? ty
+        : Typ.fresh(Var(TyVar.of_written(fmt("hidden%d", number(ty)))));
+    | _ => TypWalk.map_parts(go, ty)
+    };
+  go(Typ.normalize(ctx, ty));
+};
+
 /* Check two client expressions under [pre]: both must give the same verdict,
    and when both are accepted their elaborated types must agree. */
 let same_client = (~property, ~limit=?, pre, body_s, body_t) => {
@@ -137,7 +167,12 @@ let same_client = (~property, ~limit=?, pre, body_s, body_t) => {
     | Some(c) =>
       let (_, ty_s) = var_type(c, "it_s");
       let (ctx, ty_t) = var_type(c, "it_t");
-      if (!Typ.equal_up_to_aliases(ctx, ty_s, ty_t)) {
+      if (!
+            Typ.equal_up_to_aliases(
+              ctx,
+              hidden_numbered(ctx, ty_s),
+              hidden_numbered(ctx, ty_t),
+            )) {
         fail_prop(
           property,
           both,
@@ -472,44 +507,35 @@ let prop_interchangeable_equality = (~limit=?, { pre, s, t, _ }: typ_pair) => {
   );
 };
 
-/* Law 3g: A type leaving a module scope is refused if and only if no equal
-   type without the hidden name exists, and s and t agree on escape. */
+/* Law 3g: The result of a function may name its parameter if and only if an equal
+   type without the parameter exists, and s and t agree on it. A module's scope
+   ends nothing: there both are accepted, at one type. */
 let prop_interchangeable_escape =
     (~limit=?, { pre, s, t, witness, may_escape, _ }: escape_pair) => {
   let via_fun = ty =>
     fmt("%sfun (m : { type U; let u : U }) -> (%s : %s)", pre, witness, ty);
-  let via_block = ty =>
+  let block = ty =>
     fmt(
-      "%slet res = (module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)) in res",
-      pre,
+      "module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)",
       witness,
       ty,
     );
+  let via_block = ty => fmt("%slet res = (%s) in res", pre, block(ty));
+  ignore(accept(~property="escape block s", ~limit?, via_block(s)));
+  ignore(accept(~property="escape block t", ~limit?, via_block(t)));
+  same_client(
+    ~property="escape block same type",
+    ~limit?,
+    pre,
+    block(s),
+    block(t),
+  );
   if (may_escape) {
     ignore(accept(~property="escape fun s", ~limit?, via_fun(s)));
     ignore(accept(~property="escape fun t", ~limit?, via_fun(t)));
-    ignore(accept(~property="escape block s", ~limit?, via_block(s)));
-    ignore(accept(~property="escape block t", ~limit?, via_block(t)));
-    same_client(
-      ~property="escape block same type",
-      ~limit?,
-      pre,
-      fmt(
-        "module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)",
-        witness,
-        s,
-      ),
-      fmt(
-        "module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)",
-        witness,
-        t,
-      ),
-    );
   } else {
     refuse(~property="escape fun s refused", via_fun(s));
     refuse(~property="escape fun t refused", via_fun(t));
-    refuse(~property="escape block s refused", via_block(s));
-    refuse(~property="escape block t refused", via_block(t));
   };
 };
 
@@ -2255,33 +2281,27 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
         witness: "[]",
         may_escape: true,
       },
-    ]
-    @ (
-      skip_known_unused_param_escape
-        ? []
-        : [
-          {
-            kind: "unused recursive family param",
-            pre:
-              "type RDrop(a, b) = (h = a, t = [RDrop(a, b)]) in "
-              ++ "type RP(a) = (h = a, t = [RP(a)]) in ",
-            s: "RDrop(Int, m.U)",
-            t: "RP(Int)",
-            witness: "(h = 1, t = [])",
-            may_escape: true,
-          },
-          {
-            kind: "unused recursive sig param",
-            pre:
-              "type RSDrop(a, b) = { type T = a; let x : T; let more : [RSDrop(a, b)] } in "
-              ++ "type RSig(a) = { type T = a; let x : T; let more : [RSig(a)] } in ",
-            s: "RSDrop(Int, m.U)",
-            t: "RSig(Int)",
-            witness: "{ type T = Int; let x = 1; let more = [] }",
-            may_escape: true,
-          },
-        ]
-    );
+      {
+        kind: "unused recursive family param",
+        pre:
+          "type RDrop(a, b) = (h = a, t = [RDrop(a, b)]) in "
+          ++ "type RP(a) = (h = a, t = [RP(a)]) in ",
+        s: "RDrop(Int, m.U)",
+        t: "RP(Int)",
+        witness: "(h = 1, t = [])",
+        may_escape: true,
+      },
+      {
+        kind: "unused recursive sig param",
+        pre:
+          "type RSDrop(a, b) = { type T = a; let x : T; let more : [RSDrop(a, b)] } in "
+          ++ "type RSig(a) = { type T = a; let x : T; let more : [RSig(a)] } in ",
+        s: "RSDrop(Int, m.U)",
+        t: "RSig(Int)",
+        witness: "{ type T = Int; let x = 1; let more = [] }",
+        may_escape: true,
+      },
+    ];
   let must_refuse_cases = [
     {
       kind: "direct hidden type",
@@ -2788,6 +2808,110 @@ let gen_wider_pair: Gen.t(typ_pair) = rs => {
   };
 };
 
+/* Two programs that are one, but for where a scope ends. */
+type scoped_pair = {
+  kind: string,
+  s: string,
+  t: string,
+};
+
+let decl_scoped =
+  decl_a0
+  ++ decl_f
+  ++ fmt("let reads = fun (p : %s) -> p.read(p.x) in ", sig0);
+
+let gen_scoped_pair: Gen.t(scoped_pair) = rs => {
+  open Gen;
+  let one = choices => oneof_list(choices, rs);
+  let (binder, name) =
+    one([
+      (fmt("module M : %s = %s in", sig0, mod0), "M"),
+      (
+        fmt("module M : { module N : %s } = { module N = %s } in", sig0, mod0),
+        "M.N",
+      ),
+      ("module M = A in", "M"),
+      ("module M = F(A) in", "M"),
+      (fmt("module L : %s = %s in module M = F(L) in", sig0, mod0), "M"),
+    ]);
+  /* What the scope gives, and programs around it: those that use it well, and
+     some that do not. */
+  let (inside, around) =
+    one([
+      (
+        m => fmt("%s.x", m),
+        ["let r = □ in r", "let r = □ in (r, r)", "(□, 1)", "A.read(□)"],
+      ),
+      (
+        m => fmt("(%s.x, %s.read)", m, m),
+        [
+          "let (x, read) = □ in read(x)",
+          "let (x, read) = □ in (read, x)",
+          "let r = □ in r",
+          "{ let v = □ }",
+        ],
+      ),
+      (
+        m => fmt("(%s, %s.x)", m, m),
+        ["let (m, x) = □ in m.read(x)", "let (m, x) = □ in A.read(x)"],
+      ),
+      (
+        m => fmt("{ module I = %s; let v = %s.x }", m, m),
+        [
+          "let r = □ in r.I.read(r.v)",
+          "{ module K = □ }",
+          "let r = □ in A.read(r.v)",
+        ],
+      ),
+      (m => m, ["reads(□)", "F(□).x", "F(□)", "let r = □ in (r.x, F(r).x)"]),
+      (m => fmt("F(%s).x", m), ["let r = □ in r", "F(A).read(□)"]),
+      (
+        m => fmt("%s.read(%s.x)", m, m),
+        ["if □ == 1 then A.x else A.x", "(□, A.x)", "□ + 1"],
+      ),
+    ]);
+  let put = (at, e) => String.substr_replace_all(at, ~pattern="□", ~with_=e);
+  let around = put(one(around));
+  let scope = e => fmt("(%s %s)", binder, e);
+  let (kind, s, t) =
+    one([
+      (
+        "a scope moved out",
+        around(scope(inside(name))),
+        scope(around(inside(name))),
+      ),
+      (
+        "a path for its name",
+        around(scope(inside(name))),
+        around(scope(fmt("(let n = %s in %s)", name, inside("n")))),
+      ),
+      {
+        let e = scope(inside(name));
+        (
+          "every branch",
+          around(e),
+          around(fmt("(case 1 | 1 => %s | 2 => %s | _ => %s end)", e, e, e)),
+        );
+      },
+    ]);
+  let outside =
+    put(
+      one([
+        "□",
+        "(□, 1)",
+        "let q = □ in (q, q)",
+        "fun (k : Int) -> □",
+        "[□]",
+        "case 1 | 1 => □ | _ => □ end",
+      ]),
+    );
+  {
+    kind,
+    s: outside(fmt("(%s)", s)),
+    t: outside(fmt("(%s)", t)),
+  };
+};
+
 /* A function, an argument, and a program with both. */
 let gen_call = rs => {
   open Gen;
@@ -2797,6 +2921,8 @@ let gen_call = rs => {
     ++ decl_a1
     ++ decl_f
     ++ fmt("module G : %s -> %s = fun m -> (m : %s) in ", at_a, sig0, sig0)
+    ++ fmt("let make = fun (n : Int) -> (%s : %s) in ", mod0, sig0)
+    ++ "let which = fun (n : Int) -> F in "
     ++ "module KA = A in ";
   let f =
     oneof_list(
@@ -2804,7 +2930,9 @@ let gen_call = rs => {
         "F",
         "G",
         fmt("(fun (p : %s) -> p)", sig0),
+        fmt("(fun (p : %s) -> (p : %s))", sig0, sig0),
         "(if true then F else F)",
+        "which(1 + 1)",
       ],
       rs,
     );
@@ -2818,6 +2946,7 @@ let gen_call = rs => {
         "F(F(KA))",
         "(if true then A else KA)",
         fmt("(A : %s)", sig0),
+        "make(1 + 1)",
       ],
       rs,
     );
@@ -2826,6 +2955,14 @@ let gen_call = rs => {
       [
         ("the call", (f, arg) => fmt("%s(%s)", f, arg)),
         ("a member", (f, arg) => fmt("%s(%s).x", f, arg)),
+        (
+          "a member of the argument",
+          (f, arg) => fmt("(%s.x, %s(%s).x)", arg, f, arg),
+        ),
+        (
+          "two members of the argument",
+          (_, arg) => fmt("%s.read(%s.x)", arg, arg),
+        ),
         ("a call of it", (f, arg) => fmt("F(%s(%s))", f, arg)),
         (
           "two calls",
@@ -3005,7 +3142,7 @@ let law_escape = {
     ~count=200,
     ~parts=4,
     ~aims=[allowed, refused, limit],
-    "a type leaves a module scope iff an equal type without the hidden name exists",
+    "a function gives a type that names its parameter iff an equal one does not, and a module's scope ends nothing",
     QCheck.make(
       ~print=
         (ep: escape_pair) =>
@@ -3131,6 +3268,32 @@ let law_named_module = {
   );
 };
 
+let law_scopes = {
+  let accepted = QuickAndSlow.aim(~minimum=100, "accepted");
+  let refused = QuickAndSlow.aim(~minimum=20, "refused");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=300,
+    ~parts=6,
+    ~aims=[accepted, refused],
+    "a program gives one type wherever its scopes end, and as every branch of a case",
+    QCheck.make(
+      ~print=
+        ({ kind, s, t }: scoped_pair) => fmt("%s: %s ~> %s", kind, s, t),
+      gen_scoped_pair,
+    ),
+    ({ kind, s, t }) => {
+      same_client(~property=kind, decl_scoped, s, t);
+      switch (verdict_of(decl_scoped ++ s)) {
+      | Clean(_) => QuickAndSlow.reach(accepted)
+      | Limit
+      | Refused(_) => QuickAndSlow.reach(refused)
+      };
+      true;
+    },
+  );
+};
+
 let tests = (
   "Module equality laws",
   List.concat([
@@ -3143,5 +3306,6 @@ let tests = (
     law_distinct,
     law_no_subtyping,
     law_named_module,
+    law_scopes,
   ]),
 );

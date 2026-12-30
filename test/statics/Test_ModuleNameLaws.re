@@ -3143,8 +3143,8 @@ module Abstract = {
     ignore(reject(use(wrong)));
   };
 
-  /* A later binding does not rename an earlier owner. Only the
-     members actually exported by this module can carry it out. */
+  /* A later binding does not rename an earlier owner. A type that nothing
+     exported can name is a type of its own, and no number. */
   let shadowed_member = e => {
     let pre = scope(e, e.repr, false);
     let (keyword, name) = e.d.int_ ? ("let", "l") : ("module", "L");
@@ -3154,9 +3154,8 @@ module Abstract = {
     let bundle = members =>
       pre ++ "module Q={" ++ first ++ ";" ++ members ++ ";" ++ last ++ "} in ";
     let lost = bundle(value) ++ "Q.v";
-    marked(lost, "expected an escaping hidden owner", text =>
-      word(text, name) && String.is_substring(text, ~substring="hidden")
-    );
+    ignore(clean(lost));
+    ignore(reject(lost ++ " + 1"));
     let save = "module I=" ++ name;
     let both = e.d.other_first ? save ++ ";" ++ value : value ++ ";" ++ save;
     public_result(bundle(both) ++ "Q.I.read(Q.v)", "0");
@@ -3167,10 +3166,11 @@ module Abstract = {
     if (e.d.int_) {
       public_result(use ++ "+1", "2");
     } else {
-      ignore(reject(use));
+      ignore(clean(use));
+      ignore(reject(use ++ " + 1"));
     };
     /* The same applies to a member projected from a larger type.
-       Selecting the other member really does need the owner. */
+       Selecting the other member does speak of the owner. */
     let local = keyword ++ " " ++ name ++ ":Id=A in ";
     let (shown, hidden) =
       e.d.shadow
@@ -3181,7 +3181,9 @@ module Abstract = {
         );
     let leave = (v, t) => pre ++ fmt("let x=(%s(%s:%s)) in x", local, v, t);
     public_result(leave("1", shown), "1");
-    ignore(reject(leave(name ++ ".x", hidden)));
+    let left = leave(name ++ ".x", hidden);
+    ignore(clean(left));
+    ignore(reject(left ++ " + 1"));
   };
 
   /* Replacing an alias by the path it names on the inside of a seal
@@ -3336,18 +3338,15 @@ module Abstract = {
     let dropped = "module B=(" ++ m ++ ":{})";
     let bundle = names =>
       fmt("module Q=(%s{%s;let v=%s.x}) in ", local, names, owner);
-    marked(
-      bundle(dropped) ++ "Q.v",
-      "the only surviving name has lost the hidden member",
-      text =>
-      String.is_substring(text, ~substring="hidden")
-    );
+    ignore(clean(bundle(dropped) ++ "Q.v"));
+    ignore(reject(bundle(dropped) ++ "Q.v + 1"));
     let names =
       e.d.other_first ? dropped ++ ";" ++ kept : kept ++ ";" ++ dropped;
     let caller = e.d.shadow ? "Q.C.I" : "Q.C";
     public_result(bundle(names) ++ caller ++ ".read(Q.v)", "0");
-    let escaped = "let z=(" ++ pre ++ "A.x) in z";
-    ignore(reject(escaped));
+    let left = "let z=(" ++ pre ++ "A.x) in z";
+    ignore(clean(left));
+    ignore(reject(left ++ " + 1"));
     /* The type of the result can be learned in the body, even when
        the recursive binding left that entry unannotated. */
     let fix = body =>
@@ -3806,8 +3805,8 @@ module Abstract = {
     ignore(reject(package ++ "module B:Box=A in B.S.rd(A.S.v)"));
   };
 
-  /* A name for the whole call carries the result on its own. If
-     only part has a name, every other root still needs one. */
+  /* A name for the whole call carries the result on its own. With a name
+     for only a part of it, its type is one of its own. */
   let carried_call = e => {
     let d = e.d;
     let pre = fmt("type S=%s in type Key={let n:Int} in ", hidden);
@@ -3826,11 +3825,9 @@ module Abstract = {
       let members = d.other_first ? k ++ ";" ++ kept : kept ++ ";" ++ k;
       pre ++ fmt("%slet p=(%s{%s}) in ", before, inside, members);
     };
-    let lost = package(before, inside, part) ++ "p.k + 1";
-    marked(lost, "expected the unavailable root of f(A)", text =>
-      word(text, d.int_ ? "A" : "f")
-      && String.is_substring(text, ~substring="hidden")
-    );
+    let lost = package(before, inside, part) ++ "p.k";
+    ignore(clean(lost));
+    ignore(reject(lost ++ " + 1"));
     /* Make the call through the member itself. Its type then
        mentions both a sibling and a local binder outside the result. */
     let maker = d.shadow ? "f" : "make";
@@ -3839,9 +3836,8 @@ module Abstract = {
       pre
       ++ mk
       ++ fmt("let p=(%s{let %s=f;let k=%s.x%s}) in ", key, maker, call, extra);
-    marked(sibling("") ++ "p.k + 1", "the sibling maker still needs A", text =>
-      word(text, "A") && String.is_substring(text, ~substring="hidden")
-    );
+    ignore(clean(sibling("") ++ "p.k"));
+    ignore(reject(sibling("") ++ "p.k + 1"));
     let result = d.other_first ? call : "f(A)";
     public_result(sibling(";module C=" ++ result) ++ "p.C.read(p.k)", "0");
     /* Identical relative names in two signatures have different
@@ -3865,7 +3861,8 @@ module Abstract = {
         : (saved_maker ++ ";" ++ saved_key, "p.make(p.K)");
     public_result(package("", mk ++ key, kept) ++ path ++ ".read(p.k)", "0");
     let dropped = "module Short=(A:{})";
-    ignore(reject(package(mk, key, dropped) ++ "p.k"));
+    ignore(clean(package(mk, key, dropped) ++ "p.k"));
+    ignore(reject(package(mk, key, dropped) ++ "p.k + 1"));
     public_result(
       package(mk, key, dropped ++ ";" ++ saved_key) ++ "f(p.K).read(p.k)",
       "0",

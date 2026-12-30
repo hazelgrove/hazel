@@ -42,7 +42,6 @@ type compare_fun = {
 /* An abstract declaration needs the module that gives it identity. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type hidden_error =
-  | Unnamed(string)
   | SignatureOnly(string)
   | MemberKind(string, TypKind.t, TypKind.t)
   | Escapes(string, string)

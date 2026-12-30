@@ -578,7 +578,7 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Typ(t) =>
     switch (t.term) {
-    | Path(Literal(_)) => closed
+    | Path(Literal(_) | Hidden(_) | This) => closed
     | Path(Call(_) | Instantiate(_)) => postfix(Precedence.type_dot)
     | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
     | Path(Select(_, _, l))
@@ -735,7 +735,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | TypAbs(_, t) => holds_other_sort(~in_binder=true, t)
   | Prod(entries) =>
     List.exists(entries, ~f=entry => holds(TupleEntry.value(entry)))
-  | Path(Literal(_)) => false
+  | Path(Literal(_) | Hidden(_) | This) => false
   | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2)) =>
     holds(t1) || holds(t2)
   | Path(Select(t, _, _))
@@ -2156,7 +2156,7 @@ and parenthesize_typ =
       |> rewrap;
     enclosed(inner);
   | Label(_) => typ
-  | Path(Literal(_)) => typ
+  | Path(Literal(_) | Hidden(_) | This) => typ
   | Path(Call(f, x)) =>
     Path(Call(callee(f), parenthesize_typ(x))) |> rewrap
   | Path(Instantiate(p, t)) =>
@@ -5098,6 +5098,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         quoted_label_lexeme(~settings, typ.annotation, l),
       ),
     )
+  | Path(Hidden({ name, _ })) =>
+    wrap(
+      typ,
+      text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(name)),
+    )
+  | Path(This) =>
+    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, "this"))
   | Path(Literal(a)) =>
     wrap(
       typ,

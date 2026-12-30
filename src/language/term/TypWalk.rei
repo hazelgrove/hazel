@@ -81,6 +81,11 @@ let as_expression:
   ) =>
   result(TermBase.Exp.t, t);
 let find_root: (~f: TyVar.t => bool, t) => option(TyVar.t);
+/* Whether what is known of a thing speaks of the thing itself in it (Grammar's
+   [This]). */
+let holds_this: t => bool;
+/* [f] of what each path in a type or a path starts at, and of the variables. */
+let map_roots: (t => t, t) => t;
 
 /* Type arguments and signatures written in a module path. */
 let path_types: t => list(t);
@@ -101,6 +106,14 @@ let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 /* A variable, with any number of parentheses or projectors. */
 let is_name: t => bool;
 let has_module_path: t => bool;
+
+/* The things whose names have ended that a type speaks of, each once, but for
+   those that only an entry of one speaks of. */
+let hidden_in: t => list(Grammar.hidden(IdTagged.IdTag.t));
+/* These and all that their entries speak of. */
+let with_entries:
+  list(Grammar.hidden(IdTagged.IdTag.t)) =>
+  list(Grammar.hidden(IdTagged.IdTag.t));
 
 /* The free variables of [ty], each once, in the order in which they first occur:
    type variables, and the values that root its paths (`m` in `m.T`). A binding is

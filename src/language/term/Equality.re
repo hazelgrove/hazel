@@ -1236,6 +1236,8 @@ let equality_with =
     | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
     | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
       receiver(p, q) && typ'(a, b)
+    | (Path(Hidden(h)), Path(Hidden(k))) => TyVar.equal(h.name, k.name)
+    | (Path(This), Path(This)) => true
     | (Path(_), _) => false
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')

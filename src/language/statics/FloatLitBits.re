@@ -211,6 +211,9 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Path(Select(t, _, l))
   | ProdProjection(t, l) => label(typ(acc, t), l)
   | Path(Literal(a)) => atom(acc, a)
+  | Path(This) => acc
+  | Path(Hidden({ typ: t, known, _ })) =>
+    list(typ, typ(acc, t), Known.paths(known))
   | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) =>
     typ(typ(acc, p), t)
   | Sum(m) => list(variant, acc, m)

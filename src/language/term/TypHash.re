@@ -183,6 +183,8 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | Path(Call(p, a)) => all(42, [p, a])
   | Path(Instantiate(p, a)) => all(40, [p, a])
   | Path(Narrow(p, a)) => all(41, [p, a])
+  | Path(This) => Some(tag(44))
+  | Path(Hidden({ name, _ })) => Some(combine(43, [of_tyvar(name)]))
   | ProdExtension(a, b) => all(17, [a, b])
   | TypAbs(p, t) =>
     let* hp = tpat(p);

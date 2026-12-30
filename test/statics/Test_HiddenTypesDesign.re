@@ -44,6 +44,7 @@ let make =
   counter
   ++ "let make = fun (n : Int) -> ({ type T = Int; let start = n; let next(k) = k + 1; let read(k) = k } : Counter) in\n";
 let local = "module M : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in ";
+let other = "module N : Counter = { type T = Bool; let start = true; let next(b) = !b; let read(b) = if b then 1 else 0 } in ";
 let ordering = "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet makeSet = fun (o : Ord) ->\n  module S : { type S; let empty : S; let add : (o.T, S) -> S; let size : S -> Int } =\n    { type S = [o.T]; let empty = []; let add(x, s) = x :: s; let size(s) = case s | [] => 0 | _ :: _ => 1 end } in\n  S in\n";
 let ids = "type Id = { type T; let of_int : Int -> T; let show : T -> Int } in\nmodule Plain = { type T = Int; let of_int = fun (n : Int) -> (n : T); let show = fun (n : T) -> (n : Int) } in\n";
 let stack = "module Stack : { type T(a); let empty : poly a -> T(a); let push : poly a -> (a, T(a)) -> T(a) } =\n  { type T(a) = [a]; let empty = typfun a -> ([] : [a]); let push = typfun a -> fun (x : a, s : [a]) -> x :: s } in\n";
@@ -1009,28 +1010,20 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         ]),
       ),
       row(
-        ~instead=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "a value",
         counter ++ "let x = (" ++ local ++ "M.start) in\n1",
-        Errors([
-          "M.start: Type M.T is hidden and M goes out of scope here. Return it in a module together with M",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
-        ~instead=
-          Gives({
-            ty: "Int",
-            value: "0",
-          }),
         "a value and the function for it",
         counter ++ "let (s, r) = (" ++ local ++ "(M.start, M.read)) in\nr(s)",
-        Errors([
-          "(M.start, M.read): Type M.T is hidden and M goes out of scope here. Return it in a module together with M",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
       ),
       row(
         "with its module",
@@ -1061,6 +1054,169 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         Gives({
           ty: "A.T",
           value: "1",
+        }),
+      ),
+    ],
+  ),
+  (
+    "a module whose name has ended",
+    [
+      row(
+        "a value and the function for it, from each branch",
+        counter
+        ++ "let (x, r) = (if true then ("
+        ++ local
+        ++ "(M.start, M.read)) else ("
+        ++ other
+        ++ "(N.start, N.read))) in\nr(x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a module and its value, from each branch",
+        counter
+        ++ "let r = (if false then ("
+        ++ local
+        ++ "(M, M.start)) else ("
+        ++ other
+        ++ "(N, N.start))) in\ncase r | (m, x) => m.read(x) end",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "each of three branches",
+        counter
+        ++ "let (x, r) = (case 3 | 1 => ("
+        ++ local
+        ++ "(M.start, M.read)) | 2 => ("
+        ++ other
+        ++ "(N.start, N.read)) | _ => ("
+        ++ local
+        ++ "(M.next(M.start), M.read)) end) in\nr(x)",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a branch that is not written yet",
+        counter
+        ++ "let (x, r) = (case 1 | 1 => ("
+        ++ local
+        ++ "(M.start, M.read)) | 2 => ? | _ => ("
+        ++ other
+        ++ "(N.start, N.read)) end) in\nr(x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a value of one module and the function of another, in one branch",
+        counter
+        ++ "let (x, r) = (if true then ("
+        ++ local
+        ++ "(M.start, M.read)) else ("
+        ++ local
+        ++ other
+        ++ "(M.start, N.read))) in\nr(x)",
+        Errors(["x: Expecting type N~.T but got inconsistent type M~.T"]),
+      ),
+      row(
+        "two names for one module, in each branch",
+        counter
+        ++ "let r = (if false then ("
+        ++ local
+        ++ "{ module P = M; module Q = M }) else ("
+        ++ other
+        ++ "{ module P = N; module Q = N })) in\nr.P.read(r.Q.start)",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "two names for one module, in one branch only",
+        counter
+        ++ "let r = (if false then ("
+        ++ local
+        ++ "{ module P = M; module Q = M }) else ("
+        ++ local
+        ++ other
+        ++ "{ module P = N; module Q = M })) in\nr.P.read(r.Q.start)",
+        Errors([
+          "r.Q.start: Expecting type r.P.T but got inconsistent type r.Q.T",
+        ]),
+      ),
+      row(
+        "a module in scope in one branch, one that ends in the other",
+        a
+        ++ "let (x, r) = (if true then (A.start, A.read) else ("
+        ++ other
+        ++ "(N.start, N.read))) in\nr(x)",
+        Errors([
+          "if true then (A.start, A.read) else (module N:Counter = { type T = Bool; let start = true; let next(b) = ! b; let read(b) = if b then 1 else 0 } in (N.start, N.read)): (static error)",
+        ]),
+      ),
+      row(
+        "a member of a thing without a name",
+        counter
+        ++ "({ type T = Int; let start = 5; let next(n) = n + 1; let read(n) = n } : Counter).start",
+        Gives({
+          ty: "it.T",
+          value: "5",
+        }),
+      ),
+      row(
+        "a value that is no number",
+        counter ++ "let x = (" ++ local ++ "M.start) in\nx + 1",
+        Errors(["x: Expecting type Int but got inconsistent type M~.T"]),
+      ),
+      row(
+        "a function's result",
+        counter ++ "fun (n : Int) -> (" ++ local ++ "M.start)",
+        Errors([
+          "M.start: Type M.T is hidden and M goes out of scope here. Return it in a module together with M",
+        ]),
+      ),
+      row(
+        "a function's result, in a tuple with the module",
+        counter ++ "fun (n : Int) -> (" ++ local ++ "(M, M.start))",
+        Errors([
+          "(M, M.start): Type M.T is hidden and M goes out of scope here. Return it in a module together with M",
+        ]),
+      ),
+      row(
+        "a function's result, in a module with the module",
+        counter
+        ++ "let f = fun (n : Int) -> ("
+        ++ local
+        ++ "{ module I = M; let x = M.start }) in\nf(1).I.read(f(1).x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "an element of a list",
+        counter ++ "[(" ++ local ++ "M.start)]",
+        Errors([
+          "M.start: Type M.T is hidden and M goes out of scope here. Return it in a module together with M",
+        ]),
+      ),
+      row(
+        "an element of a list, with its module",
+        counter
+        ++ "case [("
+        ++ local
+        ++ "{ module I = M; let x = M.start })] | r :: _ => r.I.read(r.x) | _ => 9 end",
+        Gives({
+          ty: "Int",
+          value: "0",
         }),
       ),
     ],
@@ -1413,16 +1569,12 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         ]),
       ),
       row(
-        ~instead=
-          Gives({
-            ty: "Int",
-            value: "0",
-          }),
         "in a tuple with its module",
         counter ++ "let (m, s) = (" ++ local ++ "(M, M.start)) in\nm.read(s)",
-        Errors([
-          "(M, M.start): Type M.T is hidden and M goes out of scope here. Return it in a module together with M",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
       ),
       row(
         ~later=
@@ -1519,6 +1671,79 @@ let steps_where_hidden =
     },
   );
 
+/* A body that is open twice hides two modules, not one: the binder of each copy
+   has an id of its own, by which the statics tells what it hides. */
+let copies_are_two =
+  Alcotest.test_case(
+    "two copies of one body, both open",
+    `Quick,
+    () => {
+      let settings = CoreSettings.on;
+      let rec is_open = (e: Exp.t) =>
+        switch (e.term) {
+        | Let(_) => true
+        | Parens(e)
+        | Asc(e, _) => is_open(e)
+        | _ => false
+        };
+      let is_call = step =>
+        switch (EvaluatorStep.get_step_kind(step)) {
+        | FunAp(_)
+        | BinOp(_) => true
+        | _ => false
+        };
+      /* Calls and their arguments first, so that neither body is done before
+         both are open. */
+      let rec both_open = (fuel, exp: Exp.t): Exp.t => {
+        let steps =
+          switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+          | AutoStep(step) => [step]
+          | AvailableSteps(steps) =>
+            let (calls, others) = List.partition_tf(steps, ~f=is_call);
+            calls @ others;
+          };
+        switch (exp.term, steps) {
+        | (Tuple([Unlabeled(a), Unlabeled(b)]), _)
+            when is_open(a) && is_open(b) => exp
+        | (_, [step, ..._]) when fuel > 0 =>
+          EvaluatorStep.take_step(step)
+          |> Option.value_exn
+          |> both_open(fuel - 1)
+        | (_, _) => Alcotest.fail("The two bodies did not open")
+        };
+      };
+      let pair =
+        counter
+        ++ "let f = fun (n : Int) -> ("
+        ++ local
+        ++ "{ module I = M; let x = M.start }) in (f(1 + 1), f(1 + 1))"
+        |> read
+        |> Test_Evaluator_Prelude.elaborate
+        |> both_open(20);
+      let errors = use =>
+        switch (read("let (r, s) = 0 in " ++ use)) {
+        | { term: Let(p, _, body), _ } as program =>
+          let (infos, _) =
+            Statics.mk(
+              settings,
+              Builtins.ctx_init(Some(Int)),
+              {
+                ...program,
+                term: Let(p, pair, body),
+              },
+            );
+          List.length(Test_Statics_Prelude.errors(infos));
+        | _ => Alcotest.fail("Not a let")
+        };
+      let check = (use, expected) =>
+        Alcotest.(check(int))(use, expected, errors(use));
+      check("r.I.read(r.x)", 0);
+      check("s.I.read(s.x)", 0);
+      check("r.I.read(s.x)", 1);
+      check("s.I.read(r.x)", 1);
+    },
+  );
+
 let cases =
   List.concat_map(programs, ~f=((group, rows)) =>
     List.map(rows, ~f=({ name, program, gives, later, instead }) =>
@@ -1547,6 +1772,7 @@ let cases =
   )
   @ [
     steps_where_hidden,
+    copies_are_two,
     Alcotest.test_case(
       "a hidden type checks both occurrences of a repeated parameter",
       `Quick,

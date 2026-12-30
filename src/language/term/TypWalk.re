@@ -45,6 +45,16 @@ let map_parts = (f: t => t, ty: t): t => {
     | Path(Narrow(p, t)) =>
       let p = f(p);
       Path(Narrow(p, f(t)));
+    | Path(This) => term
+    | Path(Hidden({ name, typ, known })) =>
+      let typ = f(typ);
+      Path(
+        Hidden({
+          name,
+          typ,
+          known: Grammar.map_known(f, known),
+        }),
+      );
     | Rec(tp, ty) => Rec(tp, f(ty))
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
@@ -125,6 +135,21 @@ let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
       || List.exists(parts(ty), ~f=go)
       || in_names
       && List.exists(in_names_of(ty), ~f=go)
+    );
+  go;
+};
+
+let holds_this = {
+  /* VALID for good: it depends on the type alone. */
+  let table = ObjectTable.create();
+  let rec go = (ty: t) =>
+    ObjectTable.find_or_add(table, ty, () =>
+      switch (ty.term) {
+      | Path(This) => true
+      /* In its entry it is another thing. */
+      | Path(Hidden(_)) => false
+      | _ => List.exists(parts(ty), ~f=go)
+      }
     );
   go;
 };
@@ -228,6 +253,7 @@ let as_expression =
     let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
     switch (p.term) {
     | Var(x) => Ok(wrap(Var(root(x))))
+    | Path(Hidden({ name, _ })) => Ok(wrap(Var(root(name))))
     | Path(Literal(a)) => Ok(wrap(Atom(a)))
     | Path(Narrow(m, t)) when view(t) => map(m, e => Asc(e, in_type(t)))
     | Parens(p) => map(p, e => Parens(e))
@@ -451,6 +477,46 @@ let mentioned_vars_in_all = names_by(~in_names=true, ());
 let mentioned_vars = (~bound=[], ty: t): list(TyVar.t) =>
   unbound(~bound, mentioned_vars_in_all(ty));
 
+type hidden = Grammar.hidden(IdTagged.IdTag.t);
+let hidden_in: t => list(hidden) = {
+  /* VALID for good: they are written in the type. */
+  let table = ObjectTable.create();
+  let rec go = (ty: t) =>
+    switch (ty.term) {
+    | Path(Hidden(it)) => [it]
+    | Atom(_)
+    | Var(_)
+    | TypeMember(_) => []
+    | _ =>
+      ObjectTable.find_or_add(table, ty, () =>
+        List.fold(parts(ty), ~init=[], ~f=(found, part) =>
+          union(found, go(part))
+        )
+      )
+    }
+  and union = (xs, ys) =>
+    xs
+    @ List.filter(ys, ~f=(y: hidden) =>
+        !List.exists(xs, ~f=(x: hidden) => TyVar.equal(x.name, y.name))
+      );
+  go;
+};
+let with_entries = (all: list(hidden)): list(hidden) => {
+  let rec go = (found, next: list(hidden)) =>
+    switch (next) {
+    | [] => List.rev(found)
+    | [it, ...rest]
+        when
+          List.exists(found, ~f=(x: hidden) => TyVar.equal(x.name, it.name)) =>
+      go(found, rest)
+    | [it, ...rest] =>
+      let named =
+        List.concat_map([it.typ, ...Known.paths(it.known)], ~f=hidden_in);
+      go([it, ...found], named @ rest);
+    };
+  go([], all);
+};
+
 /* Most types are small, and are gone through in less than it takes to keep
    anything. */
 let steps_to_keep = 50;
@@ -533,6 +599,18 @@ let once_by = (visits: visits(t), f: (t => t, t) => t): ((t => t, t) => t) =>
 let once = f => once_by(visits(), f);
 let once_in_term = f => once_by(visits_keeping(~after=0), f);
 
+let map_roots = (f: t => t) => {
+  let visits = visits();
+  let rec go = (path: t) =>
+    visit(visits, path, () =>
+      switch (path.term) {
+      | Var(_)
+      | Path(This | Hidden(_)) => f(path)
+      | _ => map_parts(go, path)
+      }
+    );
+  go;
+};
 let each = (f: t => unit, ty: t): unit => {
   let visits = visits();
   let rec go = ty =>

@@ -1302,8 +1302,9 @@ let refined_by_ana = (info: Info.exp): Typ.t =>
    where they disagree, the disagreement is marked on whichever of them
    failed, or on the whole where they could not be settled, so it is not
    what this node's syn type should report. */
-let meet_syn_types = (ctx: Ctx.t, ~settled: Typ.t, tys: list(Typ.t)): Typ.t =>
-  Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)
+let meet_syn_types =
+    (~joining=?, ctx: Ctx.t, ~settled: Typ.t, tys: list(Typ.t)): Typ.t =>
+  Typ.meet_all(~joining?, ~empty=Unknown(Internal) |> Typ.temp, ctx, tys)
   |> Option.value(~default=settled);
 
 /* Set both of `e`'s syn types, `syn_ty` and `elab_syn_ty`, to `new_syn_ty`. */

@@ -35,16 +35,27 @@ let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
 /* `P ≡ Q`, by their first names: the same root and the same steps. A `?` is a
    constant here. Arguments are asked as paths are, so that one which is in many
-   places is asked once. */
-let same_path = (p: path, q: path): option(list(question)) => {
+   places is asked once.
+
+   RULE (the page, §6, branches). Two things [of_branches], each hidden by a
+   branch of its own, are joined to one if their types are, with what is known of
+   them forgotten. No other question takes one for the other. */
+let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
   let same_root =
     switch (p.root, q.root) {
-    | (Module(x), Module(y)) => TyVar.equal(x, y)
-    | (The(x), The(y)) => equal_unknown(x, y)
-    | (Literal(a), Literal(b)) => Atom.equal(a, b)
+    | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
+    | (Ended(h), Ended(k)) =>
+      when_(
+        of_branches(h.name) && of_branches(k.name),
+        [Types(Consistent, of_typ(s, h.typ), of_typ(s, k.typ))],
+      )
+    | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
+    | (The(x), The(y)) => when_(equal_unknown(x, y), [])
+    | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
     | (Unfinished(_), Unfinished(_))
-    | (Nobody, Nobody) => true
-    | (Module(_) | The(_) | Literal(_) | Unfinished(_) | Nobody, _) => false
+    | (Nobody, Nobody) => Some([])
+    | (Module(_) | Ended(_) | The(_) | Literal(_) | Unfinished(_) | Nobody, _) =>
+      None
     };
   let same_step = (a, b) =>
     switch (a, b) {
@@ -60,9 +71,9 @@ let same_path = (p: path, q: path): option(list(question)) => {
     | (Field(_) | Argument(_) | Types(_), _) => None
     };
   switch (same_root, List.map2(p.steps, q.steps, ~f=same_step)) {
-  | (true, Ok(steps)) => all(steps)
-  | (true, Unequal_lengths)
-  | (false, _) => None
+  | (Some(_), Ok(steps)) => all([same_root, ...steps])
+  | (Some(_), Unequal_lengths)
+  | (None, _) => None
   };
 };
 
@@ -82,7 +93,7 @@ let says = (c: TupleEntry.claim) =>
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
-        (s, ~next: ref(int), judgment, a: head, b: head)
+        (s, ~next: ref(int), ~of_branches, judgment, a: head, b: head)
         : option(list(question)) => {
   let ask = (x, y) => Types(judgment, x, y);
   let consistent = Poly.equal(judgment, Consistent);
@@ -146,9 +157,12 @@ let rec parts =
   | (Sig(x, env1), Sig(y, env2)) =>
     members(s, ~self=new_(1, 0), judgment, (x, env1), (y, env2))
   | (Hidden(p, x), Hidden(q, y)) =>
-    String.equal(x, y) ? same_path(p, q) : None
+    String.equal(x, y) ? same_path(s, ~of_branches, p, q) : None
   | (Applied(f, xs), Applied(g, ys)) =>
-    switch (parts(s, ~next, judgment, f, g), List.map2(xs, ys, ~f=ask)) {
+    switch (
+      parts(s, ~next, ~of_branches, judgment, f, g),
+      List.map2(xs, ys, ~f=ask),
+    ) {
     | (Some(fns), Ok(args)) => Some(fns @ args)
     | (None, _)
     | (_, Unequal_lengths) => None
@@ -404,7 +418,7 @@ let form = (judgment, a: key, b: key): string => {
 
    It ends if no definition grows, as there are finitely many questions. If one
    does, it stops after [max_heads] of such definitions. */
-let run = (s, question): answer => {
+let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
   let next = ref(0);
@@ -460,7 +474,7 @@ let run = (s, question): answer => {
       if (equal_key(key1, key2) || !is_new(Equal, key1, key2)) {
         go();
       } else {
-        switch (same_path(p, q)) {
+        switch (same_path(s, ~of_branches, p, q)) {
         | Some(questions) => ask(questions)
         | None => No
         };
@@ -494,7 +508,16 @@ let run = (s, question): answer => {
     if (is_too_much()) {
       Stopped;
     } else {
-      switch (parts(s, ~next, judgment, head_of(s, a), head_of(s, b))) {
+      switch (
+        parts(
+          s,
+          ~next,
+          ~of_branches,
+          judgment,
+          head_of(s, a),
+          head_of(s, b),
+        )
+      ) {
       | Some(questions) => ask(questions)
       | None when s.casts => by_place(judgment, a, b)
       | None => No
@@ -505,10 +528,25 @@ let run = (s, question): answer => {
 };
 
 let types =
-    (~casts=false, judgment, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t)
+    (
+      ~casts=false,
+      ~of_branches=?,
+      judgment,
+      ctx,
+      a: TermBase.Typ.t,
+      b: TermBase.Typ.t,
+    )
     : answer => {
   let s = scope(~casts, ctx);
-  run(s, Types(judgment, of_typ(s, a), of_typ(s, b)));
+  run(~of_branches?, s, Types(judgment, of_typ(s, a), of_typ(s, b)));
+};
+
+let paths = (~of_branches=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
+  let s = scope(ctx);
+  switch (path_of_typ(s, p), path_of_typ(s, q)) {
+  | (Some(p), Some(q)) => run(~of_branches?, s, Paths(p, q))
+  | (Some(_) | None, _) => No
+  };
 };
 
 type fit =
@@ -579,6 +617,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     | The(New(_)) => false
     | The(Around(_) | Self_around(_) | Self_outside(_))
     | Module(_)
+    | Ended(_)
     | Literal(_)
     | Unfinished(_)
     | Nobody => true
