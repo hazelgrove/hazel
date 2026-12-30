@@ -84,6 +84,8 @@ let send = (~decision=?, dom: t, name, handler, payload) => {
     Effect.Ignore;
   };
   switch (msg_of(handler, payload), decision) {
+  /* A failure supplies no decision for any event. In particular it must
+     leave the automatic dragover response enabled. */
   | (Error(reason), _) => error(reason)
   | (Ok(msg), None) => dom.inject(msg)
   | (Ok(result), Some(answered)) =>
