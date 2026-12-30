@@ -502,7 +502,13 @@ let tests = (
           bool,
           src,
           expected,
-          Language.UserLivelit.model_value(AtOnce.exp(src)),
+          {
+            let written = AtOnce.exp(src);
+            Language.UserLivelit.model_value(
+              ~written,
+              ~elaborated=Test_Evaluator_Prelude.elaborate(written),
+            );
+          },
         )
       )
     }),
