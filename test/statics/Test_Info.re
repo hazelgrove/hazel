@@ -930,6 +930,7 @@ let binding_tests = [
           ancestors: [],
           marks: [],
           dot_labels: [],
+          labels_to_apply: [],
           label_site: Some(site),
         });
       check(
