@@ -22,28 +22,55 @@ let attr = lazy(instance("Attr"));
 let html = lazy(instance("Html"));
 let call = (f, x) => E.ap(Forward, f, x);
 
-/* Compose under the function so the handler runs only at dispatch.
-   Evaluate a custom handler once, preserving both of its decisions. */
-let compose = (~custom=false, f, handler) => {
-  let free = DHExp.free_vars(f);
-  let event = Var.free_name("event", free @ DHExp.free_vars(handler));
-  let reply = call(handler, E.var(event));
-  let body =
-    if (custom) {
-      let result = Var.free_name("result", free);
-      let field = name => E.dot(E.var(result), Fresh.Label.label(name));
-      E.let_(
-        Fresh.Pat.var(result),
-        reply,
-        E.tuple_entries([
-          E.labeled("message", call(f, field("message"))),
-          E.labeled("preventDefault", field("preventDefault")),
-          E.labeled("stopPropagation", field("stopPropagation")),
-        ]),
-      );
-    } else {
-      call(f, reply);
+let response = d => {
+  let* fields = Unboxing.read_data(TupleEntriesN(3), d);
+  let flag = name => {
+    let* field = TupleEntry.find(name, fields);
+    Unboxing.read_data(Atom(Bool), field);
+  };
+  let+ msg = TupleEntry.find("message", fields)
+  and+ prevent = flag("preventDefault")
+  and+ stop = flag("stopPropagation");
+  (msg, prevent, stop);
+};
+
+/* A function may ignore its argument, even when evaluation got stuck
+   in it. Wait for the complete reply before applying the mapper. */
+let map_message = (f, msg) =>
+  Ascriptions.is_finished(msg) ? call(f, msg) : msg;
+
+let map_reply = (custom, f, reply) =>
+  if (!custom) {
+    map_message(f, reply);
+  } else {
+    switch (response(reply)) {
+    | Some((msg, prevent, stop)) when Ascriptions.is_finished(reply) =>
+      E.tuple_entries([
+        E.labeled("message", call(f, msg)),
+        E.labeled("preventDefault", E.bool(prevent)),
+        E.labeled("stopPropagation", E.bool(stop)),
+      ])
+    | Some(_)
+    | None => reply
     };
+  };
+
+/* Evaluator-only forms, outside the program's namespace. The reply is
+   computed exactly once when the composed handler receives its event. */
+let form = custom => custom ? "$mapResponse" : "$mapMessage";
+let forms =
+  List.map([false, true], ~f=custom =>
+    (
+      form(custom),
+      binary((f, reply) => Some(map_reply(custom, f, reply))),
+    )
+  );
+
+let compose = (~custom=false, f, handler) => {
+  let event =
+    Var.free_name("event", DHExp.free_vars(f) @ DHExp.free_vars(handler));
+  let reply = call(handler, E.var(event));
+  let body = call(E.builtin_fun(form(custom)), E.tuple([f, reply]));
   E.fn(Fresh.Pat.var(event), body, None, None);
 };
 
@@ -71,7 +98,7 @@ let map_attr = (f, d) => {
           String.equal(k, name)
         )
       ) {
-      | Some((_, _, None)) => Some(call(f, arg))
+      | Some((_, _, None)) => Some(map_message(f, arg))
       | Some((_, _, Some(_))) => Some(compose(f, arg))
       | None => Some(arg)
       }

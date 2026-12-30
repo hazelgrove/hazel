@@ -2410,7 +2410,84 @@ let mapping_laws = {
       },
     );
   };
-  case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
+  /* Even a constant mapper must leave failed responses silent, including
+     their browser effects. A working sibling witnesses every dispatch. */
+  let failures_stay_silent = html => {
+    let (tree, sent) = observe(~holes=true, html);
+    let mapped =
+      Exp.ap(
+        Forward,
+        Exp.builtin_fun("html_map"),
+        Exp.tuple([
+          html,
+          Exp.fn(Pat.var("ignored"), Exp.int(7), None, None),
+        ]),
+      )
+      |> Test_Evaluator_Prelude.evaluate;
+    let (tree', sent') = observe(~holes=true, mapped);
+    let expected =
+      List.map(sent, ~f=d =>
+        {
+          ...d,
+          messages: List.map(d.messages, ~f=_ => 7),
+        }
+      );
+    check(
+      bool,
+      "a working sibling sent a message",
+      true,
+      List.exists(sent, ~f=d => List.mem(d.messages, 2, ~equal=Int.equal)),
+    );
+    check(string, "same view", shape(tree), shape(tree'));
+    check(
+      bool,
+      "only successes map, with the same effects",
+      true,
+      Poly.equal(expected, sent'),
+    );
+    true;
+  };
+  let failures = {
+    let failed =
+      lazy(
+        List.map(
+          [
+            "OnClick(?)",
+            "OnClick(1 / 0)",
+            {|OnClick((("bad" : ?) : Int))|},
+            "OnClickAt(fun e -> ?)",
+            {|On("click", fun e -> 1 / 0)|},
+            {|OnCustom("click", fun e -> (message=?, preventDefault=true, stopPropagation=true))|},
+            {|OnCustom("click", fun e -> (message=1, preventDefault=?, stopPropagation=true))|},
+          ],
+          ~f=a =>
+          eval("Button([" ++ a ++ ", OnClick(2)], [])")
+        )
+      );
+    let cases = {
+      open QCheck.Gen;
+      let* d = gen_value(~fuel=1, ~shortest=0, BuiltinsADT.HTML.t);
+      let* button = oneof_list(Lazy.force(failed));
+      let* first = bool;
+      let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+      pure(
+        Exp.ap(
+          Forward,
+          Exp.constructor("Div", None),
+          Exp.tuple([list([]), list(first ? [d, button] : [button, d])]),
+        ),
+      );
+    };
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=40,
+      "html_map leaves failed messages silent under a constant mapper",
+      QCheck.make(~print=QCheck_Util.show_core_exp, cases),
+      failures_stay_silent,
+    );
+  };
+  failures
+  @ case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
   @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span)
   @ around_holes;
 };

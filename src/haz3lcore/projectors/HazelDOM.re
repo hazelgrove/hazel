@@ -74,20 +74,6 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   | exn => Error(Exn.to_string(exn))
   };
 
-/* As before, OnSubmit prevents navigation. Other listeners leave both
-   browser actions alone unless a successful OnCustom asks otherwise. */
-let response = d => {
-  let* fields = unbox(TupleEntriesN(3), d);
-  let flag = name => {
-    let* field = TupleEntry.find(name, fields);
-    unbox(Atom(Bool), field);
-  };
-  let+ msg = TupleEntry.find("message", fields)
-  and+ prevent = flag("preventDefault")
-  and+ stop = flag("stopPropagation");
-  (msg, prevent, stop);
-};
-
 let send = (~custom=false, dom: t, name, handler, payload) => {
   let error = reason => {
     prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
@@ -97,7 +83,7 @@ let send = (~custom=false, dom: t, name, handler, payload) => {
   | Error(reason) => error(reason)
   | Ok(msg) when !custom => dom.inject(msg)
   | Ok(result) =>
-    switch (response(result)) {
+    switch (BuiltinsHtml.response(result)) {
     | Some((msg, prevent, stop)) =>
       Effect.Many([
         prevent ? Effect.Prevent_default : Effect.Ignore,
