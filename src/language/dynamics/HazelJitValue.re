@@ -218,12 +218,14 @@ and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
 /* ---- back from JS */
 
 type types = {
+  globals: Environment.t(Exp.t),
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
   aliases: Stdlib.Hashtbl.t(string, Typ.t),
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 
-let types_of = (c: HazelJit.compiled): types => {
+let types_of = (globals, c: HazelJit.compiled): types => {
+  globals,
   ctors: c.ctors,
   aliases: c.aliases,
   funs: c.funs,
@@ -308,7 +310,9 @@ let rec of_js =
                 of_js(~seen=[v, ...seen], ts, None, Js.Unsafe.get(caps, i)),
               )
             );
-      G.Exp.closure(Environment.of_bindings(values), term);
+      /* Compiled functions capture locals only. An interpreted continuation
+         also needs the globals used to compile it, below the captures. */
+      G.Exp.closure(Environment.add_bindings(ts.globals, values), term);
     };
   | "function" =>
     unsupported(
@@ -653,7 +657,7 @@ let compile_view =
         Ok({
           fn,
           members: m,
-          types: types_of(c),
+          types: types_of(env, c),
         });
       };
     };
@@ -680,6 +684,86 @@ let give_up = (def: Exp.t, why: string): unit =>
       same_def(d, def) ? (d, Error(why)) : (d, r)
     );
 
+/* A compiled command owns its continuations. Run foreign reads and
+   writes in JS so an update's work stays compiled. Publish writes only
+   after the returned model has crossed the boundary successfully. */
+let command_tag = cmd =>
+  typeof(cmd) == "object"
+  && !is_null(cmd)
+  && has(cmd, "c")
+  && has(cmd, "v")
+  && typeof(get(cmd, "c")) == "string"
+    ? Js.to_string(Js.Unsafe.coerce(get(cmd, "c")))
+    : unsupported("expected a command with a payload");
+
+let pair = v =>
+  if (is_array(v) && int_of(get(v, "length")) == 2) {
+    (Js.Unsafe.get(v, 0), Js.Unsafe.get(v, 1));
+  } else {
+    unsupported("expected a pair in a foreign command");
+  };
+
+let foreign_parts = r => {
+  if (command_tag(r) != "ForeignRef") {
+    unsupported("expected a ForeignRef");
+  };
+  let (id, init) = pair(get(r, "v"));
+  if (typeof(id) != "string") {
+    unsupported("expected a foreign id");
+  };
+  (Js.to_string(Js.Unsafe.coerce(id)), init);
+};
+
+let run_commands = (~writes, original) => {
+  let read = (id, init) =>
+    switch (Option.bind(writes, ~f=t => Stdlib.Hashtbl.find_opt(t, id))) {
+    | Some((_, value)) => value
+    | None =>
+      switch (ForeignStore.find(id)) {
+      | Some(old) => to_js(old)
+      | None => init
+      }
+    };
+  let rec walk = (cmd, waiting) => {
+    let tag = command_tag(cmd);
+    let payload = get(cmd, "v");
+    switch (tag) {
+    | "Pure" =>
+      switch (waiting) {
+      | [] => cmd
+      | [k, ...more] => resume(k, payload, more)
+      }
+    | "Bind" =>
+      let (first, k) = pair(payload);
+      walk(first, [k, ...waiting]);
+    | "GetForeign" =>
+      let (r, k) = pair(payload);
+      let (id, init) = foreign_parts(r);
+      resume(k, read(id, init), waiting);
+    | "SetForeign" =>
+      let (args, k) = pair(payload);
+      let (r, value) = pair(args);
+      let (id, init) = foreign_parts(r);
+      switch (writes) {
+      | None => unsupported("a view cannot write foreign data")
+      | Some(t) =>
+        Stdlib.Hashtbl.replace(t, id, (init, value));
+        resume(k, inject(Js.array([||])), waiting);
+      };
+    /* A view may require editor handlers for splices. In that case
+       give the original command to the existing reader. No writes
+       have occurred, since a view can only read. */
+    | _ when Option.is_none(writes) => original
+    | _ => unsupported("unsupported compiled command " ++ tag)
+    };
+  }
+  and resume = (k, value, waiting) =>
+    typeof(k) == "function"
+      ? walk(Js.Unsafe.fun_call(k, [|value|]), waiting)
+      : unsupported("expected a command continuation");
+  walk(original, []);
+};
+
 /* (^ticket(714)) The two halves of run_view, apart: the compiled view called on the model, its answer left in JS (to draw
    straight from: HazelJitDOM); and that answer carried back as a Hazel value, when something asks for one */
 /* Why a compiled view did not run: its model could not be carried into JS (Model: that model's fault, and a later one
@@ -696,7 +780,12 @@ let call_view_why =
   | exception (HazelJit.Unsupported(why)) => Error(Model(why))
   | exception exn => Error(Model(message(exn)))
   | m =>
-    switch (Js.Unsafe.fun_call(v.fn, [|m|])) {
+    switch (
+      {
+        let cmd = Js.Unsafe.fun_call(v.fn, [|m|]);
+        run_commands(~writes=None, cmd);
+      }
+    ) {
     | js => Ok(js)
     | exception (HazelJit.Unsupported(why)) => Error(Call(why))
     | exception exn => Error(Call(message(exn)))
@@ -709,10 +798,7 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   | exception exn => Error(message(exn))
   };
 
-/* (^ticket(715), ^report(45)'s next step 2) The definition's update, compiled, on a model and an action: when it answers
-   Pure(new model), the new model carried back as a diff against the model it was given (patch: every part it did not
-   change is that model's own, the same Hazel value), read by the definition's Model type when it names one. Any other
-   command, or a diff that does not fit, is Error: the caller runs the update on the interpreter, as before. */
+/* Run the compiled update to Pure, prepare all conversions, then commit. */
 let call_update =
     (v: view, model: Exp.t, action: Exp.t): result(Exp.t, string) => {
   let update = get(v.members, "update");
@@ -732,26 +818,31 @@ let call_update =
             Js.Unsafe.fun_call(update, [|before|]),
             [|to_js(action)|],
           );
-        if (typeof(cmd) == "object"
-            && !is_null(cmd)
-            && has(cmd, "c")
-            && Js.to_string(Js.Unsafe.coerce(get(cmd, "c"))) == "Pure"
-            && has(cmd, "v")) {
-          let ty =
-            Option.map(
-              Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"),
-              ~f=(t: Typ.t) =>
-              t
-            );
-          patch(v.types, ty, model, diff(before, get(cmd, "v")));
-        } else {
-          /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
-             update then runs on the interpreter, whose runner walks them
-             (UserLivelitEval.walk) */
-          unsupported(
-            "an update command other than Pure",
+        let pending = Stdlib.Hashtbl.create(4);
+        let answer = run_commands(~writes=Some(pending), cmd);
+        let ty = Stdlib.Hashtbl.find_opt(v.types.aliases, "Model");
+        let result =
+          patch(v.types, ty, model, diff(before, get(answer, "v")));
+        let converted =
+          Stdlib.Hashtbl.fold(
+            (id, (init, value), acc) => {
+              let updated =
+                switch (ForeignStore.find(id)) {
+                | Some(old) =>
+                  patch(v.types, None, old, diff(to_js(old), value))
+                | None =>
+                  let old = of_js(v.types, None, init);
+                  patch(v.types, None, old, diff(init, value));
+                };
+              [(id, updated), ...acc];
+            },
+            pending,
+            [],
           );
-        };
+        List.iter(converted, ~f=((id, value)) =>
+          ForeignStore.set(id, value)
+        );
+        result;
       }
     ) {
     | m => Ok(m)

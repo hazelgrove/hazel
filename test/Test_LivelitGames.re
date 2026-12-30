@@ -26,22 +26,9 @@ let read = (file: string): string => {
   In_channel.read_all(path);
 };
 
-/* Menhir, and so FastParse, does not yet read `let ^name = { ... }`, and
-   the editor's fallback, typing the text, is quadratic in its length and
-   runs past the timeout on programs this long. So each definition's
-   binder is read as a stand-in variable and put back as the editor's term
-   has it, the pattern `Var("^name")` (MakeTerm). */
-let stand_in = "livelit_binder_";
-
 /* The program's term, with `^name` bound, and the id of the body of the
    definition's let, where the livelit is in the ctx. */
 let term = (text: string, ~name: string): (Exp.t, Util.Id.t) => {
-  let text =
-    String.substr_replace_all(
-      text,
-      ~pattern="let ^",
-      ~with_="let " ++ stand_in,
-    );
   let parsed =
     switch (
       FastParse.parsed_of_text(
@@ -58,21 +45,13 @@ let term = (text: string, ~name: string): (Exp.t, Util.Id.t) => {
   let body = ref(None);
   let f_exp = (continue, e: Exp.t): Exp.t => {
     switch (e.term) {
-    | Let({ term: Var(x), _ }, _, b) when String.equal(x, stand_in ++ name) =>
+    | Let({ term: Var(x), _ }, _, b) when String.equal(x, "^" ++ name) =>
       body := Some(Exp.rep_id(b))
     | _ => ()
     };
     continue(e);
   };
-  let f_pat = (continue, p: Pat.t): Pat.t =>
-    switch (p.term) {
-    | Var(x) when String.is_prefix(x, ~prefix=stand_in) => {
-        ...p,
-        term: Var("^" ++ String.chop_prefix_exn(x, ~prefix=stand_in)),
-      }
-    | _ => continue(p)
-    };
-  let term = TermBase.Exp.map_term(~f_exp, ~f_pat, parsed);
+  let term = TermBase.Exp.map_term(~f_exp, parsed);
   switch (body^) {
   | Some(id) => (term, id)
   | None => fail("no definition of ^" ++ name)
@@ -88,9 +67,15 @@ let errors = (text: string, ~name: string): list(string) =>
 let program_checks = (file, ~name, ()) =>
   check(list(string), file ++ " checks", [], errors(read(file), ~name));
 
+let require_ok = result =>
+  switch (result) {
+  | Ok(x) => x
+  | Error(why) => fail(why)
+  };
+
 /* The definition's value, run as the editor runs it, from the statics of
    the program at the body of the definition's let, and its Action type. */
-let definition = (text: string, name: string): (Exp.t, Typ.t) => {
+let definition = (text: string, name: string) => {
   let (term, body) = term(text, ~name);
   let statics = Test_Statics_Prelude.statics_unchecked(term);
   let ctx =
@@ -107,7 +92,18 @@ let definition = (text: string, name: string): (Exp.t, Typ.t) => {
         def,
       )
     ) {
-    | Ok(value) => (value, action_t)
+    | Ok(value) =>
+      let closed =
+        UserLivelitEval.closed_definition(
+          ~statics_at=i => Statics.Map.lookup(i, statics),
+          ~binder=id,
+          def,
+        )
+        |> require_ok;
+      let compiled =
+        HazelJitValue.view_of_def(~env=Builtins.env_init, closed)
+        |> require_ok;
+      (value, action_t, compiled);
     | Error(e) => fail(name ++ "'s definition did not run: " ++ e)
     }
   | Some({ impl: Defined(None) | Builtin(_), _ })
@@ -138,10 +134,109 @@ let ref_id = (model: Exp.t): string =>
   | None => fail("the model is not a ForeignRef: " ++ Exp.show(model))
   };
 
+let field = (v, name) =>
+  Test_Evaluator_Prelude.evaluate(
+    F.dot(v, IdTagged.FreshGrammar.Label.label(name)),
+  );
+let apply = (f, x) =>
+  Test_Evaluator_Prelude.evaluate(F.ap(Operators.Forward, f, x));
+
+/* Read the same projection as the program, using the state after the
+   actions rather than the initial snapshot inside the foreign ref. */
+let check_query = (name, value, model, id) => {
+  let expanded = apply(field(value, "expand"), model);
+  let pinball = String.equal(name, "pinball");
+  let query = pinball ? apply(expanded, F.float(2.)) : expanded;
+  check(
+    string,
+    "query watches this game",
+    id,
+    ref_id(field(query, "foreign_ref")),
+  );
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "query period",
+    F.float(2.),
+    field(query, "period"),
+  );
+  let state = ForeignStore.find(id) |> Option.value_exn;
+  let result = apply(field(query, "project"), state);
+  let current = pinball ? field(result, "current") : result;
+  let expect = (key, x) =>
+    check(
+      Test_Evaluator_Prelude.dhexp_typ,
+      key,
+      F.float(x),
+      field(current, key),
+    );
+  expect("score", 0.);
+  if (pinball) {
+    expect("balls", 3.);
+    expect("games", 0.);
+    check(
+      Test_Evaluator_Prelude.dhexp_typ,
+      "history",
+      field(field(state, "log"), "history"),
+      field(result, "history"),
+    );
+  } else {
+    expect("lives", 3.);
+    expect("level", 0.);
+  };
+};
+
+let history = () => {
+  let (value, _, _) = definition(read("pinball-aside.hz"), "history");
+  let (model, _) = UserLivelitEval.init_effects(value) |> require_ok;
+  let zone = ref_id(field(model, "zone"));
+  let boulder = ForeignStore.find(zone) |> Option.value_exn;
+  check(
+    bool,
+    "initial zone",
+    true,
+    String.is_substring(Exp.show(boulder), ~substring="Boulder"),
+  );
+  let (rows, _) =
+    UserLivelitEval.of_splice_ref(field(model, "rows")) |> Option.value_exn;
+  let called = ref(false);
+  let handlers: UserLivelitEval.view_handlers = {
+    eval_splice: r => {
+      let (id, _) = UserLivelitEval.of_splice_ref(r) |> Option.value_exn;
+      check(string, "reads the rows splice", rows, id);
+      called := true;
+      let ctr = (name, arg) =>
+        F.ap(Operators.Forward, F.constructor(name, None), arg);
+      Ok(
+        ctr(
+          "Some",
+          ctr(
+            "Val",
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|[(date = 0., board = "Test board", seconds = 2., score = 123.)]|},
+            ),
+          ),
+        ),
+      );
+    },
+    editor: (_, _) => Error("unexpected editor"),
+    result_view: (_, _) => Error("unexpected result view"),
+  };
+  let html =
+    UserLivelitEval.view(~handlers, ~use=Util.Id.mk(), value, model)
+    |> require_ok;
+  check(bool, "requested rows", true, called^);
+  check(
+    bool,
+    "rendered the supplied row",
+    true,
+    String.is_substring(Test_HazelDOM.draw(html), ~substring="Test board"),
+  );
+};
+
 /* Run init, then each action's update in order (each must change what
    the store holds under init's ref, and answer that ref), then the view. */
 let play = (~file: string, ~name: string, ~actions, ()) => {
-  let (value, action_t) = definition(read(file), name);
+  let (value, action_t, compiled) = definition(read(file), name);
   let model =
     switch (UserLivelitEval.init_effects(value)) {
     | Ok((model, _)) => model
@@ -159,9 +254,13 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
     ~f=((label, a)) => {
       let a = a(action_t);
       let before = ForeignStore.find(id);
-      switch (UserLivelitEval.update_effects(value, model, a)) {
+      switch (
+        HazelJitValue.with_budget(() =>
+          HazelJitValue.call_update(compiled, model, a)
+        )
+      ) {
       | Error(e) => fail("update " ++ label ++ ": " ++ e)
-      | Ok((answer, _)) =>
+      | Ok(answer) =>
         check(
           string,
           "update " ++ label ++ " answers the ref",
@@ -177,7 +276,18 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
       );
     },
   );
-  switch (UserLivelitEval.view(~use=Util.Id.mk(), value, model)) {
+  check_query(name, value, model, id);
+  let js =
+    switch (
+      HazelJitValue.with_budget(() =>
+        HazelJitValue.call_view_why(compiled, model)
+      )
+    ) {
+    | Ok(x) => x
+    | Error(Model(why) | Call(why)) => fail(why)
+    };
+  let cmd = HazelJitValue.answer_of(compiled, js) |> require_ok;
+  switch (UserLivelitEval.view_of_command(cmd)) {
   | Error(e) => fail("the view did not run: " ++ e)
   | Ok(h) =>
     check(
@@ -195,6 +305,7 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
 let tests = (
   "LivelitGames",
   [
+    test_case("Pinball history reads the zone and rows", `Quick, history),
     test_case(
       "Pinball: the program checks",
       `Quick,
@@ -205,15 +316,11 @@ let tests = (
       `Quick,
       program_checks("gnome-dig-aside.hz", ~name="dig"),
     ),
-    /* Measured with no limit (CI, 2026-12-27): Gnome Dig's NewGame(7.)
-       takes 21,754,530 steps and its Frames(10.) 1,984,572; Pinball's
-       Frames(10.) 2,647,243. Past an update's 1,000,000
-       (UserLivelitEval.update_step_limit), and both views past the
-       100,000 a view is allowed. These runs are in the full tests until
-       the limits are decided (3446). */
+    /* Call the compiled paths directly. Interpreting these workloads
+       exceeds the editor limits, and fallback must fail this test. */
     test_case(
       "Gnome Dig: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="gnome-dig-aside.hz",
         ~name="dig",
@@ -238,7 +345,7 @@ let tests = (
        (UserLivelitEval.step_limit): past them, definition fails. */
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Slow,
+      `Quick,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",

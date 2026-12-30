@@ -1203,6 +1203,208 @@ let action_tests = [
   ),
 ];
 
+/* Run the compiled entry points directly. A projector can silently fall
+   back to interpretation and still draw the right answer. Use a stored
+   value different from the initializer so a stale read also fails. */
+let compiled_foreign_tests = {
+  module P = Test_Evaluator_Prelude;
+  let require_ok = result =>
+    switch (result) {
+    | Ok(x) => x
+    | Error(why) => fail(why)
+    };
+  let with_game =
+      (~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)", run) => {
+    let program =
+      def(
+        ~name="game",
+        ~model="ForeignRef",
+        ~init="foreign_new(1)",
+        ~update,
+        ~view=
+          "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
+        ~expand="fun _ -> 0",
+        {|^^livelit(^game(ForeignRef(("jit-game", 1))))|},
+      );
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    let closed =
+      switch (
+        Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "game")
+      ) {
+      | Some({ impl: Defined(Some(body)), id, _ }) =>
+        UserLivelitEval.closed_definition(
+          ~statics_at=info.statics_at,
+          ~binder=id,
+          body,
+        )
+        |> require_ok
+      | _ => fail("missing game definition")
+      };
+    let v =
+      HazelJitValue.view_of_def(~env=Builtins.env_init, closed) |> require_ok;
+    let saved = ForeignStore.snapshot();
+    Stdlib.Fun.protect(
+      ~finally=() => ForeignStore.replace_all(saved),
+      () => {
+        ForeignStore.set("jit-game", IdTagged.FreshGrammar.Exp.int(5));
+        run(
+          v,
+          UserLivelitEval.foreign_ref(
+            "jit-game",
+            IdTagged.FreshGrammar.Exp.int(1),
+          ),
+        );
+      },
+    );
+  };
+  [
+    test_case(
+      "compiled foreign_modify returns the ref and changes the store",
+      `Quick,
+      () =>
+      with_game((v, model) => {
+        let answer =
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(4),
+            )
+          )
+          |> require_ok;
+        check(P.dhexp_typ, "same ref", model, answer);
+        check(
+          option(P.dhexp_typ),
+          "stored 5 + 4",
+          Some(IdTagged.FreshGrammar.Exp.int(9)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case("compiled foreign_get draws the stored value", `Quick, () =>
+      with_game((v, model) => {
+        let js =
+          switch (
+            HazelJitValue.with_budget(() =>
+              HazelJitValue.call_view_why(v, model)
+            )
+          ) {
+          | Ok(js) => js
+          | Error(Model(why) | Call(why)) => fail(why)
+          };
+        let cmd = HazelJitValue.answer_of(v, js) |> require_ok;
+        let html = UserLivelitEval.view_of_command(cmd) |> require_ok;
+        check(
+          P.testable_exp(~ignore_constructor_types=true, ()),
+          "stored value",
+          P.parse_and_evaluate("Text(\"5\")"),
+          html,
+        );
+      })
+    ),
+    test_case(
+      "compiled foreign writes are visible within the update", `Quick, () =>
+      with_game(
+        ~update=
+          "fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> foreign_modify(m, fun n -> n + a)))",
+        (v, model) => {
+          let answer =
+            HazelJitValue.with_budget(() =>
+              HazelJitValue.call_update(
+                v,
+                model,
+                IdTagged.FreshGrammar.Exp.int(4),
+              )
+            )
+            |> require_ok;
+          check(P.dhexp_typ, "same ref", model, answer);
+          check(
+            option(P.dhexp_typ),
+            "stored 9 + 4",
+            Some(IdTagged.FreshGrammar.Exp.int(13)),
+            ForeignStore.find("jit-game"),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a compiled update failing after a foreign write rolls back", `Quick, () =>
+      with_game(
+        ~update="fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> 5))",
+        (v, model) => {
+        let before = ForeignStore.version^;
+        switch (
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(4),
+            )
+          )
+        ) {
+        | Error(why) =>
+          check(
+            string,
+            "bad continuation",
+            "expected a command with a payload",
+            why,
+          )
+        | Ok(_) => fail("the update answered")
+        };
+        check(int, "no write", before, ForeignStore.version^);
+        check(
+          option(P.dhexp_typ),
+          "unchanged",
+          Some(IdTagged.FreshGrammar.Exp.int(5)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case(
+      "the same projector sees a foreign change under the same ref",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="read",
+            ~model="ForeignRef",
+            ~init="foreign_new(1)",
+            ~expand="fun _ -> 0",
+            ~update="fun m -> fun a -> Pure(m)",
+            ~view=
+              "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
+            {|^^livelit(^read(ForeignRef(("jit-read", 1))))|},
+          );
+        let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+        let draw = () => {
+          let rendered =
+            Test_LivelitProj.projector_view(~on_syntax=_ => (), info, p);
+          switch (H.unsafe_convert_exn(rendered.inline)) {
+          | Element({ children: [node], _ }) => Test_HazelDOM.shape(node)
+          | _ => fail("expected one drawing")
+          };
+        };
+        let enabled = HazelJitValue.enabled^;
+        let saved = ForeignStore.snapshot();
+        Stdlib.Fun.protect(
+          ~finally=
+            () => {
+              ForeignStore.replace_all(saved);
+              HazelJitValue.enabled := enabled;
+            },
+          () => {
+            HazelJitValue.enabled := true;
+            ForeignStore.set("jit-read", IdTagged.FreshGrammar.Exp.int(5));
+            check(string, "before", "'5'", draw());
+            ForeignStore.set("jit-read", IdTagged.FreshGrammar.Exp.int(9));
+            check(string, "after", "'9'", draw());
+          },
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
@@ -1217,5 +1419,6 @@ let tests = (
   @ splice_ref_type_tests
   @ splice_store_tests
   @ jit_tests
-  @ action_tests,
+  @ action_tests
+  @ compiled_foreign_tests,
 );

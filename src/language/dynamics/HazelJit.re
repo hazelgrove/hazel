@@ -685,12 +685,23 @@ let rec exp =
   /* (^ticket(761)) x |> f is Ap(Reverse, f, x) (MakeTerm), stepped as f(x) is (Transition's Ap(dir, ...)): only how it
      is written differs */
   | Ap(Forward | Reverse, f, arg) =>
-    switch (Exp.term_of(f), Exp.term_of(arg)) {
-    | (Constructor(name, t), _) =>
+    /* Type application does not turn a payload constructor into a
+       function. Validate each erased type just as go does. */
+    let rec callee = (x: Exp.t) =>
+      switch (Exp.term_of(x)) {
+      | TypAp(inner, t)
+      | Asc(inner, t) =>
+        no_type_hole(t);
+        callee(inner);
+      | Parens(inner) => callee(inner)
+      | term => term
+      };
+    switch (callee(f)) {
+    | Constructor(name, t) =>
       note_ctor(st, name, t);
       "{c: " ++ js_string(name) ++ ", v: " ++ go(arg) ++ "}";
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
-    }
+    };
   | Fun(p, body, _, _) => func(st, lex, ~term=e, p, body)
   | FixF(p, body, _) =>
     let rec name_of = (p: Pat.t): option(string) =>

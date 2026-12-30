@@ -382,9 +382,15 @@ module M: Projector = {
   let compiled_viewed:
     Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(result(Exp.t, string)))) =
     Stdlib.Hashtbl.create(8);
+  /* An update can write the store and return the same reference. */
+  let compiled_foreign = ref(ForeignStore.version^);
   let compiled_view_once =
       (~use: Id.t, closed: Exp.t, model: Exp.t)
-      : option(result(Exp.t, string)) =>
+      : option(result(Exp.t, string)) => {
+    if (ForeignStore.version^ != compiled_foreign^) {
+      Stdlib.Hashtbl.reset(compiled_viewed);
+      compiled_foreign := ForeignStore.version^;
+    };
     switch (Stdlib.Hashtbl.find_opt(compiled_viewed, use)) {
     | Some((c, m, html))
         when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
@@ -398,8 +404,9 @@ module M: Projector = {
       Stdlib.Hashtbl.replace(compiled_viewed, use, (closed, model, html));
       html;
     };
-  /* The compiled update on a model and an action, when it answers
-     Pure(new model): the new model, with no effects */
+  };
+  /* A compiled update commits its foreign writes on success.
+     Unsupported commands fall back before anything is committed. */
   let compiled_update =
       (closed: Exp.t, model: Exp.t, action: Exp.t): option(Exp.t) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
