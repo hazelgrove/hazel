@@ -199,15 +199,58 @@ let prepare_handler = (info: info, handler: Exp.t) => {
         (continue, e) =>
           switch (e.term) {
           | TyAlias(_) => prepare(e)
-          | Let(p, def, _) =>
-            let (p, def) = SugaredLet.desugar(p, def);
-            let names = Pat.bound_vars(p);
-            List.exists(Exp.free_vars(def), ~f=x =>
-              List.mem(names, x, ~equal=String.equal)
-            )
-              ? prepare(e) : continue(e);
-          /* Other syntax can already run as written. */
-          | _ => continue(e)
+          | Let(_) =>
+            /* Statics marks a recursive definition by inserting FixF.
+               A nonrecursive let can still contain bindings to prepare. */
+            let scope = prepare(e);
+            switch (Exp.strip_value_wrappers(scope).term) {
+            | Let(_, { term: FixF(_), _ }, _) => scope
+            /* Only an inserted fixpoint calls for the elaborated let. */
+            | _ => continue(e)
+            };
+          | Parens(_)
+          | Projector(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Fun(_)
+          | TypFun(_)
+          | Tuple(_)
+          | LabelLit(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | FixF(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Filter(_)
+          | Closure(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Module(_)
+          | ModuleExp(_) => continue(e)
           },
       handler,
     );
@@ -255,6 +298,7 @@ let drawable = result =>
         inject: _ => Effect.Ignore,
         no_msg: (_, _) => Effect.Ignore,
         prepare_handler: h => Ok(h),
+        restore_syntax: _ => Fn.id,
       },
       result,
     ),
@@ -264,26 +308,28 @@ let drawable = result =>
    has its source id until evaluation gives the result fresh ids. Carry its
    wrappers with it, even if it moved. An equal literal written elsewhere
    is a different part and must not acquire that projector. */
-let restore_projectors = (html: Exp.t) => {
+let restore_projectors = sources => {
   let wrappers = ref(Id.Map.empty);
-  Exp.map_term(
-    ~f_exp=
-      (continue, e) => {
-        switch (e.term) {
-        | Projector(_) =>
-          let inner = Exp.strip_wrappers(e);
-          let key = Exp.rep_id(inner);
-          if (!Id.Map.mem(wrappers^, key)) {
-            wrappers := Id.Map.set(wrappers^, ~key, ~data=e);
+  List.iter(sources, ~f=source =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Projector(_) =>
+            let inner = Exp.strip_wrappers(e);
+            let key = Exp.rep_id(inner);
+            if (!Id.Map.mem(wrappers^, key)) {
+              wrappers := Id.Map.set(wrappers^, ~key, ~data=e);
+            };
+          /* Only a projector supplies a wrapper to carry over. */
+          | _ => ()
           };
-        /* Only a projector supplies a wrapper to carry over. */
-        | _ => ()
-        };
-        continue(e);
-      },
-    html,
-  )
-  |> ignore;
+          continue(e);
+        },
+      source,
+    )
+    |> ignore
+  );
   if (Id.Map.is_empty(wrappers^)) {
     Fn.id;
   } else {
@@ -337,7 +383,9 @@ let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) => {
   switch (
     HazelDOM.msg_of(
       ~env,
-      ~before_freshen=restore_projectors(html),
+      /* Applying a payload gives its returned function fresh IDs. Both
+         that function and the current page can supply surviving widgets. */
+      ~before_freshen=restore_projectors([msg, html]),
       msg,
       html,
     )
@@ -475,6 +523,7 @@ module M: Projector = {
       let dom = {
         HazelDOM.inject,
         prepare_handler: prepare_handler(info),
+        restore_syntax: handler => restore_projectors([handler]),
         no_msg: (handler, err) => refuse(failure(handler, err)),
       };
       switch (HazelDOM.read(dom, html)) {

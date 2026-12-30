@@ -18,6 +18,9 @@ open IdTagged.FreshGrammar;
 type t = {
   /* Prepare the original handler before applying even its first argument. */
   prepare_handler: DHExp.t => result(DHExp.t, string),
+  /* A syntax editor can retain widgets in the result of applying a
+     payload, before the evaluator assigns new IDs to the message. */
+  restore_syntax: (DHExp.t, DHExp.t) => DHExp.t,
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
 };
@@ -128,7 +131,9 @@ let send = (~custom=false, dom: t, name, handler, payload) => {
     dom.no_msg(handler, reason);
   };
   with_handler(dom, handler, prepared =>
-    switch (msg_of(prepared, payload)) {
+    switch (
+      msg_of(~before_freshen=dom.restore_syntax(prepared), prepared, payload)
+    ) {
     | Error(reason) => error(reason)
     | Ok(msg) when !custom => dom.inject(msg)
     | Ok(result) =>

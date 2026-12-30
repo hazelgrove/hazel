@@ -1078,12 +1078,7 @@ and parenthesize_pat =
   | Asc(p, t) when show_ascriptions =>
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      /* Protect arrows, but reuse a pair written by an earlier edit. */
-      switch (t.term) {
-      | Parens(_) => parenthesize_typ(t)
-      /* Other types may expose an arrow at this pattern boundary. */
-      | _ => parenthesize_typ(t) |> paren_typ_at(Precedence.max)
-      },
+      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing

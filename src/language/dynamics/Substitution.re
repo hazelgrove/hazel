@@ -29,11 +29,21 @@
 
 /* The names a renamed binder must not take, besides those the environment
  * lists: the ones free in the expression. */
-type avoid = list(Var.t);
+type avoid = {
+  names: list(Var.t),
+  freshen: bool,
+};
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+let rec substitute = (freshen, env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
+  go(
+    {
+      names: free,
+      freshen,
+    },
+    prepare(freshen, env, free),
+    exp,
+  );
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -45,12 +55,12 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
  * a name a binder in the expression shadows, so normalising it would be
  * wasted, and exponential again when such values shadow names in turn.
  * (`Exp.free_vars` can list a bound name as free, which only costs time.) */
-and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
+and prepare = (freshen, env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({ term: Var(x), _ }) when String.equal(x, y) => None
-      | Some(v) => Some((y, in_exp(Environment.empty, v)))
+      | Some(v) => Some((y, substitute(freshen, Environment.empty, v)))
       | None => None
       }
     );
@@ -74,15 +84,16 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(e) => Exp.replace_all_ids(e)
+          | Some(e) => avoid.freshen ? Exp.replace_all_ids(e) : e
           | None => e
           }
 
         | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
 
         // Forms with environments: look up in new environment
-        | Closure(env, e) => in_exp(env, e)
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+        | Closure(env, e) => substitute(avoid.freshen, env, e)
+        | FixF(p, e, Some(env)) =>
+          substitute(avoid.freshen, env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(avoid, env), t);
           let (env', p') = in_pat(avoid, env, env, p);
@@ -215,7 +226,7 @@ and in_pat =
       (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), p);
     } else {
       let rec fresh = x =>
-        listed(x) || List.mem(avoid, x, ~equal=String.equal)
+        listed(x) || List.mem(avoid.names, x, ~equal=String.equal)
           ? fresh(Var.next_name(x)) : x;
       let x' = fresh(Var.next_name(x));
       (
@@ -282,3 +293,11 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
         failwith("patterns should be handled separately in substitution"),
     typ,
   );
+
+let in_exp = (env, exp) => substitute(true, env, exp);
+
+/* The evaluator freshens the entire result. Delay freshening inserted
+   values too, so the source hook can still identify a captured literal.
+   IDs may repeat inside the hook, never in the returned expression. */
+let finish = (~before_freshen, env, exp) =>
+  substitute(false, env, exp) |> before_freshen |> Exp.replace_all_ids;

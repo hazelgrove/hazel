@@ -235,6 +235,7 @@ module M: Projector = {
                   HazelDOM.inject: action_callback,
                   /* on_payload has logged why. */
                   prepare_handler: h => Ok(h),
+                  restore_syntax: _ => Fn.id,
                   no_msg: (_, _) => Effect.Ignore,
                 },
                 html,

@@ -248,6 +248,56 @@ let bubble = src =>
 
 let commit_tests = [
   test_case(
+    "an input keeps a widget carried by its message",
+    `Quick,
+    () => {
+      let write = src =>
+        only(
+          "input",
+          fire(src, "input", node =>
+            H.User_actions.input_text(node, ~text="q")
+          ),
+        );
+      let written =
+        write(
+          {|Input([OnInput(fun s -> fun h -> Div([], [Text(s), Text(^^text("q"))]))])|},
+        );
+      let captured =
+        write(
+          {|Input([OnInput(fun s -> let label = ^^text("q") in fun h -> Text(label))])|},
+        );
+      check(string, "captured widget", {|Text(^^text("q"))|}, captured);
+      check(
+        string,
+        "only source literal projected",
+        {|Div([], [Text("q"), Text(^^text("q"))])|},
+        written,
+      );
+    },
+  ),
+  test_case(
+    "an input keeps a widget from the original page",
+    `Quick,
+    () => {
+      let written =
+        only(
+          "input",
+          fire(
+            {|Div([], [Text(^^text("q")), Input([OnInput(fun s -> fun h -> h)])])|},
+            "input",
+            node =>
+            H.User_actions.input_text(node, ~text="q")
+          ),
+        );
+      check(
+        bool,
+        "original widget",
+        true,
+        String.is_substring(written, ~substring="^^text"),
+      );
+    },
+  ),
+  test_case(
     "a moved child keeps its widget and an equal new literal stays plain",
     `Quick,
     () => {

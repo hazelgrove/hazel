@@ -8,6 +8,9 @@ open Language;
 type t = {
   /* Prepare the original handler before applying even its first argument. */
   prepare_handler: DHExp.t => result(DHExp.t, string),
+  /* A syntax editor can retain widgets in the result of applying a
+     payload, before the evaluator assigns new IDs to the message. */
+  restore_syntax: (DHExp.t, DHExp.t) => DHExp.t,
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
 };

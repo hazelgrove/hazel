@@ -25,6 +25,23 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
+  /* The defensive printer wraps each pattern annotation in parentheses.
+     On repeated HTML writes, let it replace the previous pair. */
+  let for_writeback = exp =>
+    Exp.map_term(
+      ~f_pat=
+        (continue, pat) =>
+          switch (pat.term) {
+          | Asc(p, { term: Parens(t), _ }) =>
+            continue({
+              ...pat,
+              term: Asc(p, t),
+            })
+          /* Only the type of a pattern ascription gets this extra pair. */
+          | _ => continue(pat)
+          },
+      exp,
+    );
   /* The same for syntax that goes into the program. */
   let term_to_syntax = (~keep_ascriptions=false, inline, any) => {
     let settings = seg_settings(~inline);
@@ -63,7 +80,11 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
     show_implicit_quantifiers,
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
     exp_to_syntax: (~inline, exp) =>
-      term_to_syntax(~keep_ascriptions=true, inline, Exp(exp)),
+      term_to_syntax(
+        ~keep_ascriptions=true,
+        inline,
+        Exp(for_writeback(exp)),
+      ),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),

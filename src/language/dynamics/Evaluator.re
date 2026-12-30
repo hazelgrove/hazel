@@ -581,8 +581,11 @@ let completed =
   },
 };
 
-let finish = (~env, ~before_freshen=Fn.id, e: DHExp.t): Exp.t =>
-  e |> Substitution.in_exp(env) |> before_freshen |> Exp.replace_all_ids;
+let finish = (~env, ~before_freshen=?, e: DHExp.t): Exp.t =>
+  switch (before_freshen) {
+  | None => e |> Substitution.in_exp(env) |> Exp.replace_all_ids
+  | Some(f) => Substitution.finish(~before_freshen=f, env, e)
+  };
 
 /* Shared setup for all evaluation entry points: the (unstarted) evaluation
  * trampoline, and its final state, to be asked for once that has run. */
@@ -634,7 +637,7 @@ let prepare_evaluation =
 
 let evaluate_and_limit =
     (
-      ~before_freshen=Fn.id,
+      ~before_freshen=?,
       ~step_limit: int,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
@@ -653,7 +656,7 @@ let evaluate_and_limit =
     )
   ) {
   | SliceDone(x, _) =>
-    LimitedCompleted((finish(~env, ~before_freshen, x), final_state()))
+    LimitedCompleted((finish(~env, ~before_freshen?, x), final_state()))
   | SliceYielded(_) => StepLimitExceeded
   };
 };
