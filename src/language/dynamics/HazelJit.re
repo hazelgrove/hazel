@@ -627,6 +627,15 @@ let module_name = mp =>
   | None => unsupported("a module bound by a pattern that is not a name")
   };
 
+let rec is_fun = (e: Exp.t): bool =>
+  switch (Exp.term_of(e)) {
+  | Fun(_) => true
+  | Parens(e)
+  | Asc(e, _)
+  | TypFun(_, e, _) => is_fun(e)
+  | _ => false
+  };
+
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
         : string => {
@@ -755,14 +764,6 @@ let rec exp =
       | Asc(e, _) => parts_of(e)
       | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
       | _ => None
-      };
-    let rec is_fun = (e: Exp.t): bool =>
-      switch (Exp.term_of(e)) {
-      | Fun(_) => true
-      | Parens(e)
-      | Asc(e, _)
-      | TypFun(_, e, _) => is_fun(e)
-      | _ => false
       };
     switch (name_of(p)) {
     | Some(x) =>
@@ -1085,11 +1086,12 @@ and module_ = (st: state, lex, items: list(Mod.t)): string => {
       ~f=((steps, exports, lex), item: Mod.t) => {
         let member = (renames, p, e) => {
           let tmp = fresh(st, inner, "def");
-          /* a member with a form hazel-jit does not compile is a stub that says why if it is called: a view uses
-             some of its module's members, not all (a livelit's expand, say, may be a quotation) */
+          /* Only functions can defer refusal until called, e.g. an unused
+             expand with a quotation. A stub for a Boolean would be truthy. */
           let v =
             try(exp(st, inner, lex, e)) {
-            | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
+            | Unsupported(why) when is_fun(e) =>
+              "$R.missing(" ++ js_string(why) ++ ")"
             };
           let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
           let check =

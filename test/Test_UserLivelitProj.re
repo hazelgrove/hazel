@@ -1363,6 +1363,59 @@ let jit_tests = {
       },
     ),
     test_case(
+      "unsupported Boolean helpers cannot turn false into a truthy function",
+      `Quick,
+      () => {
+        let src = {|let ^flagtest = {
+        type Model = Int; type Action = Int; type Expansion = Int;
+        let flag = string_of_float(1.5) == "never";
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(m + a);
+        let view = fun m -> Pure(Text(if flag then "wrong" else "correct"));
+        let expand = fun m -> m
+      } in ^^livelit(^flagtest(0))|};
+        let value = defined_value(src, "flagtest");
+        let expected =
+          require_ok(UserLivelitEval.view(~use=Id.mk(), value, an_int(0)));
+        switch (try_compile_definition(src, "flagtest")) {
+        | Error(why) =>
+          check(
+            bool,
+            why,
+            true,
+            String.is_substring(why, ~substring="string_of_float"),
+          )
+        | Ok(v) =>
+          let command = compiled_view_command(v, an_int(0));
+          check(
+            Test_Evaluator_Prelude.testable_exp(
+              ~ignore_constructor_types=true,
+              (),
+            ),
+            "same branch",
+            expected,
+            require_ok(UserLivelitEval.view_of_command(command)),
+          );
+        };
+      },
+    ),
+    test_case(
+      "an unused unsupported function leaves the view compilable",
+      `Quick,
+      () => {
+        let src = {|let ^helpertest = {
+        type Model = Int; type Action = Int; type Expansion = Int;
+        let print = fun f -> string_of_float(f);
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(m + a);
+        let view = fun m -> Pure(Text(string_of_int(m)));
+        let expand = fun m -> m
+      } in ^^livelit(^helpertest(0))|};
+        let v = compile_definition(src, "helpertest");
+        ignore(compiled_view_command(v, an_int(0)));
+      },
+    ),
+    test_case(
       "printing a Float takes the interpreter path",
       `Quick,
       () => {
