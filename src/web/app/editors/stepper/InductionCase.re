@@ -14,7 +14,7 @@ type model'('stepper) = {
   last_exp: Calc.saved(Exp.t),
   inner_ctx: Calc.saved(SemanticCtx.t),
   hypotheses: Calc.saved(list((Binding.t, Exp.t))),
-  constraint_: Calc.saved(option(Coverage.Constraint.t)),
+  pattern_info: Calc.saved(option(Info.pat)),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -48,7 +48,7 @@ module F = (Stepper: STEPPER) => {
     last_exp: Calc.Pending,
     inner_ctx: Calc.Pending,
     hypotheses: Calc.Pending,
-    constraint_: Calc.Pending,
+    pattern_info: Calc.Pending,
   };
 
   let persist = (model: model) => {
@@ -67,7 +67,7 @@ module F = (Stepper: STEPPER) => {
       last_exp: Calc.Pending,
       inner_ctx: Calc.Pending,
       hypotheses: Calc.Pending,
-      constraint_: Calc.Pending,
+      pattern_info: Calc.Pending,
     };
   };
 
@@ -106,6 +106,7 @@ module F = (Stepper: STEPPER) => {
     let pattern =
       CodeEditable.Update.calculate(
         ~settings=Calc.get_value(settings),
+        ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
         ~dynamics=Dynamics.Map.empty,
         ~is_edited=true, // This editor technically edits Exps, but we want a Pat, so we put it in a function to emulate that.
         ~stitch=
@@ -123,7 +124,9 @@ module F = (Stepper: STEPPER) => {
       Calc.set(
         ~eq=Pat.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(pattern).elaborated
-        |> ProofHacks.remove_wrapping_function,
+        |> ProofHacks.remove_wrapping_function
+        /* The proof reads it as the user wrote it. */
+        |> StaticsBase.without_inserted_casts,
         model.elab_pattern,
       );
 
@@ -236,18 +239,16 @@ module F = (Stepper: STEPPER) => {
         model.step,
       );
 
-    let constraint_ =
-      {
-        open OptUtil.Syntax;
-        let statics = CodeWithStatics.Model.get_statics(pattern);
-        let* info_pat =
-          Statics.Map.lookup_pat(
-            elab_pattern |> Calc.get_value |> Pat.rep_id,
-            statics.info_map,
-          );
-        Some(Info.pat_constraint(info_pat));
-      }
-      |> Calc.set(_, model.constraint_);
+    /* Coverage reads nothing else of it. */
+    let same_info = (a: Info.pat, b: Info.pat) =>
+      Poly.equal(a.constraint_, b.constraint_)
+      && Pat.fast_equal_with_annotations(a.elab_term, b.elab_term);
+    let pattern_info =
+      Statics.Map.lookup_pat(
+        elab_pattern |> Calc.get_value |> Pat.rep_id,
+        CodeWithStatics.Model.get_statics(pattern).info_map,
+      )
+      |> Calc.set(~eq=Option.equal(same_info), _, model.pattern_info);
 
     (
       {
@@ -258,9 +259,9 @@ module F = (Stepper: STEPPER) => {
         last_exp: last_exp |> Calc.save,
         inner_ctx: inner_ctx |> Calc.save,
         hypotheses: hypotheses |> Calc.save,
-        constraint_: constraint_ |> Calc.save,
+        pattern_info: pattern_info |> Calc.save,
       },
-      constraint_,
+      pattern_info,
       validity,
     );
   };
@@ -308,6 +309,7 @@ module F = (Stepper: STEPPER) => {
     let pattern_editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           fun
           | MakeActive => take_focus(Pattern()),
@@ -322,6 +324,7 @@ module F = (Stepper: STEPPER) => {
               | _ => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.pattern,
       );

@@ -19,6 +19,7 @@ module G = IdTagged.FreshGrammar.Exp;
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   G.(
     list_lit(
+      ~ty=Language.Typ.unsettled,
       List.map(rows, ~f=fields =>
         parens(
           tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
@@ -215,7 +216,7 @@ let registry_tests = [
         statics: None,
         dynamics: None,
         elaborated: None,
-        utility: ProjectorInfo.utility,
+        utility: ProjectorInfo.utility_shown,
       };
       let after_closing = (rid: string): option(string) => {
         let model =
