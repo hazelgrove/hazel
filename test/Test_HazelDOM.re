@@ -997,6 +997,39 @@ let select_tests = {
       })
     ),
     test_case(
+      "adding, changing and removing an output value preserves an input edit",
+      `Quick,
+      () =>
+      with_page(() => {
+        let output = attrs =>
+          view({|Output([|} ++ attrs ++ {|], [Input([Value("a")])])|});
+        let initial = output("");
+        let el = Node.to_dom_js_of_ocaml(initial);
+        let input = () => {
+          let kids = Js.Unsafe.get(el, "childNodes");
+          Js.Unsafe.get(kids, Js.Unsafe.get(kids, "length") - 1);
+        };
+        let field = input();
+        Js.Unsafe.set(field, "value", Js.string("ab"));
+        let update = (previous, attrs, text) => {
+          let current =
+            redraw(~prop="textContent", el, previous, output(attrs), text);
+          let next = input();
+          check(bool, "same input", true, phys_equal(field, next));
+          check(
+            string,
+            "unsent text",
+            "ab",
+            Js.to_string(Js.Unsafe.get(next, "value")),
+          );
+          current;
+        };
+        let added = update(initial, {|Value("42")|}, "42");
+        let changed = update(added, {|Value("7")|}, "7");
+        ignore(update(changed, "", ""));
+      })
+    ),
+    test_case(
       "only the last live value and type reach the mounted control", `Quick, () =>
       with_page(() =>
         List.iter(

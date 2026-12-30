@@ -798,14 +798,11 @@ let element = (~keyed=false, ~value=None, ns, tag, attrs, kids) => {
     switch (ns, String.lowercase(tag)) {
     | (Html, "input" | "textarea" | "select") => (attrs, kids, Some(value))
     | (Html, "output") =>
-      /* Setting output.value replaces the children. Track its text in the
-         drawing instead. User keys always have a prefix, even the empty key. */
-      let kids =
-        switch (value) {
-        | None => kids
-        | Some(s) => [("", Node.text(s)), ...kids]
-        };
-      (attrs, kids, None);
+      /* Setting output.value replaces the children. Keep a text node even
+         without Value so unkeyed children keep their positions. User keys
+         always have a prefix, even the empty key. */
+      let text = Node.text(Option.value(value, ~default=""));
+      (attrs, [("", text), ...kids], None);
     /* Other tags reflect Value through the attribute. */
     | (Html | Svg | MathML, _) =>
       let attrs =
