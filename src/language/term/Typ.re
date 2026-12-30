@@ -5524,7 +5524,7 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
     /* A sibling supplies a definition, never an identity for a
        hidden member. Leave a recursive selection folded at its owner
        or, if independent of that owner, at the signature itself. */
-    let rec select = (left: t, path): t => {
+    let rec select = (parent, left: t, path): t => {
       let projection = (): t =>
         switch (source.term) {
         | Path(Select(_, TypeStep, label)) =>
@@ -5555,18 +5555,21 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
               List.is_empty(more)
                 ? Grammar.TypeRoot(name) : ValueRoot(name);
             switch (signature_reading(ctx, s).lookup(root)) {
-            | Manifest(def) when Option.is_none(dependency(def)) =>
-              select(def, more)
             | Manifest(def) =>
-              /* A dependent signature still has independent members.
-                 Keep its other references on their original owner:
-                 in I:K.R with K.R={type W=U;type T=Int}, I.T is Int
-                 while I.W stays K.U. */
-              switch (source.term) {
-              | Path(Select(parent, TypeStep, _)) when List.is_empty(more) =>
-                through(parent, def)
-              | _ => source
-              }
+              /* Each step leaves one signature. In K.L.S even L can
+                 refer to a sibling. Give those references their owner
+                 and continue to S, which can be independent of them. */
+              let def =
+                needs_owner(def) ? through(Lazy.force(parent), def) : def;
+              switch (more) {
+              | [] => def
+              | _ =>
+                let child =
+                  lazy(
+                    project(~last=ModuleStep, Lazy.force(parent), [name])
+                  );
+                select(child, def, more);
+              };
             | Abstract(_) => source
             | Missing => Unknown(Internal) |> temp
             };
@@ -5596,7 +5599,17 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
       }
     | [name, ...path] =>
       switch (lookup(ValueRoot(name))) {
-      | Manifest(ty) => select(here(ty), path)
+      | Manifest(ty) =>
+        let parent =
+          lazy(
+            temp(
+              TypeMember({
+                up,
+                root: ValueRoot(name),
+              }),
+            )
+          );
+        select(parent, here(ty), path);
       | Abstract(_)
       | Missing => source
       }

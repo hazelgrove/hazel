@@ -87,6 +87,19 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
+        "an intermediate module in a path can depend on an outer type",
+        {|type B = {
+  type U;
+  type A = { type W = U; type T = Int };
+  module K : { type U = Bool; module L : { type S = A } };
+  module I : K.L.S
+} in let y : B..I..T = 1 in y + 1|},
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
         "a projected argument keeps its independent type",
         projected_argument ++ "let y : B..I..T = 1 in y + 1",
         Gives({
