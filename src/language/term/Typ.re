@@ -5389,6 +5389,11 @@ let leave_scope =
     is_member(~keep, ty)
     && Option.is_none(hidden_path(inner, ty))
     && Option.is_none(folded_member(inner, ty));
+  /* Whether a type variable is in it that a binder around it has. */
+  let is_open = ty =>
+    List.exists(mentioned_vars(ty), ~f=x =>
+      Option.is_none(Ctx.newest_tvar_or_var(inner, x))
+    );
   /* One object for each name, whatever types it is in. */
   let hidden = Hashtbl.Poly.create();
   let first_names = Hashtbl.Poly.create();
@@ -5445,16 +5450,29 @@ let leave_scope =
         if (!is_defined(~keep, front)) {
           continue(ty);
         } else if (List.is_empty(args)) {
+          let it = head(inner, ty);
+          let definition = path_definition(inner, ty);
+          switch (term_of(it), term_of(definition), folded(inner, ty)) {
+          /* It is asked of a variable, as `S(Q)..J..F` is in `rec Q -> …` for
+             `type S(a) = {module J : a; …}`: it is what the
+             last call asks, `Q..F`, and not `?`. */
+          | (Unknown(_), _, _) when is_open(ty) =>
+            written_out(
+              ty,
+              Option.value(List.last(calls(inner, ty)), ~default=ty),
+            )
           /* What comes back to itself by names alone is `?` (§3), and has no
              definition that ends. */
-          let it = head(inner, ty);
-          written_out(
-            ty,
-            switch (term_of(it)) {
-            | Unknown(_) => it
-            | _ => path_definition(inner, ty)
-            },
-          );
+          | (Unknown(_), _, _) => written_out(ty, it)
+          | (_, Rec(_), _)
+          | (_, _, None) => written_out(ty, definition)
+          /* RULE (the page, §2, showing). The first call that comes back to itself
+             stays, and what it takes an entry of is written out with it. With
+             `type S(a) = {module J : a; type F = [S(a)..J..F]}` and
+             `type Q = {type F = S(Q)..F}`, `S(Q)..J..F` is `Q..F`, which is
+             `S(Q)..F`, a list of the first again. */
+          | (_, _, Some(call)) => written_out(ty, call)
+          };
         } else {
           written_out(ty, folded_head(inner, ty));
         };

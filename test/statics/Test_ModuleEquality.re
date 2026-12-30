@@ -48,9 +48,12 @@ let fmt = Printf.sprintf;
    ------------------------------------------------------------------------- */
 
 let is_limit_error = (errors: list(string)) =>
-  List.exists(
-    errors,
-    ~f=String.is_substring(~substring=Haz3lcore.ErrorPrint.type_does_not_end),
+  List.exists(errors, ~f=e =>
+    List.exists(
+      Haz3lcore.ErrorPrint.[type_does_not_end, comparison_stopped],
+      ~f=substring =>
+      String.is_substring(e, ~substring)
+    )
   );
 
 type verdict =
@@ -2912,6 +2915,64 @@ let gen_scoped_pair: Gen.t(scoped_pair) = rs => {
   };
 };
 
+/* Type names that end, and two types by them that are not equal. */
+type scoped_types = {
+  names: list(string),
+  /* One of them grows (the page, §3). */
+  grows: bool,
+  ty: string,
+  other: string,
+};
+
+/* An `S` and a `Q` whose entries `F` go through each other: that of `S(Q)` reads
+   the one of Q, by its argument. */
+let gen_scoped_types: Gen.t(scoped_types) = rs => {
+  open Gen;
+  let one = choices => oneof_list(choices, rs);
+  let around =
+    one([
+      fmt("[%s]"),
+      fmt("(Int, [%s])"),
+      fmt("(+ Nil + Cons(%s))"),
+      fmt("(%s -> Int)"),
+    ]);
+  /* It takes the entry of a parameter, which is an error, or the parameter. */
+  let (j, argument) =
+    one([
+      ("module J : a", fmt("%s")),
+      ("module J : {type F = a}", fmt("%s..F")),
+    ]);
+  let of_ = q => fmt("S(%s)..F", argument(q));
+  let (q, at, grows) =
+    one([
+      (fmt("type Q = {type F = %s}", of_("Q")), "Q", false),
+      (fmt("type Q = (F = %s)", of_("Q")), "Q", false),
+      (fmt("type Q = {type F = (Int, %s)}", of_("Q")), "Q", false),
+      (fmt("type Q(b) = {type F = %s}", of_("Q(b)")), "Q(Bool)", false),
+      (fmt("type Q(b) = {type F = %s}", of_("Q([b])")), "Q(Int)", true),
+      (
+        fmt("type Q(b) = {type F = (b, %s)}", of_("Q([b])")),
+        "Q(Int)",
+        true,
+      ),
+    ]);
+  {
+    names: [
+      fmt("type S(a) = {%s; type F = %s}", j, around("S(a)..J..F")),
+      q,
+    ],
+    grows,
+    ty:
+      one([
+        of_(at),
+        fmt("%s..F", at),
+        fmt("(%s..F, %s)", at, of_(at)),
+        of_(fmt("{type F = %s}", of_(at))),
+      ]),
+    other: of_("{type F = Bool}"),
+  };
+};
+
 /* A function, an argument, and a program with both. */
 let gen_call = rs => {
   open Gen;
@@ -3294,6 +3355,66 @@ let law_scopes = {
   );
 };
 
+let law_type_scopes = {
+  let without_error = QuickAndSlow.aim(~minimum=40, "names without an error");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=160,
+    ~parts=4,
+    ~aims=[without_error],
+    "a type whose names have ended is what it is where they are written again",
+    QCheck.make(
+      ~print=
+        ({ names, ty, other, _ }: scoped_types) =>
+          fmt("%s; %s and %s", String.concat(~sep="; ", names), ty, other),
+      gen_scoped_types,
+    ),
+    ({ names, grows, ty, other }) => {
+      let within = e =>
+        String.concat(List.map(names, ~f=name => name ++ " in ")) ++ e;
+      let as_members =
+        fmt(
+          "module M = {%s; let it = fun (x : %s) -> x} in M.it",
+          String.concat(~sep="; ", names),
+          ty,
+        );
+      let errors = e => Laws.check(e).errors;
+      /* The names can have errors of their own, each time that they are written. */
+      let of_names = errors(within("1"));
+      List.iter(
+        [within(fmt("fun (x : %s) -> x", ty)), as_members],
+        ~f=scope => {
+          let more_at = expected => {
+            let all =
+              fmt("let it = (%s) in ", scope)
+              ++ within(fmt("let same : %s -> %s = it in 1", ty, expected))
+              |> errors;
+            List.filter(all, ~f=e =>
+              !List.mem(of_names, e, ~equal=String.equal)
+            );
+          };
+          let more = more_at(ty);
+          if (!List.is_empty(more) && !(grows && is_limit_error(more))) {
+            fail_prop(
+              "the same type",
+              scope,
+              String.concat(~sep="\n", more),
+            );
+          };
+          /* What has an error can be `?`, which is any type. */
+          if (List.is_empty(of_names)) {
+            QuickAndSlow.reach(without_error);
+            if (List.is_empty(more_at(other))) {
+              fail_prop("another type", scope, "accepted at " ++ other);
+            };
+          };
+        },
+      );
+      true;
+    },
+  );
+};
+
 let tests = (
   "Module equality laws",
   List.concat([
@@ -3307,5 +3428,6 @@ let tests = (
     law_no_subtyping,
     law_named_module,
     law_scopes,
+    law_type_scopes,
   ]),
 );
