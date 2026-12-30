@@ -275,6 +275,20 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
      );
 };
 
+/* An edge shared by two panes has two possible addresses. Reuse
+   the saved side when that pane is still open in this view. */
+let restore_focus = (~saved, live) =>
+  switch (List.hd(saved.ids)) {
+  | Some(id)
+      when
+        !active(live, id)
+        && Option.equal(Id.equal, live.zoom, saved.zoom)
+        && Option.is_some(pane(live, id)) =>
+    focus();
+    select(live, id);
+  | _ => live
+  };
+
 /* Undo can restore a caret outside the module that is open now. */
 let keep_zoom = (s, whole: CellEditor.Model.t) =>
   switch (s.zoom) {

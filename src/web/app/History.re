@@ -44,7 +44,7 @@ module Update = {
     let merge = (live: ScratchMode.Model.t, prior: ScratchMode.Model.t, pack) => {
       let changed = ref(false);
       let scratchpads =
-        List.map(prior.scratchpads, ~f=old =>
+        List.mapi(prior.scratchpads, ~f=(i, old) =>
           switch (old.kind) {
           | Drv(_) => old
           | Code(code) =>
@@ -65,6 +65,9 @@ module Update = {
                        && List.is_empty(code.stack.ids)
                      ) =>
               changed := true;
+              let stack =
+                i == prior.current
+                  ? CellStack.restore_focus(~saved=code.stack, stack) : stack;
               {
                 ...old,
                 kind:

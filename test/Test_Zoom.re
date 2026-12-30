@@ -1054,6 +1054,41 @@ let autosave = () =>
     (),
   );
 
+/* Undo restores the caret just before the undone edit. At a shared
+   boundary its pane is part of that address. Keep both panes open. */
+let edge_history = (edit_b, ()) =>
+  with_slide("module M = {\n  let a = 1;\n  let b = 2\n} in M", (m, rows) => {
+    let entry = List.hd_exn(rows);
+    let (_, z) = enter(m, entry);
+    let a = List.hd_exn(entry.children).id;
+    let b = List.last_exn(entry.children).id;
+    let at_end = (m, id) => key(show(m, id), Move(End));
+    let at_a = at_end(z, a);
+    let after_a = key(at_a, Insert(" "));
+    let at_b = at_end(after_a, b);
+    let live = edit_b ? key(at_b, Insert(" ")) : at_b;
+    let before = edit_b ? at_b : at_a;
+    let check_site = (expected, actual) => {
+      visible(actual, [a, b]);
+      check(string, "program", U.text_of(expected), U.text_of(actual));
+      check(
+        bool,
+        "same program position",
+        true,
+        Poly.equal(site(expected), site(actual)),
+      );
+      check(
+        bool,
+        "same pane",
+        true,
+        CellStack.active(stack(actual), List.hd_exn(stack(expected).ids)),
+      );
+    };
+    let undone = step(live, Globals(Undo));
+    check_site(before, undone);
+    check_site(live, step(undone, Globals(Redo)));
+  });
+
 let tests = (
   "Module zoom",
   [
@@ -1102,5 +1137,15 @@ let tests = (
     test_case("complete only inside the zoom", `Quick, complete),
     test_case("remove probes only inside the zoom", `Quick, remove_probes),
     test_case("save zoom, open, close and join", `Quick, autosave),
+    test_case(
+      "undo at a's shared edge after visiting b",
+      `Quick,
+      edge_history(false),
+    ),
+    test_case(
+      "undo an edit in b after editing a",
+      `Quick,
+      edge_history(true),
+    ),
   ],
 );
