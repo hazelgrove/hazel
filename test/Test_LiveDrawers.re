@@ -1231,6 +1231,50 @@ module Replay = {
   let proof_focus = id =>
     CellEditor.Selection.Result(Theorems((id, Here())));
 
+  /* A vanished proof leaves both the selection and the next keystroke
+     in the source, whether it went away in update or in calculate. */
+  let proof_gone = change => {
+    let saved = FocusEffect.scheduled^;
+    FocusEffect.scheduled := None;
+    Exn.protect(
+      ~f=
+        () => {
+          let after = change();
+          require(
+            "no proof",
+            Id.Map.is_empty(cell(after).editor.editor.syntax.drawers.proofs),
+          );
+          expect_focus("focus after losing the proof", MainEditor, after);
+          require(
+            "restore keyboard focus to the source after drawing",
+            switch (FocusEffect.scheduled^) {
+            | Some(Editor) => true
+            | _ => false
+            },
+          );
+        },
+      ~finally=() => FocusEffect.scheduled := saved,
+    );
+  };
+
+  /* Replace the program or change scratchpads with the proof still focused. */
+  let replace_focused = (action, ()) =>
+    with_worker((calc, complete, _) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(~edited=false, two(bare("theorem a = true in 1"), bare("2")));
+      let ready = next(start, complete());
+      let id =
+        List.hd_exn(
+          Id.Map.keys(cell(ready).editor.editor.syntax.drawers.proofs),
+        );
+      let all = next(ready, Test_Undo.edit(Select(All)));
+      let focus = proof_focus(id);
+      let active = next(all, MakeActive(Scratch(Cell(focus))));
+      expect_focus("proof took focus", focus, active);
+      proof_gone(() => calc(~edited=true, Test_Undo.apply(active, action)));
+    });
+
   /* One more key can leave the old proof mounted while the worker runs.
      A timeout removes both that proof and its focus. */
   let timeout_focus = () =>
@@ -1252,12 +1296,9 @@ module Replay = {
       let focus = proof_focus(id);
       let active = next(sent, MakeActive(Scratch(Cell(focus))));
       expect_focus("pending proof took focus", focus, active);
-      let failed = next(active, List.hd_exn(receive(~timeout=true, false)));
-      require(
-        "no proof",
-        Id.Map.is_empty(cell(failed).editor.editor.syntax.drawers.proofs),
+      proof_gone(() =>
+        next(active, List.hd_exn(receive(~timeout=true, false)))
       );
-      expect_focus("focus after timeout", MainEditor, failed);
     });
 
   let proof_count = (label, expected, m) => {
@@ -1830,6 +1871,18 @@ let tests = (
         Editors(
           Scratch(CellAction(MainEditor(Perform(Probe(HideSteps))))),
         ),
+      ),
+    ),
+    Alcotest.test_case(
+      "switch slides while a proof has focus",
+      `Quick,
+      Replay.replace_focused(Replay.switch_to(1)),
+    ),
+    Alcotest.test_case(
+      "replace the theorem while its proof has focus",
+      `Quick,
+      Replay.replace_focused(
+        Editors(Scratch(CellAction(MainEditor(Perform(Insert("1")))))),
       ),
     ),
     Alcotest.test_case(

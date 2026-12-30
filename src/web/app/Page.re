@@ -564,6 +564,19 @@ module Update = {
     };
   };
 
+  /* A change of slide can remove the focused drawer during update,
+     a new result during calculate. In either case the browser loses
+     its focus when the drawer goes. Give it to the new editor. */
+  let clamp_selection = (selection, editors) => {
+    let active = Editors.Selection.clamp(~selection, editors);
+    switch (selection, active) {
+    | (Scratch(Cell(Result(_))), Scratch(Cell(MainEditor))) =>
+      Haz3lcore.FocusEffect.schedule_editor()
+    | _ => ()
+    };
+    active;
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -577,8 +590,7 @@ module Update = {
        edit or slide switch may strand it. */
     let model = {
       ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+      selection: clamp_selection(model.selection, model.editors),
     };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
@@ -632,21 +644,11 @@ module Update = {
           ~is_edited,
           model.editors,
         );
-      /* Even after the action, a new calculation can remove the drawer
-         that had focus. Use the selection that can actually be drawn. */
+      /* Only drawers can disappear during the calculation. */
       let selection =
         switch (model.selection) {
         | Scratch(Cell(Result(_))) =>
-          let active =
-            Editors.Selection.clamp(~selection=model.selection, editors);
-          /* Removing the focused editor also drops DOM focus. Restore
-             the caret once its replacement has been drawn. */
-          switch (active) {
-          | Scratch(Cell(MainEditor)) =>
-            Haz3lcore.FocusEffect.schedule_editor()
-          | _ => ()
-          };
-          active;
+          clamp_selection(model.selection, editors)
         | selection => selection
         };
       /* Compute cursor info against the POST-calculate editors: some modes

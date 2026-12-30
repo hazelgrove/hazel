@@ -601,6 +601,35 @@ async function escapeSteps(page) {
   }
 }
 
+// The new scratchpad must take keystrokes when the focused drawer disappears.
+async function leaveDrawer(page) {
+  for (const kind of ["proof", "steps"]) {
+    if (kind === "proof") {
+      await scratch(page, "theorem a = true in 1 + 2", "theorem");
+    } else {
+      await scratch(page, "1 + 2", "2");
+      const sample = page.locator(".program-value .sample").first();
+      await sample.locator(".value").filter({hasText: "3"}).first().waitFor();
+      await sample.click({button: "right"});
+      await showSteps(sample).click();
+    }
+    const drawer = page.locator("." + kind + "-drawer").first();
+    await drawer.locator(".step-output").first().waitFor();
+    await settle(page);
+    const editor = drawer.locator(".code-editor").first();
+    await focusToken(page, editor.locator(".token").first());
+    assert(await editor.evaluate(e => e.matches(".selected:focus")), kind + " has focus");
+    await page.locator("#slide-navigation select").first().hover();
+    await page.getByTitle("Add New Code Scratchpad", {exact: true}).click();
+    await settle(page);
+    const main = page.locator(".code-scroll > .code-editor").first();
+    assert(await main.evaluate(e => e.matches(".selected:focus")), kind + " gives the new scratchpad focus");
+    await page.keyboard.type("42");
+    await settle(page);
+    assert.equal((await code(page).innerText()).replaceAll(/\s|\u200b/g, ""), "42", "typing reaches the new scratchpad");
+  }
+}
+
 // Reflow the displayed code, leaving the expression, the viewport and
 // (for a proof) the distance from the end of the drawer to the next line intact.
 async function withWidths(page, area, subject, nextLine) {
@@ -971,6 +1000,8 @@ async function run(url, check) {
       await firstFit(h, true);
       await panValue(h);
       await tinyPane(h);
+      await h.page.setViewportSize({width: 900, height: 700});
+      await leaveDrawer(h.page);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, bar, widthSites, outside, duplicate} = layout;
