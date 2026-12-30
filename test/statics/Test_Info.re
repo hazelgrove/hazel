@@ -1181,6 +1181,7 @@ let binding_tests = [
           sort: Sig,
           ctx: Ctx.empty,
           ancestors: [],
+          marks: [],
         }),
         Info.InfoMPat({
           id: Id.mk(),
@@ -1189,6 +1190,7 @@ let binding_tests = [
           sort: MPat,
           ctx: Ctx.empty,
           ancestors: [],
+          marks: [],
         }),
         drv_info(),
         Info.Secondary({
