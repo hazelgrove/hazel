@@ -4186,6 +4186,15 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   };
 };
 
+/* Whether [x] is a parameter of a recursive type whose definition is being
+   read, for which its arguments will be put. */
+let is_parameter = (within: list(opened), x: TyVar.t): bool =>
+  List.exists(within, ~f=({ params, _ }) =>
+    List.concat_map(params, ~f=TPat.binders_of)
+    |> List.filter_map(~f=TPat.tyvar_of_utpat)
+    |> List.mem(_, x, ~equal=TyVar.equal)
+  );
+
 /* Substitution cannot change a constructor. A variable or an open
    reference, even one captured by a nested binder, can get its head
    from the arguments. Follow those with the demand still active. */
@@ -5273,8 +5282,9 @@ and through_module = (~rec_counter, forms, ctx, kind, members, name) =>
   | TypeStep => None
   }
 /* A step inside a path selects a value only if that value is
-   a module, or a variable can still make it one: in R(a)..J..T the
-   signature of J can be a itself, and a..T waits for the argument.
+   a module, or a parameter of the definition being read can still
+   make it one: in R(a)..J..T the signature of J can be a itself, and
+   a..T waits for the argument.
    Keep a recursive signature under its name so another projection
    can reach the same entry. */
 and path_module = (~rec_counter, forms, ctx, members, name) => {
@@ -5295,7 +5305,11 @@ and as_path_module = (~rec_counter, forms, ctx, value) => {
   let head =
     module_head(
       ~rec_counter,
-      ~on_variable=() => blocked := true,
+      ~on_variable=
+        x =>
+          if (is_parameter(forms.within, x)) {
+            blocked := true;
+          },
       ~forms,
       ctx,
       value,
@@ -5373,8 +5387,8 @@ and module_head = (~rec_counter, ~on_variable=ignore, ~forms=?, ctx, head) => {
           let+ ({ head, args, path, _ }, after) =
             recursive_instance(closed);
           (take_path(at_args(head, args), path), after);
-        | Variable(Some(_)) =>
-          on_variable();
+        | Variable(Some(x)) =>
+          on_variable(x);
           None;
         | Tuple(_)
         | NoEntries => None
