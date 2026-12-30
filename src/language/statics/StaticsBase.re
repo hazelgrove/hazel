@@ -3,7 +3,7 @@ module Info = Info;
 
 /* The terms whose info came first after a type has come to the limit of
    unfolding: while it was found, or while the infos of its parts were put
-   together. They are marked at the end (mark_endless), as an info can be
+   together. They are marked at the end (with_endless_marked), as an info can be
    replaced until then. */
 let endless: ref(list(Id.t)) = ref([]);
 let note_endless = (info: Info.t) =>

@@ -4753,10 +4753,64 @@ and uexp_to_info_map_core =
             Option.some_if(Option.is_none(Typ.dependency(ty)), ty);
           };
         };
-        let expectations = members =>
-          List.partition_tf(by_name(read(members)), ~f=((_, ty)) =>
-            Typ.hides_members(ctx, ty)
+        /* An annotated name of type Int, where the signature has (a=Int), is
+           Int in the module. Only from outside it is (a=x), as in
+           `let x : Int = 1 in (x : (a=Int))`. Lifting its pattern would take
+           a label off that the definition does not have. */
+        let lifted = {
+          let candidates =
+            switch (item.term) {
+            | ModLet(_) when Option.is_some(ctx.use_mode) =>
+              let annotated = ModuleHelpers.annotated_names(p);
+              List.filter(by_name(read(expected)), ~f=((name, ty)) =>
+                List.mem(annotated, name, ~equal=String.equal)
+                && Option.is_some(
+                     LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
+                   )
+              );
+            | _ => []
+            };
+          let scope =
+            lazy(
+              binder_info(~ctx, ~ancestors, ~is_synswitch=true, ~ana=syn, p).
+                ctx
+            );
+          List.filter_map(
+            candidates,
+            ~f=((name, ty)) => {
+              open OptUtil.Syntax;
+              let ctx = Lazy.force(scope);
+              let* own = Ctx.lookup_var(ctx, name);
+              let* () =
+                Option.some_if(!Typ.is_consistent(ctx, ty, own.typ), ());
+              let variable =
+                IdTagged.derived(
+                  ~salt="lifted-member-" ++ name,
+                  Mod.rep_id(item),
+                  Var(name): Exp.term,
+                );
+              let (info, elab, _) =
+                go(
+                  ~only_type=true,
+                  ~ctx,
+                  ~ancestors,
+                  ~ana=ty,
+                  variable,
+                  Map.empty,
+                );
+              Option.some_if(
+                Typ.is_consistent(ctx, ty, info.syn_ty),
+                (name, (elab, info.syn_ty)),
+              );
+            },
           );
+        };
+        let is_lifted = name =>
+          List.Assoc.mem(lifted, name, ~equal=String.equal);
+        let expectations = members =>
+          by_name(read(members))
+          |> List.filter(~f=((name, _)) => !is_lifted(name))
+          |> List.partition_tf(~f=((_, ty)) => Typ.hides_members(ctx, ty));
         let (guides, declared) = expectations(expected);
         let guide =
           switch (guides) {
@@ -5052,8 +5106,17 @@ and uexp_to_info_map_core =
                  identity the implementation supplied. Then even an
                  earlier sibling can use that same module's value. */
               let ty =
-                switch (entry.stands_for, ana_items) {
-                | (Some(path), Some(expected)) =>
+                switch (
+                  List.Assoc.find(
+                    lifted,
+                    TyVar.written(entry.name),
+                    ~equal=String.equal,
+                  ),
+                  entry.stands_for,
+                  ana_items,
+                ) {
+                | (Some((_, ty)), _, _) => ty
+                | (None, Some(path), Some(expected)) =>
                   ModuleHelpers.named_member(
                     ctx,
                     ~expected,
@@ -5061,7 +5124,7 @@ and uexp_to_info_map_core =
                     path,
                     entry.typ,
                   )
-                | _ => entry.typ
+                | (None, _, _) => entry.typ
                 };
               member(
                 ~label,
@@ -5095,6 +5158,23 @@ and uexp_to_info_map_core =
           f,
           {
             ...c,
+            /* After all the items that use it as it is. */
+            items:
+              c.items
+              @ List.map(lifted, ~f=((name, (elab, _))) =>
+                  IdTagged.derived(
+                    ~salt="lifted-item-" ++ name,
+                    Mod.rep_id(item),
+                    ModLet(
+                      IdTagged.derived(
+                        ~salt="lifted-pattern-" ++ name,
+                        Mod.rep_id(item),
+                        Var(name): Pat.term,
+                      ),
+                      elab,
+                    ): Mod.term,
+                  )
+                ),
             members: members @ c.members,
             checked: checked @ c.checked,
             co_ctx: f.co_ctx,
