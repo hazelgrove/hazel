@@ -1155,6 +1155,9 @@ module CheckMatrix: CheckMatrix = {
            if only one of another type. */
         let unnamed_value = rest =>
           concrete
+          /* A wildcard can reach an unwritten variant of an open sum,
+             but only a known, unseen constructor can supply a witness. */
+          && !seen_data.seen_all_ctrs
           && (Ctr.Map.length(ctrs) > 1 || !Ctr.Map.is_empty(foreign_ctrs))
             ? Some(
                 UnseenPatternList.cons_unseen(

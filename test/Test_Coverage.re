@@ -2499,6 +2499,11 @@ let tests = (
       "A hole alone can stand for a variant that reaches the wildcard",
       "module M : { let x : + ? } = { type T = + B; let x = B } in case M.x | _ => 1 end",
     ),
+    inexhaustive_witnesses(
+      "Conflicting arms before a sum with no known constructors",
+      "type T = + ? in fun x : (?, T) -> case x | (true, _) => 1 | (1, _) => 2 end",
+      [IdTagged.FreshGrammar.Pat.(tuple([bool(false), wild()]))],
+    ),
     no_errors(
       "A value passed through a sum hole reaches the arm after the named variants",
       "module M : { type T = + A + ?; let x : T } = { type T = + A + B; let x = B } in case M.x | A => 0 | _ => 1 end",
