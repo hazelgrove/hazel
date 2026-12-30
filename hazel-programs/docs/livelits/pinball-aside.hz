@@ -43,9 +43,9 @@ type Game = (x = Float, y = Float, vx = Float, vy = Float, flips = [Float], scor
 type Ball = (x = Float, y = Float, vx = Float, vy = Float) in
 # How a game is going, before its first step and after #
 type Play = + Ready + Playing(Board, Game) in
-# A finished game: when it began (milliseconds since the epoch, UTC), the #
+# A finished game: when it began (simulation or UTC milliseconds), the #
 # board, how long it lasted (seconds) and its score. The dataset is these #
-type Row = (date = Float, board = String, seconds = Float, score = Float) in
+type Row = (start_ms = Float, simulated = Bool, board = String, seconds = Float, score = Float) in
 
 let ^pinball = {
   # Pinball: ten boards as data, and one step of the game, 1/60 of a second: the flippers turned as their buttons are held, then in four small steps gravity, the walls, the bumpers, the flippers and the portals, then the drain. One module: in hazeljs a call into another module costs the build seconds. Round two (ticket 805): chambers with flippers of their own, portals that hold the ball a moment, a ball save, a launch from soft to full; round three: bumpers that ride tracks; round four: mezzanines over the back half (a second level), reached and left by wire ramps, lifts and holes #
@@ -330,13 +330,13 @@ let ^pinball = {
   # The model: the board; the play (Ready before the first tick, so the #
   # use's text needs no game written out); the keys (the buttons held and #
   # the plunger: held, how far pulled, the launch the next step takes); the #
-  # window's height; the strikes being drawn; and the log (the wall clock, #
+  # window's height; the strikes being drawn; and the log (the game clock, #
   # when this game began, and every finished game: the dataset) #
   # (^ticket(1002)) and the robot: on or off, and its plan, kept across steps #
   # (the buttons it holds, for how many more steps, and the launch it pulls) #
   type Keys = (left = Bool, right = Bool, pulling = Bool, pull = Float, launch = Float, bot = Bool, hold = Float, bl = Bool, br = Bool, bpull = Float, hist = Bool);
   type Strike = (Float, Float, Float, Float, Float);
-  type Log = (clock = Float, started = Float, history = [Row]);
+  type Log = (clock = Float, started = Float, simulated = Bool, history = [Row]);
   # The game's state, foreign data; the model is the ref to it #
   type Model = ForeignRef;
   type State = (board = Float, play = Play, keys = Keys, win_h = Float, strikes = [Strike], log = Log);
@@ -355,7 +355,7 @@ let ^pinball = {
   let fresh : (Float, Float, Log) -> State = fun (i, wh, log) ->
     (board = i, play = Ready, keys = no_keys, win_h = wh, strikes = [], log = log);
   # init allocates the state #
-  let init = foreign_new(fresh(0., 0., (clock = 0., started = 0., history = [])));
+  let init = foreign_new(fresh(0., 0., (clock = 0., started = 0., simulated = true, history = [])));
   let with_play : (State, Play, [Strike], Log) -> State = fun (m, p, ss, log) ->
     (board = m.board, play = p, keys = m.keys, win_h = m.win_h, strikes = ss, log = log);
   let with_keys : (State, Keys) -> State = fun (m, k) ->
@@ -454,7 +454,7 @@ let ^pinball = {
   # the row a game makes when it ends, or when it is left for a new one; #
   # a finished one was recorded when it ended #
   let game_row : (State, Board, Game) -> Row = fun (m, bo, g) ->
-    (date = m.log.started, board = bo.name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
+    (start_ms = m.log.started, simulated = m.log.simulated, board = bo.name, seconds = (m.log.clock -. m.log.started) /. 1000., score = g.score);
   let count_rows : [Row] -> Float = fun rs -> case rs | [] => 0. | _ :: rest => 1. +. count_rows(rest) end;
   # ---- 📜 make history (Matthew, 2026-12-11: "the goal isn't to win, it's #
   # to create a history quickly"): no flipper is ever pressed, every ball #
@@ -470,24 +470,28 @@ let ^pinball = {
       (let next = (if m.board >=. 9. then 0. else m.board +. 1.) in
        # Normal play already logged a game that was over when history started. #
        let history = if g.over then m.log.history else
-         (date = m.log.started, board = bo.name, seconds = g2.t /. 60., score = g2.score) :: m.log.history in
-       with_keys(fresh(next, m.win_h, (clock = now, started = now, history = history)), m.keys))
-    else with_play(m, Playing(bo, g2), [], (clock = now, started = m.log.started, history = m.log.history));
-  # One frame, at wall-clock time `now` (milliseconds since the epoch): a #
-  # game starts at its first frame; one that ends adds its row #
-  let tick : (State, Float) -> State = fun (m, now) ->
+         (start_ms = m.log.started, simulated = m.log.simulated, board = bo.name, seconds = g2.t /. 60., score = g2.score) :: m.log.history in
+       with_keys(fresh(next, m.win_h, (clock = now, started = now, simulated = m.log.simulated, history = history)), m.keys))
+    else with_play(m, Playing(bo, g2), [], (clock = now, started = m.log.started, simulated = m.log.simulated, history = m.log.history));
+  # The first frame sets the time base. A manual game stays on its #
+  # simulation clock even if a later tick supplies a UTC timestamp. #
+  let tick : (State, Float, Bool) -> State = fun (m, time_ms, manual) ->
     let k = m.keys in
     case m.play
-    | Ready => (let bo = board(m.board) in with_play(m, Playing(bo, start(bo)), m.strikes, (clock = now, started = now, history = m.log.history)))
+    | Ready =>
+      let bo = board(m.board) in
+      let now = if manual && !m.log.simulated then 0. else time_ms in
+      with_play(m, Playing(bo, start(bo)), m.strikes, (clock = now, started = now, simulated = manual, history = m.log.history))
     | Playing(bo, g) =>
+      let now = if m.log.simulated && !manual then m.log.clock +. 1000. /. 60. else time_ms in
       if k.hist then history_tick(m, bo, g, now) else
-      if g.over then with_play(m, m.play, m.strikes, (clock = now, started = m.log.started, history = m.log.history)) else
+      if g.over then with_play(m, m.play, m.strikes, (clock = now, started = m.log.started, simulated = m.log.simulated, history = m.log.history)) else
       # (^ticket(1002)) with the robot on, it holds the buttons #
       let (bl, br, launch, k) = (if k.bot then bot_choose(m.board, bo, g, k) else (k.left, k.right, k.launch, k)) in
       let g2 = step(bo, g, bl, br, launch) in
       let ended = g2.over in
-      let row = (date = m.log.started, board = bo.name, seconds = (now -. m.log.started) /. 1000., score = g2.score) in
-      let log = (clock = now, started = m.log.started, history = (if ended then row :: m.log.history else m.log.history)) in
+      let row = (start_ms = m.log.started, simulated = m.log.simulated, board = bo.name, seconds = (now -. m.log.started) /. 1000., score = g2.score) in
+      let log = (clock = now, started = m.log.started, simulated = m.log.simulated, history = (if ended then row :: m.log.history else m.log.history)) in
       let keys = (left = k.left, right = k.right, pulling = k.pulling,
                   pull = (if k.pulling then (if k.pull >=. 98. then 100. else k.pull +. 2.) else k.pull), launch = 0.,
                   bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull, hist = k.hist) in
@@ -497,12 +501,12 @@ let ^pinball = {
   # The editor does not run a livelit's subscriptions, so the table #
   # steps when asked: n frames of 1/60 s each #
   let frames : (State, Float) -> State = fun (m, n) ->
-    if n <=. 0. then m else frames(tick(m, m.log.clock +. 1000. /. 60.), n -. 1.);
+    if n <=. 0. then m else frames(tick(m, m.log.clock +. 1000. /. 60., true), n -. 1.);
   # one step of the state, pure: no command, no store #
   let step_state : State -> Action -> State = fun m : State -> fun a : Action -> (
     let k = m.keys in
     case a
-    | Tick(now) => tick(m, now)
+    | Tick(now) => tick(m, now, false)
     | KeyDown(key) =>
       with_keys(m, (left = k.left || is_left(key), right = k.right || is_right(key),
                     pulling = k.pulling || is_plunger(key), pull = k.pull, launch = k.launch,
@@ -515,7 +519,7 @@ let ^pinball = {
                     bot = k.bot, hold = k.hold, bl = k.bl, br = k.br, bpull = k.bpull, hist = k.hist))
     | NewGame(i) =>
       let history = (case m.play | Playing(bo, g) => (if g.over then m.log.history else game_row(m, bo, g) :: m.log.history) | Ready => m.log.history end) in
-      with_keys(fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, history = history)), bot_keys(k.bot))
+      with_keys(fresh(i, m.win_h, (clock = m.log.clock, started = m.log.clock, simulated = m.log.simulated, history = history)), bot_keys(k.bot))
     | Resize(_, h) => with_win(m, h)
     | Robot => with_keys(m, bot_keys(!k.bot))
     | History => with_keys(m, (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = !k.hist))
@@ -756,7 +760,7 @@ let ^pinball = {
 # A table. Its model is the ref init answered: the id foreign_new #
 # allocated, and the state as of then. The editor keeps the live state #
 # under that id; this text does not change as the game is played #
-let score = ^^livelit(^pinball(ForeignRef("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., history = []))))) in
+let score = ^^livelit(^pinball(ForeignRef("ff059afa-aed8-45b5-9ed9-f64d9a2f9efc", (board = 0., play = Ready, keys = (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = false, hold = 0., bl = false, br = false, bpull = 0., hist = false), win_h = 0., strikes = [], log = (clock = 0., started = 0., simulated = true, history = []))))) in
 
 # A query: the current game and every finished game, at most 2 seconds #
 # stale. q is the query, not the data: q.history and q.current below #
@@ -764,8 +768,7 @@ let score = ^^livelit(^pinball(ForeignRef("5f0c2a9e-6b1d-4c37-9a8e-2d41b7c3e994"
 let q = score(2.) in
 
 # ---- The dataset, shown: a table of finished games, newest first, its #
-# dates in the time zone its switch picks. The zone is the table's own #
-# state (its model), not the data's: the dataset keeps UTC #
+# manual starts in simulation time. Only UTC starts change with the zone. #
 type Zone = + Cambridge + AnnArbor + Boulder + California in
 
 let ^history = {
@@ -818,16 +821,14 @@ let ^history = {
       let starts = sunday((y, 3, 2)) * 86400 + 7200 - std * 3600 in
       let ends = sunday((y, 11, 1)) * 86400 + 7200 - (std + 1) * 3600 in
       (if t >= starts && t < ends then ((std + 1) * 3600, dname) else (std * 3600, sname)) in
-    # each zone by name, so a zone added to Zone must say its rules here #
-    case z
-    | Cambridge =>
+    # Use the same equality as the zone buttons. A zone read from #
+    # foreign storage can carry a cast that blocks a case match. #
+    if z == AnnArbor then us((0 - 5, "EST", "EDT")) else
+    if z == Boulder then us((0 - 7, "MST", "MDT")) else
+    if z == California then us((0 - 8, "PST", "PDT")) else
       let starts = sunday((y, 3, 0)) * 86400 + 3600 in
       let ends = sunday((y, 10, 0)) * 86400 + 3600 in
-      (if t >= starts && t < ends then (3600, "BST") else (0, "GMT"))
-    | AnnArbor => us((0 - 5, "EST", "EDT"))
-    | Boulder => us((0 - 7, "MST", "MDT"))
-    | California => us((0 - 8, "PST", "PDT"))
-    end;
+      (if t >= starts && t < ends then (3600, "BST") else (0, "GMT"));
   let pad2 : Int -> String = fun n -> if n < 10 then "0" ++ string_of_int(n) else string_of_int(n);
   # a moment (milliseconds since the epoch) as a date in a zone #
   let date_in : (Zone, Float) -> String = fun (z, ms) ->
@@ -851,7 +852,7 @@ let ^history = {
   let shown : ([Row], Int) -> [Row] = fun (rs, n) ->
     case rs | [] => [] | r :: rest => if n <= 0 then [] else r :: shown((rest, n - 1)) end;
   let row_html = fun (z, r) : (Zone, Row) ->
-    Tr([], [cell((date_in((z, r.date)), "left")), cell((r.board, "left")),
+    Tr([], [cell(((if r.simulated then "Sim +" ++ duration(r.start_ms /. 1000.) else date_in((z, r.start_ms))), "left")), cell((r.board, "left")),
                  cell((duration(r.seconds), "right")), cell((string_of_int(int_of_float(r.score)), "right"))]);
   let table = fun (z, rows) : (Zone, [Row]) ->
     Div([Width("72ch"), Height("10lh"), Style([("max-height", "100%"), ("overflow", "auto"), ("display", "flex"), ("flex-direction", "column"), ("gap", "0.5em"), ("font-family", "system-ui, sans-serif")])], [

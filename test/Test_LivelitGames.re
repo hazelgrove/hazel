@@ -200,20 +200,6 @@ let history = () => {
     );
   };
   check_zone("Boulder");
-  let (model, _) =
-    UserLivelitEval.update_effects(
-      value,
-      model,
-      action("AnnArbor", None, action_t),
-    )
-    |> require_ok;
-  check(
-    string,
-    "zone reference survives update",
-    zone,
-    ref_id(field(model, "zone")),
-  );
-  check_zone("AnnArbor");
   let (rows, _) =
     UserLivelitEval.of_splice_ref(field(model, "rows")) |> Option.value_exn;
   let called = ref(false);
@@ -230,7 +216,7 @@ let history = () => {
           ctr(
             "Val",
             Test_Evaluator_Prelude.parse_and_evaluate(
-              {|[(date = 0., board = "Test board", seconds = 2., score = 123.)]|},
+              {|[(start_ms = 65000., simulated = true, board = "Test board", seconds = 2., score = 123.), (start_ms = 1704067200000., simulated = false, board = "UTC board", seconds = 5., score = 2.)]|},
             ),
           ),
         ),
@@ -239,20 +225,50 @@ let history = () => {
     editor: (_, _) => Error("unexpected editor"),
     result_view: (_, _) => Error("unexpected result view"),
   };
-  let html =
-    UserLivelitEval.view(~handlers, ~use=Util.Id.mk(), value, model)
-    |> require_ok;
-  check(bool, "requested rows", true, called^);
-  check(
-    bool,
-    "rendered the supplied row",
-    true,
-    String.is_substring(Test_HazelDOM.draw(html), ~substring="Test board"),
+  let check_rows = (model, calendar) => {
+    called := false;
+    let html =
+      UserLivelitEval.view(~handlers, ~use=Util.Id.mk(), value, model)
+      |> require_ok;
+    check(bool, "requested rows", true, called^);
+    let drawn = Test_HazelDOM.draw(html);
+    List.iter(["Test board", "Sim +1:05", calendar], ~f=substring =>
+      check(bool, substring, true, String.is_substring(drawn, ~substring))
+    );
+    check(
+      bool,
+      "no invalid cells",
+      false,
+      String.is_substring(drawn, ~substring="hazel-dom-error"),
+    );
+  };
+  check_rows(model, "2023-12-31 17:00 MST");
+  List.iter(
+    [
+      ("AnnArbor", "2023-12-31 19:00 EST"),
+      ("California", "2023-12-31 16:00 PST"),
+      ("Cambridge", "2024-01-01 00:00 GMT"),
+    ],
+    ~f=((name, calendar)) => {
+      let (updated, _) =
+        UserLivelitEval.update_effects(
+          value,
+          model,
+          action(name, None, action_t),
+        )
+        |> require_ok;
+      check(
+        string,
+        "zone reference survives update",
+        zone,
+        ref_id(field(updated, "zone")),
+      );
+      check_zone(name);
+      check_rows(updated, calendar);
+    },
   );
 };
 
-/* Run init, then each action's update in order (each must change what
-   the store holds under init's ref, and answer that ref), then the view. */
 /* Put the last ball below the drain. Both normal play and Make History
    then finish deterministically without playing thousands of frames. */
 let check_finished_game = (value, model, id, action_t) => {
@@ -264,10 +280,13 @@ let check_finished_game = (value, model, id, action_t) => {
         List.map(items, ~f=e =>
           switch (TupleEntry.label_status(e)) {
           | Named(k) when String.equal(k, key) => TupleEntry.map(f, e)
-          | _ => e
+          | Named(_)
+          | NoLabel
+          | UnknownLabel => e
           }
         ),
       )
+    /* Only tuples have named entries to edit. */
     | _ => fail("expected record containing " ++ key)
     };
   let drain = () => {
@@ -289,6 +308,7 @@ let check_finished_game = (value, model, id, action_t) => {
               ),
             ]),
           )
+        /* Only Playing(board, game) has a ball to drain. */
         | _ => fail("expected a running game")
         }
       );
@@ -305,11 +325,25 @@ let check_finished_game = (value, model, id, action_t) => {
     switch (Exp.term_of(rows())) {
     | ListLit((items, _)) =>
       check(int, "finished games", n, List.length(items))
+    /* The stored history is an evaluated list, so its length is known. */
     | _ => fail("expected history list")
+    };
+  let newest_is_simulated = expected =>
+    switch (Exp.term_of(rows())) {
+    | ListLit(([first, ..._], _)) =>
+      check(
+        Test_Evaluator_Prelude.dhexp_typ,
+        "start time base",
+        F.bool(expected),
+        field(first, "simulated"),
+      )
+    /* The row is available only after the update has logged a finish. */
+    | _ => fail("expected a finished game")
     };
   drain();
   frame();
   count(1);
+  newest_is_simulated(false);
   let first = rows();
   send(action("History", None, action_t));
   frame();
@@ -329,8 +363,15 @@ let check_finished_game = (value, model, id, action_t) => {
   drain();
   frame();
   count(2);
+  newest_is_simulated(true);
+  frame();
+  send(action("NewGame", Some((F.float(0.), T.float())), action_t));
+  count(3);
+  newest_is_simulated(true);
 };
 
+/* Run init, then each action's update in order (each must change what
+   the store holds under init's ref, and answer that ref), then the view. */
 let play = (~file: string, ~name: string, ~actions, ()) => {
   let (value, action_t, compiled) = definition(read(file), name);
   let model =
