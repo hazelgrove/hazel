@@ -548,43 +548,62 @@ let kids_namespace = (~encoding=?, ns: namespace, tag: string): parent =>
 let patch = (previous, current, el) =>
   Node.Patch.apply_js_of_ocaml(Node.Patch.create(~previous, ~current), el);
 
-/* Walk backwards from the end, then from the row in use. Moving even
-   temporarily commits the browser's pending edit and collapses ranges.
-   An editing host can be outside this list, with its selection inside.
-   If focus and selection are in different rows, only the focused row is pinned. */
-let order_rows = (parent, rows) => {
+/* An editing host can be outside this list. Keep the whole selected
+   interval and the active row if their relative order survives. Otherwise
+   the active row takes priority over the anchor. */
+let pinned_rows = (parent, rows) => {
   open Js_of_ocaml;
   let inside = node =>
     List.find(rows, ~f=el => Js.to_bool(el##contains(node)));
-  let pinned =
-    switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
-    | Some(active) => inside((active :> Js.t(Dom.node)))
-    | None => None
-    };
-  let pinned =
-    Option.first_some(
-      pinned,
-      {
-        let* selection =
-          HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
-        inside(HazelDOMEvent.get(selection, "anchorNode"));
-      },
+  let active =
+    Option.bind(Js.Opt.to_option(Dom_html.document##.activeElement), ~f=el =>
+      inside((el :> Js.t(Dom.node)))
     );
-  ignore(
-    List.fold_right(
-      rows,
-      ~init=Js.null,
-      ~f=(el, next) => {
-        if (!Option.exists(pinned, ~f=phys_equal(el))
-            && !(
-                 phys_equal(el##.parentNode, Js.some(parent))
-                 && phys_equal(el##.nextSibling, next)
-               )) {
-          ignore(parent##insertBefore(el, next));
-        };
-        Js.some(el);
-      },
-    ),
+  let selection: option(Js.opt(Js.t(Dom_html.selection))) =
+    HazelDOMEvent.call(Dom_html.document, "getSelection", [||]);
+  let range = {
+    let* s = Option.bind(selection, ~f=Js.Opt.to_option);
+    let+ anchor = Js.Opt.to_option(s##.anchorNode);
+    (s, anchor);
+  };
+  switch (range) {
+  | None => Option.to_list(active)
+  | Some((s, anchor)) =>
+    let keep = el =>
+      Option.exists(active, ~f=phys_equal(el))
+      || Js.to_bool(el##contains(anchor))
+      || Js.to_bool(s##containsNode(el, Js._true));
+    let pins = List.filter(rows, ~f=keep);
+    let old =
+      List.filter(Dom.list_of_nodeList(parent##.childNodes), ~f=keep);
+    List.equal(phys_equal, old, pins)
+      ? pins : Option.to_list(Option.first_some(active, inside(anchor)));
+  };
+};
+
+/* Walk backwards, inserting between the fixed rows without detaching
+   them even temporarily: removal commits edits and collapses ranges. */
+let order_rows = (parent, rows) => {
+  Js_of_ocaml.(
+    ignore(
+      List.fold_right(
+        rows,
+        ~init=(Js.null, List.rev(pinned_rows(parent, rows))),
+        ~f=(el, (next, pins)) =>
+        switch (pins) {
+        | [last, ...rest] when phys_equal(last, el) => (Js.some(el), rest)
+        /* A movable row can already be in place. */
+        | _ =>
+          if (!(
+                phys_equal(el##.parentNode, Js.some(parent))
+                && phys_equal(el##.nextSibling, next)
+              )) {
+            ignore(parent##insertBefore(el, next));
+          };
+          (Js.some(el), pins);
+        }
+      ),
+    )
   );
 };
 

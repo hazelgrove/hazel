@@ -673,7 +673,13 @@ let with_page = f => {
           removeChild(n) {
             const field = document.activeElement;
             const s = document.getSelection?.();
-            if (s && n.contains(s.anchorNode)) s.setBaseAndExtent(this,0,this,0);
+            n.detached = true;
+            if (s) for (const end of ["anchor","focus"]) {
+              if (n.contains(s[end+"Node"])) {
+                s[end+"Node"]=this;
+                s[end+"Offset"]=this.childNodes.indexOf(n);
+              }
+            }
             if (field && n.contains(field)) {
               if (field.selectionStart !== field.selectionEnd) field.queuedSelection = true;
               field.blur();
@@ -696,6 +702,7 @@ let with_page = f => {
           },
           removeAttribute(k) { delete this[k]; }
         };
+        el.childNodes.item = i => el.childNodes[i];
         if (["INPUT", "TEXTAREA"].includes(tagName.toUpperCase())) {
           let value = "";
           Object.defineProperty(el, "value", {
@@ -3712,13 +3719,142 @@ let keyed_laws = {
     let* n = int_range(2, 15);
     pair(shuffle_list(List.range(0, n)), int_bound(n - 1));
   };
+  let editable = order => {
+    let app = FormHistory.app;
+    let row = i => {
+      let text = app("Text", Exp.string("abcdef"));
+      Exp.tuple([
+        Exp.string(key(i)),
+        app("Span", Exp.tuple([list([]), list([text])])),
+      ]);
+    };
+    HazelDOM.render(
+      ignore_msgs,
+      app(
+        "Keyed",
+        Exp.tuple([
+          Exp.string("div"),
+          list([]),
+          list(List.map(order, ~f=row)),
+        ]),
+      ),
+    );
+  };
+  let select = (root, a, b, f) => {
+    let text = i => child(child(root, i), 0);
+    let selection =
+      Js.Unsafe.obj([|
+        ("anchorNode", text(a)),
+        ("anchorOffset", Js.Unsafe.inject(1)),
+        ("focusNode", text(b)),
+        ("focusOffset", Js.Unsafe.inject(2)),
+        (
+          "containsNode",
+          Js.Unsafe.pure_js_expr(
+            {|(function(row, partial) {
+        if (!partial || !row.parentNode) return false;
+        const rows=row.parentNode.childNodes;
+        const a=rows.indexOf(this.anchorNode.parentNode), b=rows.indexOf(this.focusNode.parentNode);
+        return Math.min(a,b)<=rows.indexOf(row) && rows.indexOf(row)<=Math.max(a,b);
+      })|},
+          ),
+        ),
+      |]);
+    let host = Node.to_dom_js_of_ocaml(Node.div([]));
+    let _: unit =
+      Js.Unsafe.meth_call(host, "appendChild", [|Js.Unsafe.inject(root)|]);
+    Js.Unsafe.set(host, "isContentEditable", Js._true);
+    Js.Unsafe.set(FakePage.document(), "activeElement", host);
+    FakePage.with_props(
+      FakePage.document(),
+      [
+        ("getSelection", Js.Unsafe.inject(Js.wrap_callback(() => selection))),
+      ],
+      () =>
+      f(selection)
+    );
+  };
+  /* In order, the whole selected interval stays attached. Otherwise the anchor stays. */
+  let selected_rows = ((order, a, b)) =>
+    with_page(() => {
+      let n = List.length(order);
+      let previous = editable(List.range(0, n));
+      let root = Node.to_dom_js_of_ocaml(previous);
+      let old = Array.init(n, ~f=child(root, _));
+      let interval =
+        List.filter(order, ~f=i => min(a, b) <= i && i <= max(a, b));
+      let compatible = List.is_sorted(interval, ~compare=Int.compare);
+      select(
+        root,
+        a,
+        b,
+        selection => {
+          let patch = Node.Patch.create(~previous, ~current=editable(order));
+          let next = Node.Patch.apply_js_of_ocaml(patch, root);
+          List.iteri(order, ~f=(i, k) =>
+            check(
+              bool,
+              "row order",
+              true,
+              phys_equal(old[k], child(next, i)),
+            )
+          );
+          List.iter(compatible ? interval : [a], ~f=k =>
+            check(
+              bool,
+              "row stayed attached",
+              false,
+              Js.to_bool(Js.Unsafe.get(old[k], "detached")),
+            )
+          );
+          let endpoint = (name, i, offset) => {
+            check(
+              bool,
+              name,
+              true,
+              phys_equal(
+                child(old[i], 0),
+                Js.Unsafe.get(selection, Js.string(name ++ "Node")),
+              ),
+            );
+            check(
+              int,
+              name,
+              offset,
+              Js.Unsafe.get(selection, Js.string(name ++ "Offset")),
+            );
+          };
+          endpoint("anchor", a, 1);
+          if (compatible) {
+            endpoint("focus", b, 2);
+          };
+          true;
+        },
+      );
+    });
+  let selections = {
+    open QCheck.Gen;
+    let* (order, a) = cases;
+    let+ b = int_bound(List.length(order) - 1);
+    (order, a, b);
+  };
   QuickAndSlow.law(
-    ~quick=40,
-    ~count=300,
-    "every permutation keeps identity, text and focus and commits once on blur",
-    QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
-    reordering,
+    ~quick=15,
+    ~count=200,
+    "a permutation preserving selected row order keeps the whole range, otherwise its anchor",
+    QCheck.make(
+      ~print=QCheck.Print.(triple(list(int), int, int)),
+      selections,
+    ),
+    selected_rows,
   )
+  @ QuickAndSlow.law(
+      ~quick=40,
+      ~count=300,
+      "every permutation keeps identity, text and focus and commits once on blur",
+      QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
+      reordering,
+    )
   @ [
     /* Chromium fires change then blur on removal. Before the listener
        repair only the old OnChange reached Hazel (101 in this view). */
@@ -3741,91 +3877,8 @@ let keyed_laws = {
         messages("no commit or blur for the deleted row", []);
       })
     ),
-    test_case(
-      "an editable row keeps both ends of a backwards selection", `Quick, () =>
-      with_page(() => {
-        let row = {|Span([], [Text("abcdef")])|};
-        let view = (a, b) =>
-          HazelDOM.render(
-            ignore_msgs,
-            Test_Evaluator_Prelude.parse_and_evaluate(
-              {|Keyed("div",[],[("|}
-              ++ a
-              ++ {|",|}
-              ++ row
-              ++ {|),("|}
-              ++ b
-              ++ {|",|}
-              ++ row
-              ++ ")])",
-            ),
-          );
-        let previous = view("a", "b");
-        let root = Node.to_dom_js_of_ocaml(previous);
-        let field = child(root, 1);
-        let text = child(field, 0);
-        let selection =
-          Js.Unsafe.pure_js_expr(
-            {|({setBaseAndExtent(a,i,f,j) {
-          this.anchorNode=a; this.anchorOffset=i; this.focusNode=f; this.focusOffset=j;
-        }})|},
-          );
-        let _: unit =
-          Js.Unsafe.meth_call(
-            selection,
-            "setBaseAndExtent",
-            [|text, Js.Unsafe.inject(4), text, Js.Unsafe.inject(1)|],
-          );
-        let host = Node.to_dom_js_of_ocaml(Node.div([]));
-        let _: unit =
-          Js.Unsafe.meth_call(
-            host,
-            "appendChild",
-            [|Js.Unsafe.inject(root)|],
-          );
-        Js.Unsafe.set(host, "isContentEditable", Js._true);
-        Js.Unsafe.set(FakePage.document(), "activeElement", host);
-        FakePage.with_props(
-          FakePage.document(),
-          [
-            (
-              "getSelection",
-              Js.Unsafe.inject(Js.wrap_callback(() => selection)),
-            ),
-          ],
-          () => {
-            let patch =
-              Node.Patch.create(~previous, ~current=view("b", "a"));
-            let next = Node.Patch.apply_js_of_ocaml(patch, root);
-            check(
-              bool,
-              "same text node",
-              true,
-              phys_equal(text, child(child(next, 0), 0)),
-            );
-            List.iter(
-              [("anchor", 4), ("focus", 1)],
-              ~f=((name, offset)) => {
-                check(
-                  bool,
-                  name,
-                  true,
-                  phys_equal(
-                    text,
-                    Js.Unsafe.get(selection, Js.string(name ++ "Node")),
-                  ),
-                );
-                check(
-                  int,
-                  name,
-                  offset,
-                  Js.Unsafe.get(selection, Js.string(name ++ "Offset")),
-                );
-              },
-            );
-          },
-        );
-      })
+    test_case("moving c before a and b preserves their selection", `Quick, () =>
+      ignore(selected_rows(([2, 0, 1], 0, 1)))
     ),
     test_case("a swap keeps focus on either field", `Quick, () =>
       List.iter([0, 1], ~f=i => ignore(reordering(([1, 0], i))))
