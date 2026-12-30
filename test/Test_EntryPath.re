@@ -266,34 +266,60 @@ let sequence_caret = () =>
     },
   );
 
+let check_owners = (s, expected) => {
+  let source = seg(s);
+  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let rows = Outline.build(Outline.create(), source);
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let marks =
+    request(
+      ~syntax,
+      ~paths,
+      ~statics=statics(source),
+      ~evaluation=Eval.Model.init,
+      Tree.empty,
+    );
+  check(
+    list(int),
+    s ++ " in " ++ show(rows),
+    expected,
+    List.map(flatten(rows), ~f=Tree.errors(marks, ~folded=false)),
+  );
+};
 /* The two operands of a sequence are part of the same surrounding
    definition. Only the expression before the semicolon is a statement. */
 let owners = () => {
-  let counts = (s, expected) => {
-    let source = seg(s);
-    let syntax = CachedSyntax.init(Zipper.unzip(source));
-    let rows = Outline.build(Outline.create(), source);
-    let paths = EntryPath.update(EntryPath.empty, rows);
-    let marks =
-      request(
-        ~syntax,
-        ~paths,
-        ~statics=statics(source),
-        ~evaluation=Eval.Model.init,
-        Tree.empty,
-      );
-    check(
-      list(int),
-      s ++ " in " ++ show(rows),
-      expected,
-      List.map(flatten(rows), ~f=Tree.errors(marks, ~folded=false)),
-    );
-  };
-  counts("(1; 2, bad)", [1, 0]);
-  counts("(bad; 2, 3)", [0, 1]);
-  counts("(1; 2) @< Int >", [2, 0]);
-  counts("{ (1; 2) @< Int > }", [0, 2, 0]);
+  check_owners("(1; 2, bad)", [1, 0]);
+  check_owners("(bad; 2, 3)", [0, 1]);
+  check_owners("(1; 2) @< Int >", [2, 0]);
+  check_owners("{ (1; 2) @< Int > }", [0, 2, 0]);
 };
+/* A bad application of a sequence belongs to its binding. An unbound
+   name in the first operand belongs to the statement on that row. */
+let statement_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=40,
+    "the statement and its containing binding have their own errors",
+    QCheck.(quad(int_bound(4), int_bound(4), bool, int_bound(99))),
+    ((n, k, reverse, value)) => {
+      let number = Int.to_string(value);
+      let application = ("(" ++ number ++ "; 2) @< Int >", [2, 0]);
+      let unbound = ("(bad; " ++ number ++ ")", [0, 1]);
+      let padding = n => List.init(n, ~f=_ => (number, [0]));
+      let (first, last) =
+        reverse ? (application, unbound) : (unbound, application);
+      let bindings = padding(n) @ [first, ...padding(k)] @ [last];
+      let text =
+        List.mapi(bindings, ~f=(i, (body, _)) =>
+          "let x" ++ Int.to_string(i) ++ " = " ++ body ++ " in\n"
+        )
+        |> String.concat;
+      check_owners(text ++ number, List.concat_map(bindings, ~f=snd) @ [0]);
+      true;
+    },
+  );
+
 let parameters = () => {
   List.iter(
     ["let f(1) = 2 in f", "let f(1)(2) = 3 in f", "{ let f(1) = 2 }"],
@@ -724,5 +750,6 @@ let tests = (
       `Quick,
       inferred,
     ),
-  ],
+  ]
+  @ statement_law,
 );
