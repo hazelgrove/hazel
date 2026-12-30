@@ -96,10 +96,12 @@ module Model = {
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
+  let active_cell = model =>
+    Option.bind(cell_stack(model), ~f=s => List.hd(s.ids));
   let editor_key = model => {
     let key = slide_key(model);
     /* The requested copy may still be waiting for refresh. */
-    switch (Option.bind(cell_stack(model), ~f=s => List.hd(s.ids))) {
+    switch (active_cell(model)) {
     | None => key
     | Some(id) => key ++ "/" ++ Util.Id.to_string(id)
     };

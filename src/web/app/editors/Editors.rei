@@ -15,6 +15,7 @@ module Model: {
     t =>
     option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
+  let active_cell: t => option(Util.Id.t);
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
 };

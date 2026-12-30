@@ -980,25 +980,100 @@ let complete =
     ApplyCompletion(All),
   );
 
-/* Remove every probe in the editor and keep the very same probes outside. */
-let remove_probes = () =>
+let manuals = m => zipper(m).refractors.manuals;
+let with_probes = run =>
   with_slide(
     "let outside = 1 + 2 in\nmodule M = {\n  let a = 3\n} in\nM.a + outside",
     (m, rows) => {
     let probe = m => key(m, Probe(ToggleManual));
     let out =
       probe(key(m, Move(Point(Util.Point.mk(~row=0, ~col=16), None))));
-    let manuals = m => zipper(m).refractors.manuals;
     check(int, "outside", 1, List.length(manuals(out)));
     let (body, z) = enter(out, List.nth_exn(rows, 1));
     let both = probe(click(z, body, 1, 11));
     check(int, "outside and inside", 2, List.length(manuals(both)));
+    run(out, both, List.nth_exn(rows, 1));
+  });
+
+/* Remove every probe in the editor and keep the very same probes outside. */
+let remove_probes = () =>
+  with_probes((out, both, _) => {
     let left = key(both, Probe(RemoveAll));
     check(
       bool,
       "only the outside probe",
       true,
       Poly.equal(manuals(out), manuals(left)),
+    );
+  });
+
+/* Press the bar's button with automatic probes enabled. It sends
+   page actions as well as the command to the active editor. */
+let clear_button = m => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let m = step(m, Globals(Set(SetAutoprobe(All))));
+  let sent = ref([]);
+  let inject = Ui_effect.of_sync_fun(a => sent := [a, ...sent^]);
+  let cursor =
+    Page.Selection.get_cursor_info(
+      ~inject,
+      ~selection=m.current.selection,
+      m.current,
+    );
+  let nodes =
+    Page.View.main_view(
+      ~get_log_and=_ => (),
+      ~log_model={
+        messages: [],
+        is_playing: false,
+        current_step: 0,
+        total_steps: 0,
+        show_details: false,
+      },
+      ~inject,
+      ~cursor,
+      m.current,
+    );
+  let node = H.unsafe_convert_exn(Virtual_dom.Vdom.Node.div(nodes));
+  let button =
+    H.select_first_exn(node, ~selector="#sample-focus-bar .clear-all");
+  H.trigger(button, ~event_name="onpointerdown");
+  List.fold(List.rev(sent^), ~init=m, ~f=step);
+};
+
+let automatic = () =>
+  with_probes((with_x, both, entry) => {
+    let mode = m => m.History.Model.current.globals.settings.autoprobe_mode;
+    let all = clear_button(leave(both));
+    check(
+      bool,
+      "whole slide turns off auto probes",
+      true,
+      AutoProbe.equal(mode(all), Off),
+    );
+    check(
+      int,
+      "whole slide clears every probe",
+      0,
+      List.length(manuals(all)),
+    );
+    List.iter(
+      [both, snd(open_one(both, entry))],
+      ~f=m => {
+        let after = clear_button(m);
+        check(
+          bool,
+          "keep the automatic mode outside the view",
+          true,
+          AutoProbe.equal(mode(after), All),
+        );
+        check(
+          bool,
+          "keep only the outside manual probe",
+          true,
+          Poly.equal(manuals(with_x), manuals(after)),
+        );
+      },
     );
   });
 
@@ -1544,6 +1619,11 @@ let tests = (
       "indent before an empty body",
       `Quick,
       backspace("\n  ", false, ByChar),
+    ),
+    test_case(
+      "clearing here keeps the global automatic probes",
+      `Quick,
+      automatic,
     ),
   ],
 );

@@ -1218,6 +1218,7 @@ module View = {
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
+        ~scoped=Option.is_some(Editors.Model.active_cell(editors)),
         ~refractors=current_editor.editor.state.zipper.refractors,
         ~info_map=current_editor.statics.info_map,
         ~indicated_id,
