@@ -13,7 +13,7 @@ let eval_timeout_ms = 20000; // Evaluation timeout in ms
 type callbacks = {
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
-  on_ack: ServerMessage.reuse_predictions => unit,
+  on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
 };
 
@@ -159,10 +159,13 @@ let setup_worker_message_handler = worker => {
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        with_latest(
+          request_id,
+          latest => {
+            clear_timer(ack_timeout_id);
+            latest.callbacks.on_ack(latest.request.batch);
+          },
+        )
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
@@ -314,7 +317,7 @@ let request =
       batch: Request.batch,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
-      ~on_ack: ServerMessage.reuse_predictions => unit,
+      ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
     : unit => {

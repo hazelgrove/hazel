@@ -547,6 +547,7 @@ module View = {
         ~inject=a => inject(Prelude(a)),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
+        ~lines=true,
         model.cells.prelude,
       );
 
@@ -564,6 +565,7 @@ module View = {
         ~inject=a => inject(Lemmas(a)),
         ~result_kind=`NoTheorems,
         ~caption=CellCommon.caption("Lemmas / Scratch Space"),
+        ~lines=true,
         model.cells.lemmas,
       );
 
@@ -581,6 +583,7 @@ module View = {
         ~inject=a => inject(Theorem(a)),
         ~result_kind=`JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
+        ~lines=true,
         model.cells.theorem,
       );
 

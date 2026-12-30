@@ -187,7 +187,7 @@ let apply_plans =
                    (i, ch) =>
                      switch (List.nth(child_plans, i)) {
                      | Some(Fix) =>
-                       Indentation.fix_indentation_in_segment(
+                       Indentation.fix_leading_indentation(
                          Lazy.force(indent_map),
                          ch,
                        )
@@ -328,19 +328,3 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
           |> follow_comments(~before=z);
     };
   };
-
-/* Bracket an edit with the completion trigger: snapshot incomplete
-   tiles, run the edit, re-indent what it completed */
-let around =
-    (~enabled: bool, z: Zipper.t, f: Zipper.t => option(Zipper.t))
-    : option(Zipper.t) => {
-  let before = snapshot(~enabled, z);
-  f(z) |> Option.map(~f=go(~before));
-};
-
-let around_res =
-    (~enabled: bool, z: Zipper.t, f: Zipper.t => result(Zipper.t, 'e))
-    : result(Zipper.t, 'e) => {
-  let before = snapshot(~enabled, z);
-  f(z) |> Result.map(~f=go(~before));
-};

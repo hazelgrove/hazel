@@ -40,6 +40,9 @@ let of_env =
     | Some(shard) => Ok(Option.some_if(shard.count > 1, shard))
     };
 
+let has = (shard, i) =>
+  Option.for_all(shard, ~f=({ index, count }) => i % count == index);
+
 let select = ({ index, count }, suites) => {
   let (_total, kept) =
     List.fold_map(
@@ -66,17 +69,18 @@ let quote_regex = title =>
      )
   |> String.concat;
 
-/* What QCheck reads to decide which cases it draws, and how many. */
-let qcheck_variables = [
+/* What decides which cases a law draws, and how many. */
+let draw_variables = [
   "QCHECK_SEED",
   "QCHECK_LONG",
   "QCHECK_LONG_FACTOR",
   "QCHECK_COUNT",
+  "HAZEL_FRESH",
 ];
 
 let rerun_command = (~getenv, ~title, ~index) => {
   let env =
-    List.filter_map(qcheck_variables, ~f=name =>
+    List.filter_map(draw_variables, ~f=name =>
       Option.map(getenv(name), ~f=value =>
         name ++ "=" ++ Filename.quote(value) ++ " "
       )
