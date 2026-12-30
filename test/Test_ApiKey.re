@@ -157,28 +157,18 @@ let log_text = (): string => {
   log^;
 };
 
-/* What a mode's Export Submission writes to its file. The download itself
-   needs a DOM, so it fails here. */
-let submission =
-    (export: (~globals: Globals.t) => unit, model: Logged.Model.t): string => {
-  let exported = ref(None);
-  let globals: Globals.t = {
-    ...model.current.current.globals,
-    get_log_and: Log.get_and,
-    export_all: (~settings, ~instructor_mode, ~log) => {
-      let data = Export.export_all(~settings, ~instructor_mode, ~log);
-      exported := Some(Yojson.Safe.to_string(data));
-      data;
-    },
-  };
-  switch (export(~globals)) {
-  | () => ()
-  | exception exn when Option.is_none(exported^) => raise(exn)
-  | exception _ => ()
-  };
-  Option.value_exn(exported^);
+/* What Export Submission writes to its file (Page.Store.export_submission
+   calls Export.export_all with the current settings and log). */
+let submission = (model: Logged.Model.t): string => {
+  let settings = model.current.current.globals.settings;
+  Export.export_all(
+    ~settings,
+    ~instructor_mode=settings.instructor_mode,
+    ~log=log_text(),
+  )
+  |> Yojson.Safe.to_string;
 };
-let exercise_submission = submission(ExercisesMode.Update.export_submission);
+let exercise_submission = submission;
 
 let current_chat = (model: Logged.Model.t): Chat.Model.t =>
   switch (model.current.current.editors) {
@@ -377,10 +367,7 @@ let tests = (
         );
 
         check_absent("exercise submission", exercise_submission(model));
-        check_absent(
-          "tutorial submission",
-          submission(TutorialsMode.Update.export_submission, model),
-        );
+        check_absent("tutorial submission", submission(model));
         check_absent("log export", log_text());
         /* As stored: reading the log also cleans it */
         check_absent("stored log", ask_browser("log"));
