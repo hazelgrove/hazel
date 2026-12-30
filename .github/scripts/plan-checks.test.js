@@ -6,9 +6,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { latestVerdicts, planChecks, run } = require('./plan-checks.js');
 // Required here so that the one file Static checks names runs these too.
-require('./ask-ours.test.js');
 require('./choose-runner.test.js');
 require('./report-extended.test.js');
+require('./cancel-superseded.test.js');
 
 const STATIC = 'checks / Static checks';
 const FAST = 'checks / Fast checks';

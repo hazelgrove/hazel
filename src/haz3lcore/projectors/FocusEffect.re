@@ -63,6 +63,7 @@ type target =
   | Cell
   | Probe(Id.t)
   | TextArea(string, int, int, string)
+  | TextAreaEdge(string, Direction.t)
   | EditorIfMissing(Id.t)
   | Stay(Js.t(Dom_html.element));
 
@@ -83,6 +84,10 @@ let schedule_cell = (): unit => {
 
 let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
+};
+
+let schedule_textarea_edge = (id: Id.t, d: Direction.t): unit => {
+  scheduled := Some(TextAreaEdge(Id.cls(id), d));
 };
 
 let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
@@ -173,11 +178,25 @@ let execute = (): bool =>
       }
     | None => false
     };
+  | Some(TextAreaEdge(id, d)) =>
+    scheduled := None;
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
+    | Some(elem) =>
+      switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
+      | Some(textarea) =>
+        switch (d) {
+        | Left => WebUtil.TextArea.set_caret_to_start(textarea)
+        | Right => WebUtil.TextArea.set_caret_to_end(textarea)
+        };
+        true;
+      | None => false
+      }
+    | None => false
+    };
   | Some(Stay(el)) =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && !Option.exists(active, ~f=phys_equal(el))) {
+    if (JsUtil.connected(el) && !Option.exists(active, ~f=phys_equal(el))) {
       focus_no_scroll(el);
       true;
     } else {
@@ -215,6 +234,18 @@ let pressed_outside = (id: string, target): bool =>
   | None => true
   };
 
+/* A press that selected a table heading (a drag, a double-click) also takes
+   the keyboard from the editor around the table, or its Ctrl/Cmd+C would copy
+   its own selection in place of the heading. */
+let release_for_heading_copy = (target: Js.t(Dom_html.element)): unit => {
+  let selection = Js.Unsafe.meth_call(Dom_html.window, "getSelection", [||]);
+  if (Js.Opt.test(target##closest(Js.string(".table th")))
+      && !Js.to_bool(Js.Unsafe.get(selection, "isCollapsed"))) {
+    expect_blur();
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
+  };
+};
+
 /* Both a vdom drop and a press on plain text leave focus on #page; only the
    press is deliberate (it may be starting a text selection). Capture phase,
    since projectors stop pointerdown propagation. */
@@ -239,6 +270,16 @@ let install_press_tracking = (): unit => {
           };
         | None => ()
         };
+        Js._true;
+      }),
+    );
+  let _: Dom_html.event_listener_id =
+    Dom_html.addEventListenerWithOptions(
+      Dom_html.document,
+      Dom_html.Event.make("pointerup"),
+      ~capture=Js._true,
+      Dom_html.handler((evt: Js.t(Dom_html.event)) => {
+        Js.Opt.iter(evt##.target, release_for_heading_copy);
         Js._true;
       }),
     );
