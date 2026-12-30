@@ -877,6 +877,50 @@ let sequence =
     Probe(ToggleManual),
   ]);
 
+/* Wrapping a selection that ends inside the let keyword must still
+   draw a usable editor after every key, including the opening brace. */
+let wrap_keyword = (view, ()) => {
+  let text = "let y = 1 in y";
+  let zoom = Poly.equal(view, `Zoom);
+  let program = zoom ? "module M = {" ++ text ++ "} in M" : text;
+  with_slide(
+    program,
+    (m, rows) => {
+      let entry = List.hd_exn(rows);
+      let initial =
+        switch (view) {
+        | `Slide =>
+          key(m, Move(Point(Util.Point.mk(~row=0, ~col=4), None)))
+        | `Pane => click(show(m, entry.id), entry.id, 0, 4)
+        | `Zoom =>
+          let (body, z) = enter(m, entry);
+          click(z, body, 0, 4);
+        };
+      List.iter(
+        [2, 4],
+        ~f=n => {
+          let select = m => frame(m, ~shift=true, m, "ArrowLeft");
+          let selected = Fn.apply_n_times(~n, select, initial);
+          check(
+            int,
+            "the selection reached the keyword",
+            fst(site(initial)).col - n,
+            fst(site(selected)).col,
+          );
+          let after = frame(selected, ~shift=true, selected, "{");
+          let _next_frame = frame(after);
+          let wrapped = n == 2 ? "le {t } y = 1 in y" : "{let? } y = 1 in y";
+          check(
+            string,
+            "braces around the selected letters",
+            zoom ? "module M = {" ++ wrapped ++ "} in M" : wrapped,
+            U.text_of(after),
+          );
+        },
+      );
+    },
+  );
+};
 let tests = (
   "Module zoom",
   [
@@ -916,5 +960,8 @@ let tests = (
       visit_keys([select_one]),
     ),
     test_case("compare key work at the same site", `Slow, sequence),
+    test_case("wrap part of let in the slide", `Quick, wrap_keyword(`Slide)),
+    test_case("wrap part of let in a pane", `Quick, wrap_keyword(`Pane)),
+    test_case("wrap part of let while zoomed", `Quick, wrap_keyword(`Zoom)),
   ],
 );

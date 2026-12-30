@@ -501,18 +501,20 @@ let frame = m => {
     |> H.unsafe_convert_exn;
   let js = Js.Unsafe.inject;
   let ignore = js(Js.wrap_callback(() => ()));
-  (~on=".current", ~ctrl=false, m, key) => {
+  (~on=".current", ~ctrl=false, ~shift=false, m, key) => {
     sent := [];
     H.trigger(
       H.select_first_exn(
         tree,
-        ~selector=".program-cell" ++ on ++ " .code-editor",
+        ~selector=
+          List.is_empty(ids(m))
+            ? ".code-editor" : ".program-cell" ++ on ++ " .code-editor",
       ),
       ~event_name="onkeydown",
       ~extra_fields=[
         ("key", js(Js.string(key))),
         ("code", js(Js.string(key))),
-        ("shiftKey", js(Js._false)),
+        ("shiftKey", js(Js.bool(shift))),
         ("ctrlKey", js(Js.bool(ctrl))),
         ("altKey", js(Js._false)),
         ("metaKey", js(Js._false)),
