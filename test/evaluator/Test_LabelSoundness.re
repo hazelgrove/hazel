@@ -61,7 +61,7 @@
      that is known has another order, and says so. Of a value of unknown type
      only the names say where each entry goes.
    - Filling: `let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y`, with
-     `type O(t) = + N + S(t)`, gives N, and is stuck once the two holes are filled
+     `type O(t) = + N + Got(t)`, gives N, and is stuck once the two holes are filled
      with different labels. A type does not say which hole of the program it has.
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
@@ -2956,7 +2956,7 @@ let plain_program: Gen.t(string) = {
   );
 };
 
-let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
+let sums = "type O(t) = + N + Got(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
 
 /* `c` says less than `a` and `b`, which do not fit each other. */
 let lists =
@@ -3014,7 +3014,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
   };
   let* (one_hole, from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
-  let s = "S(" ++ payload ++ ")";
+  let s = "Got(" ++ payload ++ ")";
   let sum = {
     let* (type_, values, first) =
       pick([
@@ -3030,7 +3030,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
           ["Nil", "C((" ++ payload ++ ", Nil))"],
           "Nil",
         ),
-        (ty => "O(M(" ++ ty ++ "))", ["N", "S(Nil)"], "N"),
+        (ty => "O(M(" ++ ty ++ "))", ["N", "Got(Nil)"], "N"),
         (
           ty => "(O(" ++ ty ++ "), Int)",
           ["(N, 1)", "(" ++ s ++ ", 1)"],
@@ -3068,7 +3068,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
   let constructor =
     pick([
       Printf.sprintf(
-        "let f : %s -> O(%s) = S in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w(%s)",
+        "let f : %s -> O(%s) = Got in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w(%s)",
         from,
         from,
         to_,
@@ -4312,7 +4312,7 @@ let tests = (
     waits(
       "A constructor function waits for the label it is cast to",
       sums
-      ++ "let f : (a=Int) -> O((a=Int)) = S in let u : ? = f in let g : (?=Int) -> O((?=Int)) = u in let v : ? = g in v((a=1))",
+      ++ "let f : (a=Int) -> O((a=Int)) = Got in let u : ? = f in let g : (?=Int) -> O((?=Int)) = u in let v : ? = g in v((a=1))",
     ),
     waits(
       "And one that takes a type",
@@ -4324,14 +4324,14 @@ let tests = (
     gives(
       "1",
       sums
-      ++ "let f : O((?=Int)) -> Int = fun o -> case o | N => 1 | S(_) => 2 end in f(N)",
+      ++ "let f : O((?=Int)) -> Int = fun o -> case o | N => 1 | Got(_) => 2 end in f(N)",
     ),
     gives(
       "1",
       sums
       ++ "let e : E(Int, (?=Bool)) = L(1) in case e | L(n) => n | _ => 0 end",
     ),
-    gives("S", sums ++ "let g : (?=Int) -> O((?=Int)) = S in g"),
+    gives("Got", sums ++ "let g : (?=Int) -> O((?=Int)) = Got in g"),
     gives(
       "Z",
       "type H = (?=Int) in "
@@ -4380,7 +4380,7 @@ let tests = (
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
-      "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
+      "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
     ),
     /* The exception to filling */
     gives(
