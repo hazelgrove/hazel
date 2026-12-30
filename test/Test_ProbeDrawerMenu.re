@@ -55,7 +55,7 @@ let mk_ctx = (~locals, ~parents): ProbeProj.probe_ctx => {
     statics: Some(statics),
     dynamics: Some(dynamics),
     elaborated: None,
-    utility: ProjectorInfo.utility,
+    utility: ProjectorInfo.utility_shown,
   };
   {
     id: info.id,
@@ -177,7 +177,7 @@ let mk_info = (~statics, ~samples): ProjectorBase.info => {
         pinned_interval: None,
       }),
     elaborated: None,
-    utility: ProjectorInfo.utility,
+    utility: ProjectorInfo.utility_shown,
   };
 };
 
@@ -755,7 +755,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: None,
-          utility: ProjectorInfo.utility,
+          utility: ProjectorInfo.utility_shown,
         };
         let table_model = model_of_renderer("table");
         check(
