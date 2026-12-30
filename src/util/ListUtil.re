@@ -351,19 +351,6 @@ let rec remove_nth = (n: int, xs: list('a)): option(list('a)) =>
     remove_nth(n - 1, tl) |> Option.map(~f=tl' => [hd, ...tl'])
   };
 
-let map_with_history = (f: (list('y), 'x) => 'y, xs: list('x)): list('y) => {
-  let rec aux = (acc: list('y), remaining: list('x)) => {
-    switch (remaining) {
-    | [] => []
-    | [x, ...xs] =>
-      let y = f(acc, x);
-      let acc' = acc @ [y];
-      [y, ...aux(acc', xs)];
-    };
-  };
-  aux([], xs);
-};
-
 /**
  * Similar to List.for_all2 but for functions that return option(bool)
  * Returns None if any call returns None
@@ -413,6 +400,11 @@ let assoc_update = (key, f, assoc) => {
       }
     };
   go(assoc);
+};
+
+let map_keep = (f, xs) => {
+  let ys = List.map(~f, xs);
+  List.for_all2_exn(ys, xs, ~f=phys_equal) ? xs : ys;
 };
 
 let max = (cmp: ('a, 'a) => Direction.t, xs: list('a)): option('a) => {

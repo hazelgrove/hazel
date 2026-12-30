@@ -9,7 +9,7 @@ Actions secrets and in the Cloudflare dashboard.
 | What | Where it's served | Where it comes from |
 |---|---|---|
 | The main site, `hazel.org` (and `www`) | Cloudflare Pages project `hazel-org` | `hazelgrove/hazelgrove.github.io`, branch `master`, deployed as-is on every push (no build step) |
-| Branch previews, `build.hazel.org/<branch>/` | R2 bucket `hazel-build` (location hint: eastern North America) | `.github/workflows/deploy.yml`, on every push to this repo |
+| Branch previews, `build.hazel.org/<branch>/` | R2 bucket `hazel-build` (location hint: eastern North America) | `.github/workflows/deploy.yml`, on every push to this repo except to working branches (its `branches-ignore`) |
 | Old preview URLs, `hazel.org/build/<branch>/` and `hazel.org/build-pre-july2024/<branch>/` | 301 redirect to `build.hazel.org/<branch>/` | Cloudflare redirect rules (below) |
 
 ## Account and DNS

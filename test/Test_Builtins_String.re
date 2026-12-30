@@ -54,7 +54,7 @@ let as_strings = (d: BuiltinsUtil.outcome): list(string) =>
   switch (d) {
   | Some(Ok(d)) =>
     switch (DHExp.term_of(d)) {
-    | ListLit(ds) => List.map(~f=d => as_string(Some(Ok(d))), ds)
+    | ListLit((ds, _)) => List.map(~f=d => as_string(Some(Ok(d))), ds)
     | _ => failwith("expected a list result, got " ++ DHExp.show(d))
     }
   | Some(Error(_)) => failwith("builtin raised a dynamic error")
