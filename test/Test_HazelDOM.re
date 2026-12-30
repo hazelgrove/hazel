@@ -200,6 +200,19 @@ let draw = (html: DHExp.t): string =>
 
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
+  ({|Div(?,[Text("hi")])|}, "div[data-hazel-dom-error=?]('hi')"),
+  (
+    {|Div([Class("box")],Text("ok") :: ?)|},
+    "div[class=box]('ok' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?'))",
+  ),
+  (
+    {|Div([Classes(["box",?]),Style(("color","red") :: ?)],[])|},
+    "div[class=box,data-hazel-dom-error=?,style=color: red]",
+  ),
+  (
+    {|html_map(Div(Class("box") :: ?, Text("ok") :: ?), fun x -> 1)|},
+    "div[class=box,data-hazel-dom-error=?]('ok' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?'))",
+  ),
   (
     {|Details([BoolAttr("open", true)], [Summary([], [Strong([], [Text("now")])]), Time([Create("datetime", "12:00")], [Em([], [Text("noon")])])])|},
     "details[open=open](summary(strong('now')) time[datetime=12:00](em('noon')))",
@@ -2349,7 +2362,7 @@ let mapping_laws = {
       Exp.tuple([list([]), list([span(click), d])]),
     );
   };
-  /* Holes in place of some members of its lists: children, attributes,
+  /* Holes in place of some tails or members of its lists: children, attributes,
      keyed pairs, style pairs and classes, at any depth. */
   let with_holes = (d, seed) => {
     let state = Stdlib.Random.State.make([|seed|]);
@@ -2360,7 +2373,13 @@ let mapping_laws = {
           List.map(items, ~f=item =>
             Stdlib.Random.State.int(state, 4) == 0 ? Exp.empty_hole() : item
           );
-        continue(Exp.list_lit(~ty, items));
+        let list =
+          if (Stdlib.Random.State.int(state, 4) == 0) {
+            List.fold_right(items, ~init=Exp.empty_hole(), ~f=Exp.cons(~ty));
+          } else {
+            Exp.list_lit(~ty, items);
+          };
+        continue(list);
       /* Only the members of lists are replaced. */
       | _ => continue(e)
       };
@@ -2903,6 +2922,23 @@ let equal_key_tests =
   );
 
 let other_event_tests = [
+  test_case(
+    "a mapped handler before an unknown tail stays live",
+    `Quick,
+    () => {
+      let html =
+        Test_Evaluator_Prelude.parse_and_evaluate(
+          "html_map(Div(OnClick(7) :: ?, ?), fun n -> n + 1)",
+        );
+      let (sent, _, _) = dispatch(html, "click", []);
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "action",
+        [int_exp(8)],
+        sent,
+      );
+    },
+  ),
   test_case("a detached control no longer sends clicks", `Quick, () =>
     with_page(() => {
       module Node = Virtual_dom.Vdom.Node;

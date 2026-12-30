@@ -21,8 +21,9 @@ let unbox = Unboxing.read_data;
 let constructor_of = d => unbox(Variant, d);
 
 let str = d => unbox(Atom(String), d);
-/* A list literal's items; its type is not drawn. */
-let items = d => Option.map(unbox(ListLit, d), ~f=fst);
+/* A missing attribute cannot be drawn as a child on a void element. */
+let missing_attr = Attr.create("data-hazel-dom-error", "?");
+let items = d => fst(Unboxing.list_prefix(d));
 let pair = d => {
   let* parts = unbox(Tuple(2), d);
   switch (parts) {
@@ -34,9 +35,18 @@ let pair = d => {
   | _ => None
   };
 };
-let each = (read, d) => {
-  let* items = items(d);
-  Option.all(List.map(items, ~f=read));
+let each = (read, mk, d) => {
+  let (items, tail) = Unboxing.list_prefix(d);
+  let (known, bad) =
+    List.partition_map(items, ~f=x =>
+      switch (read(x)) {
+      | Some(value) => Either.First(value)
+      | None => Second()
+      }
+    );
+  let attr = mk(known);
+  Option.is_none(tail) && List.is_empty(bad)
+    ? attr : Attr.many([attr, missing_attr]);
 };
 
 /* A handler runs inside the browser's event, so past this it is dropped. */
@@ -477,13 +487,13 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
-  | Strs(mk) => Option.map(each(str, arg), ~f=mk)
+  | Strs(mk) => Some(each(str, mk, arg))
   | Pair(mk) =>
     let* (k, v) = pair(arg);
     /* Data's name goes after data-, so it too must be a name's rest. */
     let* key = named(String.equal(name, "Data") ? "data-" ++ k : k);
     allowed_attribute(key, v) ? Some(mk((k, v))) : None;
-  | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
+  | Pairs(mk) => Some(each(pair, mk, arg))
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
     flag(k, b);
@@ -561,11 +571,10 @@ let html_annotation = attrs => {
     let* (key, value) = pair(arg);
     String.equal(key, "encoding") ? Some(value) : None;
   };
-  Option.exists(items(attrs), ~f=xs =>
-    Option.exists(List.find_map(List.rev(xs), ~f=encoding), ~f=value =>
-      String.Caseless.equal(value, "text/html")
-      || String.Caseless.equal(value, "application/xhtml+xml")
-    )
+  Option.exists(
+    List.find_map(List.rev(items(attrs)), ~f=encoding), ~f=value =>
+    String.Caseless.equal(value, "text/html")
+    || String.Caseless.equal(value, "application/xhtml+xml")
   );
 };
 
@@ -816,7 +825,7 @@ let is_value_attr = (d: DHExp.t): bool =>
 
 /* The string a list of attributes gives as its Value, if any. */
 let value_in = (attrs: DHExp.t): option(string) => {
-  let* items = items(attrs);
+  let items = items(attrs);
   List.find_map(items, ~f=d =>
     switch (constructor_of(d)) {
     | Some(("Value", Some(arg))) => str(arg)
@@ -858,7 +867,7 @@ let first_match = wanted => {
    ASCII whitespace collapsed, including across adjacent text nodes. */
 let option_value = (attrs, text) => {
   let explicit = () => {
-    let* attrs = items(attrs);
+    let attrs = items(attrs);
     List.find_map(attrs, ~f=d =>
       switch (constructor_of(d)) {
       | Some(("Create", Some(arg))) =>
@@ -901,47 +910,47 @@ let rec read_elem =
           d: DHExp.t,
         )
         : option(Node.t) => {
-  let attrs_of = (~without_value=false, ~tag="", d) =>
-    Option.map(
-      items(d),
-      ~f=items => {
-        let (values, others) = List.partition_tf(items, ~f=is_value_attr);
-        List.map(
-          without_value
-          || String.Caseless.equal(tag, "input")
-          && List.exists(others, ~f=file_type)
-            ? others : others @ values,
-          ~f=render_attr(~tag, dom),
-        )
-        @ drop_target(items);
-      },
-    );
+  let attrs_of = (~without_value=false, ~tag="", d) => {
+    let (items, tail) = Unboxing.list_prefix(d);
+    let (values, others) = List.partition_tf(items, ~f=is_value_attr);
+    List.map(
+      without_value
+      || String.Caseless.equal(tag, "input")
+      && List.exists(others, ~f=file_type)
+        ? others : others @ values,
+      ~f=render_attr(~tag, dom),
+    )
+    @ drop_target(items)
+    @ (Option.is_some(tail) ? [missing_attr] : []);
+  };
   let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
     let render = render_in(dom, ~parent, ~chosen, ~label, ~key_again);
-    let+ kids = items(d);
-    if (!keyed) {
-      List.map(kids, ~f=render);
-    } else {
-      let seen = String.Hash_set.create();
-      List.map(kids, ~f=pair =>
-        switch (unbox(Tuple(2), pair)) {
-        | Some([k, child]) =>
-          switch (str(k)) {
+    let (kids, tail) = Unboxing.list_prefix(d);
+    let nodes =
+      if (!keyed) {
+        List.map(kids, ~f=render);
+      } else {
+        let seen = String.Hash_set.create();
+        List.map(kids, ~f=pair =>
+          switch (unbox(Tuple(2), pair)) {
+          | Some([k, child]) =>
+            switch (str(k)) {
+            | None => error_node(~parent, ~label)
+            /* Only the first sibling with a given key owns that key. */
+            | Some(key) when Hash_set.mem(seen, key) =>
+              key_again(key);
+              render(child);
+            | Some(key) =>
+              Hash_set.add(seen, key);
+              with_key(key, render(child));
+            }
+          /* A successfully unboxed pair always has a key and a child. */
+          | Some(_)
           | None => error_node(~parent, ~label)
-          /* Only the first sibling with a given key owns that key. */
-          | Some(key) when Hash_set.mem(seen, key) =>
-            key_again(key);
-            render(child);
-          | Some(key) =>
-            Hash_set.add(seen, key);
-            with_key(key, render(child));
           }
-        /* A successfully unboxed pair always has a key and a child. */
-        | Some(_)
-        | None => error_node(~parent, ~label)
-        }
-      );
-    };
+        );
+      };
+    Option.is_some(tail) ? nodes @ [error_node(~parent, ~label)] : nodes;
   };
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
@@ -952,16 +961,21 @@ let rec read_elem =
     Node.text(text);
   | (Break, None) => Some(Node.br())
   | (Leaf(tag), Some(arg)) =>
-    let+ attrs = attrs_of(~tag, arg);
-    Node.create(tag, ~attrs, []);
+    Some(Node.create(tag, ~attrs=attrs_of(~tag, arg), []))
   | (Parent(tag), Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
       let math = String.equal(tag, "math");
-      let+ a = attrs_of(~tag, a)
-      and+ k = kids_of(~parent=math ? MathML : Html, ~chosen, k);
-      element(math ? MathML : Html, tag, a, k);
+      let ns = math ? MathML : Html;
+      Some(
+        element(
+          ns,
+          tag,
+          attrs_of(~tag, a),
+          kids_of(~parent=ns, ~chosen, k),
+        ),
+      );
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -974,9 +988,8 @@ let rec read_elem =
     switch (parts) {
     | [a, k] =>
       let chosen = Option.map(value_in(a), ~f=first_match);
-      let+ a = attrs_of(~without_value=Option.is_some(chosen), a)
-      and+ k = kids_of(~parent=Html, ~chosen, k);
-      Node.select(~attrs=a, k);
+      let attrs = attrs_of(~without_value=Option.is_some(chosen), a);
+      Some(Node.select(~attrs, kids_of(~parent=Html, ~chosen, k)));
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -984,8 +997,8 @@ let rec read_elem =
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, s] =>
-      let+ attrs = attrs_of(a)
-      and+ s = str(s);
+      let attrs = attrs_of(a);
+      let+ s = str(s);
       Node.option(
         ~attrs=option_attrs(chosen, a, () => s, attrs),
         [Node.text(s)],
@@ -997,8 +1010,8 @@ let rec read_elem =
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, s] =>
-      let+ a = attrs_of(a)
-      and+ s = str(s);
+      let a = attrs_of(a);
+      let+ s = str(s);
       Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
@@ -1014,24 +1027,30 @@ let rec read_elem =
       let select =
         Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
       let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
-      let* attrs =
+      let attrs =
         attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
       let kids =
         kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), ~chosen);
       switch (ns, chosen) {
       | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
         let text = Stdlib.Buffer.create(32);
-        let+ nodes = kids(~label=Some(text), k);
-        element(
-          ~keyed,
-          ns,
-          tag,
-          option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
-          nodes,
+        let nodes = kids(~label=Some(text), k);
+        Some(
+          element(
+            ~keyed,
+            ns,
+            tag,
+            option_attrs(
+              chosen,
+              a,
+              () => Stdlib.Buffer.contents(text),
+              attrs,
+            ),
+            nodes,
+          ),
         );
       | (Html | MathML | Svg, _) =>
-        let+ nodes = kids(k);
-        element(~keyed, ns, tag, attrs, nodes);
+        Some(element(~keyed, ns, tag, attrs, kids(k)))
       };
     /* Tuple(3) unboxes only to three parts. */
     | _ => None

@@ -274,3 +274,19 @@ let read_data = (request: unbox_request('a), d): option('a) =>
     | IndetMatch => None
     }
   );
+
+/* Evaluation leaves a cons spine when its tail cannot be read. */
+let list_prefix = d => {
+  let rec loop = (rev, d) =>
+    switch (readable(d)) {
+    | Some({ term: Cons(x, xs, _), _ }) => loop([x, ...rev], xs)
+    | Some({ term: ListLit((xs, _)), _ }) => (
+        List.rev_append(rev, xs),
+        None,
+      )
+    /* No more items are known, even if the tail is an error. */
+    | Some(_)
+    | None => (List.rev(rev), Some(d))
+    };
+  loop([], d);
+};

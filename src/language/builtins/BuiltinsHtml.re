@@ -107,8 +107,12 @@ let map_attr = (f, d) => {
 };
 
 let map_list = (ty, map, d) => {
-  let+ (items, _) = Unboxing.read_data(ListLit, d);
-  E.list_lit(~ty, List.map(items, ~f=map));
+  let (items, tail) = Unboxing.list_prefix(d);
+  let mapped = List.map(items, ~f=map);
+  switch (tail) {
+  | None => E.list_lit(~ty, mapped)
+  | Some(d) => List.fold_right(mapped, ~init=d, ~f=E.cons(~ty))
+  };
 };
 
 /* A part that cannot be read yet, such as a hole, keeps its own call, so
@@ -130,9 +134,7 @@ let rec map_html = (f, d) => {
   let child = within("html_map", map_html, f);
   let children = map_list(ty, child);
   let node = (children, prefix, a, k) => {
-    let+ a = attrs(a)
-    and+ k = children(k);
-    E.tuple(prefix @ [a, k]);
+    Some(E.tuple(prefix @ [attrs(a), children(k)]));
   };
   let with_arg = map => {
     let* arg = arg;
@@ -142,7 +144,7 @@ let rec map_html = (f, d) => {
   switch (kind) {
   | Break => Option.is_none(arg) ? Some(ctor) : None
   | Text => Option.map(arg, ~f=call(ctor))
-  | Leaf(_) => with_arg(attrs)
+  | Leaf(_) => with_arg(a => Some(attrs(a)))
   | Parent(_)
   | Select => with_arg(binary(node(children, [])))
   | Custom => with_arg(ternary((tag, a, k) => node(children, [tag], a, k)))
@@ -157,13 +159,7 @@ let rec map_html = (f, d) => {
     let children = map_list(Fresh.Typ.prod([Fresh.Typ.string(), ty]), keyed);
     with_arg(ternary((tag, a, k) => node(children, [tag], a, k)));
   | Option
-  | TextArea =>
-    with_arg(
-      binary((a, s) => {
-        let+ a = attrs(a);
-        E.tuple([a, s]);
-      }),
-    )
+  | TextArea => with_arg(binary((a, s) => {Some(E.tuple([attrs(a), s]))}))
   };
 };
 
