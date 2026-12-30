@@ -270,7 +270,8 @@ type attr =
   /* an Int, drawn as the named attribute */
   | Num(string)
   | Strs(list(string) => Attr.t)
-  | Pair(((string, string)) => Attr.t)
+  | Url(string)
+  | Pair(string)
   | Pairs(list((string, string)) => Attr.t)
   /* (name, present) */
   | NamedFlag
@@ -294,8 +295,8 @@ let attrs: list((string, attr)) =
     ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
     ("Required", Flag(Attr.create("required", "required"))),
     ("AutoFocus", Flag(Attr.autofocus(true))),
-    ("Href", Str(s => Attr.href(s))),
-    ("Src", Str(s => Attr.create("src", s))),
+    ("Href", Url("href")),
+    ("Src", Url("src")),
     ("Title", Str(s => Attr.title(s))),
     ("Target", Str(s => Attr.create("target", s))),
     ("Type", Str(s => Attr.type_(s))),
@@ -318,10 +319,10 @@ let attrs: list((string, attr)) =
           |> Attr.create("style"),
       ),
     ),
-    ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
+    ("Data", Pair("data-")),
     ("On", General(false)),
     ("OnCustom", General(true)),
-    ("Create", Pair(((k, v)) => Attr.create(k, v))),
+    ("Create", Pair("")),
     ("BoolAttr", NamedFlag),
   ]
   @ List.map(BuiltinsADT.Event.named, ~f=((ctor, name, kind)) =>
@@ -349,21 +350,105 @@ let name_char = c =>
   || Char.equal(c, '.');
 let valid_name = (~first, ~rest, s: string): bool =>
   String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=rest);
-let valid_tag = valid_name(~first=Char.is_alpha, ~rest=name_char);
+/* A browser can execute a script element without any attributes. Exclude
+   document loaders, page-wide metadata and SVG elements that can change
+   other elements' attributes, in both Node and Keyed. */
+let valid_tag = tag =>
+  valid_name(~first=Char.is_alpha, ~rest=name_char, tag)
+  && (
+    switch (String.lowercase(tag)) {
+    | "script"
+    | "iframe"
+    | "frame"
+    | "frameset"
+    | "embed"
+    | "object"
+    | "base"
+    | "link"
+    | "meta"
+    | "style"
+    | "applet"
+    | "portal"
+    | "animate"
+    | "animatemotion"
+    | "animatetransform"
+    | "animatecolor"
+    | "set"
+    | "discard" => false
+    /* Other syntactically valid tags keep their normal rendering. */
+    | _ => true
+    }
+  );
+
+/* Permit relative references and explicit HTTP(S). Reject controls before
+   inspecting the scheme, since browsers can ignore tabs and newlines in it.
+   A colon in a path, query or fragment does not introduce a scheme. */
+let allowed_url = value => {
+  let s = String.strip(value);
+  let rec scan = i =>
+    i == String.length(s)
+    || (
+      switch (s.[i]) {
+      | '/'
+      | '?'
+      | '#' => true
+      | ':' =>
+        let scheme = String.lowercase(String.prefix(s, i));
+        String.equal(scheme, "https") || String.equal(scheme, "http");
+      /* Continue to the end of the first path component. */
+      | _ => scan(i + 1)
+      }
+    );
+  String.for_all(value, ~f=c => Char.to_int(c) >= 32) && scan(0);
+};
+
 let valid_attr_name =
   valid_name(
     ~first=
       c => Char.is_alpha(c) || Char.equal(c, '_') || Char.equal(c, ':'),
     ~rest=c => name_char(c) || Char.equal(c, ':'),
   );
-let named = (k: string): option(string) =>
-  valid_attr_name(k) ? Some(k) : None;
+/* Raw event attributes contain browser code. Hazel's typed events have
+   their own listener path. Reject embedded documents, custom upgrades and
+   URL lists here instead of interpreting those languages. */
+let named = (k: string, value: string): option(Attr.t) => {
+  let key = String.lowercase(k);
+  let allowed =
+    valid_attr_name(k)
+    && !String.is_prefix(key, ~prefix="on")
+    && (
+      switch (key) {
+      | "srcdoc"
+      | "is"
+      | "srcset"
+      | "imagesrcset"
+      | "ping" => false
+      | "href"
+      | "src"
+      | "xlink:href"
+      | "action"
+      | "formaction"
+      | "poster"
+      | "data"
+      | "background"
+      | "cite"
+      | "longdesc"
+      | "usemap"
+      | "xml:base"
+      | "codebase"
+      | "manifest" => allowed_url(value)
+      /* Other names carry ordinary attribute text. */
+      | _ => true
+      }
+    );
+  allowed ? Some(Attr.create(k, value)) : None;
+};
 
 let named_flag = arg => {
   let* parts = unbox(Tuple(2), arg);
   switch (parts) {
   | [k, b] =>
-    let+ k = Option.bind(str(k), ~f=named)
+    let+ k = str(k)
     and+ b = unbox(Atom(Bool), b);
     (k, b);
   /* Tuple(2) unboxes only to two parts. */
@@ -395,15 +480,17 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
   | Strs(mk) => Option.map(each(str, arg), ~f=mk)
-  | Pair(mk) =>
+  | Url(key) =>
+    let* value = str(arg);
+    named(key, value);
+  | Pair(prefix) =>
     let* (k, v) = pair(arg);
-    /* Data's name goes after data-, so it too must be a name's rest. */
-    let+ _ = named(String.equal(name, "Data") ? "data-" ++ k : k);
-    mk((k, v));
+    named(prefix ++ k, v);
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
-    let+ (k, b) = named_flag(arg);
-    b ? Attr.create(k, k) : Attr.empty;
+    let* (k, b) = named_flag(arg);
+    let+ attr = named(k, k);
+    b ? attr : Attr.empty;
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
   | General(custom) =>
     let* parts = unbox(Tuple(2), arg);
@@ -890,11 +977,7 @@ let rec read_elem =
           nodes,
         );
       | (Html, _) =>
-        let+ nodes =
-          kids(
-            ~label=String.Caseless.equal(tag, "script") ? None : label,
-            k,
-          );
+        let+ nodes = kids(~label, k);
         element(~keyed, ns, tag, attrs, nodes);
       | (MathML | Svg, _) =>
         let+ nodes = kids(k);

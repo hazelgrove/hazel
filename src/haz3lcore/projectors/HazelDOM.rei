@@ -44,7 +44,10 @@ let kids_namespace:
   (~attrs: Language.DHExp.t=?, namespace, string) => namespace;
 
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
-   does an element whose tag the DOM refuses. An
+   does a refused tag (including scripts, document loaders, metadata, and
+   SVG animation). Program attributes exclude raw event handlers, srcdoc,
+   is, and URL lists. URL attributes accept relative references and HTTP(S)
+   without ASCII control characters below space. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console. */
 let render: (t, DHExp.t) => Node.t;

@@ -202,6 +202,28 @@ let draw = (html: DHExp.t): string =>
 
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
+  /* Use inert marker text. Refused attributes must never get as far as a
+     DOM node, while ordinary attributes and children still render. */
+  (
+    {|Div([Create("OnClick", "marker"), BoolAttr("onfocus", true), Create("SRCDOC", "marker"), Data("onclick", "note"), Title("ok")], [Text("safe")])|},
+    "div[data-onclick=note,title=ok]('safe')",
+  ),
+  (
+    {|Node("img", [Create("ONERROR", "marker"), Src("JaVaScRiPt:marker"), Create("alt", "photo")], [])|},
+    "img[alt=photo]",
+  ),
+  (
+    {|Node("a", [Href("data:text/html,marker"), Create("HREF", " javascript:marker"), Create("xlink:href", "javascript:marker"), Create("formAction", "javascript:marker")], [Text("go")])|},
+    "a('go')",
+  ),
+  (
+    {|Div([], [Node("a", [Href("https://example.org/")], []), Img([Src("images/a.png")]), Button([Create("formaction", "/save")], [])])|},
+    "div(a[href=https://example.org/] img[src=images/a.png] button[formaction=/save])",
+  ),
+  (
+    {|Keyed("IFRAME", [], [])|},
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
+  ),
   (
     {|Details([BoolAttr("open", true)], [Summary([], [Strong([], [Text("now")])]), Time([Create("datetime", "12:00")], [Em([], [Text("noon")])])])|},
     "details[open=open](summary(strong('now')) time[datetime=12:00](em('noon')))",
@@ -328,10 +350,10 @@ let render_table: list((string, string)) = [
     {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
     "select(option{selected=false}('a') option{selected=true}('B'))",
   ),
-  /* A script is drawn but contributes no text to the option value. */
+  /* Refused script content contributes no text to the option value. */
   (
     {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")])])|},
-    "select(option{selected=false}('a') option{selected=true}('a' script('0') 'b'))",
+    "select(option{selected=false}('a') option{selected=true}('a' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'b'))",
   ),
   /* In an optgroup too. */
   (
