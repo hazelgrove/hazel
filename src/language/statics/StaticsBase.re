@@ -1934,7 +1934,12 @@ let seq_marks = (ctx: Ctx.t, m_ty: Typ.t, e_ty: Typ.t): list(Mark.t) => {
       written_size: None,
     });
   switch (norm(m_ty).term, norm(e_ty).term) {
-  | (Named("JS", [_]), Named("JS", [_]))
+  | (Named("JS", [_]), _)
+      when
+        Option.is_some(
+          Typ.meet(ctx, Typ.temp(Named("JS", [unknown])), e_ty),
+        ) =>
+    []
   | (Named("JS", [_]) | Named("ST", [_, _]), Unknown(_)) => []
   | (Named("ST", [s1, _]), Named("ST", [s2, _]))
       when Typ.fast_equal(norm(s1), norm(s2)) =>

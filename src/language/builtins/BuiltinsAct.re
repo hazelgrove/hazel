@@ -294,6 +294,11 @@ let elem = (k: kind, x: float): DHExp.t =>
   | U8
   | I32 => Fresh.Exp.int(Float.to_int(x))
   };
+/* Reduce before converting to machine integers. A JS number can lose
+   low bits even before the typed array sees a large Hazel integer. */
+let word = Bigint.of_string("4294967296");
+let half_word = Bigint.of_string("2147483648");
+let signed_word = n => Bigint.((n + half_word) % word - half_word);
 let num = (k: kind, d: DHExp.t): option(float) =>
   switch (k) {
   | F32 =>
@@ -302,11 +307,11 @@ let num = (k: kind, d: DHExp.t): option(float) =>
   | U8
   | I32 =>
     let-unbox n = (Atom(Int), d);
-    Some(Float.of_int(Bigint.to_int_exn(n)));
+    Some(Bigint.to_float(signed_word(n)));
   };
 let int_of = (d: DHExp.t): option(int) => {
   let-unbox n = (Atom(Int), d);
-  Some(Bigint.to_int_exn(n));
+  Bigint.to_int(n);
 };
 let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) => {
   incr(touches);
@@ -548,7 +553,7 @@ let scoped_step = d =>
             Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=fs =>
               snd(adopt_obj(Array.to_list(fs)))
             )
-          | _ => None
+          | (None, None) => None
           };
         switch (copy) {
         | None => a
@@ -727,10 +732,9 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
-       only: here, in the interpreter, there is no host, and each stays as it is */
+    /* The following operations require a JavaScript host. */
 
-    /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
+    /* try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
        operations, which still propagate), answer d instead */
     name: "try_act",
     arg: prod([js_of(q()), q()]).term,
@@ -739,7 +743,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
+    /* try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
        action answers instead */
     name: "try_catch",
     arg: prod([js_of(q()), arrow(string(), js_of(q()))]).term,
@@ -748,7 +752,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
+    /* try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
        what it threw, thrown on (JavaScript's try ... finally) */
     name: "try_finally",
     arg: prod([js_of(q()), js_of(prod([]))]).term,
@@ -757,7 +761,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
+    /* host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
     arg: Atom(String),
     ret: Named("JS", [q()]),
@@ -765,7 +769,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
+    /* construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
     name: "construct",
     arg: prod([q(), q()]).term,
     ret: Named("JS", [q()]),
@@ -773,7 +777,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
+    /* defined(o, "f"): whether o has the field f, neither missing nor null */
     name: "defined",
     arg: prod([q(), string()]).term,
     ret: Named("JS", [bool()]),
@@ -781,7 +785,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
+    /* field_or(o, "f", d): o's field f, or d where it is missing or null */
     name: "field_or",
     arg: prod([q(), string(), q()]).term,
     ret: Named("JS", [q()]),
@@ -799,8 +803,7 @@ let fns: list(fn) = [
   {
     /* JavaScript's conversions, for a host's code (no interpreter
        implementation: stuck outside a host): js_string(x), a Float x as
-       String(x) writes it; js_number(s), Number(s) (hex with 0x);
-       to_fixed(x, n), x.toFixed(n) */
+       String(x) writes it; js_number(s), Number(s) (hex with 0x) */
     name: "js_string",
     arg: Atom(Float),
     ret: Atom(String),

@@ -1846,6 +1846,26 @@ let error_count = (code: string): int =>
 
 /* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
 let action_tests = [
+  test_case("a splice command may follow a JS action", `Quick, () =>
+    check(
+      int,
+      "errors",
+      0,
+      error_count(
+        {|let first = pure(()) in first; new_splice((IntT, Some("1")))|},
+      ),
+    )
+  ),
+  test_case("scoped sequencing requires the same scope", `Quick, () =>
+    List.iter(
+      [
+        "typfun s -> pure_in@<s>@<Int>(1); 2",
+        "typfun s -> typfun t -> pure_in@<s>@<Int>(1); pure_in@<t>@<Int>(2)",
+      ],
+      ~f=src =>
+      check(bool, src, true, error_count(src) > 0)
+    )
+  ),
   test_case("the casts know UpdateCmd's arms", `Quick, () =>
     check(
       list(string),

@@ -54,6 +54,11 @@ let desugars = (name: string, sugar: string, plain: string) =>
    when m is an action by its type, whatever its form */
 let seq_by_type = [
   desugars(
+    "a local get before ; is ordinary",
+    "let get = fun x -> x + 1 in (get(1); 2)",
+    "2",
+  ),
+  desugars(
     "an action in an if, before ;",
     "let a = floats32(1) in run_act((if true then a[0] := 1. else pure(())); a[0])",
     "1.",
@@ -72,6 +77,26 @@ let seq_by_type = [
 ];
 
 let arrays = [
+  test_case(
+    "oversized indices and lengths do not throw",
+    `Quick,
+    () => {
+      ignore(
+        parse_and_evaluate("peek(bytes(1), 1000000000000000000000000000000)"),
+      );
+      ignore(parse_and_evaluate("bytes(1000000000000000000000000000000)"));
+    },
+  ),
+  evaluates_to(
+    "wrap before narrowing a large byte",
+    "let a = bytes(1) in run_act(set(cell(a, 0), 18446744073709551619); get(cell(a, 0)))",
+    "3",
+  ),
+  evaluates_to(
+    "wrap a large signed word",
+    "let a = ints32(1) in run_act(set(cell(a, 0), 18446744073709551615); get(cell(a, 0)))",
+    "-1",
+  ),
   evaluates_to(
     "an array written, then read",
     "let a = floats32(2) in run_act(bind(set(cell(a, 0), 2.5), fun _ -> get(cell(a, 0))))",
@@ -210,6 +235,71 @@ let objects = [
 /* a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, the scope's actions applied to types; the
    types are erased when it runs */
 let scoped = [
+  test_case("interleaved writes through private aliases", `Quick, () => {
+    List.iter(
+      [0, 1, 2, 3],
+      ~f=seed => {
+        let names = [|"a", "b", "c", "d"|];
+        let expected = [|0, 0|];
+        List.iter(List.range(0, 8), ~f=i =>
+          expected[(seed + i) mod 2] = i + 1
+        );
+        let writes =
+          List.init(
+            8,
+            ~f=i => {
+              let j = (seed + i * 3) mod 4;
+              "lift_in@<s>@<()>(set(cell("
+              ++ names[j]
+              ++ ", 0), "
+              ++ Int.to_string(i + 1)
+              ++ ")); ";
+            },
+          )
+          |> String.concat(~sep="");
+        let program =
+          "let a = ints32(1) in let b = ints32(1) in let c = a in let d = b in let r = run_in@<Int>(typfun s -> "
+          ++ writes
+          ++ "bind_in@<s>@<Int>@<Int>(lift_in@<s>@<Int>(get(cell(c, 0))), fun x -> bind_in@<s>@<Int>@<Int>(lift_in@<s>@<Int>(get(cell(b, 0))), fun y -> pure_in@<s>@<Int>(10 * x + y)))) in (r, peek(a, 0), peek(b, 0))";
+        check(
+          dhexp_typ,
+          program,
+          parse_and_evaluate(
+            "(" ++ Int.to_string(expected[0] * 10 + expected[1]) ++ ", 0, 0)",
+          ),
+          parse_and_evaluate(program),
+        );
+      },
+    )
+  }),
+  test_case("host-only names have no interpreter implementation", `Quick, () =>
+    List.iter(
+      [
+        "call",
+        "callback",
+        "try_act",
+        "try_catch",
+        "try_finally",
+        "host",
+        "construct",
+        "defined",
+        "field_or",
+        "obj_with",
+        "js_string",
+        "js_number",
+      ],
+      ~f=name => {
+        let fn =
+          List.find_exn(BuiltinsAct.fns, ~f=f => String.equal(f.name, name));
+        check(
+          bool,
+          name,
+          true,
+          Option.is_none(fn.imp(parse_and_evaluate("1"))),
+        );
+      },
+    )
+  ),
   evaluates_to(
     "fields sees the scoped object while the caller sees the original",
     {|let o = obj((x = 1, y = 2)) in let r = run_in@<(x = Int, y = Int)>(typfun s -> bind_in@<s>@<()>@<(x = Int, y = Int)>(lift_in@<s>@<()>(set(field(o, "x"), 9)), fun _ -> lift_in@<s>@<(x = Int, y = Int)>(fields(o)))) in (r.x, run_act(get(field(o, "x"))))|},

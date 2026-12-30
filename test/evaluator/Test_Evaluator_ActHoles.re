@@ -165,8 +165,7 @@ let test_incremental = () => {
 /* (#2873 review, bug 2) an object under the incremental evaluator: the program edited (5 to 7, ids kept), given the
    first run's cache, answers as it does from scratch. Before the fix, obj's result was cached, so the edited program
    read the first run's object (x = 6) and answered 13 */
-let test_incremental_obj = () => {
-  let src = "let o = obj((x = 1)) in run_act(bind(get(field(o, \"x\")), fun v -> bind(set(field(o, \"x\"), v + 5), fun _ -> get(field(o, \"x\")))))";
+let check_incremental_obj = src => {
   let first = parse_exp(src);
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=5, ~to_=7, first);
@@ -176,6 +175,15 @@ let test_incremental_obj = () => {
   check(dhexp_typ, "first run", parse_and_evaluate("6"), r1);
   check(dhexp_typ, "edited, with the cache", parse_and_evaluate("8"), r2);
   check(dhexp_typ, "edited, from scratch", parse_and_evaluate("8"), r3);
+};
+
+let test_incremental_obj = () => {
+  check_incremental_obj(
+    {|let o = obj((x = 1)) in run_act(bind(get(field(o, "x")), fun v -> bind(set(field(o, "x"), v + 5), fun _ -> get(field(o, "x")))))|},
+  );
+  check_incremental_obj(
+    {|let o = obj((x = 1, y = 0)) in run_act(bind(fields(o), fun r -> bind(set(field(o, "x"), r.x + 5), fun _ -> bind(fields(o), fun t -> pure(t.x)))))|},
+  );
 };
 
 /* (#2873 review, bug 3) the stepper's listing of the next steps writes nothing: get_status on run_act(set(a[0], 5.))

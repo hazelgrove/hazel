@@ -22,11 +22,11 @@ let fn = (p: Pat.t, e: Exp.t): Exp.t => Exp.fresh(Fun(p, e, None, None));
 /* the builtins whose calls are actions */
 let act_names = ["get", "set", "pure", "bind", "each", "fields"];
 
-/* m is an action by its form: a call of an action builtin, by its name or the syntax's, or one in parentheses */
+/* m is an action by its form: a builtin call introduced by action syntax, or one in parentheses */
 let rec is_action = (m: Exp.t): bool =>
   switch (Exp.term_of(m)) {
   | Parens(m) => is_action(m)
-  | Ap(_, { term: Var(x) | BuiltinFun(x), _ }, _) =>
+  | Ap(_, { term: BuiltinFun(x), _ }, _) =>
     List.mem(act_names, x, ~equal=String.equal)
   | _ => false
   };

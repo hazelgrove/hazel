@@ -1430,6 +1430,11 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       Some(FTemp.Typ.named("Cell", [FTemp.Typ.float()])),
     ),
     fully_consistent_typecheck(
+      "A splice command may follow a JS action",
+      {|let first = pure(()) in let m = (first; new_splice((IntT, Some("1")))) in 1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
       "A step's result annotated JS(())",
       "let a = floats32(2) in let w : (Int, Float) -> JS(()) = fun (i, v) -> set(cell(a, i), v) in let m : JS(()) = bind(w(0, 1.), fun _ -> each(0, 2, fun i -> w(i, 2.))) in 1",
       Some(FTemp.Typ.int()),
