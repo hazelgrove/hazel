@@ -230,7 +230,8 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
-        Tile.arity(lt) == 1
+        Sort.equal(lt.sort, Exp)
+        && Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
@@ -268,6 +269,8 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
     let seg =
       switch (model) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
+      /* The call supplies the tuple delimiters. Every other model is
+         a single argument and keeps its own grouping. */
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));

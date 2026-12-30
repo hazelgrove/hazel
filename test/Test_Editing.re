@@ -511,6 +511,26 @@ let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
   );
 
 let insertion_tests = [
+  test_from_parse(
+    ~name="space after a binder in an existing let keeps the pattern",
+    ~init="let ^slider¦= 1 in 2",
+    ~acts=[Insert(" ")],
+    ~goal="let ^slider ¦= 1 in 2",
+  ),
+  test(
+    ~name="space after a livelit binder keeps the name",
+    ~acts=mk("let ^slider¦") @ [Insert(" ")],
+    ~goal="let ^slider ¦",
+  ),
+  test_case(
+    "space after a slider use still inserts a projector",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), mk("^slider¦") @ [Insert(" ")]);
+      let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+      check(int, "projector count", 1, List.length(parsed.projector_list));
+    },
+  ),
   /* INSERTION : BASIC*/
   test(
     ~name="Insert whitespace",

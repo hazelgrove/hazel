@@ -16,6 +16,8 @@ open IdTagged.FreshGrammar;
 /* Where a fired handler's msg goes, and what a handler that makes none
    does, given the handler and why. */
 type t = {
+  /* Check the original handler before applying even its first argument. */
+  check_handler: DHExp.t => option(string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
   splice_view: (string, option(DHExp.t)) => option(Node.t),
@@ -142,12 +144,14 @@ let is_value = (d: DHExp.t): bool =>
    are not at hand here: for now a handler that uses a name only the
    program defines fails, though the statics, which see the program,
    accept it. */
-let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
+let msg_of =
+    (~env=Builtins.env_init, handler: DHExp.t, payload: DHExp.t)
+    : result(DHExp.t, string) =>
   try(
     switch (
       Evaluator.evaluate_and_limit(
         ~step_limit=handler_step_limit,
-        ~env=Builtins.env_init,
+        ~env,
         Exp.ap(Forward, handler, payload),
       )
     ) {
@@ -167,17 +171,26 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
 
 /* The event still bubbles, as dev's built-in livelit views let it: the
    editor listens above, and stopping it here broke undo after a drag. */
-let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
+let with_handler = (dom: t, handler, run) =>
+  switch (dom.check_handler(handler)) {
+  | Some(reason) => dom.no_msg(handler, reason)
+  | None => run()
+  };
+
+let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) =>
+  with_handler(dom, msg, () => dom.inject(msg));
 
 /* A handler that makes no msg dispatches nothing, and hands why to
    no_msg. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
-  switch (msg_of(handler, payload)) {
-  | Ok(msg) => dispatch(dom, msg)
-  | Error(err) =>
-    prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-    dom.no_msg(handler, err);
-  };
+  with_handler(dom, handler, () =>
+    switch (msg_of(handler, payload)) {
+    | Ok(msg) => dom.inject(msg)
+    | Error(err) =>
+      prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
+      dom.no_msg(handler, err);
+    }
+  );
 
 /* Event fields, read by name. A JS number is an OCaml float. */
 let js_get = (evt, name: string) =>
@@ -252,6 +265,8 @@ type attr =
   | Str(string => Attr.t)
   /* present when true, absent when false */
   | Flag(Attr.t)
+  /* A controlled field must also receive false. */
+  | BoolProp(string)
   /* an Int, drawn as the named attribute */
   | Num(string)
   | Strs(list(string) => Attr.t)
@@ -272,8 +287,8 @@ let attrs: list((string, attr)) = [
      input, the browser stops showing the attribute, so an update made by
      the attribute cannot reset the field. */
   ("Value", Str(s => Attr.string_property("value", s))),
-  ("Checked", Flag(Attr.checked)),
-  ("Selected", Flag(Attr.create("selected", "selected"))),
+  ("Checked", BoolProp("checked")),
+  ("Selected", BoolProp("selected")),
   ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
   ("Required", Flag(Attr.create("required", "required"))),
   ("AutoFocus", Flag(Attr.autofocus(true))),
@@ -374,6 +389,9 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
+  | BoolProp(prop) =>
+    let+ b = unbox(Atom(Bool), arg);
+    WebUtil.bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
