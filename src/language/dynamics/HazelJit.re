@@ -73,6 +73,8 @@ module Runtime = {
 /* Shared by the methods and the builtins, which are arrow functions with no $R of their own */
 const invalid = err => { const e = new Error("hazel-jit: invalid operation: " + err); e.$invalid = err; throw e; };
 const indet = what => { const e = new Error("hazel-jit: indeterminate: " + what); e.$indet = what; throw e; };
+/* Integer arithmetic has one zero, even when JS multiplication left -0. */
+const integerFloat = n => n === 0 ? 0 : Number(n);
 const norm = r => r <= 9007199254740991n && r >= -9007199254740991n ? Number(r) : r;
 /* a string's graphemes, as HazelString counts them (Intl.Segmenter, its reference) */
 const graphemes = s => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s), x => x.segment);
@@ -86,8 +88,12 @@ const tup = (vs, ls) => { for (let i = 0; i < ls.length; i++) if (ls[i] !== null
   Object.defineProperty(vs, "$l", { value: ls, configurable: true }); return vs; };
 const labels = t => Object.hasOwn(t, "$l") ? t.$l : t.map(() => null);
 /* a label as a property key, and back, as HazelJit.label_key and label_of_key have them */
-const key = l => l === "length" || l === "__proto__" || l[0] === "$" ? "$" + l : l;
+const key = l => l === "length" || l === "__proto__" || l[0] === "$" || /^[0-9]/.test(l) ? "$" + l : l;
 const unkey = k => k.length > 1 && k[0] === "$" ? k.slice(1) : k;
+const project = (t, lab) => {
+  if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab);
+  return t[lab];
+};
 const R = {
   append(a, b) { if (a === null) return b; const xs = []; for (let p = a; p !== null; p = p.t) xs.push(p.h);
     let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {h: xs[i], t: r}; return r; },
@@ -114,7 +120,9 @@ const R = {
     return tup(vs, ls);
   },
   eq(a, b) {
-    if (a === b) return true;
+    /* Atom.equal canonicalizes NaNs and distinguishes signed zero.
+       Float-specific operators still use IEEE equality. */
+    if (Object.is(a, b)) return true;
     if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
     if (Array.isArray(a)) { if (!Array.isArray(b) || a.length !== b.length) return false;
       for (let i = 0; i < a.length; i++) if (!this.eq(a[i], b[i])) return false; return true; }
@@ -130,10 +138,10 @@ const R = {
   inorm: norm,
   iadd(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a + b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) + BigInt(b)); },
   isub(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a - b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) - BigInt(b)); },
-  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r; } return this.inorm(BigInt(a) * BigInt(b)); },
+  imul(a, b) { if (typeof a === "number" && typeof b === "number") { const r = a * b; if (r <= 9007199254740991 && r >= -9007199254740991) return r === 0 ? 0 : r; } return this.inorm(BigInt(a) * BigInt(b)); },
   ineg(a) { return typeof a === "number" ? (a === 0 ? 0 : -a) : this.inorm(-a); },
   /* toward zero, as Bigint's and BigInt's; (a - a % b) / b is exact where Math.trunc(a / b) rounds */
-  idiv(a, b) { if (b === 0 || b === 0n) this.invalid("DivideByZero"); if (typeof a === "number" && typeof b === "number") return (a - a % b) / b; return this.inorm(BigInt(a) / BigInt(b)); },
+  idiv(a, b) { if (b === 0 || b === 0n) this.invalid("DivideByZero"); if (typeof a === "number" && typeof b === "number") return (a - a % b) / b || 0; return this.inorm(BigInt(a) / BigInt(b)); },
   ipow(a, b) { if (b < 0) this.invalid("NegativeExponent"); return this.inorm(BigInt(a) ** BigInt(b)); },
   /* An operation the interpreter stops at with an error (Error: Divide by Zero, a stuck term): the compiled run stops
      too, and its caller falls back to the interpreter, which makes the stuck term (^ticket(759)) */
@@ -149,8 +157,10 @@ const R = {
      limit. esp if we continue to optimize by including certain jit-compiled hazel functions into the main thread") Each
      compiled function counts its call (fuel, exact) and every 16384 calls reads the clock (deadline): a run past either
      throws, and its caller falls back to the interpreter. None by default; a caller sets a budget for one run (limit) and
-     takes it off after (unlimit). (Endless recursion overflows JS's stack first, a RangeError, also thrown; what the budget
-     catches is a run that is finite but long, fib(45), as the interpreter's own timer does.) */
+     takes it off after (unlimit). The separate depth check also covers endless recursion. */
+  /* A recursive call can exhaust the host stack before the fuel check
+     expires. Fall back to the interpreter with room left for unwinding. */
+  depth: 0,
   fuel: Number.MAX_SAFE_INTEGER,
   deadline: Infinity,
   limit(fuel, ms) { this.fuel = fuel; this.deadline = ms === null ? Infinity : performance.now() + ms; },
@@ -179,8 +189,8 @@ const R = {
     },
     string_of_int: n => String(n), string_of_sint: n => String(n), string_of_nat: n => String(n),
     string_of_bool: b => String(b),
-    float_of_int: n => Number(n), float_of_sint: n => Number(n), float_of_nat: n => Number(n),
-    int_of_float: f => { if (!Number.isFinite(f)) throw new Error("hazel-jit: invalid operation: int_of_float"); const t = Math.trunc(f); return Number.isSafeInteger(t) ? t : BigInt(t); },
+    float_of_int: integerFloat, float_of_sint: integerFloat, float_of_nat: integerFloat,
+    int_of_float: f => { if (!Number.isFinite(f)) invalid("int_of_float"); const t = Math.trunc(f) || 0; return Number.isSafeInteger(t) ? t : BigInt(t); },
     int_of_sint: n => n,
     int_of_string: s => { let r; try { if (s.trim() === "") throw 0; r = BigInt(s); } catch (_) { invalid("InvalidOfString"); }
       return norm(r); },
@@ -227,8 +237,8 @@ const R = {
     omit_all_labels: t => Array.isArray(t) ? Array.from(t) : t,
     /* (^ticket(761)) BuiltinsTupleOperations' label builtins: a tuple, then label literals ({lab: name}); a label the
        tuple lacks stops the run (the interpreter's projection is stuck there), as an invalid operation's does */
-    project_labels: ([t, ...ls]) => ls.map(({ lab }) => { if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab); return t[lab]; }),
-    select_labels: ([t, ...ls]) => tup(ls.map(({ lab }) => { if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab); return t[lab]; }),
+    project_labels: ([t, ...ls]) => ls.map(({ lab }) => project(t, lab)),
+    select_labels: ([t, ...ls]) => tup(ls.map(({ lab }) => project(t, lab)),
       ls.map(({ lab }) => lab)),
     /* (^ticket(761)) from_lvs: a list of (label = String, value = v), as a tuple with those labels, in order
        (BuiltinsTupleOperations); one entry is a tuple of one, none the empty tuple */
@@ -244,7 +254,7 @@ const R = {
       if (ls.some(l => l === null)) indet("to_lvs");
       let r = null;
       for (let i = t.length - 1; i >= 0; i--) { const name = unkey(ls[i]);
-        const e = [name, t[i]]; e.label = name; e.value = t[i]; r = { h: e, t: r }; }
+        const e = tup([name, t[i]], ["label", "value"]); r = { h: e, t: r }; }
       return r; },
     omit_labels: ([t, ...ls]) => { const drop = new Set(ls.map(({ lab }) => lab)), tl = labels(t), vs = [], out = [];
       t.forEach((v, i) => { if (tl[i] === null || !drop.has(tl[i])) { vs.push(v); out.push(tl[i]); } });
@@ -270,7 +280,7 @@ const R = {
     atan2: ([y, x]) => Math.atan2(y, x),
     float_min: ([a, b]) => Math.min(a, b), float_max: ([a, b]) => Math.max(a, b),
     int_mod: ([a, b]) => { if (b === 0 || b === 0n) invalid("DivideByZero");
-      if (typeof a === "number" && typeof b === "number") return a % b; return norm(BigInt(a) % BigInt(b)); },
+      if (typeof a === "number" && typeof b === "number") return a % b || 0; return norm(BigInt(a) % BigInt(b)); },
     /* as the interpreter's: by zero, DivideByZero */
     float_mod: ([a, b]) => b === 0 ? invalid("DivideByZero") : a % b,
     fst: p => p[0], snd: p => p[1],
@@ -377,7 +387,7 @@ let js_float = (f: float): string =>
     "(-Infinity)";
   } else {
     let s = Printf.sprintf("%.17g", f);
-    f < 0. ? "(" ++ s ++ ")" : s;
+    Float.ieee_negative(f) ? "(" ++ s ++ ")" : s;
   };
 let js_bigint = (n: Bigint.t): string => {
   let s = Bigint.to_string(n);
@@ -503,10 +513,13 @@ let op_fun = (name: string): option(Exp.t) =>
 /* (^ticket(765), found compiling hazeljs-oracles' I Ching, whose module Lines has a member named length) A label is a
    property of its tuple's JS array, as is a module's member. A label an array already has a use for, length (which holds
    only a number: a function there threw "Invalid array length") and __proto__ (its prototype), is kept under the key
-   "$" ++ label instead, and so is any label beginning with $, to keep keys and labels one to one. Every place a label
+   "$" ++ label instead, and so is any label beginning with $ or a digit, to keep keys and labels one to one. Every place a label
    meets JS uses these: the compile here, HazelJitValue both ways, the agreement harness. */
 let label_key = (l: string): string =>
-  l == "length" || l == "__proto__" || String.length(l) > 0 && l.[0] == '$'
+  l == "length"
+  || l == "__proto__"
+  || String.length(l) > 0
+  && (l.[0] == '$' || Char.is_digit(l.[0]))
     ? "$" ++ l : l;
 let label_of_key = (k: string): string =>
   String.length(k) > 1 && k.[0] == '$'
@@ -545,7 +558,11 @@ let rec pat =
   | Atom(SInt(n)) => ([v ++ " === " ++ js_int(Bigint.of_int(n))], [], lex)
   | Atom(Int(n))
   | Atom(Nat(n)) => ([v ++ " === " ++ js_int(n)], [], lex)
-  | Atom(Float(f)) => ([v ++ " === " ++ js_float(f)], [], lex)
+  | Atom(Float(f)) => (
+      ["Object.is(" ++ v ++ ", " ++ js_float(f) ++ ")"],
+      [],
+      lex,
+    )
   | Atom(Bool(b)) => ([v ++ " === " ++ string_of_bool(b)], [], lex)
   | Atom(String(s)) => ([v ++ " === " ++ js_string(s)], [], lex)
   | ListLit(ps) =>
@@ -604,6 +621,12 @@ let conj = (tests: list(string)): string =>
 
 /* A term as a JS expression, in a scope (the enclosing JS function's declarations) and a lexical environment (Hazel
    names to JS names) */
+let module_name = mp =>
+  switch (MPat.name(mp)) {
+  | Some(x) => x
+  | None => unsupported("a module bound by a pattern that is not a name")
+  };
+
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
         : string => {
@@ -685,12 +708,27 @@ let rec exp =
   /* (^ticket(761)) x |> f is Ap(Reverse, f, x) (MakeTerm), stepped as f(x) is (Transition's Ap(dir, ...)): only how it
      is written differs */
   | Ap(Forward | Reverse, f, arg) =>
-    switch (Exp.term_of(f), Exp.term_of(arg)) {
-    | (Constructor(name, t), _) =>
+    /* Type application inserted by elaboration can wrap the constructor
+       of a polymorphic command such as Pure. Erase the same wrappers as
+       exp before deciding whether this call builds data. */
+    let rec callee = f =>
+      switch (Exp.term_of(f)) {
+      | Asc(inner, t)
+      | TypAp(inner, t) =>
+        no_type_hole(t);
+        callee(inner);
+      | Parens(inner)
+      | Projector(_, inner) => callee(inner)
+      | term => term
+      };
+    switch (callee(f)) {
+    | Constructor(name, t) =>
       note_ctor(st, name, t);
       "{c: " ++ js_string(name) ++ ", v: " ++ go(arg) ++ "}";
+    /* Only a constructor builds a tagged value. Every other callee
+       must be evaluated as an expression before applying the argument. */
     | _ => "(" ++ go(f) ++ ")(" ++ go(arg) ++ ")"
-    }
+    };
   | Fun(p, body, _, _) => func(st, lex, ~term=e, p, body)
   | FixF(p, body, _) =>
     let rec name_of = (p: Pat.t): option(string) =>
@@ -917,13 +955,7 @@ let rec exp =
   | Module(items) => module_(st, lex, items)
   | ModuleExp(mp, e1, e2) =>
     /* `module M = e1 in e2`, its name bound as a let's would be */
-    let rec name_of = (mp: MPat.t) =>
-      switch (mp.term) {
-      | Var(x) => x
-      | Asc(mp, _) => name_of(mp)
-      | _ => unsupported("a module bound by a pattern that is not a name")
-      };
-    let x = name_of(mp);
+    let x = module_name(mp);
     let j = fresh(st, scope, x);
     "("
     ++ j
@@ -1029,8 +1061,9 @@ and func = (st: state, lex, ~term: Exp.t, p: Pat.t, body: Exp.t): string => {
   ++ arg
   ++ ") => { "
   ++ step
+  ++ "if ($R.depth >= 512) throw new RangeError('hazel-jit: call depth'); ++$R.depth; try { "
   ++ body_with_decls(inner, value)
-  ++ " }, "
+  ++ " } finally { --$R.depth; } }, "
   ++ string_of_int(k)
   ++ ", "
   ++ (
@@ -1044,87 +1077,74 @@ and func = (st: state, lex, ~term: Exp.t, p: Pat.t, body: Exp.t): string => {
    names (as a labeled tuple's), so `M.x` is a property read. Types are erased. A name defined twice is its last. */
 and module_ = (st: state, lex, items: list(Mod.t)): string => {
   let inner = { decls: [] };
-  let name_of_mpat = (mp: MPat.t) => {
-    let rec go = (mp: MPat.t) =>
-      switch (mp.term) {
-      | Var(x) => x
-      | Asc(mp, _) => go(mp)
-      | _ => unsupported("a module bound by a pattern that is not a name")
-      };
-    go(mp);
-  };
   /* steps: the JS assignments, in order; exports: each member's name and its JS variable, newest first */
   let (steps, exports, _) =
     List.fold_left(
-      items, ~init=([], [], lex), ~f=((steps, exports, lex), item: Mod.t) =>
-      switch (item.term) {
-      | ModLet(p, e) =>
-        let tmp = fresh(st, inner, "def");
-        /* a member with a form hazel-jit does not compile is a stub that says why if it is called: a view uses
-           some of its module's members, not all (a livelit's expand, say, may be a quotation) */
-        let v =
-          try(exp(st, inner, lex, e)) {
-          | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
-          };
-        let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
-        let check =
-          tests == []
-            ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"module\")"];
-        /* the names this member binds: the front of lex' that lex does not have */
-        let n = List.length(lex') - List.length(lex);
-        let bound = List.filteri(lex', ~f=(i, _) => i < n);
-        (steps @ [tmp ++ " = " ++ v] @ check @ binds, bound @ exports, lex');
-      /* a let whose binders substitution renamed: bound by the new names, and a member by the label each keeps */
-      | ModRenamed(renames, p, e) =>
-        let tmp = fresh(st, inner, "def");
-        let v =
-          try(exp(st, inner, lex, e)) {
-          | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
-          };
-        let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
-        let check =
-          tests == []
-            ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"module\")"];
-        let n = List.length(lex') - List.length(lex);
-        let bound =
-          List.filteri(lex', ~f=(i, _) => i < n)
-          |> List.map(~f=((x, j)) =>
-               (
-                 Option.value(
-                   List.Assoc.find(renames, ~equal=String.equal, x),
-                   ~default=x,
-                 ),
-                 j,
-               )
-             );
-        (steps @ [tmp ++ " = " ++ v] @ check @ binds, bound @ exports, lex');
-      | ModVal(x, e) =>
-        let j = fresh(st, inner, x);
-        (
-          steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
-          [(x, j), ...exports],
-          [(x, j), ...lex],
-        );
-      | ModuleMod(mp, e) =>
-        let x = name_of_mpat(mp);
-        let j = fresh(st, inner, x);
-        (
-          steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
-          [(x, j), ...exports],
-          [(x, j), ...lex],
-        );
-      | ModType(tp, ty) =>
-        note_alias(st, tp, ty);
-        (steps, exports, lex);
-      /* (^ticket(761)) an expression as a member is evaluated and its value dropped, as the elaborated module's
-         let _ = e in ... (ModuleHelpers) */
-      | ModExp(e) =>
-        let tmp = fresh(st, inner, "exp");
-        (steps @ [tmp ++ " = " ++ exp(st, inner, lex, e)], exports, lex);
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => unsupported("a hole in a module")
-      }
+      items,
+      ~init=([], [], lex),
+      ~f=((steps, exports, lex), item: Mod.t) => {
+        let member = (renames, p, e) => {
+          let tmp = fresh(st, inner, "def");
+          /* a member with a form hazel-jit does not compile is a stub that says why if it is called: a view uses
+             some of its module's members, not all (a livelit's expand, say, may be a quotation) */
+          let v =
+            try(exp(st, inner, lex, e)) {
+            | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
+            };
+          let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
+          let check =
+            tests == []
+              ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"module\")"];
+          /* the names this member binds: the front of lex' that lex does not have */
+          let n = List.length(lex') - List.length(lex);
+          let bound =
+            List.filteri(lex', ~f=(i, _) => i < n)
+            |> List.map(~f=((x, j)) =>
+                 (
+                   Option.value(
+                     List.Assoc.find(renames, ~equal=String.equal, x),
+                     ~default=x,
+                   ),
+                   j,
+                 )
+               );
+          (
+            steps @ [tmp ++ " = " ++ v] @ check @ binds,
+            bound @ exports,
+            lex',
+          );
+        };
+        switch (item.term) {
+        | ModLet(p, e) => member([], p, e)
+        | ModRenamed(renames, p, e) => member(renames, p, e)
+        | ModVal(x, e) =>
+          let j = fresh(st, inner, x);
+          (
+            steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
+            [(x, j), ...exports],
+            [(x, j), ...lex],
+          );
+        | ModuleMod(mp, e) =>
+          let x = module_name(mp);
+          let j = fresh(st, inner, x);
+          (
+            steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
+            [(x, j), ...exports],
+            [(x, j), ...lex],
+          );
+        | ModType(tp, ty) =>
+          note_alias(st, tp, ty);
+          (steps, exports, lex);
+        /* (^ticket(761)) an expression as a member is evaluated and its value dropped, as the elaborated module's
+           let _ = e in ... (ModuleHelpers) */
+        | ModExp(e) =>
+          let tmp = fresh(st, inner, "exp");
+          (steps @ [tmp ++ " = " ++ exp(st, inner, lex, e)], exports, lex);
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => unsupported("a hole in a module")
+        };
+      },
     );
   /* each name once, at its newest definition, in the order first defined */
   let names =

@@ -6,6 +6,8 @@ open Language;
 /* Where a fired handler's msg goes, and what a payload handler that
    makes no msg (msg_of's error) does, given the handler and why. */
 type t = {
+  /* Check the original handler before applying even its first argument. */
+  check_handler: DHExp.t => option(string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
   /* A livelit's splice, by the id its ref names: with None, the splice's
@@ -20,7 +22,8 @@ let no_splices: (string, option(DHExp.t)) => option(Node.t);
 /* The msg a payload event makes: the handler applied to the payload,
    evaluated; an error if evaluation raises, runs past a step limit, or
    ends in something other than a value (a hole, an error hole). */
-let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
+let msg_of:
+  (~env: Environment.t(Exp.t)=?, DHExp.t, DHExp.t) => result(DHExp.t, string);
 
 /* Which constructor a value is, and its argument, if it is a constructor
    alone or applied. */

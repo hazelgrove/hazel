@@ -1211,9 +1211,9 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) =>
-    div_err([text("This built-in livelit cannot read the model as written")])
+    div_err([text(Haz3lcore.ErrorPrint.bad_livelit_model)])
   | OpenLivelitModel =>
-    div_err([text(Language.UserLivelit.closed_model_message)])
+    div_err([text(Haz3lcore.ErrorPrint.open_livelit_model)])
   | BadTheorem(typ) =>
     div_err([
       text("Theorem pattern is not of the form p : t, got "),

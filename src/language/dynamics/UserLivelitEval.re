@@ -41,18 +41,33 @@ let step_limit = 100000;
    game, and Gnome Dig's NewGame builds a level. */
 let update_step_limit = 1000000;
 
-/* Which limit the run going on is under, for the message when it is hit. */
-let limit_hit: ref(string) = ref("");
+/* A view can run another member while answering a splice read.
+   Each run keeps its own limit and the message for that limit. */
+type budget = {
+  mutable remaining: int,
+  diagnostic: string,
+};
 
-let definition_limit =
-  "The definition, the lets it uses and the commands it answered took more than "
-  ++ string_of_int(step_limit)
-  ++ " steps, too long to run in the editor";
+let budget = (remaining, diagnostic, ()) => {
+  remaining,
+  diagnostic,
+};
 
-let update_limit =
-  "The update (or init) and the commands it answered took more than "
-  ++ string_of_int(update_step_limit)
-  ++ " steps, the limit for an update, too long to run in the editor";
+let definition_budget =
+  budget(
+    step_limit,
+    "The definition, the lets it uses and the commands it answered took more than "
+    ++ string_of_int(step_limit)
+    ++ " steps, too long to run in the editor",
+  );
+
+let update_budget =
+  budget(
+    update_step_limit,
+    "The update (or init) and the commands it answered took more than "
+    ++ string_of_int(update_step_limit)
+    ++ " steps, the limit for an update, too long to run in the editor",
+  );
 
 /* e run within the steps left in [budget], which loses the steps it took.
    A member's run and the walk of its command share one budget (run), so a
@@ -66,11 +81,11 @@ let update_limit =
    became a term of 400,000 nodes, 50 s to make, and each continuation of
    an update as much again, until node ran out of heap. A closure is run
    again as it is. */
-let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
+let evaluate_within = (~budget: budget, e: Exp.t): result(Exp.t, string) =>
   try(
     switch (
       Evaluator.evaluate_counting_work_limited(
-        ~step_limit=budget^,
+        ~step_limit=budget.remaining,
         ~keep_closures=true,
         ~env=Builtins.env_init,
         e,
@@ -78,20 +93,18 @@ let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
     ) {
     | Some(((value, _), steps)) =>
       /* At least one, so every continuation applied costs a step. */
-      budget := budget^ - Int.max(steps, 1);
+      budget.remaining = budget.remaining - Int.max(steps, 1);
       Ok(value);
     | None =>
-      budget := 0;
-      Error(String.is_empty(limit_hit^) ? definition_limit : limit_hit^);
+      budget.remaining = 0;
+      Error(budget.diagnostic);
     }
   ) {
   | exn => Error(Exn.to_string(exn))
   };
 
-let evaluate = (e: Exp.t): result(Exp.t, string) => {
-  limit_hit := definition_limit;
-  evaluate_within(~budget=ref(step_limit), e);
-};
+let evaluate = (e: Exp.t): result(Exp.t, string) =>
+  evaluate_within(~budget=definition_budget(), e);
 
 /* The `let` whose pattern binds a variable: the Let's id, how deep it is
    in the program, its elaboration's pattern and definition, and the ctx
@@ -145,15 +158,6 @@ let binding_of =
   };
 };
 
-/* Whether a variable is bound by the builtins (Builtins.ctx_entries name
-   them by the builtin site), which the closed term runs under. */
-let is_builtin = (entry: Ctx.var_entry): bool =>
-  switch (TyVar.site(entry.name)) {
-  | Some(TyVar.Builtin) => true
-  | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
-  | None => false
-  };
-
 /* The lets def depends on, added to found. A name is looked up in the ctx
    def was checked in, so it finds the binding where it stands, not a later
    one of the same spelling: in `let k = 1 in let j = k in let k = 2 in ...`
@@ -167,7 +171,7 @@ let rec dependencies =
   List.fold(Exp.free_vars(def), ~init=Ok(found), ~f=(found, x) =>
     Result.bind(found, ~f=found =>
       switch (Ctx.lookup_var(ctx, x)) {
-      | Some({ id: site, _ } as entry) when !is_builtin(entry) =>
+      | Some({ id: site, _ } as entry) when !Ctx.is_builtin(entry) =>
         Result.bind(binding_of(~statics_at, x, site), ~f=b =>
           List.exists(found, ~f=(d: binding) => Id.equal(d.let_id, b.let_id))
             ? Ok(found)
@@ -321,17 +325,8 @@ let no_splices: view_handlers = {
    function's closure kept: its body needs the environment, which values
    here keep rather than have substituted in (evaluate_within). A
    continuation stripped of it ran with its names unbound. */
-let rec unwrap = (d: Exp.t): Exp.t =>
-  switch (d.term) {
-  | Closure(_, inner) when Substitution.is_function(inner) => d
-  | Parens(inner)
-  | Closure(_, inner)
-  | Filter(_, inner)
-  | Asc(inner, _)
-  | Splice(inner)
-  | Projector(_, inner) => unwrap(inner)
-  | _ => d
-  };
+let unwrap = (d: Exp.t): Exp.t =>
+  DHExp.strip_value_wrappers(~keep_closure=Substitution.is_function, d);
 
 let arm = (name: string, d: Exp.t): option(Exp.t) =>
   switch (Unboxing.unbox(SumWithArg(name), unwrap(d))) {
@@ -406,9 +401,9 @@ let wrong_monad = (~member: string, name: string): string => {
 /* Walks the command [cmd] to its answer. [step] answers the commands other
    than Pure and Bind, each with its answer and its effects, or None for one
    this monad doesn't have. [waiting] are the continuations waiting on cmd's
-   answer, innermost first, and [done_] the effects so far, in order, so
-   the walk calls itself only last, and runs in constant stack however long
-   the command is. Each continuation applied costs at least a step of
+   answer, innermost first. Prepend each batch to [rev_effects] in reverse
+   and restore command order once at the end. This keeps the tail-recursive
+   walk linear in the number of effects. Each continuation costs at least a step of
    [budget], so a command that never ends stops when the budget does. */
 let rec walk =
         (
@@ -416,9 +411,9 @@ let rec walk =
           ~step:
              (string, Exp.t) =>
              option(result((Exp.t, list(splice_effect)), string)),
-          ~budget: ref(int),
+          ~budget: budget,
           ~waiting: list(Exp.t),
-          ~done_: list(splice_effect),
+          ~rev_effects: list(splice_effect),
           cmd: Exp.t,
         )
         : result((Exp.t, list(splice_effect)), string) => {
@@ -458,13 +453,21 @@ let rec walk =
   switch (next) {
   | Error(e) => Error(e)
   | Ok(Descend(c, waiting)) =>
-    walk(~member, ~step, ~budget, ~waiting, ~done_, c)
-  | Ok(Answer(x, effects, [])) => Ok((x, done_ @ effects))
+    walk(~member, ~step, ~budget, ~waiting, ~rev_effects, c)
+  | Ok(Answer(x, effects, [])) =>
+    Ok((x, List.rev_append(rev_effects, effects)))
   | Ok(Answer(x, effects, [k, ...waiting])) =>
     switch (evaluate_within(~budget, F.Exp.ap(Operators.Forward, k, x))) {
     | Error(e) => Error(e)
     | Ok(next) =>
-      walk(~member, ~step, ~budget, ~waiting, ~done_=done_ @ effects, next)
+      walk(
+        ~member,
+        ~step,
+        ~budget,
+        ~waiting,
+        ~rev_effects=List.rev_append(effects, rev_effects),
+        next,
+      )
     }
   };
 };
@@ -599,7 +602,7 @@ let view_step =
 /* value.member applied to args, run, and its command walked. */
 let run =
     (
-      ~limit=step_limit,
+      ~budget=definition_budget(),
       ~member: string,
       ~step,
       value: Exp.t,
@@ -611,12 +614,9 @@ let run =
       args, ~init=F.Exp.dot(value, F.Label.label(member)), ~f=(f, arg) =>
       F.Exp.ap(Operators.Forward, f, arg)
     );
-  let budget = ref(limit);
-  limit_hit :=
-    Int.equal(limit, update_step_limit) ? update_limit : definition_limit;
   Result.bind(
     evaluate_within(~budget, call),
-    ~f=walk(~member, ~step, ~budget, ~waiting=[], ~done_=[]),
+    ~f=walk(~member, ~step, ~budget, ~waiting=[], ~rev_effects=[]),
   );
 };
 
@@ -635,7 +635,7 @@ let run_update =
   Stdlib.Hashtbl.reset(foreign_now);
   let r =
     switch (
-      run(~limit=update_step_limit, ~member, ~step=update_step, value, args)
+      run(~budget=update_budget(), ~member, ~step=update_step, value, args)
       |> model_source
     ) {
     | Ok(_) as ok =>
@@ -667,8 +667,19 @@ let update_effects =
    (Exp.fast_equal, which ignores ids). */
 let viewed: Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
-/* ForeignStore.version when viewed was last emptied */
-let viewed_foreign = ref(0);
+/* Both engines can execute foreign_get without changing the model.
+   Each cache observes the store independently, even across mode switches. */
+let view_lookup = cache => {
+  let version = ref(ForeignStore.version^);
+  use => {
+    if (ForeignStore.version^ != version^) {
+      Stdlib.Hashtbl.reset(cache);
+      version := ForeignStore.version^;
+    };
+    Stdlib.Hashtbl.find_opt(cache, use);
+  };
+};
+let lookup = view_lookup(viewed);
 
 let view =
     (
@@ -678,14 +689,9 @@ let view =
       model: Exp.t,
     )
     : result(Exp.t, string) => {
-  /* a view's foreign_get reads ForeignStore: a write there redraws */
-  if (ForeignStore.version^ != viewed_foreign^) {
-    Stdlib.Hashtbl.reset(viewed);
-    viewed_foreign := ForeignStore.version^;
-  };
   let same = ((v, m, _)) =>
     phys_equal(v, value) && Exp.fast_equal(m, model);
-  switch (Stdlib.Hashtbl.find_opt(viewed, use)) {
+  switch (lookup(use)) {
   | Some((_, _, html) as last) when same(last) => html
   | Some(_)
   | None =>
@@ -704,9 +710,9 @@ let view_of_command =
   walk(
     ~member="view",
     ~step=view_step(handlers),
-    ~budget=ref(step_limit),
+    ~budget=definition_budget(),
     ~waiting=[],
-    ~done_=[],
+    ~rev_effects=[],
     cmd,
   )
   |> Result.map(~f=fst);

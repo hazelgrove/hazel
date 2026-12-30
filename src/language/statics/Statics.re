@@ -24,7 +24,6 @@ let add_missing_info = Map.add_missing_info;
    makes a query, read where it is written, before it is expanded, so T is
    kept: a record that only has these fields is a record.
    query_answer_typ answers T. */
-let query_labels = ["foreign_ref", "period", "project"];
 let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
   let is_query = (v: TyVar.t) =>
     String.equal(TyVar.written(v), "Query")
@@ -2823,11 +2822,10 @@ and uexp_to_info_map_core =
           };
         let query_field =
           switch (l.term) {
-          | Label(name)
-              when !List.mem(query_labels, name, ~equal=String.equal) =>
-            query_answer_typ(ctx, info_e1.elab_syn_ty)
+          /* Every field belongs to the answer, including period,
+             project and foreign_ref. Only query_read accesses the descriptor. */
+          | Label(_) => query_answer_typ(ctx, info_e1.elab_syn_ty)
           | ExplicitNonlabel
-          | Label(_)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => None
@@ -3105,7 +3103,14 @@ and uexp_to_info_map_core =
             switch (impl) {
             | Builtin({ expand, _ }) => expand(arg.user_term)
             | Defined(_)
-                when !UserLivelit.closed_model(~ctx, ~model_t, written_model) =>
+                when
+                  !
+                    UserLivelit.closed_model(
+                      ~elaborated=arg_elab,
+                      ~ctx,
+                      ~model_t,
+                      written_model,
+                    ) =>
               None
             | Defined(_) =>
               /* The use owns the outer call. A fresh id here loses its

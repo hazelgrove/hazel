@@ -64,3 +64,9 @@ let view:
    HTML with these handlers. */
 let view_of_command:
   (~handlers: view_handlers=?, Exp.t) => result(Exp.t, string);
+
+/* Bounded per-use cache shared by compiled and interpreted drawings. */
+let remember: (Stdlib.Hashtbl.t(Id.t, 'a), Id.t, 'a) => unit;
+
+/* Create once per view cache. Invalidates entries on a foreign write. */
+let view_lookup: (Stdlib.Hashtbl.t(Id.t, 'a), Id.t) => option('a);

@@ -428,11 +428,18 @@ let get_id: entry => Id.t =
   fun
   | VarEntry({ id, _ })
   | ConstructorEntry({ id, _ })
-  | TVarEntry({ id, _ }) => id
-  | LivelitEntry({ name, _ }) => Id.mk_str(name);
+  | TVarEntry({ id, _ })
+  | LivelitEntry({ id, _ }) => id;
 
 let lookup_named = (ctx: t, name: string): option(named) =>
   Maps.StringMap.find(names(ctx).terms, name);
+
+let is_builtin = (entry: var_entry): bool =>
+  switch (TyVar.site(entry.name)) {
+  | Some(TyVar.Builtin) => true
+  | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+  | None => false
+  };
 
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>

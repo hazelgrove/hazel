@@ -30,6 +30,17 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   refractors: Refractor.init,
 };
 
+/* Whether the caret is in one of projector [id]'s splices, where the
+   projector is a frame around it and no piece beside it. */
+let inside_projector = (id: Id.t, z: t): bool =>
+  List.exists(z.relatives.ancestors, ~f=((a, _)) =>
+    switch (a) {
+    | Ancestor.Projector(pa) => Id.equal(pa.id, id)
+    | Tile(_)
+    | Splice(_) => false
+    }
+  );
+
 /* The id of the innermost splice around the caret, if it is in one. */
 let splice_context = (z: t): option(Id.t) =>
   List.find_map(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
