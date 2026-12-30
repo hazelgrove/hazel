@@ -769,8 +769,8 @@ let ^history = {
   type Model = (zone = ForeignRef, rows = SpliceRef);
   type Action = Zone;
   type Expansion = Zone;
-  let init = bind(foreign_new(Boulder), fun z -> bind(new_splice((AnyT, None)), fun r -> pure((zone = z, rows = r))));
-  let update = fun m : Model -> fun a : Action -> bind(foreign_set(m.zone, a), fun _ -> pure(m));
+  let init = Bind((foreign_new(Boulder), fun z -> Bind((new_splice((AnyT, None)), fun r -> Pure((zone = z, rows = r))))));
+  let update = fun m : Model -> fun a : Action -> Bind((foreign_set(m.zone, a), fun _ -> Pure(m)));
   let zones : [(String, Zone)] =
     [("Cambridge UK", Cambridge), ("Ann Arbor", AnnArbor),
      ("Boulder", Boulder), ("California", California)];

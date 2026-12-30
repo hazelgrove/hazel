@@ -34,3 +34,6 @@ let says_nothing_new: (DHExp.t, Typ.t) => bool;
 
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;
+
+/* Finished data has no holes or failed casts. Functions wait for application. */
+let is_finished: DHExp.t => bool;

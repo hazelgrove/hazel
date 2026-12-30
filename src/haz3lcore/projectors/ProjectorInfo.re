@@ -18,19 +18,7 @@ let seg_settings =
   project_tables: false,
 };
 
-/* Code as text, parsed as an expression. */
-let string_to_exp = (text: string): option(Exp.t) =>
-  switch (FastParse.of_text(~root=Exp, String.strip(text))) {
-  | None => None
-  | Some(seg) =>
-    switch (MakeTerm.for_projection(seg)) {
-    | Some(Exp(e)) => Some(e)
-    | Some(_)
-    | None => None
-    }
-  };
-
-SpliceStore.parse := string_to_exp;
+let string_to_exp = SpliceCode.parse;
 
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
@@ -221,13 +209,17 @@ module ShapeMapSemantics = {
         projector_ids_in(p.syntax)
       );
     let process_one = (id, p: Base.projector, (shapes, layouts, errors)) => {
+      /* Placeholder and row layout share the same shapes. Measure a
+         requested splice once, and leave unused splices unmeasured. */
+      let direct = Segment.direct_splices(p.syntax);
+      let sizes =
+        Segment.index_splices(direct)
+        |> Id.Map.map(~f=(s: Base.splice) =>
+             lazy(Measured.segment_bbox(~shape_map=shapes, s.content))
+           );
       let splice_size = (sid: Id.t): Util.Size.t =>
-        switch (
-          List.find(Segment.direct_splices(p.syntax), ~f=(s: Base.splice) =>
-            Id.equal(s.id, sid)
-          )
-        ) {
-        | Some(s) => Measured.segment_bbox(~shape_map=shapes, s.content)
+        switch (Id.Map.find(sizes, sid)) {
+        | Some(size) => Lazy.force(size)
         | None => Util.Size.zero
         };
       let (shape, splice_rows, err) =
@@ -243,10 +235,7 @@ module ShapeMapSemantics = {
       /* Every splice of the projector has an entry, at the top of its block
          unless splice_rows says otherwise, so its host can be found. */
       let layouts =
-        List.fold(
-          Segment.direct_splices(p.syntax),
-          ~init=layouts,
-          ~f=(acc, s: Base.splice) =>
+        List.fold(direct, ~init=layouts, ~f=(acc, s: Base.splice) =>
           Id.Map.set(acc, ~key=s.id, ~data=(id, 0))
         );
       let layouts =

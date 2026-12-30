@@ -1,8 +1,7 @@
 /* The syntax of actions, as calls of the action builtins (BuiltinsAct); see
    ActSugar.re. */
 
-/* m is an action by its form: a call of an action builtin, by its name or
-   the syntax's, or one in parentheses */
+/* Only syntax-generated builtin calls qualify. Resolve ordinary names by type. */
 let is_action: Exp.t => bool;
 
 /* let p <- m in e */

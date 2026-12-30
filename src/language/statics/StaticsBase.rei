@@ -179,8 +179,8 @@ module type ExpressionStatics = {
     ) =>
     (Info.exp, Exp.t, Map.t);
 };
-/* m; e: a bind when m is an action by its type (JS(T) or ST(s, T)), else Seq */
-let seq_elab: (Ctx.t, Typ.t, Exp.t, Exp.t) => Exp.term;
-/* The marks on m; e when m is an action and e is not one of its kind, from
-   their types */
-let seq_marks: (Ctx.t, Typ.t, Typ.t) => list(Mark.t);
+/* Elaboration, result type adjustment and marks share one classification. */
+let sequence:
+  (Ctx.t, Typ.t, Typ.t, Exp.t, Exp.t) =>
+  (Exp.term, Typ.t => Typ.t, list(Mark.t));
+let as_js: (Ctx.t, Typ.t) => Typ.t;

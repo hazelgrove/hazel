@@ -307,7 +307,7 @@ let tests = (
     ),
     act_view("c := v is set(c, v)", "c := v", "Assign"),
     act_view("a := before ; is a bind", "a[i] := v; e", "SeqBind"),
-    act_view("a set call before ; is a bind", "set(c, 1); e", "SeqBind"),
+    act_view("a written set call waits for typing", "set(c, 1); e", "none"),
     act_view(
       "a call of the program's own before ; is Seq",
       "f(1); e",

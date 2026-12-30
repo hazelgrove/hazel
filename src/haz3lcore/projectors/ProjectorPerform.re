@@ -152,17 +152,6 @@ let update =
     : ZipperBase.t =>
   ZipperBase.MapPiece.fast_local_seg(update_piece(f, id), id, z);
 
-/* Whether the caret is in one of projector [id]'s splices, where the
-   projector is a frame around it and no piece beside it. */
-let inside_projector = (id: Id.t, z: Zipper.t): bool =>
-  List.exists(z.relatives.ancestors, ~f=((a, _)) =>
-    switch (a) {
-    | Ancestor.Projector(pa) => Id.equal(pa.id, id)
-    | Tile(_)
-    | Splice(_) => false
-    }
-  );
-
 /* [update] on the whole program, for a projector the caret is inside: its
    new syntax may not hold the caret's splice, so the caret starts over. */
 let update_from_root =
@@ -552,7 +541,7 @@ let rec go =
             syntax: bare ? trimmed_seg : [parenthesized_piece],
           };
         };
-        if (inside_projector(id, z)) {
+        if (Zipper.inside_projector(id, z)) {
           /* Sent from inside one of its splices, as a context menu's action
              may be: the caret goes beside the projector. */
           let z = update_from_root(f, id, z);
@@ -591,7 +580,7 @@ let rec go =
       };
       /* Sent from inside one of its splices, the new syntax may not hold
          the caret's splice: the caret goes beside the projector. */
-      if (inside_projector(id, z)) {
+      if (Zipper.inside_projector(id, z)) {
         let z = update_from_root(f, id, z);
         let beside = Move.jump_to_side_of_id(Right, z, id);
         Ok(Option.value(beside, ~default=z));
@@ -619,7 +608,7 @@ let rec go =
             | None => None,
             z,
           );
-        } else if (inside_projector(id, z)) {
+        } else if (Zipper.inside_projector(id, z)) {
           set_frame_model(id, new_model, z);
         } else {
           update(

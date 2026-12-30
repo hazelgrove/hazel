@@ -994,23 +994,17 @@ let rec go_in =
      splice to the right goes into the projector's next splice, if it has
      one, so the caret leaves splices until it is out of the projector. */
   | ([_, ..._], Project(RemoveIndicated)) =>
-    let in_projector = (id, z: Zipper.t) =>
-      List.exists(z.relatives.ancestors, ~f=((a, _)) =>
-        switch (a) {
-        | Ancestor.Projector(pr) => Id.equal(pr.id, id)
-        | _ => false
-        }
-      );
     let rec leave = (id, z) =>
       switch (Move.exit_current_splice(Right, z)) {
-      | Some(z) when in_projector(id, z) => leave(id, z)
+      | Some(z) when Zipper.inside_projector(id, z) => leave(id, z)
       | z => z
       };
     let projector =
       List.find_map(state.zipper.relatives.ancestors, ~f=((a, _)) =>
         switch (a) {
         | Ancestor.Projector(pr) => Some(pr.id)
-        | _ => None
+        | Tile(_)
+        | Splice(_) => None
         }
       );
     switch (Option.bind(projector, ~f=id => leave(id, state.zipper))) {

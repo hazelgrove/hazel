@@ -5,8 +5,9 @@ let term_of: t => term;
 let fast_copy: (Util.Id.t, t) => t;
 let mk: (list(Util.Id.t), Grammar.exp_term(IdTagged.IdTag.t)) => t;
 /* The value under any parentheses, closures, filters, casts and
-   projectors around it. */
-let strip_value_wrappers: t => t;
+   splices and projectors around it. Stop at a closure if keep_closure
+   accepts its body, so a continuation can retain its environment. */
+let strip_value_wrappers: (~keep_closure: t => bool=?, t) => t;
 let strip_ascriptions: Grammar.exp_t(IdTagged.IdTag.t) => TermBase.Exp.t;
 let assign_name_if_none: (t, option(Var.t)) => t;
 /* Capture-avoiding substitution of a type for a single binder, including in

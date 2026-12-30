@@ -68,20 +68,35 @@ module F = IdTagged.FreshGrammar;
 let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   open OptUtil.Syntax;
   let+ items = Exp.module_items(Exp.strip_wrappers(def));
-  let type_items =
+  let rec type_items = items =>
     List.filter_map(items, ~f=(item: Mod.t) =>
       switch (item.term) {
       | ModType(tp, ty) => Some(F.Sig.sig_type(tp, ty))
+      /* A path such as N.T must resolve in the same module scope
+         as it does in the definition. Respect an explicit signature. */
+      | ModuleMod(mp, body) =>
+        switch (mp.term) {
+        | Asc(_) => Some(F.Sig.sig_module(mp))
+        | Var(_) =>
+          Option.map(Exp.module_items(Exp.strip_wrappers(body)), ~f=nested =>
+            F.Sig.sig_module(
+              F.MPat.asc(mp, F.Typ.sig_(type_items(nested))),
+            )
+          )
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => None
+        }
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
       | ModLet(_)
       | ModExp(_)
-      | ModuleMod(_)
       | ModRenamed(_)
       | ModVal(_) => None
       }
     );
+  let type_items = type_items(items);
   let declared =
     Sig.declarations(type_items)
     |> List.filter_map(~f=((item, declares)) =>
@@ -120,6 +135,40 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
     );
   TypeDecl.read(ctx, Typ.resolve_vars(ctx, written));
 };
+
+/* The editor writes the model back into the use. It must already be
+   data, independent of bindings around the use. A signed literal is
+   written with a unary operator. Only constructor applications build
+   data directly. Other applications and new forms require an explicit
+   decision before they can be stored. */
+let rec written_value = (e: Exp.t): bool =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Splice(inner) => written_value(inner)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | UnOp(Int(Minus), { term: Atom(Int(_)), _ })
+  | UnOp(Float(Minus), { term: Atom(Float(_)), _ }) => true
+  /* A function is already a value. Its parameters are local but it
+     cannot rely on a binding around the use when written back. */
+  | Fun(_)
+  | TypFun(_) => List.is_empty(Exp.free_vars(e))
+  | Asc(inner, _) => written_value(inner)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=entry =>
+      !TupleEntry.label_unknown(entry)
+      && written_value(TupleEntry.value(entry))
+    )
+  | ListLit((items, _)) => List.for_all(items, ~f=written_value)
+  | Ap(_, fn, arg) =>
+    Option.is_some(Exp.ctr_name(fn)) && written_value(arg)
+  | _ => false
+  };
+
+/* A nested ^name becomes a variable only after elaboration. Check the
+   written value shape and the dependencies of the model we will run. */
+let model_value = (~written, ~elaborated) =>
+  written_value(written) && List.is_empty(Exp.free_vars(elaborated));
 
 /* `^name.expand(model)`, which evaluates the use. */
 let expansion = (~name: string, model: Exp.t): Exp.t =>
@@ -167,7 +216,6 @@ let entry =
     use_var: "^" ++ name,
     model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
-    expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
     action_t: member_type("Action"),
     size: {
       ProjectorShape.horizontal: 24,
@@ -209,7 +257,8 @@ let pattern_var =
         LivelitEntry(entry(ctx, ~name=Token.parse_livelit(var), ~id, None)),
       ),
     )
-  | _ => ([], ctx)
+  | Some(_)
+  | None => ([], ctx)
   };
 
 /* `SpliceRef((id, value))`: the ref to the splice id, holding the value
@@ -286,9 +335,8 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
 
    A rewrite of the argument, not a rule about splices: a splice anywhere
    else is transparent, as a table's cells are. */
-let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
-  let mk_ref = (id: Id.t, code: Exp.t): Exp.t =>
-    splice_ref(Id.to_string(id), code);
+let map_splices =
+    (~runtime=?, ~ctx: Ctx.t, ~model_t: Typ.t, ~mk_ref, arg: Exp.t): Exp.t => {
   let label_of = (l: Label.t): option(string) =>
     switch (l.term) {
     | Label(s) => Some(s)
@@ -297,6 +345,13 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
     | _ => None
     };
   let rec expose = (ty: Typ.t, v: Exp.t): Exp.t =>
+    switch (runtime) {
+    | Some((strip, write)) =>
+      let value = strip(v);
+      is_splice_ref_ty(ctx, ty) ? write(value) : descend(ty, value);
+    | None => descend(ty, v)
+    }
+  and descend = (ty, v: Exp.t) =>
     switch (splice_id(v), v.term) {
     | (Some(id), _) when is_splice_ref_ty(ctx, ty) => mk_ref(id, v)
     | (Some(_), _) => v
@@ -309,21 +364,23 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
     | (None, Tuple(entries)) =>
       switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
       | Prod(tys) when List.length(tys) == List.length(entries) =>
-        let named = n =>
-          List.find_map(tys, ~f=entry =>
-            switch (entry) {
-            | Grammar.Labeled(_, l, t)
-                when Option.equal(String.equal, label_of(l), Some(n)) =>
-              Some(t)
-            | Grammar.Labeled(_)
-            | Grammar.Unlabeled(_) => None
-            }
+        /* Resolve labels once, preserving the first match for malformed
+           products with duplicate labels. Positional fallback stays linear. */
+        let named = Hashtbl.create((module String));
+        let positions =
+          Array.of_list(
+            List.map(tys, ~f=entry =>
+              switch (entry) {
+              | Grammar.Labeled(_, l, t) =>
+                Option.iter(label_of(l), ~f=n =>
+                  ignore(Hashtbl.add(named, ~key=n, ~data=t))
+                );
+                t;
+              | Grammar.Unlabeled(t) => t
+              }
+            ),
           );
-        let at = i =>
-          switch (List.nth_exn(tys, i)) {
-          | Grammar.Labeled(_, _, t)
-          | Grammar.Unlabeled(t) => t
-          };
+        let at = i => positions[i];
         {
           ...v,
           term:
@@ -333,7 +390,7 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
                 | Grammar.Labeled(ann, l, e) =>
                   let t =
                     Option.value(
-                      Option.bind(label_of(l), ~f=named),
+                      Option.bind(label_of(l), ~f=Hashtbl.find(named)),
                       ~default=at(i),
                     );
                   Grammar.Labeled(ann, l, expose(t, e));
@@ -386,3 +443,78 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
     };
   expose(model_t, arg);
 };
+
+/* The same product, list and constructor paths govern runtime writes,
+   the editor's eligible cells and the statics' splice expansion. */
+let write_splice_refs = (~ctx, ~model_t, ~strip, ~write, arg) =>
+  map_splices(
+    ~runtime=(strip, write),
+    ~ctx,
+    ~model_t,
+    ~mk_ref=(_, v) => v,
+    arg,
+  );
+
+let model_splice_ids = (~ctx, ~model_t, arg) => {
+  let ids = ref([]);
+  ignore(
+    map_splices(
+      ~ctx,
+      ~model_t,
+      ~mk_ref=
+        (id, v) => {
+          ids := [Id.to_string(id), ...ids^];
+          v;
+        },
+      arg,
+    ),
+  );
+  List.rev(ids^);
+};
+
+let expose_splice_refs = (~ctx, ~model_t, arg) =>
+  map_splices(
+    ~ctx,
+    ~model_t,
+    ~mk_ref=(id, code) => splice_ref(Id.to_string(id), code),
+    arg,
+  );
+
+/* Only a slot typed as the builtin SpliceRef can hold client code.
+   Check the surrounding data independently of the code in those slots. */
+let closed_model = (~elaborated=?, ~ctx, ~model_t, arg) => {
+  /* Client code may use outer bindings. Record only the typed slots,
+     then erase the same pieces in the elaboration before checking it.
+     At init and write-back there is only the returned value. */
+  let slots = ref(Id.Set.empty);
+  let written =
+    map_splices(
+      ~ctx,
+      ~model_t,
+      ~mk_ref=
+        (_, code) => {
+          slots := Id.Set.add(slots^, Exp.rep_id(code));
+          F.Exp.tuple([]);
+        },
+      arg,
+    );
+  let checked =
+    switch (elaborated) {
+    | None => written
+    | Some(e) when Id.Set.is_empty(slots^) => e
+    | Some(e) =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, part) =>
+            List.exists(IdTagged.ids(part), ~f=Id.Set.mem(slots^))
+              ? F.Exp.tuple([]) : continue(part),
+        e,
+      )
+    };
+  model_value(~written, ~elaborated=checked);
+};
+
+let runtime_model_value = value =>
+  model_value(~written=value, ~elaborated=value);
+
+let closed_model_message = "Expected a closed model value for this livelit";

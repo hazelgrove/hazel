@@ -165,8 +165,7 @@ let test_incremental = () => {
 /* (#2873 review, bug 2) an object under the incremental evaluator: the program edited (5 to 7, ids kept), given the
    first run's cache, answers as it does from scratch. Before the fix, obj's result was cached, so the edited program
    read the first run's object (x = 6) and answered 13 */
-let test_incremental_obj = () => {
-  let src = "let o = obj((x = 1)) in run_act(bind(get(field(o, \"x\")), fun v -> bind(set(field(o, \"x\"), v + 5), fun _ -> get(field(o, \"x\")))))";
+let check_incremental_obj = src => {
   let first = parse_exp(src);
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=5, ~to_=7, first);
@@ -176,6 +175,15 @@ let test_incremental_obj = () => {
   check(dhexp_typ, "first run", parse_and_evaluate("6"), r1);
   check(dhexp_typ, "edited, with the cache", parse_and_evaluate("8"), r2);
   check(dhexp_typ, "edited, from scratch", parse_and_evaluate("8"), r3);
+};
+
+let test_incremental_obj = () => {
+  check_incremental_obj(
+    {|let o = obj((x = 1)) in run_act(bind(get(field(o, "x")), fun v -> bind(set(field(o, "x"), v + 5), fun _ -> get(field(o, "x")))))|},
+  );
+  check_incremental_obj(
+    {|let o = obj((x = 1, y = 0)) in run_act(bind(fields(o), fun r -> bind(set(field(o, "x"), r.x + 5), fun _ -> bind(fields(o), fun t -> pure(t.x)))))|},
+  );
 };
 
 /* (#2873 review, bug 3) the stepper's listing of the next steps writes nothing: get_status on run_act(set(a[0], 5.))
@@ -264,6 +272,26 @@ let test_limited_cut_off = () => {
 let tests = (
   "Evaluator: an action with a hole",
   [
+    test_case(
+      "step previews release only their own array and object handles",
+      `Quick,
+      () => {
+        let (h, _) = floats([4.]);
+        let sizes = () => (
+          Stdlib.Hashtbl.length(BuiltinsAct.arrays),
+          Stdlib.Hashtbl.length(BuiltinsAct.objects),
+        );
+        let before = sizes();
+        BuiltinsAct.dry_run(() => {
+          ignore(parse_and_evaluate("ints32(2)"));
+          ignore(parse_and_evaluate("obj((x = 0, y = 1))"));
+          let (a, b) = before;
+          check(pair(int, int), "allocated", (a + 1, b + 1), sizes());
+        });
+        check(pair(int, int), "after preview", before, sizes());
+        check(string, "existing handle", "[4]", contents(h));
+      },
+    ),
     stopped_test(
       "a hole in a value written",
       inc_then("bind(set(cell(a, 1), ?), fun _ -> get(cell(a, 0)))"),

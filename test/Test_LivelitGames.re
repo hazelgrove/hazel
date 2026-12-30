@@ -186,16 +186,34 @@ let check_query = (name, value, model, id) => {
 };
 
 let history = () => {
-  let (value, _, _) = definition(read("pinball-aside.hz"), "history");
+  let (value, action_t, _) =
+    definition(read("pinball-aside.hz"), "history");
   let (model, _) = UserLivelitEval.init_effects(value) |> require_ok;
   let zone = ref_id(field(model, "zone"));
-  let boulder = ForeignStore.find(zone) |> Option.value_exn;
+  let check_zone = expected => {
+    let current = ForeignStore.find(zone) |> Option.value_exn;
+    check(
+      option(string),
+      "stored zone",
+      Some(expected),
+      Option.map(HazelDOM.constructor_of(current), ~f=fst),
+    );
+  };
+  check_zone("Boulder");
+  let (model, _) =
+    UserLivelitEval.update_effects(
+      value,
+      model,
+      action("AnnArbor", None, action_t),
+    )
+    |> require_ok;
   check(
-    bool,
-    "initial zone",
-    true,
-    String.is_substring(Exp.show(boulder), ~substring="Boulder"),
+    string,
+    "zone reference survives update",
+    zone,
+    ref_id(field(model, "zone")),
   );
+  check_zone("AnnArbor");
   let (rows, _) =
     UserLivelitEval.of_splice_ref(field(model, "rows")) |> Option.value_exn;
   let called = ref(false);

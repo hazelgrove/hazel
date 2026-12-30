@@ -1090,6 +1090,22 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | _ => false
   };
 
+/* The payload of a command is available only after its last continuation.
+   Bind the cast to that answer, leaving any intermediate types alone. */
+let check_answer = (command, answer) => {
+  module F = IdTagged.FreshGrammar;
+  let x = "%answer";
+  let checked = F.Exp.asc(F.Exp.var(x), answer);
+  let done_ =
+    F.Exp.ap(Forward, F.Exp.constructor("%Checked", None), checked);
+  let k = F.Exp.fn(F.Pat.var(x), done_, None, None);
+  F.Exp.ap(
+    Forward,
+    F.Exp.constructor("%Bind", None),
+    F.Exp.tuple([command, k]),
+  );
+};
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -1179,36 +1195,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Closure(ce, d), _) =>
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
-    /* (Matthew and Cyrus, 12-24) JS(T) and a livelit's UpdateCmd(U) are
-       consistent (Typ.meet): a JS computation (an internal constructor the
-       action builtins made) passes a cast to UpdateCmd, and a command (an
-       UpdateCmd constructor) a cast to JS, each as it is, for the livelit
-       runner to walk */
-    /* An answer, %Pure(v) or Pure(v), passes as one of the other monad
-       with v cast to that monad's answer type, so a wrongly typed answer
-       fails here. A command's or a bind's continuation is not cast: its
-       answer is checked where the walk reaches a Pure. */
-    | (Ap(Forward, { term: Constructor("%Pure", _), _ } as c, v), _)
-        when Option.is_some(Typ.update_cmd_payload(t_unrolled)) =>
-      let* u = Typ.update_cmd_payload(t_unrolled);
-      Some(Ap(Forward, c, recur(Asc(v, u) |> DHExp.fresh)) |> DHExp.fresh);
-    | (
-        Ap(Forward, { term: Constructor("Pure", _), _ } as c, v),
-        Named("JS", [answer]),
-      ) =>
-      Some(
-        Ap(Forward, c, recur(Asc(v, answer) |> DHExp.fresh)) |> DHExp.fresh,
-      )
+    /* Crossing the JS / UpdateCmd boundary checks the answer, even
+       when the action constructs it indirectly through a bind. */
     | (Ap(Forward, { term: Constructor(c, _), _ }, _), _)
-    | (Constructor(c, _), _)
         when
-          String.is_prefix(c, ~prefix="%")
+          internal_fits(c, "JS")
           && Option.is_some(Typ.update_cmd_payload(t_unrolled)) =>
-      internal_fits(c, "JS") ? Some(e) : None
-    | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named("JS", _))
-    | (Constructor(c, _), Named("JS", _))
+      let* answer = Typ.update_cmd_payload(t_unrolled);
+      Some(check_answer(e, answer));
+    | (
+        Ap(Forward, { term: Constructor(c, _), _ }, _),
+        Named("JS", [answer]),
+      )
         when List.mem(Typ.update_cmd_constructors, c, ~equal=String.equal) =>
-      Some(e)
+      Some(check_answer(e, answer))
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       let p' = add_cast_pat(p, t1);
       let body' = add_cast_exp(body, t2);

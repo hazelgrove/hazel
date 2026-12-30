@@ -24,7 +24,6 @@ let add_missing_info = Map.add_missing_info;
    makes a query, read where it is written, before it is expanded, so T is
    kept: a record that only has these fields is a record.
    query_answer_typ answers T. */
-let query_labels = ["foreign_ref", "period", "project"];
 let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
   let is_query = (v: TyVar.t) =>
     String.equal(TyVar.written(v), "Query")
@@ -41,22 +40,20 @@ let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
     | Some(_) => Some(v)
     | None => Ctx.lookup_in_term(ctx, v)
     };
-  let rec go = (depth: int, t: Typ.t): option(Typ.t) =>
-    switch (Typ.term_of(t)) {
-    | Parens(t) => go(depth, t)
-    | TypParamAp({ term: Var(v), _ }, arg) =>
-      switch (resolved(v)) {
-      | Some(v) when is_query(v) => Some(arg)
-      | Some(_)
-      | None => None
-      }
-    /* a program's alias of a query type, a few deep */
-    | Var(v) when depth < 8 =>
-      Option.bind(Ctx.lookup_alias(ctx, v), ~f=go(depth + 1))
-    /* Any other type is not Query(T) as written. */
-    | _ => None
+  let builtin_query = v =>
+    switch (resolved(v)) {
+    | Some(name) => is_query(name)
+    | None => false
     };
-  go(0, ty);
+  /* Reduce aliases and applications, keeping Query itself opaque so the
+     descriptor and the answer remain distinct. */
+  let head =
+    Typ.weak_head_normalize(~expand=v => !builtin_query(v), ctx, ty);
+  switch (Typ.term_of(head)) {
+  | TypParamAp({ term: Var(v), _ }, arg) when builtin_query(v) => Some(arg)
+  /* No other head denotes a query. */
+  | _ => None
+  };
 };
 /* (fun %q -> %foreign_query((%q.foreign_ref,
      fun %v -> read(%q.project(%v)), %q.period)))(q),
@@ -2825,11 +2822,10 @@ and uexp_to_info_map_core =
           };
         let query_field =
           switch (l.term) {
-          | Label(name)
-              when !List.mem(query_labels, name, ~equal=String.equal) =>
-            query_answer_typ(ctx, info_e1.elab_syn_ty)
+          /* Every field belongs to the answer, including period,
+             project and foreign_ref. Only query_read accesses the descriptor. */
+          | Label(_) => query_answer_typ(ctx, info_e1.elab_syn_ty)
           | ExplicitNonlabel
-          | Label(_)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => None
@@ -2946,13 +2942,13 @@ and uexp_to_info_map_core =
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
       let (e2, e2_elab, m) = go(~ana, e2, m);
-      /* a bind when m is an action by its type, marked when e is not an
-         action of its kind: StaticsBase.seq_elab and seq_marks */
+      let (term, result_type, marks) =
+        sequence(ctx, e1.elab_syn_ty, e2.elab_syn_ty, e1_elab, e2_elab);
       add(
-        ~elab_term=seq_elab(ctx, e1.elab_syn_ty, e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~syn_ty=e2.syn_ty,
-        ~marks=seq_marks(ctx, e1.elab_syn_ty, e2.elab_syn_ty),
+        ~elab_term=term |> rewrap,
+        ~elab_syn_ty=result_type(e2.elab_syn_ty),
+        ~syn_ty=result_type(e2.syn_ty),
+        ~marks,
         ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
         ~probe_targets=
           SubexpProbeTargets.union_all([e1.probe_targets, e2.probe_targets]),
@@ -3089,8 +3085,9 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, impl, _ }) =>
+        | Some({ expansion_t, model_t, impl, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
+          let written_model = arg;
           /* A defined livelit's splices are the client's code, written in
              its model where Model says SpliceRef, so each is typed here, in
              the client's scope, as the value of the ref to it. */
@@ -3102,8 +3099,28 @@ and uexp_to_info_map_core =
             };
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
-          // try to expand
-          switch (expand(~written=arg.user_term, ~elab=arg_elab)) {
+          /* Statics compares contexts across runs. Keep a definition as
+             data there and build its call here, without a fresh closure. */
+          let expansion =
+            switch (impl) {
+            | Builtin({ expand, _ }) => expand(arg.user_term)
+            | Defined(_)
+                when
+                  !
+                    UserLivelit.closed_model(
+                      ~elaborated=arg_elab,
+                      ~ctx,
+                      ~model_t,
+                      written_model,
+                    ) =>
+              None
+            | Defined(_) =>
+              /* The use owns the outer call. A fresh id here loses its
+                 probes and reuse, even when only another definition changed. */
+              let call = UserLivelit.expansion(~name=s, arg_elab);
+              Some(rewrap(call.term));
+            };
+          switch (expansion) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(
@@ -3129,7 +3146,12 @@ and uexp_to_info_map_core =
             add(
               ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
               ~elab_syn_ty=expansion_t,
-              ~marks=[BadLivelitModel(expansion_t)],
+              ~marks=[
+                switch (impl) {
+                | Defined(_) => Mark.OpenLivelitModel
+                | Builtin(_) => Mark.BadLivelitModel(expansion_t)
+                },
+              ],
               ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([

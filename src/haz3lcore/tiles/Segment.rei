@@ -68,6 +68,8 @@ let holes: Base.segment => list(Grout.t);
 let splices: Base.segment => list(Base.splice);
 /* The splices of a segment's own frame: not those in a projector in it. */
 let direct_splices: Base.segment => list(Base.splice);
+/* Index the caller's chosen frame, keeping the first splice for each id. */
+let index_splices: list(Base.splice) => Util.Id.Map.t(Base.splice);
 /* The projectors a segment's own frame draws: not those in a splice or in
    another projector's syntax, which other frames draw. */
 let frame_projector_ids: Base.segment => list(Util.Id.t);

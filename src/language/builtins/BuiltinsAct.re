@@ -58,6 +58,17 @@ let next = ref(0);
 let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
   Stdlib.Hashtbl.create(16);
 
+/* A suspended run carries one opaque id. Private copies are indexed by
+   the original handle, so aliases share a copy and no private handle can
+   escape in the result. Only runs that write need an entry. */
+type scope = {
+  local_arrays: Stdlib.Hashtbl.t(int, (kind, array(float))),
+  local_objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))),
+};
+let scopes: Stdlib.Hashtbl.t(int, scope) = Stdlib.Hashtbl.create(4);
+
+let suspended_scopes = () => Stdlib.Hashtbl.length(scopes);
+
 /* The store, as an evaluation sees it.
 
    A run that stops leaves the store as it was. %run_js writes the table in place as it steps an action, so a run that
@@ -116,6 +127,7 @@ let undo_if_stopped = (): unit =>
    makes put back when it ends, however it ends: what the stepper does to see the next steps (decompose runs an
    action's step to know what it is) leaves the store as it found it */
 let dry_run = (f: unit => 'a): 'a => {
+  let first = next^;
   let t = {
     undo: [],
     stopped: false,
@@ -130,6 +142,13 @@ let dry_run = (f: unit => 'a): 'a => {
         }
       );
     undo(t);
+    /* The stepper reruns the chosen step. Its preview owns every new
+       handle since entry, including any created in a nested transaction.
+       Leave the counter monotone so an old handle cannot be reused. */
+    for (h in first to next^ - 1) {
+      Stdlib.Hashtbl.remove(arrays, h);
+      Stdlib.Hashtbl.remove(objects, h);
+    };
   };
   switch (f()) {
   | r =>
@@ -147,6 +166,7 @@ let dry_run = (f: unit => 'a): 'a => {
 let reset = (): unit => {
   Stdlib.Hashtbl.reset(arrays);
   Stdlib.Hashtbl.reset(objects);
+  Stdlib.Hashtbl.reset(scopes);
   incr(touches);
 };
 let transaction = (f: unit => 'a): 'a => {
@@ -260,13 +280,44 @@ let record_of = (fs: array((string, DHExp.t))): DHExp.t =>
   Fresh.Exp.tuple_entries(
     List.map(Array.to_list(fs), ~f=((l, v)) => Fresh.Exp.labeled(l, v)),
   );
+/* A preview may take the first or last step of a suspended run.
+   Roll back table changes in the same order as element writes. */
+let on_undo = f =>
+  switch (transactions^) {
+  | [t, ..._] => t.undo = [f, ...t.undo]
+  | [] => ()
+  };
+let lookup = (table, local, copy, scope, writing, h) =>
+  switch (scope) {
+  | None => Stdlib.Hashtbl.find_opt(table, h)
+  | Some(s) =>
+    let copies = local(s);
+    switch (Stdlib.Hashtbl.find_opt(copies, h)) {
+    | Some(_) as found => found
+    | None =>
+      Option.map(Stdlib.Hashtbl.find_opt(table, h), ~f=value =>
+        if (writing) {
+          let private_value = copy(value);
+          Stdlib.Hashtbl.replace(copies, h, private_value);
+          on_undo(() => Stdlib.Hashtbl.remove(copies, h));
+          private_value;
+        } else {
+          value;
+        }
+      )
+    };
+  };
+let object_at = (scope, writing, h) =>
+  lookup(objects, s => s.local_objects, Array.copy, scope, writing, h);
+
 /* the field k of the object o: its object's fields and its index there */
 let field_at =
-    (o: DHExp.t, k: DHExp.t): option((array((string, DHExp.t)), int)) =>
+    (~scope, ~writing, o: DHExp.t, k: DHExp.t)
+    : option((array((string, DHExp.t)), int)) =>
   switch (obj_handle_of(o)) {
   | Some(h) =>
     let-unbox k = (Atom(String), k);
-    switch (Stdlib.Hashtbl.find_opt(objects, h)) {
+    switch (object_at(scope, writing, h)) {
     | Some(fs) =>
       Option.map(
         Array.findi(fs, ~f=(_, (l, _)) => String.equal(l, k)), ~f=((i, _)) =>
@@ -294,6 +345,11 @@ let elem = (k: kind, x: float): DHExp.t =>
   | U8
   | I32 => Fresh.Exp.int(Float.to_int(x))
   };
+/* Reduce before converting to machine integers. A JS number can lose
+   low bits even before the typed array sees a large Hazel integer. */
+let word = Bigint.of_string("4294967296");
+let half_word = Bigint.of_string("2147483648");
+let signed_word = n => Bigint.((n + half_word) % word - half_word);
 let num = (k: kind, d: DHExp.t): option(float) =>
   switch (k) {
   | F32 =>
@@ -302,17 +358,28 @@ let num = (k: kind, d: DHExp.t): option(float) =>
   | U8
   | I32 =>
     let-unbox n = (Atom(Int), d);
-    Some(Float.of_int(Bigint.to_int_exn(n)));
+    Some(Bigint.to_float(signed_word(n)));
   };
 let int_of = (d: DHExp.t): option(int) => {
   let-unbox n = (Atom(Int), d);
-  Some(Bigint.to_int_exn(n));
+  Bigint.to_int(n);
 };
-let at = (a: DHExp.t, i: DHExp.t): option((kind, array(float), int)) => {
+let at =
+    (~scope=None, ~writing=false, a: DHExp.t, i: DHExp.t)
+    : option((kind, array(float), int)) => {
   incr(touches);
   switch (handle_of(a), int_of(i)) {
   | (Some(h), Some(i)) =>
-    switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
+    switch (
+      lookup(
+        arrays,
+        s => s.local_arrays,
+        ((kind, xs)) => (kind, Array.copy(xs)),
+        scope,
+        writing,
+        h,
+      )
+    ) {
     | Some((k, xs)) when i >= 0 && i < Array.length(xs) => Some((k, xs, i))
     | _ => None
     }
@@ -336,22 +403,22 @@ let parts = (d: DHExp.t): list(DHExp.t) =>
 let unit = (): DHExp.t => Fresh.Exp.tuple([]);
 /* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's mutation context, its init and update: the livelit
    runner (UserLivelitEval.walk) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
-   anywhere else is just a value. run_in's scoped ST runs are pure and run through it too. */
+   anywhere else is just a value. run_in uses the private store in scoped_step below. */
 let run_js_name = "%run_js";
 let run = (d: DHExp.t): DHExp.t =>
   Fresh.Exp.ap(Forward, Fresh.Exp.builtin_fun(run_js_name), d);
 let ap = (f: DHExp.t, x: DHExp.t): DHExp.t => Fresh.Exp.ap(Forward, f, x);
 
-let read = (c: DHExp.t): option(DHExp.t) =>
+let read = (~scope, c: DHExp.t): option(DHExp.t) =>
   switch (sum_of(c)) {
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
-      switch (at(a, i)) {
+      switch (at(~scope, ~writing=false, a, i)) {
       | Some((k, xs, i)) => Some(elem(k, xs[i]))
       | None =>
         /* an object's field */
-        switch (field_at(a, i)) {
+        switch (field_at(~scope, ~writing=false, a, i)) {
         | Some((fs, j)) => Some(snd(fs[j]))
         | None => None
         }
@@ -360,12 +427,12 @@ let read = (c: DHExp.t): option(DHExp.t) =>
     }
   | _ => None
   };
-let write = (c: DHExp.t, v: DHExp.t): bool =>
+let write = (~scope, c: DHExp.t, v: DHExp.t): bool =>
   switch (sum_of(c)) {
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
-      switch (at(a, i)) {
+      switch (at(~scope, ~writing=true, a, i)) {
       | Some((k, xs, i)) =>
         switch (num(k, v)) {
         | Some(x) =>
@@ -376,7 +443,7 @@ let write = (c: DHExp.t, v: DHExp.t): bool =>
         }
       | None =>
         /* an object's field, any value */
-        switch (field_at(a, i)) {
+        switch (field_at(~scope, ~writing=true, a, i)) {
         | Some((fs, j)) =>
           note_field(fs, j);
           fs[j] = (fst(fs[j]), v);
@@ -410,23 +477,23 @@ let each_turn = (i: int, j: DHExp.t, f: DHExp.t): DHExp.t =>
     ]),
   );
 
-/* %run_js(m): m done, a step at a time: the next term is the answer, or %run_js of what is left */
-let rec run_step = (m: DHExp.t): option(DHExp.t) =>
+/* Each step returns the answer or calls run with the remaining action.
+   Both runners keep their own store policy through nested binds. */
+let rec run_step = (~run, ~scope, m: DHExp.t): option(DHExp.t) =>
   switch (sum_of(m)) {
   | Some(("%Pure", v)) => Some(v)
-  | Some(("%Get", c)) => read(c)
+  | Some(("%Get", c)) => read(~scope, c)
   /* an object's fields, read; an array made in a run with a scope */
   | Some(("%Fields", o)) =>
     incr(touches);
     switch (obj_handle_of(o)) {
-    | Some(h) =>
-      Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=record_of)
+    | Some(h) => Option.map(object_at(scope, false, h), ~f=record_of)
     | None => None
     };
   | Some(("%New", n)) => new_of(F32, n)
   | Some(("%Set", t)) =>
     switch (parts(t)) {
-    | [c, v] => write(c, v) ? Some(unit()) : None
+    | [c, v] => write(~scope, c, v) ? Some(unit()) : None
     | _ => None
     }
   | Some(("%Each", t)) =>
@@ -445,17 +512,17 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
       switch (sum_of(m1)) {
       | Some(("%Pure", v)) => Some(run(ap(k, v)))
       | Some(("%Get", c)) =>
-        switch (read(c)) {
+        switch (read(~scope, c)) {
         | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
       | Some(("%Set", _)) =>
-        switch (run_step(m1)) {
+        switch (run_step(~run, ~scope, m1)) {
         | Some(_) => Some(run(ap(k, unit())))
         | None => None
         }
       | Some(("%Fields" | "%New", _)) =>
-        switch (run_step(m1)) {
+        switch (run_step(~run, ~scope, m1)) {
         | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
@@ -504,6 +571,54 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
       }
     | _ => None
     }
+  | _ => None
+  };
+
+/* The continuation retains the scope across binds. Release all copies
+   together when the action answers, without touching the caller's store. */
+let scoped_name = "%run_scoped";
+let scoped = (id, m) =>
+  Fresh.Exp.ap(
+    Forward,
+    Fresh.Exp.builtin_fun(scoped_name),
+    Fresh.Exp.tuple([m, Fresh.Exp.int(id)]),
+  );
+let scoped_step = d =>
+  switch (parts(d)) {
+  | [m, saved] =>
+    Option.bind(
+      int_of(saved),
+      ~f=id => {
+        incr(touches);
+        let current = Stdlib.Hashtbl.find_opt(scopes, id);
+        let scope =
+          Option.value_or_thunk(current, ~default=() =>
+            {
+              local_arrays: Stdlib.Hashtbl.create(4),
+              local_objects: Stdlib.Hashtbl.create(4),
+            }
+          );
+        let continuing = ref(false);
+        let run = next => {
+          continuing := true;
+          scoped(id, next);
+        };
+        let result = run_step(~run, ~scope=Some(scope), m);
+        switch (current, continuing^, result) {
+        | (None, true, _)
+            when
+              Stdlib.Hashtbl.length(scope.local_arrays) > 0
+              || Stdlib.Hashtbl.length(scope.local_objects) > 0 =>
+          Stdlib.Hashtbl.replace(scopes, id, scope);
+          on_undo(() => Stdlib.Hashtbl.remove(scopes, id));
+        | (Some(_), false, Some(_)) =>
+          Stdlib.Hashtbl.remove(scopes, id);
+          on_undo(() => Stdlib.Hashtbl.replace(scopes, id, scope));
+        | _ => ()
+        };
+        result;
+      },
+    )
   | _ => None
   };
 
@@ -606,13 +721,20 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    name: scoped_name,
+    arg: Unknown(Internal),
+    ret: Unknown(Internal),
+    imp: scoped_step,
+    custom_statics: None,
+  },
+  {
     name: run_js_name,
     arg: Named("JS", [q()]),
     ret: Unknown(Internal),
     /* a run that cannot take its next step has stopped: the transaction it is in undoes its
        writes when it ends */
     imp: m =>
-      switch (run_step(m)) {
+      switch (run_step(~run, ~scope=None, m)) {
       | None =>
         note_stop();
         None;
@@ -665,10 +787,9 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 924-930, ^report(82); Matthew, 2026-12-02: "Work on those features") what the host's last code waits on. Each a host's
-       only: here, in the interpreter, there is no host, and each stays as it is */
+    /* The following operations require a JavaScript host. */
 
-    /* (ticket 926) try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
+    /* try_act(m, d): run the action m; if a host's call in it throws (not one of hazel-jit's own invalid
        operations, which still propagate), answer d instead */
     name: "try_act",
     arg: prod([js_of(q()), q()]).term,
@@ -677,7 +798,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 926) try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
+    /* try_catch(m, h): as try_act, but the handler h is given what was thrown, as a string (its message), and its
        action answers instead */
     name: "try_catch",
     arg: prod([js_of(q()), arrow(string(), js_of(q()))]).term,
@@ -686,7 +807,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 924) try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
+    /* try_finally(m, f): run the action m, then the action f whether m answered or threw; m's answer, or
        what it threw, thrown on (JavaScript's try ... finally) */
     name: "try_finally",
     arg: prod([js_of(q()), js_of(prod([]))]).term,
@@ -695,7 +816,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 927) host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
+    /* host(name): the host's global of that name (Array, Map, Proxy, ...), as an action */
     name: "host",
     arg: Atom(String),
     ret: Named("JS", [q()]),
@@ -703,7 +824,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 927) construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
+    /* construct(c, args): JavaScript's new c(...args), args a tuple, () or one value, as an action */
     name: "construct",
     arg: prod([q(), q()]).term,
     ret: Named("JS", [q()]),
@@ -711,7 +832,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 929) defined(o, "f"): whether o has the field f, neither missing nor null */
+    /* defined(o, "f"): whether o has the field f, neither missing nor null */
     name: "defined",
     arg: prod([q(), string()]).term,
     ret: Named("JS", [bool()]),
@@ -719,7 +840,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 929) field_or(o, "f", d): o's field f, or d where it is missing or null */
+    /* field_or(o, "f", d): o's field f, or d where it is missing or null */
     name: "field_or",
     arg: prod([q(), string(), q()]).term,
     ret: Named("JS", [q()]),
@@ -727,7 +848,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 930) obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
+    /* obj_with(o, r): a new object, o's fields and r's over them ({...o, ...r}) */
     name: "obj_with",
     arg: prod([q(), q()]).term,
     ret: Named("JS", [q()]),
@@ -737,8 +858,7 @@ let fns: list(fn) = [
   {
     /* JavaScript's conversions, for a host's code (no interpreter
        implementation: stuck outside a host): js_string(x), a Float x as
-       String(x) writes it; js_number(s), Number(s) (hex with 0x);
-       to_fixed(x, n), x.toFixed(n) */
+       String(x) writes it; js_number(s), Number(s) (hex with 0x) */
     name: "js_string",
     arg: Atom(Float),
     ret: Atom(String),
@@ -759,7 +879,12 @@ let fns: list(fn) = [
     arg: Poly(Fresh.TPat.var("s"), st_of(var("s"), var("a"))),
     ret: Var(TyVar.of_written("a")),
     /* the action for some scope (types are erased when run), run */
-    imp: m => Some(run(Fresh.Exp.typ_ap(m, q()))),
+    imp: m => {
+      let id = next^;
+      incr(next);
+      incr(touches);
+      Some(scoped(id, Fresh.Exp.typ_ap(m, q())));
+    },
     custom_statics: None,
   },
   {

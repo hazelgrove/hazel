@@ -230,7 +230,8 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
-        Tile.arity(lt) == 1
+        Sort.equal(lt.sort, Exp)
+        && Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
@@ -243,17 +244,18 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
       | Defined(Some(def)) =>
+        let finish = ((model, effects)) =>
+          SpliceStore.prepare_model(
+            ~ctx,
+            ~model_t=ll.model_t,
+            ~parse=SpliceCode.parse,
+            ~effects,
+            ~existing=[],
+            model,
+          );
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
-        |> Result.bind(~f=Language.UserLivelitEval.init_effects)
-        |> Result.map(~f=((model, effects)) =>
-             SpliceStore.write_model(
-               ~parse=SpliceStore.parse^,
-               ~effects,
-               ~existing=[],
-               model,
-             )
-           )
-        |> Result.ok
+        |> Result.bind(~f=Language.UserLivelitEval.init_with(~finish))
+        |> Result.ok;
       /* Not a module expression: no init to run. */
       | Defined(None) => None
       };
@@ -265,6 +267,8 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
     let seg =
       switch (model) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
+      /* The call supplies the tuple delimiters. Every other model is
+         a single argument and keeps its own grouping. */
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));

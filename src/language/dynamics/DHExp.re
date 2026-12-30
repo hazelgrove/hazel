@@ -18,14 +18,15 @@ let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 /* The value under the layers evaluation and the editor may leave around
    it: parentheses, a closure's environment, a filter, a cast, a
    projector. A reader of a value's form looks through these. */
-let rec strip_value_wrappers = (d: t): t =>
+let rec strip_value_wrappers = (~keep_closure=Fn.const(false), d: t): t =>
   switch (term_of(d)) {
+  | Closure(_, inner) when keep_closure(inner) => d
   | Parens(inner)
   | Closure(_, inner)
   | Filter(_, inner)
   | Asc(inner, _)
   | Splice(inner)
-  | Projector(_, inner) => strip_value_wrappers(inner)
+  | Projector(_, inner) => strip_value_wrappers(~keep_closure, inner)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

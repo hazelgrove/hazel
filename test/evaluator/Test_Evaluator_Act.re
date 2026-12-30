@@ -54,6 +54,11 @@ let desugars = (name: string, sugar: string, plain: string) =>
    when m is an action by its type, whatever its form */
 let seq_by_type = [
   desugars(
+    "a local get before ; is ordinary",
+    "let get = fun x -> x + 1 in (get(1); 2)",
+    "2",
+  ),
+  desugars(
     "an action in an if, before ;",
     "let a = floats32(1) in run_act((if true then a[0] := 1. else pure(())); a[0])",
     "1.",
@@ -72,6 +77,26 @@ let seq_by_type = [
 ];
 
 let arrays = [
+  test_case(
+    "oversized indices and lengths do not throw",
+    `Quick,
+    () => {
+      ignore(
+        parse_and_evaluate("peek(bytes(1), 1000000000000000000000000000000)"),
+      );
+      ignore(parse_and_evaluate("bytes(1000000000000000000000000000000)"));
+    },
+  ),
+  evaluates_to(
+    "wrap before narrowing a large byte",
+    "let a = bytes(1) in run_act(set(cell(a, 0), 18446744073709551619); get(cell(a, 0)))",
+    "3",
+  ),
+  evaluates_to(
+    "wrap a large signed word",
+    "let a = ints32(1) in run_act(set(cell(a, 0), 18446744073709551615); get(cell(a, 0)))",
+    "-1",
+  ),
   evaluates_to(
     "an array written, then read",
     "let a = floats32(2) in run_act(bind(set(cell(a, 0), 2.5), fun _ -> get(cell(a, 0))))",
@@ -210,6 +235,198 @@ let objects = [
 /* a run with a scope: run_in : forall a -> (forall s -> ST(s, a)) -> a, the scope's actions applied to types; the
    types are erased when it runs */
 let scoped = [
+  test_case(
+    "a suspended run keeps only its own writes across previews",
+    `Quick,
+    () => {
+      module F = IdTagged.FreshGrammar.Exp;
+      let call = name => {
+        let fn =
+          List.find_exn(BuiltinsAct.fns, ~f=f => String.equal(f.name, name));
+        arg => Option.value_exn(fn.imp(arg));
+      };
+      let pair = (a, b) => F.tuple([a, b]);
+      let step = call("%run_scoped");
+      let extra = (e: Exp.t) =>
+        switch (e.term) {
+        | Grammar.Ap(_, _, { term: Tuple([_, state]), _ }) =>
+          TupleEntry.value(state)
+        | _ => fail("expected a scoped continuation")
+        };
+      let initial = extra(call("run_in", F.int(0)));
+      let before = BuiltinsAct.suspended_scopes();
+      let cells =
+        List.init(
+          256,
+          ~f=_ => {
+            let (_, a) = BuiltinsAct.adopt(I32, [|0.|]);
+            call("cell", pair(a, F.int(0)));
+          },
+        );
+      let set = call("set");
+      let bind = call("bind");
+      let get = call("get");
+      let write = (state, c, n) =>
+        extra(
+          step(
+            pair(bind(pair(set(pair(c, F.int(n))), F.int(0))), state),
+          ),
+        );
+      let saved =
+        List.foldi(cells, ~init=initial, ~f=(i, state, c) =>
+          write(state, c, i + 1)
+        );
+      check(
+        int,
+        "one suspended run",
+        before + 1,
+        BuiltinsAct.suspended_scopes(),
+      );
+      let first = List.hd_exn(cells);
+      BuiltinsAct.dry_run(() => {
+        let next = write(saved, first, 999);
+        check(
+          dhexp_typ,
+          "preview",
+          F.int(999),
+          step(pair(get(first), next)),
+        );
+      });
+      check(
+        int,
+        "preview restored the scope",
+        before + 1,
+        BuiltinsAct.suspended_scopes(),
+      );
+      check(
+        dhexp_typ,
+        "first write survived",
+        F.int(1),
+        step(pair(get(first), saved)),
+      );
+      check(int, "scope released", before, BuiltinsAct.suspended_scopes());
+    },
+  ),
+  test_case(
+    "completed runs release their private arrays and objects",
+    `Quick,
+    () => {
+      let before = BuiltinsAct.suspended_scopes();
+      let arrays = Stdlib.Hashtbl.length(BuiltinsAct.arrays);
+      let objects = Stdlib.Hashtbl.length(BuiltinsAct.objects);
+      let run = "run_in@<Int>(typfun s -> lift_in@<s>@<()>(set(cell(a, 0), 7)); lift_in@<s>@<()>(set(field(o, \"x\"), 9)); lift_in@<s>@<Int>(get(cell(a, 0))))";
+      let program =
+        "let a = ints32(4096) in let o = obj((x = 1, y = 2)) in "
+        ++ String.concat(List.init(8, ~f=_ => "let _ = " ++ run ++ " in "))
+        ++ "("
+        ++ run
+        ++ ", peek(a, 0), run_act(get(field(o, \"x\"))))";
+      check(
+        dhexp_typ,
+        "private reads and original values",
+        parse_and_evaluate("(7, 0, 1)"),
+        parse_and_evaluate(program),
+      );
+      check(
+        int,
+        "only the original array",
+        arrays + 1,
+        Stdlib.Hashtbl.length(BuiltinsAct.arrays),
+      );
+      check(
+        int,
+        "only the original object",
+        objects + 1,
+        Stdlib.Hashtbl.length(BuiltinsAct.objects),
+      );
+      check(
+        int,
+        "all scopes released",
+        before,
+        BuiltinsAct.suspended_scopes(),
+      );
+    },
+  ),
+  test_case("interleaved writes through private aliases", `Quick, () => {
+    List.iter(
+      [0, 1, 2, 3],
+      ~f=seed => {
+        let names = [|"a", "b", "c", "d"|];
+        let expected = [|0, 0|];
+        List.iter(List.range(0, 8), ~f=i =>
+          expected[(seed + i) mod 2] = i + 1
+        );
+        let writes =
+          List.init(
+            8,
+            ~f=i => {
+              let j = (seed + i * 3) mod 4;
+              "lift_in@<s>@<()>(set(cell("
+              ++ names[j]
+              ++ ", 0), "
+              ++ Int.to_string(i + 1)
+              ++ ")); ";
+            },
+          )
+          |> String.concat(~sep="");
+        let program =
+          "let a = ints32(1) in let b = ints32(1) in let c = a in let d = b in let r = run_in@<Int>(typfun s -> "
+          ++ writes
+          ++ "bind_in@<s>@<Int>@<Int>(lift_in@<s>@<Int>(get(cell(c, 0))), fun x -> bind_in@<s>@<Int>@<Int>(lift_in@<s>@<Int>(get(cell(b, 0))), fun y -> pure_in@<s>@<Int>(10 * x + y)))) in (r, peek(a, 0), peek(b, 0))";
+        check(
+          dhexp_typ,
+          program,
+          parse_and_evaluate(
+            "(" ++ Int.to_string(expected[0] * 10 + expected[1]) ++ ", 0, 0)",
+          ),
+          parse_and_evaluate(program),
+        );
+      },
+    )
+  }),
+  test_case("host-only names have no interpreter implementation", `Quick, () =>
+    List.iter(
+      [
+        "call",
+        "callback",
+        "try_act",
+        "try_catch",
+        "try_finally",
+        "host",
+        "construct",
+        "defined",
+        "field_or",
+        "obj_with",
+        "js_string",
+        "js_number",
+      ],
+      ~f=name => {
+        let fn =
+          List.find_exn(BuiltinsAct.fns, ~f=f => String.equal(f.name, name));
+        check(
+          bool,
+          name,
+          true,
+          Option.is_none(fn.imp(parse_and_evaluate("1"))),
+        );
+      },
+    )
+  ),
+  evaluates_to(
+    "fields sees the scoped object while the caller sees the original",
+    {|let o = obj((x = 1, y = 2)) in let r = run_in@<(x = Int, y = Int)>(typfun s -> bind_in@<s>@<()>@<(x = Int, y = Int)>(lift_in@<s>@<()>(set(field(o, "x"), 9)), fun _ -> lift_in@<s>@<(x = Int, y = Int)>(fields(o)))) in (r.x, run_act(get(field(o, "x"))))|},
+    "(9, 1)",
+  ),
+  evaluates_to(
+    "run_in leaves an outside array unchanged",
+    "let a = ints32(1) in let _ = run_in@<()>(typfun s -> lift_in@<s>@<()>(set(cell(a, 0), 7))) in peek(a, 0)",
+    "0",
+  ),
+  evaluates_to(
+    "a scoped write through an alias is private",
+    "let a = ints32(1) in let b = a in let x = run_in@<Int>(typfun s -> bind_in@<s>@<()>@<Int>(lift_in@<s>@<()>(set(cell(a, 0), 7)), fun _ -> lift_in@<s>@<Int>(get(cell(b, 0))))) in (x, peek(a, 0))",
+    "(7, 0)",
+  ),
   evaluates_to(
     "a run with a scope: an array made, written and read in it",
     "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(2), fun a -> bind_in@<s>@<()>@<Float>(lift_in@<s>@<()>(set(cell(a, 1), 2.5)), fun _ -> lift_in@<s>@<Float>(get(cell(a, 1))))))",

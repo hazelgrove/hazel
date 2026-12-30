@@ -148,10 +148,13 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Atom(Float(f)) => number(f)
   /* (^ticket(716)) a negative number as the syntax has it, a minus before it: a model read from the program's text, before
      its run has a value (current = -1, found by the browser check on the Polygons slide) */
-  | UnOp(Int(Minus) | SInt(Minus) | Float(Minus), e) =>
+  | UnOp((Int(Minus) | SInt(Minus) | Float(Minus)) as op, e) =>
     let v = to_js(e);
     typeof(v) == "number"
-      ? number(-. Js.float_of_number(Js.Unsafe.coerce(v)))
+      ? {
+        let n = -. Js.float_of_number(Js.Unsafe.coerce(v));
+        number(op != Float(Minus) && n == 0.0 ? 0.0 : n);
+      }
       : typeof(v) == "bigint"
           ? Js.Unsafe.fun_call(Js.Unsafe.js_expr("(x => -x)"), [|v|])
           : unsupported(
@@ -218,14 +221,14 @@ and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
 /* ---- back from JS */
 
 type types = {
-  globals: Environment.t(Exp.t),
+  env: Environment.t(Exp.t),
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
   aliases: Stdlib.Hashtbl.t(string, Typ.t),
   funs: Stdlib.Hashtbl.t(int, (Exp.t, list(string))),
 };
 
-let types_of = (globals, c: HazelJit.compiled): types => {
-  globals,
+let types_of = (~env, c: HazelJit.compiled): types => {
+  env,
   ctors: c.ctors,
   aliases: c.aliases,
   funs: c.funs,
@@ -272,6 +275,10 @@ let rec of_js =
     | Some(Atom(SInt)) => G.Exp.sint(int_of_float(f))
     | Some(Atom(Nat)) => G.Exp.nat(whole(f))
     | Some(Atom(Int)) => G.Exp.big_int(whole(f))
+    /* Reconstructed handlers have no type metadata for captures.
+       Guessing Int for a whole Float changes how the handler evaluates. */
+    | _ when !List.is_empty(seen) && Float.is_integer(f) =>
+      unsupported("a captured whole number with no numeric type")
     | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
     };
   /* (^ticket(757)) an Int, a Nat or an SInt past a safe integer */
@@ -310,9 +317,9 @@ let rec of_js =
                 of_js(~seen=[v, ...seen], ts, None, Js.Unsafe.get(caps, i)),
               )
             );
-      /* Compiled functions capture locals only. An interpreted continuation
-         also needs the globals used to compile it, below the captures. */
-      G.Exp.closure(Environment.add_bindings(ts.globals, values), term);
+      /* Compiled code reads globals through the runtime. The handler
+         runs back in Hazel, where the captured locals shadow those globals. */
+      G.Exp.closure(Environment.add_bindings(ts.env, values), term);
     };
   | "function" =>
     unsupported(
@@ -434,7 +441,7 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
   lazy(
     Js.Unsafe.eval_string(
       {|(function diff(a, b) {
-  if (a === b) return null;
+  if (Object.is(a, b)) return null;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return {n: b};
   if (Array.isArray(a)) {
     if (!Array.isArray(b) || a.length !== b.length) return {n: b};
@@ -657,7 +664,7 @@ let compile_view =
         Ok({
           fn,
           members: m,
-          types: types_of(env, c),
+          types: types_of(~env, c),
         });
       };
     };
