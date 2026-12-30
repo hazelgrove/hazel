@@ -5,12 +5,7 @@ let empty_hole_pat: form = {
   let explanation = "This pattern is still empty. Until it is filled, it is not known whether a value matches it, so evaluation stops here.";
   {
     id: EmptyHolePat,
-    syntactic_form: [
-      Grout({
-        id: Id.mk(),
-        shape: Convex,
-      }),
-    ],
+    syntactic_form: [Grout(Grout.mk(Convex))],
     colorings: [],
     expandable_id: None,
     explanation,
