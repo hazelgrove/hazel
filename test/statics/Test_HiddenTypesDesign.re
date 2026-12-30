@@ -1228,6 +1228,65 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         }),
       ),
       row(
+        "a thing that is a member of the module and of the one around it",
+        counter
+        ++ two_functions(
+             "let a = made in { module J = { module P = a; let v = a.start }; module Z = a }",
+             "{ module J = { module P = made; let v = P.start }; module Z = J.P }",
+             "r.J.P.read(r.J.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a call for a member of the module, and a member around it that is this call",
+        counter
+        ++ "module F : Counter -> Counter = fun m -> ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) in\n"
+        ++ two_functions(
+             "let a = made in let b = F(a) in { module J = { module P = a; let v = F(a).start }; module Z = F(a) }",
+             "{ module J = { module P = made; let v = F(P).start }; module Z = F(J.P) }",
+             "r.Z.read(r.J.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the member of the module is a view, and only the one around it is taken",
+        counter
+        ++ "module F : Counter -> Counter = fun m -> ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) in\n"
+        ++ two_functions(
+             "let a = made in { module J = { module P : { let next : Int -> Int } = { let next(n) = n }; module Q : { type T = a.T; let start : T } = a; let v = F(a).start }; module Z = a }",
+             "let a = made in { module J = { module Q : { type T = a.T; let start : T } = a; module P : { let next : Int -> Int } = { let next(n) = n }; let v = F(a).start }; module Z = a }",
+             "F(r.Z).read(r.J.v)",
+           ),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a call for a member, whose result has that member, too",
+        counter
+        ++ "let r = (fun (u : Int) -> (let a = ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) in module G = fun (x : Counter) -> { module K = a; module V = ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) } in { module H = G; module Z = G(a); let v = a.start; let w = G(a).V.start }))(1) in\nr.Z.K.read(r.v) + r.Z.V.read(r.w)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "two such calls, each with the member of the other",
+        counter
+        ++ "let r = (fun (u : Int) -> (let a = ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) in module G = fun (x : Counter) -> { module K = a; module V = ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) } in let b = ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) in module G2 = fun (x : Counter) -> { module K = b; module V = ({ type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } : Counter) } in { module H = G; module H2 = G2; module Z = G(b); module Y = G2(a); let v = a.start; let w = G2(a).V.start }))(1) in\nr.Z.K.read(r.v) + r.Y.V.read(r.w)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
         "two members of another module that are one thing",
         counter
         ++ "let r = { "
