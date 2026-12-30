@@ -150,8 +150,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      TyDiCtx.suggest_variable(~lookahead=true, ~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(ci)
@@ -253,31 +252,20 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
-  /* witness suggestions need no statics — ci is None on exactly the
-     states they serve (completion consumed the prefix token) */
+  /* Only a missing delimiter can complete a short token. Count graphemes
+     before asking for any names, including for a single é or 日. */
   let suggestions =
-    switch (ci) {
-    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
-    | None => suggest_witnesses(z)
-    };
-  let suggestions =
-    suggestions
+    (
+      switch (ci) {
+      | Some(ci) when Util.Unicode.length(tok_to_left) >= min_prefix_len =>
+        suggest(~prefix=tok_to_left, ci, z)
+      | Some(_)
+      | None => suggest_witnesses(z)
+      }
+    )
     |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
          String.is_prefix(content, ~prefix=tok_to_left)
        );
-  /* expectation-backed suggestions bypass the length gate: a 1-char
-     prefix of a delimiter the syntax expects is high-signal */
-  let expectation_backed =
-    List.exists(
-      ~f=
-        ({ strategy, _ }: TyDiSuggestion.t) =>
-          strategy == Any(FromMissingShards),
-      suggestions,
-    );
-  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
-  let* _ =
-    Util.Unicode.length(tok_to_left) >= min_prefix_len || expectation_backed
-      ? Some() : None;
   /* If any suggestion is an exact match for the current token, suppress
    * all suggestions. This check must scan the full list, not just the
    * top suggestion, because exact-match variables and keyword suggestions

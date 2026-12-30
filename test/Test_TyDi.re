@@ -63,8 +63,7 @@ let shadowed_alias_tests = {
           );
         let ci = Option.value_exn(ci);
         let offered =
-          TyDiCtx.suggest_variable(ci)
-          @ TyDiCtx.suggest_lookahead_variable(ci)
+          TyDiCtx.suggest_variable(~lookahead=true, ci)
           |> List.map(~f=(s: TyDiSuggestion.t) => s.content);
         check(
           list(string),
@@ -1083,13 +1082,17 @@ let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : 
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
   [
-    test_case("same suggestions kept, with and without", `Quick, () => {
+    test_case("same suggestions kept, with and without", `Slow, () => {
       List.iter(
         ~f=code => ignore(prefix_pruning_is_exact(code)),
         [
           "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
           "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
           math,
+          "true && On¦",
+          "1 + On¦",
+          "On¦",
+          "St¦",
           "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
           "let m = { type T = Int; let value = 1 } in m.va¦",
           "let x : String = St¦",
@@ -1104,7 +1107,7 @@ let prefix_pruning_tests = (
     }),
     test_case(
       "each kind of name is kept",
-      `Quick,
+      `Slow,
       () => {
         let color = "type Color = + Red + Blue in ";
         let box = "type Box = + Boxed(Int) in ";
