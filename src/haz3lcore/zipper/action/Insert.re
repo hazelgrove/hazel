@@ -560,10 +560,20 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    let z =
-      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
-      |> Option.value_exn;
-    Caret.set(Inner(Token.length(l) - 1), z);
+    let merged = Token.append(l, r);
+    let z = replace_shard(~id?, Right, merged, z, ~root) |> Option.value_exn;
+    /* Two adjacent tokens can fuse into fewer graphemes across the seam
+     * (e.g. flag halves or Hangul jamo). An Inner caret is only valid
+     * strictly between graphemes of the merged token; otherwise land
+     * after the merged token (#3848). */
+    let pos = Token.length(l);
+    if (pos > 0 && pos < Token.length(merged)) {
+      Caret.set(Inner(pos - 1), z);
+    } else if (pos == 0) {
+      Caret.set(Outer, z);
+    } else {
+      Caret.set(Outer, z) |> Zipper.move(Right) |> Option.value(~default=z);
+    };
   | None => z
   };
 

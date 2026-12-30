@@ -586,6 +586,33 @@ let whole_float =
     },
   );
 
+let joined_grapheme_merge =
+  Alcotest.test_case(
+    "merging tokens that fuse graphemes keeps the caret legal (#3848)",
+    `Quick,
+    () => {
+      open Test_EditSequence;
+      let del = Edit(Destruct(Local(Right, ByChar)));
+      let back = Edit(Destruct(Local(Left, ByChar)));
+      let check_case = (text, distance, follow) =>
+        after_word(~observe=ignore, text, distance, Left, follow);
+      /* Regional-indicator flag halves and Hangul jamo fuse into one
+         grapheme across the seam when word Backspace removes `=>>`. */
+      check_case("\xf0\x9f\x87\xa6=>>\xf0\x9f\x87\xa7", 3, [del, back]);
+      check_case("\xe1\x84\x80=>>\xe1\x85\xa1", 3, [del, back]);
+      /* Fused grapheme at the end of a multi-grapheme token and before a
+         trailing grapheme. */
+      check_case("a\xf0\x9f\x87\xa6=>>\xf0\x9f\x87\xa7", 3, [del, back]);
+      check_case("\xf0\x9f\x87\xa6=>>\xf0\x9f\x87\xa7c", 4, [del, back]);
+      /* Probed float whose dot joins the two flag halves after word cut. */
+      check_case(
+        "\xf0\x9f\x87\xa6^^probe(1.\xf0\x9f\x87\xa7)",
+        2,
+        [del, back],
+      );
+    },
+  );
+
 let follow_law = {
   open Test_EditSequence;
   let starts = [|
@@ -646,6 +673,7 @@ let tests = (
   "Editing.DeleteWord",
   [
     whole_float,
+    joined_grapheme_merge,
     Alcotest.test_case("loaded quotes and joined graphemes", `Quick, () =>
       Array.iter(loaded, ~f=s =>
         List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
