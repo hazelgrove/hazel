@@ -151,7 +151,8 @@ let possible_constructor = (scope, ty) => {
         unless_builtin(schema)
         || Option.is_some(ConstructorMap.get_entry(name, entries))
     )
-  /* An arrow may take a bare constructor and an unknown may accept either. */
+  /* Any other type is left to statics, which is always right and only costs
+     more: an arrow may take a bare constructor, an unknown accepts any. */
   | _ => ((_, _) => true)
   };
 };
@@ -389,8 +390,8 @@ let bound_types =
 };
 
 /* NOTE(perf): direct and look_ahead each iterate
- * over ctx.entries several times (some 7 passes in suggest_variable, up to
- * some 33 in lookahead, for Bool), comparing types on each. With a prefix,
+ * over ctx.entries several times (some 7 passes in direct, up to
+ * some 33 in look_ahead, for Bool), comparing types on each. With a prefix,
  * these are the few entries that [suggestible] leaves. */
 let direct = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   switch (ci) {
@@ -453,7 +454,7 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
-       suggest_variable; a comparison is not. */
+       direct; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
     /* Implicit type binders do not shadow any expression names. */

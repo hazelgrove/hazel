@@ -775,6 +775,28 @@ let tests = (
       },
     ),
     test_case(
+      "what is stuck is not put into a tuple of one label",
+      `Quick,
+      () => {
+        let lifted = ctr =>
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type T = + None_ + One(Int) in let f : ? = "
+                ++ ctr
+                ++ " in (f(1) : (a=?))",
+              ),
+            )
+          ) {
+          | Tuple([_]) => true
+          /* A tuple of one entry is what is asked for. */
+          | _ => false
+          };
+        check(bool, "a value", true, lifted("One"));
+        check(bool, "None_ takes no argument", false, lifted("None_"));
+      },
+    ),
+    test_case(
       "a value with a function in it is still wrapped",
       `Quick,
       () => {
