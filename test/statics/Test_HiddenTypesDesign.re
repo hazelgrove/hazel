@@ -504,6 +504,17 @@ let v : A.I.T = B.I.x in v|},
         ]),
       ),
       row(
+        "a sharing equation on one member leaves the other abstract",
+        {|module A : { type S; type T; let x : T } = { type S = Bool; type T = Int; let x = 1 } in
+let f : { type S; type T = A.T; let x : T } -> Int =
+  fun m -> let y : A.T = m.x in 3 in
+f(A)|},
+        Gives({
+          ty: "Int",
+          value: "3",
+        }),
+      ),
+      row(
         "a signature argument can witness its own equation",
         {|type Box(s) = { module I : s } in
 type H = { type T } in

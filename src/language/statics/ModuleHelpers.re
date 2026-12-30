@@ -395,7 +395,8 @@ let through_member = (members, paths, x) =>
 
 /* A representation can stand for an abstract type only at the
    declared arity, even if no other declaration mentions it. */
-let realize = (~owner=?, ~against=?, ~paths=[], ctx, items, by) => {
+let realize =
+    (~owner=?, ~against=?, ~paths=[], ~argument=false, ctx, items, by) => {
   let visits = TypWalk.visits();
   let rec fill = (~owner=?, ~opened=[], ~against, ~paths, items, by) => {
     let items =
@@ -410,7 +411,13 @@ let realize = (~owner=?, ~against=?, ~paths=[], ctx, items, by) => {
           Some(def)
         | Abstract(Some(path), label, actual)
             when List.length(params) == List.length(actual) =>
-          Some(Typ.project(path, [label]))
+          /* A path used as an argument can witness a sharing equation.
+             Other members must still meet the abstract declarations in
+             the parameter. Only a seal may give those a new identity. */
+          switch (argument, Sig.lookup(against, TypeRoot(name))) {
+          | (true, Abstract(_) | Missing) => None
+          | _ => Some(Typ.project(path, [label]))
+          }
         | Missing
         | Manifest(_)
         | Abstract(_) => None
@@ -492,8 +499,9 @@ let realized = (ctx, items, ~by) => realize(ctx, items, by);
 /* A module can supply its own abstract members by name. This
    witnesses sharing without changing the set of members or revealing
    any definition. Also used before an explicit narrowing. */
-let named_items = (~against, ~paths=[], ctx, path, items) =>
+let named_items = (~against, ~paths=[], ~argument=false, ctx, path, items) =>
   realize(
+    ~argument,
     ~against,
     ~paths,
     ~owner=path,
@@ -502,14 +510,15 @@ let named_items = (~against, ~paths=[], ctx, path, items) =>
     Typ.sig_members(~ctx, Closed(ClosedSig.of_items(items))),
   );
 
-let named_type = (~ana, ~paths=[], ctx, path, ty) =>
+let named_type = (~ana, ~paths=[], ~argument=false, ctx, path, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
   | Some(s) when Typ.hides_members(ctx, Typ.temp(Sig(s))) =>
     let against =
       Option.value_map(Typ.head_sig(ctx, ana), ~default=[], ~f=s =>
         Typ.sig_members(~ctx, s)
       );
-    let items = named_items(~against, ~paths, ctx, path, Sig.items(s));
+    let items =
+      named_items(~against, ~paths, ~argument, ctx, path, Sig.items(s));
     Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
   | _ => ty
   };
@@ -531,7 +540,7 @@ let named_member = (ctx, ~expected, ~label, path, ty) => {
 let argument_type = (ctx, m, e, ~ana, ty) =>
   Typ.hides_members(ctx, ty) && Typ.is_module(ctx, ana)
     ? Option.map(path_of(ctx, m, e), ~f=path =>
-        named_type(~ana, ctx, path, ty)
+        named_type(~ana, ~argument=true, ctx, path, ty)
       )
     : None;
 
