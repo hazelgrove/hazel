@@ -565,21 +565,23 @@ let extension_may_collide_law = every => {
   each_pair(~every, ext_tuples, check);
 };
 
-/* Tuple extension keeps all unlabeled entries from both sides in order and
-   overrides matching labels with the right side's value. */
+/* Tuple extension keeps all unlabeled entries from both sides in order,
+   deduplicates repeated labels on the right with last-binding-wins, and
+   overrides matching labels with the right side's last value. */
 let extension_preserves_unlabeled_and_right_wins = every => {
   let ext_labels = ["", "a", "b"];
-  let rec ext_tuples = n =>
+  let rec ext_all_tuples = n =>
     n == 0
       ? [[]]
-      : List.concat_map(ext_tuples(n - 1), ~f=rest =>
+      : List.concat_map(ext_all_tuples(n - 1), ~f=rest =>
           List.map(ext_labels, ~f=l => [l, ...rest])
-        )
-        |> List.filter(~f=ls =>
-             List.filter(ls, ~f=l => !String.is_empty(l))
-             |> List.contains_dup(~compare=String.compare)
-             |> (!)
-           );
+        );
+  let ext_unique_tuples = n =>
+    List.filter(ext_all_tuples(n), ~f=ls =>
+      List.filter(ls, ~f=l => !String.is_empty(l))
+      |> List.contains_dup(~compare=String.compare)
+      |> (!)
+    );
   let to_keyed = (~offset, ls) =>
     List.mapi(ls, ~f=(i, l) =>
       (String.is_empty(l) ? None : Some(l), offset + i)
@@ -628,7 +630,21 @@ let extension_preserves_unlabeled_and_right_wins = every => {
       },
     );
   };
-  each_pair(~every, ext_tuples, check);
+  List.iter(
+    [1, 2, 3],
+    ~f=n => {
+      let every = n == 3 ? every : 1;
+      let lefts = ext_unique_tuples(n);
+      let rights = ext_all_tuples(n);
+      List.iteri(lefts, ~f=(i, left) =>
+        List.iteri(rights, ~f=(j, right) =>
+          if ((i + j) % every == 0) {
+            check(left, right);
+          }
+        )
+      );
+    },
+  );
 };
 
 /* Laws of all small tuples: a quick run tries one in so many of the largest */

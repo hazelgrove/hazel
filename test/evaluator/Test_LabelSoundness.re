@@ -664,8 +664,7 @@ let known_filling_fault = (src, filled: Exp.t) =>
   | BinOp(Poly(Equals), _, _) =>
     String.is_substring(src, ~substring="type O(t)")
     && String.is_substring(src, ~substring="y == ")
-  /* Other uses of x can stop too when the fixpoint's cast fails. */
-  | _ => String.is_substring(src, ~substring="fix (") && shows_why(filled)
+  | _ => false
   };
 
 let filling_fault = (name, src) =>
@@ -3255,6 +3254,18 @@ let stuck_label_call: Gen.t(string) = {
   Gen.return(via);
 };
 
+/* Random lists of (label, value) pairs (with repeated labels) passed to
+   from_lvs never evaluate to a tuple containing duplicate labels. */
+let from_lvs_entries: Gen.t(string) = {
+  let* n = pick([2, 3, 4]);
+  let* ls = Gen.list_size(Gen.return(n), pick(["a", "b", "c"]));
+  let pairs =
+    List.mapi(ls, ~f=(i, l) =>
+      Printf.sprintf("(label=\"%s\", value=%d)", l, i + 1)
+    );
+  Gen.return("from_lvs([" ++ String.concat(~sep=", ", pairs) ++ "])");
+};
+
 let tests = (
   "LabelSoundness",
   List.concat([
@@ -3706,6 +3717,27 @@ let tests = (
         shows_why(v)
           ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
       },
+    ),
+    law(
+      ~tries=12,
+      "from_lvs never produces a tuple with duplicate labels",
+      ~count=120,
+      ~enough=120,
+      ~print=Fn.id,
+      from_lvs_entries,
+      src =>
+      switch (result(src)) {
+      | None => Fails(Printf.sprintf("`%s` has errors", src))
+      | Some(v) =>
+        switch (Exp.strip_wrappers(v).term) {
+        | Tuple(es)
+            when List.exists(es, ~f=TupleEntry.has_repeated_label(es)) =>
+          Fails(
+            Printf.sprintf("`%s` built duplicate labels: %s", src, show(v)),
+          )
+        | _ => Holds
+        }
+      }
     ),
   ])
   @ [
@@ -4427,9 +4459,21 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
-    filling_fault(
-      "a label filled in a fixpoint pattern can stop a cast",
+    waits(
+      "A label hole in a fixpoint pattern is kept in its elaborated type",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+    ),
+    holds("Filling that label hole gives the same as before", () =>
+      gives_the_same(
+        ~holes=true,
+        "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+        "let x : (b=?, ?) = fix (p0, a=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+      )
+      |> (
+        fun
+        | SaysNothing => Holds
+        | v => v
+      )
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
