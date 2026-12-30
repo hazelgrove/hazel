@@ -156,20 +156,20 @@ let bound_aps =
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({
-          typ: { term: Arrow(_, ty_out), _ } as ty_arr,
-          name,
-          _,
-        })
-          when
-            Typ.is_consistent(scope, ty_expect, ty_out)
-            && !Typ.is_consistent(scope, ty_expect, ty_arr) => {
+      | Ctx.VarEntry({ typ, name, _ }) =>
+        switch (MatchedTyp.head(scope, typ) |> Typ.term_of) {
+        | Arrow(_, ty_out)
+            when
+              Typ.is_consistent(scope, ty_expect, ty_out)
+              && !Typ.is_consistent(scope, ty_expect, typ) =>
           Some({
             content: name ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
-          });
+          })
+        /* Only a function is applied, and only an arrow is a function's
+           type. */
+        | _ => None
         }
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
@@ -218,7 +218,7 @@ let bound_constructor_aps =
 
 /* The labels of a module or labeled tuple of type [typ], with their types. */
 let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
-  switch (Typ.normalize(scope, typ) |> Typ.term_of) {
+  switch (MatchedTyp.head(scope, typ) |> Typ.term_of) {
   | Prod(entries) => List.filter_map(entries, ~f=Typ.match_tup_label)
   | Unknown(_)
   | Atom(_)
@@ -273,25 +273,21 @@ let bound_qualified_aps =
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) =>
-        List.filter_map(
-          members(scope, typ),
-          ~f=
-            fun
-            | (label, { term: Arrow(_, ty_out), _ } as field_ty)
-                when
-                  Typ.is_consistent(scope, ty_expect, ty_out)
-                  && !Typ.is_consistent(scope, ty_expect, field_ty) =>
-              Some({
-                content:
-                  name
-                  ++ "."
-                  ++ Token.quote_label_when_necessary(label)
-                  ++ "(",
-                strategy: Exp(Common(FromCtxAp(ty_out))),
-              })
-            /* Only a function is applied, and only an arrow is a function's
-               type. */
-            | (_, _) => None,
+        List.filter_map(members(scope, typ), ~f=((label, field_ty)) =>
+          switch (MatchedTyp.head(scope, field_ty) |> Typ.term_of) {
+          | Arrow(_, ty_out)
+              when
+                Typ.is_consistent(scope, ty_expect, ty_out)
+                && !Typ.is_consistent(scope, ty_expect, field_ty) =>
+            Some({
+              content:
+                name ++ "." ++ Token.quote_label_when_necessary(label) ++ "(",
+              strategy: Exp(Common(FromCtxAp(ty_out))),
+            })
+          /* Only a function is applied, and only an arrow is a function's
+             type. */
+          | _ => None
+          }
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -313,9 +309,7 @@ let is_product_alias = (scope: Ctx.t, kind: Ctx.kind): bool => {
     };
   switch (kind) {
   | Singleton(def) =>
-    switch (
-      Typ.weak_head_normalize(scope, unwrap_abs(def)) |> Typ.tuple_type
-    ) {
+    switch (MatchedTyp.head(scope, unwrap_abs(def)) |> Typ.tuple_type) {
     | Entries(_)
     | MayBeTuple => true
     | NoTuple => false
@@ -474,7 +468,7 @@ let suggest_lookahead_variable =
       @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
     /* Under a `poly`, a tuple type keeps its written parentheses. */
-    switch (Typ.weak_head_normalize(scope_intro, ana_intro) |> Typ.term_of) {
+    switch (MatchedTyp.head(scope_intro, ana_intro) |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
       @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
@@ -504,7 +498,7 @@ let suggest_lookahead_variable =
       free_variables(~scope, ~prefix?, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
-    switch (Typ.weak_head_normalize(scope, ana) |> Typ.term_of) {
+    switch (MatchedTyp.head(scope, ana) |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))

@@ -1061,6 +1061,24 @@ let qualified_tests = (
         "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
       ~expect=Some(".double("),
     ),
+    tydi_test(
+      ~name="Function application through a type alias",
+      ~code=
+        "type Fn = Int -> String in let myf : Fn = fun n -> \"a\" in let s : String = my¦",
+      ~expect=Some("f("),
+    ),
+    tydi_test(
+      ~name="Qualified: function application field through a type alias",
+      ~code=
+        "type Fn = Int -> String in let mm : (f=Fn) = (f=fun n -> \"a\") in let s : String = mm¦",
+      ~expect=Some(".f("),
+    ),
+    tydi_test(
+      ~name="Qualified: recursive labeled tuple field",
+      ~code=
+        "type Node = rec t -> (val=Int, next=t) in let nd : Node = ? in let x : Int = nd¦",
+      ~expect=Some(".val"),
+    ),
     /* Prefix matching: partial module name */
     tydi_test(
       ~name="Qualified: partial module name prefix",
