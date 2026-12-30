@@ -162,7 +162,9 @@ QCHECK_SEED=42 ./run_tests test '^Late results$' 0 -q
 Case 0 plays just that number's history. For the full law, omit `0 -q`.
 Each random case of the law prints its own **history seed** on failure.
 Use that number in the command above to replay the original history. The
-failure also shows the shorter list of steps found by shrinking.
+failure also shows the shorter list of steps found by shrinking. For
+example, seed `155998191` replays the Caret probes on the theorem exercise.
+It also runs as a named regression.
 
 `LateHistory` draws both the edits and the schedule. `PlayedWorker` intercepts
 the actual requests sent to `postMessage` and plays the evaluator's answers
@@ -173,7 +175,13 @@ entry and wrap. The deadline fires if the live worker never answers.
 `FreshPage` starts with the same source zippers (including probe targets)
 and empty caches. A scripted failure is checked on both pages before retry.
 
-The counts are per cell message. A late message arrives after an edit, a
+After each step a cell on Running must have a live request, a queued
+terminal reply, or a deferred check with a timer. One block of keys
+posts two runs and undoes the second edit. We count a history once
+if undo restores a request that already has no way to finish. This
+is measured before Calculate can replace it.
+
+Delivery counts are per cell message. A late message arrives after an edit, a
 crossed one after a reply to a newer request. A message can count in both.
 `twice` counts repeated deliveries, `never` counts withheld replies, and
 `after deletion` counts deliveries whose slide or exercise cell is gone.

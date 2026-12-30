@@ -264,17 +264,10 @@ let block = text => {
       ),
       (2, map(n => [Slide(n)], pick)),
       (2, map(n => [Cell(n)], pick)),
-      (
-        3,
-        return([
-          Check,
-          Hear(Ack, 0),
-          Apply(0),
-          digit,
-          Key(Undo),
-          Key(Redo),
-        ]),
-      ),
+      /* Put a pending run in history, then post another before undo.
+         Give the restored state time to settle before redo or another
+         edit can hide a lost request. Worker steps still interleave. */
+      (3, return([digit, Check, digit, Check, Key(Undo), Drain])),
       (
         3,
         return([

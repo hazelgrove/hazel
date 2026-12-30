@@ -154,6 +154,8 @@ let failures = aim("failures");
 let timeouts = aim("timeouts");
 let docs = aim("documentation starts");
 let exercises = aim("exercise starts");
+let interrupted =
+  QuickAndSlow.aim(~minimum=8, "histories undoing to an interrupted run");
 let aims = [
   late,
   crossed,
@@ -167,6 +169,7 @@ let aims = [
   timeouts,
   docs,
   exercises,
+  interrupted,
 ];
 let count = QuickAndSlow.reach;
 
@@ -556,6 +559,42 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         Option.exists(WorkerClient.latest_request^, ~f=live =>
           live.request.request_id == job.wire.request_id
         );
+      /* A carried key has its original number. A received final can
+         still finish the cell after the client forgets the request.
+         Neither an old wire message nor a queued ack can finish it. */
+      let can_finish = () => {
+        let running = List.find(jobs^, ~f=active);
+        let queued = waiting^;
+        (key, id) => {
+          let owns = job =>
+            Option.equal(
+              Int.equal,
+              lookup(job.owners, key) |> Option.join,
+              Some(id),
+            );
+          Option.exists(running, ~f=owns)
+          || List.exists(queued, ~f=msg =>
+               terminal(msg.reply) && owns(msg.job)
+             );
+        };
+      };
+      let check_waiters = () => {
+        let live = can_finish();
+        List.iter(cells(page), ~f=((key, c)) =>
+          if (EvalResult.Model.eval_is_pending(c.result)) {
+            switch (c.result.asked) {
+            | Some(id) when live(key, id) => ()
+            | None
+                when
+                  Option.is_some(c.editor.statics.catch_up)
+                  && CodeWithStatics.StaticsDebounce.pending() =>
+              ()
+            | _ =>
+              failwith("cell " ++ key ++ " is Running with no way to finish")
+            };
+          }
+        );
+      };
       let lose = job => {
         List.iter(job.wire.batch, ~f=_ => count(never));
         /* A lost reply to the live request has a real consequence. */
@@ -658,8 +697,24 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
           apply(Editors(Scratch(add ? AddSlide : DeleteSlide)))
         | _ => ()
         };
+      let counted_undo = ref(false);
       let run =
         fun
+        | Key(Undo) => {
+            /* Count the histories that reach a snapshot whose run already
+               had no reply left BEFORE undo. Observe it before Calculate
+               can issue a replacement request. */
+            let live = can_finish();
+            let restored = after =>
+              if (! counted_undo^
+                  && List.exists(cells(after), ~f=((key, c)) =>
+                       Option.exists(c.result.asked, ~f=id => !live(key, id))
+                     )) {
+                count(interrupted);
+                counted_undo := true;
+              };
+            apply(~after_update=restored, Globals(Undo));
+          }
         | Key(k) => apply(Edit.action(clipboard, history(page), k))
         | Pin => apply(Test_Undo.pin)
         | Slider(n) => Option.iter(drag(page, n), ~f=a => apply(a))
@@ -715,6 +770,7 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         ~f=step => {
           let before = page.model;
           run(step);
+          check_waiters();
           if (phys_equal(before, page.model)) {
             check_view(page);
           };
