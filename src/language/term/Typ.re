@@ -1411,7 +1411,7 @@ let of_member_refs =
 
 /* Read each member through its owner, or on its own against the closed
    prefix. A signature names types but supplies no module value. */
-let through = self =>
+let leave_signature = (~here) =>
   map_refs_out(
     ~after=(_, t) => t,
     ~f=
@@ -1426,14 +1426,45 @@ let through = self =>
               }),
           };
         } else {
-          let self =
-            up == 0 || !needs_owner(self) ? self : further_in(~by=up, self);
-          switch (root) {
-          | ValueRoot(name) => project(~last=ModuleStep, self, [name])
-          | TypeRoot(name) => project(self, [name])
-          };
+          here(up, root, ty);
         },
   );
+
+let through = self =>
+  leave_signature(~here=(up, root, _) => {
+    let self =
+      up == 0 || !needs_owner(self) ? self : further_in(~by=up, self);
+    switch (root) {
+    | ValueRoot(name) => project(~last=ModuleStep, self, [name])
+    | TypeRoot(name) => project(self, [name])
+    };
+  });
+
+/* F(a) = {type S = a} puts the argument under one more signature.
+   F(a)..S takes it back out. Only references bound by F itself need an
+   owner that this projection cannot supply. On the way to a further
+   selection a module can still have other, dependent declarations. */
+let projected_member = (written, step: Grammar.selection, def, unknown) =>
+  if (!needs_owner(written)) {
+    /* A dependency of a closed operand can only belong to the
+       signature itself or one crossed by an earlier selection. */
+    switch (step) {
+    | TypeStep => unknown()
+    | ModuleStep => def
+    };
+  } else {
+    let local = ref(false);
+    let lifted =
+      leave_signature(
+        ~here=
+          (_, _, ty) => {
+            local := true;
+            ty;
+          },
+        def,
+      );
+    local^ && Poly.(step == TypeStep) ? unknown() : lifted;
+  };
 
 let at_args = (fn, args) =>
   List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
@@ -4607,15 +4638,14 @@ let rec weak_head_normalize =
                 && recursive_path(ctx, tuple, name) => ty
           | Manifest(definition) =>
             let definition =
+              Option.is_none(kind) && needs_owner(definition)
+                ? projected_member(written, step, definition, unknown)
+                : definition;
+            let definition =
               switch (step) {
               | ModuleStep =>
                 as_path_module(~rec_counter, forms, ctx, definition)
                 |> Option.value_or_thunk(~default=unknown)
-              | TypeStep
-                  when
-                    Option.is_none(kind)
-                    && Option.is_some(dependency(definition)) =>
-                unknown()
               | TypeStep => definition
               };
             let head = go(definition);

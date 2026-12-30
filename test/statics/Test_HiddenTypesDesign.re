@@ -54,6 +54,10 @@ let db = "module Db : { type T; let get : T -> Int; let put : Int -> T } = { typ
 let views =
   db
   ++ "type Reader(t) = { let get : t -> Int } in type Writer(t) = { let put : Int -> t } in module Read : Reader(Db.T) = Db in module Write : Writer(Db.T) = Db in ";
+let projected_argument = {|type F(a) = { type S = a } in
+type B = { type U; module I : F({ type W = U; type T = Int })..S } in
+|};
+
 let outer_alias = {|type S = { type T; type A = T; module K : { type T = Int; type V = A; let x : V } } in
 module M : S = { type T = Bool; type A = T; module K = { type T = Int; type V = Bool; let x = true } } in
 |};
@@ -80,6 +84,21 @@ let programs: list((string, list(row))) = [
         outer_alias ++ "let y : S..K..V = 1 in 3",
         Errors([
           "V: The signature hides type T. Select it through a module instead",
+        ]),
+      ),
+      row(
+        "a projected argument keeps its independent type",
+        projected_argument ++ "let y : B..I..T = 1 in y + 1",
+        Gives({
+          ty: "Int",
+          value: "2",
+        }),
+      ),
+      row(
+        "a dependency in a projected argument belongs to the outer signature",
+        projected_argument ++ "let y : B..I..W = 1 in 1",
+        Errors([
+          "W: The signature hides type U. Select it through a module instead",
         ]),
       ),
       row(
