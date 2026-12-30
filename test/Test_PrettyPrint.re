@@ -1012,6 +1012,26 @@ a + b|},
     ~expected="1 + 2",
     (),
   ),
+  test_case(
+    "Infix fill mode is idempotent regardless of child indentation",
+    `Quick,
+    () => {
+      let input = "bar <= (a = let y = foo in 42, b = (1, y))";
+      let pass1 = format_seg(~width=50, input);
+      let pass2 = format_seg(~width=50, pass1);
+      check(string, "idempotent", pass1, pass2);
+    },
+  ),
+  test_case(
+    "Hanging fun header is idempotent regardless of extra param spaces",
+    `Quick,
+    () => {
+      let input = "let f = fun (        x        ) ->\n  a + b + c + d + e + f\nin f";
+      let pass1 = format_seg(~width=40, input);
+      let pass2 = format_seg(~width=40, pass1);
+      check(string, "idempotent", pass1, pass2);
+    },
+  ),
   /* Long let chain: regression test for O(2^N) blowup */
   test_format_seg(
     ~name="Long let chain (20 bindings)",

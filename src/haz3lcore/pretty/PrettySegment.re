@@ -103,15 +103,30 @@ let rec piece_width = (p: Piece.t): int =>
        pieces from decomposition it's just the shard's token. */
     let label_w =
       List.sum((module Int), Tile.effective_label(t), ~f=Token.length);
+    /* Keyword-delimited children take a space on each side when flat;
+       tight delimiters `(…)`, `[…]`, `{…}`, `@<…>` do not. */
+    let child_pad =
+      switch (Tile.effective_label(t)) {
+      | ["(" | "[" | "{" | "@<", ..._] => 0
+      | _ => 2
+      };
     let children_w =
-      List.sum((module Int), t.children, ~f=segment_flat_width);
+      List.sum((module Int), t.children, ~f=ch =>
+        segment_flat_width(ch) + child_pad
+      );
     label_w + children_w;
   | Grout(_) => 1
   | Secondary(s) => Secondary.length(s)
   | Projector(_) => 10
   }
-and segment_flat_width = (seg: Segment.t): int =>
-  List.sum((module Int), seg, ~f=piece_width);
+and segment_flat_width = (seg: Segment.t): int => {
+  /* Ignore raw whitespace so flat-width estimates do not depend on the
+     input's old spaces or indentation (keeping layout idempotent). Count
+     one separator space between adjacent content pieces. */
+  let content = List.filter(seg, ~f=p => !Piece.is_whitespace(p));
+  let pieces_w = List.sum((module Int), content, ~f=piece_width);
+  pieces_w + max(0, List.length(content) - 1);
+};
 
 /* === Greedy layout algorithm (Lindig-style for strict evaluation) === */
 
@@ -766,6 +781,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
             2
             + Token.length(Tile.token(t, 0))
             + segment_flat_width(pat_child)
+            + 2
             + Token.length(Tile.token(t, 1))
             + 2;
           let header_w = piece_width(Tile.to_piece(ft));
