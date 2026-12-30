@@ -557,4 +557,178 @@ let tests = [
       ),
     ],
   ),
+  (
+    "Label Marks: Properties",
+    {
+      open QCheck;
+      let ( let* ) = Gen.(>>=);
+      let pick = Gen.oneof_list;
+      let statics_of = src =>
+        StandaloneProgram.statics_and_elab(
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
+        )
+        |> fst;
+      /* An extra entry with an unexpected label does not hide a type mismatch
+         on a sibling entry that still matches the expected tuple type. */
+      let unexpected_label_keeps_sibling_error = {
+        let gen = {
+          let* labels =
+            pick([
+              (["a", "b"], "c"),
+              (["a", "b", "c"], "d"),
+              (["x", "y"], "z"),
+            ]);
+          let (expected, bad) = labels;
+          let* expected = Gen.shuffle_list(expected);
+          let* written_order = Gen.shuffle_list(expected);
+          let* bad_idx = Gen.int_bound(List.length(expected));
+          let* err_idx = Gen.int_bound(List.length(expected) - 1);
+          let* use_inferred = Gen.bool;
+          let expected_ty =
+            "("
+            ++ String.concat(
+                 ~sep=", ",
+                 List.map(expected, ~f=l => l ++ "=Int"),
+               )
+            ++ ")";
+          let valid_entries =
+            List.mapi(written_order, ~f=(i, l) =>
+              (use_inferred && i != err_idx ? "" : l ++ "=")
+              ++ (i == err_idx ? "\"s\"" : "1")
+            );
+          let (before, after) = List.split_n(valid_entries, bad_idx);
+          let tuple =
+            "("
+            ++ String.concat(~sep=", ", before @ [bad ++ "=0", ...after])
+            ++ ")";
+          Gen.return(
+            Printf.sprintf("let p : %s = %s in p", expected_ty, tuple),
+          );
+        };
+        let holds = src => {
+          let info_map = statics_of(src);
+          let errors =
+            Id.Map.data(info_map) |> List.filter(~f=Info.is_error);
+          let has_label_error =
+            List.exists(
+              errors,
+              ~f=
+                fun
+                | Info.InfoLabel(_) => true
+                | _ => false,
+            );
+          let has_type_mismatch =
+            List.exists(errors, ~f=info =>
+              String.is_substring(
+                message(info),
+                ~substring="inconsistent type String",
+              )
+            );
+          has_label_error
+          && has_type_mismatch
+          || Test.fail_reportf(
+               "`%s` errors: %s",
+               src,
+               String.concat(~sep="; ", List.map(errors, ~f=message)),
+             );
+        };
+        QuickAndSlow.law(
+          ~quick=20,
+          ~count=200,
+          "an unexpected label does not hide a sibling type mismatch",
+          make(~print=s => s, gen),
+          holds,
+        );
+      };
+      /* When an ascribed tuple type disagrees with the expected type only on
+         unexpected labels (on unlabeled slots or a singleton), only those
+         labels are marked (never `=` tiles or the whole tuple type). */
+      let misfit_ascription_marks_only_unexpected_labels = {
+        let gen = {
+          let* unexpected_name = pick(["x", "y", "z"]);
+          let prod = ls =>
+            "("
+            ++ String.concat(~sep=", ", List.map(ls, ~f=l => l ++ "Int"))
+            ++ ")";
+          let* (expected_str, written_str) =
+            pick([
+              (prod(["", ""]), prod([unexpected_name ++ "=", ""])),
+              (prod(["", ""]), prod(["", unexpected_name ++ "="])),
+              (prod(["a=", ""]), prod(["a=", unexpected_name ++ "="])),
+              (prod(["", "a="]), prod([unexpected_name ++ "=", "a="])),
+              (
+                prod(["", "b=", ""]),
+                prod([unexpected_name ++ "=", "b=", ""]),
+              ),
+              (
+                prod(["a=", "", "b="]),
+                prod(["a=", unexpected_name ++ "=", "b="]),
+              ),
+              (prod(["a="]), prod([unexpected_name ++ "="])),
+              ("Int", prod([unexpected_name ++ "="])),
+              ("Bool", "(" ++ unexpected_name ++ "=Bool)"),
+            ]);
+          let* wrap =
+            pick([
+              t => t,
+              t => "[" ++ t ++ "]",
+              t => t ++ " -> Int",
+              t => "Int -> " ++ t,
+            ]);
+          Gen.return((
+            unexpected_name,
+            Printf.sprintf(
+              "let p : %s = (? : %s) in p",
+              wrap(expected_str),
+              wrap(written_str),
+            ),
+          ));
+        };
+        let holds = ((bad, src)) => {
+          let info_map = statics_of(src);
+          let errors =
+            Id.Map.data(info_map) |> List.filter(~f=Info.is_error);
+          let all_on_bad_label =
+            !List.is_empty(errors)
+            && List.for_all(
+                 errors,
+                 ~f=
+                   fun
+                   | Info.InfoLabel({
+                       user_term: { term: Label(name), _ },
+                       _,
+                     }) =>
+                     String.equal(name, bad)
+                   | _ => false,
+               );
+          let eq_errors =
+            Id.Map.data(info_map)
+            |> List.concat_map(~f=eq_ids)
+            |> List.count(~f=eq =>
+                 Option.exists(
+                   Statics.Map.lookup(eq, info_map),
+                   ~f=Info.is_error,
+                 )
+               );
+          all_on_bad_label
+          && eq_errors == 0
+          || Test.fail_reportf(
+               "`%s` errors: %s (eq_errors=%d)",
+               src,
+               String.concat(~sep="; ", List.map(errors, ~f=message)),
+               eq_errors,
+             );
+        };
+        QuickAndSlow.law(
+          ~quick=20,
+          ~count=200,
+          "a type ascription with only unexpected labels marks only those labels",
+          make(~print=snd, gen),
+          holds,
+        );
+      };
+      unexpected_label_keeps_sibling_error
+      @ misfit_ascription_marks_only_unexpected_labels;
+    },
+  ),
 ];

@@ -327,8 +327,8 @@ let random_arrange_once_is_enough = {
 /* Filling the label holes changes no answer but "not known yet", and that one
    is given only where some fill fits. With `shared_holes`, two holes at one
    place are filled alike. */
-let fills_keep_the_answer = (~shared_holes, every) => {
-  let rec fills = (used, labels) =>
+let fills = (labels: list(string)): list(list(string)) => {
+  let rec go = (used, labels) =>
     switch (labels) {
     | [] => [[]]
     | ["?", ...rest] =>
@@ -336,13 +336,15 @@ let fills_keep_the_answer = (~shared_holes, every) => {
         !List.mem(used, l, ~equal=String.equal)
       )
       |> List.concat_map(~f=l =>
-           fills(String.equal(l, "_") ? used : [l, ...used], rest)
+           go(String.equal(l, "_") ? used : [l, ...used], rest)
            |> List.map(~f=rest => [l, ...rest])
          )
-    | [l, ...rest] => fills(used, rest) |> List.map(~f=rest => [l, ...rest])
+    | [l, ...rest] => go(used, rest) |> List.map(~f=rest => [l, ...rest])
     };
-  let fills = labels =>
-    fills(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
+  go(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
+};
+
+let fills_keep_the_answer = (~shared_holes, every) => {
   let check = (places, entries) => {
     let filled =
       List.cartesian_product(fills(places), fills(entries))
@@ -391,48 +393,308 @@ let fills_keep_the_answer = (~shared_holes, every) => {
   each_pair(~every, tuples, check);
 };
 
+/* Explicit `_=` is dropped only when a tuple has two or more entries;
+   singletons and every other label stay as written. */
+let entry_of_label = (label: string, value: int): TupleEntry.t(int) =>
+  switch (label) {
+  | "" => Unlabeled(value)
+  | "_" => Labeled(IdTagged.IdTag.temp(), F.Label.explicit_non_label(), value)
+  | "?" => Labeled(IdTagged.IdTag.temp(), F.Label.empty_hole(), value)
+  | name => Labeled(IdTagged.IdTag.temp(), F.Label.label(name), value)
+  };
+
+let drop_explicit_nonlabel_law = () => {
+  let concrete_labels = ["", "a", "b", "_", "?"];
+  let rec concrete_tuples = n =>
+    n == 0
+      ? [[]]
+      : List.concat_map(concrete_tuples(n - 1), ~f=rest =>
+          List.map(concrete_labels, ~f=l => [l, ...rest])
+        );
+  let label_of_entry = (e: TupleEntry.t(int)): string =>
+    switch (e) {
+    | Unlabeled(_) => ""
+    | Labeled(_, { term: ExplicitNonlabel, _ }, _) => "_"
+    | Labeled(_, { term: EmptyHole, _ }, _) => "?"
+    | Labeled(_, { term: Label(name), _ }, _) => name
+    | Labeled(_, { term: Invalid(_) | MultiHole(_), _ }, _) => "?"
+    };
+  List.iter([0, 1, 2, 3], ~f=n =>
+    List.iter(
+      concrete_tuples(n),
+      ~f=ls => {
+        let es = List.mapi(ls, ~f=(i, l) => entry_of_label(l, i + 1));
+        let dropped = TupleEntry.drop_explicit_nonlabel(es);
+        let expected =
+          n < 2 ? ls : List.map(ls, ~f=l => String.equal(l, "_") ? "" : l);
+        let actual = List.map(dropped, ~f=label_of_entry);
+        if (!List.equal(String.equal, expected, actual)) {
+          failf(
+            "drop_explicit_nonlabel (%s) gave (%s), expected (%s)",
+            written(ls),
+            written(actual),
+            written(expected),
+          );
+        };
+        let vals = List.map(dropped, ~f=TupleEntry.value);
+        if (!List.equal(Int.equal, List.init(n, ~f=i => i + 1), vals)) {
+          failf(
+            "drop_explicit_nonlabel changed values on (%s)",
+            written(ls),
+          );
+        };
+      },
+    )
+  );
+};
+
+/* Label inference marks a tuple reordered iff arranging moved an entry, and
+   lists only the newly inferred labels in arranged order. */
+let derive_label_inference_info_law = every => {
+  let name_of =
+    fun
+    | "a" => Some("a")
+    | "b" => Some("b")
+    | _ => None;
+  let plain_tuples = n =>
+    List.filter(tuples(n), ~f=ls =>
+      List.for_all(ls, ~f=l =>
+        List.mem(["", "a", "b"], l, ~equal=String.equal)
+      )
+    );
+  let check = (places, entries) => {
+    let indexed =
+      List.mapi(entries, ~f=(i, l) => (i, l, entry_of_label(l, i)));
+    let arranged =
+      TupleEntry.arrange(
+        ~place,
+        ~entry=((_, l, _)) => entry(l),
+        places,
+        indexed,
+      );
+    let original_labels = List.map(entries, ~f=name_of);
+    let (new_labels, expected_introduced) =
+      List.map2_exn(
+        places,
+        arranged,
+        ~f=(p, (_, l, e)) => {
+          let inferred =
+            Option.bind(name_of(p), ~f=TupleEntry.inferred_label(_, e));
+          let label = Option.first_some(name_of(l), inferred);
+          (label, inferred);
+        },
+      )
+      |> List.unzip;
+    let expected_introduced = List.filter_opt(expected_introduced);
+    let expected_reordered =
+      !
+        List.equal(
+          Int.equal,
+          List.map(arranged, ~f=((i, _, _)) => i),
+          List.init(List.length(entries), ~f=Fn.id),
+        );
+    switch (
+      LabeledTupleHelpers.derive_label_inference_info(
+        original_labels,
+        new_labels,
+      )
+    ) {
+    | Info.MultiLabelInference({ reordered, introduced_labels }) =>
+      if (!Bool.equal(reordered, expected_reordered)
+          || !List.equal(String.equal, introduced_labels, expected_introduced)) {
+        failf(
+          "(%s) at (%s): got reordered=%b introduced=[%s], expected reordered=%b introduced=[%s]",
+          written(entries),
+          written(places),
+          reordered,
+          written(introduced_labels),
+          expected_reordered,
+          written(expected_introduced),
+        );
+      }
+    | Info.SingletonLabelInference(_) => fail("expected MultiLabelInference")
+    };
+  };
+  each_pair(~every, plain_tuples, check);
+};
+
+/* Tuple extension waits for unknown labels iff filling them can create a new
+   overlap between the two sides. */
+let extension_may_collide_law = every => {
+  let ext_tuples = n =>
+    List.filter(tuples(n), ~f=ls => !List.mem(ls, any, ~equal=String.equal));
+  let has_new_overlap = (left, right, left', right') => {
+    let filled_names = (orig, filled) =>
+      List.map2_exn(orig, filled, ~f=(o, f) => (String.equal(o, "?"), f))
+      |> List.filter(~f=((_, f)) =>
+           List.mem(["a", "b", "c"], f, ~equal=String.equal)
+         );
+    let ls = filled_names(left, left');
+    let rs = filled_names(right, right');
+    List.exists(ls, ~f=((was_hole_l, nl)) =>
+      List.exists(rs, ~f=((was_hole_r, nr)) =>
+        String.equal(nl, nr) && (was_hole_l || was_hole_r)
+      )
+    );
+  };
+  let check = (left, right) => {
+    let left_es = List.mapi(left, ~f=(i, l) => entry_of_label(l, i));
+    let right_es = List.mapi(right, ~f=(i, l) => entry_of_label(l, i + 10));
+    let actual =
+      TupleEntry.extension_may_collide(
+        ~label_unknown=TupleEntry.label_unknown,
+        left_es,
+        right_es,
+      );
+    let expected =
+      List.exists(
+        List.cartesian_product(fills(left), fills(right)),
+        ~f=((left', right')) =>
+        has_new_overlap(left, right, left', right')
+      );
+    if (!Bool.equal(actual, expected)) {
+      failf(
+        "extension_may_collide (%s) ... (%s) gave %b, expected %b",
+        written(left),
+        written(right),
+        actual,
+        expected,
+      );
+    };
+  };
+  each_pair(~every, ext_tuples, check);
+};
+
+/* Tuple extension keeps all unlabeled entries from both sides in order and
+   overrides matching labels with the right side's value. */
+let extension_preserves_unlabeled_and_right_wins = every => {
+  let ext_labels = ["", "a", "b"];
+  let rec ext_tuples = n =>
+    n == 0
+      ? [[]]
+      : List.concat_map(ext_tuples(n - 1), ~f=rest =>
+          List.map(ext_labels, ~f=l => [l, ...rest])
+        )
+        |> List.filter(~f=ls =>
+             List.filter(ls, ~f=l => !String.is_empty(l))
+             |> List.contains_dup(~compare=String.compare)
+             |> (!)
+           );
+  let to_keyed = (~offset, ls) =>
+    List.mapi(ls, ~f=(i, l) =>
+      (String.is_empty(l) ? None : Some(l), offset + i)
+    );
+  let check = (left, right) => {
+    let e1 = to_keyed(~offset=0, left);
+    let e2 = to_keyed(~offset=10, right);
+    let out = LabeledTuple.extension(e1, e2);
+    let unlabeled_vals = xs =>
+      List.filter_map(xs, ~f=((l, v)) =>
+        Option.is_none(l) ? Some(v) : None
+      );
+    let expected_unlabeled = unlabeled_vals(e1) @ unlabeled_vals(e2);
+    if (!List.equal(Int.equal, unlabeled_vals(out), expected_unlabeled)) {
+      failf(
+        "extension (%s) ... (%s) dropped or reordered unlabeled entries",
+        written(left),
+        written(right),
+      );
+    };
+    let find_last = (xs, name) =>
+      List.rev(xs)
+      |> List.find_map(~f=((l, v)) =>
+           Option.equal(String.equal, l, Some(name)) ? Some(v) : None
+         );
+    List.iter(
+      ["a", "b"],
+      ~f=name => {
+        let expected =
+          Option.first_some(find_last(e2, name), find_last(e1, name));
+        let matches =
+          List.filter_map(out, ~f=((l, v)) =>
+            Option.equal(String.equal, l, Some(name)) ? Some(v) : None
+          );
+        switch (expected, matches) {
+        | (None, []) => ()
+        | (Some(v), [v']) when v == v' => ()
+        | _ =>
+          failf(
+            "extension (%s) ... (%s) label %s mismatched",
+            written(left),
+            written(right),
+            name,
+          )
+        };
+      },
+    );
+  };
+  each_pair(~every, ext_tuples, check);
+};
+
 /* Laws of all small tuples: a quick run tries one in so many of the largest */
 let laws_of_small_tuples =
-  List.concat_map(
-    [
-      (
-        "Entries fit as arranged if they do in any order",
-        arrange_finds_what_fits,
-        11,
-      ),
-      (
-        "Arranging gives a place that fits to as many entries as any order",
-        arrange_fits_as_many_as_can,
-        23,
-      ),
-      (
-        "Entries with a repeated name go as unlabeled ones",
-        repeated_names_say_nothing,
-        17,
-      ),
-      (
-        "Entries arranged stay as they are: all small tuples",
-        arrange_once_is_enough,
-        17,
-      ),
-      /* 2782/F88 */
-      (
-        "Whether entries fit does not change as their label holes are filled",
-        fills_keep_the_answer(~shared_holes=false),
-        11,
-      ),
-      (
-        "Nor where two holes at one place are one hole",
-        fills_keep_the_answer(~shared_holes=true),
-        23,
-      ),
-    ],
-    ~f=((name, law, quick)) =>
-    [
-      test_case(name, `Quick, () => law(quick)),
-      test_case(name ++ ", every pair", `Slow, () => law(1)),
-    ]
-  );
+  [
+    test_case(
+      "drop_explicit_nonlabel keeps singletons and drops `_=` on 2+ entries",
+      `Quick,
+      drop_explicit_nonlabel_law,
+    ),
+  ]
+  @ List.concat_map(
+      [
+        (
+          "Entries fit as arranged if they do in any order",
+          arrange_finds_what_fits,
+          11,
+        ),
+        (
+          "Arranging gives a place that fits to as many entries as any order",
+          arrange_fits_as_many_as_can,
+          23,
+        ),
+        (
+          "Entries with a repeated name go as unlabeled ones",
+          repeated_names_say_nothing,
+          17,
+        ),
+        (
+          "Entries arranged stay as they are: all small tuples",
+          arrange_once_is_enough,
+          17,
+        ),
+        /* 2782/F88 */
+        (
+          "Whether entries fit does not change as their label holes are filled",
+          fills_keep_the_answer(~shared_holes=false),
+          11,
+        ),
+        (
+          "Nor where two holes at one place are one hole",
+          fills_keep_the_answer(~shared_holes=true),
+          23,
+        ),
+        (
+          "Label inference info matches TupleEntry.arrange",
+          derive_label_inference_info_law,
+          5,
+        ),
+        (
+          "extension_may_collide matches all valid fills of label holes",
+          extension_may_collide_law,
+          11,
+        ),
+        (
+          "LabeledTuple.extension keeps unlabeled entries and right-wins",
+          extension_preserves_unlabeled_and_right_wins,
+          1,
+        ),
+      ],
+      ~f=((name, law, quick)) =>
+      [
+        test_case(name, `Quick, () => law(quick)),
+        test_case(name ++ ", every pair", `Slow, () => law(1)),
+      ]
+    );
 
 let tests = (
   "LabeledTuple",
