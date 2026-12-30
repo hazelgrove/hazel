@@ -1155,6 +1155,11 @@ let jit_tests = {
     | None => fail("expected a defined livelit")
     };
   };
+  let compiled_view_command = (compiled, model) =>
+    switch (HazelJitValue.call_view_why(compiled, model)) {
+    | Ok(js) => require_ok(HazelJitValue.answer_of(compiled, js))
+    | Error(Model(why) | Call(why)) => fail(why)
+    };
   /* Compare each decoded answer with the interpreter's Hazel value.
      Direct calls make an unexpected fallback fail the law. Each engine
      consumes its own last model, including a whole-valued Float field. */
@@ -1189,10 +1194,7 @@ let jit_tests = {
           require_ok(UserLivelitEval.view(~use=Id.mk(), value, expected));
         let command =
           HazelJitValue.with_budget(() =>
-            switch (HazelJitValue.call_view_why(compiled, actual)) {
-            | Ok(js) => require_ok(HazelJitValue.answer_of(compiled, js))
-            | Error(Model(why) | Call(why)) => fail(why)
-            }
+            compiled_view_command(compiled, actual)
           );
         check(
           Test_Evaluator_Prelude.testable_exp(
@@ -1231,11 +1233,7 @@ let jit_tests = {
         let v = compile_definition(counter("^^livelit(^ctr(3))"), "ctr");
         let m = an_int(3);
         HazelJitValue.with_budget(() => {
-          switch (HazelJitValue.call_view_why(v, m)) {
-          | Ok(command) =>
-            ignore(require_ok(HazelJitValue.answer_of(v, command)))
-          | Error(Model(why) | Call(why)) => fail(why)
-          };
+          ignore(compiled_view_command(v, m));
           let updated =
             require_ok(HazelJitValue.call_update(v, m, an_int(1)));
           switch (Exp.term_of(updated)) {
