@@ -1000,6 +1000,25 @@ let restore = (~syntax, scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
     };
   };
 
+/* A key on a single visible token can retype it, for example when
+   opening a quote. Give it the same grammar as typing. A line or a
+   run of spaces still has to be taken from the bounded editor. */
+let token_edit = (a: Action.t, z: Zipper.t) => {
+  let touches = d =>
+    z.caret != Outer
+    || Option.exists(Zipper.generalized_neighbor(d, z), ~f=p =>
+         !Piece.is_whitespace(p)
+       );
+  Selection.is_empty(z.selection)
+  && (
+    switch (a) {
+    | Destruct(Local(d, _)) => touches(d)
+    | Cut => touches(Left)
+    | _ => false
+    }
+  );
+};
+
 let go =
     (~scope=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state: state)
     : Action.Result.t(Zipper.t) => {
@@ -1021,6 +1040,9 @@ let go =
       (sort, layout, view);
     };
   let (a, z) = resolve(~settings, ~root=sort, a, view);
+  let (scope, sort, layout, z) =
+    Option.is_some(scope) && token_edit(a, z)
+      ? (None, root, syntax, state.zipper) : (scope, sort, layout, z);
   let program = Option.is_some(scope) ? state.zipper : z;
   let reformat = reformat(~settings, a, program);
   act(

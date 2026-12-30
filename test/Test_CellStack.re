@@ -778,6 +778,8 @@ let same_editor = (~past=([], []), label, source, whole, cell) => {
   let (e, f, g, h) =
     Test_Program.observed(~past=snd(past), old, zipper(cell));
   let differs = (x, y) => !Poly.equal(x, y);
+  /* Equal text can hide a different partner for a closing brace. */
+  let pieces = m => Test_TypingOrder.canonical_ids(Zipper.zip(zipper(m)));
   let field =
     if (differs(a, e)) {
       "program";
@@ -787,6 +789,8 @@ let same_editor = (~past=([], []), label, source, whole, cell) => {
       "piece ids";
     } else if (differs(d, h)) {
       "probes";
+    } else if (differs(pieces(whole), pieces(cell))) {
+      "piece structure";
     } else if (differs(site(whole), site(cell))) {
       "editor point or column";
     } else {

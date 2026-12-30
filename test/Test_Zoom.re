@@ -1383,6 +1383,43 @@ let backspace = (members, member, by, ()) => {
   check(bool, "kept the zoom", true, inside(actual, body));
 };
 
+/* Opening a quote retypes its contents in the surrounding grammar. */
+let unwrap = (member, edge, action, ()) => {
+  let source = OutlineHarness.seg("module M = {\"}\"} in M");
+  let next = Mixed.advance(Mixed.counts(), source);
+  let at = next(start(source, member ? 2 : 0), Move(edge));
+  let after = next(at, action);
+  check(
+    string,
+    "removed the quotes",
+    "module M = {}} in M",
+    OutlineHarness.text(Zipper.zip(zipper(after.actual))),
+  );
+};
+
+/* Retyping the braces inside this comment can change their partners
+   without changing any of the printed text. */
+let uncomment = () => {
+  let source = OutlineHarness.seg("module M = {{1}} in M");
+  let next = Mixed.advance(Mixed.counts(), source);
+  let first = start(source, 0);
+  let typed = next(first, Insert("("));
+  let comment = next(typed, ToggleLineComment);
+  check(
+    bool,
+    "commented",
+    true,
+    String.contains(U.text_of(comment.actual), '#'),
+  );
+  let after = next(comment, Destruct(Local(Left, ByChar)));
+  check(
+    bool,
+    "unwrapped",
+    false,
+    String.contains(U.text_of(after.actual), '#'),
+  );
+};
+
 /* Count the refresh after inserting a digit in the first member.
    Also stress the distribution of marks with one of each per item. */
 module Refresh = {
@@ -1715,6 +1752,36 @@ let tests = (
       "remove the probe on all members only in the full body",
       `Quick,
       body_probe,
+    ),
+    test_case(
+      "Backspace opens a quoted closing brace",
+      `Quick,
+      unwrap(false, End, Destruct(Local(Left, ByChar))),
+    ),
+    test_case(
+      "Delete opens a quoted closing brace",
+      `Quick,
+      unwrap(false, Start, Destruct(Local(Right, ByChar))),
+    ),
+    test_case(
+      "unquote in an open member",
+      `Quick,
+      unwrap(true, End, Destruct(Local(Left, ByChar))),
+    ),
+    test_case(
+      "Backspace retypes a comment in its enclosing module",
+      `Quick,
+      uncomment,
+    ),
+    test_case(
+      "Cut on a visible token in a member",
+      `Quick,
+      unwrap(true, End, Cut),
+    ),
+    test_case(
+      "Shift Backspace on a visible token in a zoom",
+      `Quick,
+      unwrap(false, End, AdjustIndent(Left, AtBoundary)),
     ),
   ],
 );
