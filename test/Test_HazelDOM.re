@@ -1338,7 +1338,7 @@ let trigger = (node, ~event_name, ~extra_fields) => {
   Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
     ~on_exn=raise,
     e,
-    handle(e),
+    handle(e, ref(false)),
   );
 };
 let control = (node, extra, event_name, text) => {
@@ -1499,7 +1499,7 @@ let event_tests =
                 node,
                 ~type_id=HazelDOM.listener_id,
                 ~name="hazel-event-input",
-                ~f=((_, handle), evt) => handle(evt),
+                ~f=((_, handle), evt) => handle(evt, ref(false)),
                 ~arg=
                   Js.Unsafe.obj([|("target", Js.Unsafe.inject(target))|]),
               );
@@ -1935,16 +1935,15 @@ let keep_keys_tests = {
     let stopped = ref(false);
     let target =
       Js.Unsafe.obj([|
+        ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+        ("selectionStart", Js.Unsafe.inject(0)),
         (
           "matches",
           Js.Unsafe.inject(
             Js.wrap_callback(selector =>
               Js.bool(
                 text_field
-                && String.equal(
-                     Js.to_string(selector),
-                     "textarea:read-write, input:read-write, [contenteditable]:read-write",
-                   ),
+                && String.equal(Js.to_string(selector), ":read-write"),
               )
             ),
           ),
@@ -2190,6 +2189,12 @@ let observe = (~holes=false, html) => {
                 && !(
                      String.Caseless.equal(el.tag_name, "form")
                      && String.equal(name, "submit")
+                     || String.equal(name, "drop")
+                     && List.mem(
+                          event_names(el),
+                          "dragover",
+                          ~equal=String.equal,
+                        )
                      || String.equal(name, "dragover")
                      && List.mem(
                           event_names(el),
@@ -2609,6 +2614,12 @@ let dragover_tests =
   List.map(
     [
       ({|OnDrop(fun d -> d.text)|}, true, []),
+      ({|OnDrop(fun d -> d.text), OnCustom("dragover", ?)|}, true, []),
+      (
+        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> ?)|},
+        true,
+        [],
+      ),
       ({|On("drop", fun e -> e.drag.text)|}, true, []),
       (
         {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
@@ -2649,85 +2660,125 @@ let dragover_tests =
 /* Whether the browser is kept from its own reaction to a drop, as opening a
    dropped link in place of the editor. */
 let drop_tests =
-  List.map(
-    [
-      ({|OnDrop(fun d -> d.text)|}, true, ["dropped"]),
-      ({|On("drop", fun e -> e.drag.text)|}, true, ["dropped"]),
-      /* A handler that fails sends nothing, and the link must not open. */
-      ({|OnDrop(fun d -> ?)|}, true, []),
-      (
-        {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
-        true,
-        ["dropped"],
-      ),
-      (
-        {|OnCustom("drop", fun e -> (message="own", preventDefault=false, stopPropagation=false))|},
-        true,
-        ["own"],
-      ),
-      ({|OnDragOver(fun d -> "over")|}, false, []),
-      /* The program decides what may be dropped there. */
-      (
-        {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="yes", preventDefault=true, stopPropagation=false))|},
-        false,
-        ["dropped"],
-      ),
-    ],
-    ~f=((attrs, prevents, messages)) =>
+  [
     test_case(
-      "drop with " ++ attrs,
+      "a dropped link cannot navigate away from an editable target",
       `Quick,
       () => {
-        let (sent, prevented, stopped) =
-          dispatch(view_with(attrs), "drop", sample());
-        check(bool, "prevented", prevents, prevented);
-        check(bool, "stopped", false, stopped);
-        check(
-          list(Test_Evaluator_Prelude.dhexp_typ),
-          "messages",
-          List.map(messages, ~f=s => IdTagged.FreshGrammar.Exp.string(s)),
-          sent,
-        );
-      },
-    )
-  );
-
-let drop_in_field_test =
-  test_case(
-    "a text field in a drop target keeps taking text",
-    `Quick,
-    () => {
-      let prevented = (event, field) => {
-        let target =
-          Js.Unsafe.obj([|
-            (
-              "matches",
-              Js.Unsafe.inject(Js.wrap_callback(_ => Js.bool(field))),
-            ),
-          |]);
         let (_, prevented, _) =
           dispatch(
             view_with({|OnDrop(fun d -> d.text)|}),
-            event,
+            "drop",
             [
-              ("target", Js.Unsafe.inject(target)),
-              ("dataTransfer", transfer("dropped")),
+              (
+                "target",
+                Js.Unsafe.pure_js_expr("({isContentEditable:true})"),
+              ),
+              (
+                "dataTransfer",
+                Js.Unsafe.pure_js_expr(
+                  "({types:['text/uri-list','text/plain']})",
+                ),
+              ),
             ],
           );
-        prevented;
-      };
-      List.iter(
-        ["dragover", "drop"],
-        ~f=event => {
+        check(bool, "prevent navigation", true, prevented);
+      },
+    ),
+  ]
+  @ List.map(
+      [
+        ({|OnDrop(fun d -> d.text)|}, true, ["dropped"]),
+        ({|On("drop", fun e -> e.drag.text)|}, true, ["dropped"]),
+        /* A handler that fails sends nothing, and the link must not open. */
+        ({|OnDrop(fun d -> ?)|}, true, []),
+        (
+          {|OnDragOver(fun d -> "over"), OnDrop(fun d -> d.text)|},
+          true,
+          ["dropped"],
+        ),
+        (
+          {|OnCustom("drop", fun e -> (message="own", preventDefault=false, stopPropagation=false))|},
+          true,
+          ["own"],
+        ),
+        ({|OnDragOver(fun d -> "over")|}, false, []),
+        /* Accepting a drag never gives permission to leave the page. */
+        (
+          {|OnCustom("dragover", fun e -> (message="ok",preventDefault=true,stopPropagation=false))|},
+          true,
+          [],
+        ),
+        (
+          {|OnDrop(fun d -> d.text), OnCustom("dragover", fun e -> (message="yes", preventDefault=true, stopPropagation=false))|},
+          true,
+          ["dropped"],
+        ),
+      ],
+      ~f=((attrs, prevents, messages)) =>
+      test_case(
+        "drop with " ++ attrs,
+        `Quick,
+        () => {
+          let (sent, prevented, stopped) =
+            dispatch(view_with(attrs), "drop", sample());
+          check(bool, "prevented", prevents, prevented);
+          check(bool, "stopped", false, stopped);
           check(
-            bool,
-            event ++ " in the field",
-            false,
-            prevented(event, true),
+            list(Test_Evaluator_Prelude.dhexp_typ),
+            "messages",
+            List.map(messages, ~f=s => IdTagged.FreshGrammar.Exp.string(s)),
+            sent,
           );
-          check(bool, event ++ " beside it", true, prevented(event, false));
         },
+      )
+    );
+
+let drop_in_field_test =
+  test_case(
+    "only native text targets keep the browser drop",
+    `Quick,
+    () => {
+      let check_target = (label, fields, expected) => {
+        let target = Js.Unsafe.obj(Array.of_list(fields));
+        List.iter(
+          ["dragover", "drop"],
+          ~f=name => {
+            let (_, prevented, _) =
+              dispatch(
+                view_with({|OnDrop(fun d -> d.text)|}),
+                name,
+                [
+                  ("target", Js.Unsafe.inject(target)),
+                  ("dataTransfer", transfer("dropped")),
+                ],
+              );
+            check(bool, label ++ " " ++ name, expected, prevented);
+          },
+        );
+      };
+      check_target(
+        "inside editor",
+        [("isContentEditable", Js.Unsafe.inject(Js._true))],
+        false,
       );
+      check_target("beside editor", [], true);
+      let input = (kind, selection, expected) =>
+        check_target(
+          kind,
+          [
+            ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+            ("type", Js.Unsafe.inject(Js.string(kind))),
+            ("matches", Js.Unsafe.inject(Js.wrap_callback(_ => Js._true))),
+            ("selectionStart", selection),
+          ],
+          expected,
+        );
+      input("text", Js.Unsafe.inject(0), false);
+      input("date", Js.Unsafe.inject(Js.null), true);
+      input("time", Js.Unsafe.inject(Js.null), true);
+      input("email", Js.Unsafe.inject(Js.null), false);
+      input("number", Js.Unsafe.inject(Js.null), false);
     },
   );
 

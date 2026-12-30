@@ -59,6 +59,7 @@ let listener_id:
   Core.Type_equal.Id.t(
     (
       string,
-      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => Ui_effect.t(unit),
+      (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event), ref(bool)) =>
+      Ui_effect.t(unit),
     ),
   );

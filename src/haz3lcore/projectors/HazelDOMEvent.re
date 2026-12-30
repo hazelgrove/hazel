@@ -52,6 +52,44 @@ let input = target =>
     str(target, bool(target, "isContentEditable") ? "textContent" : "value")
   };
 
+/* isContentEditable includes descendants and respects a nested false.
+   A control's own editing mode takes precedence over inheritance. */
+let in_text_field = (~drop=false, evt) => {
+  let target = get(evt, "target");
+  switch (String.lowercase(str(target, "tagName"))) {
+  | "input"
+  | "textarea" =>
+    let writable =
+      Js_of_ocaml.Js.(
+        call(target, "matches", [|Unsafe.inject(string(":read-write"))|])
+        |> Option.exists(~f=to_bool)
+      );
+    /* Chromium's date/time controls are writable but do not take text
+       drops. Selection identifies text editors except number and email,
+       which also accept dropped text but expose no selection. */
+    writable
+    && (
+      !drop
+      || String.equal(kind(get(target, "selectionStart")), "number")
+      || List.mem(
+           ["number", "email"],
+           str(target, "type"),
+           ~equal=String.equal,
+         )
+    );
+  /* Only a contenteditable surface takes text outside the controls. */
+  | _ => bool(target, "isContentEditable")
+  };
+};
+
+/* A link may also offer text/plain. Do not let its default action
+   replace the editor, even when the target normally takes text. */
+let dropped_link = evt => {
+  let types = get(get(evt, "dataTransfer"), "types");
+  call(types, "includes", [|Js.Unsafe.inject(Js.string("text/uri-list"))|])
+  |> Option.exists(~f=Js.to_bool);
+};
+
 /* currentTarget is the element with the listener. offsetX/Y would
    jump when the pointer crosses a child. */
 let position = evt => {

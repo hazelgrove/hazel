@@ -84,22 +84,23 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   | exn => Error(Exn.to_string(exn))
   };
 
-let send = (~custom=false, dom: t, name, handler, payload) => {
+let send = (~decision=?, dom: t, name, handler, payload) => {
   let error = reason => {
     prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
     Effect.Ignore;
   };
-  switch (msg_of(handler, payload)) {
-  | Error(reason) => error(reason)
-  | Ok(msg) when !custom => dom.inject(msg)
-  | Ok(result) =>
+  switch (msg_of(handler, payload), decision) {
+  | (Error(reason), _) => error(reason)
+  | (Ok(msg), None) => dom.inject(msg)
+  | (Ok(result), Some(answered)) =>
     switch (BuiltinsHtml.response(result)) {
     | Some((msg, prevent, stop)) =>
+      answered := true;
       Effect.Many([
         prevent ? Effect.Prevent_default : Effect.Ignore,
         stop ? Effect.Stop_propagation : Effect.Ignore,
         dom.inject(msg),
-      ])
+      ]);
     | None => error("expected message, preventDefault and stopPropagation")
     }
   };
@@ -121,13 +122,17 @@ module Listener =
   Attr.Hooks.Make_js_of_ocaml({
     open Js_of_ocaml;
     module Input = {
-      type t = (string, Js.t(Dom_html.event) => Ui_effect.t(unit));
+      /* Shared only within one dispatch on one element. */
+      type t = (
+        string,
+        (Js.t(Dom_html.event), ref(bool)) => Ui_effect.t(unit),
+      );
       let sexp_of_t = ((name, _): t) => Sexplib0.Sexp.Atom(name);
       let combine = ((name, f), (_, g)) => (
         name,
-        e => {
-          let first = f(e);
-          Effect.Many([first, g(e)]);
+        (e, answered) => {
+          let first = f(e, answered);
+          Effect.Many([first, g(e, answered)]);
         },
       );
     };
@@ -144,7 +149,7 @@ module Listener =
             Effect.Expert.handle_js_of_ocaml(
               ~on_exn=raise,
               e,
-              snd(current^, e),
+              snd(current^, e, ref(false)),
             );
             Js._true;
           }),
@@ -167,8 +172,8 @@ let listener_id = Listener.For_testing.type_id;
 let moving = ref(false);
 
 let listen = (name, f) => {
-  let handle = evt =>
-    moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt));
+  let handle = (evt, answered) =>
+    moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt), answered);
   Attr.create_hook("hazel-event-" ++ name, Listener.create((name, handle)));
 };
 
@@ -178,14 +183,14 @@ let named_event =
   | None =>
     listen(
       name,
-      _ => {
+      (_, _) => {
         let msg = on_msg(dom, handler);
         String.equal(name, "submit")
           ? Effect.Many([Effect.Prevent_default, msg]) : msg;
       },
     )
   | Some(kind) =>
-    listen(name, evt =>
+    listen(name, (evt, _) =>
       send(dom, name, handler, HazelDOMEvent.payload(kind, evt))
     )
   };
@@ -418,31 +423,8 @@ let event_of = (d: DHExp.t): option((string, bool)) => {
   };
 };
 
-/* Whether an event is aimed at a field whose text the user edits, which
-   has shortcuts of its own, as its undo, and takes dropped text by itself.
-   :read-write is exactly those: no range, checkbox, button, submit, file or
-   hidden input, and no contenteditable=false. */
-let in_text_field = (evt): bool =>
-  Js_of_ocaml.Js.(
-    HazelDOMEvent.call(
-      HazelDOMEvent.get(evt, "target"),
-      "matches",
-      [|
-        Unsafe.inject(
-          string(
-            "textarea:read-write, input:read-write, [contenteditable]:read-write",
-          ),
-        ),
-      |],
-    )
-  )
-  |> Option.exists(~f=Js_of_ocaml.Js.to_bool);
-
-/* The browser drops only where dragover is prevented, so an element that
-   listens to drop prevents it, unless the program decides about dragover
-   itself. The browser's own reaction to that drop, which can be to open a
-   dropped link in place of the editor, is then prevented too. A text field
-   takes a drop anyway, and inserts the text only if neither is prevented. */
+/* A custom dragover overrides automatic acceptance only if it actually
+   replied. Prevent navigation independently of how a drop was accepted. */
 let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
   let events = List.filter_map(attrs, ~f=event_of);
   let drops =
@@ -451,15 +433,14 @@ let drop_target = (attrs: list(DHExp.t)): list(Attr.t) => {
     List.exists(events, ~f=((event, custom)) =>
       custom && String.equal(event, "dragover")
     );
-  drops && !decides
-    ? List.map(
-        ["dragover", "drop"],
-        ~f=
-          listen(_, evt =>
-            in_text_field(evt) ? Effect.Ignore : Effect.Prevent_default
-          ),
-      )
-    : [];
+  let protect = (evt, _) =>
+    HazelDOMEvent.in_text_field(~drop=true, evt)
+    && !HazelDOMEvent.dropped_link(evt)
+      ? Effect.Ignore : Effect.Prevent_default;
+  let accept = (evt, answered) =>
+    answered^ ? Effect.Ignore : protect(evt, answered);
+  (drops ? [listen("dragover", accept)] : [])
+  @ (drops || decides ? [listen("drop", protect)] : []);
 };
 
 let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
@@ -502,8 +483,18 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
      has exactly two parts. */
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
-    listen(name, evt =>
-      send(~custom, dom, name, handler, HazelDOMEvent.general(name, evt))
+    listen(
+      name,
+      (evt, answered) => {
+        let decision = custom ? Some(answered) : None;
+        send(
+          ~decision?,
+          dom,
+          name,
+          handler,
+          HazelDOMEvent.general(name, evt),
+        );
+      },
     );
   };
 };
@@ -528,7 +519,8 @@ let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
     tag,
     ~attrs=
       String.Caseless.equal(tag, "form")
-        ? attrs @ [listen("submit", _ => Effect.Prevent_default)] : attrs,
+        ? attrs @ [listen("submit", (_, _) => Effect.Prevent_default)]
+        : attrs,
     kids,
   );
 
@@ -996,5 +988,6 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
 let keep_keys: Attr.t =
   Attr.on_keydown(evt => {
     let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
-    shortcut && !in_text_field(evt) ? Effect.Ignore : Effect.Stop_propagation;
+    shortcut && !HazelDOMEvent.in_text_field(evt)
+      ? Effect.Ignore : Effect.Stop_propagation;
   });
