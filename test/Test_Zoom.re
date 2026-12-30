@@ -43,6 +43,7 @@ let edit = () =>
     let typed = key(click(only, x, 0, 13), Insert("3"));
     let joined = step(typed, act(Join));
     visible(joined, [body]);
+    visible(step(joined, Globals(Undo)), [body]);
     let out = leave(joined);
     visible(out, []);
     check(
@@ -352,9 +353,13 @@ let select_all = () =>
         let restored = step(erased, Globals(Undo));
         check(string, "one undo", U.text_of(z), U.text_of(restored));
         check(bool, "still zoomed", true, inside(restored, body));
+        visible(restored, ids(z));
+        visible(step(restored, Globals(Redo)), ids(erased));
         let filled = key(erased, Insert("7"));
         check(string, "refill", "module M = {7} in 2", U.text_of(filled));
         check(bool, "still zoomed on refill", true, inside(filled, body));
+        let again = step(step(filled, Globals(Undo)), Globals(Undo));
+        visible(again, ids(z));
       },
     )
   });

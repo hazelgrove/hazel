@@ -391,8 +391,14 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
 
 /* An edge shared by two panes has two possible addresses. The first
    piece may have been replaced, so prefer the pane in the restored
-   text. Keep a joined program or module joined. */
-let restore_focus = (~saved, live) =>
+   text. An empty module has to show the body because no member is
+   left. That is not a request to keep the members joined on undo. */
+let restore_focus = (~saved, live) => {
+  let joined = body =>
+    active(live, body)
+    && Option.exists(current(live), ~f=p =>
+         !List.is_empty(p.editor.syntax.segment)
+       );
   switch (List.hd(saved.ids)) {
   | Some(id)
       when
@@ -401,12 +407,13 @@ let restore_focus = (~saved, live) =>
         && !List.is_empty(live.ids)
         && !
              Option.exists(live.zoom, ~f=body =>
-               active(live, body) || Id.equal(id, body)
+               joined(body) || Id.equal(id, body)
              ) =>
     focus();
     select(live, id);
   | _ => live
   };
+};
 
 /* Undo can restore a caret outside the module that is open now. */
 let keep_zoom = (s, whole: CellEditor.Model.t) =>
