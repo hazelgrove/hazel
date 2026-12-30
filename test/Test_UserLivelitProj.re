@@ -230,6 +230,20 @@ let ^r = {
   let view = fun m -> case m | Box(r) => Pure(Splice(r)) end;
   let expand = fun m -> 0
 } in ^^livelit(^r(Box((x + 2))))|};
+        let grouped =
+          String.substr_replace_first(
+            nested,
+            ~pattern="Box((x + 2))",
+            ~with_="(Box((x + 2)))",
+          );
+        check(
+          int,
+          "one typed editor under grouping",
+          1,
+          List.length(
+            H.select(inline(grouped), ~selector=".livelit-splice"),
+          ),
+        );
         let (p, _) = Test_LivelitProj.info_of_first_projector(nested);
         check(
           int,

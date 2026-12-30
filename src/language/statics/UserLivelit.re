@@ -399,6 +399,9 @@ let walk_splices = (~runtime=?, ~mk_ref, root, arg: Exp.t): Exp.t => {
       | _ => None
       }
     };
+  /* While reserving syntax, count both existing and newly found cells.
+     Grouping around a model must never cover a cell inside that model. */
+  let cells = ref(0);
   let rec expose = (slot, v: Exp.t): Exp.t =>
     switch (runtime) {
     | Some((strip, write)) =>
@@ -409,21 +412,29 @@ let walk_splices = (~runtime=?, ~mk_ref, root, arg: Exp.t): Exp.t => {
   and descend = (slot, v: Exp.t) =>
     switch (splice_id(v), v.term) {
     | (Some(id), _) when is_ref(slot) => mk_ref(id, v)
-    | (Some(_), _) => v
+    | (Some(_), _) =>
+      incr(cells);
+      v;
     | (None, Parens(inner)) =>
-      let reserve =
-        switch (slot, inner.term) {
-        /* Tuple delimiters group fields. Their children own the candidates. */
-        | (BeforeTyping, Tuple(_)) => false
-        | (BeforeTyping, _) => true
-        | (ModelSlot(_), _) => is_ref(slot)
-        };
-      reserve
-        ? mk_ref(Exp.rep_id(v), v)
-        : {
+      switch (slot) {
+      | ModelSlot(_) when is_ref(slot) => mk_ref(Exp.rep_id(v), v)
+      | ModelSlot(_) => {
           ...v,
           term: Parens(expose(slot, inner)),
+        }
+      | BeforeTyping =>
+        let before = cells^;
+        ignore(expose(slot, inner));
+        switch (inner.term) {
+        /* A tuple's delimiters only group its fields. Other parens can
+           hold code if no nested or preexisting cell has claimed it. */
+        | Tuple(_) => v
+        | _ when cells^ > before => v
+        | _ =>
+          incr(cells);
+          mk_ref(Exp.rep_id(v), v);
         };
+      }
     | (None, Tuple(entries)) =>
       switch (fields(slot, List.length(entries))) {
       | None => v
