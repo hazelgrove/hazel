@@ -318,32 +318,32 @@ let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
 };
 
 /* Re-insert blank lines into formatted segment based on piece IDs.
-   Inserts a newline before the first occurrence of each flagged ID. */
+   Inserts a newline before the first occurrence of each flagged ID,
+   provided layout already put a linebreak before it (so a blank line
+   never turns into a non-idempotent single newline at buffer start or
+   mid-line). */
 let reinsert_blank_lines =
     (blank_ids: Id.Map.t(unit), formatted: Segment.t): Segment.t => {
   let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
-  let rec go = (acc, remaining_ids, formatted) =>
+  let rec go = (acc, after_lb, remaining_ids, formatted) =>
     switch (formatted) {
     | [] => List.rev(acc)
     | [p, ...rest] =>
       if (is_whitespace(p)) {
-        go([p, ...acc], remaining_ids, rest);
+        go([p, ...acc], after_lb || is_linebreak(p), remaining_ids, rest);
       } else {
         let pid = Piece.id(p);
         if (Id.Map.mem(remaining_ids, pid)) {
-          /* Insert blank line and remove ID so we don't double-insert
-             for other shards of the same decomposed tile */
-          go(
-            [p, nl(), ...acc],
-            Id.Map.remove(remaining_ids, pid),
-            rest,
-          );
+          /* Remove ID even when skipped so later shards of the same
+             decomposed tile do not get a stray blank line. */
+          let acc = after_lb ? [p, nl(), ...acc] : [p, ...acc];
+          go(acc, false, Id.Map.remove(remaining_ids, pid), rest);
         } else {
-          go([p, ...acc], remaining_ids, rest);
+          go([p, ...acc], false, remaining_ids, rest);
         };
       }
     };
-  go([], blank_ids, formatted);
+  go([], false, blank_ids, formatted);
 };
 
 let is_comment = (p: Piece.t): bool =>

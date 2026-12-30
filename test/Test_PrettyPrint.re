@@ -993,6 +993,25 @@ let b = 2 in
 a + b|},
     (),
   ),
+  test_format_seg(
+    ~name="Leading blank lines do not leave a stray single newline",
+    ~width=40,
+    ~input={|
+
+1 + 2|},
+    ~expected="1 + 2",
+    (),
+  ),
+  test_format_seg(
+    ~name=
+      "Blank line inside flat-packed expression does not leave a single newline",
+    ~width=40,
+    ~input={|1
+
++ 2|},
+    ~expected="1 + 2",
+    (),
+  ),
   /* Long let chain: regression test for O(2^N) blowup */
   test_format_seg(
     ~name="Long let chain (20 bindings)",
