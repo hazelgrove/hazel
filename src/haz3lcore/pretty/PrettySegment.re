@@ -1417,6 +1417,11 @@ and build_infix_chain_doc =
           segment_flat_width(seg) + 1
         );
     let budget = s.width - 8;
+    let sep_before = (operand: list(Piece.t), default_sep: doc): doc =>
+      switch (operand) {
+      | [next, ..._] when is_standalone_comment(next) => HardBreak
+      | _ => default_sep
+      };
     if (!is_comma_chain && chain_w > budget) {
       let steps = List.zip_exn(operators, rest_operands);
       let (doc, _) =
@@ -1425,13 +1430,20 @@ and build_infix_chain_doc =
             ((acc, line_w), (op, operand)) => {
               let step_w = piece_width(op) + segment_flat_width(operand) + 2;
               let operand_doc = Group(segment_to_doc(s, operand));
+              let after_op = sep_before(operand, Space);
               line_w + step_w > budget
                 ? (
-                  cats([acc, HardBreak, piece_doc(op), Space, operand_doc]),
+                  cats([
+                    acc,
+                    HardBreak,
+                    piece_doc(op),
+                    after_op,
+                    operand_doc,
+                  ]),
                   step_w,
                 )
                 : (
-                  cats([acc, Space, piece_doc(op), Space, operand_doc]),
+                  cats([acc, Space, piece_doc(op), after_op, operand_doc]),
                   line_w + step_w,
                 );
             },
@@ -1469,14 +1481,20 @@ and build_infix_chain_doc =
             };
           let next =
             if (Piece.is_comma(op)) {
-              cats([acc, piece_doc(op), comment_suffix, Break, operand_doc]);
+              cats([
+                acc,
+                piece_doc(op),
+                comment_suffix,
+                sep_before(actual_operand, Break),
+                operand_doc,
+              ]);
             } else if (is_label_eq(op)) {
               cats([
                 acc,
                 Space,
                 piece_doc(op),
                 comment_suffix,
-                Break,
+                sep_before(actual_operand, Break),
                 operand_doc,
               ]);
             } else if (hangable) {
@@ -1485,11 +1503,15 @@ and build_infix_chain_doc =
                 Space,
                 piece_doc(op),
                 comment_suffix,
-                Space,
+                sep_before(actual_operand, Space),
                 operand_doc,
               ]);
             } else {
-              let after_op = List.is_empty(leading_comments) ? Space : Break;
+              let after_op =
+                sep_before(
+                  actual_operand,
+                  List.is_empty(leading_comments) ? Space : Break,
+                );
               cats([
                 acc,
                 Break,

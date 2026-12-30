@@ -766,6 +766,21 @@ end|},
     (),
   ),
   test_format_seg(
+    ~name=
+      "Standalone comment after infix operator keeps its line and is idempotent",
+    ~width=40,
+    ~input={|(5 ::
+# sc #
+[])|},
+    ~expected={|(
+  5
+  ::
+  # sc #
+  []
+)|},
+    (),
+  ),
+  test_format_seg(
     ~name="Inline comment after label = stays after = and is idempotent",
     ~width=10,
     ~input="(a = # c # 1)",
@@ -1645,6 +1660,231 @@ f(2)",
   ),
 ];
 
+/* === Formatting and indentation laws ===
+   Domain: complete programs drawn from Programs.gen (without modules or
+   quotations) with extra spaces, blank lines, and inline/standalone
+   comments sprinkled between pieces, checked across widths 12, 25, 40, 80. */
+
+module FormattingLaws = {
+  let print_raw = (seg: Segment.t): string =>
+    Printer.of_segment(~holes="", ~concave_holes="", seg);
+
+  let normalize_comment = (s: string): string =>
+    String.split(s, ~on='\n')
+    |> List.map(~f=String.lstrip)
+    |> String.concat(~sep="\n");
+
+  let rec tokens_and_comments = (seg: Segment.t): list(string) =>
+    List.concat_map(seg, ~f=p =>
+      switch (p) {
+      | Piece.Secondary(w) when Secondary.is_comment(w) => [
+          normalize_comment(Secondary.get_string(w.content)),
+        ]
+      | Secondary(_)
+      | Grout(_) => []
+      | Projector(pr) => [ProjectorCore.Kind.name(pr.kind)]
+      | Tile(t) =>
+        let rec interleave = (shs, chs) =>
+          switch (shs, chs) {
+          | ([], _) => []
+          | ([s], _) => [s]
+          | ([s, ...shs], [c, ...chs]) =>
+            [s, ...tokens_and_comments(c)] @ interleave(shs, chs)
+          | ([s, ...shs], []) => [s, ...shs]
+          };
+        interleave(Tile.effective_label(t), t.children);
+      }
+    );
+
+  /* Formatting a segment twice at the same width equals formatting once. */
+  let prettify_is_idempotent = (width: int, seg: Segment.t): unit => {
+    let once = PrettySegment.prettify(~width, seg);
+    let twice = PrettySegment.prettify(~width, once);
+    check(
+      string,
+      "prettify_is_idempotent",
+      print_raw(once),
+      print_raw(twice),
+    );
+  };
+
+  /* Formatting a complete program preserves its parsed term. */
+  let prettify_preserves_meaning = (width: int, seg: Segment.t): unit => {
+    let before =
+      MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+    let printed = print_raw(PrettySegment.prettify(~width, seg));
+    switch (Parser.to_zipper(~root=Exp, printed)) {
+    | None => fail("prettify_preserves_meaning: unparseable output")
+    | Some(z) =>
+      let after = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      check(
+        bool,
+        "prettify_preserves_meaning",
+        true,
+        Language.Exp.fast_equal(before, after),
+      );
+    };
+  };
+
+  /* Re-indenting a prettified segment changes nothing. */
+  let prettify_is_indent_fixpoint = (width: int, seg: Segment.t): unit => {
+    let pretty = PrettySegment.prettify(~width, seg);
+    let reindented = Indentation.reindent_segment(pretty);
+    check(
+      string,
+      "prettify_is_indent_fixpoint",
+      print_raw(pretty),
+      print_raw(reindented),
+    );
+  };
+
+  /* Formatting preserves every token and comment in original textual order. */
+  let prettify_keeps_order = (width: int, seg: Segment.t): unit => {
+    let pretty = PrettySegment.prettify(~width, seg);
+    check(
+      list(string),
+      "prettify_keeps_order",
+      tokens_and_comments(seg),
+      tokens_and_comments(pretty),
+    );
+  };
+
+  /* Canonical spacing is idempotent and preserves the parsed term. */
+  let spacing_is_idempotent_and_sound = (seg: Segment.t): unit => {
+    let once = SpaceNormalize.go(~canonicalize=true, seg);
+    let twice = SpaceNormalize.go(~canonicalize=true, once);
+    check(
+      string,
+      "spacing_is_idempotent",
+      print_raw(once),
+      print_raw(twice),
+    );
+    let before =
+      MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+    switch (Parser.to_zipper(~root=Exp, print_raw(once))) {
+    | None => fail("spacing_preserves_meaning: unparseable output")
+    | Some(z) =>
+      let after = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      check(
+        bool,
+        "spacing_preserves_meaning",
+        true,
+        Language.Exp.fast_equal(before, after),
+      );
+    };
+  };
+
+  /* Re-indentation is idempotent and level_of agrees with level_map. */
+  let indentation_is_consistent = (seg: Segment.t): unit => {
+    let levels = Indentation.level_map(seg);
+    Id.Map.iteri(levels, ~f=(~key as id, ~data as lvl) =>
+      check(
+        int,
+        "level_of_agrees_with_level_map",
+        lvl,
+        Indentation.level_of(~target_id=id, seg),
+      )
+    );
+    let once = Indentation.reindent_segment(seg);
+    let twice = Indentation.reindent_segment(once);
+    check(
+      string,
+      "reindent_is_idempotent",
+      print_raw(once),
+      print_raw(twice),
+    );
+  };
+
+  /* Sprinkle extra spaces, blank lines, and comments onto a parsed segment. */
+  let decorate = (seed: int, seg: Segment.t): Segment.t => {
+    let rng = Stdlib.Random.State.make([|seed|]);
+    let mk_nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
+    let mk_sp = () => Piece.secondary(Secondary.mk_space(Id.mk()));
+    let mk_comment = text =>
+      Piece.secondary({
+        id: Id.mk(),
+        content: Comment(text),
+      });
+    let extras = () =>
+      switch (Stdlib.Random.State.int(rng, 20)) {
+      | 0 => [mk_sp(), mk_sp(), mk_sp()]
+      | 1 => [mk_nl(), mk_nl()]
+      | 2 => [mk_sp(), mk_comment("# c #"), mk_sp()]
+      | 3 => [mk_nl(), mk_comment("# sc #"), mk_nl()]
+      | _ => []
+      };
+    let rec go = (seg: Segment.t): Segment.t =>
+      List.concat_map(seg, ~f=p =>
+        switch (p) {
+        | Piece.Tile(t) =>
+          let t' =
+            Piece.Tile({
+              ...t,
+              children: List.map(t.children, ~f=go),
+            });
+          extras() @ [t'];
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => [p]
+        }
+      );
+    go(seg);
+  };
+
+  let gen = {
+    open QCheck.Gen;
+    let opts = {
+      ...Programs.running,
+      size: 2,
+      quotations: false,
+      module_types: false,
+    };
+    let* src = Programs.gen(opts);
+    let* width = oneof_list([12, 25, 40, 80]);
+    let+ seed = int_bound(100000);
+    (src, width, seed);
+  };
+
+  let arb =
+    QCheck.make(
+      ~print=
+        ((src, width, seed)) =>
+          Printf.sprintf("width=%d seed=%d\n%s", width, seed, src),
+      gen,
+    );
+
+  let laws = {
+    let formatted = QuickAndSlow.aim("programs formatted");
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=80,
+      ~aims=[formatted],
+      "Formatting, spacing, and indentation laws",
+      arb,
+      ((src, width, seed)) =>
+      if (String.is_substring(src, ~substring="module")
+          || String.is_substring(src, ~substring="{")) {
+        true;
+      } else {
+        switch (PersistentZipper.parse_text(~source="law", ~root=Exp, src)) {
+        | None => true
+        | Some(z) =>
+          let seg =
+            Zipper.unselect_and_zip(~erase_buffer=true, z) |> decorate(seed);
+          QuickAndSlow.reach(formatted);
+          prettify_is_idempotent(width, seg);
+          prettify_preserves_meaning(width, seg);
+          prettify_is_indent_fixpoint(width, seg);
+          prettify_keeps_order(width, seg);
+          spacing_is_idempotent_and_sound(seg);
+          indentation_is_consistent(seg);
+          true;
+        };
+      }
+    );
+  };
+};
+
 let tests = [
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
@@ -1664,4 +1904,5 @@ let tests = [
   ("PrettyPrint.LabeledTuple", labeled_tuple_tests),
   ("PrettyPrint.Respace", respace_tests),
   ("PrettyPrint.NestedParenBreak", nested_paren_break_tests),
+  ("PrettyPrint.Laws", FormattingLaws.laws),
 ];
