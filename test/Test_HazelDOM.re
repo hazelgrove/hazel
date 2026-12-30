@@ -307,53 +307,8 @@ let render_table: list((string, string)) = [
     "input[type=file]",
   ),
   (
-    {|Node("select", [Value("b")], [Option([], "a"), Option([], "b")])|},
-    "select(option{selected=false}('a') option{selected=true}('b'))",
-  ),
-  (
     {|type Foo = + Text(String) in let x : Foo = Text("else") in let y : ? = x in Div([], [y, Text("ok")]) : Html(Int)|},
     "div(span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'ok')",
-  ),
-  /* A Select's Value picks its option by the option's own property, and is
-     not set on the select, where it would come before the options are drawn.
-     An option without a Value has its text as its value. */
-  (
-    {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
-    "select(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=false}('b'))",
-  ),
-  (
-    {|Select([Value("b")], [Option([], "a"), Option([Create("value", "b")], "B")])|},
-    "select(option{selected=false}('a') option[value=b]{selected=true}('B'))",
-  ),
-  (
-    {|Select([Value("a b")], [Option([], "a"), Option([], "  a   b  ")])|},
-    "select(option{selected=false}('a') option{selected=true}('  a   b  '))",
-  ),
-  (
-    {|Select([Value("b")], [Option([], "a"), Node("option", [], [Text(" b ")])])|},
-    "select(option{selected=false}('a') option{selected=true}(' b '))",
-  ),
-  (
-    {|Select([Value("a b")], [Option([], "a"), Node("option", [], [Text("a "), Span([], [Text(" b")])])])|},
-    "select(option{selected=false}('a') option{selected=true}('a ' span(' b')))",
-  ),
-  (
-    {|Select([Value("value")], [Option([], "a"), Option([BoolAttr("value", true)], "B")])|},
-    "select(option{selected=false}('a') option[value=value]{selected=true}('B'))",
-  ),
-  (
-    {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
-    "select(option{selected=false}('a') option{selected=true}('B'))",
-  ),
-  /* A refused child draws a question mark. Only the last option reads ab. */
-  (
-    {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")]), Option([], "ab")])|},
-    "select(option{selected=false}('a') option{selected=false}('a' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'b') option{selected=true}('ab'))",
-  ),
-  /* In an optgroup too. */
-  (
-    {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},
-    "select(option{selected=false}('a') optgroup[label=g](option{selected=true}('b')))",
   ),
   /* A tag or an attribute name the DOM refuses would make drawing raise:
      the element is a marked hole, the attribute is left off. */
@@ -701,6 +656,10 @@ let with_page = f => {
           insertBefore(n, next) {
             this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, n);
             n.parentNode = this;
+            if (tagName.toUpperCase() === "SELECT" && this.options.length) {
+              const selected = this.options.filter(o => o.selected).pop() ?? this.options[0];
+              for (const o of this.options) o.selected = o === selected;
+            }
           },
           appendChild(n) { this.insertBefore(n, null); },
           removeChild(n) {
@@ -722,6 +681,29 @@ let with_page = f => {
           setAttribute(k,v) { this[k] = v; },
           removeAttribute(k) { delete this[k]; }
         };
+        // A select matches against its populated options. An option's
+        // value property reflects the attribute, falling back to its text.
+        const descendants = n => [n, ...(n.childNodes || []).flatMap(descendants)];
+        if (tagName.toUpperCase() === "OPTION") {
+          Object.defineProperty(el, "value", {
+            get() { return this.explicit ?? descendants(this).map(n => n.data || "").join("").trim().replace(/\s+/g," "); },
+            set(v) { this.explicit = String(v); }
+          });
+          el.removeAttribute = function(k) { delete this[k === "value" ? "explicit" : k]; };
+        }
+        if (tagName.toUpperCase() === "SELECT") {
+          Object.defineProperties(el, {
+            options: { get() { return descendants(this).filter(n => n.tagName?.toUpperCase() === "OPTION"); } },
+            selectedIndex: { get() { return this.options.findIndex(o => o.selected); } },
+            value: {
+              get() { return this.options[this.selectedIndex]?.value ?? ""; },
+              set(v) {
+                const match = this.options.find(o => o.value === v);
+                for (const o of this.options) o.selected = o === match;
+              }
+            }
+          });
+        }
         // A property listener occupies its slot from the first assignment.
         return new Proxy(el, {
           set(o, k, v) {
@@ -762,6 +744,117 @@ let with_page = f => {
     ],
     f,
   );
+};
+
+/* Selection is a property of the mounted select after insertion. */
+let select_tests = {
+  module Node = Virtual_dom.Vdom.Node;
+  let view = src =>
+    HazelDOM.render(
+      ignore_msgs,
+      Test_Evaluator_Prelude.parse_and_evaluate(src),
+    );
+  let selection = (el, index, value) => {
+    check(int, "selectedIndex", index, Js.Unsafe.get(el, "selectedIndex"));
+    check(string, "value", value, Js.to_string(Js.Unsafe.get(el, "value")));
+  };
+  List.map(
+    [
+      (
+        {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
+        1,
+        "b",
+      ),
+      (
+        {|Select([Value("b")], [Option([], "a"), Option([Create("value", "b")], "B")])|},
+        1,
+        "b",
+      ),
+      (
+        {|Select([Value("a b")], [Option([], "a"), Option([], "  a   b  ")])|},
+        1,
+        "a b",
+      ),
+      (
+        {|Select([Value("b")], [Option([], "a"), Node("option", [], [Text(" b ")])])|},
+        1,
+        "b",
+      ),
+      (
+        {|Select([Value("a b")], [Option([], "a"), Node("option", [], [Text("a "), Span([], [Text(" b")])])])|},
+        1,
+        "a b",
+      ),
+      (
+        {|Select([Value("value")], [Option([], "a"), Option([BoolAttr("value", true)], "B")])|},
+        1,
+        "value",
+      ),
+      (
+        {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
+        1,
+        "B",
+      ),
+      (
+        {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")]), Option([], "ab")])|},
+        2,
+        "ab",
+      ),
+      (
+        {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},
+        1,
+        "b",
+      ),
+      (
+        {|Node("select", [Value("b")], [Option([], "a"), Option([], "b")])|},
+        1,
+        "b",
+      ),
+      (
+        {|Select([Value("z")], [Option([], "x"), Option([], "y")])|},
+        (-1),
+        "",
+      ),
+      (
+        {|Select([Value("b")], [Option([], "a"), Option([Value("b"), Value("c")], "x")])|},
+        (-1),
+        "",
+      ),
+      (
+        {|Select([Value("a"),Value("b")],[Option([],"a"),Option([],"b")])|},
+        1,
+        "b",
+      ),
+    ],
+    ~f=((src, index, value)) =>
+    test_case(src, `Quick, () =>
+      with_page(() =>
+        selection(Node.to_dom_js_of_ocaml(view(src)), index, value)
+      )
+    )
+  )
+  @ [
+    test_case("an option loses its reflected value on update", `Quick, () =>
+      with_page(() => {
+        let previous =
+          view(
+            {|Select([Value("a")],[Option([],"x"), Option([Value("a")],"b")])|},
+          );
+        let el = Node.to_dom_js_of_ocaml(previous);
+        selection(el, 1, "a");
+        let current =
+          view({|Select([Value("b")],[Option([],"x"), Option([],"b")])|});
+        selection(
+          Node.Patch.apply_js_of_ocaml(
+            Node.Patch.create(~previous, ~current),
+            el,
+          ),
+          1,
+          "b",
+        );
+      })
+    ),
+  ];
 };
 
 let math_tests = [
@@ -3122,6 +3215,7 @@ let tests = (
   @ render_tests
   @ namespace_tests
   @ drawn_namespace_tests
+  @ select_tests
   @ math_tests
   @ dispatch_tests
   @ makes_msg_tests

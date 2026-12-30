@@ -471,13 +471,13 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     let* s = str(arg);
     allowed_attribute(name, s) ? Some(mk(s)) : None;
   | Value =>
-    /* An input needs the property once someone has typed in it. On
-       progress and meter that property takes only finite numbers. Let
-       the browser parse their attributes, even for an invalid string. */
+    /* Live text requires the property. For reflected values use the
+       attribute, so it is removed on update and the browser does any
+       numeric parsing (progress and meter). */
     let+ s = str(arg);
-    String.Caseless.equal(tag, "progress")
-    || String.Caseless.equal(tag, "meter")
-      ? Attr.create("value", s) : Attr.string_property("value", s);
+    String.Caseless.equal(tag, "input")
+    || String.Caseless.equal(tag, "textarea")
+      ? Attr.string_property("value", s) : Attr.create("value", s);
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
@@ -708,14 +708,24 @@ let element = {
         el,
       ),
     );
-  (~keyed=false, ns, tag, attrs, children) => {
+  (~keyed=false, ~selection=None, ns, tag, attrs, children) => {
+    /* Select after insertion and after every patch. Setting .value asks
+       the browser for the first matching option, or no selection. */
+    let finish = el => {
+      Option.iter(selection, ~f=s =>
+        Js.Unsafe.set(el, "value", Js.string(s))
+      );
+      el;
+    };
     let node =
       switch (ns) {
       | Html => html_element(tag, attrs, children)
       | Svg => Node.create_svg(tag, ~attrs, children)
       | MathML => Node.create(tag, ~attrs, children)
       };
-    if (!keyed && !Poly.equal(ns, MathML)) {
+    if (!keyed
+        && !Poly.equal(ns, MathML)
+        && !(Poly.equal(ns, Html) && String.Caseless.equal(tag, "select"))) {
       node;
     } else {
       let state = (ns, tag, node);
@@ -735,7 +745,7 @@ let element = {
           | Html
           | Svg => Node.to_dom_js_of_ocaml(node)
           };
-        (state, el);
+        (state, finish(el));
       };
       Node.widget_js_of_ocaml(
         ~id,
@@ -747,7 +757,7 @@ let element = {
               let patch = Node.Patch.create(~previous, ~current=node);
               let apply =
                 keyed ? patch_with_focus : Node.Patch.apply_js_of_ocaml;
-              (state, apply(patch, el));
+              (state, finish(apply(patch, el)));
             } else {
               destroy(old, el);
               init();
@@ -776,9 +786,7 @@ let with_key = (key, node: Node.t): Node.t => {
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (~parent: namespace, ~label): Node.t => {
-  /* The browser includes the visible hole in an option's text. */
-  Option.iter(label, ~f=buf => Stdlib.Buffer.add_char(buf, '?'));
+let error_node = (~parent: namespace): Node.t => {
   switch (parent) {
   | Html =>
     Node.span(
@@ -813,118 +821,53 @@ let error_node = (~parent: namespace, ~label): Node.t => {
   };
 };
 
-/* Whether an attribute is a Value: it is set last, after the attributes
-   that bound it (a range's Type, Min, Max, Step), which would otherwise
-   fit it to the default range. */
-let is_value_attr = (d: DHExp.t): bool =>
+/* Last readable declaration wins. Keep the actual attributes for rendering
+   and the strings for decisions that must agree with them. */
+let control_attr = d =>
   switch (constructor_of(d)) {
-  | Some(("Value", _)) => true
-  /* Names are strings, an open set: any other, or none, is not Value. */
-  | _ => false
-  };
-
-/* The string a list of attributes gives as its Value, if any. */
-let value_in = (attrs: DHExp.t): option(string) => {
-  let items = items(attrs);
-  List.find_map(items, ~f=d =>
-    switch (constructor_of(d)) {
-    | Some(("Value", Some(arg))) => str(arg)
-    /* As in is_value_attr; and a Value without its argument gives none. */
-    | _ => None
-    }
-  );
-};
-
-/* A file input's value is owned by the browser. Assigning any nonempty
-   string throws, even when the control is changing from another type. */
-let file_type = d =>
-  switch (constructor_of(d)) {
-  | Some(("Type", Some(arg))) =>
-    Option.exists(str(arg), ~f=String.Caseless.equal("file"))
+  | Some(("Value", Some(arg))) => Option.map(str(arg), ~f=s => (`Value, s))
+  | Some(("Type", Some(arg))) => Option.map(str(arg), ~f=s => (`Type, s))
   | Some(("Create", Some(arg))) =>
-    Option.exists(pair(arg), ~f=((key, value)) =>
-      String.Caseless.equal(key, "type")
-      && String.Caseless.equal(value, "file")
-    )
-  /* Only attributes setting type can make an input a file picker. */
-  | _ => false
+    let* (key, s) = pair(arg);
+    String.Caseless.equal(key, "type") ? Some((`Type, s)) : None;
+  | Some(("BoolAttr", Some(arg))) =>
+    let* (key, b) = named_flag(arg);
+    b && String.Caseless.equal(key, "type") ? Some((`Type, key)) : None;
+  /* No other constructor declares a type or a live value. */
+  | _ => None
   };
 
-/* A select's value names its first matching option in tree order. Each
-   select owns a fresh predicate, shared with the options in its groups. */
-let first_match = wanted => {
-  let found = ref(false);
-  value => {
-    let matches = ! found^ && String.equal(wanted, value);
-    if (matches) {
-      found := true;
-    };
-    matches;
-  };
-};
-
-/* An option without an explicit value uses its label with runs of
-   ASCII whitespace collapsed, including across adjacent text nodes. */
-let option_value = (attrs, text) => {
-  let explicit = () => {
-    let attrs = items(attrs);
-    List.find_map(attrs, ~f=d =>
-      switch (constructor_of(d)) {
-      | Some(("Create", Some(arg))) =>
-        let* (name, value) = pair(arg);
-        String.Caseless.equal(name, "value") ? Some(value) : None;
-      | Some(("BoolAttr", Some(arg))) =>
-        let* (name, present) = named_flag(arg);
-        present && String.Caseless.equal(name, "value") ? Some(name) : None;
-      /* Other attribute constructors do not supply a custom value. */
-      | _ => None
+let attributes = (dom, ~select=false, tag, d) => {
+  let (items, tail) = Unboxing.list_prefix(d);
+  let (kind, value, others) =
+    List.fold(items, ~init=(None, None, []), ~f=((kind, value, others), d) =>
+      switch (control_attr(d)) {
+      | Some((`Type, s)) => (Some((d, s)), value, others)
+      | Some((`Value, s)) => (kind, Some((d, s)), others)
+      | None => (kind, value, [d, ...others])
       }
     );
-  };
-  switch (Option.first_some(value_in(attrs), explicit())) {
-  | Some(value) => value
-  | None =>
-    String.split_on_chars(text(), ~on=[' ', '\t', '\n', '\r', '\012'])
-    |> List.filter(~f=s => !String.is_empty(s))
-    |> String.concat(~sep=" ")
-  };
-};
-
-let option_attrs = (chosen, a, text, attrs) =>
-  switch (chosen) {
-  | None => attrs
-  | Some(pick) =>
-    attrs
-    @ [WebUtil.bool_property("selected", pick(option_value(a, text)))]
-  };
-
-/* While drawing a custom option, collect descendant text in rendering
-   order. A nested span can contribute to its label just like direct text. */
-let rec read_elem =
-        (
-          dom: t,
-          ~parent: namespace,
-          ~chosen: option(string => bool),
-          ~label: option(Stdlib.Buffer.t),
-          ~key_again: string => unit,
-          d: DHExp.t,
-        )
-        : option(Node.t) => {
-  let attrs_of = (~without_value=false, ~tag="", d) => {
-    let (items, tail) = Unboxing.list_prefix(d);
-    let (values, others) = List.partition_tf(items, ~f=is_value_attr);
-    List.map(
-      without_value
-      || String.Caseless.equal(tag, "input")
-      && List.exists(others, ~f=file_type)
-        ? others : others @ values,
-      ~f=render_attr(~tag, dom),
-    )
+  /* A file input rejects assignment. Set other live values after Type
+     and bounds so a range is not clipped to its default maximum. */
+  let file =
+    String.Caseless.equal(tag, "input")
+    && Option.exists(kind, ~f=((_, s)) => String.Caseless.equal(s, "file"));
+  let last = select || file ? [] : Option.to_list(Option.map(value, ~f=fst));
+  let ordered =
+    Option.to_list(Option.map(kind, ~f=fst)) @ List.rev_append(others, last);
+  let attrs =
+    List.map(ordered, ~f=render_attr(~tag, dom))
     @ drop_target(items)
     @ (Option.is_some(tail) ? [missing_attr] : []);
-  };
-  let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
-    let render = render_in(dom, ~parent, ~chosen, ~label, ~key_again);
+  (attrs, select ? Option.map(value, ~f=snd) : None);
+};
+
+let rec read_elem =
+        (dom: t, ~parent: namespace, ~key_again: string => unit, d: DHExp.t)
+        : option(Node.t) => {
+  let attrs_of = (tag, d) => fst(attributes(dom, tag, d));
+  let kids_of = (~keyed=false, ~parent, d) => {
+    let render = render_in(dom, ~parent, ~key_again);
     let (kids, tail) = Unboxing.list_prefix(d);
     let nodes =
       if (!keyed) {
@@ -935,7 +878,7 @@ let rec read_elem =
           switch (unbox(Tuple(2), pair)) {
           | Some([k, child]) =>
             switch (str(k)) {
-            | None => error_node(~parent, ~label)
+            | None => error_node(~parent)
             /* Only the first sibling with a given key owns that key. */
             | Some(key) when Hash_set.mem(seen, key) =>
               key_again(key);
@@ -946,50 +889,35 @@ let rec read_elem =
             }
           /* A successfully unboxed pair always has a key and a child. */
           | Some(_)
-          | None => error_node(~parent, ~label)
+          | None => error_node(~parent)
           }
         );
       };
-    Option.is_some(tail) ? nodes @ [error_node(~parent, ~label)] : nodes;
+    Option.is_some(tail) ? nodes @ [error_node(~parent)] : nodes;
   };
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
   | (Text, Some(arg)) =>
     let+ text = str(arg);
-    Option.iter(label, ~f=buf => Stdlib.Buffer.add_string(buf, text));
     Node.text(text);
   | (Break, None) => Some(Node.br())
   | (Leaf(tag), Some(arg)) =>
-    Some(Node.create(tag, ~attrs=attrs_of(~tag, arg), []))
-  | (Parent(tag), Some(arg)) =>
+    Some(Node.create(tag, ~attrs=attrs_of(tag, arg), []))
+  | ((Parent(_) | Select) as kind, Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
-      let math = String.equal(tag, "math");
-      let ns = math ? MathML : Html;
-      Some(
-        element(
-          ns,
-          tag,
-          attrs_of(~tag, a),
-          kids_of(~parent=ns, ~chosen, k),
-        ),
-      );
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
-  /* virtual_dom sets a property before it draws the children, so a select
-     whose own value is set has not yet the option it names, and shows
-     another or none. Instead each Option under it, also in an optgroup, is
-     told the Value and sets its own property. */
-  | (Select, Some(arg)) =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [a, k] =>
-      let chosen = Option.map(value_in(a), ~f=first_match);
-      let attrs = attrs_of(~without_value=Option.is_some(chosen), a);
-      Some(Node.select(~attrs, kids_of(~parent=Html, ~chosen, k)));
+      let tag =
+        switch (kind) {
+        | Parent(tag) => tag
+        /* This branch handles only parents and Select. */
+        | _ => "select"
+        };
+      let ns = namespace_of(~parent=Html, tag);
+      let (attrs, selection) =
+        attributes(dom, ~select=String.equal(tag, "select"), tag, a);
+      Some(element(~selection, ns, tag, attrs, kids_of(~parent=ns, k)));
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -997,12 +925,8 @@ let rec read_elem =
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, s] =>
-      let attrs = attrs_of(a);
       let+ s = str(s);
-      Node.option(
-        ~attrs=option_attrs(chosen, a, () => s, attrs),
-        [Node.text(s)],
-      );
+      Node.option(~attrs=attrs_of("option", a), [Node.text(s)]);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -1010,7 +934,7 @@ let rec read_elem =
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, s] =>
-      let a = attrs_of(a);
+      let a = attrs_of("textarea", a);
       let+ s = str(s);
       Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
     /* Tuple(2) unboxes only to two parts. */
@@ -1026,32 +950,10 @@ let rec read_elem =
       let ns = namespace_of(~parent, tag);
       let select =
         Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
-      let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
-      let attrs =
-        attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
+      let (attrs, selection) = attributes(dom, ~select, tag, a);
       let kids =
-        kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), ~chosen);
-      switch (ns, chosen) {
-      | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
-        let text = Stdlib.Buffer.create(32);
-        let nodes = kids(~label=Some(text), k);
-        Some(
-          element(
-            ~keyed,
-            ns,
-            tag,
-            option_attrs(
-              chosen,
-              a,
-              () => Stdlib.Buffer.contents(text),
-              attrs,
-            ),
-            nodes,
-          ),
-        );
-      | (Html | MathML | Svg, _) =>
-        Some(element(~keyed, ns, tag, attrs, kids(k)))
-      };
+        kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), k);
+      Some(element(~keyed, ~selection, ns, tag, attrs, kids));
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
@@ -1063,18 +965,11 @@ let rec read_elem =
   };
 }
 and render_in =
-    (
-      dom: t,
-      ~parent: namespace,
-      ~chosen: option(string => bool),
-      ~label: option(Stdlib.Buffer.t),
-      ~key_again: string => unit,
-      d: DHExp.t,
-    )
+    (dom: t, ~parent: namespace, ~key_again: string => unit, d: DHExp.t)
     : Node.t =>
-  switch (read_elem(dom, ~parent, ~chosen, ~label, ~key_again, d)) {
+  switch (read_elem(dom, ~parent, ~key_again, d)) {
   | Some(node) => node
-  | None => error_node(~parent, ~label)
+  | None => error_node(~parent)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
@@ -1090,7 +985,7 @@ let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
         ++ "\"; what is typed into them can change places",
       );
     };
-  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, ~key_again, d);
+  render_in(dom, ~parent=Html, ~key_again, d);
 };
 
 /* Keys typed into the box around what a livelit or projector draws stay
