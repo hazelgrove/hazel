@@ -238,6 +238,26 @@ let entry_label_tests = (
       ~code="let p : (width=Int, height=Int) = (width=1, he¦",
       ~expect=Some("let p : (width=Int, height=Int) = (width=1, height=¦?"),
     ),
+    tydi_test(
+      ~name="First entry inside closed parentheses",
+      ~code="let p : (width=Int, height=Int) = (wi¦)",
+      ~expect=Some("dth="),
+    ),
+    tydi_test(
+      ~name="Not offered bare in a function body",
+      ~code="let f : Int -> (width=Int, height=Int) = fun x -> wi¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Not offered bare as the value of a labeled entry",
+      ~code="let p : (width=(width=Int, x=Int)) = (width=wi¦)",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Not offered bare in a let body",
+      ~code="let p : (width=Int, height=Int) = let y = 1 in wi¦",
+      ~expect=None,
+    ),
   ],
 );
 

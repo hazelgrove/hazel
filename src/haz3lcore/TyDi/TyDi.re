@@ -59,19 +59,42 @@ let token_to_left = (z: Zipper.t): option(string) =>
   | _ => None
   };
 
+/* Whether the token left of the caret starts a parenthesized tuple or call
+   (`(wi¦`, `(wi¦)`, `f(wi¦`), where `label=` parses as a tuple entry rather
+   than attaching to an enclosing `fun`/`let`/`=` (`fun x -> width=?`). */
+let starts_in_parens = (z: Zipper.t): bool =>
+  switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
+  | (Outer, [Tile(t), ...before]) when Tile.arity(t) == 1 =>
+    switch (List.find(before, ~f=p => !Piece.is_secondary(p))) {
+    | Some(Tile(prev)) =>
+      Tile.has_label(prev, ["(", ")"]) && prev.shards == [0]
+    | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+    | None =>
+      switch (z.relatives.ancestors) {
+      | [(anc, _), ..._] =>
+        List.equal(String.equal, Ancestor.label(anc), ["(", ")"])
+      | [] => false
+      }
+    }
+  | _ => false
+  };
+
 /* `label=` for a tuple entry being typed where a label is expected: the
    label statics inferred for an unlabeled entry, or the labels of the
    product an expression or pattern is expected to be. A label that needs
    backticks cannot extend a bare prefix, so it is not offered, nor is one
    already typed in full: that entry may be a punned variable, and its `=`
    is written by hand. */
-let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
+let suggest_entry_labels = (z: Zipper.t, ci: Info.t): list(t) => {
+  let typed = token_to_left(z);
   let labels = (ctx, ana, inferred_label) =>
     switch (inferred_label) {
     | Some(label) => [label]
     | None =>
-      LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
-      |> Option.value(~default=[])
+      starts_in_parens(z)
+        ? LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
+          |> Option.value(~default=[])
+        : []
     };
   let entries = (labels, strategy) =>
     labels
@@ -156,7 +179,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       |> List.sort(~compare=TyDiSuggestion.compare);
     /* An expected label is the most specific signal there is */
     let entry_labels =
-      suggest_entry_labels(~typed=token_to_left(z), ci)
+      suggest_entry_labels(z, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     if (has_unknown_expectation(ci)) {
       /* Unknown type: keywords first, then context, then operators */
