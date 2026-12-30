@@ -859,8 +859,87 @@ let example_instantiation =
     | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
+  /* Whether there is a single consistent assignment to each binder in
+     [binders] that makes [body] consistent with [ana]. Substituting
+     independent unknowns for a non-linear binder like `a -> a` treats the two
+     occurrences as unrelated (`? -> ?`), which would falsely match
+     `Int -> Bool`. */
+  let binders_have_meet =
+      (binders: list(TPat.t), body: Typ.t, ana: Typ.t): bool => {
+    let vars = List.concat_map(binders, ~f=TPat.tyvars_of);
+    let constraints: Hashtbl.t(TyVar.t, Typ.t) =
+      Hashtbl.create((module TyVar));
+    let is_binder = v => List.mem(vars, v, ~equal=TyVar.equal);
+    let rec walk = (~depth, b: Typ.t, a: Typ.t): bool =>
+      if (depth > 32) {
+        true;
+      } else {
+        let b' = MatchedTyp.head(ctx, b);
+        let a' = MatchedTyp.head(ctx, a);
+        switch (b'.term, a'.term) {
+        | (Var(v), _) when is_binder(v) =>
+          switch (Hashtbl.find(constraints, v)) {
+          | None =>
+            Hashtbl.set(constraints, ~key=v, ~data=a);
+            true;
+          | Some(prev) =>
+            switch (Typ.meet(ctx, prev, a)) {
+            | Some(met) =>
+              Hashtbl.set(constraints, ~key=v, ~data=met);
+              true;
+            | None => false
+            }
+          }
+        | (_, Unknown(_))
+        | (Unknown(_), _) => true
+        | (Arrow(b1, b2), Arrow(a1, a2)) =>
+          walk(~depth=depth + 1, b1, a1) && walk(~depth=depth + 1, b2, a2)
+        | (List(b1), List(a1)) => walk(~depth=depth + 1, b1, a1)
+        | (Prod(bs), Prod(as_)) when List.length(bs) == List.length(as_) =>
+          let arranged =
+            TupleEntry.arrange(
+              ~place=Typ.label_claim,
+              ~entry=Typ.label_claim,
+              as_,
+              bs,
+            );
+          List.for_all2_exn(arranged, as_, ~f=(be, ae) =>
+            walk(
+              ~depth=depth + 1,
+              TupleEntry.value(be),
+              TupleEntry.value(ae),
+            )
+          );
+        | (Poly(tp_b, body_b), Poly(tp_a, body_a))
+            when
+              List.length(TPat.binders_of(tp_b))
+              == List.length(TPat.binders_of(tp_a)) =>
+          let shadowed = TPat.tyvars_of(tp_b);
+          let body_b =
+            List.exists(shadowed, ~f=is_binder)
+              ? Typ.subst_many(
+                  List.map(TPat.binders_of(tp_b), ~f=_ =>
+                    Typ.temp(Unknown(Internal))
+                  ),
+                  TPat.binders_of(tp_b),
+                  body_b,
+                )
+              : body_b;
+          walk(~depth=depth + 1, body_b, body_a);
+        /* Other type formers (atoms, sums, non-binder vars, etc.):
+           Typ.is_consistent already verified head consistency. */
+        | _ => true
+        };
+      };
+    walk(~depth=0, body, ana);
+  };
   let rec arguments =
-          (~unfolded: list(Id.t)=[], syn: Typ.t): option((int, string)) => {
+          (
+            ~unfolded: list(Id.t)=[],
+            ~outer_binders: list(TPat.t)=[],
+            syn: Typ.t,
+          )
+          : option((int, string)) => {
     let recursive = Option.to_list(recursive_binder(ctx, syn));
     let unfolds_again =
       List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
@@ -869,7 +948,9 @@ let example_instantiation =
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
     | Poly(tp, body) =>
       let binders = TPat.binders_of(tp);
-      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
+      let all_binders = outer_binders @ binders;
+      let unknown =
+        List.map(all_binders, ~f=_ => Typ.temp(Unknown(Internal)));
       let examples =
         List.map(binders, ~f=binder =>
           switch (TPat.tyvars_of(binder)) {
@@ -878,13 +959,18 @@ let example_instantiation =
           | _ => "Int"
           }
         );
-      let body = Typ.subst_many(unknown, binders, body);
+      let body_with_unknowns = Typ.subst_many(unknown, all_binders, body);
       let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
       let count = List.length(binders);
-      Typ.is_consistent(ctx, body, ana)
+      Typ.is_consistent(ctx, body_with_unknowns, ana)
+      && binders_have_meet(all_binders, body, ana)
         ? Some((count, here))
         : Option.map(
-            arguments(~unfolded=recursive @ unfolded, body),
+            arguments(
+              ~unfolded=recursive @ unfolded,
+              ~outer_binders=all_binders,
+              body,
+            ),
             ~f=((more, rest)) =>
             (count + more, here ++ rest)
           );
