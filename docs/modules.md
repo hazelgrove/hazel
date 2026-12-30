@@ -108,6 +108,9 @@ declares:
 
 A declaration `type T` tells clients that the type exists. It gives the
 module implementing the signature the choice of definition.
+A computed signature hides the same types as the signature written out.
+For example, if `type Box(s) = { type P = (a = s); module I : P..a }`,
+then `Box({ type T })` hides `I.T` just as `{ type P = (a = { type T }); module I : { type T } }` does.
 
 ```
 type Id = { type T; let make : Int -> T; let read : T -> Int } in
