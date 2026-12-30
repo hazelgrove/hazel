@@ -406,6 +406,9 @@ let refresh_ids = (z: t): t => {
   };
 };
 
+let visible_anchor = (z: t): CaretBase.t =>
+  z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
+
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
  * boundary. smart_rounded reads as Outer: the anchor is displayed at its
@@ -416,8 +419,7 @@ let char_selection_offsets = (z: t): (option(int), option(int)) => {
     | CaretBase.Inner(n) => Some(n)
     | CaretBase.Outer => None
     };
-  let anchor: CaretBase.t =
-    z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
+  let anchor = visible_anchor(z);
   switch (z.selection.focus) {
   | Right => (inner(anchor), inner(z.caret))
   | Left => (inner(z.caret), inner(anchor))
@@ -720,31 +722,23 @@ let shrink_selection = (z: t): option(t) => {
   };
 };
 
-let toggle_focus = (z: t): t => {
-  /* Swap caret and anchor_caret so each end retains its position.
-   * Both are CaretBase.t so no conversion needed. */
-  let new_anchor_caret = z.caret;
-  let new_caret = z.selection.anchor_caret;
-  {
-    ...z,
-    caret: new_caret,
-    selection: {
-      ...Selection.toggle_focus(z.selection),
-      anchor_caret: new_anchor_caret,
-    },
-  };
-};
+/* Each offset belongs to its end of the range. On changing ends the
+   visible anchor becomes the caret and the old caret the new anchor. */
+let toggle_focus = (z: t): t =>
+  Selection.is_empty(z.selection)
+    ? z
+    : {
+      ...z,
+      caret: visible_anchor(z),
+      selection: {
+        ...Selection.toggle_focus(z.selection),
+        anchor_caret: z.caret,
+        smart_rounded: false,
+      },
+    };
 
-let set_focus = (z: t, d: Direction.t): t => {
-  let selection = {
-    ...z.selection,
-    focus: d,
-  };
-  {
-    ...z,
-    selection,
-  };
-};
+let set_focus = (z: t, d: Direction.t): t =>
+  z.selection.focus == d ? z : toggle_focus(z);
 
 /* An Inner offset belongs to the shard immediately to the right of
    the caret. At the left end the selection already starts there. At
@@ -1403,8 +1397,7 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
      * This lets the partial-token anchor be preserved internally (so
      * dragging back in restores it) while the current visible
      * selection rounds up to the whole token. */
-    let anchor_caret: CaretBase.t =
-      z.selection.smart_rounded ? Outer : z.selection.anchor_caret;
+    let anchor_caret = visible_anchor(z);
     let seg = Piece.disassemble(anchor_piece);
     switch (z.selection.focus) {
     | Right =>

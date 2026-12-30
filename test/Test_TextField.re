@@ -202,6 +202,11 @@ module Field = {
             edge(f.text, Left, f.focus),
             edge(f.text, Right, f.focus),
           )
+      | Edit(Select(ToggleFocus)) =>
+        current := range(f.text, f.focus, f.anchor)
+      | Edit(Select(SetFocus(d))) =>
+        let (i, j) = bounds(f);
+        current := d == Left ? range(f.text, j, i) : range(f.text, i, j);
       | Edit(Select(All)) =>
         current := range(f.text, 0, String.length(f.text))
       | Edit(Unselect) => current := at(f.text, f.focus)
@@ -296,6 +301,28 @@ let examples =
       )
     )
   });
+
+/* Choosing which end moves keeps the selected characters. */
+let focus_ends =
+  Alcotest.test_case(
+    "Focus stays on the same two boundaries",
+    `Quick,
+    () => {
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      replay([
+        Edit(Paste("ab+")),
+        Edit(Select(PointToPoint((at(1), at(3))))),
+        Edit(Select(SetFocus(Left))),
+        backspace,
+      ]);
+      replay([
+        Edit(Paste("ab")),
+        left,
+        Edit(Select(ToggleFocus)),
+        backspace,
+      ]);
+    },
+  );
 
 let at_boundary =
   Alcotest.test_case(
@@ -551,6 +578,7 @@ let tests = (
   "Text Field",
   [
     examples,
+    focus_ends,
     at_boundary,
     empty_delete,
     ...law(

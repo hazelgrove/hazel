@@ -31,7 +31,12 @@ let local = (d: Direction.t, z: t): option(t) => {
     | []
     | [_, _, ..._] => false;
   if (inner && !growing && one_token(z.selection.content)) {
-    Some(Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer));
+    /* Cross the anchor within one token. The anchor itself stays put. */
+    Some({
+      ...z,
+      selection: Selection.toggle_focus(z.selection),
+      caret: Outer,
+    });
   } else if (z.caret == Outer) {
     inner && growing ? Zipper.grow_selection_raw(z) : Zipper.select(d, z);
   } else if (!Selection.is_empty(z.selection)) {
