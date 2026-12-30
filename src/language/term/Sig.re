@@ -618,8 +618,7 @@ let read_in_order = (items, ~f) => {
   let table = Index.create(List.length(items));
   let read = (before, k) =>
     switch (Index.find_opt(table, k)) {
-    | Some((pos, item)) when pos < before =>
-      meaning(member_of_item(Lazy.force(item)))
+    | Some((pos, m)) when pos < before => Lazy.force(m)
     | _ => Missing
     };
   let each =
@@ -632,7 +631,8 @@ let read_in_order = (items, ~f) => {
           ~f=m => {
             let k = key(m);
             if (!Index.mem(table, k)) {
-              Index.add(table, k, (pos, result));
+              let m = lazy(meaning(member_of_item(Lazy.force(result))));
+              Index.add(table, k, (pos, m));
             };
           },
         );

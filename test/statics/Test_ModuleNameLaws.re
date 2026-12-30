@@ -1136,6 +1136,33 @@ let history = d => {
       };
     },
   );
+  /* An edit can also change the definition of a type without changing
+     its binder or a closed signature that uses it. Reading K.S needs
+     the current definition of View, even with the very same items. */
+  let name = TyVar.of_written("View");
+  let tp = TPat.fresh(Var(name));
+  let scope = t => {
+    let view = wrap(d, ~declared=true, "{type S=" ++ t ++ "}");
+    let (ctx, _, _) =
+      Typ.bind_tvar(ctx, ~name, tp, Singleton(Show.read(ctx, view)));
+    (ctx, t);
+  };
+  let first = scope(ground(d));
+  let second = scope(opposite(d));
+  let text = fmt("{module K:View; type T=%s.S}", path(d, "K"));
+  let shared = Show.read(fst(first), text);
+  List.iter([first, second, first], ~f=((ctx, expected)) =>
+    switch (shared.term) {
+    | Sig(s) =>
+      switch (Typ.sig_member(~ctx, s, TypeRoot("T"))) {
+      | Manifest(ty)
+          when Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, expected)) =>
+        ()
+      | _ => fail(text, "the sibling selection should give " ++ expected)
+      }
+    | _ => fail(text, "expected a signature")
+    }
+  );
 };
 
 /* Compare the explanation as well as the chosen name, with lexical
@@ -3861,6 +3888,14 @@ module Computed = {
     let (ctx, host) =
       Typ.bind_var(ctx, ~name="host", ~id=Id.mk(), ~typ=carrier, ());
     let alias = Typ.temp(Var(alias));
+    let a = TyVar.of_written("a");
+    let id = Typ.temp(TypAbs(TPat.fresh(Var(a)), Typ.temp(Var(a))));
+    let deferred = Typ.temp(TypParamAp(id, Typ.temp(Deferral)));
+    let field = Label.temp(Label("field"));
+    let tuple = t =>
+      Typ.temp(Prod([Labeled(IdTagged.IdTag.fresh(), field, t)]));
+    let extended =
+      Typ.temp(ProdExtension(tuple(Typ.fresh_atom(Bool)), tuple(alias)));
     List.iter(
       [
         alias,
@@ -3874,8 +3909,12 @@ module Computed = {
             alias,
           ),
         ),
+        Typ.temp(TypParamAp(id, alias)),
+        Typ.temp(TypParamAp(deferred, alias)),
         Typ.project(Typ.temp(Var(host)), ["S"]),
         Typ.temp(ProdProjection(carrier, Label.temp(Label("S")))),
+        Typ.temp(ProdProjection(tuple(alias), field)),
+        Typ.temp(ProdProjection(extended, field)),
       ],
       ~f=t => {
         let has_i =

@@ -4302,9 +4302,19 @@ let hiding_signature =
   );
 let no_signature = temp(Unknown(Internal));
 
-/* A closed prefix is read in the scope in which its type names and
-   module paths are bound. The same syntax in another scope can denote
-   a different signature. */
+/* Reading a prefix substitutes its own earlier type definitions. Only
+   selecting through a sibling module (K.S) asks the surrounding scope
+   what a name stands for. In that case the same items can read differently
+   under shadowing. Inspecting what a signature hides always takes a scope. */
+let has_module_ref =
+  somewhere(~in_names=true, ty =>
+    switch (ty.term) {
+    | TypeMember({ root: ValueRoot(_), _ }) => true
+    | _ => false
+    }
+  );
+let shared_readings: ObjectTable.t(list(Sig.t), option(Sig.prefix)) =
+  ObjectTable.create();
 type signature_scope = {
   readings: ObjectTable.t(list(Sig.t), Sig.prefix),
   hidden: ObjectTable.t(t, bool),
@@ -4628,7 +4638,9 @@ let rec weak_head_normalize =
               signature_selection(kind, sig_members(~ctx, signature), name)
             };
           let owner = Option.map(kind, ~f=_ => written);
-          switch (member_at(~owner?, ctx, step, signature, name)) {
+          let root = Sig.root(step, name);
+          let member = sig_member(~ctx, signature, root);
+          switch (at_owner(~owner?, signature, root, member)) {
           | Abstract(Some(_), _, _) =>
             /* An abstract projection keeps the identity of its owner. */
             List.for_all(free_vars(written), ~f=is_bound(ctx))
@@ -4639,7 +4651,7 @@ let rec weak_head_normalize =
               when
                 Option.is_some(owner)
                 && Poly.(step == TypeStep)
-                && recursive_path(ctx, tuple, name) => ty
+                && recursive_path(ctx, tuple, name, member) => ty
           | Manifest(definition) =>
             let definition =
               Option.is_none(kind) && needs_owner(definition)
@@ -5504,9 +5516,35 @@ and signature_reading = (ctx, s): Sig.prefix => {
       lookup: _ => Sig.Missing,
     }
   | _ =>
-    ObjectTable.find_or_add(signatures_in(ctx).readings, items, () =>
-      Sig.read_in_order(items, ~f=read_item(ctx, `Alone))
-    )
+    let read = scope =>
+      Sig.read_in_order(items, ~f=read_item(scope, `Alone));
+    switch (
+      ObjectTable.find_or_add(
+        shared_readings,
+        items,
+        () => {
+          let any = f =>
+            List.exists(items, ~f=item =>
+              Option.exists(Sig.typ_of_item(item), ~f)
+            );
+          if (!any(needs_owner)) {
+            /* Without sibling references the items are already read. */
+            Some({
+              Sig.items: Lazy.from_val(items),
+              lookup: root => Sig.lookup(Sig.members(items), root),
+            });
+          } else {
+            any(has_module_ref) ? None : Some(read(Ctx.empty));
+          };
+        },
+      )
+    ) {
+    | Some(prefix) => prefix
+    | None =>
+      ObjectTable.find_or_add(signatures_in(ctx).readings, items, () =>
+        read(ctx)
+      )
+    };
   };
 }
 and read_item = (ctx, owner, lookup, item): Sig.t => {
@@ -5662,18 +5700,20 @@ and members_of = (ctx, ty): list(Sig.member) =>
   | Sig(s) => sig_members(~ctx, s)
   | _ => []
   }
-and member_at = (~owner=?, ctx, kind, s, name): Sig.meaning => {
-  let root = Sig.root(kind, name);
-  switch (sig_member(~ctx, s, root), owner) {
+and at_owner = (~owner=?, s, root, member): Sig.meaning =>
+  switch (member, owner) {
   | (Abstract(_, label, params), _) => Abstract(owner, label, params)
   | (Manifest(def), Some(path)) when Option.is_some(dependency(def)) =>
-    sig_member(~ctx, ~self=path, s, root)
+    sig_member(~self=path, s, root)
   | (member, _) => member
-  };
+  }
+and member_at = (~owner=?, ctx, kind: Grammar.selection, s, name): Sig.meaning => {
+  let root = Sig.root(kind, name);
+  at_owner(~owner?, s, root, sig_member(~ctx, s, root));
 }
-and recursive_path = (ctx, signature, name) =>
-  switch (Sig.find_type_def(members_of(ctx, signature), name)) {
-  | Some(def) when needs_owner(def) =>
+and recursive_path = (ctx, signature, name, member: Sig.meaning) =>
+  switch (member) {
+  | Manifest(def) when needs_owner(def) =>
     let (hidden, recursive) = inspect_signature(ctx, signature, [name]);
     hidden && recursive;
   | _ => false
@@ -6026,18 +6066,20 @@ and normalize_term =
             strip_wrappers(tuple),
           );
         switch (operand.term) {
-        | Sig(_)
-            when
-              Option.is_some(selection(ty))
-              && recursive_path(ctx, operand, name) =>
-          Some(`Fold)
         | Sig(s) =>
+          let root = Grammar.TypeRoot(name);
+          let member = sig_member(~ctx, s, root);
           let owner = Option.map(selection(ty), ~f=_ => tuple);
-          let* definition =
-            Sig.definition(member_at(~owner?, ctx, TypeStep, s, name))
-            |> Option.filter(~f=ty => Option.is_none(dependency(ty)));
-          let names = sibling_names(ctx, selection(ty), tuple, s, name);
-          Some(`Open((definition, names)));
+          if (Option.is_some(owner)
+              && recursive_path(ctx, operand, name, member)) {
+            Some(`Fold);
+          } else {
+            let* definition =
+              Sig.definition(at_owner(~owner?, s, root, member))
+              |> Option.filter(~f=ty => Option.is_none(dependency(ty)));
+            let names = sibling_names(ctx, selection(ty), tuple, s, name);
+            Some(`Open((definition, names)));
+          };
         | _ => None
         };
       | _ => None
@@ -6417,7 +6459,14 @@ let folded_path = (ctx, ty) =>
   | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
     let signature = in_path(ctx, strip_wrappers(owner));
     switch (term_of(signature)) {
-    | Sig(s) when recursive_path(ctx, signature, label) =>
+    | Sig(s)
+        when
+          recursive_path(
+            ctx,
+            signature,
+            label,
+            sig_member(~ctx, s, TypeRoot(label)),
+          ) =>
       Some((owner, s, label))
     | _ => None
     };
