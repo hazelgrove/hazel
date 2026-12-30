@@ -446,6 +446,20 @@ let doubled_entries = (first: string, n: int): string =>
     n,
   );
 
+/* type T = (c0=Int, c1=[T..c0], ..., x0=(T..c300, Int), x1=(T..c300, T..x0), ...):
+   each of the N entries x leads into one that is nested past the limit on
+   unfolding, and so does not come to an end. */
+let endless_entries = (n: int): string => {
+  let past = Language.Unfolding.default_limit + 50;
+  Printf.sprintf(
+    "type T = (c0=Int%s, x0=(T..c%d, Int)%s) in let v : T..x%d = ? in 1",
+    repeat(past, i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i)),
+    past,
+    repeat(n, i => Printf.sprintf(", x%d=(T..c%d, T..x%d)", i + 1, past, i)),
+    n,
+  );
+};
+
 /* type T = (x0=([T..x0], [T..x1], ...), x1=([T..x0], [T..x1], ...), ...): a syntax tree
    written as one record, with an entry for each class of terms. */
 let mutual_entries = (~family, n: int): string => {
@@ -907,6 +921,14 @@ let editor_families: list(t) = [
   {
     name: "doubled entries, of a variable",
     text: n => "typfun q -> " ++ doubled_entries("q", n),
+    edit_after: _ => "in 1",
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "endless entries",
+    text: endless_entries,
     edit_after: _ => "in 1",
     largest: 64,
     by_typing: false,

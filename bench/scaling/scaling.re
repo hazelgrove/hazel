@@ -176,6 +176,7 @@ let statics_only = [
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
+  "endless entries",
   "mutual entries",
   "mutual entries at arguments",
   "nested entries",

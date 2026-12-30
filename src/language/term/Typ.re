@@ -3831,6 +3831,8 @@ type normal_forms = {
   opened: TypWalk.visits(list(opened)),
   /* The entries whose definitions [normalize] is inside, innermost first. */
   unfolding: list(found),
+  /* The [rec_counter] of normalize at the last of them. */
+  level: int,
   /* Whether every name is expanded, as where an entry is taken
      (find_entry), which then keeps what it finds here too. */
   all_names: bool,
@@ -3882,6 +3884,8 @@ and opened = {
   asked: ref(list((entry_key, option(Id.t)))),
   /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(entry_key, bool),
+  /* Whether unfolding it, at any arguments, has come to the limit. */
+  reached: Unfolding.reached,
   /* The arguments at which its normal form has been found or is being looked
      for, which shows for certain that it is not recursive there, or corrects
      it. At other arguments one of these can lead back. */
@@ -3918,6 +3922,7 @@ let new_normal_forms =
   within: [],
   opened: TypWalk.visits(),
   unfolding: [],
+  level: 0,
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
@@ -3944,14 +3949,13 @@ let for_one_call = (forms: normal_forms): normal_forms => {
    VALID by the type names in scope. Both the scope and the recursive
    types in it are weak keys. */
 let normal_forms_in: Ctx.t => normal_forms = {
-  let of_scope = Unfolding.kept_until_stopped(ObjectTable.create);
+  let of_scope = ObjectTable.create();
   let create = () => new_normal_forms();
-  let of_empty_scope = Unfolding.kept_until_stopped(create);
+  let of_empty_scope = create();
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
-    | [] => of_empty_scope()
-    | [_, ..._] as scope =>
-      ObjectTable.find_or_add(of_scope(), scope, create)
+    | [] => of_empty_scope
+    | [_, ..._] as scope => ObjectTable.find_or_add(of_scope, scope, create)
     };
 };
 
@@ -4264,10 +4268,13 @@ let arities_of = args =>
 
 /* What [found] is of, by its definition, [self] put back for the type's own name.
    One object as a function of the arguments, for all that ask. */
-let entry_function = (of_: opened, key, self, head) =>
-  Hashtbl.find_or_add(of_.closed(self), key, ~default=() =>
-    abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)))
-  );
+let entry_function = (of_: opened, key, self, head) => {
+  let make = () =>
+    abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)));
+  /* An entry that is not kept (resolve_entry) is not kept here either. */
+  Hashtbl.mem(of_.found, key)
+    ? Hashtbl.find_or_add(of_.closed(self), key, ~default=make) : make();
+};
 
 let defined = ({ of_, key, self, args, head, _ }: found): t =>
   at_args(entry_function(of_, key, self, head), args);
@@ -4383,19 +4390,24 @@ let has_module_ref =
     }
   );
 let shared_readings: unit => ObjectTable.t(list(Sig.t), option(Sig.prefix)) =
-  Unfolding.kept_until_stopped(ObjectTable.create);
+  Unfolding.kept_until_refused(ObjectTable.create);
 
 /* A step of unfolding a type, which is unknown past the limit. */
-let one_more_unfolding =
-  Unfolding.one_more(~otherwise=() => temp(Unknown(Internal)));
+let one_more_unfolding = (~levels=?, { of_, _ }: found, step) =>
+  Unfolding.one_more(
+    ~levels?,
+    ~of_=of_.reached,
+    ~otherwise=() => temp(Unknown(Internal)),
+    step,
+  );
 type signature_scope = {
   readings: ObjectTable.t(list(Sig.t), Sig.prefix),
   hidden: ObjectTable.t(t, bool),
 };
 let signatures_in = {
-  let table = ObjectTable.create();
+  let table = Unfolding.kept_until_refused(ObjectTable.create);
   ctx =>
-    ObjectTable.find_or_add(table, normal_forms_in(ctx), () =>
+    ObjectTable.find_or_add(table(), normal_forms_in(ctx), () =>
       {
         readings: ObjectTable.create(),
         hidden: ObjectTable.create(),
@@ -4812,11 +4824,12 @@ let rec weak_head_normalize =
                 switch (term_of(definition)) {
                 | Path(Select(_))
                 | ProdProjection(_) =>
-                  one_more_unfolding(() => go(definition))
+                  one_more_unfolding(found, () => go(definition))
                 | _ => definition
                 };
               | Callee
-              | Reduced => one_more_unfolding(() => go(defined(found)))
+              | Reduced =>
+                one_more_unfolding(found, () => go(defined(found)))
               }
             /* What its head is, it is at any arguments. */
             | Some(entry) when has_head(found.of_, found.head) => entry
@@ -4824,7 +4837,7 @@ let rec weak_head_normalize =
             | Some(entry) =>
               let blocked = ref(false);
               let head =
-                one_more_unfolding(() =>
+                one_more_unfolding(found, () =>
                   weak_head_normalize(
                     ~rec_counter=rec_counter + 1,
                     ~apply,
@@ -5010,12 +5023,14 @@ and open_type =
         ...forms,
         within: [opened, ...forms.within],
         unfolding: [],
+        level: 0,
         /* By the text of arguments, in which [own] may mean another type. */
         applied: ObjectTable.create(),
       },
       found: Hashtbl.Poly.create(),
       asked,
       recursive: Hashtbl.Poly.create(),
+      reached: Unfolding.reached_none(),
       unfolds: Hashtbl.Poly.create(),
       closed: closed_entries(),
     };
@@ -5114,13 +5129,18 @@ and resolve_entry = (of_: opened, path: list(step)): entry => {
         List.exists(key, ~f=((_, name)) =>
           String.is_prefix(name, ~prefix=position_mark)
         );
-      let entry =
-        Unfolding.one_more(
-          ~otherwise=() => Head(temp(Unknown(Internal))),
-          () => work_out_entry(~positions, of_, path),
+      let (entry, is_refused) =
+        Unfolding.or_refused(() =>
+          Unfolding.one_more(
+            ~of_=of_.reached,
+            ~otherwise=() => Head(temp(Unknown(Internal))),
+            () => work_out_entry(~positions, of_, path),
+          )
         );
       of_.asked := before;
-      Hashtbl.set(of_.found, ~key, ~data=entry);
+      if (!is_refused) {
+        Hashtbl.set(of_.found, ~key, ~data=entry);
+      };
       entry;
     };
   };
@@ -5131,6 +5151,7 @@ and work_out_entry =
   let find = find_entry(forms, scope);
   let rec settle_unfolded = found =>
     Unfolding.one_more(
+      ~of_=found.of_.reached,
       ~otherwise=() => Head(temp(Unknown(Internal))),
       () => settle(defined(found)),
     )
@@ -5292,8 +5313,13 @@ and is_recursive = (of_: opened, key: entry_key): bool =>
         };
       };
     };
-    ignore(visit(key));
-    Hashtbl.find_exn(of_.recursive, key);
+    let (_, is_refused) = Unfolding.or_refused(() => visit(key));
+    let answer = Hashtbl.find_exn(of_.recursive, key);
+    /* A way back can have been missed. */
+    if (is_refused) {
+      Hashtbl.filter_inplace(of_.recursive, ~f=Fn.id);
+    };
+    answer;
   }
 /* Visit the entries named by the reduced type in the definition's scope. */
 and references = (of_: opened, key: entry_key, f) => {
@@ -5368,8 +5394,13 @@ and recursive_entry =
     let forms = {
       ...forms,
       unfolding: [found],
+      level: 0,
     };
-    ignore(normalize(~forms, ctx, defined(found)));
+    let (_, is_refused) =
+      Unfolding.or_refused(() => normalize(~forms, ctx, defined(found)));
+    if (is_refused) {
+      Hashtbl.remove(of_.unfolds, key);
+    };
   };
   let entry =
     is_recursive(of_, key)
@@ -6262,6 +6293,7 @@ and normalize_term =
     | Some(`Open(definition, names)) =>
       normalize(ctx, definition) |> named(~by=by_itself() @ names)
     | None =>
+      let refused = Unfolding.refused^;
       let rec reduced = (~tries) => {
         blocked := false;
         unfolded := [];
@@ -6279,6 +6311,7 @@ and normalize_term =
             ~forms={
               ...forms,
               unfolding: entries @ forms.unfolding,
+              level: List.is_empty(entries) ? forms.level : rec_counter,
             },
             ~apply,
           );
@@ -6309,18 +6342,32 @@ and normalize_term =
           reduced(~tries=tries - 1);
         } else {
           let normal =
-            List.is_empty(entries) ? normal() : one_more_unfolding(normal);
+            switch (entries) {
+            | [] => normal()
+            | [entry, ..._] =>
+              one_more_unfolding(
+                ~levels=max(1, rec_counter - forms.level),
+                entry,
+                normal,
+              )
+            };
           if (List.exists(entries, ~f=is_known)) {
             reduced(~tries=tries - 1);
           } else {
-            if (Option.is_some(shared) && apply) {
+            if (Option.is_some(shared)
+                && apply
+                && refused == Unfolding.refused^) {
               List.iter(entries, ~f=set_unfolded);
             };
             normal;
           };
         };
       };
-      reduced(~tries=2);
+      let normal = reduced(~tries=2);
+      if (refused != Unfolding.refused^) {
+        incr(forms.cuts);
+      };
+      normal;
     };
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
@@ -7262,7 +7309,7 @@ let erased_entry = (ctx, s, name, args) => {
    nothing to erase. Keep one object per normal form here too, for as
    long as the same bindings determine what the paths denote. */
 let erase_hidden = {
-  let by_scope = ObjectTable.create();
+  let by_scope = Unfolding.kept_until_refused(ObjectTable.create);
   let has_selection =
     TypWalk.somewhere(ty =>
       switch (term_of(ty)) {
@@ -7281,7 +7328,7 @@ let erase_hidden = {
     | _ =>
       let erased =
         ObjectTable.find_or_add(
-          by_scope,
+          by_scope(),
           normal_forms_in(ctx),
           ObjectTable.create,
         );
