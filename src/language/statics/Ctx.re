@@ -488,7 +488,7 @@ let add_ctrs_with_params =
         ctx,
         ConstructorEntry({
           name: ctr,
-          id: List.hd_exn(ann.ids),
+          id: Option.value(List.hd(ann.ids), ~default=Id.invalid),
           typ: quantify_params(List.concat(param_groups), typ),
           custom_statics: None,
         }),
