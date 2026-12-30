@@ -2412,10 +2412,50 @@ let deduction_partial_correct_no_stray_paren = () => {
   );
 };
 
+let drvdoc_matched_arrow_and_let = () => {
+  let (_, matched_arrow_msg) =
+    Web.DrvDoc.exp_form(
+      Language.Drv.Exp.fresh(
+        MatchedArrow(
+          Language.Drv.Typ.fresh(Var("t")),
+          Language.Drv.Typ.fresh(TypHole),
+        ),
+      ),
+    );
+  let (_, let_msg) =
+    Web.DrvDoc.exp_form(
+      Language.Drv.Exp.fresh(
+        Let(
+          Language.Drv.Pat.fresh(Var("x")),
+          Language.Drv.Exp.fresh(ExpHole),
+          Language.Drv.Exp.fresh(ExpHole),
+        ),
+      ),
+    );
+  Alcotest.(check(bool))(
+    "MatchedArrow says ? -> ?",
+    true,
+    String.is_substring(matched_arrow_msg, ~substring="? -> ?"),
+  );
+  Alcotest.(check(bool))(
+    "Let binds x to e_def in e_body",
+    true,
+    String.is_substring(
+      let_msg,
+      ~substring="binding of the variable x to the expression e_def in the expression e_body",
+    ),
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "DrvDoc MatchedArrow and Let explanations match their syntactic forms",
+      `Quick,
+      drvdoc_matched_arrow_and_let,
+    ),
     Alcotest.test_case(
       "derivation PartialCorrect message has no stray closing paren",
       `Quick,
