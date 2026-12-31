@@ -173,7 +173,28 @@ let in_a_long_one = (~second, x, y) => {
   ++ fmt("let h : %s -> %s = fun p -> p in 1", whole(x), whole(y));
 };
 
+/* An argument of an unknown type is told by the input of the function, which here is a
+   member of each signature. */
+let functions_in_a_long_one = (~second, x, y) => {
+  let part = (input, x) =>
+    fmt("{let f : %s -> S; let x : [f(%s).T]}", input, x);
+  let whole = x =>
+    fmt("(%s, %s, %s)", many, part("()", x), part(second, x));
+  "type S = {type T; let v : T} in\n"
+  ++ "let a : ? = () in let b : ? = () in\n"
+  ++ fmt("let h : %s -> %s = fun p -> p in 1", whole(x), whole(y));
+};
+
 let signatures = [
+  refused(
+    "a function of a signature is not taken for that of one before",
+    functions_in_a_long_one(~second="Int", "a", "b"),
+  ),
+  runs(
+    "two functions of one input",
+    functions_in_a_long_one(~second="()", "a", "b"),
+    "1",
+  ),
   refused(
     "a member is not taken for another as those of a signature before were one",
     two_signatures(of_units, of_ints)

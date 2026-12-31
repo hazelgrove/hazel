@@ -4038,7 +4038,7 @@ let canonical_path = {
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
             | Field(name) => project(~last=ModuleStep, p, [name])
-            | Argument(x) => temp(Path(Call(p, written(x))))
+            | Argument(x, _) => temp(Path(Call(p, written(x))))
             | Types(args) =>
               let ty = argument_group(List.map(args, ~f=typ_of(s)));
               temp(Path(Instantiate(p, ty)));
@@ -4093,7 +4093,8 @@ let head = (ctx: Ctx.t, ty: t): t =>
     let (s, seen) = look(ctx, ty);
     let head = typ_of(s, seen.at);
     switch (term_of(head)) {
-    /* What is read as `?`, as an entry by a label that is a hole. */
+    /* A malformed path or a projection by a hole can be read as `?`. */
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypParamAp(_)

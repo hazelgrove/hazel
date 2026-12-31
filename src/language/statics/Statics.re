@@ -3559,7 +3559,7 @@ and uexp_to_info_map_core =
       | None =>
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
-        let project = (ts, ~projected, ~known) => {
+        let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
           let labels =
             List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
           let (elab_syn_ty, known, label_marks) =
@@ -3568,7 +3568,10 @@ and uexp_to_info_map_core =
               switch (Typ.project_type_at(ts, name)) {
               | Some((place, typ)) => (
                   projected(typ),
-                  Option.value_map(place, ~default=Known.nothing, ~f=known),
+                  switch (place) {
+                  | Some(i) => known(i)
+                  | None => unplaced(name)
+                  },
                   [],
                 )
               | None => (
@@ -3604,6 +3607,8 @@ and uexp_to_info_map_core =
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
+            /* An open entry can supply the field even before its position is known. */
+            ~unplaced=Path.member(info_e1.known),
           )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {

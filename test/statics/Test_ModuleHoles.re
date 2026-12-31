@@ -70,6 +70,12 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "the label and type of a projected field",
+    "",
+    "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(p.a,p.b).x in 0",
+    "a=Int",
+  ),
+  row(
     "the argument of a call, in a type",
     f0,
     "let g : F(□).T -> Int = F(A).read in g(F(A).x)",
@@ -605,6 +611,27 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
     && !List.is_empty(variables);
 };
 
+/* The argument type can come from the parameter, the function or both. */
+let tuple_calls = {
+  open Gen;
+  let* (ty, x, y) =
+    oneof_list([
+      ("()", "p", "()"),
+      ("(a=Int)", "p", "p.a"),
+      ("(a=Int,b=Int)", "p", "p.a,p.b"),
+      ("(a=Int,b=Int)", "p", "b=p.b,a=p.a"),
+      ("(a=Int,b=Int)", "b=2,a=1", "1,2"),
+      ("(a=(c=Int,d=Int),b=Int)", "p", "(p.a.c,p.a.d),p.b"),
+    ]);
+  let+ (x, y) = oneof_list([(x, y), (y, x)]);
+  fmt(
+    "type P=%s in fun (f:P -> {type T;let x:T},p:P) -> let _:f(%s).T=f(%s).x in 0",
+    ty,
+    x,
+    y,
+  );
+};
+
 /* Two holes side by side can be filled differently, so a third of the programs have
    more than one. */
 let gen: Gen.t((string, list(int))) = {
@@ -624,6 +651,7 @@ let gen: Gen.t((string, list(int))) = {
       );
   let program =
     oneof([
+      tuple_calls,
       oneof_list(written),
       map(
         (p: Laws.scoped_pair) => Laws.decl_scoped ++ p.s,
@@ -692,10 +720,54 @@ let law = {
   );
 };
 
+/* An agreement by a hole cannot settle the same question at a known input. */
+let known_inputs =
+  Alcotest.test_case(
+    "a hole cannot hide a known difference",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Test_ModuleNameLaws.(
+          at_it(
+            clean(
+              "fun (f:? -> {type T},g:Int -> {type T},p:?,q:?,i:Int,j:Int,t:(Int,Int)) -> let a=(x=1,y=2) in let b=(y=2,x=1) in let it=0 in it",
+            ),
+          )
+        );
+      let at = Test_Statics_Naming.read(ctx);
+      let check = (left, right, expected) => {
+        let actual =
+          switch (Compare.types(Consistent, ctx, at(left), at(right))) {
+          | Yes(used) => Some(Lazy.force(used))
+          | No => None
+          | Stopped => Alcotest.fail("comparison stopped")
+          };
+        Alcotest.(check(option(bool)))(
+          left ++ " and " ++ right,
+          expected,
+          actual,
+        );
+      };
+      check("f(p).T", "f(q).T", Some(true));
+      check("f(a=1,b=2).T", "f(1,2).T", Some(true));
+      check("f(a=1,1,2).T", "f(1,2,1).T", Some(true));
+      check("f(1).T", "f(2).T", None);
+      check("f(1,2).T", "f(2,1).T", None);
+      check("f(a=1,b=2).T", "f(b=1,a=2).T", None);
+      check("f(a=1,b=2).T", "f(1).T", None);
+      check("f(a).T", "f(b).T", None);
+      check("f(a).T", "f(2,1).T", None);
+      check("f(t).T", "f((),()).T", None);
+      check("f(i).T", "f(j).T", None);
+      check("(f(p).T,g(p).T)", "(f(q).T,g(q).T)", None);
+    },
+  );
+
 let tests = (
   "Module holes",
   List.map(rows @ by_a_name, ~f=test_row)
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
-  @ law,
+  @ law
+  @ [known_inputs],
 );

@@ -78,7 +78,7 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let check_ids = (z: Zipper.t) => {
+let iter_duplicate_ids = (seg, ~f) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let are_apart = (p: Piece.t, q: Piece.t) =>
@@ -97,18 +97,7 @@ let check_ids = (z: Zipper.t) => {
       Hashtbl.find_multi(seen, id)
       |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
     if (!List.for_all(others, ~f=are_apart(p))) {
-      let show = p =>
-        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
-      wrong(
-        "ids",
-        "one id twice",
-        Printf.sprintf(
-          "%s on %s in %s",
-          Util.Id.to_string(id),
-          String.concat(~sep=" and ", List.map([p, ...others], ~f=show)),
-          Printer.of_zipper(~holes="?", z),
-        ),
-      );
+      f(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -120,8 +109,27 @@ let check_ids = (z: Zipper.t) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
+  List.iter(seg, ~f=visit(~folds=[]));
 };
+
+let check_ids = (z: Zipper.t) =>
+  iter_duplicate_ids(
+    Zipper.unselect_and_zip(z),
+    ~f=(id, pieces) => {
+      let show = p =>
+        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
+      wrong(
+        "ids",
+        "one id twice",
+        Printf.sprintf(
+          "%s on %s in %s",
+          Util.Id.to_string(id),
+          String.concat(~sep=" and ", List.map(pieces, ~f=show)),
+          Printer.of_zipper(~holes="?", z),
+        ),
+      );
+    },
+  );
 
 let empty_log_model: LogSidebar.Model.t = {
   messages: [],
@@ -1539,6 +1547,8 @@ let shows_ended_constructors =
     "a result with constructors whose declarations have ended", `Quick, () =>
     List.iter(
       [
+        /* Both the fold and B are printed from the ended declaration. */
+        "(type T=B+^^fold(1) in B)",
         ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
         "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
       ],

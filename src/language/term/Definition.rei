@@ -126,14 +126,14 @@ and root =
   | Nobody
 and step =
   | Field(string)
-  | Argument(path)
+  | Argument(path, Lazy.t(option(value)))
   | Types(list(value))
 and need = {
   what: needed,
   /* In a path, where a `?` is a constant. */
   exact: bool,
-  /* In an argument of a call, which is told by more than its name: by its type it
-     can be a tuple (Compare). */
+  /* In a function that is called or in its argument. An argument is told by more than
+     its name: by its type and the input of the function it can be a tuple (Compare). */
   given: bool,
   /* Of a signature or a module: the type of it that is meant, or the module in
      it, for a message. */

@@ -28,7 +28,7 @@ let heads_before_remembering = 50;
 
 type question =
   | Types(judgment, value, value)
-  | Paths(path, path);
+  | Paths(path, path, list(value));
 
 /* What each of two lists has by a name. The first of a name counts. */
 let by_name = (xs, ys) => {
@@ -49,36 +49,196 @@ let agree_by_a_hole = (judgment, ~first: bool, ~second: bool) =>
   };
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
-/* Against a written tuple, ask about the corresponding projections.
-   With no projection, only () and finite tuples of such values can
-   supply an entry by their type alone. */
-let tuple_argument = (s, ~project, p: path) => {
+let claim = ({ value, closed }: Part.entry(value)): TupleEntry.claim =>
+  switch (value) {
+  | Labeled(eq, l, _) => Written(eq, l)
+  | Unlabeled(_) => closed ? Closed : Open
+  };
+/* Only unit and finite products of such types have just one value. A hole
+   can be filled that way only if the other types allow it too. */
+let unique = (s, inputs, p: path, q: path) => {
   let known = lazy(ObjectTable.create());
-  let rec tuple = (parent, v) =>
+  let rec single = v =>
     switch (look(s, v)) {
+    | { head: Unknown(_), _ } when !s.casts => true
     | { head: Prod({ entries, _ }), _ } as seen
-        when
-          Option.is_some(parent)
-          || Option.is_none(Question.recursive_call(s, seen)) =>
-      let entry = ({ value, _ }: Part.entry(value)) => {
-        let x =
-          switch (parent, TupleEntry.known_label_name(value)) {
-          | (Some(p), Some(l)) => Some(field(s, p, l))
-          | _ =>
-            let v = TupleEntry.value(value);
-            ObjectTable.find_or_add(Lazy.force(known), v, () =>
-              tuple(None, v)
-            );
-          };
-        Option.map(x, ~f=x => TupleEntry.map(_ => x, value));
-      };
-      Option.all(List.map(Lazy.force(entries), ~f=entry))
-      |> Option.map(~f=es => at_root(Tuple(es), lazy(None)));
+        when Option.is_none(Question.recursive_call(s, seen)) =>
+      ObjectTable.find_or_add(Lazy.force(known), v, () =>
+        List.for_all(
+          Lazy.force(entries), ~f=({ value, _ }: Part.entry(value)) =>
+          single(TupleEntry.value(value))
+        )
+      )
+    | _ => false
+    };
+  switch (Lazy.force(p.typ), Lazy.force(q.typ)) {
+  | (Some(x), Some(y))
+      when single(x) && single(y) && List.for_all(inputs, ~f=single) =>
+    Some([
+      Types(Consistent, x, y),
+      ...List.map(inputs, ~f=t => Types(Consistent, t, x)),
+    ])
+  | _ => None
+  };
+};
+
+/* Each known product contributes a constraint at every position. Keep an
+   erased input for the next layer too, where more labels can be inferred. */
+let argument_slots = (s, ~used, types, n) => {
+  let missing = ref(None);
+  let product = v =>
+    switch (head_of(s, v)) {
+    | Prod({ entries, _ }) => Some(Lazy.force(entries))
+    | Unknown(_) when !s.casts =>
+      missing := Some(v);
+      None;
     | _ => None
     };
-  Option.bind(Lazy.force(p.typ), ~f=tuple(Option.some_if(project, p)))
-  |> Option.value(~default=p);
+  let products = List.filter_map(types, ~f=product);
+  let slot = es => {
+    let place =
+      List.find(es, ~f=e => !Part.is_open(e))
+      |> Option.value_map(~default=TupleEntry.Open, ~f=claim);
+    let values =
+      List.map(es, ~f=(e: Part.entry(value)) => TupleEntry.value(e.value));
+    (place, Option.to_list(missing^) @ values);
+  };
+  if (Option.is_some(missing^)
+      || List.exists(products, ~f=List.exists(~f=Part.is_open))) {
+    used := true;
+  };
+  switch (products) {
+  | [] when Option.is_some(missing^) => Some(List.init(n, ~f=_ => slot([])))
+  | [] => None
+  | _ when List.exists(products, ~f=es => List.length(es) != n) => None
+  | _ =>
+    List.transpose_exn(products)
+    |> List.map(~f=es => {
+         let (place, _) as at = slot(es);
+         Option.some_if(
+           List.for_all(es, ~f=e => TupleEntry.may_line_up(place, claim(e))),
+           at,
+         );
+       })
+    |> Option.all
+  };
 };
+
+/* A label can come from the type, the written tuple or a projection.
+   A positional field cannot be named. Its type must force its value. */
+let projection = (s, q, (place, types), x: TupleEntry.t(path)) => {
+  let name =
+    switch ((place: TupleEntry.claim)) {
+    | Open =>
+      switch (TupleEntry.known_label_name(x), TupleEntry.value(x).steps) {
+      | (None, [Field(l), ..._]) => Some(l)
+      | (name, _) => name
+      }
+    | Written(_, l) => Label.name(l)
+    | Closed => None
+    };
+  switch (name) {
+  | Some(l) => TupleEntry.labeled(l, field(s, q, l))
+  | None =>
+    let typ =
+      List.find(types, ~f=t =>
+        switch (head_of(s, t)) {
+        | Unknown(_) => false
+        | _ => true
+        }
+      )
+      |> Option.first_some(_, List.hd(types));
+    Grammar.Unlabeled(at_root(Nobody, lazy(typ)));
+  };
+};
+
+/* Each comparison consumes one written layer, even for a recursive type. */
+let tuple_argument = (s, ~used, types, xs, q: path) => {
+  let n = List.length(xs);
+  let compare = (slots, xs, ys) => {
+    let entry = ((place, types), (x, y)) => {
+      let (a, b) = (TupleEntry.term_claim(x), TupleEntry.term_claim(y));
+      let fits = TupleEntry.may_line_up(place);
+      when_(
+        fits(a) && fits(b) && TupleEntry.may_line_up(a, b),
+        [Paths(TupleEntry.value(x), TupleEntry.value(y), types)],
+      );
+    };
+    List.map2_exn(slots, List.zip_exn(xs, ys), ~f=entry) |> all;
+  };
+  switch (argument_slots(s, ~used, types, n)) {
+  | None => None
+  | Some(slots) =>
+    let arrange =
+      TupleEntry.arrange(~place=fst, ~entry=TupleEntry.term_claim, slots);
+    let open_ =
+      !s.casts
+      && List.for_all(slots, ~f=((c, _)) => Poly.equal(c, TupleEntry.Open));
+    switch (q.root) {
+    | Tuple(ys) when List.length(ys) != n => None
+    | Tuple(ys) when open_ =>
+      /* With no parameter order, only common names fix a pairing,
+         unless both tuples are entirely positional. */
+      let named = List.filter_map(~f=TupleEntry.get_label);
+      switch (by_name(named(xs), named(ys))) {
+      | [] => compare(slots, xs, ys)
+      | names =>
+        Some(
+          List.filter_map(
+            names,
+            ~f=
+              fun
+              | (_, `Both(x, y)) =>
+                Some(
+                  Paths(
+                    TupleEntry.value(x),
+                    TupleEntry.value(y),
+                    [Made(Unknown(Internal))],
+                  ),
+                )
+              | (_, `Left(_) | `Right(_)) => None,
+          ),
+        )
+      };
+    | Tuple(ys) => compare(slots, arrange(xs), arrange(ys))
+    | _ =>
+      switch (xs, Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
+      | (_, Some(Prod(_) | Unknown(_))) =>
+        let xs = arrange(xs);
+        compare(slots, xs, List.map2_exn(slots, xs, ~f=projection(s, q)));
+      | ([x], _) when open_ => Some([Paths(TupleEntry.value(x), q, [])])
+      | _ => None
+      }
+    };
+  };
+};
+
+/* With P=(a=Int), fun (f:P -> {type T;let x:T},p:P) ->
+   let _:f(p).T=f(p.a).x in 0 uses an implicit label. Erasing either
+   occurrence of P must still allow p.a to supply all of p. */
+let sole_field = (s, inputs, parent: path, child: path) =>
+  switch (child.steps, Lazy.force(parent.typ)) {
+  | ([Field(l), ..._], Some(t)) when !s.casts =>
+    let may_supply = t =>
+      switch (head_of(s, t)) {
+      | Unknown(_) => true
+      | Prod({ entries, _ }) =>
+        switch (Lazy.force(entries)) {
+        | [{ value, _ }] =>
+          Option.exists(
+            TupleEntry.known_label_name(value),
+            ~f=String.equal(l),
+          )
+          && labels_end(s, TupleEntry.value(value))
+        | _ => false
+        }
+      | _ => false
+      };
+    let key = p => Question.key_of_argument(s, Module(p));
+    List.for_all([t, ...inputs], ~f=may_supply)
+    && equal_key(key(field(s, parent, l)), key(child));
+  | _ => false
+  };
 
 /* `P ≡ Q`, by their first names: the same root and the same steps. A path that is
    `•` was asked for before this ([run]). Arguments are asked as paths are, so that
@@ -87,20 +247,7 @@ let tuple_argument = (s, ~project, p: path) => {
    RULE (the page, §6, branches). Two things [of_branches], each hidden by a
    branch of its own, are joined to one if their types are, with what is known of
    them forgotten. No other question takes one for the other. */
-let same_path =
-    (s, ~of_branches, ~argument=false, p: path, q: path)
-    : option(list(question)) => {
-  let (p, q) =
-    switch (argument, p.root, q.root) {
-    | (false, _, _)
-    | (true, Tuple(_), Tuple(_)) => (p, q)
-    | (true, Tuple(_), _) => (p, tuple_argument(s, ~project=true, q))
-    | (true, _, Tuple(_)) => (tuple_argument(s, ~project=true, p), q)
-    | (true, _, _) =>
-      let x = tuple_argument(s, ~project=false, p);
-      phys_equal(x, p)
-        ? (p, q) : (x, tuple_argument(s, ~project=false, q));
-    };
+let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
   let same_root =
     switch (p.root, q.root) {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
@@ -112,18 +259,6 @@ let same_path =
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
-    | (Tuple(xs), Tuple(ys)) =>
-      List.map2(xs, ys, ~f=(x, y) =>
-        when_(
-          Option.value(TupleEntry.labels_agree(x, y), ~default=false),
-          [Paths(TupleEntry.value(x), TupleEntry.value(y))],
-        )
-      )
-      |> (
-        fun
-        | Ok(parts) => all(parts)
-        | Unequal_lengths => None
-      )
     | (Nobody, Nobody) => Some([])
     | (
         Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
@@ -135,7 +270,8 @@ let same_path =
   let same_step = (a, b) =>
     switch (a, b) {
     | (Field(l), Field(r)) => when_(String.equal(l, r), [])
-    | (Argument(p), Argument(q)) => Some([Paths(p, q)])
+    | (Argument(p, a), Argument(q, b)) =>
+      Some([Paths(p, q, List.filter_opt([Lazy.force(a), Lazy.force(b)]))])
     | (Types(xs), Types(ys)) =>
       List.map2(xs, ys, ~f=(x, y) => Types(Equal, x, y))
       |> (
@@ -152,11 +288,6 @@ let same_path =
   };
 };
 
-let claim = ({ value, closed }: Part.entry(value)): TupleEntry.claim =>
-  switch (value) {
-  | Labeled(eq, l, _) => Written(eq, l)
-  | Unlabeled(_) => closed ? Closed : Open
-  };
 /* What a claim says of the label, None if it is open. `_` is no label. */
 let says = (c: TupleEntry.claim) =>
   switch (c) {
@@ -447,7 +578,7 @@ let one = (~by_place=false, s, judgment, a, b): option(list(question)) =>
         | (Type(v), Type(w)) when !x.exact => Some([Types(judgment, v, w)])
         /* Normally a different key falls through to the heads. At a
            label hole this is the last question, so ask it in full. */
-        | (Module(p), Module(q)) when by_place => Some([Paths(p, q)])
+        | (Module(p), Module(q)) when by_place => Some([Paths(p, q, [])])
         | (Type(v), Type(w)) when by_place => Some([Types(Equal, v, w)])
         | (Type(_) | Module(_), _) =>
           when_(
@@ -585,21 +716,45 @@ let run = (~of_branches=_ => false, s, question): answer => {
         };
       }
     /* `•` is what any other is, by a hole. */
-    | Some(Paths(p, q)) when is_open(s, p) || is_open(s, q) =>
+    | Some(Paths(p, q, _)) when is_open(s, p) || is_open(s, q) =>
       used := true;
       go();
     /* The same two cases for paths: the root and the steps, and nothing is put
        in for a parameter. */
-    | Some(Paths(p, q)) =>
+    | Some(Paths(p, q, inputs)) =>
       let (key1, key2) = (
         Question.key_of_argument(s, Module(p)),
         Question.key_of_argument(s, Module(q)),
       );
+      let types =
+        List.filter_opt([Lazy.force(p.typ), Lazy.force(q.typ)]) @ inputs;
       if (equal_key(key1, key2)
-          || !is_new(~told_by=x => Itself(x), Equal, key1, key2)) {
+          || !
+               is_new(
+                 ~inputs=types,
+                 ~told_by=x => Itself(x),
+                 Equal,
+                 key1,
+                 key2,
+               )) {
         go();
       } else {
-        switch (same_path(s, ~of_branches, ~argument=true, p, q)) {
+        let questions =
+          switch (p.root, q.root) {
+          | (Tuple(xs), _) => tuple_argument(s, ~used, types, xs, q)
+          | (_, Tuple(ys)) => tuple_argument(s, ~used, types, ys, p)
+          | _ =>
+            switch (unique(s, inputs, p, q)) {
+            | Some(_) as yes => yes
+            | None
+                when
+                  sole_field(s, inputs, p, q) || sole_field(s, inputs, q, p) =>
+              used := true;
+              Some([]);
+            | None => same_path(s, ~of_branches, p, q)
+            }
+          };
+        switch (questions) {
         | Some(questions) => ask(questions)
         | None => No
         };
@@ -607,9 +762,11 @@ let run = (~of_branches=_ => false, s, question): answer => {
     }
   /* RULE. A question is remembered under all that its answer depends on. Of a variable
      that a binder made only its place counts. So it does of a self, or a type that comes
-     back to itself would not, but for an argument of a call: that is told by its type
-     too, which can be a tuple ([same_path]). The form of the signature says which types
-     in it are, whatever its variables are. */
+     back to itself would not, but for a function that is called and its argument: these
+     are told by their types too ([unique], [tuple_argument]). The form of the signature
+     says which types in it are, whatever its variables are. Two arguments that are asked
+     for alone have these types as their [inputs]: a pair can agree at `?` and differ at
+     Int. */
   and told_by = (a, b) => {
     let given = v =>
       lazy(
@@ -633,9 +790,13 @@ let run = (~of_branches=_ => false, s, question): answer => {
     /* Told by itself, whatever it is, it is taken for no other. */
     | x => Itself(x);
   }
-  and is_new = (~told_by, judgment, key1, key2) => {
+  and is_new = (~inputs=[], ~told_by, judgment, key1, key2) => {
     let (shape, vars) = form(judgment, key1, key2);
-    let form = (shape, List.map(vars, ~f=told_by));
+    let form = (
+      List.map(inputs, ~f=Question.key(s)),
+      shape,
+      List.map(vars, ~f=told_by),
+    );
     let is_new = !Hash_set.mem(asked, form);
     Hash_set.add(asked, form);
     is_new;
@@ -740,7 +901,7 @@ let types =
 let paths = (~of_branches=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   let s = scope(ctx);
   switch (path_of_typ(s, p), path_of_typ(s, q)) {
-  | (Some(p), Some(q)) => run(~of_branches?, s, Paths(p, q))
+  | (Some(p), Some(q)) => run(~of_branches?, s, Paths(p, q, []))
   | (Some(_) | None, _) => No
   };
 };
@@ -860,7 +1021,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     let is_hidden_at_p =
       fun
       | Hidden(q, its_name) =>
-        String.equal(name, its_name) && is_yes(Paths(p, q))
+        String.equal(name, its_name) && is_yes(Paths(p, q, []))
       | _ => false;
     switch (head_of(s, definition)) {
     | Abs(Some(m), body, env) when n == m =>

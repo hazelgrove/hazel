@@ -84,7 +84,7 @@ and root =
   | Nobody
 and step =
   | Field(string)
-  | Argument(path)
+  | Argument(path, Lazy.t(option(value)))
   | Types(list(value))
 and need = {
   what: needed,
@@ -397,14 +397,14 @@ let step_into = (p: path, step, ~about, typ) => {
   called:
     switch (step) {
     | Field(name) => Field_of(p.called, name)
-    | Argument(q) => Call_of(p.called, q.called)
+    | Argument(q, _) => Call_of(p.called, q.called)
     | Types(args) => Types_of(p.called, args)
     },
   in_scope:
     p.in_scope
     && (
       switch (step) {
-      | Argument(q) => q.in_scope
+      | Argument(q, _) => q.in_scope
       | Field(_)
       | Types(_) => true
       }
@@ -981,6 +981,8 @@ and as_argument = (s, ~expand, p: path, parts) =>
     ) {
     | Some(tuple) => {
         ...tuple,
+        /* A named tuple already has an order, even at an unknown input. */
+        typ: p.typ,
         called: p.called,
       }
     | None => p
@@ -1078,9 +1080,18 @@ and path = (s, p: Part.path, env: env): path => {
     | Tuple(es) => tuple_argument(List.map(es, ~f=TupleEntry.map(argument)))
     | Call(f, x) =>
       let f = read(f);
+      let head = lazy(type_at(s, f));
+      /* A hole in an argument still leaves the function's input. */
+      let input =
+        lazy(
+          switch (Lazy.force(head)) {
+          | Some(Arrow(input, _)) => Some(input)
+          | _ => None
+          }
+        );
       let typ =
         lazy(
-          switch (type_at(s, f)) {
+          switch (Lazy.force(head)) {
           | Some(Arrow(_, result)) => Some(result)
           | Some(Unknown(_) as head) => Some(Made(head))
           | Some(_)
@@ -1089,7 +1100,7 @@ and path = (s, p: Part.path, env: env): path => {
         );
       step_into(
         f,
-        Argument(argument(x)),
+        Argument(argument(x), input),
         ~about=Known.result_of(f.about),
         typ,
       )
@@ -1327,13 +1338,22 @@ let quoted = name => Int.to_string(String.length(name)) ++ ":" ++ name;
 
 /* What a path is but for what goes into it and its root, and these. */
 let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
+  let is_called =
+    List.exists(
+      steps,
+      ~f=
+        fun
+        | Argument(_) => true
+        | Field(_)
+        | Types(_) => false,
+    );
   let rooted = what => (
     "x",
     [
       Variable_of({
         what,
         exact: true,
-        given: false,
+        given: is_called,
         member: None,
       }),
     ],
@@ -1361,7 +1381,7 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
   let of_step = step =>
     switch (step) {
     | Field(name) => ("." ++ quoted(name), [])
-    | Argument(p) => ("()", [An_argument(p)])
+    | Argument(p, _) => ("()", [An_argument(p)])
     | Types(args) => (
         "@" ++ Int.to_string(List.length(args)),
         List.map(args, ~f=v => In_a_path(v)),
@@ -1743,7 +1763,7 @@ let types_in_path = (p: path): list(value) => {
           ~f=
             fun
             | Field(_) => []
-            | Argument(p) => go(p)
+            | Argument(p, _) => go(p)
             | Types(args) => args,
         );
     };
