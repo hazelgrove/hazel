@@ -1226,7 +1226,27 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 List.exists(xs, ~f=Known.is_a_hole)
                   ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
               );
-            | _ => go(~takes=Some(takes_argument(f, indices)), x)
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_, _)
+            | TypAbs(_, _)
+            | TypParamAp(_, _)
+            | TypTuple(_)
+            | Deferral
+            | Sum(_)
+            | Label(_)
+            | Parens(_)
+            | Projector(_, _)
+            | Rec(_, _)
+            | Poly(_, _)
+            | ProdProjection(_, _)
+            | ProdExtension(_, _)
+            | Sig(_)
+            | TypeMember(_)
+            | Path(_) => go(~takes=Some(takes_argument(f, indices)), x)
             };
           let (near_x, x) = argument([], x);
           rebuilt(

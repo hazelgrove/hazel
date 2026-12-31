@@ -223,7 +223,26 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
-  | _ =>
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_, _)
+  | TypAbs(_, _)
+  | TypParamAp(_, _)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_, _)
+  | Poly(_, _)
+  | ProdProjection(_, _)
+  | ProdExtension(_, _)
+  | Sig(_)
+  | TypeMember(_)
+  | Path(_) =>
     let lift =
       switch (
         LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
@@ -234,7 +253,30 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
-          | _ =>
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_, _)
+          | TypAbs(_, _)
+          | TypParamAp(_, _)
+          | TypTuple(_)
+          | Deferral
+          | Sum(_)
+          | Label(_)
+          | Parens(_)
+          | Projector(_, _)
+          | Rec(_, _)
+          | Poly(_, _)
+          | ProdProjection(_, _)
+          | ProdExtension(_, _)
+          | Sig(_)
+          | TypeMember(_)
+          | Path(
+              Select(_) | Call(_) | Instantiate(_) | Narrow(_) | This |
+              Hidden(_),
+            ) =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
                  switch (Typ.tuple_type(MatchedTyp.head(ctx, t))) {
@@ -255,7 +297,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | (None, _) => None
       };
     switch (lift) {
     | Some((name, ty)) =>
@@ -288,7 +330,30 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
-      | _ => x
+      | Path(Literal(_))
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_, _)
+      | TypAbs(_, _)
+      | TypParamAp(_, _)
+      | TypTuple(_)
+      | Deferral
+      | Sum(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_, _)
+      | Rec(_, _)
+      | Poly(_, _)
+      | ProdProjection(_, _)
+      | ProdExtension(_, _)
+      | Sig(_)
+      | TypeMember(_)
+      | Path(
+          Select(_) | Call(_) | Instantiate(_) | Narrow(_) | This | Hidden(_),
+        ) => x
       }
     };
   };
