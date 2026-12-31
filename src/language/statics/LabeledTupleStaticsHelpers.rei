@@ -55,6 +55,8 @@ let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
 /* Whether an expression is such a literal or a module that is written out, or
    has one in a value position */
 let gives_labeled_literal: Exp.t => bool;
+/* Whether the entries consist of one entry whose label fits the field. */
+let sole_entry_fits: (list(TupleEntry.t('e)), TupleEntry.t(Typ.t)) => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are
    wrong instead. */
