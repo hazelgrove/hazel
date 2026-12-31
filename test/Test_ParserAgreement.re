@@ -261,31 +261,21 @@ type speed =
   /* The grammar refuses the text */
   | GivesUp;
 
-/* If typing changes the grouping of a marked operand, type the same
-   source with an explicit pair around the probe. Use that reference only
-   when it recovers the grammar's term. The generator marks one operand. */
-let editor_for_load = (text, term, typed) =>
-  switch (term) {
-  | Some(term) when String.is_substring(text, ~substring="^^") =>
-    let agrees = z => Test_MenhirFuzz.equal_terms(term, read(segment(z)));
-    if (agrees(typed)) {
-      typed;
-    } else {
-      operator_probe(text)
-      |> Option.bind(~f=((start, stop)) =>
-           editor_zipper(
-             String.prefix(text, start)
-             ++ "("
-             ++ String.slice(text, start, stop)
-             ++ ")"
-             ++ String.drop_prefix(text, stop),
-           )
-         )
-      |> Option.filter(~f=agrees)
-      |> Option.value(~default=typed);
-    };
-  | _ => typed
-  };
+/* If typing moves a probe, type the same source with an explicit pair
+   around it. Require typing to keep that exact text. This works even
+   beside a type hole where the grammar reads the hole differently. */
+let editor_for_load = text => {
+  open Util.OptUtil.Syntax;
+  let* (start, stop) = operator_probe(text);
+  let text =
+    String.prefix(text, start)
+    ++ "("
+    ++ String.slice(text, start, stop)
+    ++ ")"
+    ++ String.drop_prefix(text, stop);
+  editor_zipper(text)
+  |> Option.filter(~f=editor => editor_keeps_the_text(~text, ~editor));
+};
 
 /* How a text loads, the properties that fail for it, and those that fail as an
    exception says. */
@@ -303,14 +293,16 @@ let outcome = (text: string): outcome => {
     |> Option.value_or_thunk(~default=() =>
          failwith("the editor does not read " ++ text)
        );
-  let editor = editor_for_load(text, term, typed);
+  let kept = editor_keeps_the_text(~text, ~editor=typed);
+  let editor =
+    kept ? typed : editor_for_load(text) |> Option.value(~default=typed);
   let on_loading = holds =>
     Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
       holds(woven, loaded)
     );
   let (excused, broken) =
     [
-      ("editor_keeps_the_text", editor_keeps_the_text(~text, ~editor=typed)),
+      ("editor_keeps_the_text", kept),
       (
         "loads_the_program",
         on_loading((_, loaded) => loads_the_program(~loaded, ~editor)),
@@ -869,7 +861,11 @@ let found = [
 let agree = [
   (
     "a trigger groups its operand before a tighter operator",
-    ["^^probe(1 + 2) * 3", "case 1 | ^^probe(A :: A) ( ^o^ ) => 1 end "],
+    [
+      "^^probe(1 + 2) * 3",
+      "case 1 | ^^probe(A :: A) ( ^o^ ) => 1 end ",
+      "let ^^probe(x :: x) : ? # c # -> ( a = Int )#c#⧖ ? = 1 in 2 ",
+    ],
   ),
   (
     "a floating-point comparison keeps a numeric operand",
