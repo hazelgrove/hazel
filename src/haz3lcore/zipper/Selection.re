@@ -143,6 +143,9 @@ let pop = (sel: t): option((Piece.t, t)) => {
       : {
         ...sel,
         content,
+        /* Restore the inner anchor on returning to its token, even
+           when the user has switched from smart to character steps. */
+        smart_rounded: sel.smart_rounded && List.length(content) > 1,
       };
   switch (sel.focus, sel.content, ListUtil.split_last_opt(sel.content)) {
   | (_, [], _)

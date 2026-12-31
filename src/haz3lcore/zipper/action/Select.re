@@ -343,20 +343,7 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
      * preserved from prior step. */
     let z = decompose_multi_shard_neighbor(d, z);
     Zipper.grow_selection_raw(z);
-  | (_, _, false) =>
-    /* Multi-piece shrinking: pop focus-side whole piece. If this pop
-     * brings us back to single-piece content, clear smart_rounded so
-     * the original (partial-token) anchor re-displays. */
-    let+ z' = Zipper.shrink_selection(z);
-    List.length(z'.selection.content) == 1
-      ? {
-        ...z',
-        selection: {
-          ...z'.selection,
-          smart_rounded: false,
-        },
-      }
-      : z';
+  | (_, _, false) => Zipper.shrink_selection(z)
   };
 };
 

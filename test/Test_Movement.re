@@ -241,11 +241,10 @@ let walk_law =
 
 /* These rows pin the observed fault. When one changes, check the intended
    range instead and include that action in the random walks. */
-let known_faults = {
+let examples = {
   open Test_Editing;
   let focus_left = Action.Select(SetFocus(Left));
   let toggle = Action.Select(ToggleFocus);
-  let smart = Action.Select(Resize(Local(Right, BySmart)));
   let from_start = (input, n) =>
     perform(mk_zipper(input), sel_r(n) @ [focus_left]);
   let raises = (message, key, z) =>
@@ -278,7 +277,7 @@ let known_faults = {
       "Known fault #3944: toggling focus unrounds a smart selection",
       `Quick,
       () => {
-        let z = perform(mk_zipper("a¦b "), [smart, smart]);
+        let z = perform(mk_zipper("a¦b "), sel_smart_r(2));
         check(string, "before", "ab ", copied_text(z));
         check(
           string,
@@ -288,26 +287,10 @@ let known_faults = {
         );
       },
     ),
-    test_case(
-      "Known fault #3945: shrinking by character leaves the smart anchor rounded",
-      `Quick,
-      () => {
-        let z = perform(mk_zipper("a¦b "), [smart, smart]);
-        check(string, "before", "ab ", copied_text(z));
-        let shrink = Action.Select(Resize(Local(Left, BySmart)));
-        check(
-          string,
-          "smart restores the anchor",
-          "b",
-          copied_text(perform(z, [shrink])),
-        );
-        check(
-          string,
-          "should restore the anchor after a",
-          "ab",
-          copied_text(perform(z, sel_l(1))),
-        );
-      },
+    test(
+      ~name="Shrinking by character restores the smart selection's inner anchor",
+      ~acts=mk("a¦b ") @ sel_smart_r(2) @ sel_l(1),
+      ~goal="a§b¦ ",
     ),
     test_case(
       "Known fault #3949: Shift+Left after Select All drops all of end",
@@ -341,4 +324,4 @@ let known_faults = {
     ),
   ];
 };
-let tests = ("Move.Text", walk_law @ known_faults);
+let tests = ("Move.Text", walk_law @ examples);
