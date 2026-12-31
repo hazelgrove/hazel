@@ -225,7 +225,8 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=3,
+    ~parts=34,
     ~count=1000,
     ~aims=[completed_case, neighbors, compared],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters and adjacent projectors",
