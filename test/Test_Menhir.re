@@ -449,6 +449,7 @@ type rare_form =
   | AscribedMember
   | ConstructorLabel
   | PlusVoid
+  | AppliedVoid
   | FieldNoName;
 let rare_forms_in = (e: Exp.t): list(rare_form) => {
   let found = ref([]);
@@ -475,7 +476,8 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
       ~f_typ=
         (continue, t) => {
           switch (t.term) {
-          | Sum([Variant("Void", _, _)]) => note(PlusVoid)
+          | Sum([Variant("Void", _, None)]) => note(PlusVoid)
+          | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
           | _ => ()
           };
           continue(t);
@@ -517,7 +519,8 @@ let printed_programs_read_back = {
     QuickAndSlow.[
       (AscribedMember, aim(~minimum=5, "with an ascribed member")),
       (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
-      (PlusVoid, aim(~minimum=3, "with `+ Void`")),
+      (PlusVoid, aim(~minimum=3, "with bare `+ Void`")),
+      (AppliedVoid, aim(~minimum=3, "with applied `+ Void`")),
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
@@ -3550,7 +3553,6 @@ let shrink_and_convert_group = {
             menhir_matches(expected, text);
             alco_check(text, expected, make_term_read(text));
             check(typ, name, TypVar(name), of_core(t));
-            /* In a sum such a name is a bad entry, not a constructor. */
             List.iter(
               [name, name ++ "(Int)", name ++ "(Int, Bool)"],
               ~f=entry => {

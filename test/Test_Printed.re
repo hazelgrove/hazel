@@ -1800,6 +1800,7 @@ let tests = (
         List.iter(
           [
             bad(parens(a)),
+            bad(parens(Typ.int())),
             bad(fresh(TypParamAp(a, parens(parens(Typ.int()))))),
             fresh(Prod([Unlabeled(parens(Typ.int()))])),
           ],
@@ -2495,9 +2496,6 @@ let tests = (
         );
         printing_loses("+ ((a)) ≈ + (a)", eq =>
           eq.typ(bad(Typ.parens(Typ.parens(a()))), bad(Typ.parens(a())))
-        );
-        printing_keeps("+ (Int) vs + Int", eq =>
-          eq.typ(bad(Typ.parens(Typ.int())), bad(Typ.int()))
         );
       },
     ),
