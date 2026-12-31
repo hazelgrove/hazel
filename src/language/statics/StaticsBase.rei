@@ -91,6 +91,7 @@ let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 /* Whether [holds] is true of a type, or of what a name in it stands for. */
+let holds_under_names: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
 let holds_of_definitions: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
 
 let put_exp: (Id.t, Info.exp, Map.t) => Map.t;

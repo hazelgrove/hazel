@@ -180,19 +180,30 @@ let at_literal = (ctx, expected, ty) =>
   | _ => ty
   };
 
+/* A pair of uses may come from sibling scopes. Move their types into
+   a common scope before taking any views. A path which cannot leave
+   its module remains hidden, so export will still report the escape. */
+let in_context = (ctx, d: demand) =>
+  phys_equal(ctx, d.ctx)
+    ? d
+    : {
+      ...d,
+      ctx,
+      ty:
+        List.for_all(Typ.free_vars(d.ty), ~f=Typ.is_bound(ctx))
+          ? d.ty : Typ.leave_scope(~inner=d.ctx, ~outer=ctx, ()).typ(d.ty),
+    };
+
 let compare_demands = (literals, queue, a: demand, b: demand) => {
+  let a = in_context(b.ctx, a);
   let match_literal = (d: demand, other: demand) =>
     Id.Set.mem(literals, d.at) && !Id.Set.mem(literals, other.at)
-      ? at_literal(b.ctx, other.ty, d.ty) : d.ty;
-  Queue.enqueue(
-    queue,
-    {
-      at: b.at,
-      ctx: b.ctx,
-      left: match_literal(a, b),
-      right: match_literal(b, a),
-    },
-  );
+      ? {
+        ...d,
+        ty: at_literal(b.ctx, other.ty, d.ty),
+      }
+      : d;
+  Queue.enqueue(queue, (match_literal(a, b), match_literal(b, a)));
 };
 
 /* Named arguments can themselves give evidence. Keep applications
@@ -260,7 +271,7 @@ let family_arguments = (ctx, left, right, ~record) =>
   };
 
 let collect = (literals, roots, facts) => {
-  let queue = Queue.of_list(facts);
+  let queue = Queue.create();
   let compare = compare_demands(literals, queue);
   let table = Hashtbl.Poly.create();
   let cell = (id, path) =>
@@ -312,13 +323,21 @@ let collect = (literals, roots, facts) => {
       };
     go([], path);
   };
-  let visit = ({ at, ctx, left, right }: comparison) => {
-    let on_hole = (id, path, ty) =>
+  /* Two partial types can each supply a different part of the answer.
+     A derived comparison must keep both sources until it reaches a hole. */
+  let visit = (a: demand, b: demand) => {
+    let on_hole = (~from_left, id, path, ty) =>
       if (Id.Map.mem(roots, id)) {
-        let here = projected(id, path, ctx, at);
-        switch (Typ.view(ctx, ty)) {
+        let source = from_left ? a : b;
+        let here = projected(id, path, source.ctx, source.at);
+        switch (Typ.view(source.ctx, ty)) {
         | Unknown(Infer(other, parts)) when Id.Map.mem(roots, other) =>
-          link(compare, here, projected(other, parts, ctx, at))
+          let opposite = from_left ? b : a;
+          link(
+            compare,
+            here,
+            projected(other, parts, opposite.ctx, opposite.at),
+          );
         | Unknown(p) when !Typ.is_dynamic(p) => ()
         /* All concrete heads, including visible names for abstract types. */
         | _ =>
@@ -326,20 +345,34 @@ let collect = (literals, roots, facts) => {
             compare,
             here,
             {
-              ctx,
-              at,
+              ...source,
               ty,
             },
           )
         };
       };
-    Typ.evidence(ctx, left, right, ~on_hole);
-    family_arguments(ctx, left, right, ~record=(a, b) =>
-      Typ.evidence(ctx, a, b, ~on_hole)
+    Typ.evidence(b.ctx, a.ty, b.ty, ~on_hole);
+    family_arguments(b.ctx, a.ty, b.ty, ~record=(x, y) =>
+      Typ.evidence(b.ctx, x, y, ~on_hole)
     );
   };
+  List.iter(facts, ~f=({ at, ctx, left, right }: comparison) =>
+    visit(
+      {
+        at,
+        ctx,
+        ty: left,
+      },
+      {
+        at,
+        ctx,
+        ty: right,
+      },
+    )
+  );
   while (!Queue.is_empty(queue)) {
-    visit(Queue.dequeue_exn(queue));
+    let (a, b) = Queue.dequeue_exn(queue);
+    visit(a, b);
   };
   (id, path) => find(cell(id, path));
 };
@@ -721,7 +754,10 @@ let solve =
             from_neighbors(
               ctx,
               literals,
-              at_head(ctx, lifted(ctx, lifts, ds)),
+              at_head(
+                ctx,
+                lifted(ctx, lifts, List.map(ds, ~f=in_context(ctx))),
+              ),
             );
           settle(
             ctx,

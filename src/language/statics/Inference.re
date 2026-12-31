@@ -297,12 +297,19 @@ let fits = (~met=None, t, ctx, at, left, right) =>
         remember_labels(t, ctx, ty, right);
       },
     );
+    /* Store references in the graph, including those in a definition
+       behind a name. For T = [?], a demand T on x has the same edge
+       to the element as the demand [?]. Keep closed names as written. */
+    let stored = ty =>
+      t.book.named_holes
+      && StaticsBase.holds_under_names(ctx, ~holds=Typ.is_open, ty)
+        ? Typ.normalize(ctx, ty) : ty;
     t.unit_.facts = [
       {
         ctx,
         at,
-        left,
-        right,
+        left: stored(left),
+        right: stored(right),
       },
       ...t.unit_.facts,
     ];

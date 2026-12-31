@@ -112,7 +112,7 @@ let evidence = (ctx, a, b, ~on_hole) =>
     ctx,
     a,
     b,
-    ~on_hole=(id, path, s, other: Definition.head, v) => {
+    ~on_hole=(~from_left, id, path, s, other: Definition.head, v) => {
       let ty =
         switch (other) {
         | Atom(_) =>
@@ -126,7 +126,7 @@ let evidence = (ctx, a, b, ~on_hole) =>
         /* A compound head can lose its name when read back on its own. */
         | _ => typ_of(s, v)
         };
-      on_hole(id, path, ty);
+      on_hole(~from_left, id, path, ty);
     },
   );
 

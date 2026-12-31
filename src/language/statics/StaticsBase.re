@@ -1432,25 +1432,26 @@ let prepend_pat_mark =
 let embedded_typ = (ctx, ty) =>
   Typ.normalize(ctx, ty) |> Typ.erase_hidden(ctx);
 
-/* Whether [holds] is true of [ty], or of what a name in it stands for. */
-let holds_of_definitions =
-    (ctx: Ctx.t, ~holds: Typ.t => bool, ty: Typ.t): bool => {
+/* Does a name in [ty] lead to a definition satisfying [holds]? */
+let holds_under_names = (ctx: Ctx.t, ~holds: Typ.t => bool, ty: Typ.t): bool => {
   let seen = ref([]);
   let rec go = ty =>
-    holds(ty)
-    || List.exists(Typ.free_vars(ty), ~f=x =>
-         !List.mem(seen^, x, ~equal=TyVar.equal)
-         && {
-           seen := [x, ...seen^];
-           switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
-           | (Some(Singleton(def)), _) => go(def)
-           | (_, Some({ typ, _ })) => go(typ)
-           | (Some(Abstract | Called(_)) | None, None) => false
-           };
-         }
-       );
+    List.exists(Typ.free_vars(ty), ~f=x =>
+      !List.mem(seen^, x, ~equal=TyVar.equal)
+      && {
+        seen := [x, ...seen^];
+        switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
+        | (Some(Singleton(def)), _) => holds(def) || go(def)
+        | (_, Some({ typ, _ })) => holds(typ) || go(typ)
+        | (Some(Abstract | Called(_)) | None, None) => false
+        };
+      }
+    );
   go(ty);
 };
+
+let holds_of_definitions = (ctx, ~holds, ty) =>
+  holds(ty) || holds_under_names(ctx, ~holds, ty);
 
 /* A cast acts on results in order and on arguments in reverse.
    Count nested modules separately for each direction of travel, so

@@ -754,6 +754,27 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
   (
+    "linked element below another list",
+    "fun (x : ?) -> type T = [?] in ((x : [T]), (x : [[Int]]))",
+    "t=Int t=[[Int]]",
+    "",
+    "fn",
+  ),
+  (
+    "linked element under an alias",
+    "fun (x : ?) -> type T = [?] in ((x : T), (x : [Int]))",
+    "t=Int t=[Int]",
+    "",
+    "fn",
+  ),
+  (
+    "linked element in a sibling scope",
+    "fun (x : ?) -> ((x : [Int]), (type T = [?] in (x : T)))",
+    "t=Int t=[Int]",
+    "",
+    "fn",
+  ),
+  (
     "open field beside literal",
     "let x : (?, a=Bool) = ((true, true) : ?) in x",
     "t=(Bool,a=Bool) t=Bool",

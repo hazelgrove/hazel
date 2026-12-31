@@ -574,14 +574,15 @@ let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
         switch (on_hole) {
         | None => ()
         | Some(record) =>
-          let at = (head: head, other: head, v) =>
+          let at = (~from_left, head: head, other: head, v) =>
             switch (head) {
-            | Unknown(Infer(id, path)) => record(id, path, s, other, v)
+            | Unknown(Infer(id, path)) =>
+              record(~from_left, id, path, s, other, v)
             /* Gradual holes and concrete heads have no variable. */
             | _ => ()
             };
-          at(head1, head2, b);
-          at(head2, head1, a);
+          at(~from_left=false, head1, head2, b);
+          at(~from_left=true, head2, head1, a);
         };
       };
       switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {

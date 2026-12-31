@@ -49,6 +49,42 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "each side of an open arrow supplies the other side's missing part",
+      `Quick,
+      () => {
+        let (outer, a, b, roots, fact) = three_holes();
+        let f = Id.mk();
+        let g = Id.mk();
+        let left =
+          fact(~at=f, outer, Typ.temp(Arrow(Solver.variable(a), bool())));
+        let right =
+          fact(~at=g, outer, Typ.temp(Arrow(int(), Solver.variable(b))));
+        let check_sources = comparisons => {
+          let solved = Solver.solve(roots, comparisons);
+          let from = (id, source, ty) => {
+            let answer = Id.Map.find_exn(solved, id);
+            check(same_type, "inferred part", ty, answer.ty);
+            switch (Lazy.force(answer.sources)) {
+            | [origin] =>
+              check(
+                Alcotest.bool,
+                "supplying site",
+                true,
+                Id.equal(source, origin.id),
+              );
+              check(same_type, "supplied type", ty, origin.ty);
+            /* There is exactly one concrete demand for each part. */
+            | _ => fail("expected one source per part")
+            };
+          };
+          from(a, g, int());
+          from(b, f, bool());
+        };
+        check_sources([left, right]);
+        check_sources([right, left]);
+      },
+    ),
+    test_case(
       "one site gives two lists whose distinct elements must agree",
       `Quick,
       () => {
@@ -178,7 +214,13 @@ let meet_tests = (
           Ctx.empty,
           prod([input, int(), output]),
           prod([int(), bool(), bool()]),
-          ~on_hole=(id, path, ty) => {
+          ~on_hole=(~from_left, id, path, ty) => {
+            check(
+              Alcotest.bool,
+              "right supplies the evidence",
+              false,
+              from_left,
+            );
             check(Alcotest.bool, "origin", true, Id.equal(id, site));
             evidence := [(path, ty), ...evidence^];
           },

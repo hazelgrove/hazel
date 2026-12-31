@@ -48,6 +48,7 @@ let evidence:
     TermBase.Typ.t,
     ~on_hole:
       (
+        ~from_left: bool,
         Id.t,
         list(Grammar.type_part),
         Definition.scope,

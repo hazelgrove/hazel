@@ -183,9 +183,16 @@ let is_open: t => bool;
 /* Substitute for these variables in structural parts and name arguments. */
 let replace_open: ((Id.t, list(Grammar.type_part)) => t, t) => t;
 /* Visit each inference variable and the evidence opposite it in a
-   checked comparison, including parts beside a mismatch. */
+   checked comparison, including parts beside a mismatch. [from_left]
+   says which side supplies the evidence. */
 let evidence:
-  (Ctx.t, t, t, ~on_hole: (Id.t, list(Grammar.type_part), t) => unit) => unit;
+  (
+    Ctx.t,
+    t,
+    t,
+    ~on_hole: (~from_left: bool, Id.t, list(Grammar.type_part), t) => unit
+  ) =>
+  unit;
 /* Unknown(Dynamic) is an explicit answer, never a variable to solve. */
 let is_dynamic: TermBase.type_provenance => bool;
 let has_hole: t => bool;
