@@ -361,10 +361,12 @@ let bridge =
 };
 
 /* A segment's rows, blank rows bridged */
-let rows_of_segment =
-    (~on_projector=?, ~measured, ~shape_map, ~shape_init, segment) =>
-  segment_rows(~on_projector?, ~measured, ~shape_map, ~shape_init, segment)
+let bridged_rows =
+    (~on_projector, ~measured, ~shape_map, ~shape_init, segment) =>
+  segment_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
   |> bridge;
+
+let rows_of_segment = bridged_rows(~on_projector=ignore);
 
 /* --- Unified outline path construction ---
  *
@@ -818,13 +820,7 @@ let draw_segment =
     )
     : list(Node.t) => {
   let rows =
-    rows_of_segment(
-      ~on_projector,
-      ~measured,
-      ~shape_map,
-      ~shape_init,
-      segment,
-    )
+    bridged_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
     |> List.map(~f=((m, tips)) => row_data_of(m, tips));
   let groups = group_consecutive(rows);
   List.filter_map(

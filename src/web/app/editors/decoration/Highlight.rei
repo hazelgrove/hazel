@@ -8,10 +8,6 @@ type row_data = {
 /* A segment's rows, with blank rows bridged from their neighbours. */
 let rows_of_segment:
   (
-    ~on_projector:
-      ((Haz3lcore.Measured.measurement, (ShardDec.tip, ShardDec.tip))) =>
-      unit
-        =?,
     ~measured: Haz3lcore.Measured.t,
     ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
     ~shape_init: ShardDec.tip,
