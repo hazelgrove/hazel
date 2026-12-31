@@ -11,8 +11,7 @@ let format = (~implicit_hole, ~width, text) => {
   | None => None
   | Some(zipper) =>
     let segment = Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let pretty_seg =
-      PrettySegment.prettify(~width, ~reindent_comments=false, segment);
+    let pretty_seg = PrettySegment.prettify(~width, segment);
     let output =
       Printer.of_segment(
         ~holes=implicit_hole,

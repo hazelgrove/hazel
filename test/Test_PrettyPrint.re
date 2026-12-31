@@ -159,7 +159,8 @@ let format_at = (width, text) =>
 let format_keeps_the_program = (~text, ~once) =>
   Language.Printed.equal.exp(read_program(text), read_program(once));
 
-/* Formatting preserves every token's spelling, including comments. */
+/* Only comment continuation rows can move, by the opening hash's shift
+   and stopping at column zero. The comment starts the first line. */
 let format_keeps_token_text = (~text, ~once) => {
   let tokens = source =>
     AtOnce.zipper(source)
@@ -168,21 +169,38 @@ let format_keeps_token_text = (~text, ~once) => {
          ~include_comments_and_projectors=true,
        )
     |> List.map(~f=snd);
-  List.equal(String.equal, tokens(text), tokens(once));
+  let shift = Token.leading_spaces(once) - Token.leading_spaces(text);
+  let expected = token =>
+    Token.is_comment(token)
+      ? Token.shift_continuation_rows(shift, token) : token;
+  List.equal(
+    String.equal,
+    List.map(tokens(text), ~f=expected),
+    tokens(once),
+  );
+};
+
+/* CLI format prints exactly what the editor's Pretty action prints. */
+let format_matches_editor = (~text, ~once) => {
+  let formatted =
+    Test_Editing.perform(AtOnce.zipper(text), [Format(Pretty)]);
+  String.equal(Printer.of_zipper(~holes="?", formatted), once);
 };
 
 let gen_multiline_program = {
   open QCheck.Gen;
   let body = {
     let* tail = oneof_list([" ", "\t", " \t "]);
-    let* blank = oneof_list(["", "  ", "\t"]);
-    let+ indent = oneof_list(["", "  ", "\t"]);
+    let* blank = oneof_list(["", "    ", "\t"]);
+    let+ indent = oneof_list(["", " ", "    ", "\t"]);
     "a" ++ tail ++ "\n" ++ blank ++ "\n" ++ indent ++ "b";
   };
+  let* margin = oneof_list([" ", "  ", "      "]);
   let* comment = body;
   let* label = body;
   let+ value = body;
-  "  #"
+  margin
+  ++ "#"
   ++ comment
   ++ "#  \n("
   ++ Token.label_quote(label)
@@ -210,6 +228,9 @@ let formatting_multiline =
       && (
         format_keeps_the_program(~text, ~once)
         || fails("format_keeps_the_program")
+      )
+      && (
+        format_matches_editor(~text, ~once) || fails("format_matches_editor")
       );
     },
   );

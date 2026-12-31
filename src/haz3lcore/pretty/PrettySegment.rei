@@ -32,25 +32,10 @@ let layout: (int, int, list((int, mode, doc))) => list(output);
 let try_layout: (~segment: 'a => Segment.t, 'a => 'a, 'a) => option('a);
 /* None when the proposed layout of unfinished code fails its reading
    or stability check. prettify keeps the original segment in that case. */
-/* By default continuation rows move with the opening # in the editor.
-   Source formatting keeps the comment text verbatim. */
 let try_prettify:
-  (
-    ~width: int=?,
-    ~settings: settings=?,
-    ~reindent_comments: bool=?,
-    Segment.t
-  ) =>
-  option(Segment.t);
+  (~width: int=?, ~settings: settings=?, Segment.t) => option(Segment.t);
 let is_compound_prefix: Piece.t => bool;
-let prettify:
-  (
-    ~width: int=?,
-    ~settings: settings=?,
-    ~reindent_comments: bool=?,
-    Segment.t
-  ) =>
-  Segment.t;
+let prettify: (~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
 type pretty = Segment.t;
 let p_just: Segment.t => pretty;
 let (let+): ('a, 'a => 'b) => 'b;

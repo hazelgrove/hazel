@@ -673,12 +673,12 @@ let tests = (
         printed(z),
       );
     }),
-    run("CLI format indents code but leaves comment text intact", () => {
+    run("CLI format moves continuation rows with their first row", () => {
       let input = "let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)";
       check(
         string,
-        "only the opening row moves",
-        "let f = fun x ->\n  # note one\n        note two #\n  x + 1 in\nf(1)",
+        "reindented",
+        "let f = fun x ->\n  # note one\n    note two #\n  x + 1 in\nf(1)",
         FormatSource.format(~implicit_hole="", ~width=80, input)
         |> Option.value_exn,
       );
