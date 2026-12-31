@@ -782,6 +782,7 @@ type diagram_arrow = { lineno : int; src_id : string; dst_id : string }
 type diagram = {
   start_line : int;
   labels : string list StringMap.t;
+  standalone : (int * string) list;
   arrows : diagram_arrow list;
 }
 
@@ -874,6 +875,7 @@ let extract_first_mermaid_diagram lines =
   else
     let labels = ref StringMap.empty in
     let arrows = ref [] in
+    let standalone = ref [] in
     List.iter
       (fun (lineno, line) ->
         let trimmed = String.trim line in
@@ -896,14 +898,20 @@ let extract_first_mermaid_diagram lines =
               if src_id <> "" && dst_id <> "" then
                 arrows := { lineno; src_id; dst_id } :: !arrows
           | None ->
-              if String.contains trimmed '[' then
-                let id, lbl = parse_node_token trimmed in
+              let id, lbl = parse_node_token trimmed in
+              if is_ident id then (
+                standalone := (lineno, id) :: !standalone;
                 Option.iter
                   (fun ls -> labels := StringMap.add id ls !labels)
-                  lbl)
+                  lbl))
       (List.rev !raw_lines);
     Some
-      { start_line = !start_line; labels = !labels; arrows = List.rev !arrows }
+      {
+        start_line = !start_line;
+        labels = !labels;
+        standalone = List.rev !standalone;
+        arrows = List.rev !arrows;
+      }
 
 (* ---------- Main checking logic ---------- *)
 
@@ -1339,24 +1347,24 @@ let check_repo root =
            in
            Hashtbl.replace adj a (StringSet.add b prev)
          in
+         let check_node lineno id =
+           let names = resolve id in
+           List.iter
+             (fun name ->
+               seen_nodes := StringSet.add name !seen_nodes;
+               if not (StringMap.mem name dune.nodes) then
+                 err overview lineno
+                   "unknown library `%s` in dependency diagram" name)
+             names;
+           names
+         in
+         List.iter
+           (fun (line, id) -> ignore (check_node line id))
+           diag.standalone;
          List.iter
            (fun { lineno; src_id; dst_id } ->
-             let srcs = resolve src_id in
-             let dsts = resolve dst_id in
-             List.iter
-               (fun s ->
-                 seen_nodes := StringSet.add s !seen_nodes;
-                 if not (StringMap.mem s dune.nodes) then
-                   err overview lineno
-                     "unknown library `%s` in dependency diagram" s)
-               srcs;
-             List.iter
-               (fun d ->
-                 seen_nodes := StringSet.add d !seen_nodes;
-                 if not (StringMap.mem d dune.nodes) then
-                   err overview lineno
-                     "unknown library `%s` in dependency diagram" d)
-               dsts;
+             let srcs = check_node lineno src_id in
+             let dsts = check_node lineno dst_id in
              List.iter
                (fun s ->
                  List.iter

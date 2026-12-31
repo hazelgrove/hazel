@@ -133,6 +133,29 @@ Explicit links can enter directories skipped by discovery, with exact case.
   [1]
   $ mv README.bak README.md
 
+Libraries without internal dependencies or users can stand alone.
+
+  $ cp docs/overview.md overview.md.bak
+  $ mkdir src/solo
+  $ echo '(library (name solo))' > src/solo/dune
+  $ sed '/flowchart LR/a\
+  >   solo
+  > ' overview.md.bak > docs/overview.md
+  $ echo '`src/solo`' >> docs/overview.md
+  $ ./check_docs.exe .
+  $ sed '/flowchart LR/a\
+  >   node["solo"]\
+  >   ghost
+  > ' overview.md.bak > docs/overview.md
+  $ echo '`src/solo`' >> docs/overview.md
+  $ ./check_docs.exe .
+  docs/overview.md:5: unknown library `ghost` in dependency diagram
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv overview.md.bak docs/overview.md
+  $ unlink src/solo/dune
+  $ rmdir src/solo
+
 A broken relative link and a broken heading anchor are reported with file and line.
 
   $ cat > README.md <<'EOF'
