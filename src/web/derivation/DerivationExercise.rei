@@ -16,6 +16,13 @@ module Abbr: {
 type abbr('a) = Abbr.p('a);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr_trees('a) = list(tree(abbr('a)));
+/* The goal tree follows the last tree of the assignment even if staff
+   add abbreviations. All other starter trees are numbered from the front. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type starter =
+  | GoalTree(Util.Tree.pos)
+  | EarlierTree(int, Util.Tree.pos);
+
 type p('code) = {
   id: Haz3lcore.Id.t,
   title: string,
@@ -30,6 +37,8 @@ type p('code) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 and deduction('code) = {
   jdmt: 'code,
+  [@sexp.option]
+  starter: option(starter),
   rule: option(Language.RuleImage.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -67,7 +76,7 @@ type spec = p(Haz3lcore.Zipper.t);
 type transitionary_spec = p(string);
 let farthest_pos: (pos, p('a)) => pos;
 let map: (p('a), 'a => 'b) => p('b);
-let mapi: (p('a), (pos, 'a) => 'b) => p('b);
+let mapi: (~assign_starters: bool=?, p('a), (pos, 'a) => 'b) => p('b);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Haz3lcore.Editor.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -121,6 +130,7 @@ let is_editable:
 module Saved: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deduction = {
+    starter: option(starter),
     [@sexp.option]
     jdmt: option(Haz3lcore.PersistentZipper.t),
     rule: option(Language.RuleImage.t),

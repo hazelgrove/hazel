@@ -40,7 +40,9 @@ let score_of_percent_zero = () => {
 /* The submission of an exercise left as it is */
 let untouched = (spec: Web.DerivationExercise.spec) =>
   Web.DerivationExercise.(
-    mapi(spec, pos => Editor.Model.mk(~root=root_of_pos(pos)))
+    mapi(~assign_starters=true, spec, pos =>
+      Editor.Model.mk(~root=root_of_pos(pos))
+    )
     |> persist(~spec)
   );
 

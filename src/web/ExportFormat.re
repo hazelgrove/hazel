@@ -1,7 +1,7 @@
 open Util;
 
 /* Bump this once for an incompatible change to any downloadable data. */
-let version = 1;
+let version = 2;
 
 let message = "This file was exported by a different version of Hazel and can't be imported.";
 exception Refused;

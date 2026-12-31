@@ -62,10 +62,10 @@ module ProofTree = {
          ~f=
            Tree.map(
              fun
-             | (Some(result), Abbr.Just({ rule, _ })) =>
+             | (Some(result), Abbr.Just(d)) =>
                Abbr.Just({
+                 ...d,
                  jdmt: conclusion_of_result(result),
-                 rule,
                })
              | (None, Abbr(i)) => Abbr(i)
              | _ =>
@@ -119,7 +119,7 @@ module VerifiedTree = {
           res: Pending(NoRule),
           rule: None,
         }
-      | Just({ rule: Some(rule), jdmt: concl }) =>
+      | Just({ rule: Some(rule), jdmt: concl, _ }) =>
         switch (RuleImage.to_rule(rule_set, rule)) {
         | None => {
             res: Pending(NotAvailable),

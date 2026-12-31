@@ -34,9 +34,9 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > const write = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
   > write("old.json", data);
   > write("wrong.json", {format: 0, data});
-  > write("old-exercise.json", {format: 1, data});
-  > const submission = answers => ({format: 1, data: {...data,
-  >   exercise: "((format 1)(data " + answers + "))"}});
+  > write("old-exercise.json", {format: 2, data});
+  > const submission = answers => ({format: 2, data: {...data,
+  >   exercise: "((format 2)(data " + answers + "))"}});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
   > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'

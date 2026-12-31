@@ -19,6 +19,7 @@ module Model: {
     (
       ~settings: 'a,
       ~instructor_mode: bool,
+      ~scratch_mode: bool=?,
       DerivationExercise.p(Haz3lcore.Zipper.t)
     ) =>
     t;

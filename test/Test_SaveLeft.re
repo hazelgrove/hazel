@@ -566,6 +566,7 @@ let corrections_are_seen =
         Node(
           Just({
             jdmt: "9",
+            starter: None,
             rule: None,
           }),
           [],
@@ -1449,6 +1450,7 @@ module ConversationLaw = {
 
 module ProofCorrections = {
   open DerivationExercise;
+  module M = DerivationExerciseMode.Model;
 
   let cases = {
     open QCheck;
@@ -1456,11 +1458,20 @@ module ProofCorrections = {
     pair(few(int_bound(9)), few(option(int_bound(9))));
   };
 
+  let goal: pos = Trees(0, Value);
+  let premise = (i): pos => Trees(0, Children(i, Value));
+  let cell = text => zipper_of_code(text, ~root=Drv(Exp));
+  let editor = text =>
+    Haz3lcore.Editor.Model.mk(~root=Drv(Exp), cell(text));
+  let put = (pos, text, eds) =>
+    put_main_editor(~selection=pos, eds, editor(text));
+
   let proof = (blank: transitionary_spec, extra, goal, premises) => {
     let tree = (jdmt, children): tree(abbr(deduction(string))) =>
       Node(
         Just({
           jdmt,
+          starter: None,
           rule: None,
         }),
         children,
@@ -1472,41 +1483,113 @@ module ProofCorrections = {
     };
   };
 
-  /* Added trees and student edits survive a correction while the goal
-     and every untouched premise take the corrected text. */
+  let write = (eds, edits, added) => {
+    let eds =
+      List.foldi(edits, ~init=eds, ~f=(i, eds, edit) =>
+        switch (edit) {
+        | None => eds
+        | Some(n) => put(premise(i), n == 0 ? "" : Int.to_string(n), eds)
+        }
+      );
+    /* Match the displaced starter exactly whenever there is one. */
+    let eds =
+      add_premise(eds, ~pos=goal, ~index=0) |> put(premise(0), "10");
+    List.foldi(added, ~init=eds, ~f=(i, eds, n) =>
+      add_abbr(eds, ~index=i) |> put(Trees(i, Value), Int.to_string(n))
+    );
+  };
+
+  let reload = (spec, model) => {
+    let work =
+      model
+      |> M.persist_exercise
+      |> students_part
+      |> Saved.sexp_of_t
+      |> Saved.t_of_sexp;
+    M.unpersist_exercise(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      work,
+      spec,
+    );
+  };
+
+  let open_proof = spec =>
+    M.of_spec(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      spec,
+    );
+
+  let contents = spec =>
+    positioned_editors(spec)
+    |> List.map(~f=((pos, z)) =>
+         (show_pos(pos), Haz3lcore.PersistentZipper.to_string(z))
+       );
+
+  /* A correction follows each untouched premise through insertions and
+     a second save, while new cells and edits keep their written text. */
   let corrected_proof = ((added, edits)) => {
     let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
-    let extra = List.map(added, ~f=Int.to_string);
-    let starter = i => Int.to_string(i + 10);
-    let corrected = i => Int.to_string(i + 20);
-    let premises = f => List.mapi(edits, ~f=(i, _) => f(i));
-    let answers = f =>
+    let premises = base =>
+      List.mapi(edits, ~f=(i, _) => Int.to_string(i + base));
+    let spec = transition(proof(blank, [], "1", premises(10)));
+    let start = open_proof(spec);
+    let work = {
+      ...start,
+      editors: write(start.editors, edits, added),
+    };
+    let current = transition(proof(blank, [], "8", premises(20)));
+    let after = reload(spec, work) |> reload(current);
+    let answers =
       List.mapi(edits, ~f=(i, edit) =>
         switch (edit) {
-        | None => f(i)
+        | None => Int.to_string(i + 20)
         | Some(0) => ""
         | Some(n) => Int.to_string(n)
         }
       );
-    let spec = transition(proof(blank, [], "1", premises(starter)));
-    let work =
-      transition(proof(blank, extra, "1", answers(starter)))
-      |> mapi(_, pos => Haz3lcore.Editor.Model.mk(~root=root_of_pos(pos)))
-      |> persist(~spec)
-      |> students_part;
-    let current = transition(proof(blank, [], "8", premises(corrected)));
-    let text = map(_, Haz3lcore.PersistentZipper.to_string);
+    let extra = List.map(added, ~f=Int.to_string);
+    let expected = transition(proof(blank, extra, "8", ["10", ...answers]));
     check(
-      testable(pp_transitionary_spec, Poly.equal),
+      list(pair(string, string)),
       "corrected_proof",
-      text(transition(proof(blank, extra, "8", answers(corrected)))),
-      text(unpersist(work, ~spec=current)),
+      contents(expected),
+      contents(map(after.editors, e => e.state.zipper)),
     );
     true;
   };
+
+  /* Lifting a starter into an abbreviation moves it. Inlining the
+     abbreviation makes a separate copy with the student's current text. */
+  let copied_premise = () => {
+    let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
+    let spec = transition(proof(blank, [], "1", ["2"]));
+    let start = open_proof(spec);
+    let editors =
+      start.editors
+      |> pop_premise(~pos=premise(0))
+      |> push_premise(~pos=Trees(1, Children(0, Value)));
+    let after =
+      reload(
+        transition(proof(blank, [], "3", ["4"])),
+        {
+          ...start,
+          editors,
+        },
+      );
+    let expected = transition(proof(blank, ["4"], "3", ["2"]));
+    check(
+      list(pair(string, string)),
+      "copied_premise",
+      contents(expected),
+      contents(map(after.editors, e => e.state.zipper)),
+    );
+  };
+
   let tests =
     QuickAndSlow.law(
-      ~quick=6,
+      ~quick=4,
       ~count=200,
       "corrected_proof",
       cases,
@@ -1754,7 +1837,12 @@ let incompatible_entry =
       ~f=data => {
         HazelDB.kv_save(key, data);
         check(entry, "use the assignment", original, load());
-        check(option(string), "no migration on load", Some(data), HazelDB.kv_get(key));
+        check(
+          option(string),
+          "no migration on load",
+          Some(data),
+          HazelDB.kv_get(key),
+        );
       },
     );
   });
@@ -1938,6 +2026,7 @@ let tests = (
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
+  @ [quick("copied premise", ProofCorrections.copied_premise)]
   @ ProofCorrections.tests
   @ Corrections.tests
   @ Law.tests
