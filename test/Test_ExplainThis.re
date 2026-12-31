@@ -2063,12 +2063,7 @@ let broken_expression = () => {
   let info =
     info_map_of("let x = 1 2 in x")
     |> Id.Map.data
-    |> List.find_exn(~f=i =>
-         switch (Info.cls_of(i)) {
-         | Exp(MultiHole) => true
-         | _ => false
-         }
-       );
+    |> List.find_exn(~f=i => Cls.equal(Info.cls_of(i), Exp(MultiHole)));
   let message = Option.value_exn(doc_of(~docs, info)).explanation;
   List.iter(["expression", "operator", "delimiter"], ~f=substring =>
     Alcotest.(check(bool))(
