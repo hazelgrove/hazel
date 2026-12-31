@@ -115,8 +115,14 @@ let compares_modules = (e: Exp.t) => {
     | _ => false
     };
   switch (e.term) {
-  | BinOp(Poly(Equals | NotEquals), left, right) =>
-    !atom(left) && !atom(right)
+  | BinOp(op, left, right) =>
+    switch (Operators.semantics_of_bin_op(op)) {
+    | DefinedPoly(_) => !atom(left) && !atom(right)
+    | Defined(_)
+    | Undefined(_) => false
+    }
+  /* Only binary operators dispatch to poly_equal. The traversal checks
+     each subexpression separately, including inside library definitions. */
   | _ => false
   };
 };
