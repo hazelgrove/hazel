@@ -196,9 +196,8 @@ let parse = (text): Zipper.t =>
 
 let parsed = Array.map(programs, ~f=((_, program)) => lazy(parse(program)));
 
-let start = (program: int): session => {
+let open_program = z => {
   let m = Lazy.force(base);
-  let z = Lazy.force(parsed[program]);
   let cell = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
   let editors =
     editors_of(
@@ -211,8 +210,12 @@ let start = (program: int): session => {
       editors,
     },
   };
+  calculate(~is_edited=true, m);
+};
+
+let start = (program: int): session => {
   {
-    now: calculate(~is_edited=true, m),
+    now: open_program(Lazy.force(parsed[program])),
     clipboard: "",
     undo: [],
     redo: [],
@@ -623,7 +626,10 @@ let rec finished = (seg: Segment.t): bool =>
 let law_reread = (m: History.Model.t) =>
   if (finished(segment(zipper(m)))) {
     let z = zipper(m);
-    let (x, y) = (splice_texts(z), splice_texts(parse(text(z))));
+    /* Livelit splices are chosen by the model type. Reopen the printed
+       text in a fresh editor, just as we opened the original program. */
+    let reopened = text(z) |> parse |> open_program |> zipper;
+    let (x, y) = (splice_texts(z), splice_texts(reopened));
     /* code that would run into what is beside it comes back in parentheses */
     let same = (x, y) =>
       String.equal(x, y) || String.equal("(" ++ x ++ ")", y);
