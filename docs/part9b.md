@@ -39,3 +39,24 @@ The dimensions on the outer Div use the same block sizing as the games.
 
 With Playwright and Chromium installed, run `node scripts/tree-smoke.cjs`
 against the local server, or pass a deployed branch URL with a trailing slash.
+
+## Editing the specimen
+
+Scroll up in Scratch. Change `leaf_count` from 137 to 138. The label should
+become 138 leaves and 828 root tips. The initial seed, spread, trunk radius
+and blade length are also editable. Use positive counts and spread. The
+sample targets a few hundred leaves at most. Larger scenes can exceed the
+editor's JIT time limit or the renderer's geometry budget.
+
+The Hazel tests above the definition check the allocation across twelve
+branches, minimum split, speed limits and the camera state transitions.
+The recursive `fork` in the view emits a stream of drawing commands. Push
+and pop save and restore a point for branching. The browser binding batches
+the resulting tubes and blades into indexed meshes. The labels count
+rendered terminals. Editing a command stream replaces the meshes but keeps
+the camera unless the initial camera parameters themselves change.
+
+The JS monad's `pure` returns the initial model and the result of each
+action. Hazel's view uses `Pure` because JS effects are restricted to init
+and update. To check which code compiled, inspect `globalThis.hazelJit` in
+the browser console. The smoke test checks both compiled views and updates.

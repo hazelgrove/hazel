@@ -4,7 +4,7 @@ import {
   Scene, Vector3, BufferGeometry, WebGLRenderer
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { grow } from "./plant.mjs";
+import { draw as geometry } from "./plant.mjs";
 
 export function mount(root) {
   const renderer = new WebGLRenderer({ alpha: true, antialias: true });
@@ -15,9 +15,9 @@ export function mount(root) {
   root.append(canvas);
   const scene = new Scene();
   const camera = new PerspectiveCamera(34, 1, 0.1, 90);
-  camera.position.set(6, 2.7, 15.5);
+
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(0, 1.05, 0);
+
   controls.minDistance = 2;
   controls.maxDistance = 36;
   controls.update();
@@ -27,9 +27,9 @@ export function mount(root) {
     canvas.addEventListener(event, e => e.stopPropagation());
   }
 
-  const { wood, foliage, leaves, tips } = grow();
+  let drawing;
   const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.9 });
-  scene.add(new Mesh(wood, material), new Mesh(foliage, material));
+
   const sun = new DirectionalLight(0xfff1cb, 2.25);
   sun.position.set(-5, 9, 4);
   const rim = new DirectionalLight(0xffdb99, 1.5);
@@ -38,7 +38,7 @@ export function mount(root) {
 
   const circle = Array.from({ length: 128 }, (_, i) => {
     const a = i * Math.PI / 64;
-    return new Vector3(2.9 * Math.cos(a), 0, 2.9 * Math.sin(a));
+    return new Vector3(Math.cos(a), 0, Math.sin(a));
   });
   const ring = new LineLoop(new BufferGeometry().setFromPoints(circle),
     new LineBasicMaterial({ color: 0x7c8c78, transparent: true, opacity: 0.52 }));
@@ -46,7 +46,32 @@ export function mount(root) {
 
   const label = document.createElement("span");
   label.style.cssText = "position:absolute;bottom:12px;left:16px;font:12px system-ui;color:#425747;pointer-events:none";
-  label.textContent = leaves + " leaves   ·   " + tips + " root tips";
+  function clearDrawing() {
+    for (const mesh of drawing?.meshes ?? []) {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+    }
+  }
+  function redraw(source) {
+    if (!source || source === drawing?.source) return;
+    try {
+      const { wood, foliage, leaves, tips, camera: pose, ring: radius } = geometry(source);
+      if (!drawing || pose.some((v, i) => v !== drawing.pose[i])) {
+        camera.position.set(...pose.slice(0, 3));
+        controls.target.set(0, pose[3], 0);
+        controls.update();
+        controls.saveState();
+      }
+      clearDrawing();
+      drawing = { source, pose, meshes: [new Mesh(wood, material), new Mesh(foliage, material)] };
+      scene.add(...drawing.meshes);
+      ring.scale.setScalar(radius);
+      label.textContent = leaves + " leaves · " + tips + " root tips";
+    } catch {
+      label.textContent = "Invalid scene";
+      if (drawing) drawing.source = null;
+    }
+  }
   const hint = document.createElement("span");
   hint.style.cssText = label.style.cssText + ";left:auto;right:16px";
   hint.textContent = "Drag to orbit · Scroll to zoom";
@@ -84,7 +109,8 @@ export function mount(root) {
   });
   observer.observe(root.host);
   return {
-    update(rpm, reset) {
+    update(rpm, reset, source) {
+      redraw(source);
       if (home !== undefined && reset !== home) controls.reset();
       home = reset;
       controls.autoRotate = rpm > 0;
@@ -98,8 +124,7 @@ export function mount(root) {
       resize.disconnect();
       observer.disconnect();
       controls.dispose();
-      wood.dispose();
-      foliage.dispose();
+      clearDrawing();
       material.dispose();
       ring.geometry.dispose();
       ring.material.dispose();

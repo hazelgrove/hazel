@@ -1,28 +1,100 @@
 # Part 9-B   /   Tree study #
+let leaf_count = 137 in
+test leaf_count > 0 end;
+let root_count = leaf_count * 6 in
+let quota = fun (total : Int, i : Int) ->
+  total / 12 + (if i < int_mod(total, 12) then 1 else 0) in
+let split = fun (count : Int, jitter : Int) ->
+  (count * (360 + jitter) + 500) / 1000 in
+let speed = fun rpm : Int -> if rpm < 1 then 1 else if rpm > 8 then 8 else rpm in
+
+# Contracts for the generator and the camera #
+let total : (Int, Int) -> Int = fun (n, i) ->
+  if i == 12 then 0 else quota(n, i) + total(n, i + 1) in
+test total(leaf_count, 0) == leaf_count end;
+test total(root_count, 0) == 6 * leaf_count end;
+test split(2, 0) == 1 end;
+test split(2, 279) == 1 end;
+test speed(0) == 1 end;
+test speed(9) == 8 end;
+test speed(3) == 3 end;
+
+type OrbitAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera in
+type Camera = (moving = Bool, rpm = Int, home = Int) in
+let initial : Camera = (moving = true, rpm = 2, home = 0) in
+let step = fun (m : Camera, a : OrbitAction) ->
+  case a
+  | StartOrbit => (moving = true, rpm = m.rpm, home = m.home)
+  | PauseOrbit => (moving = false, rpm = m.rpm, home = m.home)
+  | Slower => (moving = m.moving, rpm = speed(m.rpm - 1), home = m.home)
+  | Faster => (moving = m.moving, rpm = speed(m.rpm + 1), home = m.home)
+  | ResetCamera => (moving = m.moving, rpm = m.rpm, home = m.home + 1)
+  end in
+let paused = step(initial, PauseOrbit) in
+test paused.moving == false end;
+test step(paused, StartOrbit) == initial end;
+test step(paused, Faster) == (moving = false, rpm = 3, home = 0) end;
+test step(step(initial, Slower), Slower).rpm == 1 end;
+test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1) end;
+
 let ^tree = {
-  type Model = (moving = Bool, rpm = Int, home = Int);
-  type Action = Int;
+  type Model = Camera;
+  type Action = OrbitAction;
   type Expansion = Model;
-  let init = pure((moving = true, rpm = 2, home = 0));
-  let update = fun m : Model -> fun a : Action ->
-    let state = obj(m) in
-    let change =
-      if a == 0 then set(field(state, "moving"), if m.moving then false else true)
-      else if a == 2 then set(field(state, "home"), m.home + 1)
-      else set(field(state, "rpm"), m.rpm + a)
-    in bind(change, fun _ -> fields(state));
+  # The scene is a sequence of drawing commands. Lengths are in millimetres, angles in milliradians. #
+  let seed = 137;
+  let spread = 840;
+  let trunk_radius = 270;
+  let leaf_length = 380;
+  let number = fun n : Int -> " " ++ string_of_int(n);
+  let noise = fun (i : Int, limit : Int) ->
+    int_mod(int_mod((i * 16807 + seed) * 48271, 2147483647), limit);
+  let fork : (Int, Int, Int, Int, Int, Bool) -> String =
+    fun (id, count, angle, slope, length, root) ->
+    if count < 1 then "" else
+    let thickness = if root then 9 else 18 in
+    let radius = int_of_float(float_of_int(thickness) *. (float_of_int(count) **. 0.59)) in
+    let taper = if count == 1 then 2 else radius * 73 / 100 in
+    let bend = if root then 115 else 0 - 90 in
+    let color = if root then "966039" else "795031" in
+    let tube = ";tube " ++ color ++ number(angle) ++ number(slope) ++ number(length)
+      ++ number(radius) ++ number(taper) ++ number(bend) ++ number(if count > 10 then 9 else 5) in
+    if count == 1 then tube ++
+      (if root then ";tip" else ";blade" ++ number(leaf_length + noise(id, 280)) ++ number(72 + noise(id, 38)))
+    else
+      let left = split(count, noise(id, 280)) in
+      let child = fun (k : Int, n : Int, side : Int) ->
+        let a = angle + side * (280 + noise(k, spread)) in
+        let pitch = if root then 0 - 280 - noise(k + 31, 1600) else 120 + noise(k + 31, 1450) in
+        fork(k, n, a, pitch, length * (660 + noise(k + 57, 220)) / 1000, root)
+      in tube ++ ";push" ++ child(id * 2, left, 0 - 1) ++ ";pop" ++ child(id * 2 + 1, count - left, 1);
+  let whorl : Int -> String = fun i ->
+    if i == 12 then "" else
+    let angle = i * 2400 in
+    let height = 7 + (i * 17 + 5) / 11 in
+    let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(i, 580) in
+    ";move" ++ number(height)
+      ++ fork(i + 32, quota(leaf_count, i), angle, 480 + i * 100, 1120 - i * 54, false)
+      ++ ";move 0" ++ fork(i + 48, quota(root_count, i), angle, pitch, 760 + noise(i, 280), true)
+      ++ whorl(i + 1);
+  let scene = fun _ ->
+    "camera 6000 2700 16200 1050;ring 2900;stem 795031" ++ number(trunk_radius)
+      ++ " 36 24 160 120 70" ++ whorl(0);
+  let init = pure(initial);
+  let update = fun m : Model -> fun a : Action -> pure(step(m, a));
   let view = fun m : Model ->
     Pure(Div([Class("tree-study"), Width("50ch"), Height("24lh")], [
       Node("hazel-tree", [
+        Data("scene", scene(())),
         Data("rpm", if m.moving then string_of_int(m.rpm) else "0"),
         Data("home", string_of_int(m.home))
       ], []),
       Div([Class("tree-controls")], [
-        Button([OnClick(0)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
-        Button([OnClick(0 - 1), Disabled(m.rpm == 1)], [Text("Slower")]),
+        Button([OnClick(if m.moving then PauseOrbit else StartOrbit)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
+        Button([OnClick(Slower), Disabled(m.rpm == 1)], [Text("Slower")]),
         Span([], [Text(string_of_int(m.rpm) ++ " rpm")]),
-        Button([OnClick(1), Disabled(m.rpm == 8)], [Text("Faster")]),
-        Button([OnClick(2)], [Text("Reset camera")])
+        Button([OnClick(Faster), Disabled(m.rpm == 8)], [Text("Faster")]),
+        Button([OnClick(ResetCamera)], [Text("Reset camera")])
       ])
     ]));
   let expand = fun m : Model -> m

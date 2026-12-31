@@ -27,7 +27,8 @@ function surface() {
   };
 }
 
-export function grow() {
+export function draw(source) {
+  if (source.length > 500000) throw new Error("Scene too large");
   // Repeatable branching keeps the specimen stable across edits and reloads.
   let seed = 137;
   const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -35,9 +36,9 @@ export function grow() {
   let leaves = 0, tips = 0;
 
   // Carry a ring frame along the branch so ridges run lengthwise.
-  function limb(points, r0, r1, root) {
+  function limb(points, r0, r1, rgb) {
     const sides = r0 > 0.09 ? 18 : r0 > 0.024 ? 9 : 5;
-    const bark = new Color(root ? 0x966039 : 0x795031).multiplyScalar(0.76 + random() * 0.42);
+    const bark = new Color(rgb).multiplyScalar(0.76 + random() * 0.42);
     const ridges = Array.from({length: sides}, () => random());
     let axis = new Vector3(1, 0, 0);
     for (let i = 0; i < points.length; i++) {
@@ -62,13 +63,12 @@ export function grow() {
     }
   }
 
-  function leaf(base, heading) {
+  function leaf(base, heading, length, hue) {
     leaves++;
-    const length = 0.38 + random() * 0.28;
     const blade = heading.clone().addScaledVector(Y, random() - 0.65).normalize();
     const side = blade.clone().cross(Y).normalize().applyAxisAngle(blade, (random() - 0.5) * 2.6);
     const normal = side.clone().cross(blade);
-    const green = new Color().setHSL(0.2 + random() * 0.105, 0.55, 0.105 + random() * 0.135);
+    const green = new Color().setHSL(hue, 0.55, 0.105 + random() * 0.135);
     for (let i = 0; i <= 8; i++) {
       const t = i / 8;
       const width = length * 0.29 * Math.sin(Math.PI * t) ** 0.8;
@@ -84,47 +84,70 @@ export function grow() {
     }
   }
 
-  // Split an integer quota between children. Only terminal shoots carry a
-  // leaf, and only terminal roots count as tips.
-  function fork(base, angle, slope, length, count, root) {
-    const radius = n => (root ? 0.009 : 0.018) * n ** 0.59;
-    const direction = radial(angle, slope).normalize();
-    const points = [base];
-    const segments = count > 10 ? 9 : 5;
-    for (let i = 1; i <= segments; i++) {
-      const t = i / segments;
-      const bend = Math.sin(Math.PI * t) * (root ? 0.115 : -0.09);
-      const p = base.clone().addScaledVector(direction, t * length)
-        .addScaledVector(Y, length * (bend + (random() - 0.5) * 0.065))
-        .addScaledVector(radial(angle + Math.PI / 2, 0), length * (random() - 0.5) * 0.12);
-      if (root) p.y = Math.min(p.y, base.y - length * t * 0.16);
-      points.push(p);
-    }
-    const end = points.at(-1);
-    limb(points, radius(count), count === 1 ? 0.002 : radius(count) * 0.73, root);
-    if (count === 1) {
-      if (root) tips++;
-      else leaf(end, direction);
-      return;
-    }
-    const left = Math.round(count * (0.36 + 0.28 * random()));
-    for (const sign of [-1, 1]) {
-      const lateral = sign * (0.28 + 0.84 * random());
-      const pitch = root ? -0.28 - random() * 1.6 : 0.12 + random() * 1.45;
-      fork(end, angle + lateral, pitch, length * (0.66 + random() * 0.22),
-        sign < 0 ? left : count - left, root);
+  // Only draw the primitives supplied by Hazel. Push and pop preserve the
+  // current point, just like a turtle graphics stack.
+  let anchors = [], cursor, heading, camera, ring;
+  const stack = [];
+  const bad = () => { throw new Error("Invalid scene command"); };
+  let budget = 24000;
+  for (const command of source.split(";")) {
+    const [op, ...args] = command.trim().split(/\s+/);
+    const color = () => {
+      const hex = args.shift();
+      if (!/^[0-9a-f]{6}$/i.test(hex)) bad();
+      return parseInt(hex, 16);
+    };
+    const values = count => {
+      const numbers = args.map(Number);
+      if (args.length !== count || numbers.some(n => !Number.isFinite(n) || Math.abs(n) > 1e6)) bad();
+      return numbers;
+    };
+    if (--budget < 0) bad();
+    switch (op) {
+      case "camera": camera = values(4).map(v => v / 1000); break;
+      case "ring": ring = values(1)[0] / 1000; break;
+      case "stem": {
+        const rgb = color();
+        const [r0, r1, n, dy, dx, dz] = values(6);
+        if (!Number.isInteger(n) || n < 1 || (budget -= n) < 0) bad();
+        anchors = Array.from({length: n + 1}, (_, i) =>
+          new Vector3(dx * Math.sin(i / 4), i * dy, dz * Math.sin(i / 2.4)).multiplyScalar(0.001));
+        limb(anchors, r0 / 1000, r1 / 1000, rgb);
+        break;
+      }
+      case "move": cursor = anchors[values(1)[0]]; break;
+      case "push": stack.push([cursor, heading]); break;
+      case "pop": [cursor, heading] = stack.pop() ?? bad(); break;
+      case "tip": tips++; break;
+      case "blade": {
+        const [length, hue] = values(2);
+        leaf(cursor, heading, length / 1000, hue / 360);
+        break;
+      }
+      case "tube": {
+        const rgb = color();
+        const [azimuth, pitch, size, r0, r1, bend, n] = values(7);
+        if (!Number.isInteger(n) || n < 1 || (budget -= n) < 0) bad();
+        const angle = azimuth / 1000;
+        const length = size / 1000;
+        heading = radial(angle, pitch / 1000).normalize();
+        const points = [cursor];
+        for (let i = 1; i <= n; i++) {
+          const t = i / n;
+          const bow = Math.sin(Math.PI * t) * bend / 1000;
+          const p = cursor.clone().addScaledVector(heading, t * length)
+            .addScaledVector(Y, length * (bow + (random() - 0.5) * 0.065))
+            .addScaledVector(radial(angle + Math.PI / 2, 0), length * (random() - 0.5) * 0.12);
+          if (pitch < 0) p.y = Math.min(p.y, cursor.y - length * t * 0.16);
+          points.push(p);
+        }
+        limb(points, r0 / 1000, r1 / 1000, rgb);
+        cursor = points.at(-1);
+        break;
+      }
+      default: bad();
     }
   }
-
-  const trunk = Array.from({length: 25}, (_, i) =>
-    new Vector3(0.12 * Math.sin(i / 4), i * 0.16, 0.07 * Math.sin(i / 2.4)));
-  limb(trunk, 0.27, 0.036, false);
-  for (let i = 0; i < 12; i++) {
-    const angle = i * 2.39996;
-    const height = Math.round(7 + i * 17 / 11);
-    fork(trunk[height], angle, 0.48 + i * 0.1, 1.12 - i * 0.054, i < 5 ? 12 : 11, false);
-    fork(trunk[0], angle, i % 3 === 0 ? -2.3 : -0.32 - random() * 0.58,
-      0.76 + random() * 0.28, i < 6 ? 69 : 68, true);
-  }
-  return { wood: wood.finish(), foliage: foliage.finish(), leaves, tips };
+  if (stack.length || !camera || !ring) bad();
+  return { wood: wood.finish(), foliage: foliage.finish(), leaves, tips, camera, ring };
 }
