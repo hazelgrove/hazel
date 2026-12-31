@@ -945,6 +945,7 @@ let compares = (~equal=true, src) => {
   switch (Test_Evaluator_Prelude.evaluate(elab).term) {
   | Atom(Bool(b)) when Bool.equal(b, equal) => true
   | BinOp(Poly(Equals), _, _) => false
+  /* Only the expected Boolean or the suspended equality satisfies the law. */
   | _ => QCheck.Test.fail_reportf("unexpected comparison result: %s", src)
   };
 };
