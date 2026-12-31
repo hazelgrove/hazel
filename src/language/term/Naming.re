@@ -119,7 +119,8 @@ let definitions_in =
                       (member, Typ.temp(Var(name))),
                       ...own,
                     ]
-                  | _ => own
+                  | Some(Binder(_) | Builtin | PathRoot(_))
+                  | None => own
                   }
                 | None => own
                 };
