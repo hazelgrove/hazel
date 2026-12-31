@@ -2312,7 +2312,12 @@ module ModuleBindingWrittenTypes = {
           };
         let ctx = info.ctx;
         let embedded = ty => Typ.normalize(ctx, ty) |> Typ.erase_hidden(ctx);
-        let resolved = embedded(info.ty);
+        /* A type family written where a type belongs, as in `[abs a -> Int]`,
+           is not the type of any value: statics and elaboration read `?`. */
+        let resolved =
+          info.ty
+          |> Kinding.erase_kind_errors(~known=Statics.Map.kind_of(m_user), ctx)
+          |> embedded;
         /* Elaboration writes out the implicit `poly` that the annotation's
            unbound type variables stand for. A written one has to match. */
         let rec same = (ty: Typ.t) =>
@@ -2323,23 +2328,10 @@ module ModuleBindingWrittenTypes = {
             | None => false
             }
           );
-        let keeps = (ty: Typ.t) =>
-          switch (resolved.term) {
-          /* A type family written where a type belongs, as `abs a -> Int` or
-             `?(Int)`, is not the type of any value and elaborates to `?`. */
-          | TypAbs(_) =>
-            switch (ty.term) {
-            | Unknown(_) => true
-            /* Nothing else stands for a refused annotation. */
-            | _ => false
-            }
-          /* `abs` is the only form of a type family. */
-          | _ => same(ty)
-          };
         let kept =
           List.filter(actual, ~f=((other, _)) => equal(annotation, other));
         !List.is_empty(kept)
-        && List.for_all(kept, ~f=((_, ty)) => keeps(ty))
+        && List.for_all(kept, ~f=((_, ty)) => same(ty))
           ? None : Some(annotation);
       },
     );
@@ -2474,15 +2466,19 @@ module ModuleBindingWrittenTypes = {
   let statics_and_elab = e =>
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
-  /* Each functor has a parameter annotation. The first also has a result
-     annotation, which has a different home in the elaborated term. */
-  let functor_annotations =
+  /* Each module function has a parameter annotation. The first also has a
+     result annotation, which has a different home in the elaborated term. */
+  let fixed_annotations =
     test_case(
-      "Functor parameters and results keep their annotations", `Quick, () =>
+      "Parameters, results and ill-kinded types keep their annotations",
+      `Quick,
+      () =>
       List.iter(
         [
           (2, "module F(x : Int) : { let y : Int } = { let y = x } in F"),
           (1, "module F(X : { type T; let x : T }) = X in F"),
+          (1, "module M = { let x : (abs a -> Int) = 1 } in M"),
+          (1, "module M = { let x : [abs a -> Int] = [] } in M"),
         ],
         ~f=((count, source)) => {
           let e = parse_exp(source);
@@ -2811,7 +2807,7 @@ let tests = (
     test_sealed_value_reads_back_without_capture,
   ]
   @ [
-    ModuleBindingWrittenTypes.functor_annotations,
+    ModuleBindingWrittenTypes.fixed_annotations,
     ModuleBindingWrittenTypes.lost_result_type,
   ]
   @ ModuleBindingWrittenTypes.laws
