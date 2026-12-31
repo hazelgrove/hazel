@@ -311,8 +311,8 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
       List.exists(entries, ~f=entry =>
         var_mention(name, TupleEntry.value(entry))
       )
-  | Test(_) => false
-  | HintedTest(_) => false
+  | Test(u)
+  | HintedTest(u, _) => !var_mention(name, u)
   | TyAlias(_, _, u)
   | Use(_, u)
   | Asc(u, _)
