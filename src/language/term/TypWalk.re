@@ -364,8 +364,14 @@ let free_vars_by =
   let in_known = ObjectTable.create();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
+  /* Asking about a module's parts alone contributes no names of
+     its own. Keep the list already collected for those parts. */
   let union = (xs, ys) =>
-    List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
+    switch (xs, ys) {
+    | ([], _) => ys
+    | (_, []) => xs
+    | _ => xs @ without(List.map(xs, ~f=var_of), ys)
+    };
   let rec of_parts = (ty: t): list('x) =>
     of_types(types_only ? types_in(ty) : parts(ty))
   and of_types = (tys: list(t)): list('x) =>

@@ -5349,10 +5349,13 @@ and uexp_to_info_map_core =
             ~marks=f.marks,
             /* Show the binding's type as written when it is the type
                assigned here. A signature can give a hole more information
-               or supply the recovery type after a mismatch. */
+               or supply the recovery type after a mismatch. If both
+               choices are the same object, avoid comparing the whole
+               signature again at every enclosing module. */
             ~ty=
               Some(
                 !only_type
+                && !phys_equal(b.own_ty, f.p_ana.ty)
                 && Typ.equal_up_to_aliases(ctx, b.own_ty, f.p_ana.ty)
                   ? b.own_ty : f.p_ana.ty,
               ),
