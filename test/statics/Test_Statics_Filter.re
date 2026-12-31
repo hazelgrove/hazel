@@ -23,6 +23,7 @@ let filter_preserves_type = (name, src) =>
       let body =
         switch (Exp.term_of(exp)) {
         | Filter(_, body) => body
+        /* Only a filter supplies the body whose type this test compares. */
         | _ => Alcotest.fail("expected a filter expression")
         };
       switch (
@@ -36,7 +37,9 @@ let filter_preserves_type = (name, src) =>
           body_ty,
           filter_ty,
         )
-      | _ => Alcotest.fail("missing type info for filter or body")
+      | (None, _)
+      | (Some(_), None) =>
+        Alcotest.fail("missing type info for filter or body")
       };
     },
   );
@@ -59,6 +62,8 @@ let filters_of = (e: Exp.t): list(TermBase.stepper_filter_kind_t) => {
         (cont, e) => {
           switch (Exp.term_of(e)) {
           | Filter(kind, _) => found := [kind, ...found^]
+          /* Only Filter nodes have filter kinds. All nodes are still
+             traversed. */
           | _ => ()
           };
           cont(e);
@@ -101,6 +106,22 @@ let tests = (
   "Statics.Filter",
   [
     no_static_errors(
+      "a filtered result keeps its implicit type parameter",
+      "let f = fun x -> debug hide($e) in (x : a) in f@<Int>(1)",
+    ),
+    no_static_errors(
+      "a filtered definition keeps its implicit type parameter",
+      "let id = debug hide($e) in fun (x : a) -> x in id@<Int>(1)",
+    ),
+    no_static_errors(
+      "a filtered function binds its recursive name",
+      "let f = debug hide($e) in fun n -> if n < 1 then 1 else n * f(n-1) in f(3)",
+    ),
+    no_static_errors(
+      "a recursive function projected from a filtered tuple",
+      "let f = (debug hide($e) in (a=fun n -> f(n), b=1)).a in 0",
+    ),
+    no_static_errors(
       "a written signature can hide members through a filter",
       "let w = {let x=1} in ((debug hide($e) in w) : {})",
     ),
@@ -110,6 +131,23 @@ let tests = (
     info_map_preserves_ids(
       "folded filter ids",
       "debug ^^fold(^^fold(hide)($e)) in 1+2",
+    ),
+    test_case(
+      "only the wildcard name is marked in a function header", `Quick, () =>
+      List.iter(["let $v(x) = x in 0", "let $e(x)(y) = x in 0"], ~f=src => {
+        let exp = parse_exp(src);
+        let name = switch (exp.term) {
+        | Let(header, _, _) => SugaredLet.binder(header)
+        /* This fixture needs a written function header. */
+        | _ => fail(src)
+        };
+        switch (errors(statics(exp))) {
+        | [(id, [WildcardOutsidePattern])] =>
+          check(bool, src, true, Id.equal(id, Pat.rep_id(name)))
+        /* No argument list or other token may get a mark. */
+        | _ => fail("expected only the wildcard binder error: " ++ src)
+        };
+      })
     ),
     test_case("wildcard spellings cannot bind variables", `Quick, () =>
       List.iter(["let $e = 1 in 0", "fun $v -> 0"], ~f=src =>
@@ -212,11 +250,15 @@ let tests = (
             switch (Exp.term_of(lhs), Exp.term_of(rhs)) {
             | (Wildcard(AnyExp), Atom(Int(n))) =>
               Bigint.equal(n, Bigint.of_int(1))
+            /* This fixture specifically demands an expression wildcard
+               followed by the integer one. */
             | _ => false
             },
           )
+        /* Only integer addition is the operator written by this fixture. */
         | _ => Alcotest.fail("expected the pattern $e + 1")
         }
+      /* The source contains exactly one direct call that must resolve. */
       | _ => Alcotest.fail("expected one resolved filter")
       }
     ),
@@ -291,6 +333,8 @@ let tests = (
         let cond_id =
           switch (e.term) {
           | Filter(Unresolved(cond), _) => Exp.rep_id(cond)
+          /* Only an unresolved filter provides the original condition ID for
+             the diagnostic. */
           | _ => Alcotest.fail("expected Unresolved filter")
           };
         let errs = errors(info_map);

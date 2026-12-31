@@ -80,6 +80,7 @@ let bump = ((act, level), (candidate, candidate_level)) =>
 let lookup =
     (env, flt: FilterEnvironment.t, exp, s: State.t)
     : (State.t, option((FilterAction.action, int))) => {
+  let depth = List.length(flt);
   let rec scan = (flt: FilterEnvironment.t, level, s: State.t) =>
     switch (flt) {
     | [] => (s, None)
@@ -105,25 +106,15 @@ let lookup =
               ...s,
               ins_lvl: level,
             },
-            Some((f_act, level)),
+            Some((f_act, depth - level)),
           )
         };
       } else {
         scan(rest, level - 1, s);
       }
     };
-  scan(flt, List.length(flt), s);
+  scan(flt, depth, s);
 };
-
-/* Coverage, not the winning action, determines whether an existing
-   residue remains around its body. Preserve its original syntax ids. */
-let keep = (ins_lvl, (act, level), ids, ctx): EvalCtx.t =>
-  level <= ins_lvl
-    ? ctx
-    : Term({
-        term: Filter(Residue(act, level), ctx),
-        ids,
-      });
 
 let matches = (env, x: EvalObj.t) => {
   let complete_filter = equal_step_kind(x.knd, CompleteFilter);
@@ -136,7 +127,11 @@ let matches = (env, x: EvalObj.t) => {
       /* Cleanup itself is always hidden by should_hide_step_kind. Only
          ancestors can acquire residues on the way to this leaf. */
       | Mark when complete_filter => (s, None)
+      /* With no active patterns lookup cannot add a residue or change
+         visibility, regardless of the frame. */
       | _ when List.is_empty(flt) => (s, None)
+      /* After excluding filter wrappers and cleanup, each ancestor including
+         the redex itself is a candidate. */
       | _ => lookup(env, flt, EvalCtx.compose(ctx, exp), s)
       };
     let map = ((s, ctx), f) => (s, f(ctx));
@@ -161,7 +156,10 @@ let matches = (env, x: EvalObj.t) => {
           let flt = [(flt', env), ...flt];
           let+ ctx = walk(env, flt, ctx, exp, s);
           Filter(Filter(flt'), ctx) |> rewrap;
-        | Filter(Residue(act, level), ctx) =>
+        | Filter(Residue(act, index) as residue, ctx) =>
+          /* Count back to the defining filter in the current scope. An
+             early substitution can move both under more filters. */
+          let level = List.length(flt) - index;
           let (next_act, next_level) =
             bump((s.act, s.act_lvl), (act, level));
           let next: State.t = {
@@ -170,7 +168,8 @@ let matches = (env, x: EvalObj.t) => {
             ins_lvl: max(s.ins_lvl, level),
           };
           let (result, ctx) = walk(env, flt, ctx, exp, next);
-          (result, keep(s.ins_lvl, (act, level), ids, ctx));
+          /* Already covered by an enclosing persistent match? */
+          (result, level <= s.ins_lvl ? ctx : rewrap(Filter(residue, ctx)));
         | Seq1(ctx, d2) =>
           let+ ctx = walk(env, flt, ctx, exp, s);
           Seq1(ctx, d2) |> rewrap;
@@ -286,9 +285,9 @@ let matches = (env, x: EvalObj.t) => {
     let rctx =
       switch (residue) {
       | None => rctx
-      | Some((act, level)) =>
+      | Some((act, index)) =>
         EvalCtx.Term({
-          term: Filter(Residue(act, level), rctx),
+          term: Filter(Residue(act, index), rctx),
           ids: [Id.mk()],
         })
       };

@@ -357,6 +357,28 @@ let stop_fac_program = (body: string): Exp.t =>
 let tests = (
   "Evaluator.Stepper",
   [
+    test_case("residue priority follows the defining filter through an early binding", `Quick, () => {
+      let take = (exp, kind) =>
+        steps_until_available(~limit=30, exp)
+        |> List.find_exn(~f=step =>
+            Transition.equal_step_kind(EvaluatorStep.get_step_kind(step), kind))
+        |> EvaluatorStep.take_step
+        |> Option.value_exn;
+      /* A persistent match moves under one or more new filters. Only
+         when its defining filter moves too should it beat them. */
+      let check_move = (source, expected) => {
+        let exp = parse_exp(source) |> elaborate;
+        let exp = take(exp, BinOp(Int(Plus)));
+        let exp = take(exp, LetBind(["x"]));
+        let (shown, result) = visible_trace(~limit=30, exp);
+        check(list(dhexp_typ), source, List.map(~f=parse_exp, expected), shown);
+        check(dhexp_typ, "result", parse_exp("6"), result);
+      };
+      List.iter(["debug hide($e) in ", "debug hide($e) in debug eval($e) in "], ~f=destination => {
+        check_move("let x = (debug step(1 + 2 + 3) in 1 + 2 + 3) in " ++ destination ++ "x + 0", ["3 + 3"]);
+        check_move("debug step(1 + 2 + 3) in let x = 1 + 2 + 3 in " ++ destination ++ "x + 0", []);
+      });
+    }),
     filter_trace_test(
       "folding the condition keeps hide active",
       "debug ^^fold(hide($e)) in 1+2",
@@ -412,15 +434,18 @@ let tests = (
       IdTagged.FreshGrammar.Exp.(
         List.iter(
           ~f=
-            inner_level => {
+            index => {
+              let scoped = body =>
+                filter(~pat=int(8), ~act=(Eval, All),
+                  filter(~pat=int(9), ~act=(Step, All), body));
               let redex = bin_op(Int(Plus), int(1), int(2));
-              let expected = residue(~lvl=2, ~act=Step, int(3));
+              let expected = scoped(residue(~lvl=0, ~act=Step, int(3)));
               let expression =
-                residue(
-                  ~lvl=2,
+                scoped(residue(
+                  ~lvl=0,
                   ~act=Step,
-                  residue(~lvl=inner_level, ~act=Eval, redex),
-                );
+                  residue(~lvl=index, ~act=Eval, redex),
+                ));
               switch (step_status(expression)) {
               | AutoStep(_) =>
                 Alcotest.fail(
@@ -443,7 +468,7 @@ let tests = (
                 Alcotest.fail("expected one visible addition")
               };
             },
-          [1, 2],
+          [1, 0],
         )
       )
     }),
@@ -841,7 +866,8 @@ let tests = (
             )
           ) {
           | Some((Eval, _)) => ()
-          | _ =>
+          | None
+          | Some((Step, _)) =>
             Alcotest.fail("refreshing the step lost its filter environment")
           };
         | AvailableSteps(_) =>

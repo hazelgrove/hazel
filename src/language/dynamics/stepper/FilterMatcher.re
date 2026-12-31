@@ -40,6 +40,8 @@ let rec is_filter_value = (env: Environment.t(Exp.t), exp: Exp.t): bool =>
            entry =>
              switch (TupleEntry.value(entry).term) {
              | Deferral(_) => true
+             /* Only a deferral denotes a slot. Every supplied argument must
+                pass the recursive value check. */
              | _ => is_filter_value(env, TupleEntry.value(entry))
              },
          arguments,

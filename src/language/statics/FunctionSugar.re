@@ -27,6 +27,11 @@ let add_binder_infos =
   | Some(f_info) =>
     let binder_info: Info.pat = {
       ...f_info,
+      /* The reserved spelling belongs to the name alone. */
+      marks:
+        List.filter(f_info.marks, ~f=m =>
+          !Poly.equal(m, Mark.WildcardOutsidePattern)
+        ),
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
       syn_ty: f_info.ana,

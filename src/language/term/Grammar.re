@@ -317,6 +317,7 @@ and hyp_t('a) = Annotated.t(hyp_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Unresolved(exp_t('a))
   | Filter(filter('a))
+  /* The number of intervening resolved filters, zero for the nearest. */
   | Residue(FilterAction.action, int)
 and type_hole('a) =
   | Invalid(string)

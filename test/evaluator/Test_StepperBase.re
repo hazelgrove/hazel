@@ -306,9 +306,14 @@ let action_at_deepest_available_by =
     | StepperBase.MissingStep(m) =>
       switch (missing_available_steps(m)) {
       | [] => None
-      | steps => Some(StepperBase.StepForward(pick(List.length(steps))))
+      | [_, ..._] as steps =>
+        Some(StepperBase.StepForward(pick(List.length(steps))))
       }
-    | _ => None
+    | SingleStep(_)
+    | InductionStep(_)
+    | ForallStep(_)
+    | AxiomStep(_)
+    | AlgebriteStep(_) => None
     };
   let rec loop = (model: StepperBase.step_model) =>
     switch (model.next_step) {

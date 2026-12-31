@@ -16,6 +16,8 @@ let erase = (e: Exp.t): Exp.t =>
         let rec body = (e: Exp.t) =>
           switch (e.term) {
           | Filter(_, inner) => body(inner)
+          /* Only Filter nodes carry actions or residues. Every other node
+             must survive erasure. */
           | _ => e
           };
         continue(body(e));
@@ -49,7 +51,51 @@ let redex = (e, step) => {
         List.exists(items, ~f=i =>
           List.mem(IdTagged.ids(i), id, ~equal=Id.equal)
         )
-      | _ => false
+      | Filter(_)
+      | Parens(_)
+      | Projector(_)
+      | Asc(_)
+      | TypFun(_)
+      | Fun(_)
+      | BuiltinFun(_)
+      | Dot(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | LabelLit(_)
+      | ListLit(_)
+      | Tuple(_)
+      | TupleExtension(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Cons(_)
+      | ListConcat(_)
+      | Closure(_)
+      | UnOp(_)
+      | BinOp(_)
+      | Match(_)
+      | LivelitName(_)
+      | Constructor(_)
+      | ModuleExp(_)
+      | FilterAction(_)
+      | Wildcard(_) => false
       }
     )
   );
@@ -110,8 +156,10 @@ let verdict = (e: Exp.t, id: Id.t): option(FilterAction.action) => {
     let (scope0, best0) = (scope^, best^);
     switch (e.term) {
     | Filter(Filter(f), _) => scope := [f, ...scope^]
-    | Filter(Residue(act, level), _) => offer(level, act)
+    | Filter(Residue(act, index), _) => offer(List.length(scope^) - index, act)
     | Filter(Unresolved(_), _) => ()
+    /* Every non-filter ancestor is a possible pattern match by definition.
+     */
     | _ =>
       let n = List.length(scope^);
       List.iteri(scope^, ~f=(i, f: TermBase.filter) =>
@@ -187,7 +235,7 @@ let stops_only_at_the_end =
 let both = (p, q, e, next) =>
   switch (p(e, next)) {
   | None => q(e, next)
-  | some => some
+  | Some(_) as some => some
   };
 
 let same_steps = (a, b) =>
@@ -219,7 +267,47 @@ let places = (e: Exp.t): list(Exp.t) => {
     | Ap(_, { term: LivelitName(_), _ }, _) =>
       found := [e, ...found^];
       e;
-    | _ =>
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Asc(_)
+    | TypFun(_)
+    | Fun(_)
+    | Dot(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Undefined
+    | Atom(_)
+    | LabelLit(_)
+    | ListLit(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | Constructor(_)
+    | Module(_)
+    | ModuleExp(_)
+    | FilterAction(_)
+    | Wildcard(_) =>
       found := [e, ...found^];
       continue(e);
     };
@@ -252,7 +340,7 @@ let generalise = (st, e: Exp.t): Exp.t => {
 let part = (e, st) =>
   switch (places(e)) {
   | [] => e
-  | parts => pick(parts, st)
+  | [_, ..._] as parts => pick(parts, st)
   };
 let pattern = (st, body: Exp.t, later: list(Exp.t)): Exp.t =>
   switch (int(12, st)) {
@@ -582,10 +670,56 @@ let rejects_incomplete_list = ((before, after)) => {
   | ListLit((xs, _)) when List.length(xs) == before + after + 1 =>
     switch (List.nth_exn(xs, before).term) {
     | EmptyHole => !matches(value(), list) && !matches(value(), closed(src))
+    /* Only an empty hole at the chosen index exercises the stated law. */
     | _ => fail("no hole at the chosen position", list)
     }
+  /* Only a list of exactly the generated length can exercise the chosen
+     index. */
   | _ => fail("expected a list with a hole", list)
   };
+};
+
+/* The binding and its use must both check, and evaluation must finish. */
+let binding_observation = source => {
+  let exp = Programs.parse(source);
+  let (info, elab, map) =
+    Statics.uexp_to_info_map(
+      ~ancestors=[],
+      ~ctx=Builtins.ctx_init(Some(Int)),
+      exp,
+      Statics.Map.empty,
+    );
+  require("binding failed: " ++ source, elab, List.is_empty(Statics.Map.error_ids(map)));
+  let binder = switch (exp.term) {
+  | Let(p, _, _) => Pat.rep_id(p)
+  /* The law compares the binding itself as well as its application. */
+  | _ => fail("missing source binding", exp)
+  };
+  let ty = switch (Statics.Map.ty_of(binder, map)) {
+  | Some(ty) => ty
+  | None => fail("no binder type", exp)
+  };
+  (ty, info.syn_ty, filtered_result(first, elab));
+};
+
+/* Filtering a definition preserves its binding, both types and the computed integer. */
+let preserves_binding = (prefix, expected, program) => {
+  let (binder, ty, result) = binding_observation(program(""));
+  let (binder2, ty2, result2) = binding_observation(program(prefix));
+  require("binder type changed", result2, Equality.semantic.typ(binder, binder2));
+  require("call type changed", result2, Equality.semantic.typ(ty, ty2));
+  require("unexpected unfiltered result", result, same_result(result, expected));
+  require("call result changed", result2, same_result(result, result2));
+};
+
+let source_binding = ((action, n)) => {
+  let prefix = "debug " ++ FilterAction.string_of_t(action) ++ "($e) in ";
+  let arg = Int.to_string(n);
+  let check = preserves_binding(prefix, Programs.parse(arg));
+  check(w => "let f = " ++ w ++ "fun (x : a) -> x in f@<Int>(" ++ arg ++ ")");
+  check(w => "let f = fun x -> " ++ w ++ "(x : a) in f@<Int>(" ++ arg ++ ")");
+  check(w => "let f = " ++ w ++ "fun n -> if n < 1 then 0 else 1 + f(n-1) in f(" ++ arg ++ ")");
+  true;
 };
 
 let tests = (
@@ -600,6 +734,16 @@ let tests = (
       )
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=20,
+      "filters preserve source bindings",
+      QCheck.pair(
+        QCheck.oneof_list(FilterAction.all),
+        QCheck.int_range(1, 3),
+      ),
+      source_binding,
+    )
   @ law("filters preserve running programs", false)
   @ law("filters preserve programs with stuck parts", true)
   @ QuickAndSlow.law(

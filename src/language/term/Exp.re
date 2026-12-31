@@ -368,7 +368,7 @@ let info_ids = (e: t): list(Id.t) =>
 
 /* The entry of tuple e named by the label l */
 let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
-  switch (strip_wrappers(e).term) {
+  switch (strip_value_layers(~casts=false, e).term) {
   | Tuple(entries) =>
     Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
   | Invalid(_)
@@ -422,6 +422,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
 // determine when to allow for recursive definitions in a let binding.
 let rec is_fun = (e: t) => {
   switch (e.term) {
+  | Filter(_, e)
   | Parens(e)
   | Projector(_, e) => is_fun(e)
   | Asc(e, _) => is_fun(e)
@@ -455,7 +456,6 @@ let rec is_fun = (e: t) => {
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Cons(_)
   | ListConcat(_)
   | Closure(_)
@@ -530,6 +530,7 @@ let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
   || (
     switch (e.term) {
+    | Filter(_, e)
     | Asc(e, _)
     | Parens(e)
     | Projector(_, e) => is_tuple_of_functions(e)
@@ -565,7 +566,6 @@ let rec is_tuple_of_functions = (e: t) =>
     | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(_)
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
@@ -670,6 +670,7 @@ let rec get_num_of_functions = (e: t) =>
     Some(1);
   } else {
     switch (e.term) {
+    | Filter(_, e)
     | Parens(e)
     | Projector(_, e) => get_num_of_functions(e)
     /* the functions of the projected entry, as is_tuple_of_functions
@@ -700,7 +701,6 @@ let rec get_num_of_functions = (e: t) =>
     | Let(_)
     | Theorem(_)
     | Forall(_)
-    | Filter(_)
     | TyAlias(_)
     | Use(_)
     | Ap(_)
@@ -725,7 +725,7 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
+let (copy_under_filters, replace_all_ids_typ) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
@@ -806,10 +806,28 @@ let (replace_all_ids, replace_all_ids_typ) = {
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
+  /* As we freshen a substituted copy, shift only residues whose filter
+     lies outside the copy. Otherwise a filter at the destination could
+     capture a match made by an enclosing filter at the binding. */
+  let shift = count => {
+    let local = ref(0);
+    (continue, e: t) =>
+      switch (e.term) {
+      | Filter(Filter(_), _) =>
+        incr(local);
+        let copy = f(continue, e);
+        decr(local);
+        copy;
+      | Filter(Residue(act, index), body) when index >= local^ =>
+        f(continue, {...e, term: Filter(Residue(act, index + count), body)})
+      /* Only resolved filters bind indices. */
+      | _ => f(continue, e)
+      };
+  };
   (
-    e =>
+    (count, e) =>
       map_term(
-        ~f_exp=f,
+        ~f_exp=count == 0 ? f : shift(count),
         ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
@@ -840,11 +858,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
   );
 };
 
+let replace_all_ids = copy_under_filters(0);
+
 /* `e` and the expressions inside it that its value comes from as it is, but for
-   a cast: through FixF, Parens, Projector and Asc. Outermost first. */
+   a cast: through FixF, Filter, Parens, Projector and Asc. Outermost first. */
 let rec value_path = (e: t): list(t) => [
   e,
   ...switch (e.term) {
+     | Filter(_, e)
      | FixF(_, e, _)
      | Parens(e)
      | Projector(_, e)
@@ -880,7 +901,6 @@ let rec value_path = (e: t): list(t) => [
      | Seq(_)
      | Test(_)
      | HintedTest(_)
-     | Filter(_)
      | Closure(_)
      | Cons(_)
      | ListConcat(_)
@@ -912,6 +932,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   switch (term) {
   | Fun(p, body, t, name) => Fun(p, body, t, f(name)) |> rewrap
   | TypFun(tpat, body, name) => TypFun(tpat, body, f(name)) |> rewrap
+  | Filter(k, e) => Filter(k, map_fn_name(f, e)) |> rewrap
   | Parens(e) => Parens(map_fn_name(f, e)) |> rewrap
   | Projector(pr, e) => Projector(pr, map_fn_name(f, e)) |> rewrap
   | Asc(e, ty) => Asc(map_fn_name(f, e), ty) |> rewrap
@@ -943,7 +964,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Cons(_)
   | ListConcat(_)

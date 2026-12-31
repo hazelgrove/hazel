@@ -1281,6 +1281,8 @@ let tests = (
           switch (seg) {
           | [Projector({ kind: Fold, model, _ })] =>
             check(string, "fold label", expected_model, model)
+          /* Only a singleton fold projector can supply the label being
+             checked. */
           | _ => Alcotest.fail("expected folded FixF projector")
           };
           let seg =
@@ -1292,6 +1294,8 @@ let tests = (
           switch (seg) {
           | [Projector({ kind: Fold, model, _ })] =>
             check(string, "parenthesized fold label", expected_model, model)
+          /* Only a singleton fold projector can supply the parenthesized
+             label. */
           | _ => Alcotest.fail("expected folded Parens(FixF) projector")
           };
         };
@@ -2629,7 +2633,9 @@ let rec tile_ids = (seg: Segment.t): list(Id.t) =>
        ~f=
          fun
          | Tile(t) => [t.id, ...List.concat_map(~f=tile_ids, t.children)]
-         | _ => [],
+         | Secondary(_)
+         | Grout(_)
+         | Projector(_) => [],
      );
 
 /* Only a top-level tile can belong to the outer filter. */
@@ -2673,6 +2679,8 @@ let unresolved_filter_ids_test =
           true,
           distinct_tile_ids(seg),
         );
+      /* The test needs both the outer and unresolved condition identities,
+         so any other shape must fail. */
       | _ => Alcotest.fail("Expected unresolved filter term")
       }
     | None => Alcotest.fail("Failed to parse unresolved filter")

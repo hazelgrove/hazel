@@ -230,11 +230,12 @@ let rec annotated = (p: Pat.t): annotated =>
   | Ap(_) => Never
   };
 
-/* The function literal [e] is, looking through parentheses and
+/* The function literal [e] is, looking through filters, parentheses and
    projectors: its parameter pattern and body. */
 let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   switch (e.term) {
   | Fun(p, body, _, _) => Some((p, body))
+  | Filter(_, e)
   | Parens(e)
   | Projector(_, e) => fun_of(e)
   | Invalid(_)
@@ -268,7 +269,6 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Cons(_)
   | ListConcat(_)
@@ -290,6 +290,7 @@ let rec fun_signature = (p: Pat.t, body: Exp.t): list(Typ.t) =>
   pat_annotations(p) @ returned(body)
 and returned = (body: Exp.t): list(Typ.t) =>
   switch (body.term) {
+  | Filter(_, b)
   | Parens(b)
   | Projector(_, b) => returned(b)
   | Fun(p, b, _, _) => fun_signature(p, b)
@@ -325,7 +326,6 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Cons(_)
   | ListConcat(_)
