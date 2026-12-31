@@ -475,7 +475,7 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
       ~f_typ=
         (continue, t) => {
           switch (t.term) {
-          | Sum([BadEntry({ term: Sum([]), _ })]) => note(PlusVoid)
+          | Sum([Variant("Void", _, _)]) => note(PlusVoid)
           | _ => ()
           };
           continue(t);
@@ -4091,7 +4091,7 @@ let found_agreement = [
     {|(()) @< (+ (())) >|},
   ),
   menhir_maketerm_equivalent_test(
-    "BadEntry sum term Int",
+    "Constructor named Int",
     {|undefined @< (+ Int) >|},
   ),
   menhir_maketerm_equivalent_test(
@@ -4223,8 +4223,7 @@ let found_agreement = [
     "Nested singleton tuple pattern in case rule",
     {|case _ | (_=(_=?)) => ? end|},
   ),
-  /* `Void` is the empty sum, so this is a sum entry that is itself a sum:
-     both parsers keep it as one bad entry. */
+  /* In a sum entry the spelling of the empty sum names a constructor. */
   menhir_maketerm_equivalent_test(
     "Void as a bare sum entry",
     {|1 : (+ Void)|},

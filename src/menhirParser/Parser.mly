@@ -47,13 +47,11 @@ let rec qualifier = function
    or not, every other typ a BadEntry. The arguments are then the entries of a
    tuple. (Header must be OCaml.) *)
 let sumterm_of_typ (t : typ) : sumterm =
-  (* The lexer gives derivation type names the token of a constructor. *)
-  let is_free name = Option.is_none (Language.BaseAtom.typ_term_of name) in
   match t with
-  | TypVar name when is_free name -> Variant (name, None)
-  | TypParamAp (TypVar name, TypTuple ts) when is_free name ->
+  | TypVar name -> Variant (name, None)
+  | TypParamAp (TypVar name, TypTuple ts) ->
       Variant (name, Some (TupleType ts))
-  | TypParamAp (TypVar name, t) when is_free name -> Variant (name, Some t)
+  | TypParamAp (TypVar name, t) -> Variant (name, Some t)
   | t -> BadEntry t
 
 (* A sum with a leading plus, from what follows the plus: one entry, or a sum
@@ -534,19 +532,6 @@ expIdent:
     | UNKNOWN { "Unknown" }
     | INTERNAL { "Internal" }
 
-(* The same keywords as types. The editor has no base type called `Unknown`
-   or `Internal`, so alone each is a type variable. *)
-%inline baseTyp:
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | VOID_TYPE { VoidType }
-    | UNKNOWN { TypVar("Unknown") }
-    | INTERNAL { TypVar("Internal") }
-
 label:
     | l = IDENT { LabelName l }
     | l = CONSTRUCTOR_IDENT { LabelName l }
@@ -604,7 +589,9 @@ tupTypeEntry:
 typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
     | s = INVALID { InvalidTyp(s) }
-    | t = baseTyp { t }
+    (* As with derivation names, leave the spelling for sumterm_of_typ.
+       Conversion.Typ reads a built-in name as its type everywhere else. *)
+    | n = baseTypName { TypVar(n) }
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     (* A deferred slot of a type application, `T(String, _)`. Anywhere else

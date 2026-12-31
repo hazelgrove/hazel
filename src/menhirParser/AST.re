@@ -506,7 +506,7 @@ type typ =
 and sumterm =
   | Variant([@gen Constructor.gen] string, option(typ))
   /* No distinct surface syntax — prints as the inner typ. Menhir classifies
-     like MakeTerm: TypVar → Variant, anything else → BadEntry. */
+     like MakeTerm: a name alone or applied gives a Variant. */
   | BadEntry(typ)
 and sumtype = list(sumterm)
 
@@ -783,8 +783,8 @@ let rare_forms = (exp, typ) => {
     Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
     Module([ModItemExp(Asc(e, t))]),
     Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
-    Asc(e, SumTyp([BadEntry(VoidType)])),
-    Use(SumTyp([BadEntry(VoidType)]), e),
+    Asc(e, SumTyp([Variant(Language.BaseAtom.void_token, None)])),
+    Use(SumTyp([Variant(Language.BaseAtom.void_token, Some(t))]), e),
     Seq(Dot(Var("x"), Fun(VarPat("y"), e, None)), Var("z")),
     ApExp(Dot(Var("x"), e), Var("z")),
     TyAlias(
