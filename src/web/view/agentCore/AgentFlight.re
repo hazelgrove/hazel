@@ -7,14 +7,30 @@ let fresh = () => {
   next := next^ + 1;
   next^;
 };
-let handles: Hashtbl.t(int, API.streaming_handle) =
-  Hashtbl.create((module Int));
-let register = (seq, handle) => Hashtbl.set(handles, ~key=seq, ~data=handle);
-let finish = seq => Hashtbl.remove(handles, seq);
+type work =
+  | Stream(API.streaming_handle)
+  | Deferred;
+
+let flights: Hashtbl.t(int, work) = Hashtbl.create((module Int));
+let register = (seq, handle) =>
+  Hashtbl.set(flights, ~key=seq, ~data=Stream(handle));
+let live = seq => Hashtbl.mem(flights, seq);
+let finish = seq => Hashtbl.remove(flights, seq);
+
+/* A timer owns the request during dispatch and retry gaps. Stop can
+   invalidate the callback before the browser runs it. */
+let deferred = (seq, callback) => {
+  Hashtbl.set(flights, ~key=seq, ~data=Deferred);
+  () =>
+    if (live(seq)) {
+      finish(seq);
+      callback();
+    };
+};
+
 let abort = seq =>
-  switch (Hashtbl.find(handles, seq)) {
-  | None => ()
-  | Some(handle) =>
-    finish(seq);
-    handle.abort();
+  switch (Hashtbl.find_and_remove(flights, seq)) {
+  | None
+  | Some(Deferred) => ()
+  | Some(Stream(handle)) => handle.abort()
   };

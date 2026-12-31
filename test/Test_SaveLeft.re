@@ -735,7 +735,7 @@ let renamed_and_undone = (~renames: list(string), ()) => {
 };
 
 /* As while the model speaks. */
-let busy = (m: History.Model.t): History.Model.t => {
+let busy = (~seq=0, m: History.Model.t): History.Model.t => {
   let agent = conversation(m);
   let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
   let on_screen = List.nth_exn(scratchpads, current);
@@ -748,6 +748,7 @@ let busy = (m: History.Model.t): History.Model.t => {
             editor,
             agent: {
               ...agent,
+              main_llm_seq: seq,
               awaiting_response: Some(agent.chat_system.current),
             },
           }),
@@ -1292,20 +1293,129 @@ module ConversationLaw = {
 
 let quick = (name, f) => test_case(name, `Quick, f);
 
+let agent_action = (a): Page.Update.t => Editors(Scratch(AgentAction(a)));
+
+/* Undo may return to an outstanding request, but never to a consumed one. */
+let undo_live_reply =
+  with_clean_store(() => {
+    let seq = AgentFlight.fresh();
+    let start = open_in(Scratch) |> busy(~seq);
+    let id = conversation(start).chat_system.current;
+    AgentFlight.register(seq, { abort: () => () });
+    let restored =
+      run_all(start, [paste, switch_mode(Tutorial), undo, redo, undo]);
+    AgentFlight.finish(seq);
+    let reply: Util.OpenRouter.Reply.Model.t = {
+      content: "after Undo",
+      tool_calls: [],
+      usage: None,
+      reasoning: None,
+    };
+    let received =
+      run(restored, agent_action(HandleLLMResponse(reply, id, seq, 0)));
+    let chat =
+      ChatSystem.Utils.find_chat(id, conversation(received).chat_system);
+    check(
+      string,
+      "original reply accepted",
+      reply.content,
+      Chat.Utils.current_tail(chat).content,
+    );
+    let again = run(received, undo);
+    check(
+      bool,
+      "consumed reply stays consumed",
+      true,
+      Option.is_none(conversation(again).awaiting_response),
+    );
+  });
+
+let undo_pending_dispatch =
+  with_clean_store(() => {
+    let start = open_in(Scratch);
+    let id = conversation(start).chat_system.current;
+    let defer = Agent.Update.defer_dispatch_send;
+    let saved = defer^;
+    let callback = ref(() => ());
+    defer := (f => callback := f);
+    let sent =
+      Exn.protect(
+        ~finally=() => defer := saved,
+        ~f=
+          () =>
+            run(
+              start,
+              agent_action(
+                SendMessage(Message.Utils.mk_user_message("hi"), id),
+              ),
+            ),
+      );
+    let restored = run_all(sent, [switch_mode(Tutorial), undo]);
+    callback^();
+    check(
+      bool,
+      "dispatch still pending",
+      true,
+      Option.equal(
+        Util.Id.equal,
+        Some(id),
+        conversation(restored).pending_dispatch_send,
+      ),
+    );
+  });
+
+/* A server backoff has no open stream, but its timer still owns the send. */
+let undo_retry =
+  with_clean_store(() => {
+    module J = Js_of_ocaml.Js;
+    let seq = AgentFlight.fresh();
+    let start = open_in(Scratch) |> busy(~seq);
+    let id = conversation(start).chat_system.current;
+    let timer = J.Unsafe.inject(J.wrap_callback((_, _) => 0));
+    let waiting =
+      FakePage.with_props(FakePage.window, [("setTimeout", timer)], () =>
+        run(start, agent_action(RetryApiError(id, 0, seq)))
+      );
+    let restored = run_all(waiting, [switch_mode(Documentation), undo]);
+    let stopped = run(restored, agent_action(StopAgenticLoop));
+    check(
+      int,
+      "retry sequence restored",
+      seq,
+      conversation(restored).main_llm_seq,
+    );
+    check(
+      bool,
+      "waiting for retry",
+      true,
+      Option.equal(
+        Util.Id.equal,
+        Some(id),
+        conversation(restored).awaiting_response,
+      ),
+    );
+    let again = run(stopped, undo);
+    check(
+      bool,
+      "cancelled retry stays cancelled",
+      true,
+      Option.is_none(conversation(again).awaiting_response),
+    );
+  });
+
 let undo_delete =
   with_clean_store(() => {
     let start = open_in(Scratch);
     let id = conversation(start).chat_system.current;
-    let send = (a): Page.Update.t => Editors(Scratch(AgentAction(a)));
     let m =
       run_all(
         start,
         [
-          send(
+          agent_action(
             SendMessage(Message.Utils.mk_user_message("before_delete"), id),
           ),
-          send(ChatSystemAction(DeleteChat(id))),
-          send(DispatchSend(id)),
+          agent_action(ChatSystemAction(DeleteChat(id))),
+          agent_action(DispatchSend(id)),
           undo,
         ],
       );
@@ -1327,6 +1437,9 @@ let undo_delete =
 let tests = (
   "SaveLeft",
   [
+    quick("undo mode switch before reply", undo_live_reply),
+    quick("undo mode switch before dispatch", undo_pending_dispatch),
+    quick("undo mode switch during retry", undo_retry),
     quick("undo chat deletion", undo_delete),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

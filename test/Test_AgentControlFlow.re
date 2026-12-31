@@ -1180,7 +1180,8 @@ let test_delete_chat_flushes_queue_of_remaining_chat = () => {
 let system = (agent, action) =>
   run_update(ChatSystemAction(action), agent, ref([]));
 
-let history_event = (agent, event_name, key) => {
+let history_event =
+    (~selector=".history-chat-item-delete", agent, event_name, key) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module J = Js_of_ocaml.Js;
   let ed = cell_editor();
@@ -1201,7 +1202,7 @@ let history_event = (agent, event_name, key) => {
     |> H.unsafe_convert_exn;
   let noop = J.Unsafe.inject(J.wrap_callback(() => ()));
   H.trigger(
-    H.select_first_exn(node, ~selector=".history-chat-item-delete"),
+    H.select_first_exn(node, ~selector),
     ~event_name,
     ~extra_fields=[
       ("stopPropagation", noop),
@@ -1237,6 +1238,49 @@ let history_confirm = () => {
     "fresh current",
     true,
     Id.Map.mem(after.chat_system.chat_map, after.chat_system.current),
+  );
+};
+
+let history_keep = () => {
+  let agent = system(Agent.Utils.init(), SwitchScreen(History));
+  let ask = history_event(agent, "onclick", "");
+  let kept =
+    history_event(
+      ~selector=".history-chat-item-delete + button",
+      ask,
+      "onkeydown",
+      "Escape",
+    );
+  check(
+    bool,
+    "Escape on Keep restores history",
+    true,
+    kept.chat_system.ui.active_screen == History,
+  );
+  check(
+    bool,
+    "chat retained",
+    true,
+    Id.Map.mem(kept.chat_system.chat_map, agent.chat_system.current),
+  );
+};
+
+let history_persistence = () => {
+  let a = Agent.Utils.init();
+  let ask = system(a, SwitchScreen(ConfirmDelete(a.chat_system.current)));
+  let dismissed = (model: Agent.Model.t) =>
+    model.chat_system.ui.active_screen == History;
+  check(
+    bool,
+    "save dismisses",
+    true,
+    dismissed(Agent.Persistent.persist(ask)),
+  );
+  check(
+    bool,
+    "load dismisses",
+    true,
+    dismissed(Agent.Persistent.unpersist(ask)),
   );
 };
 
@@ -1372,6 +1416,8 @@ let tests = [
     "AgentControlFlow",
     [
       test_case("separate streams", `Quick, stream_owners),
+      test_case("history_keep", `Quick, history_keep),
+      test_case("history_persistence", `Quick, history_persistence),
       test_case("history_confirm", `Quick, history_confirm),
       test_case("reopen_queue", `Quick, reopen_queue),
       test_case("delete_idle", `Quick, delete_idle),

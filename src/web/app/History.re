@@ -55,7 +55,17 @@ module Update = {
       && Int.equal(agent.main_llm_seq, other.main_llm_seq)
       && Int.equal(agent.compaction_llm_seq, other.compaction_llm_seq);
     let chat_system = ChatSystem.Utils.dismiss(agent.chat_system);
-    if (AgentSend.busy_for_send(agent) && !live(matches)) {
+    /* On a mode switch the source page can no longer vouch for the
+       request. The stream or timer can, until it fires or is stopped. */
+    let outstanding =
+      Option.is_some(agent.compaction_in_progress)
+      && AgentFlight.live(agent.compaction_llm_seq)
+      || (
+        Option.is_some(agent.awaiting_response)
+        || Option.is_some(agent.pending_dispatch_send)
+      )
+      && AgentFlight.live(agent.main_llm_seq);
+    if (AgentSend.busy_for_send(agent) && !outstanding && !live(matches)) {
       {
         ...Agent.Model.reset_transients(agent),
         awaiting_response: None,
@@ -83,7 +93,9 @@ module Update = {
           | Drv(_) => false
           }
         )
-      | _ => false
+      | Exercises(_)
+      | Config(_)
+      | Tutorial(_) => false
       };
     let scratchpads =
       ListUtil.map_keep(
@@ -128,7 +140,9 @@ module Update = {
       switch (state.editors) {
       | Scratch(m) => restore_mode(m, x => Scratch(x))
       | Documentation(m) => restore_mode(m, x => Documentation(x))
-      | _ => state
+      | Exercises(_)
+      | Config(_)
+      | Tutorial(_) => state
       };
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);

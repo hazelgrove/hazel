@@ -298,6 +298,21 @@ let dispatch_send =
   };
 };
 
+let defer_send = (model: Model.t, chat_id, schedule_action) => {
+  let seq = AgentFlight.fresh();
+  eval_wait_attempts := 0;
+  defer_dispatch_send^(
+    AgentFlight.deferred(seq, () =>
+      schedule_action(Action.DispatchSend(chat_id))
+    ),
+  );
+  {
+    ...model,
+    main_llm_seq: seq,
+    pending_dispatch_send: Some(chat_id),
+  };
+};
+
 /** Start the next model turn after tool results are on the chat: route
     through the deferred phase-2 dispatch (DispatchSend) so the context
     refresh waits for evaluation to settle — probe values and test
@@ -307,15 +322,7 @@ let defer_follow_up_llm =
     : Model.t =>
   switch (model.compaction_in_progress) {
   | Some(_) => model
-  | None =>
-    eval_wait_attempts := 0;
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
-    );
-    {
-      ...model,
-      pending_dispatch_send: Some(chat_id),
-    };
+  | None => defer_send(model, chat_id, schedule_action)
   };
 
 let schedule_flush_pending_if_idle_for_chat =
@@ -358,14 +365,12 @@ let send_message =
   } else {
     /* Phase 1: append only, so the message paints this frame; DispatchSend
        picks up the context refresh and payload work a macrotask later. */
-    let model = {
-      ...Utils.append_message(~chat_id, message, model),
-      pending_dispatch_send: Some(chat_id),
-    };
-    eval_wait_attempts := 0;
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
-    );
+    let model =
+      defer_send(
+        Utils.append_message(~chat_id, message, model),
+        chat_id,
+        schedule_action,
+      );
     (model, editor |> Updated.return);
   };
 };
@@ -392,8 +397,11 @@ let handle_dispatch_send =
         && eval_wait_attempts^ < max_eval_wait_attempts^ =>
     /* keep the pending flag; look again once evaluation has had a beat */
     incr(eval_wait_attempts);
-    defer_eval_wait^(eval_wait_interval_ms, () =>
-      schedule_action(Action.DispatchSend(chat_id))
+    defer_eval_wait^(
+      eval_wait_interval_ms,
+      AgentFlight.deferred(model.main_llm_seq, () =>
+        schedule_action(Action.DispatchSend(chat_id))
+      ),
     );
     (model, editor |> Updated.return_quiet);
   | Some(pending_chat_id) when pending_chat_id == chat_id =>
@@ -436,6 +444,7 @@ let cancel_main_request = (model: Model.t): Model.t => {
   Utils.clear_pending_assistant_stream({
     ...model,
     awaiting_response: None,
+    pending_dispatch_send: None,
     last_empty_retry_attempt: None,
     last_active_task_nudge_attempt: None,
     pending_ignore_main_reply_seq: Some(model.main_llm_seq),
@@ -464,12 +473,15 @@ let cancel_work_for_chat = (chat_id: Id.t, model: Model.t): Model.t => {
     is_chat(model.awaiting_response) ? cancel_main_request(model) : model;
   let model =
     is_chat(model.compaction_in_progress) ? cancel_compaction(model) : model;
-  is_chat(model.pending_dispatch_send)
-    ? {
+  if (is_chat(model.pending_dispatch_send)) {
+    AgentFlight.abort(model.main_llm_seq);
+    {
       ...model,
       pending_dispatch_send: None,
-    }
-    : model;
+    };
+  } else {
+    model;
+  };
 };
 
 let stop_agentic_loop =
@@ -515,15 +527,10 @@ let stop_agentic_loop =
             ~content="Agent response cancelled.",
           );
         (
-          {
-            ...
-              Utils.append_message(
-                ~chat_id=pending_chat_id,
-                cancelled,
-                model,
-              ),
-            pending_dispatch_send: None,
-          },
+          cancel_work_for_chat(
+            pending_chat_id,
+            Utils.append_message(~chat_id=pending_chat_id, cancelled, model),
+          ),
           editor |> Updated.return,
         );
       | None => (model, editor |> Updated.return)
@@ -662,10 +669,13 @@ let retry_api_error =
       ~deliver_as_user_on_api=false,
     );
   let delay_ms = backoff_ms(attempt);
-  JsUtil.delay(delay_ms, () =>
-    schedule_action(
-      Action.DoRetryApiSend(chat_id, attempt, model.main_llm_seq),
-    )
+  JsUtil.delay(
+    delay_ms,
+    AgentFlight.deferred(model.main_llm_seq, () =>
+      schedule_action(
+        Action.DoRetryApiSend(chat_id, attempt, model.main_llm_seq),
+      )
+    ),
   );
   (
     Utils.append_message(~chat_id, retry_note, model),

@@ -128,8 +128,9 @@ module Persistent = {
           api_message: None,
         }
         : msg;
+    let model = Model.reset_transients(model);
     {
-      ...Model.reset_transients(model),
+      ...model,
       chat_system: map_prompt_messages(swap_out, model.chat_system),
       prompting: {
         ...model.prompting,
@@ -154,8 +155,9 @@ module Persistent = {
           api_message: Some(OpenRouter.Message.Utils.mk_system_msg(cur_msg)),
         }
         : msg;
+    let p = Model.reset_transients(p);
     {
-      ...Model.reset_transients(p),
+      ...p,
       chat_system: map_prompt_messages(swap_in, p.chat_system),
       prompting: {
         ...p.prompting,

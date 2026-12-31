@@ -17,6 +17,17 @@ let delete_button =
   let keep = () => act(SwitchScreen(History));
   let choose = () =>
     act(asking ? DeleteChat(id) : SwitchScreen(ConfirmDelete(id)));
+  let on_key = activate =>
+    Attr.on_keydown_js_of_ocaml(event => {
+      module J = Js_of_ocaml.Js;
+      switch (J.to_string(J.Unsafe.get(event, "key"))) {
+      | "Escape" when asking => keep()
+      | "Enter" =>
+        Js_of_ocaml.Dom.preventDefault(event);
+        activate();
+      | _ => Effect.Ignore
+      };
+    });
   span([
     Node.button(
       ~attrs=[
@@ -27,21 +38,15 @@ let delete_button =
           asking ? "Confirm deletion" : "Delete chat",
         ),
         Attr.on_click(_ => choose()),
-        Attr.on_keydown_js_of_ocaml(event => {
-          module J = Js_of_ocaml.Js;
-          switch (J.to_string(J.Unsafe.get(event, "key"))) {
-          | "Escape" when asking => keep()
-          | "Enter" =>
-            Js_of_ocaml.Dom.preventDefault(event);
-            choose();
-          | _ => Effect.Ignore
-          };
-        }),
+        on_key(choose),
       ],
       [text(asking ? "Delete chat?" : "×")],
     ),
     asking
-      ? Node.button(~attrs=[Attr.on_click(_ => keep())], [text("Keep")])
+      ? Node.button(
+          ~attrs=[Attr.on_click(_ => keep()), on_key(keep)],
+          [text("Keep")],
+        )
       : Node.none,
   ]);
 };
