@@ -594,7 +594,13 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
 };
 
 let hidden_label_parts =
-    (~standalone, ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
+    (
+      ~missing,
+      ~unexpected,
+      ctx: Ctx.t,
+      ~ana: option(Typ.t)=?,
+      tys: list(Typ.t),
+    )
     : option(list(Message.part)) => {
   /* Normalize once so the comparison and the names both see through aliases. */
   let norm = Typ.normalize(ctx);
@@ -614,7 +620,7 @@ let hidden_label_parts =
       switch (ana) {
       | Some(ty) when Set.is_empty(left) =>
         [
-          Message.Text(standalone ? "Unexpected " : "unexpected "),
+          Message.Text(unexpected),
           ...named_labels_parts(names(tys, right)),
         ]
         @ [
@@ -623,21 +629,20 @@ let hidden_label_parts =
               ? "; no labels were expected" : "; no label was expected there",
           ),
         ]
-      | Some(ty) => [
-          Message.Text(standalone ? "Missing " : "missing "),
-          ...named_labels_parts(names([ty], left)),
-        ]
+      | Some(ty) => missing(names([ty], left))
       /* With no expected type a name on either side is missing on the other. */
-      | None => [
-          Message.Text(standalone ? "Missing " : "missing "),
-          ...named_labels_parts(names(tys, Set.union(left, right))),
-        ]
+      | None => missing(names(tys, Set.union(left, right)))
       },
     );
   };
 };
 
-let hidden_label_message = hidden_label_parts(~standalone=false);
+let hidden_label_message =
+  hidden_label_parts(
+    ~missing=
+      names => [Message.Text("missing "), ...named_labels_parts(names)],
+    ~unexpected="unexpected ",
+  );
 
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
@@ -711,17 +716,30 @@ let shape_mismatch_message =
         ...named_labels_parts(missing),
       ])
     | (None, [_, ..._]) =>
-      switch (hidden_label_parts(~standalone=true, ctx, ~ana, [syn])) {
-      | Some(_) as hint => hint
-      | None =>
-        Some(
-          [Message.Text("Missing "), ...named_labels_parts(missing)]
-          @ [
-            Message.Text("; expecting "),
-            ...named_labels_parts(expected_names),
-          ],
+      let report = names => {
+        let main = [Message.Text("Missing "), ...named_labels_parts(names)];
+        /* The outer labels describe the missing names only when the
+           positional comparison agrees with the shape. */
+        List.equal(String.equal, names, missing)
+          ? main
+            @ [
+              Message.Text("; expecting "),
+              ...named_labels_parts(expected_names),
+            ]
+          : main;
+      };
+      switch (
+        hidden_label_parts(
+          ~missing=report,
+          ~unexpected="Unexpected ",
+          ctx,
+          ~ana,
+          [syn],
         )
-      }
+      ) {
+      | Some(_) as hint => hint
+      | None => Some(report(missing))
+      };
     };
   | _ => None
   };
