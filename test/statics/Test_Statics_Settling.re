@@ -481,6 +481,10 @@ let fixes = [
 let tests = (
   "Statics.Settling",
   [
+    self_typed(
+      "A call keeps the dot in its argument when a manifest member unfolds",
+      "type H={type T;type V=T} in fun (a:{let i:H}, f:H->H) -> let _=([]:[f(a.i).V]) in 0",
+    ),
     test_case(
       "A ? expected to be a function counts as one for auto-probing",
       `Quick,
