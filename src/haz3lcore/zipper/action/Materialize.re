@@ -44,6 +44,7 @@ let keep_operands =
           children: [[gap, SpaceNormalize.space()]],
         }),
       ]
+    /* Only a pair containing exactly one gap risks collapsing into a literal. Every other piece must pass through unchanged. */
     | p => [p],
   );
 
