@@ -978,6 +978,183 @@ let wrapped_middle = () => {
   );
 };
 
+/* A line is a sequence of whole pieces. The same id cannot stand
+   for another form, sort, set of shards, shard position or child. */
+let changed_shards = () => {
+  let t =
+    Test_Editing.find_tiles_by_label(
+      ["(", ")"],
+      Zipper.zip(AtOnce.zipper("(1)")),
+    )
+    |> List.hd_exn;
+  let newline = () => Piece.mk_secondary(Id.mk(), "\n");
+  let end_ = newline();
+  let row = x => [Piece.Tile(x), end_];
+  let old =
+    Measured.of_program_segment(
+      [newline(), ...row(t)],
+      Id.Map.empty,
+      Id.Map.empty,
+    );
+  let matches = x => Option.is_some(Measured.line_at(row(x), old));
+  require(
+    "an equal copy",
+    matches({
+      ...t,
+      shards: [0, 1],
+    }),
+  );
+  List.iter(
+    [
+      (
+        "form",
+        {
+          ...t,
+          form: Compound(ModBody),
+        },
+      ),
+      (
+        "sort",
+        {
+          ...t,
+          sort: Typ,
+        },
+      ),
+      (
+        "opener",
+        {
+          ...t,
+          shards: [0],
+          children: [],
+        },
+      ),
+      (
+        "closer",
+        {
+          ...t,
+          shards: [1],
+          children: [],
+        },
+      ),
+      (
+        "id",
+        {
+          ...t,
+          id: Id.mk(),
+        },
+      ),
+      ("children", Tile.map_children(s => fst(Segment.IDs.replace(s)), t)),
+    ],
+    ~f=((why, changed)) =>
+    require("miss on changed " ++ why, !matches(changed))
+  );
+};
+
+let chunks = (s: CachedSyntax.t) =>
+  List.filter(draw_code(s, s.measured), ~f=span);
+
+let redraw = (before, after) => {
+  let redraws =
+    List.fold2_exn(before, after, ~init=0, ~f=(n, a, b) =>
+      phys_equal(a, b) ? n : n + 1
+    );
+  Alcotest.(check(int, "one chunk redrawn", 1, redraws));
+};
+
+/* Change a member without changing its id. Check the results against
+   the whole pass before counting the items read and lines redrawn. */
+let change_member = (~root, source, ~lines, ()) => {
+  let read = Test_CompletionItems.observed(~sort=root);
+  let initial = refresh(~root, None, AtOnce.zipper_at(~root, source));
+  ignore(read(initial.segment));
+  let nodes = chunks(initial);
+  Alcotest.(
+    check(int, "lines between real breaks", lines, List.length(nodes))
+  );
+  let step = ((needle, old: CachedSyntax.t, nodes), value) => {
+    let seg = DefinitionExamples.replace(old.segment, needle, value);
+    let next = refresh(~root, Some(old), Zipper.unzip(seg));
+    let changed = chunks(next);
+    let items = read(seg);
+    /* A nested member belongs to both a brace body and a module binding. */
+    Alcotest.(
+      check(
+        int,
+        "member and its enclosing levels",
+        Sort.equal(root, Exp) ? 3 : 1,
+        List.length(items),
+      )
+    );
+    List.iter(items, ~f=item =>
+      require(
+        "only read the changed member or one of its ancestors",
+        List.length(Test_Editing.find_tiles_by_label([value], item)) == 1,
+      )
+    );
+    if (lines > 0) {
+      redraw(nodes, changed);
+    };
+    require(
+      "the displayed parse is shared",
+      phys_equal(next.terms, MakeTerm.go(seg).terms),
+    );
+    (value, next, changed);
+  };
+  ignore(
+    List.fold(
+      ["220", "221", "222", "223"],
+      ~init=("22", initial, nodes),
+      ~f=step,
+    ),
+  );
+};
+
+let member_changes = {
+  open Alcotest;
+  let file = "let a = 11;\nlet b = 22;\nlet c = 33";
+  let inline = "let a = 11; let b = 22; let c = 33";
+  [
+    test_case("a changed shard under the same id", `Quick, changed_shards),
+    test_case(
+      "edit a definition in a module",
+      `Quick,
+      change_member(
+        ~root=Exp,
+        "module A = {\n  let a = 11;\n  let b = 22;\n  let c = 33\n} in\nmodule B = {\n  let d = 44;\n  let e = 55\n} in\nA.b",
+        ~lines=5,
+      ),
+    ),
+    test_case(
+      "edit the middle member of a file",
+      `Quick,
+      change_member(~root=Mod, file, ~lines=1),
+    ),
+    test_case(
+      "keep both neighbouring lines",
+      `Quick,
+      change_member(
+        ~root=Mod,
+        "let first = 0;\n" ++ file ++ ";\nlet last = 4",
+        ~lines=3,
+      ),
+    ),
+    test_case(
+      "keep both neighbours in one line",
+      `Quick,
+      change_member(~root=Mod, inline, ~lines=0),
+    ),
+    test_case(
+      "keep both neighbours in one module",
+      `Quick,
+      change_member(
+        ~root=Exp,
+        "module M = { " ++ inline ++ " } in M.b",
+        ~lines=0,
+      ),
+    ),
+  ];
+};
+
 let changes_of_context = {
   open Alcotest;
   let broken = (root, text) =>
@@ -1032,6 +1209,7 @@ let tests = (
     ),
   ]
   @ changes_of_context
+  @ member_changes
   @ law
   @ pages
   @ wrapped_delimiters,
