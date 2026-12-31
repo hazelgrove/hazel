@@ -28,9 +28,27 @@ let arb_fuzzed = {
   open QCheck;
   let gen = {
     open Gen;
-    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 7).gen;
+    /* Printing a generated term puts parentheses back around tuples.
+       Also draw the bare commas that the editor saves. */
+    let bare_tuple = {
+      let field =
+        map(
+          QCheck_Util.show_core_typ,
+          QCheck_Util.arb_typ(~minimal_idents=false, 2).gen,
+        );
+      let* prefix = oneof_list(["type T = ", "use "]);
+      let* left = field;
+      let+ right = field;
+      prefix ++ left ++ ", " ++ right ++ " in 1";
+    };
+    let printed =
+      map(
+        QCheck_Util.show_core_exp,
+        QCheck_Util.arb_exp(~minimal_idents=false, 7).gen,
+      );
+    let* text = oneof_weighted([(9, printed), (1, bare_tuple)]);
     let+ choices = array_size(int_bound(24), int_bound(5));
-    (QCheck_Util.show_core_exp(core_exp), choices);
+    (text, choices);
   };
   make(~print=((txt, _)) => txt, gen);
 };
