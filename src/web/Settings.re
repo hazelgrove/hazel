@@ -187,6 +187,7 @@ module Model = {
         },
       },
       sidebar: from.sidebar,
+      context_inspector: from.context_inspector,
       explainThis: from.explainThis,
       show_log_panel: from.show_log_panel,
       show_debug_panel: from.show_debug_panel,
