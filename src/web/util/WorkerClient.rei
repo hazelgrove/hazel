@@ -1,7 +1,7 @@
 type callbacks = {
   on_result: WorkerServer.Response.t => unit,
   on_timeout: WorkerServer.Request.batch => unit,
-  on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
+  on_ack: WorkerServer.Request.batch => unit,
   on_stream:
     (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit,
 };
@@ -12,6 +12,7 @@ type latest = {
 };
 let worker_coverage: unit => list(string);
 let latest_request: ref(option(latest));
+let eval_timeout_ms: int;
 let late_slack_ms: float;
 let max_postponements: int;
 type deadline_check =
@@ -35,7 +36,7 @@ let request:
     WorkerServer.Request.batch,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
-    ~on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
+    ~on_ack: WorkerServer.Request.batch => unit,
     ~on_stream:
       (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit
   ) =>

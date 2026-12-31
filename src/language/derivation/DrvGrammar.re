@@ -51,7 +51,7 @@ module M =
     | Truth
     | Falsity
     // Exp
-    | NumLit(int)
+    | NumLit(Bigint.t)
     | Neg(exp_t('a))
     | BinOp(op_bin, exp_t('a), exp_t('a))
     | True

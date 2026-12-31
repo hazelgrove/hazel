@@ -63,7 +63,12 @@ let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
    a term dump. */
 let typ_to_string = (ty: Typ.t): string =>
   TypToSegment.typ_to_segment(
-    ~settings=ProjectorInfo.seg_settings(~inline=true),
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=
+      ProjectorInfo.seg_settings(
+        ~inline=true,
+        ~show_implicit_quantifiers=true,
+      ),
     ty,
   )
   |> Printer.of_segment(~holes="?");
@@ -161,6 +166,9 @@ let user_type_tests = [
     {|type T = Leaf(Int) + Node(T, T)
 in let f = fun x -> ^^probe(Leaf(x))
 in f(1)|},
+    /* Defensive parenthesization brackets the sum body of a rec: it shares
+       low precedence with the `->` trailing delimiter (see the settings notes
+       in Test_ExpToSegment). Non-recursive sums above stay unparenthesized. */
     Some("rec T -> (+ Leaf(Int) + Node(T, T))"),
   ),
   dynamic_typ_test(
@@ -184,6 +192,19 @@ in let f = fun b -> ^^probe(if b then A(1) else B(2))
 in [f(true), f(false)]|},
     Some("+ A(Int) + B(Int)"),
   ),
+  /* Regression (2955/F5): probing an implicitly instantiated polymorphic
+     constructor must capture the specialized value, not the unspecialized
+     `poly` schema before `TypAp` reduction. */
+  dynamic_typ_test(
+    "Polymorphic nullary constructor None specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    Some("Option(Int)"),
+  ),
+  dynamic_typ_test(
+    "Polymorphic payload constructor Some specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    Some("Int -> Option(Int)"),
+  ),
 ];
 
 /* === Colouring the printed dynamic type === */
@@ -191,7 +212,7 @@ in [f(true), f(false)]|},
 /* When statics knew nothing, the whole type came from runtime, so every tile
    of the printed segment must be green.
 
-   Driven through segment_and_dynamic_ids with ProjectorInfo.utility, the
+   Driven through shown_diff with Typ.show_vars_in, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
    QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
@@ -208,12 +229,11 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         | Some(typ) => typ
         };
       let (seg, dynamic_ids) =
-        DynamicTypInfer.segment_and_dynamic_ids(
-          ~typ_to_seg_with_diff_ids=
-            ProjectorInfo.utility.typ_to_seg_with_diff_ids(~inline=true),
+        Test_TypToSegment.shown_diff(
+          ~settings=Web.CodeViewable.code_view_settings,
           ~ctx,
-          ~static_typ=Typ.fresh(Unknown(Internal)),
-          ~dynamic_typ,
+          ~against=Typ.fresh(Unknown(Internal)),
+          dynamic_typ,
         );
       check(
         list(string),
