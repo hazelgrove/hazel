@@ -643,7 +643,35 @@ let in_cell =
           | Perform(Move(Goal(TileId(target)))) => Some(target)
           | Perform(Move(Goal(_)) | Probe(StepInto(_))) =>
             Indicated.index(editor.editor.state.zipper)
-          | _ => None
+          | TAB
+          | DebugConsole(_)
+          | ContextMenu(_)
+          | Perform(
+              Move(
+                Start | End | Local(_) | Vertical(_) | Point(_) | Line(_),
+              ) |
+              Probe(
+                ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+              ) |
+              Reparse |
+              Buffer(_) |
+              Paste(_) |
+              Copy |
+              Cut |
+              Project(_) |
+              Select(_) |
+              Unselect |
+              Destruct(_) |
+              Insert(_) |
+              Put_down |
+              ApplyCompletion(_) |
+              Introduce |
+              Format(_) |
+              AdjustIndent(_) |
+              ToggleLineComment |
+              Structural(_),
+            ) =>
+            None
           };
         let s =
           switch (target) {
