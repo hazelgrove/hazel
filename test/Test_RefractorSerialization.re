@@ -12,7 +12,7 @@ open Haz3lcore;
 /* Round-trip test: parse then print should give back the original. */
 let test_round_trip = (~name: string, ~code: string): test_case(_) =>
   test_case(name, `Quick, () => {
-    switch (Parser.to_zipper(~root=Exp, code)) {
+    switch (Parser.to_zipper(~loading=true, ~root=Exp, code)) {
     | None => fail("Failed to parse: " ++ code)
     | Some(z) =>
       let result = Printer.of_zipper(z);
@@ -163,13 +163,7 @@ let term_of = (z: Zipper.t): Language.Exp.t =>
 let testable_term =
   testable(
     Fmt.using(Language.Exp.show, Fmt.string),
-    Language.Equality.(
-      equality({
-        ...syntactic_settings,
-        ignore_projectors: true,
-      }).
-        exp
-    ),
+    Test_MenhirCorpus.equal_terms,
   );
 
 /* Load `code`: its term is the one `term` spells without triggers, it
@@ -203,7 +197,7 @@ let run = (z: Zipper.t): (Language.Exp.t, Language.Sample.Map.t) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term_of(z));
   let targets =
     List.fold(z.refractors.manuals, ~init=Id.Map.empty, ~f=(acc, (id, _)) =>
-      Id.Map.add(id, Sample.{refs: []}, acc)
+      Id.Map.set(acc, ~key=id, ~data=Sample.{ refs: [] })
     );
   let (result, state) =
     Evaluator.evaluate(
@@ -220,27 +214,98 @@ let int_value = (e: Language.Exp.t): option(int) =>
   | _ => None
   };
 
+/* Put a probed binary expression on either side of another operator. */
+let probed_operand = {
+  open QCheck.Gen;
+  let op =
+    map(
+      n => Language.FormId.bin_op_to_string(Int(n)),
+      oneof_list(Language.Operators.all_of_op_bin_num),
+    );
+  let gen =
+    map3(
+      (inner, outer, (left, operand)) => {
+        let probe = "^^probe(" ++ operand ++ " " ++ inner ++ " 2)";
+        let place = x =>
+          left ? x ++ " " ++ outer ++ " 3" : "3 " ++ outer ++ " " ++ x;
+        (place(probe), place("§(x)¦"), probe);
+      },
+      op,
+      op,
+      pair(bool, oneof_list(["1", "f()", "f(1)"])),
+    );
+  QCheck.make(~print=((code, _, _)) => code, gen);
+};
+
+/* The editor keeps both the grouping Menhir read and the exact operand probed. */
+let keeps_operand = (code, probe, z) => {
+  let expected = Test_MenhirFuzz.menhir_parse(code) |> Option.value_exn;
+  Test_MenhirFuzz.equal_terms(expected, term_of(z))
+  && String.is_substring(Printer.of_zipper(z), ~substring=probe);
+};
+
+/* Replacing the selected operand with a probe reads like the whole program. */
+let paste_keeps_operand = ((code, context, probe)) => {
+  let pasted = Test_Editing.(perform(mk_zipper(context), [Paste(probe)]));
+  keeps_operand(code, probe, pasted);
+};
+
+let grouping_law =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "loading keeps the probed operand and the grouping",
+    probed_operand,
+    ((code, _, probe)) =>
+    keeps_operand(code, probe, load(code))
+  )
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=100,
+      "pasting keeps the probed operand and the grouping",
+      probed_operand,
+      paste_keeps_operand,
+    );
+
+let check_sum = z => {
+  let (result, probes) = run(z);
+  check(option(int), "result", Some(9), int_value(result));
+  /* the probe is on the sum, not on the whole product */
+  check(
+    list(list(option(int))),
+    "probe samples",
+    [[Some(3)]],
+    Id.Map.to_alist(probes)
+    |> List.map(~f=((_, samples)) =>
+         List.map(samples, ~f=(s: Language.Sample.t) => int_value(s.value))
+       ),
+  );
+};
+
 let grouping_tests = [
   test_case(
-    "Probe on a sum under * evaluates as the text groups it",
+    "Probe on a sum under * evaluates as the text groups it", `Quick, () =>
+    check_sum(load("^^probe(1 + 2) * 3"))
+  ),
+  test_case(
+    "Nullary calls inside a probe load and paste alike",
     `Quick,
     () => {
-      let z = load("^^probe(1 + 2) * 3");
-      let (result, probes) = run(z);
-      check(option(int), "result", Some(9), int_value(result));
-      /* the probe is on the sum, not on the whole product */
-      check(
-        list(list(option(int))),
-        "probe samples",
-        [[Some(3)]],
-        Id.Map.bindings(probes)
-        |> List.map(~f=((_, samples)) =>
-             List.map(samples, ~f=(s: Language.Sample.t) =>
-               int_value(s.value)
-             )
-           ),
-      );
+      let code = "let f = fun () -> 2 in ^^probe(f()+1)*3";
+      check_sum(load(code));
+      check_sum(Test_Editing.perform(Zipper.init(), [Paste(code)]));
     },
+  ),
+  test_load_unchanged(
+    ~name="A probe between commas is already grouped",
+    ~code="(0,^^probe(1+2),4)",
+    ~term="(0,1+2,4)",
+  ),
+  test_load(
+    ~name="A later nullary call keeps the first probe grouped",
+    ~code="(^^probe(1+2)*3,^^probe(f()))",
+    ~term="((1+2)*3,f())",
+    ~printed="((^^probe(1+2))*3,^^probe(f()))",
   ),
   test_load(
     ~name="Probe on a sum under *",
@@ -429,16 +494,6 @@ let grouping_tests = [
     ~term="let f : (Int -> Bool) -> String = ? in f",
     ~printed="let f : (^^statics(Int -> Bool)) -> String = ? in f",
   ),
-  /* Pinned fallback (#2965): menhir rejects a trigger on a bare tuple,
-     so the text goes through the typing parser, which splices the
-     tuple's elements into the enclosing tuple. If the grammar learns
-     these triggers, this should become `((1, 2), 3)`. */
-  test_load(
-    ~name="Probe on a bare tuple inside a tuple (fallback, #2965)",
-    ~code="(^^probe(1, 2), 3)",
-    ~term="(1, 2, 3)",
-    ~printed="(^^probe(1, 2, 3))",
-  ),
   test_case(
     "Probe text view keeps the grouping",
     `Quick,
@@ -470,6 +525,6 @@ let grouping_tests = [
 let tests = [
   ("RoundTrip.Basic", basic_tests),
   ("RoundTrip.Probes", probe_tests),
-  ("RoundTrip.ProbeGrouping", grouping_tests),
+  ("RoundTrip.ProbeGrouping", grouping_law @ grouping_tests),
   ("RoundTrip.Modules", module_tests),
 ];

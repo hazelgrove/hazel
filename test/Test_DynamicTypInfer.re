@@ -9,28 +9,29 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => failf("did not parse: %s", code)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let probe_ids =
-      Id.Map.union(
-        (_, _, _) => Some(),
-        Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
-        Id.Map.map(_ => (), z.refractors.multis.ephemerals),
+      Id.Map.merge_skewed(
+        Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+        Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+        ~combine=(~key as _, _, _) =>
+        ()
       );
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
     let targets: Sample.targets =
       Id.Map.fold(
-        (id, (), acc) => {
+        probe_ids,
+        ~init=Id.Map.empty,
+        ~f=(~key as id, ~data as (), acc) => {
           let refs =
             switch (Statics.Map.lookup(id, info_map)) {
             | Some(InfoExp(_)) => Statics.Map.refs_in(info_map, id)
             | Some(InfoPat(_)) => Statics.Map.bound_in(info_map, id)
             | _ => []
             };
-          Id.Map.add(id, Sample.{refs: refs}, acc);
+          Id.Map.set(acc, ~key=id, ~data=Sample.{ refs: refs });
         },
-        probe_ids,
-        Id.Map.empty,
       );
     let (_, state) =
       Evaluator.evaluate(
@@ -48,7 +49,7 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
    samples passes the tests that expect None. */
 let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
   let (probes, info_map) = evaluate_probes(code);
-  switch (Id.Map.bindings(probes)) {
+  switch (Id.Map.to_alist(probes)) {
   | [] => failf("no probe recorded anything in: %s", code)
   | [(probe_id, samples), ..._] =>
     switch (Statics.Map.lookup(probe_id, info_map)) {
@@ -62,10 +63,15 @@ let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
    a term dump. */
 let typ_to_string = (ty: Typ.t): string =>
   TypToSegment.typ_to_segment(
-    ~settings=ProjectorInfo.seg_settings(~inline=true),
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=
+      ProjectorInfo.seg_settings(
+        ~inline=true,
+        ~show_implicit_quantifiers=true,
+      ),
     ty,
   )
-  |> Printer.of_segment(~holes="?", ~indent="", ~is_single_line=true);
+  |> Printer.of_segment(~holes="?");
 
 let testable_typ_string = testable(Fmt.string, String.equal);
 
@@ -160,6 +166,9 @@ let user_type_tests = [
     {|type T = Leaf(Int) + Node(T, T)
 in let f = fun x -> ^^probe(Leaf(x))
 in f(1)|},
+    /* Defensive parenthesization brackets the sum body of a rec: it shares
+       low precedence with the `->` trailing delimiter (see the settings notes
+       in Test_ExpToSegment). Non-recursive sums above stay unparenthesized. */
     Some("rec T -> (+ Leaf(Int) + Node(T, T))"),
   ),
   dynamic_typ_test(
@@ -183,6 +192,19 @@ in let f = fun b -> ^^probe(if b then A(1) else B(2))
 in [f(true), f(false)]|},
     Some("+ A(Int) + B(Int)"),
   ),
+  /* Regression (2955/F5): probing an implicitly instantiated polymorphic
+     constructor must capture the specialized value, not the unspecialized
+     `poly` schema before `TypAp` reduction. */
+  dynamic_typ_test(
+    "Polymorphic nullary constructor None specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    Some("Option(Int)"),
+  ),
+  dynamic_typ_test(
+    "Polymorphic payload constructor Some specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    Some("Int -> Option(Int)"),
+  ),
 ];
 
 /* === Colouring the printed dynamic type === */
@@ -190,7 +212,7 @@ in [f(true), f(false)]|},
 /* When statics knew nothing, the whole type came from runtime, so every tile
    of the printed segment must be green.
 
-   Driven through segment_and_dynamic_ids with ProjectorInfo.utility, the
+   Driven through shown_diff with Typ.show_vars_in, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
    QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
@@ -207,20 +229,19 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         | Some(typ) => typ
         };
       let (seg, dynamic_ids) =
-        DynamicTypInfer.segment_and_dynamic_ids(
-          ~typ_to_seg_with_diff_ids=
-            ProjectorInfo.utility.typ_to_seg_with_diff_ids(~inline=true),
+        Test_TypToSegment.shown_diff(
+          ~settings=Web.CodeViewable.code_view_settings,
           ~ctx,
-          ~static_typ=Typ.fresh(Unknown(Internal)),
-          ~dynamic_typ,
+          ~against=Typ.fresh(Unknown(Internal)),
+          dynamic_typ,
         );
       check(
         list(string),
         "tiles of a wholly runtime-derived type left uncoloured",
         [],
         Test_TypToSegment.tile_ids(seg)
-        |> List.filter(~f=id => !Id.Set.mem(id, dynamic_ids))
-        |> List.map(~f=id => Id.str8(id)),
+        |> List.filter(~f=id => !Id.Set.mem(dynamic_ids, id))
+        |> List.map(~f=Id.str8),
       );
     },
   );

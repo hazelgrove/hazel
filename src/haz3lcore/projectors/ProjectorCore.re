@@ -17,7 +17,7 @@ open Util;
 module Kind = Language.ProjectorKind;
 
 /* Projectors in syntax */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('syntax) = {
   id: Id.t,
   kind: Kind.t,
