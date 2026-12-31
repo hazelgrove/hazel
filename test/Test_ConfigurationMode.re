@@ -70,9 +70,9 @@ let well_formed = (config_type, ()) => {
 
 /* ── Color theme cache ────────────────────────────────────────────────
 
-   The cache is only ever read when the key computed at startup, from the
-   store, equals the key written at evaluation time, from the live model. So
-   the whole thing rests on `theme_key` surviving `unpersist` -> `persist`.
+   Skipping evaluation requires the key computed at startup, from the store,
+   to equal the key written at evaluation time, from the live model.
+   That rests on `theme_key` surviving `unpersist` -> `persist`.
    If it does not, the cache silently never hits: no error, no warning, just
    the slow path forever. That is worth pinning explicitly. */
 module CM = Web.ConfigurationMode;
@@ -285,39 +285,77 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+/* Record actual CSS writes at startup, restoring the document even on failure. */
+let startup_colors = () => {
+  module Js = Js_of_ocaml.Js;
+  let root = Js.Unsafe.get(FakePage.document(), "documentElement");
+  let painted = ref([]);
+  let paint = (name, value) =>
+    painted := [(Js.to_string(name), Js.to_string(value)), ...painted^];
+  FakePage.with_props(
+    Js.Unsafe.get(root, "style"),
+    [("setProperty", Js.Unsafe.inject(Js.wrap_callback(paint)))],
+    CM.apply_theme_at_startup,
+  );
+  painted^;
+};
+
 /* Every evaluation of the slide arrives here, those of a half-finished edit
    included, and such a slide may be no theme at all. The cached theme has to
    survive it, or a reload before the slide is repaired loses the colors. */
-let a_non_theme_keeps_the_cached_theme = () => {
-  Test_HazelDB.fake_storage();
-  let cached =
-    CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
-  Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
-  let _ =
-    CM.Update.update(
-      ~schedule_action=_ => (),
-      ~schedule_global=_ => (),
-      ~settings=Web.Settings.Model.init,
-      CellAction(
-        ResultAction(
-          UpdateResult(
-            ResultOk({
-              result: Language.Exp.fresh(EmptyHole),
-              state: Language.EvaluatorState.empty,
-            }),
-          ),
+let evaluate_non_theme = config =>
+  CM.Update.update(
+    ~schedule_action=_ => (),
+    ~schedule_global=_ => (),
+    ~settings=Web.Settings.Model.init,
+    CellAction(
+      ResultAction(
+        UpdateResult(
+          ResultOk({
+            result: Language.Exp.fresh(EmptyHole),
+            state: Language.EvaluatorState.empty,
+          }),
         ),
       ),
-      CM.Model.unpersist(
-        ~settings=Language.CoreSettings.on,
-        CM.StoreConfig.default(),
-      ),
-    );
+    ),
+    CM.Model.unpersist(~settings=Language.CoreSettings.on, config),
+  )
+  |> ignore;
+
+/* Startup can reuse earlier colors only from the same table. */
+let a_non_theme_keeps_the_cached_theme = () => {
+  Test_HazelDB.fake_storage();
+  let config = TestStore.small_config();
+  CM.StoreConfig.save(config);
+  let color = "oklch(18% 0.02 250)";
+  let key = CM.theme_key(CM.StoreConfig.default());
+  check(
+    bool,
+    "the edit changes the key",
+    false,
+    String.equal(key, CM.theme_key(config)),
+  );
+  let cached = CM.encode_theme(~key, [("ui-bkg", color)]);
+  Test_HazelDB.set_item(Web.HazelDB.theme_storage_key, cached);
+  evaluate_non_theme(config);
   check(
     option(string),
     "the cache still holds the last theme",
     Some(cached),
-    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+    Test_HazelDB.get_item(Web.HazelDB.theme_storage_key),
+  );
+  check(
+    list(pair(string, string)),
+    "startup paints the last good theme",
+    [("--ui-bkg", color)],
+    startup_colors(),
+  );
+  Test_HazelDB.set_item(Web.HazelDB.theme_storage_key, "other:" ++ cached);
+  check(
+    list(pair(string, string)),
+    "startup ignores a different table",
+    [],
+    startup_colors(),
   );
 };
 
@@ -465,7 +503,7 @@ let tests = [
       test_case(
         "a slide that is no theme keeps the cached one",
         `Quick,
-        a_non_theme_keeps_the_cached_theme,
+        TestStore.with_clean_store(a_non_theme_keeps_the_cached_theme),
       ),
     ],
   ),

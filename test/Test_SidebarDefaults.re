@@ -117,19 +117,18 @@ let with_clean_tutorial_state = f => {
    also exercises the built-in slides. */
 let small_config = () =>
   if (QuickAndSlow.is_quick_run) {
-    let slides =
-      List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
-        (
-          ConfigurationMode.Model.persistence_key(kind),
-          Some(
-            CellEditor.Model.from_persistent_zipper(
-              ~root=Exp,
-              Haz3lcore.PersistentZipper.of_slide_text("1"),
-            ),
-          ),
-        )
-      );
-    ConfigurationMode.StoreConfig.save((0, slides));
+    ConfigurationMode.StoreConfig.save(TestStore.small_config());
+  };
+
+/* A sidebar check only visits the first documentation slide. */
+let small_documentation = () =>
+  if (QuickAndSlow.is_quick_run) {
+    let (current, slides) = Lazy.force(Init.startup).documentation;
+    TestStore.save_code_slide(
+      "doc",
+      fst(List.nth_exn(slides, current)),
+      "1",
+    );
   };
 
 /* Defaults */
@@ -165,6 +164,8 @@ let fresh_visit_by_mode = () =>
         HazelDB.kv_clear();
         if (EditorMode.equal(mode, Config)) {
           small_config();
+        } else if (EditorMode.equal(mode, Documentation)) {
+          small_documentation();
         };
         Editors.StoreMode.save(mode);
         check_page(
@@ -291,6 +292,7 @@ let scratch_documentation_round_trip = () =>
       OneLessonPage.first()
       |> switch_mode(Scratch)
       |> sidebar(SwitchPanel(Probes));
+    small_documentation();
     let documentation = scratch_probes |> switch_mode(Documentation);
     check_page(
       "Documentation shows its own (closed) sidebar",
@@ -602,84 +604,59 @@ let with_sidebar_fields =
   };
 };
 
-let is_by_mode_field = (field: Sexplib.Sexp.t) =>
-  switch (field) {
-  | List([Atom("by_mode"), _]) => true
-  | Atom(_)
-  | List(_) => false
-  };
-
-/* An incompatible sidebar must reset the whole record without throwing. */
-let incompatible_settings = () => {
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~f=
-      () => {
-        let data =
-          customized
-          |> with_sidebar_fields(fields =>
-               Sexplib.Sexp.[
-                 List([Atom("unknown"), Atom("true")]),
-                 ...fields,
-               ]
-             );
-        check(
-          bool,
-          "sidebar changed",
-          false,
-          String.equal(data, Settings.Store.serialize(customized)),
-        );
-        HazelDB.kv_save(settings_key, data);
-        check(
-          string,
-          "incompatible settings load the store default",
-          Settings.Store.serialize(Settings.Store.default()),
-          Settings.Store.serialize(Settings.Store.load()),
-        );
-      },
-    ~finally=() => HazelDB.kv_clear(),
+let with_mode_fields = (f, settings) => {
+  Sexplib.Sexp.(
+    settings
+    |> with_sidebar_fields(
+         List.map(~f=(field: t) =>
+           switch (field) {
+           | List([Atom("by_mode"), List(modes)]) =>
+             List([Atom("by_mode"), List(f(modes))])
+           | _ => field
+           }
+         ),
+       )
   );
+};
+
+/* An extra field at either level must reset the whole record without throwing. */
+let incompatible_settings = () => {
+  let extra = fields =>
+    Sexplib.Sexp.[List([Atom("unknown"), Atom("true")]), ...fields];
+  let reject = (label, data) => {
+    check(
+      bool,
+      label ++ " changed",
+      false,
+      String.equal(data, Settings.Store.serialize(customized)),
+    );
+    HazelDB.kv_save(settings_key, data);
+    check(
+      string,
+      label ++ " loads the store default",
+      Settings.Store.serialize(Settings.Store.default()),
+      Settings.Store.serialize(Settings.Store.load()),
+    );
+  };
+  reject("sidebar", with_sidebar_fields(extra, customized));
+  reject("by_mode", with_mode_fields(extra, customized));
 };
 
 /* Missing modes get defaults, and a saved mode keeps its panel. */
 let partial_settings_load = () => {
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~f=
-      () => {
-        /* A blob whose by_mode lacks some modes defaults just those */
-        HazelDB.kv_save(
-          settings_key,
-          customized
-          |> with_sidebar_fields(
-               List.map(~f=(field: Sexplib.Sexp.t) =>
-                 is_by_mode_field(field)
-                   ? Sexplib.Sexp.(
-                       List([
-                         Atom("by_mode"),
-                         List([
-                           List([
-                             Atom("scratch"),
-                             SidebarModel.Settings.sexp_of_panel_state(
-                               state(Probes, true),
-                             ),
-                           ]),
-                         ]),
-                       ])
-                     )
-                   : field
-               ),
-             ),
-        );
-        check_all_modes(
-          "partial by_mode defaults missing modes",
-          m =>
-            EditorMode.equal(m, Scratch)
-              ? state(Probes, true) : default_for(m),
-          Settings.Store.load(),
-        );
-      },
-    ~finally=() => HazelDB.kv_clear(),
+  let scratch_only = fields =>
+    List.filter(fields, ~f=(field: Sexplib.Sexp.t) =>
+      switch (field) {
+      | List([Atom("scratch"), _]) => true
+      | _ => false
+      }
+    );
+  HazelDB.kv_save(settings_key, with_mode_fields(scratch_only, customized));
+  check_all_modes(
+    "partial by_mode defaults missing modes",
+    m =>
+      EditorMode.equal(m, Scratch) ? state(Probes, true) : default_for(m),
+    Settings.Store.load(),
   );
 };
 
@@ -768,6 +745,7 @@ let disabled_panel_stays_hidden_across_modes = () =>
         |> switch_mode(Scratch)
         |> sidebar(SwitchPanel(panel));
       check_active("open in Scratch", Some(panel), opened);
+      small_documentation();
       let back =
         opened
         |> switch_mode(Documentation)
@@ -1024,6 +1002,7 @@ let highlighting_follows_each_modes_sidebar = () =>
         |> switch_mode(Scratch)
         |> sidebar(ToggleShow);
       check_highlighted("Scratch sidebar open", true, focus(scratch));
+      small_documentation();
       let documentation = scratch |> switch_mode(Documentation);
       check_highlighted(
         "suppressed in Documentation (closed)",
@@ -1202,12 +1181,12 @@ let tests = (
     test_case(
       "incompatible settings load the store default",
       `Quick,
-      incompatible_settings,
+      TestStore.with_clean_store(incompatible_settings),
     ),
     test_case(
       "added modes get their own defaults",
       `Quick,
-      partial_settings_load,
+      TestStore.with_clean_store(partial_settings_load),
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",

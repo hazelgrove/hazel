@@ -347,7 +347,6 @@ let clear_all = (~callback=() => (), ()): unit => {
     ls##removeItem(Js_of_ocaml.Js.string(theme_storage_key))
   );
   saves_suspended := true;
-  cache := Util.Maps.StringMap.empty;
   let remaining = ref(2);
   let on_done = () => {
     decr(remaining);

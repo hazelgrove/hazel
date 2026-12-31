@@ -305,7 +305,7 @@ let read_theme_cache = (): option((string, list((string, string)))) =>
    that does not satisfy the contract, on startup or in the middle of an edit,
    leaves the last theme up and leaves the cache holding it, so the editor
    stays in the colors the user chose while they go and fix the slide, across
-   a reload too. Snapping to the defaults instead would hand someone a bright
+   a reload too if the table stamp still matches. Snapping to the defaults instead would hand someone a bright
    editor to repair a dark theme in. With no cache to fall back on there is
    nothing painted, and the literal defaults in theme-generated.css show. */
 let paint_theme = (~key: string, vars: list((string, string))): unit =>

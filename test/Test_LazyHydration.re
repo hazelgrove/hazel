@@ -17,6 +17,23 @@ let dormant_count = (m: ScratchMode.Model.t): int =>
   |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) => sp.dormant)
   |> List.length;
 
+/* An editor that loads inside a code slide cannot stand alone as a slide. */
+let tagged_slide = () => {
+  module Store = ScratchMode.Persist;
+  TestStore.save_code_slide("scratch", "A", "7");
+  let load = () => Store.load_slide_kind("scratch", "A");
+  let editor =
+    switch (load()) {
+    | Some(CodePersist({ editor: Some(e), _ })) => e
+    | _ => fail("the saved code slide did not load")
+    };
+  HazelDB.kv_save(
+    Store.slide_key("scratch", "A"),
+    CellEditor.Model.sexp_of_persistent(editor) |> Sexplib.Sexp.to_string,
+  );
+  check(bool, "bare editor rejected", true, Option.is_none(load()));
+};
+
 let tests = (
   "LazyHydration",
   [
@@ -89,6 +106,11 @@ let tests = (
         let m3 = ScratchMode.Persist.hydrate_current(~settings, prefix, m2);
         check(bool, "second hydration is a no-op", true, m3 == m2);
       }),
+    ),
+    test_case(
+      "a saved slide requires its tag",
+      `Quick,
+      TestStore.with_clean_store(tagged_slide),
     ),
   ],
 );

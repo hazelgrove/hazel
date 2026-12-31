@@ -42,7 +42,29 @@ let old_blob = () => {
   );
 };
 
+/* Auto-probe modes round-trip, but neither a Boolean nor On names a mode. */
+let probe_modes = () => {
+  module Mode = Haz3lcore.AutoProbe;
+  List.iter(Mode.[Off, Caret, All], ~f=mode =>
+    check(
+      testable(Mode.pp, Mode.equal),
+      "saved mode",
+      mode,
+      Mode.t_of_sexp(Mode.sexp_of_t(mode)),
+    )
+  );
+  List.iter(["true", "false", "On"], ~f=name =>
+    switch (Mode.t_of_sexp(Sexplib.Sexp.Atom(name))) {
+    | exception (Sexplib.Conv.Of_sexp_error(_)) => ()
+    | _ => fail("accepted auto-probe mode " ++ name)
+    }
+  );
+};
+
 let tests = (
   "SettingsPanel",
-  [test_case("settings saved before the panel load", `Quick, old_blob)],
+  [
+    test_case("settings saved before the panel load", `Quick, old_blob),
+    test_case("only current auto-probe modes load", `Quick, probe_modes),
+  ],
 );
