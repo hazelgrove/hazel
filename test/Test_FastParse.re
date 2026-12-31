@@ -770,7 +770,8 @@ let tests = (
                  },
                ),
           );
-        | _ => fail("expected one missing operator")
+        | []
+        | [_, _, ..._] => fail("expected one missing operator")
         };
       },
     ),
