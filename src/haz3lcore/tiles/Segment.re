@@ -838,8 +838,7 @@ and remold_typ_uni =
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       /* Only an annotation gives a comma back to the surrounding
-         expression or pattern. A type definition in a module or
-         signature runs to the item boundary, including its commas. */
+         expression or pattern. */
       | Some(t)
           when
             parent_sorts != [Sort.Mod]
