@@ -239,6 +239,18 @@ let tests = (
       condition,
     ),
     test_case("check 4000 mixed bindings", `Slow, mixed),
+    test_case("replay with the same stack limit", `Quick, () =>
+      check(
+        string,
+        "select this runner",
+        "HAZEL_TEST_SHARD= node --stack-size=768 -r ./test/idb_stub.js _build/default/test/small_stack.bc.js test '^Long programs$' 0",
+        SuiteShard.rerun_command(
+          ~getenv=_ => None,
+          ~title="Long programs",
+          ~index=0,
+        ),
+      )
+    ),
     test_case("index and rebase a context", `Quick, context),
     test_case("check all module members", `Slow, members),
     test_case("read and lay out 3000 bindings", `Slow, read_bindings),
