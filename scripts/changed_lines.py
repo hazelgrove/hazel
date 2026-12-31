@@ -96,6 +96,8 @@ let comparison e = match e.pexp_desc with
 """
 
 COMPARE = """
+    (* The guard selects the exact Ppxlib expression shape. All other
+       expressions must fall through to Mutaml's own operators. *)
     | _ when comparison e && eligible ctx loc ->
       super#expression ctx e >>| fun e' ->
       let k, v = self#let_bind ~loc e' in
