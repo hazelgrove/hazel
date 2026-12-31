@@ -2956,31 +2956,32 @@ let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
     pick([
-      ("(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
-      ("(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
-      ("(?=Int)", "(?=Int)", "1", "(a=1)"),
-      ("H", "H", "1", "(a=1)"),
+      ("", "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
+      ("", "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
+      ("", "(?=Int)", "(?=Int)", "1", "(a=1)"),
     ]);
   let beside_a_hole = {
     let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
     let* e = entry;
     let* e' = entry;
     let* last = pick(["Bool", "?"]);
-    /* An alias shares one written hole between both uses. */
-    let* shared = pick([true, false]);
-    let with_entry = e =>
-      shared
-        ? Printf.sprintf("(H ... (%s, %s))", e, last)
-        : Printf.sprintf("(?=Int, %s, %s)", e, last);
+    let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
     Gen.return((
+      "",
       with_entry(e),
       with_entry(e'),
       "(1, 2, true)",
       "(a=1, 2, true)",
     ));
   };
-  let* (from, to_, payload, labeled) =
-    Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
+  /* Two uses of the same definition really do share one hole. */
+  let shared =
+    pick([
+      ("type H = (?=Int) in ", "H", "H", "1", "(a=1)"),
+      ("type H(t) = (?=Int, t) in ", "H(?)", "H(Int)", "(1, 2)", "(a=1, 2)"),
+    ]);
+  let* (alias, from, to_, payload, labeled) =
+    Gen.oneof_weighted([(2, one_entry), (2, beside_a_hole), (1, shared)]);
   let s = "Got(" ++ payload ++ ")";
   let sum = {
     let* (type_, values, first) =
@@ -3045,8 +3046,6 @@ let sums_with_hole: Gen.t(string) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  let alias =
-    String.is_substring(use, ~substring="H") ? "type H = (?=Int) in " : "";
   Gen.return(sums ++ alias ++ "type B(t) = + B(a=t) in " ++ use);
 };
 
@@ -3542,7 +3541,7 @@ let tests = (
       filling,
     ),
     law(
-      ~tries=2,
+      ~tries=1,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
