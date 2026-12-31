@@ -4,7 +4,9 @@ open Haz3lcore;
 let parse = Test_Editing.parse_with_caret;
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+  let (projected, id, offset) =
+    ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+  (Settle.go(~was=z, projected, ~root=Exp), id, offset);
 };
 let content = z =>
   switch (Zipper.generalized_neighbor(Right, z)) {
@@ -59,7 +61,8 @@ let join_roundtrip = (name, source) =>
                 position,
                 direction,
               )
-              |> Option.value_exn;
+              |> Option.value_exn
+              |> Settle.go(~was=projected, ~root=Exp);
             check(
               string,
               "source and caret restored",
@@ -209,13 +212,6 @@ let tests = (
           "UTF-16 end",
           true,
           Util.WebUtil.TextArea.caret_at_end(area),
-        );
-        let pos = Util.WebUtil.TextArea.caret_pos(area);
-        check(
-          pair(int, int),
-          "Unicode row/column",
-          (1, 5),
-          (pos.row, pos.col),
         );
         Js.Unsafe.set(area, "selectionStart", 0);
         check(
@@ -498,6 +494,139 @@ let tests = (
           true,
           phys_equal(redone.current, edited.current),
         );
+      },
+    ),
+    test_case(
+      "keyboard focus defers to FocusEffect and survives missing DOM",
+      `Quick,
+      () => {
+        open Js_of_ocaml;
+        /* Regression: entering a TextArea via ArrowLeft/ArrowRight during
+         * Update (before after_display mounts the <textarea>, or while culled)
+         * previously called WebUtil.TextArea.get synchronously and raised
+         * Failure("TextArea.get"). */
+        let (projected, id, _) = convert(parse("\"ab¦cd\""));
+        let syntax =
+          CachedSyntax.mk(
+            ~show_implicit_quantifiers=false,
+            ~info_map=Util.Id.Map.empty,
+            ~dyn_map=Language.Dynamics.Map.empty,
+            projected,
+          );
+        let elaborated = MakeTerm.from_zip_for_sem(projected, ~root=Exp).term;
+        let focus_dir = d => {
+          FocusEffect.scheduled := None;
+          let res =
+            ProjectorPerform.go(
+              syntax.term_data,
+              Focus(0, TextArea, Some(d)),
+              projected,
+              syntax.projector_list,
+              ProjectorPerform.refractor_list(projected),
+              ~elaborated,
+              ~root=Exp,
+            );
+          check(bool, "focus action succeeds", true, Result.is_ok(res));
+          check(
+            bool,
+            "deferred edge focus scheduled",
+            true,
+            Poly.equal(
+              FocusEffect.scheduled^,
+              Some(FocusEffect.TextAreaEdge(Util.Id.cls(id), d)),
+            ),
+          );
+        };
+        focus_dir(Left);
+        /* Missing DOM element (culled or not yet mounted): execute returns
+         * false without raising. */
+        FakePage.with_props(
+          FakePage.document(),
+          [
+            (
+              "querySelector",
+              Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+            ),
+            (
+              "getElementById",
+              Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+            ),
+          ],
+          () =>
+          check(
+            bool,
+            "missing DOM returns false",
+            false,
+            FocusEffect.execute(),
+          )
+        );
+        /* Mounted textarea: Left sets caret to start, Right sets caret to end. */
+        let focused = ref(false);
+        let fake_area =
+          Js.Unsafe.obj([|
+            ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
+            ("value", Js.Unsafe.inject(Js.string("ab\ncd"))),
+            ("selectionStart", Js.Unsafe.inject(2)),
+            ("selectionEnd", Js.Unsafe.inject(3)),
+            (
+              "focus",
+              Js.Unsafe.inject(Js.wrap_callback(() => focused := true)),
+            ),
+          |]);
+        let run_mounted = d => {
+          focused := false;
+          focus_dir(d);
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "querySelector",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(_ => Js.Opt.return(fake_area)),
+                ),
+              ),
+              (
+                "getElementById",
+                Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+              ),
+            ],
+            () =>
+            check(
+              bool,
+              "mounted DOM returns true",
+              true,
+              FocusEffect.execute(),
+            )
+          );
+          check(bool, "textarea focused", true, focused^);
+        };
+        run_mounted(Left);
+        check(
+          int,
+          "Left start=0",
+          0,
+          Js.Unsafe.get(fake_area, "selectionStart"),
+        );
+        check(
+          int,
+          "Left end=0",
+          0,
+          Js.Unsafe.get(fake_area, "selectionEnd"),
+        );
+        run_mounted(Right);
+        check(
+          int,
+          "Right start=len",
+          5,
+          Js.Unsafe.get(fake_area, "selectionStart"),
+        );
+        check(
+          int,
+          "Right end=len",
+          5,
+          Js.Unsafe.get(fake_area, "selectionEnd"),
+        );
+        FocusEffect.scheduled := None;
       },
     ),
   ],

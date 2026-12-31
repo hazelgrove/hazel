@@ -205,10 +205,11 @@ run in parallel:
   to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
   is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
   commit has a Coverage run already; not for fork PRs.
-- **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
-  queue didn't already pass the commit), to spare the runner limit, or on demand
-  via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
-  run `make test` locally for that signal earlier.
+- **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
+  with one report. It runs in the merge queue, on `dev` if the queue didn't
+  already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
+  A new push to the PR branch cancels the pre-land runs of its older commits.
+  Use `make test` to run the suite locally.
 
 Each check runs once per commit: one whose latest completed, non-skipped run on
 the commit passed is skipped, and the run's **Plan checks** job logs which. Only

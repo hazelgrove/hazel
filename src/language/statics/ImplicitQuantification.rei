@@ -11,8 +11,9 @@
         means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
-      `module x : t = e` quantifies nothing: a polymorphic module is written
-      with its `poly`. The lines of its signature quantify as any other's.
+      `module x : t = e` quantifies nothing, and neither does the line
+      `module x : t` of a signature: a polymorphic module is written with its
+      `poly`. The lines of its signature quantify as any other's.
       There is one `poly` or `typfun`, with the names in the order in which
       they first occur. Scoping is lexical: a name that is bound around the
       annotation is not quantified again.
@@ -44,11 +45,18 @@
    The inserted `poly` binders, `typfun`s and type applications carry
    implicit ids (`Id.derive_implicit`), which is how the display tells them
    apart from written ones. With the "Implicit quantifiers" setting off it
-   hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
-   where it is outermost in a type shown as something's type and the type does
-   not read as another one without it ([display]). A
-   nested `poly`, and any type in an error message, keeps it. With the setting
-   on, all are shown, dimmed. */
+   hides inserted `typfun` and `@<...>` in a term where the binder is recoverable, and an implicit `poly`
+   where it is outermost in a type ([leave_out_poly]), in the inspector and in
+   messages. Where it is the reason for an error, the message says so after the
+   type ([type_arguments_message]), or shows it, if two types would read the same
+   without (ErrorPrint.Print.reads_alike). A nested `poly` is kept. With the
+   setting on, all are shown in the editor, dimmed. */
+
+/* A variable to quantify, and where the program writes its name: for one that an
+   annotation quantifies, the first place in it, and for one that the implicit
+   `typfun` of an expected `poly` binds, where the name of that is written. The
+   inserted binder carries it (IdTagged.place). */
+type variable = (TyVar.t, option(Id.t));
 
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
    only at what is written and what is in scope. [def] is the definition, which
@@ -56,18 +64,15 @@
 type quantified =
   | Nothing
   /* A `poly` around the annotation. */
-  | Annotation(list(TyVar.t))
+  | Annotation(list(variable))
   /* A `typfun` around the definition. */
-  | Definition(list(TyVar.t));
+  | Definition(list(variable));
 let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
-
-/* A name that `module` binds, marked so that rule 1 passes over it. */
-let mark_module_name: Pat.t => Pat.t;
 
 /* Rule 1, done: the pattern with its annotation quantified, and the names that
    the definition is quantified over. */
 let quantify_pat:
-  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(TyVar.t));
+  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(variable));
 
 /* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
    a signature quantifies its own names. */
@@ -110,7 +115,7 @@ let wrap_exp:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t,
-    ~own: list(TyVar.t),
+    ~own: list(variable),
     ~scope: scope,
     ~chain: chain,
     Exp.t
@@ -120,12 +125,6 @@ let wrap_exp:
 /* The context and expected type that an introduction form is checked in where
    [ana] is expected: under all the implicit `typfun`s it gets by rule 2. */
 let under_typfuns: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
-
-/* Whether the module literal [def], checked against [ana], gets an implicit
-   `typfun`. One that does exports no type aliases, as under a written
-   `typfun`: they may mention its binders, which are out of scope outside
-   it. Every place that exports a module literal's aliases asks this. */
-let quantifies_module: (~ctx: Ctx.t, ~ana: Typ.t, Exp.t) => bool;
 
 /* Whether a node with these ids is nowhere in the program, as statics made it
    there. */
@@ -140,6 +139,19 @@ let is_implicit_typap: Exp.t => bool;
 
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
+
+/* A type as the inspector and messages show it in [ctx], if its outermost `poly`
+   is one that nobody wrote: without that, and the variables that it binds. One
+   whose name means something else there is told apart from that by
+   Typ.show_vars_in, with primes: `a' -> a'` for `a -> a` below `type a = Int`.
+   So what is shown, read there, is the type.
+   [of_constructor]: the type is a constructor's own, whose `poly` is over the
+   parameters of its type. Nobody wrote that one either. */
+let leave_out_poly:
+  (~of_constructor: bool=?, Ctx.t, Typ.t) => option((list(TyVar.t), Typ.t));
+
+/* The type without that `poly`, if it has one. */
+let shown_type: (~of_constructor: bool=?, Ctx.t, Typ.t) => Typ.t;
 
 /* A type as text that is read again: as it is displayed (Typ.as_displayed),
    without an outermost implicit `poly` where the rest reads as the same type.
@@ -163,15 +175,32 @@ let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
    type applications elaboration inserted at any depth. */
 let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
-let strip_any: Any.t => Any.t;
+let strip_any: (~keep: TPat.t => bool=?, Any.t) => Any.t;
+/* Name first, then omit only quantifiers the displayed context can
+   supply. Exposed function headers need their names when types show. */
+let as_written:
+  (
+    ~ctx: Ctx.t,
+    ~show_ascriptions: bool,
+    ~show_implicit_quantifiers: bool,
+    Any.t
+  ) =>
+  Any.t;
 
-/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
-   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
-   write only the user knows, so Int stands for each, but a variable that has
-   its name in scope for itself, as a recursive call needs it. None if no type arguments
-   can make it fit, or if another `poly` is expected. */
-let example_instantiation:
-  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+/* Remove just the inserted wrappers at the head, for a bounded display
+   that need not visit the whole value. */
+let strip_exp_head: Exp.t => Exp.t;
+
+/* The whole message where [e], of type [syn], does not fit the expected type
+   [ana], if the reason is that [e] is a polymorphic value that would fit if it
+   were applied to types: its type, and after that what it needs, as a
+   suggestion. For `id` in `id(1)`, [with_subject]: "id has type a -> a; it needs
+   a type argument, e.g. id@<Int>", and else, where the reader sees what the
+   message is on: "a -> a; needs a type argument, e.g. id@<Int>". It does not have
+   the expected type, as `? -> ?` says nothing. */
+let type_arguments_message:
+  (Ctx.t, Exp.t, ~with_subject: bool, ~ana: Typ.t, ~syn: Typ.t) =>
+  option(list(Message.part));
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
-let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);
+let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list((string, option(Id.t)));

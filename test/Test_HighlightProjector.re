@@ -51,6 +51,7 @@ let cursor_of =
   ...Web.Cursor.empty,
   info: Indicated.ci_of(z, info_map),
   inspected: Indicated.presented_ci(z, info_map),
+  entry_value: Indicated.entry_value(z, info_map),
   indicated_piece:
     Indicated.for_decoration(z)
     |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
@@ -61,7 +62,7 @@ let decide = (e: editor, z: Zipper.t): Web.ExplainThis.decision => {
   let cursor = cursor_of(e, z);
   Web.ExplainThis.decide(
     ~docs=Web.ExplainThisModel.init,
-    ~indicated=Indicated.index(z),
+    ~indicated=Web.Cursor.indicated_id(cursor),
     ~projector=Web.Cursor.indicated_projector(cursor),
     cursor.info,
   );
@@ -239,6 +240,7 @@ let sort_name = (code: option(Any.t)): string =>
   | Some(MPat(_)) => "MPat"
   | Some(Drv(_)) => "Drv"
   | Some(Rul(_)) => "Rul"
+  | Some(Hyp(_)) => "Hyp"
   | Some(Label(_)) => "Label"
   | Some(Any(_))
   | None => "none"
@@ -310,18 +312,39 @@ let every_kind =
 
 /* === What the sidebar and the cursor inspector show === */
 
+/* Render the panel through Sidebar so the test exercises its cursor wiring. */
 let sidebar = (e: editor, z: Zipper.t): string => {
-  let cursor = cursor_of(e, z);
-  Web.ExplainThis.view(
-    ~globals,
-    ~inject=_ => Ui_effect.Ignore,
-    ~explainThisModel=Web.ExplainThisModel.init,
-    {
-      cursor: cursor.info,
-      indicated: Indicated.index(z),
-      projector: Web.Cursor.indicated_projector(cursor),
-      deduction: None,
+  open Web;
+  let settings =
+    Test_SidebarDefaults.with_state(
+      Scratch,
+      Test_SidebarDefaults.state(LanguageDocumentation, true),
+      globals.settings,
+    );
+  let cell = CellEditor.Model.mk(Editor.Model.mk(~root=Exp, z));
+  let pad = ScratchMode.Scratchpad.mk_code(~name="Test", ~editor=cell, ());
+  let editors: Editors.Model.t =
+    Scratch({
+      current: 0,
+      scratchpads: [pad],
+    });
+  Sidebar.view(
+    ~globals={
+      ...globals,
+      settings,
     },
+    ~cursor=cursor_of(e, z),
+    ~explain_this_inject=_ => Ui_effect.Ignore,
+    ~explainThisModel=ExplainThisModel.init,
+    ~log_model=Test_EditSequence.empty_log_model,
+    ~log_count=0,
+    ~editors_inject=_ => Ui_effect.Ignore,
+    ~editors,
+    ~selection=Editors.Selection.default_selection(editors),
+    ~editor=cell.editor,
+    ~problem_editors=[],
+    ~signal=_ => Ui_effect.Ignore,
+    ~tutorial_reference=None,
   )
   |> Test_CursorInspector.words_of;
 };
@@ -456,11 +479,37 @@ let check_inspector = (hole, (source, label)) => {
     inspector(
       ~globals,
       {
-        ...at_hole,
-        indicated_piece: None,
+        ...Web.Cursor.empty,
+        inspected: Some(hole),
       },
     ),
     inspector(~globals, at_hole),
+  );
+  let ordinary = inspector(~globals, cursor);
+  check(
+    string,
+    "read-only " ++ source,
+    ordinary,
+    inspector(
+      ~globals,
+      {
+        ...at_hole,
+        editor_read_only: true,
+      },
+    ),
+  );
+  let off = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      quiver: false,
+    },
+  };
+  check(
+    string,
+    "quiver off " ++ source,
+    ordinary,
+    inspector(~globals=off, at_hole),
   );
 };
 
@@ -602,54 +651,61 @@ let edit = (n: int): list(Action.t) => {
   };
 };
 
-/* What is wrong with the caret on some piece */
-let faults = (e: editor): option((Piece.t, string)) => {
+/* A covering projector gets its own explanation. Visible code with info gets a document. */
+let explanation_fault = (e, z, decision: Web.ExplainThis.decision) =>
+  switch (Web.Cursor.indicated_projector(cursor_of(e, z)), decision) {
+  | (Some(pr), _) when !ProjectorKind.is_refractor(pr.kind) =>
+    switch (decision) {
+    | Projected(kind, text)
+        when ProjectorKind.equal(kind, pr.kind) && !String.is_empty(text) =>
+      None
+    | _ => Some("missing or wrong projector explanation")
+    }
+  | (_, NoDoc) when Option.is_some(Indicated.ci_of(z, e.info_map)) =>
+    Some("no explanation")
+  | _ => None
+  };
+
+/* Hidden terms receive no color. Only a folded type pattern can still have links. */
+let hidden_highlight = (e, on_screen, within, id) => {
   let mem = List.mem(~equal=Id.equal);
+  let colored = is_colored(e, id);
+  let holders = List.filter(within, ~f=((_, ids)) => mem(ids, id));
+  let in_tpat =
+    List.exists(holders, ~f=((pr, _)) =>
+      switch (code_of(pr)) {
+      | Some(TPat(_)) => true
+      | _ => false
+      }
+    );
+  !mem(on_screen, id) && !List.is_empty(holders) && (colored || !in_tpat);
+};
+
+let faults = (e: editor): option((Piece.t, string)) => {
   let pieces = shown(e.syntax.segment);
   let on_screen = List.map(pieces, ~f=Piece.id);
   let within =
     List.map(projectors(e.syntax.segment), ~f=(pr: Base.projector) =>
       (pr, Segment.IDs.all_piece(pr.syntax))
     );
-  let is_wrong = id => {
-    /* Whatever is asked is colored without raising */
-    let colored = is_colored(e, id);
-    let holders = List.filter(within, ~f=((_, ids)) => mem(ids, id));
-    /* The form around a folded type pattern asks: see Highlight.color */
-    let in_tpat =
-      List.exists(holders, ~f=((pr, _)) =>
-        String.equal(sort_name(code_of(pr)), "TPat")
-      );
-    !mem(on_screen, id) && !List.is_empty(holders) && (colored || !in_tpat);
-  };
-  let fault = p => {
-    let z = caret_at(Left, e.z, p);
-    let decision = decide(e, z);
-    let on = Indicated.for_decoration(z);
-    let explained =
-      switch (decision, on) {
-      | (Projected(kind, _), Some({ piece: Projector(pr), _ })) =>
-        ProjectorKind.equal(kind, pr.kind)
-          ? None : Some("another projector's text")
-      | (
-          NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
-          Some({ piece: Projector(_), _ }),
-        ) =>
-        Some("not the projector's text")
-      /* The tokens of an unfinished form can have no info */
-      | (NoDoc, Some({ piece: Tile(_) | Grout(_) | Secondary(_), _ }) | None) =>
-        Option.is_some(Indicated.ci_of(z, e.info_map))
-          ? Some("no explanation") : None
-      | (
-          Projected(_) | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
-          Some({ piece: Tile(_) | Grout(_) | Secondary(_), _ }) | None,
-        ) =>
-        None
+  List.find_map(
+    pieces,
+    ~f=p => {
+      let z = caret_at(Left, e.z, p);
+      let decision = decide(e, z);
+      switch (explanation_fault(e, z, decision)) {
+      | Some(what) => Some((p, what))
+      | None
+          when
+            List.exists(
+              asked(decision),
+              ~f=hidden_highlight(e, on_screen, within),
+            ) =>
+        Some((p, "a hidden term is to be colored"))
+      | None => None
       };
-    List.exists(asked(decision), ~f=is_wrong)
-      ? Some("a hidden term is to be colored") : explained;
-  };
-  List.find_map(pieces, ~f=p => Option.map(fault(p), ~f=what => (p, what)));
+    },
+  );
 };
 
 /* Check every starting program before edits can remove a projector or
@@ -694,6 +750,18 @@ let tests = (
   "HighlightProjector",
   fixed
   @ [every_kind, everywhere, sidebar_text, inspector_label]
+  @ [
+    sidebar_at(
+      "type ^^fold(T) = Int in ?",
+      shown_projector,
+      "hides a type pattern",
+    ),
+    sidebar_at(
+      "^^livelit(^slider(50))",
+      shown_projector,
+      "A livelit is a live GUI widget",
+    ),
+  ]
   @ in_parentheses
   @ refractor_on_hole
   @ List.map(toggles, ~f=every_refractor)

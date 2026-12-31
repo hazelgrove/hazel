@@ -100,7 +100,6 @@ type example_id =
   | TupleExtension3
   | Let(let_examples)
   | Theorem
-  | ProofOf
   | Forall
   | Yes
   | UseExp1
@@ -159,9 +158,13 @@ type example_id =
   | ModType1
   | Sig1
   | SigLet1
+  | SigTypeAbstract1
   | SigType1
+  | SigModule1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  | ModuleDotTyp1
+  | ModuleDotExp1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -229,7 +232,6 @@ type form_id =
   | LetExp(pat_sub_form_id)
   | FixExp(pat_sub_form_id)
   | TheoremExp
-  | ProofObjectExp
   | TypFunApExp
   | FunApExp
   | ConApExp
@@ -296,7 +298,6 @@ type form_id =
   | DotTyp
   | Label
   | ForallExp
-  | ProofOfTyp
   | LabelledSumTyp
   | SumTypUnaryConstructorDef
   | SumTypNullaryConstructorDef
@@ -318,9 +319,15 @@ type form_id =
   | ModTypeDecl
   | SigTyp
   | SigLetDecl
+  | SigTypeAbstractDecl
   | SigTypeDecl
+  | SigModuleDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  | ModuleRefTyp
+  | ModuleDotTyp
+  | ModuleMember
+  | ModuleDotExp;
 
 type form = {
   id: form_id,

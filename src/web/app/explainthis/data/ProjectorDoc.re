@@ -17,7 +17,7 @@ let hidden = (code: option(Any.t)): string => {
     | Some(MPat(_)) => ("a module name", part)
     | Some(Label(_)) => ("a label", part)
     | Some(Drv(_)) => ("a derivation-mode term", part)
-    | Some(Rul(_) | Any(_))
+    | Some(Rul(_) | Hyp(_) | Any(_))
     | None => ("code", part)
     };
   what ++ ", which " ++ how;
@@ -29,6 +29,7 @@ let card = (code: option(Any.t)): string =>
   | Some(Pat(_)) => "A playing card or a hand of cards, as a pattern. A card stands for a pattern of a suit and a rank, such as `(Spades, _)`, where `_` matches any suit or rank, and a hand for a list of such patterns."
   | Some(
       Exp(_) | Typ(_) | TPat(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) | Drv(_) |
+      Hyp(_) |
       Rul(_) |
       Any(_),
     )
