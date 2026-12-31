@@ -29,6 +29,25 @@ async function smoke(browser) {
     return page.screenshot({clip:{x,y:y + 45,width:width-4,height:height - 45}});
   };
 
+  // Change the same flags that Hazel's Colors slide publishes.
+  const palettes = await panel.locator("hazel-tree").evaluate(host => {
+    const section = host.shadowRoot.querySelector("section");
+    const base = section.querySelector('[aria-pressed="true"] .glyph');
+    const root = document.documentElement;
+    const saved = root.getAttribute("style");
+    try {
+      return ["light","dark"].flatMap(mode => ["normal","high"].map(contrast => {
+        root.style.setProperty("--hazel-color-scheme",mode);
+        root.style.setProperty("--hazel-contrast",contrast);
+        return [getComputedStyle(host).backgroundImage, getComputedStyle(section).backgroundColor,
+          getComputedStyle(section).color, getComputedStyle(base).fill];
+      }));
+    } finally {
+      if (saved === null) root.removeAttribute("style");
+      else root.setAttribute("style",saved);
+    }
+  });
+  for (const i of [0,1,2,3]) assert.equal(new Set(palettes.map(p => p[i])).size,4);
   await click("FS");
   await page.waitForFunction(() => document.fullscreenElement?.classList.contains("tree-study"), null, {timeout: 8000});
   await click("FS");

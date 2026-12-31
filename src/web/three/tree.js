@@ -111,7 +111,7 @@ export function mount(root) {
   scene.add(ring);
 
   const label = document.createElement("span");
-  label.style.cssText = "position:absolute;bottom:12px;left:16px;font:12px system-ui;color:#425747;pointer-events:none";
+  label.style.cssText = "position:absolute;bottom:12px;left:16px;font:12px system-ui;color:var(--tree-muted);pointer-events:none";
   function clearDrawing() {
     leave();
     for (const mesh of drawing?.meshes ?? []) {

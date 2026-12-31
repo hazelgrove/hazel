@@ -2,6 +2,8 @@
 
 Open [Tree in Scratch](https://build.hazel.org/livelits-part9-b-2d-3d/part9b.html)
 in a WebGL 2 browser. Click **FS** to enter or exit full screen. Escape also exits. Drag to orbit, right-drag to pan and scroll to zoom.
+The 3D backdrop, diagram and controls follow the dark mode and high contrast
+settings on Hazel’s Colors slide. The two settings can be used together.
 Pause orbit keeps manual controls active. Slower and Faster select 1–8 rpm,
 including while paused. Reset camera restores the starting view.
 

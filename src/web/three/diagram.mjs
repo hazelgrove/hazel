@@ -142,15 +142,15 @@ function motion(canvas) {
 export function diagram(root, select, preview) {
   const panel = document.createElement("section");
   panel.innerHTML = `<style>
-    section {position:absolute;inset:0 0 0 50%;border-left:1px solid #cad4c6;
-      font:13px system-ui;color:#244534;background:#fffef8;overflow:hidden}
+    section {position:absolute;inset:0 0 0 50%;border-left:1px solid var(--tree-line);
+      font:13px system-ui;color:var(--tree-ink);background:var(--tree-paper);overflow:hidden}
     header {position:absolute;top:15px;left:18px;display:flex;align-items:center;gap:10px}
-    header b {font-size:15px} header span {color:#57705e;font-size:12px}
+    header b {font-size:15px} header span {color:var(--tree-muted);font-size:12px}
     svg {position:absolute;top:50%;transform:translateY(-50%);width:100%;height:82%;left:0}
-    footer {position:absolute;bottom:12px;left:0;right:0;text-align:center;font-size:12px;color:#526653}
-    section:focus-within {outline:2px solid #81a48c;outline-offset:-2px}
-    text {font-family:ui-monospace,monospace;paint-order:stroke;stroke:#fffef8;stroke-width:2.5;stroke-linejoin:round}
-    g[role] {cursor:pointer;outline:none} g[role]:is(:hover,:focus-visible) .glyph {stroke:#b329ff;stroke-width:3}
+    footer {position:absolute;bottom:12px;left:0;right:0;text-align:center;font-size:12px;color:var(--tree-muted)}
+    section:focus-within {outline:2px solid var(--tree-line);outline-offset:-2px}
+    text {font-family:ui-monospace,monospace;paint-order:stroke;stroke:var(--tree-paper);stroke-width:2.5;stroke-linejoin:round}
+    g[role] {cursor:pointer;outline:none} g[role]:is(:hover,:focus-visible) .glyph {stroke:var(--tree-purple);stroke-width:3}
     </style><header><b></b><span></span></header>
     <svg viewBox="-230 -190 460 380" aria-label="Tree navigation"></svg>
     <footer>↑ ↓ move one step · Add ← or → to choose a side</footer>`;
@@ -164,7 +164,7 @@ export function diagram(root, select, preview) {
     preview();
     canvas.replaceChildren();
     const base = items.find(i => i.object.id === "base");
-    const ground = base && svg("path", { d:"M-224 0h448", stroke:"#c2bc9e", "stroke-dasharray":"4 5" }, canvas);
+    const ground = base && svg("path", { d:"M-224 0h448", stroke:"var(--tree-line)", "stroke-dasharray":"4 5" }, canvas);
     const lines = [];
     const choose = (el, object) => {
       el.addEventListener("pointerenter", e => {
@@ -179,7 +179,7 @@ export function diagram(root, select, preview) {
     };
     for (const [a, b] of links) {
       const edge = a.object.points ? a.object : b.object;
-      const color = edge === focus ? "#0055ff" : edge.down[0].point.y < 0 ? "#aa805e" : "#59906b";
+      const color = edge === focus ? "var(--tree-blue)" : edge.down[0].point.y < 0 ? "var(--tree-wood)" : "var(--tree-green)";
       const stroke = svg("path", {fill:"none",stroke:color}, canvas);
       const hit = svg("path", { fill:"none", stroke:"transparent", "stroke-width":10, cursor:"pointer" }, canvas);
       lines.push({a:a.object.id, b:b.object.id, stroke, hit});
@@ -193,18 +193,18 @@ export function diagram(root, select, preview) {
       const g = svg("g", { role:"button", tabindex:-1, "data-neighbor":side,
         "aria-label":object.kind + " " + label, "aria-pressed":selected, "data-id":object.id }, canvas);
       svg("title", {}, g).textContent = object.kind + " " + label;
-      if (selected) svg("circle", { r:18, fill:"#deebff", stroke:"#8ab7ff" }, g);
+      if (selected) svg("circle", { r:18, fill:"var(--tree-halo)", stroke:"var(--tree-blue)" }, g);
       svg("circle", {r:Math.max(6,r+3), fill:"transparent"}, g);
-      const color = selected ? "#0055ff" : (object.point ?? object.down[0].point).y < 0 ? "#91603c" : "#206649";
-      const props = {class:"glyph", stroke:color, fill:selected || object.points ? color : "#fffef8", "stroke-width":Math.min(2,r/2)};
+      const color = selected ? "var(--tree-blue)" : (object.point ?? object.down[0].point).y < 0 ? "var(--tree-wood)" : "var(--tree-green)";
+      const props = {class:"glyph", stroke:color, fill:selected || object.points ? color : "var(--tree-paper)", "stroke-width":Math.min(2,r/2)};
       if (object.points) svg("rect", {...props, x:-r*.67,y:-r*.67,width:r*1.34,height:r*1.34,rx:r*.2,transform:"rotate(45)"},g);
-      else if (object.kind === "Leaf") svg("ellipse",{...props,rx:r*.7,ry:r*1.3,transform:"rotate(35)",fill:selected?color:"#9ccf58"},g);
+      else if (object.kind === "Leaf") svg("ellipse",{...props,rx:r*.7,ry:r*1.3,transform:"rotate(35)",fill:selected?color:"var(--tree-leaf)"},g);
       else svg("circle",{...props,r,fill:object.kind==="Root tip"?color:props.fill},g);
       if (!object.points) {
         const end = Math.abs(y) > 157;
         const narrow = span < 33;
         const font = selected ? 12 : Math.min(11, span / (narrow ? 1.55 : 3.7), end ? 11 : (span-1)/(.64*object.id.length));
-        const color = selected ? "#0042cb" : "#314c3c";
+        const color = selected ? "var(--tree-blue)" : "var(--tree-ink)";
         if (selected || span >= 110) {
           svg("text", {x:selected ? 23 : r+5, y:4, fill:color, "font-size":font,
             "font-weight":selected ? 700 : 500}, g).textContent = label;
