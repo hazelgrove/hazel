@@ -181,16 +181,18 @@ let bigint_of_float = f =>
   Float.is_finite(f)
     ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.IntegerTooBig);
 
+let sint_of_bigint = n =>
+  switch (Bigint.to_int(n)) {
+  | Some(i) => Ok(i)
+  | None => Error(InvalidOperationError.IntegerTooBig)
+  };
+
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
   switch (from, to_) {
   | (Int, Int) => Ok(v)
-  | (Int, SInt) =>
-    switch (Bigint.to_int(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Int, SInt) => sint_of_bigint(v)
   | (Int, Nat) =>
     Bigint.(v < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(v)
   | (Int, Float) => Ok(Bigint.to_float(v))
@@ -206,18 +208,15 @@ let convert =
   | (SInt, String) => Ok(string_of_int(v))
 
   | (Nat, Nat) => Ok(v)
-  | (Nat, SInt) =>
-    switch (Bigint.to_int(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Nat, SInt) => sint_of_bigint(v)
   | (Nat, Int) => Ok(v)
   | (Nat, Bool) => Ok(!Bigint.equal(v, Bigint.zero))
   | (Nat, Float) => Ok(Bigint.to_float(v))
   | (Nat, String) => Ok(Bigint.to_string(v))
 
   | (Float, Float) => Ok(v)
-  | (Float, SInt) => Ok(int_of_float(v))
+  | (Float, SInt) =>
+    Result.bind(bigint_of_float(v), ~f=sint_of_bigint)
   | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
     Float.(v < 0.0)
