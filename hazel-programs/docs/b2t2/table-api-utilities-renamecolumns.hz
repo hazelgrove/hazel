@@ -63,5 +63,5 @@ map(
   students,
   fun r ->
     (`first name`= r.name, `preferred color`= r.favorite_color)
-    ... omit_labels(r, `favorite_color`, `name`)
+    ... omit_labels(r, favorite_color, name)
 )

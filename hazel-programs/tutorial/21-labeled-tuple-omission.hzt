@@ -9,15 +9,15 @@ Entries can be dropped from a labeled tuple with `omit_labels`.
 
 ```hazel
 let coordinate = (x=1, y=2, z=3) in
-omit_labels(coordinate, `x`)
+omit_labels(coordinate, x)
 ```
 
-Labels are not strings, so they are delimited by backticks rather than double quotes to give them stronger typing.
+Write each label as you would after a dot. Use backticks for names with spaces, such as `` `full name` ``.
 
 Multiple labels can be provided as extra arguments:
 
 ```hazel
-omit_labels((a=1, b=2, c=3, d=4), `a`, `c`)
+omit_labels((a=1, b=2, c=3, d=4), a, c)
 ```
 
 # Task
@@ -38,7 +38,7 @@ Remove the `secret` field
 Drop a single field by label:
 ```hazel
 let coordinate = (x=1, y=2, z=3) in
-omit_labels(coordinate, `x`)
+omit_labels(coordinate, x)
 ```
 
 ---
@@ -47,8 +47,8 @@ Drop multiple fields by passing extra label arguments:
 ```hazel
 omit_labels(
   (a=1, b=2, c=3, d=4),
-  `a`,
-  `c`)
+  a,
+  c)
 ```
 
 @hints
@@ -63,7 +63,7 @@ drop_secrets((not_secret="public information", secret="to redact"))
 
 @solution
 let drop_secrets = fun t ->
-  omit_labels(t, `secret`)
+  omit_labels(t, secret)
 in
 drop_secrets((not_secret="public information", secret="to redact"))
 

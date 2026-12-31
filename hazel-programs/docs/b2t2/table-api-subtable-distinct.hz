@@ -34,5 +34,5 @@ let distinct =
       )
       : [row] in
 test
-  distinct@<(quiz3= Int)>(map(gradebook, select_labels(_, `quiz3`)))
+  distinct@<(quiz3= Int)>(gradebook.(quiz3))
   == [7, 8] : [(quiz3= Int)] end

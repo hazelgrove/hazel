@@ -100,7 +100,7 @@ let count =
     (
       flat_map(t1, to_lvs)
       |> filter(_, fun e -> e.label == c)
-      |> group_by_label(_, `value`)
+      |> group_by_label(_, value)
       |> to_lvs
       |> map(
         _,
