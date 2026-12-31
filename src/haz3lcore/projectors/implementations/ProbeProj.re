@@ -285,15 +285,16 @@ module SampleLength = {
     Hashtbl.set(lengths, ~key=id, ~data=length);
 };
 
-let select_samples =
+/* Measuring a rich drawer needs the same selection as drawing text,
+   without moving the window. */
+let sample_cursor =
     (
       ~settings: settings,
-      ~id: Id.t,
       ~ap_id: option(Id.t),
       ~filtered: option(list(Sample.t))=?,
       dynamics: Dynamics.Info.t,
     )
-    : list(Sample.t) => {
+    : option((list(Sample.t), int)) => {
   let samples =
     switch (filtered) {
     | Some(s) => s
@@ -311,10 +312,16 @@ let select_samples =
       dynamics.sample_focus,
       samples,
     );
-  if (Option.is_none(first_idx) && settings.window == Single) {
-    [];
-  } else {
-    let cursor_idx = first_idx |> Option.value(~default=0);
+  switch (first_idx, settings.window) {
+  | (None, Single) => None
+  | _ => Some((samples, Option.value(first_idx, ~default=0)))
+  };
+};
+
+let select_samples = (~settings, ~id, ~ap_id, ~filtered=?, dynamics) =>
+  switch (sample_cursor(~settings, ~ap_id, ~filtered?, dynamics)) {
+  | None => []
+  | Some((samples, cursor_idx)) =>
     let all_samples = List.length(samples);
     let (new_offset, max) =
       WindowState.reform(
@@ -325,7 +332,6 @@ let select_samples =
       );
     ListUtil.slice(new_offset, max, samples) |> List.rev;
   };
-};
 
 let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
@@ -2165,12 +2171,10 @@ let get_current = (~settings, info: info) => {
   switch (info.dynamics, info.statics) {
   | (Some(di), Some(statics)) =>
     let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
-    };
+    open OptUtil.Syntax;
+    let* (samples, i) = sample_cursor(~settings, ~ap_id, di);
+    let+ sample = List.nth(samples, i);
+    sample.value;
   | _ => None
   };
 };
