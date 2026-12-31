@@ -112,6 +112,8 @@ let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
 let incomplete_context = ((_, syntax)) =>
   switch ((syntax: Drv.Any.t)) {
   | Exp({ term: Ctx(_) | Hole(_), _ }) => DrvTerm.Any.contains_hole(syntax)
+  /* Only a context or a blank in its place can require set matching.
+     Every other form uses structural comparison against the first match. */
   | _ => false
   };
 
