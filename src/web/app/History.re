@@ -114,6 +114,8 @@ module Update = {
       merge(live, prior, m => Scratch(m))
     | (Documentation(live), Documentation(prior)) =>
       merge(live, prior, m => Documentation(m))
+    /* Only these two decks own pane stacks. Across modes the live deck
+       cannot identify a slide in the saved mode. */
     | _ => saved
     };
   };
