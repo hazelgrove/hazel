@@ -769,6 +769,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
