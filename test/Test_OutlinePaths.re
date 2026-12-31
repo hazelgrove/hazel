@@ -355,6 +355,29 @@ let next_hole = () => {
   );
 };
 
+/* Replacing a right side keeps the outer id, even if it replaces a
+   module with one spelled exactly the same but with different piece ids. */
+let replacement = () => {
+  let original = seg("let x = 1 in let y = 2 in y");
+  let see = history(~root=Exp);
+  ignore(see(Zipper.unzip(original)));
+  switch (original) {
+  | [Tile({ children: [pat, _], _ } as head), ...rest] =>
+    List.iter(
+      ["1", "1;\n    2", "1", "{ let z = 0 }", "{ let z = 0 }"],
+      ~f=s => {
+        let part =
+          Piece.Tile({
+            ...head,
+            children: [pat, seg(s)],
+          });
+        ignore(see(Zipper.unzip([part, ...rest])));
+      },
+    )
+  | _ => fail("expected a let")
+  };
+};
+
 let tests = (
   "Outline",
   edits(~root=Exp)
@@ -368,6 +391,7 @@ let tests = (
     test_case("a let in a type parameter", `Quick, hosted),
     test_case("typing a digit leaves other items alone", `Quick, typed),
     test_case("going to a hole keeps the modules passed", `Quick, next_hole),
+    test_case("replace a right-hand side", `Quick, replacement),
     test_case("an unmatched let in a pattern", `Quick, stranded),
     test_case("unfinished member", `Quick, interrupted),
     test_case(
