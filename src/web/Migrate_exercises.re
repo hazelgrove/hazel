@@ -2,10 +2,9 @@
  * example exercise modules' shipped form. Each registered module is
  * reprinted with every editor as a PersistentZipper.t literal
  * ({format: 2, zipper: "<Zipper sexp>", backup_text: "<program text>"}) decoded via
- * *.of_persistent at load time: sexp decode is ~free at startup, and a
- * decode failure after a zipper representation change self-heals by
- * re-parsing backup_text (with a printed warning). Re-run this after such
- * a change to refresh the sexps and silence the warnings.
+ * *.of_persistent at load time. On a format change update the bundled
+ * editor literals to the new format and regenerate their sexps. Only
+ * damaged editors in the current format can recover from backup_text.
  *
  * Output format (stdout):
  *   ===FILE: <path relative to repo root>===

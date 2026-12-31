@@ -22,6 +22,7 @@ let mk_all:
 let export_all:
   (~settings: 'a, ~instructor_mode: bool, ~log: string) =>
   Ppx_yojson_conv_lib.Yojson.Safe.t;
+let parse_all: string => all;
 let import_all:
   (
     ~import_log: string => unit,
