@@ -180,7 +180,19 @@ let prepare_grade = ((id, raw)) => {
     | (Web.Exercise.Theorem(s), Some(Model.PTheorem(p))) => (
         () => grade_theorem_exercise(s, p)
       )
-    | _ => refuse("exercise " ++ name)
+    | (
+        Web.Exercise.Code(_),
+        None | Some(Model.PDerivation(_) | Model.PTheorem(_)),
+      )
+    | (
+        Web.Exercise.Derivation(_),
+        None | Some(Model.PCode(_) | Model.PTheorem(_)),
+      )
+    | (
+        Web.Exercise.Theorem(_),
+        None | Some(Model.PCode(_) | Model.PDerivation(_)),
+      ) =>
+      refuse("exercise " ++ name)
     };
   () => {
     name,
