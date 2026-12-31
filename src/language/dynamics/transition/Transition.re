@@ -647,19 +647,15 @@ module Transition = (EV: EV_MODE) => {
       };
 
     /* The evaluator enters the body in its scope. The stepper writes that
-       scope into the body. A bare type function already has its values. */
+       scope into the body. */
     let body_step = (kind, scope, expr, side_effects) => {
       let (expr, side_effects) =
-        switch (scope, mode) {
-        | (None, _) => (expr, side_effects)
-        | (Some(env), `Environment) => (
+        switch (mode) {
+        | `Environment => (
             expr,
-            [EvaluatorState.SetEnv(env), ...side_effects],
+            [EvaluatorState.SetEnv(scope), ...side_effects],
           )
-        | (Some(env), `Substitution) => (
-            Substitution.in_exp(env, expr),
-            side_effects,
-          )
+        | `Substitution => (Substitution.in_exp(scope, expr), side_effects)
         };
       Step({
         expr,
@@ -669,6 +665,10 @@ module Transition = (EV: EV_MODE) => {
         at: None,
       });
     };
+
+    /* A function without a closure has its values written into it, and never
+       reads the caller's. */
+    let scope_of = Option.value(~default=Environment.empty);
 
     /* Expressions inside a malformed label are not evaluated. Close just
        those expressions where the label occurs. Closing the whole projection
@@ -743,7 +743,7 @@ module Transition = (EV: EV_MODE) => {
         let env' = Environment.add_bindings(env, bindings);
         body_step(
           LetBind(step_vars(dp)),
-          Some(env'),
+          env',
           d2,
           [
             RecordPatMatch({
@@ -763,7 +763,7 @@ module Transition = (EV: EV_MODE) => {
       let env' = Environment.extend_fact(env, (Hyp.rep_id(name), e'));
       body_step(
         TheoremBind([n]),
-        Some(env'),
+        env',
         d1,
         [RecordTheorem(DHExp.rep_id(d), n, env, e')],
       );
@@ -825,7 +825,7 @@ module Transition = (EV: EV_MODE) => {
         };
       body_step(
         FixUnwrap(step_vars(dp)),
-        Some(env''),
+        env'',
         d1,
         [
           RecordPatMatch({
@@ -981,7 +981,7 @@ module Transition = (EV: EV_MODE) => {
              Its source ids alone cannot key the specialized values. */
           body_step(
             typ_fun_ap(utpat),
-            closure_env,
+            scope_of(closure_env),
             substituted,
             [RecordStackFrame(name, None, get_fn_def_id_from_expr(d'))],
           );
@@ -1123,9 +1123,6 @@ module Transition = (EV: EV_MODE) => {
         switch (unboxed_fun) {
         /* One that takes no argument is no function. */
         | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
-        /* In environment mode a function arrives in its closure; a bare
-           one has lost the environment its body needs. */
-        | Fun(_, _, None) when Poly.equal(mode, `Environment) => Indet
         | Fun(dp, d3, closure_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
@@ -1133,13 +1130,10 @@ module Transition = (EV: EV_MODE) => {
           | DoesNotMatch => Indet
           | Matches(added_env) =>
             let env'' =
-              Environment.add_bindings(
-                Option.value(closure_env, ~default=Environment.empty),
-                added_env,
-              );
+              Environment.add_bindings(scope_of(closure_env), added_env);
             body_step(
               FunAp(step_vars(dp)),
-              Some(env''),
+              env'',
               d3,
               [
                 RecordStackFrame(
@@ -1585,7 +1579,7 @@ module Transition = (EV: EV_MODE) => {
       | Some((dp, env', d2, samples)) =>
         body_step(
           CaseApply(step_vars(dp)),
-          Some(Environment.add_bindings(env, env')),
+          Environment.add_bindings(env, env'),
           d2,
           /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
            * propagation walks its stable source ids, which carry cache
@@ -1607,9 +1601,50 @@ module Transition = (EV: EV_MODE) => {
       switch (DHExp.term_of(body)) {
       | Fun(_)
       | TypFun(_) => Value
-      /* Only functions and stuck forms need a closure at the end of a
-         step. The remaining forms keep their unevaluated parts in scope. */
-      | _ => Indet
+      /* Any other form is closed where it is stuck (wrap_closure), or where it
+         never runs (close_label). */
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_) => Indet
       };
     | MultiHole(_) =>
       let. _ = otherwise(env, d);

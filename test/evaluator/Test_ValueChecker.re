@@ -77,20 +77,43 @@ let check_probes = (checked, closures, limited, exp) =>
     );
   };
 
-let sample_law = {
+let sample_law = (~quick, ~count, ~closures, name, programs) => {
   open QuickAndSlow;
-  let checked = aim(~minimum=450, "programs with samples");
-  let closures = aim(~minimum=50, "samples with closures");
-  let limited = aim(~maximum=50, "step limits");
+  let checked = aim(~minimum=count * 9 / 10, "programs with samples");
+  let closures = aim(~minimum=closures, "samples with closures");
+  let limited = aim(~maximum=count / 10, "step limits");
   law(
-    ~quick=50,
-    ~count=500,
+    ~quick,
+    ~count,
     ~aims=[checked, closures, limited],
-    "Probe samples are final and keep their classification when closed",
-    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    "Probe samples are final and keep their classification when closed: "
+    ++ name,
+    programs,
     check_probes(checked, closures, limited),
   );
 };
+
+let sample_laws =
+  sample_law(
+    ~quick=50,
+    ~count=500,
+    ~closures=50,
+    "any expressions",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+  )
+  /* Any expressions seldom choose a branch or finish a call. */
+  @ sample_law(
+      ~quick=2,
+      ~count=300,
+      ~closures=300,
+      "programs that run",
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+        stuck: true,
+        size: 2,
+      }),
+    );
 
 /* The probe and the displayed result both distinguish functions from
    stuck expressions, including inside a container. */
@@ -124,6 +147,7 @@ let examples = [
   ("let x = fun y -> x in x", true),
   ("[fun x -> x, fun y -> y]", true),
   ("(1, [2])", true),
+  ("if true then 1 + 2 else 0", true),
   ("{ let x = (); let ? = ? }", false),
   ("if ? then 1 else 2", false),
   ("let y = 1 in if ? then y else 2", false),
@@ -133,4 +157,4 @@ let examples = [
   ("(1, case ? | 1 => 2 end)", false),
 ];
 
-let tests = ("ValueChecker", List.map(examples, ~f=example) @ sample_law);
+let tests = ("ValueChecker", List.map(examples, ~f=example) @ sample_laws);

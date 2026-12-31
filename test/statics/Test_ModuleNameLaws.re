@@ -4716,7 +4716,7 @@ let computed_signatures = {
     List.map(properties, ~f=((name, _, _)) =>
       (name, QuickAndSlow.aim(~minimum=1, "property: " ++ name))
     );
-  let routes = Programs.route_aims(~minimum=1);
+  let routes = Programs.route_aims(~finite=false, ~minimum=1);
   let hidden = QuickAndSlow.aim(~minimum=1, "an abstract type");
   let public = QuickAndSlow.aim(~minimum=1, "a manifest type");
   let gen = {

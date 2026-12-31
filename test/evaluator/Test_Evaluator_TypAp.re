@@ -138,18 +138,24 @@ let reads_defining_module = route => {
   true;
 };
 
-let captured_member_law =
+let captured_member_law = {
+  let routes = Programs.route_aims(~finite=true, ~minimum=1);
   QuickAndSlow.law(
     ~quick=2,
     ~count=48,
+    ~aims=List.map(routes, ~f=snd),
     "Specialization and application keep the private module of the definition",
     QCheck.make(
       ~print=captured_member,
       ~shrink=Programs.shrink_route,
       Programs.gen_finite_route,
     ),
-    reads_defining_module,
+    route => {
+      List.iter(Programs.drawn(routes, route), ~f=QuickAndSlow.reach);
+      reads_defining_module(route);
+    },
   );
+};
 
 let tests = (
   "Evaluator.TypAp",

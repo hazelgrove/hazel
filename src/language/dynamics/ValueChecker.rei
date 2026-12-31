@@ -42,6 +42,8 @@ module CV: {
     ) =>
     ValueCheckerEVMode.result;
 };
+/* As the evaluator sees it: a function or a stuck form without its closure is
+   still able to step. */
 let check_value:
   (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result;
 /* Value, stuck (Indet), or still able to step (Expr), for both raw

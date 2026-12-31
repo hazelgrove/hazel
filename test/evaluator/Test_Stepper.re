@@ -256,9 +256,29 @@ let pause_fac_program = (body: string): Exp.t =>
     ),
   );
 
+/* Whether the filter in `src` takes the first step by itself. */
+let is_hidden = src =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      elaborate(parse_exp(src)),
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(_) => true
+  | AvailableSteps(_) => false
+  };
+
 let tests = (
   "Evaluator.Stepper",
   [
+    regression("a filter hides the step it spells out", () =>
+      is_hidden("hide 1 + 2 in 1 + 2")
+    ),
+    /* Statics leaves $e and $v variables. Equality looks for constructors. */
+    known_fault("$e and $v in a filter match nothing", () =>
+      is_hidden("hide $e in 1 + 2") || is_hidden("hide $v + $v in 1 + 2")
+    ),
     test_case(
       "Simple arithmetic",
       `Quick,

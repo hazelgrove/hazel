@@ -2449,15 +2449,11 @@ let box = (~argument, ~body, path) => {
   );
 };
 
-let route_aims = (~minimum) => {
+let route_aims = (~finite, ~minimum) => {
   let paths = List.map(box_paths, ~f=snd);
   let others =
-    [
-      "1 signature step",
-      "2 signature steps",
-      "3 signature steps",
-      is_shifting,
-    ]
+    ["1 signature step", "2 signature steps", "3 signature steps"]
+    @ (finite ? [] : [is_shifting])
     @ List.map(entries, ~f=snd)
     @ [is_computed_inside, is_nested, is_deep, is_mutual];
   List.map(paths @ others, ~f=what =>
@@ -2897,7 +2893,7 @@ let hidden_law = (~quick, ~count, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
-  let routes = route_aims(~minimum=0);
+  let routes = route_aims(~finite=false, ~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =

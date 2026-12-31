@@ -135,6 +135,10 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
     hold(2., Edit, nested),
     /* n scopes end, one in the other, and what is known of each module in them is
        written anew where a name that it has ends. */
