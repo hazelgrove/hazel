@@ -35,7 +35,7 @@ let value_claim: t('e) => claim;
 /* A type entry's claim. Without a written label, it is Open if it is a bare
    `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
    a type variable take no label. What every function on types keeps to:
-   - rewriting an entry (map_type), filling in what is not known of it
+   - rewriting an entry (map_types), filling in what is not known of it
      (Typ.match_synswitch) and the meet of two (Typ.meet) leave it Closed, or
      written with `_`, if it was, or for a meet if either was. `?` is then
      `(?)`, also in a normalized type: only a program writes a `_`, and
@@ -51,12 +51,20 @@ let both_or_neither_open: (t(TermBase.Typ.t), t(TermBase.Typ.t)) => bool;
 let type_is_closed: t(TermBase.Typ.t) => bool;
 /* The entry, taking no label if that is asked: a bare `?` becomes `(?)`. */
 let close_type_if: (bool, t(TermBase.Typ.t)) => t(TermBase.Typ.t);
-/* The entry with the function applied to its type. One that takes no label
-   still takes none if that leaves `?`, as reducing does with (?), an alias of
-   `?` and `Id(?)`, and as substituting `?` for a type variable does. Whatever
-   makes one type of another goes through its entries with this. */
-let map_type:
-  (TermBase.Typ.t => TermBase.Typ.t, t(TermBase.Typ.t)) => t(TermBase.Typ.t);
+/* The entries of a tuple type with the function applied to their types. One
+   that takes no label still takes none if that leaves `?`, as reducing does
+   with (?), an alias of `?` and `Id(?)`, and as substituting `?` for a type
+   variable does. So does one whose label is repeated, as that counts as none,
+   which only all the entries together tell. Whatever makes one type of another
+   goes through its entries with this. */
+let map_types:
+  (TermBase.Typ.t => TermBase.Typ.t, list(t(TermBase.Typ.t))) =>
+  list(t(TermBase.Typ.t));
+/* The same, for entries whose types were made already: those before, and what
+   became of each */
+let close_types_as:
+  (list(t(TermBase.Typ.t)), list(t(TermBase.Typ.t))) =>
+  list(t(TermBase.Typ.t));
 
 /* Whether two entries fit each other as far as their labels go, and the
    label an entry that is both would have. Statics (Typ.meet), casts
@@ -145,6 +153,8 @@ let has_repeated_label: (list(t('e)), t('e)) => bool;
    (2, x=1, 3), as a label that the type does not know fits only the `?`, and so
    does (x=1, y=2, y=3) : (Int, ?, Int). */
 let take_repeated_labels: list(t('e)) => list(t((slot, 'e)));
+/* The same, without what was taken; the very list if no label is repeated */
+let without_repeated_labels: list(t('e)) => list(t('e));
 /* The label an entry placed at a field named `name` is inferred to have:
    only an unlabeled entry takes it. One whose label slot was written,
    even as _ or ?, keeps what it wrote. */

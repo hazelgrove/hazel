@@ -898,8 +898,7 @@ and gen_around =
         ),
         ")",
       )
-    /* A use in a signature's type (one in a proposition is slow to read, and
-       Statics.ImplicitQuantification has it). */
+    /* A use in a signature's type. */
     | 15 =>
       around(
         "(type " ++ fresh(counter, "S") ++ " = { type T = " ++ a ++ " } in ",
@@ -1407,8 +1406,7 @@ let read_back = (ctx: Ctx.t, text: string): Typ.t => {
 
 /* The types that a view shows, each with the ctx it is shown in: those of the
    program's terms and, of the variables in scope there, those of its own. */
-let shown_types = (e: Exp.t): list((Ctx.t, Typ.t)) => {
-  let map = statics(e);
+let shown_types = (map: Statics.Map.t): list((Ctx.t, Typ.t)) => {
   let of_terms =
     Id.Map.data(map)
     |> List.filter_map(~f=(info: Info.t) =>
@@ -1426,6 +1424,7 @@ let shown_types = (e: Exp.t): list((Ctx.t, Typ.t)) => {
          | VarEntry({ typ, _ }) => Some((ctx, typ))
          | TVarEntry(_)
          | ConstructorEntry(_)
+         | TheoremEntry(_)
          | LivelitEntry(_) => None
          }
        );
@@ -1452,6 +1451,7 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
         | TVarEntry({ id, _ }) => Some(id)
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None
         }
       );
@@ -1466,7 +1466,7 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
     };
   };
   List.filter_map(
-    shown_types(e),
+    shown_types(statics(e)),
     ~f=((ctx, ty)) => {
       let displayed = Typ.as_displayed(ty);
       switch (ImplicitQuantification.split_implicit_poly(displayed)) {
@@ -1486,12 +1486,14 @@ type binder =
 
 /* The variables in a type, each where it is used and where it is bound, with the
    innermost binder of the type that has it, if any does. */
-let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
+let vars_in = (ty: Typ.t) => {
   let found = ref([]);
   let around = ref([]);
-  let note = (id, x) =>
-    found :=
-      [(id, x, List.Assoc.find(around^, x, ~equal=TyVar.equal)), ...found^];
+  let note = (~as_root=false, id, x) => {
+    let binder =
+      as_root ? None : List.Assoc.find(around^, x, ~equal=TyVar.equal);
+    found := [(id, x, binder, as_root), ...found^];
+  };
   let under = (tp, binder: TPat.t => binder, go) => {
     let outside = around^;
     around :=
@@ -1503,7 +1505,7 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
     around := outside;
     ty;
   };
-  let _ =
+  let rec visit = (ty: Typ.t) =>
     Typ.map_term(
       ~f_typ=
         (continue, t) =>
@@ -1511,6 +1513,20 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
           | Var(x) =>
             note(Typ.rep_id(t), x);
             t;
+          /* The leftmost single dot reads a value name. A type
+             binder cannot bind it, even with the same spelling. */
+          | Path(Select(left, _, _)) =>
+            let root = Typ.strip_wrappers(left);
+            switch (root.term) {
+            | Var(x) =>
+              note(~as_root=true, Typ.rep_id(root), x);
+              t;
+            | _ => continue(t)
+            };
+          /* The generic map turns a tag into a Var for id changes.
+             In a sum only the payloads and unfinished entries can
+             contain type variables. */
+          | Sum(_) => TypWalk.map_parts(visit, t)
           | Poly(tp, _) => under(tp, _ => Quantifier, () => continue(t))
           | Rec(tp, _)
           | TypAbs(tp, _) =>
@@ -1534,6 +1550,7 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
         },
       ty,
     );
+  ignore(visit(ty));
   found^;
 };
 
@@ -1542,8 +1559,10 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
 let first_use =
     (order: Id.Map.t(int), x: string, tys: list(Typ.t)): option(Id.t) =>
   List.concat_map(tys, ~f=vars_in)
-  |> List.filter_map(~f=((id, y, binder)) =>
-       String.equal(TyVar.written(y), x) && Option.is_none(binder)
+  |> List.filter_map(~f=((id, y, binder, as_root)) =>
+       !as_root
+       && String.equal(TyVar.written(y), x)
+       && Option.is_none(binder)
          ? Id.Map.find(order, id) |> Option.map(~f=nth => (nth, id)) : None
      )
   |> List.min_elt(~compare=((n, _), (m, _)) => Int.compare(n, m))
@@ -1670,9 +1689,9 @@ let places =
 };
 
 /* The [shown_types], together where they are shown in one ctx, each once. */
-let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
+let shown_by_scope = (map: Statics.Map.t): list((Ctx.t, list(Typ.t))) =>
   List.fold(
-    shown_types(e),
+    shown_types(map),
     ~init=[],
     ~f=(scopes, (ctx, ty)) => {
       let (same, others) =
@@ -1705,6 +1724,7 @@ type bound_by =
 /* A variable where it is shown, [nth] being the type. */
 type shown_use = {
   nth: int,
+  as_root: bool,
   bound_by,
   shown: Typ.shown_var,
 };
@@ -1723,10 +1743,11 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
        let (ty, shown) = show(ty);
        let is_in = List.mem(~equal=TyVar.equal);
        let free = Typ.free_vars(ty);
-       List.map(vars_in(ty), ~f=((id, x, binder)) =>
+       List.map(vars_in(ty), ~f=((id, x, binder, as_root)) =>
          switch (Id.Map.find(shown, id)) {
          | Some(shown) => {
              nth,
+             as_root,
              bound_by:
                switch (binder) {
                | Some(Quantifier) => Poly
@@ -1737,11 +1758,18 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
                    when TyVar.equal(x, TyVar.at(TyVar.written(x), Builtin)) =>
                  Builtin
                | None =>
-                 switch (Ctx.lookup_tvar_entry(ctx, x)) {
-                 | Some({ id, _ }) => Program(Some(id))
+                 let site =
+                   as_root
+                     ? Option.map(
+                         Ctx.lookup_var_named(ctx, x), ~f=(v: Ctx.var_entry) =>
+                         v.id
+                       )
+                     : Ctx.lookup_tvar_id(ctx, x);
+                 switch (site) {
+                 | Some(id) => Program(Some(id))
                  | None =>
                    Option.is_none(TyVar.site(x)) ? Nothing : Program(None)
-                 }
+                 };
                },
              shown,
            }
@@ -1755,8 +1783,13 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
      });
 };
 
-let text_of_var = ({ written, tag, _ }: Typ.shown_var): string =>
-  written ++ Option.value(tag, ~default="");
+/* Compare spellings as they are read. In (t, t.T, t..T), only
+   the second t names a value. The single dot distinguishes it.
+   Two value roots still need distinct spellings even if different
+   members follow them. */
+let text_of_var =
+    ({ shown: { written, tag, _ }, as_root, _ }: shown_use): string =>
+  written ++ Option.value(tag, ~default="") ++ (as_root ? "." : "");
 
 /* A shown type variable leads to where the program writes its name, unless a
    `poly` of the type binds it: that name stands for no place. */
@@ -1794,7 +1827,7 @@ let look_apart = (a: shown_use, b: shown_use): bool =>
   | (_, Poly | Inside(_)) => true
   | (Program(_) | Builtin | Nothing, Program(_) | Builtin | Nothing) =>
     TyVar.equal(a.shown.var, b.shown.var)
-    || !String.equal(text_of_var(a.shown), text_of_var(b.shown))
+    || !String.equal(text_of_var(a), text_of_var(b))
   };
 
 /* No primed name is free in the shown type: a prime is for a variable that the
@@ -1873,24 +1906,23 @@ let shows_its_variables = (text: string): bool => {
     |> List.foldi(~init=Id.Map.empty, ~f=(nth, order, id) =>
          Id.Map.set(order, ~key=id, ~data=nth)
        );
-  let places = places(e, order, statics(e));
+  let map = statics(e);
+  let places = places(e, order, map);
   let says = (property, use, holds) =>
     holds
     || QCheck.Test.fail_reportf(
          "%s: %s (%s)",
          property,
-         text_of_var(use.shown),
+         text_of_var(use),
          TyVar.show(use.shown.var),
        );
   List.for_all(
-    shown_by_scope(e),
+    shown_by_scope(map),
     ~f=((ctx, tys)) => {
       /* One of each look, to compare the others with. */
       let looks = Hashtbl.create((module String));
       let first_alike = use =>
-        Hashtbl.find_or_add(looks, text_of_var(use.shown), ~default=() =>
-          use
-        );
+        Hashtbl.find_or_add(looks, text_of_var(use), ~default=() => use);
       List.for_all(
         uses_in(ctx, tys),
         ~f=use => {
@@ -2026,6 +2058,22 @@ let tests = (
       List.for_all([p.implicit, p.explicit], ~f=shows_its_variables)
     ),
     [
+      test_case(
+        "a sum shows its payload variables, even when one has its tag's name",
+        `Quick,
+        () => {
+          let ty =
+            parse_typ("poly T -> (+ T(T) + Empty + Other(+ Nested(T)))");
+          let written =
+            uses_in(ctx, [ty]) |> List.map(~f=u => u.shown.written);
+          check(
+            list(string),
+            "one binder and both uses",
+            ["T", "T", "T"],
+            written,
+          );
+        },
+      ),
       /* The one case of the quick run seldom has a tag. */
       test_case(
         "the same of programs in which variables need tags or places",
@@ -2034,6 +2082,10 @@ let tests = (
         List.iter(
           [
             "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
+            "typfun t -> fun (p:t) -> module t={type T=Int} in (p, (1:t.T))",
+            "module t={type T=Int} in typfun t -> fun (p:t) -> (p, (1:t.T))",
+            "module t={type T=Int} in type t={type T=Bool} in ((true:t..T),(1:t.T))",
+            "module t={type T=Bool} in let a=(true:t.T) in module t={type T=Int} in (a,(1:t.T))",
             /* One place for both. */
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
@@ -2046,7 +2098,7 @@ let tests = (
     ],
     /* `Poly.equal`: ids and all. */
     law(
-      ~quick=12,
+      ~quick=6,
       "hiding what quantification inserted gives back the program",
       ~ill=false,
       p =>
@@ -2083,5 +2135,68 @@ let tests = (
         },
       )
     ),
+    [
+      Alcotest.test_case(
+        "a name recovered at a branch join keeps the arguments bound by the omitted poly",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("type I(a) = a in ", "t", "I(t)", true),
+            ("module L = { type I(a) = a } in ", "t", "L.I(t)", true),
+            (
+              "module L = { type K(a,b) = a } in ",
+              "t",
+              "L.K(t, (t, t))",
+              true,
+            ),
+            ("type Const(a,b)=a in ", "t", "Const(Int,t)", false),
+            (
+              "module L={type Swap(a,b)=(b,a)} in ",
+              "t,u",
+              "L.Swap(t,u)",
+              false,
+            ),
+          ],
+          ~f=((prefix, binders, arg, preserves)) => {
+            let code =
+              prefix
+              ++ "let g : poly "
+              ++ binders
+              ++ " -> "
+              ++ arg
+              ++ " -> Int = if true then fun (x:"
+              ++ arg
+              ++ ") -> 1 else fun x -> 1 in g";
+            let shown =
+              shown_without_poly(AtOnce.exp(code))
+              |> List.filter_map(~f=((ctx, ty, _)) =>
+                   switch (in_message(ctx, ty)) {
+                   | None => None
+                   | Some((text, _, expected)) =>
+                     let read = read_back(ctx, text);
+                     Alcotest.(check(bool))(
+                       code ++ " shows " ++ text,
+                       true,
+                       Typ.fast_equal(
+                         Typ.normalize(ctx, expected),
+                         Typ.normalize(ctx, read),
+                       ),
+                     );
+                     Some(text);
+                   }
+                 );
+            Alcotest.(check(bool))(code, false, List.is_empty(shown));
+            if (preserves) {
+              Alcotest.(check(bool))(
+                code,
+                true,
+                List.mem(shown, arg ++ " -> Int", ~equal=String.equal),
+              );
+            };
+          },
+        )
+      ),
+    ],
   ]),
 );

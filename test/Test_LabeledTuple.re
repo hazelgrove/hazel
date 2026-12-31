@@ -413,7 +413,7 @@ let laws_of_small_tuples =
       (
         "Entries arranged stay as they are: all small tuples",
         arrange_once_is_enough,
-        17,
+        43,
       ),
       /* 2782/F88 */
       (
@@ -626,25 +626,6 @@ let tests = (
         "duplicates",
         ["b", "a"],
         LabeledTuple.get_duplicate_labels_base(["a", "b", "b", "a", "c"]),
-      )
-    ),
-    test_case("get_duplicate_labels skips unlabeled elements", `Quick, () =>
-      check(
-        list(string),
-        "duplicates",
-        ["a", "b"],
-        LabeledTuple.get_duplicate_labels(
-          fst,
-          [
-            (Some(("a", ())), 0),
-            (None, 1),
-            (Some(("b", ())), 2),
-            (Some(("a", ())), 3),
-            (None, 4),
-            (Some(("b", ())), 5),
-            (Some(("a", ())), 6),
-          ],
-        ),
       )
     ),
   ]

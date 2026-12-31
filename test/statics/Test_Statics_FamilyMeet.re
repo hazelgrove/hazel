@@ -14,6 +14,19 @@ let accepted = (name, program) =>
     check(list(string), "no static errors", [], errors(program))
   );
 
+let stopped = (name, program) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      "the comparison is stopped, and says so",
+      true,
+      List.exists(
+        errors(program),
+        ~f=String.is_substring(~substring="Hazel stopped comparing them"),
+      ),
+    )
+  );
+
 let rejected = (~speed=`Quick, name, program) =>
   test_case(name, speed, () =>
     check(bool, "a static error", false, List.is_empty(errors(program)))
@@ -30,45 +43,36 @@ let two_lists = (~aliases="", n, o, ty) =>
     ty,
   );
 
-/* Two chains of [depth] families, each a list that holds the one before it
-   twice, equal but for the entries of the first. */
-let two_chains = (~depth: int): (Ctx.t, Typ.t, Typ.t) => {
-  let family = (name, entry, i) => {
-    let entries =
-      i == 0
-        ? entry : Printf.sprintf("%s%d(a), %s%d(a)", name, i - 1, name, i - 1);
-    Printf.sprintf(
-      "type %s%d(a) = + Nil + Cons(%s, %s%d(a)) in ",
-      name,
-      i,
-      entries,
-      name,
-      i,
-    );
-  };
-  let chain = (name, entry) =>
-    String.concat(List.init(depth, ~f=family(name, entry)));
-  let ctx =
-    Test_Evaluator_Prelude.parse_exp(
-      chain("A", "Int") ++ chain("B", "?") ++ "1",
+/* Two chains of families. Each holds two copies of the preceding
+   one, so comparing them by unfolding can take exponential work. */
+let two_chains = (~depth: int, left, right): (Ctx.t, Typ.t, Typ.t) => {
+  let chain = (letter, family) => {
+    let name = i => letter ++ Int.to_string(i);
+    List.init(
+      depth,
+      ~f=i => {
+        let entry = (leaf, arg) =>
+          if (i == 0) {
+            leaf;
+          } else {
+            let prev = name(i - 1) ++ "(" ++ arg ++ ")";
+            prev ++ ", " ++ prev;
+          };
+        "type " ++ name(i) ++ "(a) = " ++ family(name(i), entry) ++ " in ";
+      },
     )
-    |> StandaloneProgram.statics_and_elab
-    |> fst
-    |> Id.Map.data
-    |> List.find_map(~f=info =>
-         switch (info) {
-         | Info.InfoExp({ user_term: { term: Atom(_), _ }, ctx, _ }) =>
-           Some(ctx)
-         /* Only the program's body has every type in scope. */
-         | _ => None
-         }
-       );
-  let last = name =>
-    IdTagged.FreshGrammar.Typ.typ_param_ap(
-      Var(TyVar.of_written(name ++ Int.to_string(depth - 1))) |> Typ.fresh,
-      Atom(Int) |> Typ.fresh,
-    );
-  (Option.value_exn(ctx), last("A"), last("B"));
+    |> String.concat;
+  };
+  let last = name => name ++ Int.to_string(depth - 1) ++ "(Int)";
+  Test_Statics_TypeEquality.pair_of(
+    chain("A", left)
+    ++ chain("B", right)
+    ++ "let x : ("
+    ++ last("A")
+    ++ ", "
+    ++ last("B")
+    ++ ") = ? in 1",
+  );
 };
 
 let tests = (
@@ -111,13 +115,21 @@ let tests = (
         "Bool",
       ),
     ),
-    /* The same lists, but no step of the comparison finds it out: the bound
-       ends it, on the side that rejects. */
-    rejected(
+    /* At arbitrary a the two definitions meet again after two steps. */
+    /* Two definitions whose parameter grows, equal at every argument. */
+    stopped(
       "one family, its recursive call written out once in the other",
       two_lists(
         "N((a, a))",
         "+ Nil + Cons((a, a), O(((a, a), (a, a))))",
+        "Int",
+      ),
+    ),
+    rejected(
+      "a step written out with the wrong second argument",
+      two_lists(
+        "N((a, a))",
+        "+ Nil + Cons((a, a), O(((a, a), (a, Int))))",
         "Int",
       ),
     ),
@@ -149,7 +161,9 @@ let tests = (
       "two chains of families, their heads compared once a pair",
       `Quick,
       () => {
-        let (ctx, a, b) = two_chains(~depth=7);
+        let family = (leaf, name, entry) =>
+          "+ Nil + Cons(" ++ entry(leaf, "a") ++ ", " ++ name ++ "(a))";
+        let (ctx, a, b) = two_chains(~depth=7, family("Int"), family("?"));
         let before = IdTagged.built^;
         check(bool, "they meet", true, Typ.is_consistent(ctx, a, b));
         let built = IdTagged.built^ - before;
@@ -159,6 +173,94 @@ let tests = (
           Printf.sprintf("%d nodes built", built),
           true,
           built < 6000,
+        );
+      },
+    ),
+    test_case(
+      "definitions in a chain, each unrolled an extra step",
+      `Quick,
+      () => {
+        let layer = (entry, next) =>
+          "+ Z + C(" ++ entry ++ ") + D(" ++ next ++ ")";
+        let one = (name, entry) => layer(entry("a", "a"), name ++ "([a])");
+        let twice = (leaf, name, entry) =>
+          layer(
+            entry("a", "a"),
+            layer(entry(leaf, "[a]"), name ++ "([[a]])"),
+          );
+        let compare = (~depth, leaf, expected: Compare.answer) => {
+          let (ctx, a, b) = two_chains(~depth, one, twice(leaf));
+          let before = TypWalk.work^;
+          let answer = Typ.compare(ctx, a, b);
+          let work = TypWalk.work^ - before;
+          check(bool, leaf, true, Poly.equal(answer, expected));
+          check(
+            bool,
+            Printf.sprintf("%d steps", work),
+            true,
+            work < 100_000,
+          );
+        };
+        /* As the parameter grows, equal ones are not told, nor is what they
+           differ in where it is further away than the limit. */
+        compare(~depth=13, "[a]", Stopped);
+        compare(~depth=13, "a", Stopped);
+        compare(~depth=2, "a", No);
+      },
+    ),
+    test_case(
+      "one unrolling says less about a payload",
+      `Quick,
+      () => {
+        let stopped = src => {
+          let (ctx, a, b) = Test_Statics_TypeEquality.pair_of(src);
+          let is = (a, b) => Poly.equal(Typ.compare(ctx, a, b), Stopped);
+          check(bool, "meet", true, is(a, b));
+          check(bool, "swapped", true, is(b, a));
+          check(bool, "more", false, Typ.is_more_precise(ctx, a, b));
+          check(bool, "less", false, Typ.is_more_precise(ctx, b, a));
+        };
+        stopped(
+          "type F(a) = + Z + C(a) + D(F([a])) in type G(a) = + Z + C(a) + D(+ Z + C(?) + D(G([[a]]))) in let x : (F(Int), G(Int)) = ? in 0",
+        );
+        stopped(
+          "type F(a) = (x=(a, F([a])..x), b=a) in type G(a) = (y=(a, (?, G([[a]])..y)), u=Bool) in let x : (F(Int)..x, G(Int)..y) = ? in 0",
+        );
+      },
+    ),
+    rejected(
+      "a hole in one step does not hide a different argument two steps later",
+      two_lists("N([a])", "+ Nil + Cons(?, O([a]))", "Int"),
+    ),
+    test_case(
+      "a binder inside a repeated argument can change its name",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          Test_Statics_TypeEquality.pair_of(
+            "type A = (A, ?) in type B(a) = (B(B(Int)), a) in let x : (A, B(Int)) = ? in 0",
+          );
+        let forms = t => [t, Typ.normalize(ctx, t)];
+        List.iter(forms(left), ~f=a =>
+          List.iter(
+            forms(right),
+            ~f=b => {
+              check(bool, "meet", true, Typ.is_consistent(ctx, a, b));
+              check(bool, "swapped", true, Typ.is_consistent(ctx, b, a));
+              check(
+                bool,
+                "B refines A",
+                true,
+                Typ.is_more_precise(ctx, b, a),
+              );
+              check(
+                bool,
+                "a hole in A",
+                false,
+                Typ.equal_up_to_aliases(ctx, a, b),
+              );
+            },
+          )
         );
       },
     ),
@@ -176,7 +278,6 @@ let tests = (
           );
         let meet = (a, b) =>
           ConstructorMap.meet(
-            ~size=Fn.id,
             Int.equal,
             (_, _) => fail("met a payload"),
             sum(a),

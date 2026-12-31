@@ -590,24 +590,19 @@ let test_ctr_use_from_outside_module =
     },
   );
 
-let test_ctr_through_alias =
+let test_ctr_at_result_type = (name, program) =>
   test_case(
-    "Constructor: a sum given a local name keeps its constructors' definitions",
+    name,
     `Quick,
     () => {
-      let info_map =
-        statics(
-          parse_exp(
-            "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
-          ),
-        );
-      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
-      let uses = find_ctr_refs(info_map, "B");
-      check(int, "B is used twice", 2, List.length(uses));
+      let info_map = statics(parse_exp(program));
+      let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "Other"));
+      let uses = find_ctr_refs(info_map, "Other");
+      check(int, "Other is used twice", 2, List.length(uses));
       List.iter(uses, ~f=((_, use)) =>
         check(
           option(string),
-          "binding site of B",
+          "binding site of Other",
           Some(Id.to_string(def_id)),
           Info.get_binding_site(use) |> Option.map(~f=Id.to_string),
         )
@@ -739,10 +734,9 @@ let test_qualified_type_label_highlight_parameterized =
 /* Regression: hovering on the `T` part of a qualified type access
    `M.T` must highlight the corresponding `type T = …` definition
    inside the module. The `T` is a label (it isn't a tvar reference in
-   the outer ctx — the binding lives inside the module's exports).
-   The fix records the alias's tile id on the synthesized `Label` in
-   the module's exports tuple, and `var_highlight_ids` walks up to
-   the parent `ProdProjection` to recover it. */
+   the outer ctx — the binding lives inside the module). The module's
+   signature keeps the id of the alias's binder, and `var_highlight_ids`
+   walks up to the parent `Path` to find it. */
 let test_qualified_type_label_highlight =
   test_case(
     "Type: qualified-access label highlights inside-module definition",
@@ -958,9 +952,426 @@ let test_ctr_and_module_of_one_name =
     },
   );
 
+let test_sig_literal_projection_label_highlight =
+  test_case(
+    "Type: projected label of a signature literal highlights its type member",
+    `Quick,
+    () => {
+      let info_map =
+        statics(parse_exp("let x : { type T = Int }..T = 1 in x"));
+      let label_info =
+        Id.Map.fold(
+          info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) => [
+              info,
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> first("label T");
+      let (tpat_id, _) = Option.value_exn(find_tvar_binding(info_map, "T"));
+      let ids = highlight_ids(info_map, label_info);
+      check(bool, "highlights type member T", true, has_id(ids, tpat_id));
+    },
+  );
+
+let test_projection_label_disambiguates_module_and_type =
+  test_case(
+    "Type: projected label highlights module or type according to path position",
+    `Quick,
+    () => {
+      let label_T = info_map =>
+        Id.Map.fold(
+          info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoLabel({ user_term: { term: Label("T"), _ }, _ }) => [
+              info,
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> first("label T");
+      let mod_T_id = info_map =>
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoMPat({ user_term: { term: Var("T"), _ }, _ })
+            | InfoPat({ user_term: { term: Var("T"), _ }, _ }) => Some(id)
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      /* End of path `Q.T`: must highlight `type T`, not `module T`. */
+      let info_end =
+        statics(
+          parse_exp(
+            "module Q = { module T = { type U = Int }; type T = Bool } in let x : Q.T = true in x",
+          ),
+        );
+      let (type_id, _) = Option.value_exn(find_tvar_binding(info_end, "T"));
+      let mod_id = mod_T_id(info_end);
+      let end_ids = highlight_ids(info_end, label_T(info_end));
+      check(bool, "Q.T highlights type T", true, has_id(end_ids, type_id));
+      check(
+        bool,
+        "Q.T does not highlight module T",
+        false,
+        has_id(end_ids, mod_id),
+      );
+      /* Middle of path `Q.T.U`: must highlight `module T`, not `type T`. */
+      let info_mid =
+        statics(
+          parse_exp(
+            "module Q = { type T = { type U = Bool }; module T = { type U = Int } } in let x : Q.T.U = 1 in x",
+          ),
+        );
+      let (type_id, _) = Option.value_exn(find_tvar_binding(info_mid, "T"));
+      let mod_id = mod_T_id(info_mid);
+      let mid_ids = highlight_ids(info_mid, label_T(info_mid));
+      check(
+        bool,
+        "Q.T.U highlights module T",
+        true,
+        has_id(mid_ids, mod_id),
+      );
+      check(
+        bool,
+        "Q.T.U does not highlight type T",
+        false,
+        has_id(mid_ids, type_id),
+      );
+      /* Middle of path `Q.p.U` where `p` is bound with `let`: must highlight
+         `let p`, not `type p`. */
+      let info_let =
+        statics(
+          parse_exp(
+            "module Q = { type p = { type U = Bool }; let p = { type U = Int } } in let x : Q.p.U = 1 in x",
+          ),
+        );
+      let label_p =
+        Id.Map.fold(
+          info_let, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoLabel({ user_term: { term: Label("p"), _ }, _ }) => [
+              info,
+              ...acc,
+            ]
+          | _ => acc
+          }
+        )
+        |> first("label p");
+      let (type_p_id, _) =
+        Option.value_exn(find_tvar_binding(info_let, "p"));
+      let let_p_id =
+        Id.Map.fold(
+          info_let, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoPat({ user_term: { term: Var("p"), _ }, _ }) => Some(id)
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let let_ids = highlight_ids(info_let, label_p);
+      check(bool, "Q.p.U highlights let p", true, has_id(let_ids, let_p_id));
+      check(
+        bool,
+        "Q.p.U does not highlight type p",
+        false,
+        has_id(let_ids, type_p_id),
+      );
+    },
+  );
+
+let test_sig_module_binder_highlights_projection_label =
+  test_case(
+    "Sig: module declaration binder highlights qualified projection uses",
+    `Quick,
+    () => {
+      let info_map =
+        statics(
+          parse_exp(
+            "type S = { module M : { type T = Int } } in fun (x : S..M..T) -> x",
+          ),
+        );
+      let (mpat_id, mpat_info) =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoMPat({ user_term: { term: Var("M"), _ }, _ }) =>
+              Some((id, info))
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let label_id =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("M"), _ }, _ }) =>
+              Some(id)
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let ids = highlight_ids(info_map, mpat_info);
+      check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
+      check(bool, "highlights S..M..T label M", true, has_id(ids, label_id));
+    },
+  );
+
+/* A value member goes with its name in the module, or in the signature the
+   module was given: from the use, and from the name. */
+let test_value_member_highlight = {
+  let label = (info_map, name) =>
+    Id.Map.fold(
+      nodes(info_map), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoLabel({ user_term: { term: Label(l), _ }, _ })
+          when String.equal(l, name) => [
+          info,
+          ...acc,
+        ]
+      | _ => acc
+      }
+    )
+    |> first("label " ++ name);
+  let check_member = (~name="x", src) => {
+    let info_map = statics(parse_exp(src));
+    let use = label(info_map, name);
+    let (site, binder) =
+      switch (find_var_binding(info_map, name)) {
+      | Some(found) => found
+      | None => fail("no binding of " ++ name ++ " in " ++ src)
+      };
+    check(
+      option(string),
+      "the use names the binder: " ++ src,
+      Some(Id.to_string(site)),
+      Statics.Map.binding_site_of(info_map, use)
+      |> Option.map(~f=Id.to_string),
+    );
+    /* At the label the caret indicates the whole projection. */
+    let indicated =
+      Info.parent_id_of(use) |> Option.value_exn |> Id.Map.find_exn(info_map);
+    check(
+      bool,
+      "the projection goes to the binder in " ++ src,
+      true,
+      Option.exists(
+        Statics.Map.binding_site_of(info_map, indicated),
+        ~f=Id.equal(site),
+      ),
+    );
+    check(
+      bool,
+      "the projection highlights the binder in " ++ src,
+      true,
+      has_id(highlight_ids(info_map, indicated), site),
+    );
+    check(
+      bool,
+      "the binder highlights the use: " ++ src,
+      true,
+      has_id(highlight_ids(info_map, binder), Info.id_of(use)),
+    );
+  };
+  test_case(
+    "Module: a value member and its name",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "let f = fun (a : { let x; let y : Int }) -> fun (b : { let x : Int; let y }) -> ((if true then a else b).x, (if true then a else b).y) in f",
+          "let f = fun (a : { module x; module y : Int }) -> fun (b : { module x : Int; module y }) -> ((if true then a else b).x, (if true then a else b).y) in f",
+        ],
+        ~f=src => {
+          let map = statics(parse_exp(src));
+          List.iter(
+            ["x", "y"],
+            ~f=name => {
+              let site = Statics.Map.binding_site_of(map, label(map, name));
+              check(
+                bool,
+                "a refined member keeps its site in " ++ src,
+                true,
+                Option.exists(site, ~f=Id.Map.mem(map)),
+              );
+            },
+          );
+        },
+      );
+      let members = "module M={type T(a)= + Box(a);module Box={let code=1}} in module N=M in ";
+      List.iter(
+        [
+          "N.Box@<Int>(1)",
+          "let x:M.T(Int)=Box(1) in case x | N.Box(v)=>v end",
+        ],
+        ~f=use => {
+          let map = statics(parse_exp(members ++ use));
+          let (id, _) = Option.value_exn(find_ctr_def(map, "Box"));
+          let selected = label(map, "Box");
+          let parent =
+            Info.parent_id_of(selected)
+            |> Option.value_exn
+            |> Id.Map.find_exn(map);
+          List.iter([selected, parent], ~f=info =>
+            check(
+              bool,
+              "the selected constructor in " ++ use,
+              true,
+              Option.exists(
+                Statics.Map.binding_site_of(map, info),
+                ~f=Id.equal(id),
+              ),
+            )
+          );
+        },
+      );
+      check_member(~name="Box", members ++ "N.Box.code");
+      check_member("module M = { let x = 1 } in M.x");
+      check_member("let m = { let (x, y) = (1, 2) } in (m).x");
+      check_member("let m : { let x : Int } = ? in m.x");
+      check_member("type S = { let x : Int } in fun m : S -> m.x");
+      check_member("module M = { let x = 1 } in module N = M in N.x");
+      /* The names of what is kept stay those of the signature, or the module's
+         own, beside members that are left out. */
+      check_member(
+        "let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1 })",
+      );
+      check_member("module M : { let x : Int } = { let h = 1 } in M.x");
+      check_member("module M = ({ let h = 1 } : { let x : Int }) in M.x");
+      check_member(
+        "module M = { let h = 1; let x = 2 } in module N = M in let n = N in n.x",
+      );
+      check_member("module M = { module I = { let x = 1 } } in M.I.x");
+      check_member(
+        ~name="i",
+        "module M = { module i = { let x = 1 } } in M.i.x",
+      );
+    },
+  );
+};
+
+/* A module that a signature declares, and the root of a path in an item after it. */
+let test_sig_module_highlight =
+  test_case(
+    "Module: a signature's module and the path after it",
+    `Quick,
+    () => {
+      let info_map =
+        nodes(
+          statics(
+            parse_exp(
+              "(undefined : { module B : { type T = Int }; let y : B.T })",
+            ),
+          ),
+        );
+      let having = (what, f) =>
+        first(what, List.filter(Id.Map.data(info_map), ~f));
+      let binder =
+        having("module B", info =>
+          switch (info) {
+          | InfoMPat({ user_term: { term: Var("B"), _ }, _ }) => true
+          | _ => false
+          }
+        );
+      let root =
+        having("path from B", info =>
+          switch (info) {
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), "B")
+          | _ => false
+          }
+        );
+      let both = [Info.id_of(binder), Info.id_of(root)];
+      List.iter([binder, root], ~f=at =>
+        check(
+          bool,
+          "each highlights both",
+          true,
+          List.for_all(both, ~f=has_id(highlight_ids(info_map, at))),
+        )
+      );
+    },
+  );
+
+let recursive_label =
+  test_case(
+    "A projection points to the same field through a recursive type and an alias",
+    `Quick,
+    () => {
+      let use_sites = (same, program) => {
+        let m = statics(parse_exp(program));
+        let uses =
+          Id.Map.fold(
+            nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoTyp({
+                user_term:
+                  {
+                    term: ProdProjection(_, { term: Label("item"), _ }),
+                    _,
+                  },
+                _,
+              }) => [
+                Statics.Map.binding_site_of(m, info),
+                ...acc,
+              ]
+            /* Only the two uses of item, not the declaring label. */
+            | _ => acc
+            }
+          );
+        switch (uses) {
+        | [Some(a), Some(b)] =>
+          check(bool, program, same, Id.equal(a, b));
+          List.iter([a, b], ~f=id =>
+            switch (Id.Map.find(m, id)) {
+            | Some(InfoLabel({ user_term: { term: Label("item"), _ }, _ })) =>
+              ()
+            /* Only the label item in the record declares the field. */
+            | _ => fail("missing declaring label")
+            }
+          );
+        /* Both uses must have a binding site. */
+        | _ => fail("missing field")
+        };
+      };
+      use_sites(
+        true,
+        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int)..item = 1 in let v : A..item = u in v",
+      );
+      /* These applications offer the same labels, each declared at its own site. */
+      use_sites(
+        false,
+        "type Id(a) = a in let v : (Id((item=Int))..item, Id((item=Int))..item) = (1,2) in v",
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
+    test_sig_module_highlight,
+    test_value_member_highlight,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
     test_fun_param,
@@ -979,7 +1390,19 @@ let tests = (
     test_tvar_does_not_conflate_with_ctr,
     test_ctr_type_directed_disambiguation,
     test_ctr_use_from_outside_module,
-    test_ctr_through_alias,
+    test_ctr_at_result_type(
+      "Constructor: a sum given a local name keeps its constructors' definitions",
+      "module M = { type T = + A + Other(Int) } in type T = M.T in case Other(0) | Other(_) => 1 | A => 2 end",
+    ),
+    test_ctr_at_result_type(
+      "Constructor: explicit and implicit uses select the same module declaration",
+      "module M = { type T(a) = + Other(a) } in let x : M.T(Int) = Other@<Int>(1) in case x | Other(_) => 2 end",
+    ),
+    test_ctr_at_result_type(
+      "Constructor: an extra argument keeps the declaration in the result type",
+      "module M = { type T = + Other } in let x : M.T = Other(1) in case x | Other(_) => 2 end",
+    ),
+    recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,
     test_ctr_def_named_like_its_type,
@@ -1013,6 +1436,7 @@ let tests = (
                 InfoTPat(_) |
                 InfoMod(_) |
                 InfoSig(_) |
+                InfoHyp(_) |
                 InfoMPat(_) |
                 InfoDrv(_) |
                 Secondary(_),
@@ -1041,5 +1465,8 @@ let tests = (
         check(int, "highlight count at M.L", 1, overlay_count);
       },
     ),
+    test_sig_literal_projection_label_highlight,
+    test_projection_label_disambiguates_module_and_type,
+    test_sig_module_binder_highlights_projection_label,
   ],
 );

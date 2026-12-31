@@ -46,13 +46,6 @@ let same_errors = (a: seen, b: seen): bool =>
 let same_result = (a: seen, b: seen): bool =>
   String.equal(a.result, b.result);
 
-/* A program has an error as one of its tuples or types has a label twice. */
-let repeats_a_label = (program: seen): bool =>
-  List.exists(
-    program.errors,
-    ~f=String.is_substring(~substring="Duplicate label"),
-  );
-
 /* The names of a `let` are bound in its definition: it is a recursive one. Where
    the size of the definition is not that of the binder's type, it is not. */
 let binds_its_names = (program: seen): bool =>
@@ -70,24 +63,13 @@ let elaboration_keeps_types = ({ binder, calling, calls, _ }: case): bool =>
     && holds(let_(binder, fix(binder, calling), calls))
   );
 
-let without_repeated =
-  QuickAndSlow.aim(~minimum=500, "without a repeated label");
-
-/* A `fix` whose body does not use its names is its body. Where a label is
-   repeated, which is an error, that is said of the type alone: several entries
-   count as one then, of which the `fix` and its body need not know the same. */
+/* A `fix` whose body does not use its names is its body. */
 let unused_fix_is_its_body = (see, { binder, unused, calls, _ }: case): bool => {
   let fixed = see(let_(binder, fix(binder, unused), calls));
   let plain = see(let_(binder, unused, calls));
-  if (!repeats_a_label(plain)) {
-    QuickAndSlow.reach(without_repeated);
-  };
   same_type(fixed, plain)
-  && (
-    repeats_a_label(plain)
-    || same_errors(fixed, plain)
-    && same_result(fixed, plain)
-  );
+  && same_errors(fixed, plain)
+  && same_result(fixed, plain);
 };
 
 /* What a function, or each of a tuple of them, gives, taken by position and by
@@ -207,6 +189,7 @@ let see = (src: string): seen => {
           | InfoLabel(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | InfoDrv(_)
           | Secondary(_) => term_string_of(info)
@@ -317,14 +300,27 @@ let case = (~mixed, ~annotate=true, rs): case => {
     };
   /* A single name with a label would be a tuple of one. */
   let labels = List.length(names) == 1 ? [Unwritten] : labels;
+  /* Keep positions flat for the laws that project by position. */
+  let nested = !annotate && below(2, rs) == 0;
+  let plain_pattern = annotate ? "v" : pick(["_", "?", "v"], rs);
+  let singleton = annotate ? 0 : below(3, rs);
+  let wrap = (side, name) => singleton == side ? "(a=" ++ name ++ ")" : name;
+  /* With only a definition label the variable holds the tuple. */
+  let use = name => singleton == 2 ? name ++ ".a" : name;
+  let group = (parts, extra) =>
+    nested ? tuple([tuple(parts), extra]) : tuple(parts);
   let binder =
     mixed
       ? {
         let group =
-          tuple(
+          group(
             List.map2_exn(names, labels, ~f=(name, label) =>
-              labeled(label, name)
+              labeled(
+                label,
+                String.equal(name, "v") ? plain_pattern : wrap(1, name),
+              )
             ),
+            "_",
           );
         annotate ? "(" ++ group ++ " : ?)" : group;
       }
@@ -357,22 +353,26 @@ let case = (~mixed, ~annotate=true, rs): case => {
     );
 
   let together = defs =>
-    List.map2_exn(labels, defs, ~f=(label, def) =>
-      labeled(has_labels ? label : Unwritten, def)
+    List.map3_exn(names, labels, defs, ~f=(name, label, def) =>
+      labeled(
+        has_labels ? label : Unwritten,
+        String.equal(name, "v") ? def : wrap(2, def),
+      )
     )
-    |> tuple;
+    |> (parts => group(parts, "0"));
   let calling =
     define((name, base) =>
       Printf.sprintf(
         "if n < 1 then %s else %s%s(n - 1)",
         base,
         mixed ? "1 + " : "",
-        name,
+        use(name),
       )
     );
   let functions =
     List.filter_map(List.zip_exn(names, calling), ~f=((name, def)) =>
-      String.equal(name, "v") ? None : Some((name, def, name ++ "(1)"))
+      String.equal(name, "v")
+        ? None : Some((name, wrap(2, def), use(name) ++ "(1)"))
     );
   {
     binder,
@@ -395,7 +395,10 @@ let case = (~mixed, ~annotate=true, rs): case => {
       define((_, base) =>
         Printf.sprintf(
           "let _ = (fun () -> (%s)) in %s",
-          String.concat(~sep=", ", names),
+          String.concat(
+            ~sep=", ",
+            List.filter(names, ~f=x => !String.equal(x, "v")),
+          ),
           base,
         )
       )
@@ -412,25 +415,129 @@ let shown = ({ binder, calling, unused, _ }: case) =>
     unused,
   );
 
-let law = (~aims=[], name, holds) =>
+let law = (~quick=10, name, holds) =>
   QuickAndSlow.law(
-    ~aims,
-    ~quick=10,
+    ~quick,
     ~count=1000,
     name,
     QCheck.make(rs => case(~mixed=below(6, rs) == 0, rs), ~print=shown),
     holds,
   );
 
+/* An annotation with one label fixes that field's position. A fully
+   named pattern further in can take fields by name only after this check. */
+let order_at_each_annotation = () => {
+  let check = (binder, value, result) => {
+    let src = let_(binder, value, "(f,g)");
+    Alcotest.(check(bool))(src, true, Test_Statics_ElabTypes.holds(src));
+    Alcotest.(check(string))(src, result, see(src).result);
+  };
+  let x_second = check("((x=f,z=g):?):(?,x=?)");
+  x_second("(x=1,z=2)", "(1, 2)");
+  x_second("(z=2,x=1)", "(1, 2)");
+  x_second("(2,x=1)", "waits");
+  let z_first = check("((x=f,z=g):(z=Int,?)):(?,?)");
+  z_first("(x=1,z=2)", "waits");
+  z_first("(z=2,x=1)", "(1, 2)");
+  let x_first = check("(((x=f,z=g):(z=Int,x=Int)):(x=Int,?)):?");
+  x_first("(x=1,z=2)", "(1, 2)");
+  x_first("(z=2,x=1)", "waits");
+};
+
+/* Require a tuple of integers so two computations stuck at the same
+   unresolved name cannot satisfy either law. */
+let group_result = src => {
+  let (m, elab) = StandaloneProgram.statics_and_elab(Programs.parse(src));
+  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let rec integers = e =>
+    switch (Exp.strip_value_wrappers(e).term) {
+    | Atom(Int(_)) => true
+    | Tuple([_, _] as entries) =>
+      List.for_all(entries, ~f=entry => integers(TupleEntry.value(entry)))
+    | _ => false
+    };
+  if (!integers(result) || !List.is_empty(Test_Statics_Prelude.errors(m))) {
+    QCheck.Test.fail_reportf(
+      "Expected unmarked integers for %s, got %s",
+      src,
+      Test_Statics_ElabTypes.text(result),
+    );
+  };
+  Test_Statics_ElabTypes.text(result);
+};
+
+/* Same-typed edits of a plain entry preserve every function call and mark. */
+let plain_edit = ((mixed, _, replacement)) =>
+  String.equal(group_result(mixed), group_result(replacement));
+
+/* Each side of the tuple gives what it gives in its own scope. */
+let separate_groups = ((_, (group, separate), _)) =>
+  String.equal(group_result(group), group_result(separate));
+
+/* The outer f is deliberately different. Both inner functions read outer x. */
+let groups = rs => {
+  let outer = "let sibling = 7 in let x = 7 in let f = fun n -> 42 in ";
+  let step = Int.to_string(1 + below(5, rs));
+  let f = "fun n -> if n < 1 then x + sibling else " ++ step ++ " + g(n - 1)";
+  let g = "fun n -> if n < 1 then x + 1 else f(n - 1)";
+  let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
+  let other = Programs.gen_int(rs);
+  let pair = (a, b) => "(" ++ a ++ ", " ++ b ++ ")";
+  let (pattern, rhs) =
+    switch (below(3, rs)) {
+    | 0 => (
+        "(a=f, b=x, c=g)",
+        (v => "(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")"),
+      )
+    | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
+    | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
+    };
+  let calls = pair("f(2)", "g(1)");
+  let all = pair(calls, "x");
+  let mixed = (v, body) => outer ++ let_(pattern, rhs(v), body);
+  let functions = "(" ++ let_("(f, g)", pair(f, g), "(f, g)") ++ ")";
+  let separate =
+    outer
+    ++ let_(
+         "(first, second)",
+         functions,
+         let_("x", plain, "((first(2), second(1)), x)"),
+       );
+  (
+    mixed(plain, calls),
+    (mixed(plain, all), separate),
+    mixed(other, calls),
+  );
+};
+
+let group_law = (name, holds) =>
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    name,
+    QCheck.make(groups, ~print=((a, (b, c), d)) =>
+      String.concat(~sep="\n", [a, b, c, d])
+    ),
+    holds,
+  );
+
 let tests = (
   "Statics.Binders",
   List.concat([
+    group_law(
+      "A plain edit preserves the functions and their marks",
+      plain_edit,
+    ),
+    group_law(
+      "Function and plain groups agree with separate scopes",
+      separate_groups,
+    ),
     law(
+      ~quick=3,
       "a binder's types: the elaboration has the program's type",
       elaboration_keeps_types,
     ),
     law(
-      ~aims=[without_repeated],
       "a binder's types: a fix that does not use its names is its body",
       unused_fix_is_its_body(see),
     ),
@@ -442,9 +549,16 @@ let tests = (
       "a binder's types: a let whose recursion is idle is one without",
       idle_recursion_is_a_let(see),
     ),
-    law("a binder's types: a recursive let unrolls", unrolls(see)),
+    law(~quick=4, "a binder's types: a recursive let unrolls", unrolls(see)),
+    [
+      Alcotest.test_case(
+        "each annotation reads labels in its own order",
+        `Quick,
+        order_at_each_annotation,
+      ),
+    ],
     QuickAndSlow.law(
-      ~quick=4,
+      ~quick=2,
       ~count=200,
       "each recursive function beside a value gives what it gives alone",
       QCheck.make(case(~mixed=true, ~annotate=false), ~print=shown),

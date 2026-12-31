@@ -16,10 +16,14 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -59,9 +63,6 @@ let fast_equal_eq =
   );
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
-
-let annotation_trace = (e: t): IdTagged.annotation_trace =>
-  Equality.annotation_trace(Exp(e));
 
 /* The page must notice where a parenthesis or projector is, as well as
    changes to lexemes and completion. A probe there can have a new value. */
@@ -110,11 +111,11 @@ let strip_projectors =
 
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
-   Asc is NOT stripped here; whether an ascription is transparent depends on
-   the call site. */
-let rec split_wrappers = (e: t): (t, t => t) => {
+   The caller chooses whether to look through closures and filters
+   (~value) and through ascriptions (~casts). */
+let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   let under = (inner: t, layer: t => term) => {
-    let (core, rewrap) = split_wrappers(inner);
+    let (core, rewrap) = split_layers(~value, ~casts, inner);
     (
       core,
       replacement => {
@@ -126,6 +127,9 @@ let rec split_wrappers = (e: t): (t, t => t) => {
   switch (e.term) {
   | Parens(inner) => under(inner, x => Parens(x))
   | Projector(data, inner) => under(inner, x => Projector(data, x))
+  | Closure(env, inner) when value => under(inner, x => Closure(env, x))
+  | Filter(filter, inner) when value => under(inner, x => Filter(filter, x))
+  | Asc(inner, ty) when casts => under(inner, x => Asc(x, ty))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -145,7 +149,6 @@ let rec split_wrappers = (e: t): (t, t => t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -172,6 +175,10 @@ let rec split_wrappers = (e: t): (t, t => t) => {
   };
 };
 
+let split_wrappers = e => split_layers(~value=false, ~casts=false, e);
+let strip_value_layers = (~casts, e) =>
+  fst(split_layers(~value=true, ~casts, e));
+let strip_value_wrappers = e => strip_value_layers(~casts=true, e);
 let strip_wrappers = (e: t): t => fst(split_wrappers(e));
 
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
@@ -195,7 +202,6 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Var(_) => Var
   | Let(_) => Let
   | Theorem(_) => Theorem
-  | ProofObject(_) => ProofObject
   | Forall(_) => Forall
   | FixF(_) => FixF
   | TyAlias(_) => TyAlias
@@ -251,10 +257,12 @@ let show_cls: cls => string =
   | LabelLit => "Label literal"
   | TupleExtension => "Tuple Extension"
   | Dot => "Dot operator"
+  | ModuleProjection => "Module projection"
+  | TupleProjection => "Labeled tuple projection"
+  | ModuleMember => "Module member"
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
-  | ProofObject => "Proof placeholder"
   | Forall => "Forall expression"
   | FixF => "Fixpoint operator"
   | TyAlias => "Type Alias definition"
@@ -311,7 +319,6 @@ let info_ids = (e: t): list(Id.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -334,11 +341,13 @@ let info_ids = (e: t): list(Id.t) =>
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
-/* The entry of tuple e named by the label l */
-let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
-  switch (strip_wrappers(e).term) {
-  | Tuple(entries) =>
-    Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
+let is_fun = RecursiveBinding.is_fun;
+
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
+let module_items = (e: t): option(list(Mod.t)) =>
+  switch (e.term) {
+  | Module(items) => Some(items)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -349,6 +358,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | DrvQuote(_)
   | LabelLit(_)
   | ListLit(_)
+  | Tuple(_)
   | TupleExtension(_)
   | Dot(_)
   | Asc(_)
@@ -361,7 +371,6 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -381,129 +390,16 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
-  | Module(_)
   | ModuleExp(_) => None
   };
 
-/* Which definition a let sees. A projection takes its shape from the
-   selected entry, even though evaluation visits every entry. */
-let rec definition_head = (e: t) =>
-  switch (e.term) {
-  | Parens(inner)
-  | Projector(_, inner)
-  | Asc(inner, _) => definition_head(inner)
-  | Dot(tuple, l) =>
-    switch (dot_entry(tuple, l)) {
-    | Some(entry) => definition_head(entry)
-    | None => e
-    }
-  /* No other form selects a definition. */
-  | _ => e
-  };
-
-let is_fun = (e: t) => {
-  switch (definition_head(e).term) {
-  | TypFun(_)
-  | Fun(_)
-  | BuiltinFun(_) => true
-  | Dot(_)
-  | Parens(_)
-  | Projector(_)
-  | Asc(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | Tuple(_)
-  | TupleExtension(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => false
-  };
-};
-
 /* Whether the term is itself a module (not looking through parens). */
-let is_module = (e: t): bool =>
-  switch (e.term) {
-  | Module(_) => true
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | Tuple(_)
-  | TupleExtension(_)
-  | Dot(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | Fun(_)
-  | TypFun(_)
-  | Closure(_)
-  | BuiltinFun(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | ModuleExp(_) => false
-  };
+let is_module = (e: t): bool => Option.is_some(module_items(e));
 
 let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
+  | TypAp(e, _)
   | Parens(e)
   | Projector(_, e) => ctr_name(e)
   | Invalid(_)
@@ -524,13 +420,11 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
   | Use(_)
   | Ap(_)
-  | TypAp(_)
   | DeferredAp(_)
   | If(_)
   | Seq(_)
@@ -587,22 +481,23 @@ let number_deferrals =
 
 let (replace_all_ids, replace_all_ids_typ) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
-     keep the lexeme (hole flavor, unknown-op tokens)
+     keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
-  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let id =
-      switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
-      | [] => Id.mk()
-      };
-    {
-      ...IdTagged.IdTag.mk_internal([id]),
-      lexeme: tag.lexeme,
+  let new_id = (tag: IdTagged.IdTag.t) =>
+    switch (tag.ids) {
+    | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+    | [_, ..._]
+    | [] => Id.mk()
     };
+  let copy = (tag: IdTagged.IdTag.t, ids): IdTagged.IdTag.t => {
+    ...IdTagged.IdTag.mk_internal(ids),
+    lexeme: tag.lexeme,
+    checked: tag.checked,
+    called: tag.called,
   };
+  let fresh = tag => copy(tag, [new_id(tag)]);
   let f
       :
           'a.
@@ -615,43 +510,88 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
-  /* A type object gets new ids once, wherever it is. */
+  /* A selection in a copied function still names the original
+     parameter. A cast can likewise rely on two holes being copies
+     of one written item. As for an inserted binder, keep that
+     place beside the new occurrence id. */
+  let at_place = (continue, original) => {
+    let ids =
+      switch (IdTagged.place(original)) {
+      | None => [new_id(original.annotation)]
+      | Some(place) => [Id.mk_implicit(), place]
+      };
+    let ids = MPat.renamed_ids(IdTagged.ids(original), ids);
+    continue({
+      ...original,
+      annotation: copy(original.annotation, ids),
+    });
+  };
+  let fresh_pat = (continue, original: Pat.t) =>
+    switch (original.term) {
+    | Var(_) => at_place(continue, original)
+    | _ => Pat.keep_inserted_cast(~original, f(continue, original))
+    };
+  let fresh_mpat = (continue, original: MPat.t) =>
+    switch (original.term) {
+    | Var(_) => at_place(continue, original)
+    | _ => f(continue, original)
+    };
+  let fresh_mod = (continue, item: Mod.t) =>
+    switch (item.term) {
+    | ModVal(_) => at_place(continue, item)
+    | _ => f(continue, item)
+    };
+  let fresh_item = (continue, item: Sig.t) =>
+    Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
+  /* A misplaced pattern and its theorem name share the same tiles. Keep
+     that link when freshening each occurrence of the result. */
+  let fresh_hyp = (continue, h: Hyp.t) => {
+    let copy: Hyp.t = continue(h);
+    switch (h.term, copy.term) {
+    | (MultiHole([Pat(p)]), MultiHole([Pat(q)]))
+        when Id.equal(Hyp.rep_id(h), Pat.rep_id(p)) =>
+      IdTagged.fast_copy(Pat.rep_id(q), copy)
+    | _ => {
+        ...copy,
+        annotation: fresh(h.annotation),
+      }
+    };
+  };
+  /* A type object gets new ids once, wherever it is. The ids are the nodes'
+     own: a type variable is named by the site that bound it, whatever ids the
+     copies of that binder have. */
   (
     e =>
       map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
+        ~f_mod=fresh_mod,
+        ~f_sig=fresh_item,
+        ~f_mpat=fresh_mpat,
         ~f_label=f,
+        ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         e,
       ),
     ty =>
       Typ.map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=fresh_mpat,
         ~f_label=f,
+        ~f_hyp=fresh_hyp,
         ~f_eq=fresh,
         ty,
       ),
   );
-};
-
-let unfix = (e: t, p: Pat.t) => {
-  switch (e.term) {
-  | FixF(p1, e1, _) =>
-    if (Pat.fast_equal(p, p1)) {
-      e1;
-    } else {
-      e;
-    }
-  | _ => e
-  };
 };
 
 /* `e` and the expressions inside it that its value comes from as it is, but for
@@ -682,7 +622,6 @@ let rec value_path = (e: t): list(t) => [
      | Var(_)
      | Let(_)
      | Theorem(_)
-     | ProofObject(_)
      | Forall(_)
      | TyAlias(_)
      | Use(_)
@@ -746,7 +685,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | TyAlias(_)
   | Use(_)
@@ -782,19 +720,13 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find_by_id = (id: Id.t, exp: t): option(t) => {
+let find_subterm = (~f: t => bool, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
   switch (
     map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(rep_id(exp), id)) {
-            raise(M.Found(exp));
-          } else {
-            cont(exp);
-          },
+      ~f_exp=(cont, exp) => f(exp) ? raise(M.Found(exp)) : cont(exp),
       exp,
     )
   ) {
@@ -802,6 +734,9 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   | _ => None
   };
 };
+
+let find_by_id = (id: Id.t): (t => option(t)) =>
+  find_subterm(~f=exp => Id.equal(rep_id(exp), id));
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
@@ -833,7 +768,6 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Use(_)
@@ -860,61 +794,131 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | ModuleExp(_) => None
   };
 
+/* The type stored on a constructor, which `Exp.map_term` does not visit:
+   [f_typ] does not see it, so callers that rewrite types must handle it. */
+let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
+  switch (exp.term) {
+  | Constructor(c, Some(Some(ty))) =>
+    let changed = f(ty);
+    phys_equal(changed, ty)
+      ? exp
+      : {
+        ...exp,
+        term: Constructor(c, Some(Some(changed))),
+      };
+  /* Any other expression stores no constructor type for [f] to rewrite: its
+     embedded types, if any, are reached by [f_typ], and its subterms by the
+     traversal that calls this helper on each of them. */
+  | _ => exp
+  };
+
+/* The same for the type stored on a constructor in a pattern. */
+let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
+  switch (Pat.term_of(pat)) {
+  | Constructor(c, Some(Some(ty))) =>
+    let changed = f(ty);
+    phys_equal(changed, ty)
+      ? pat
+      : {
+        ...pat,
+        term: Constructor(c, Some(Some(changed))),
+      };
+  /* As in [map_constructor_typ]. */
+  | _ => pat
+  };
+
 /* The names free in `e`, sorted and without duplicates, in one walk.
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
- * the name itself), and a theorem's name scopes over its body. As in the
+ * the name itself), and a theorem's name binds no variable. As in the
  * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
  * the body: expanding `env` would inline the whole environment.
  *
  * Non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
- * enclosing scope. Forms whose binders aren't tracked here (type binders,
- * module items) fall through too, which can only report a bound name as
- * free. */
-let free_vars = (e: t): list(Var.t) => {
+ * enclosing scope. An item of a module binds over the items after it, but
+ * for an evaluated one, whose value is already put into them. */
+let free_vars_with_paths = (~path, e: t): list(Var.t) => {
   let found = ref([]);
-  let find = (bound, x) =>
-    if (!List.mem(bound, x, ~equal=String.equal)) {
+  let find = (~members=[], bound, x) => {
+    let free =
+      !List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x));
+    if (free) {
       found := [x, ...found^];
     };
-  let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
+    if (!List.is_empty(members)) {
+      path(members, Option.some_if(free, x));
+    };
+  };
+  let rec f_exp = (bound: Binding.s, cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
     | Var(x) => find(bound, x)
     /* A derivation term reads the names that it quotes. */
     | DrvQuote(drv, _) =>
       List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
+    | BuiltinFun(_) => ()
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
-      under(Pat.bound_vars(p) @ bound, [body]);
+      under(Pat.bindings(p) @ bound, [body]);
     | FixF(p, body, _) =>
       go_pat(bound, p);
-      under(Pat.bound_vars(p) @ bound, [body]);
+      under(Pat.bindings(p) @ bound, [body]);
     | Let(p, def, body) =>
       let (p, def) = SugaredLet.desugar(p, def);
       go_pat(bound, p);
       go(bound, def);
-      under(Pat.bound_vars(p) @ bound, [body]);
-    | Theorem(p, stmt, body) =>
+      under(Pat.bindings(p) @ bound, [body]);
+    | ModuleExp(mp, def, body) =>
+      let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
       go_pat(bound, p);
-      go(bound, stmt);
-      under(Pat.bound_vars(p) @ bound, [body]);
+      go(bound, def);
+      under(Pat.bindings(p) @ bound, [body]);
     | Forall(p, body) =>
       go_pat(bound, p);
-      under(Pat.bound_vars(p) @ bound, [body]);
+      under(Pat.bindings(p) @ bound, [body]);
     | Match(scrut, cases) =>
       go(bound, scrut);
       List.iter(
         ~f=
           ((p, body)) => {
             go_pat(bound, p);
-            under(Pat.bound_vars(p) @ bound, [body]);
+            under(Pat.bindings(p) @ bound, [body]);
           },
         cases,
       );
+    | Module(items) =>
+      List.fold(
+        items,
+        ~init=bound,
+        ~f=(bound, item: Mod.t) => {
+          let item = SugaredLet.desugar_item(item);
+          ignore(
+            TermBase.Mod.map_term(
+              ~f_exp=f_exp(bound),
+              ~f_typ=f_typ(bound),
+              item,
+            ),
+          );
+          switch (item.term) {
+          | ModVal(_, _) => bound
+          | ModLet(_)
+          | ModRenamed(_)
+          | ModuleMod(_)
+          | ModType(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) =>
+            Option.value_map(Mod.binder(item), ~default=bound, ~f=p =>
+              Pat.bindings(p) @ bound
+            )
+          };
+        },
+      )
+      |> ignore
     // Only the body, as above: names in the env's values aren't seen.
     | Closure(_)
     | Invalid(_)
@@ -931,7 +935,6 @@ let free_vars = (e: t): list(Var.t) => {
     | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
-    | ProofObject(_)
     | TyAlias(_)
     | Use(_)
     | Ap(_)
@@ -948,19 +951,99 @@ let free_vars = (e: t): list(Var.t) => {
     | ListConcat(_)
     | UnOp(_)
     | BinOp(_)
-    | BuiltinFun(_)
     | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => ignore(cont(e))
+    /* A broken fact name can itself contain expressions. */
+    | Theorem(_)
+    | Asc(_) => ignore(cont(e))
     };
     e;
   }
-  and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
-  and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
-  and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
+  and go = (bound, e) =>
+    ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
+  and go_pat = (bound, p) =>
+    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
+  and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
+  and f_typ = (bound, _, t) =>
+    Typ.map_values(
+      ~bind=
+        ((bound, members), x) =>
+          (
+            [
+              {
+                Binding.name: x,
+                id: Id.invalid,
+              },
+              ...bound,
+            ],
+            [x, ...members],
+          ),
+      ~root=
+        ((bound, members), x) => {
+          find(~members, bound, x);
+          x;
+        },
+      ~expression=
+        ((bound, _), e) => {
+          go(bound, e);
+          e;
+        },
+      (bound, []),
+      t,
+    );
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
+};
+let free_vars = free_vars_with_paths(~path=(_, _) => ());
+
+/* A definition may also refer to a binder through a module path or a quotation. */
+let mentions = (bound, def) => {
+  let is_bound = x => List.mem(bound, x, ~equal=String.equal);
+  /* Most definitions do not have the names at all, which this one walk
+     settles. It also finds the uses free_vars does not count: a
+     module's name is written as a constructor, and a derivation quotes
+     names (any derivation counts, whatever it quotes). */
+  let has_name = ref(false);
+  let has_other_use = ref(false);
+  let f_exp = (continue, e: t) => {
+    switch (e.term) {
+    | Var(x) when is_bound(x) => has_name := true
+    | Constructor(x, _) when is_bound(x) => has_other_use := true
+    | DrvQuote(_) => has_other_use := true
+    /* Every other form has a name in an expression inside, whatever
+       forms there are. */
+    | _ => ()
+    };
+    has_other_use^ ? e : continue(e);
+  };
+  /* A path of types in the definition may start at a binder. */
+  let f_typ = (continue, ty: Typ.t) => {
+    switch (ty.term) {
+    | Var(x) when is_bound(TyVar.written(x)) => has_other_use := true
+    /* Every other form has a name in a type or expression inside,
+       whatever forms there are. */
+    | _ => ()
+    };
+    has_other_use^ ? ty : continue(ty);
+  };
+  let f_any = (continue, any: TermBase.Any.t) => {
+    switch (any) {
+    | Drv(_) => has_other_use := true
+    | Exp(_)
+    | Pat(_)
+    | TPat(_)
+    | Typ(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | Hyp(_)
+    | MPat(_)
+    | Label(_)
+    | Any(_) => ()
+    };
+    continue(any);
+  };
+  ignore(map_term(~f_exp, ~f_typ, ~f_any, def));
+  has_other_use^ || has_name^ && List.exists(free_vars(def), ~f=is_bound);
 };
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
@@ -1007,7 +1090,6 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -1038,6 +1120,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
     | Constructor(_, Some(Some(ty))) => typ(ty)
+    | Qualified(_)
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | EmptyHole
@@ -1051,6 +1134,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ()
     };
@@ -1066,6 +1150,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Rul(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => ()
@@ -1083,6 +1168,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq,
         ~f_any,
@@ -1100,6 +1186,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq,
         ~f_any,

@@ -2,12 +2,14 @@ open Alcotest;
 open Language;
 module F = IdTagged.FreshGrammar;
 
+/* Only occurrence ids are fresh. A copied binder also remembers
+   where it was written, as a reference to another occurrence. */
 let ids_of_exp = (e: Exp.t): list(Id.t) => {
   let found = ref([]);
   let _ =
     Grammar.map_exp_annotation(
       (a: IdTagged.IdTag.t) => {
-        found := a.ids @ found^;
+        found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
       e,
@@ -20,7 +22,7 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   let _ =
     Grammar.map_typ_annotation(
       (a: IdTagged.IdTag.t) => {
-        found := a.ids @ found^;
+        found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
       t,
@@ -28,7 +30,13 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   found^;
 };
 
-let check_disjoint = (msg, original, copy) =>
+let check_disjoint = (msg, original, copy) => {
+  check(
+    int,
+    "same number of owned ids",
+    List.length(original),
+    List.length(copy),
+  );
   check(
     list(string),
     msg,
@@ -37,6 +45,7 @@ let check_disjoint = (msg, original, copy) =>
       List.mem(original, id, ~equal=Id.equal) ? Some(Id.show(id)) : None
     ),
   );
+};
 
 let labeled_prod = () =>
   F.Typ.prod_entries([
@@ -72,6 +81,25 @@ let tests = (
       },
     ),
     test_case(
+      "A copied theorem has a fresh fact name, even in a signature hole",
+      `Quick,
+      () => {
+        let e =
+          F.Exp.theorem(F.Hyp.var("t"), F.Exp.var("x"), F.Exp.int(1));
+        check_disjoint(
+          "the theorem",
+          ids_of_exp(e),
+          ids_of_exp(Exp.replace_all_ids(e)),
+        );
+        let t = Typ.fresh(Sig(Open([F.Sig.multi_hole([Exp(e)])])));
+        check_disjoint(
+          "the signature hole",
+          ids_of_typ(t),
+          ids_of_typ(Exp.replace_all_ids_typ(t)),
+        );
+      },
+    ),
+    test_case(
       "replace_all_ids refreshes labels and their = annotations",
       `Quick,
       () => {
@@ -97,7 +125,7 @@ let tests = (
             F.Exp.tuple_entries([F.Exp.labeled("a", F.Exp.int(3))]),
           );
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );
@@ -109,7 +137,7 @@ let tests = (
       () => {
         let t = labeled_prod();
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_typ(t),
           ids_of_typ(Exp.replace_all_ids_typ(t)),
         );
@@ -133,43 +161,39 @@ let tests = (
             F.Exp.int(0),
           );
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );
       },
     ),
-    /* (a=(fun x -> x, fun y -> y), b=1).a holds the two functions of a,
-       not none for the tuple holding b=1 */
     test_case(
-      "A projection counts the functions of the entry it projects",
+      "Written and inferred labels bind the same function",
       `Quick,
       () => {
-        let e =
-          switch (
-            Haz3lcore.Parser.to_term(
-              "(a=(fun x -> x, fun y -> y), b=1).a",
-              ~root=Exp,
-            )
-          ) {
-          | Some(e) => e
-          | None => fail("parse failure")
-          };
-        check(
-          option(int),
-          "functions",
-          Some(2),
-          switch (Exp.definition_head(e).term) {
-          | Tuple(es) =>
-            Some(
-              List.count(es, ~f=entry =>
-                Exp.is_fun(TupleEntry.value(entry))
-              ),
-            )
-          /* No other expression is a tuple. */
-          | _ => None
-          },
-        );
+        let source = "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> f(n)) in f";
+        switch (AtOnce.exp(source).term) {
+        | Let(p, d, _) =>
+          let g = RecursiveBinding.group(p, d);
+          check(
+            list(string),
+            "recursive names",
+            ["f"],
+            List.map(g.functions, ~f=fst),
+          );
+        | _ => fail("expected a let")
+        };
+      },
+    ),
+    test_case(
+      "definition_head selects the projected entry",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("(a=(1, 2), b=3, c=4).a");
+        switch (RecursiveBinding.definition_head(e).term) {
+        | Tuple([_, _]) => ()
+        | _ => fail("expected the pair in a")
+        };
       },
     ),
   ],

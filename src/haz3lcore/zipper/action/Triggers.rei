@@ -1,4 +1,5 @@
 let is_refractor_trigger: string => bool;
+let is_refractor_invoke: Tile.t => bool;
 let refractor_of_invoke_token:
   string => option((ProjectorCore.Kind.t, option(string)));
 let invoked_projector: (string, Segment.t) => option(Piece.t);
