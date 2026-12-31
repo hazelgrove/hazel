@@ -149,10 +149,15 @@ let e_src = "module M = {\n  let a = 1;\n  let b = a + 1;\n  type T = Int;\n  le
 let m_src = "module M = {\n  let a = 1;\n  let b = a + 1;\n  type T = Int;\n  let c : T = b\n};\nlet a = 5;\nlet d : M.T = M.a + a;\nd";
 /* a member that is a let chain, at a Mod root */
 let mx_src = "let x = 1;\nlet y = x + 1;\nlet a = y in let b = a + 2 in b + x";
-let statics = (~root, z) => {
-  let term = Edit.completed_term(~root, z);
-  let first = term_step(CachedStatics.empty, term);
-  let editor = term_step(first, term);
+let statics = term => {
+  let analyze = previous =>
+    CachedStatics.init_from_term(
+      ~previous,
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+  let editor = analyze(analyze(CachedStatics.empty));
   let (info_map, elaborated) = WholeCheck.check(editor);
   (
     editor,
@@ -165,9 +170,8 @@ let statics = (~root, z) => {
 };
 /* The ordinary editor always reads an expression. For a bare module
    use the module reading and its term ranges, as for the completion law. */
-let selection_syntax = (~root, ~statics: CachedStatics.t, z) => {
+let selection_syntax = (~root, z, MakeTerm.{ term, term_data, terms, _ }) => {
   let syntax = CachedSyntax.init(z);
-  let MakeTerm.{ term_data, terms, _ } = Edit.completed_read(~root, z);
   /* Its synthetic braces cover exactly the visible member list. */
   let term_data =
     if (Sort.equal(root, Mod)) {
@@ -179,7 +183,7 @@ let selection_syntax = (~root, ~statics: CachedStatics.t, z) => {
           Segment.skel(~sort=Mod, seg),
           seg,
         );
-      List.fold(IdTagged.ids(statics.term), ~init=term_data, ~f=(m, key) =>
+      List.fold(IdTagged.ids(term), ~init=term_data, ~f=(m, key) =>
         Id.Map.set(m, ~key, ~data)
       );
     } else {
@@ -213,9 +217,10 @@ let selection = z =>
 
 let cmd_d = (~root, src, needle, expect: list(string), ()) => {
   let z = Edit.loaded(~root, src);
-  let (editor, whole) = statics(~root, z);
+  let read = Edit.completed_read(~root, z);
+  let (editor, whole) = statics(read.term);
   /* Selection changes neither the pieces nor the analysis. */
-  let syntax = selection_syntax(~root, ~statics=editor, z);
+  let syntax = selection_syntax(~root, z, read);
   List.iter(
     [("editor", editor), ("whole", whole)],
     ~f=((what, statics)) => {
@@ -1486,10 +1491,21 @@ let distinct_positions = () => {
   );
 };
 
+/* Keep the two long module selection traces from #2469 in the full
+   group. Both roots still get a short selection trace on each push. */
+let selections =
+  List.map(cmd_d_tests, ~f=((name, speed, run)) =>
+    switch (name) {
+    | "Cmd+D in a let chain after a module, Exp root"
+    | "Cmd+D from a member, Mod root" => (name, `Slow, run)
+    | _ => (name, speed, run)
+    }
+  );
+
 let tests = (
   "Types by definition",
   literal_edits
-  @ cmd_d_tests
+  @ selections
   @ [boundaries]
   @ completed
   @ neighbors(Exp)
