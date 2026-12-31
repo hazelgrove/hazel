@@ -1,16 +1,6 @@
 open Util;
 open Poly;
 
-let remove_projector: Piece.t => Segment.t =
-  fun
-  | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x];
-
-let measured_no_projectors = (segment: Segment.t) =>
-  segment
-  |> ZipperBase.MapPiece.of_segment(remove_projector)
-  |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
-
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
   switch (ListUtil.split_nth_opt(point.row, rows)) {
   | Some((pre, caret_row, suf)) =>
@@ -112,28 +102,49 @@ let of_zipper =
     (
       ~holes=?,
       ~concave_holes=?,
-      ~projector_to_segment=?,
+      ~projector_to_segment=Triggers.projector_to_invoke,
       ~caret=?,
       ~selection_anchor=?,
       z: Zipper.t,
     )
     : string => {
+  /* The caret and anchor look up their neighbours by id. Expand projectors
+     in the zipper itself so both points refer to the pieces we print. */
+  let z =
+    switch (caret, selection_anchor) {
+    | (None, None) => z
+    | _ =>
+      ZipperBase.MapPiece.go(
+        fun
+        | Projector(pr) => projector_to_segment(pr)
+        | p => [p],
+        z,
+      )
+    };
   let segment = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  /* Note that we can't just pass in the measured from editor as
-   * we must recalculate the measured after removing projectors */
-  let measured = measured_no_projectors(segment);
+  let measured =
+    lazy(
+      Measured.of_segment(
+        segment,
+        ProjectorCore.Shape.Map.empty,
+        Id.Map.empty,
+      )
+    );
   let caret =
-    Option.map(~f=char => (char, Zipper.Caret.point(measured, z)), caret);
+    Option.map(
+      ~f=char => (char, Zipper.Caret.point(Lazy.force(measured), z)),
+      caret,
+    );
   let selection_anchor =
     Option.bind(selection_anchor, ~f=char =>
-      Zipper.selection_anchor_point(measured, z)
+      Zipper.selection_anchor_point(Lazy.force(measured), z)
       |> Option.map(~f=pt => (char, pt))
     );
 
   of_segment(
     ~holes?,
     ~concave_holes?,
-    ~projector_to_segment?,
+    ~projector_to_segment,
     ~refractors=z.refractors.manuals,
     ~caret,
     ~selection_anchor,

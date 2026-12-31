@@ -2966,6 +2966,7 @@ let signature_keeps_member_types = (t: AST.typ): bool => {
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
+  let str = s => MenhirParser.AST.Atom(String(s));
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
   let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
   let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
@@ -3459,42 +3460,25 @@ let shrink_and_convert_group = {
         },
       ),
       test_case(
-        "Shrinking a string literal drops whole characters",
-        `Quick,
-        () => {
-          let shrunk = ref([]);
-          MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
-            switch (e) {
-            | Atom(String(s)) => shrunk := [s, ...shrunk^]
-            | _ => ()
-            }
-          );
-          check(
-            list(string),
-            "shrinks",
-            ["a日", "b", "ab", "日b"],
-            List.rev(shrunk^),
-          );
-        },
-      ),
+        "Shrinking a string literal drops whole characters", `Quick, () => {
+        check(
+          list(exp),
+          "shrinks",
+          [TupleExp([]), str("a日"), str("b"), str("ab"), str("日b")],
+          shrinks(MenhirParser.AST.shrink_exp, str("a日b")),
+        )
+      }),
       /* man, ZWJ, woman, ZWJ, girl: one grapheme, so it goes whole. */
       test_case(
         "Shrinking a string literal drops whole grapheme clusters",
         `Quick,
         () => {
           let family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";
-          let shrunk = ref([]);
-          MenhirParser.AST.shrink_exp(Atom(String("a" ++ family)), e =>
-            switch (e) {
-            | Atom(String(s)) => shrunk := [s, ...shrunk^]
-            | _ => ()
-            }
-          );
           check(
-            list(string),
+            list(exp),
             "shrinks",
-            ["", "a", family],
-            List.rev(shrunk^),
+            [TupleExp([]), str(""), str("a"), str(family)],
+            shrinks(MenhirParser.AST.shrink_exp, str("a" ++ family)),
           );
         },
       ),
