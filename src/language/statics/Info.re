@@ -374,6 +374,8 @@ let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
     | None => None
     };
   | BuiltinFun(_) => Typ.is_arrow(syn_ty) ? Some(syn_ty) : None
+  /* Only these two references name a primitive. Computing the same value
+     with any other expression does not make that expression a reference. */
   | _ => None
   };
 
