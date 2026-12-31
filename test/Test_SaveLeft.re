@@ -1404,6 +1404,9 @@ module ConversationLaw = {
 };
 
 let quick = (name, f) => test_case(name, `Quick, f);
+/* These cases load the documentation, configuration or an entire
+   import. Keep their full save and export checks in the slow run. */
+let slow = (name, f) => test_case(name, `Slow, f);
 
 let tests = (
   "SaveLeft",
@@ -1423,7 +1426,7 @@ let tests = (
         Lessons,
       ),
     ),
-    quick(
+    slow(
       "leaving a documentation slide",
       leaving_saves(~mode=Documentation, ~leave=slide(1), Documentation),
     ),
@@ -1443,7 +1446,7 @@ let tests = (
         Scratchpads,
       ),
     ),
-    quick(
+    slow(
       "leaving Documentation for a config slide",
       leaving_saves(
         ~mode=Documentation,
@@ -1464,7 +1467,7 @@ let tests = (
         Exercises,
       ),
     ),
-    quick(
+    slow(
       "leaving Configuration",
       leaving_saves(
         ~mode=Config,
@@ -1494,11 +1497,11 @@ let tests = (
       hidden_tab_then_export,
     ),
     quick("undo of the instructor toggle", undo_of_instructor_toggle),
-    quick(
+    slow(
       "Import All saves the page first",
       import_all_keeps_what_the_file_lacks,
     ),
-    quick(
+    slow(
       "instructor edits survive student mode",
       instructor_edits_survive_student_mode,
     ),
