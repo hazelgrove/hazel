@@ -21,9 +21,12 @@ let term_of_lexed: lexed => option(Language.Exp.t);
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
+type target;
+let group_targets: (~sort: Sort.t, list(target), Segment.t) => option(Segment.t);
 type parsed = {
   segment: Segment.t,
   refractors: list((Util.Id.t, string)),
+  targets: list(target),
 };
 let parsed_of_text:
   (

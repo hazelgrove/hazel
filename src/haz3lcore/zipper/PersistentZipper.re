@@ -116,7 +116,7 @@ let fast_load = (~root, text) =>
     ~root,
     text,
   )
-  |> Result.bind(~f=({ segment, refractors }: FastParse.parsed) => {
+  |> Result.bind(~f=({ segment, refractors, _ }: FastParse.parsed) => {
        /* Caret starts at the top: unzip's default direction (Right) leaves
           the caret after the whole program, and the editor scrolls the caret
           into view on display — a freshly loaded slide would open at the

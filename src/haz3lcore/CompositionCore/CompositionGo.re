@@ -924,7 +924,7 @@ module Local = {
               String.strip(core),
             )
             |> Result.ok
-            |> Option.bind(~f=({ FastParse.segment, refractors }) => {
+            |> Option.bind(~f=({ FastParse.segment, refractors, _ }) => {
                  let place = Insert.place(z, ~root=splice_root);
                  /* The core starts after the removed separator, where
                     the next member starts, outside the previous body. */

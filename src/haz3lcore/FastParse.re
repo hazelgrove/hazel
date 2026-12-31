@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-/* Linear-time text→segment for agent chunk inserts.
+/* Fast text→segment for agent chunk inserts.
 
    The simulated-typing parser (Parser.to_segment) settles the code after
    each char. It sets finished pieces aside, but is still far slower, and
@@ -226,6 +226,60 @@ let gap_pieces = (gap: string): list(Piece.t) => {
    to keep FastParse below the action layer. */
 type materialize = (string, Segment.t) => option(Piece.t);
 
+/* Direct targets in one segment, in reverse source order. Nested triggers
+   are grouped inside consume_trigger before the enclosing root is pinned. */
+type target = (Id.t, Id.t);
+
+/* A trigger acts like parentheses. Keep its pieces bare exactly when they
+   already form a subtree. Ignore the gaps at its ends for the skel test,
+   but keep them inside any new parentheses. */
+let wrap_target = (tree, i, target) => {
+  let solid = p => !Piece.is_secondary(p);
+  switch (List.findi(target, ~f=(_, p) => solid(p)),
+          List.findi(List.rev(target), ~f=(_, p) => solid(p))) {
+  | (Some((a, first)), Some((b, _))) =>
+    let range = (i + a, i + List.length(target) - b - 1);
+    if (Skel.has_range(range, Lazy.force(tree))) {
+      None;
+    } else {
+      /* A paste after an operand can turn unary minus into subtraction,
+         or parentheses into application. Restore the standalone mold. */
+      let target =
+        switch (Piece.shapes(first)) {
+        | Some((Concave(_), _)) => Segment.remold(target, fst(Piece.sort(first)))
+        | Some((Convex, _))
+        | None => target
+        };
+      Some(Segment.parenthesize(target));
+    };
+  | _ => None
+  };
+};
+
+/* Disjoint targets can share a skel. Replacing from the right keeps the
+   earlier indices valid. An unfinished paste context may have no skel. */
+let group_targets = (~sort, targets, seg) =>
+  switch (targets) {
+  | [] => None
+  | _ =>
+    let index = List.foldi(seg, ~init=Id.Map.empty, ~f=(i, m, p) =>
+      Id.Map.set(m, ~key=Piece.id(p), ~data=i));
+    let tree = lazy(Segment.skel(~sort, seg));
+    List.fold(targets, ~init=None, ~f=(changed, (first, last)) =>
+      switch (Id.Map.find(index, first), Id.Map.find(index, last)) {
+      | (Some(i), Some(j)) when i <= j =>
+        let current = Option.value(changed, ~default=seg);
+        let (before, target, after) = ListUtil.split_sublist(i, j + 1, current);
+        switch (wrap_target(tree, i, target)) {
+        | Some(p) => Some(before @ [p, ...after])
+        | None
+        | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary | Failure(_)) => changed
+        };
+      | _ => changed
+      }
+    );
+  };
+
 /* Weave the source's tokens and gaps into the printed scaffold.
    Whitespace is deliberately NEVER attached to terms on this path:
    gaps land positionally (before the next token; inside the child when
@@ -241,7 +295,7 @@ let weave =
       tokens: list(tok),
       seg: Segment.t,
     )
-    : (Segment.t, list((Id.t, string))) => {
+    : (Segment.t, list((Id.t, string)), list(target)) => {
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
@@ -388,12 +442,12 @@ let weave =
     annotation := outer;
     (child, rest);
   };
-  let rec weave_seg = (seg: Segment.t): Segment.t => {
+  let rec weave_seg = (~sort, targets, seg: Segment.t): Segment.t => {
     /* A flat segment, such as a long list in a module member, can have
        many more pieces than fit on the JS stack. Consume tokens in order,
        recursing on the stack only to enter a child. */
     let rec loop = (acc, seg) =>
-      switch (weave_trigger(seg)) {
+      switch (weave_trigger(targets, seg)) {
       | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
       | None =>
         switch (seg) {
@@ -440,13 +494,14 @@ let weave =
         | [p, ...rest] => loop(List.rev_append(weave_piece(p), acc), rest)
         }
       };
-    loop([], seg);
+    let woven = loop([], seg);
+    List.is_empty(targets^) ? woven : group_targets(~sort=sort(), targets^, woven) |> Option.value(~default=woven);
   }
   /* Trigger at the head of a segment, shared by weave_seg and by the
      grab inside consume_trigger — so triggers nest (^^probe(^^slider(1))).
      Returns the pieces the trigger contributes and the segment left over;
      None when the next source token is not a trigger this parse handles. */
-  and weave_trigger = (seg: Segment.t): option((list(Piece.t), Segment.t)) =>
+  and weave_trigger = (targets, seg: Segment.t): option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
     | [_, ..._] when !is_trigger_next() => None
@@ -455,6 +510,7 @@ let weave =
       /* refractor decoration: consume the trigger, splice the wrapped
          pieces bare, and record the target for the caller to re-pin */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      targets := [(Piece.id(List.hd_exn(inner)), Piece.id(List.last_exn(inner))), ...targets^];
       refractors :=
         [
           (Segment.root_id(Segment.skel(inner), inner), trigger),
@@ -513,15 +569,12 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
+              let sort = () => Mold.child_sort(Tile.mold(t), List.length(children_acc));
               let (child, (gap, tok)) =
                 weave_child(
-                  () =>
-                    Mold.child_sort(
-                      Tile.mold(t),
-                      List.length(children_acc),
-                    ),
+                  sort,
                   () => {
-                    let child = weave_seg(child_seg);
+                    let child = weave_seg(~sort, ref([]), child_seg);
                     (child, expect(label_tok));
                   },
                 );
@@ -577,11 +630,12 @@ let weave =
         Mismatch /* triggers are written ^^kind( adjacent */
       );
     };
+    let targets = ref([]);
     let rec grab = (ps: Segment.t, acc: Segment.t) =>
       if (peek(0) == Some(")")) {
         (List.rev(acc), ps);
       } else {
-        switch (weave_trigger(ps)) {
+        switch (weave_trigger(targets, ps)) {
         | Some((head, rest)) => grab(rest, List.rev(head) @ acc)
         | None =>
           switch (ps) {
@@ -591,10 +645,12 @@ let weave =
         };
       };
     let (wrapped, rest) = grab(seg, []);
+    let wrapped = group_targets(~sort=Sort.Exp, targets^, wrapped) |> Option.value(~default=wrapped);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
-  let woven = weave_seg(seg);
+  let targets = ref([]);
+  let woven = weave_seg(~sort=() => Sort.Exp, targets, seg);
   if (idx^ != Array.length(toks)) {
     note(
       "segment ended with "
@@ -605,7 +661,7 @@ let weave =
     );
     raise(Mismatch);
   };
-  (woven, refractors^);
+  (woven, refractors^, targets^);
 };
 
 /* A successful fast parse: the woven segment plus the refractor triggers
@@ -614,6 +670,7 @@ let weave =
 type parsed = {
   segment: Segment.t,
   refractors: list((Id.t, string)),
+  targets: list(target),
 };
 
 let attempt =
@@ -635,10 +692,11 @@ let attempt =
       | seg =>
         switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {
         | exception _ => None
-        | (woven, refractors) =>
+        | (woven, refractors, targets) =>
           Some({
             segment: woven @ gap_pieces(trailing_gap),
             refractors,
+            targets,
           })
         }
       }
@@ -769,11 +827,13 @@ let parsed_of_text =
     | Some({
         segment: [Tile({ children: [inner], _ } as bt)],
         refractors,
+        targets,
       })
         when Tile.has_label(bt, ["{", "}"]) =>
       Ok({
         segment: inner,
         refractors,
+        targets,
       })
     | _ =>
       /* keep the attempt's own note when it bailed; the generic wrap
