@@ -523,6 +523,8 @@ let parentheses_are_not_calls = () => {
   let syntax = CachedSyntax.init(Test_Editing.perform(z, cut));
   switch (Id.Map.find(syntax.terms, id)) {
   | Some(Exp({ term: Parens(_), _ })) => ()
+  /* Only Parens at this exact ID distinguishes a changed call from a
+     deleted one here. Any other result would invalidate the fixture. */
   | _ => fail("expected the old call ID on (2)")
   };
   let focus = edit_focus(z, cut);
