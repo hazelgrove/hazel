@@ -428,6 +428,7 @@ module Focus = {
     switch (info) {
     | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
       Some(Exp.strip_wrappers(head))
+    /* Only an Ap has the application id paired with this call head. */
     | _ => None
     };
 
