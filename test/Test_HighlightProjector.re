@@ -33,7 +33,7 @@ let rec tile = (token: string, segment: Segment.t): option(Id.t) =>
 
 /* Each term the explainer asks to color, printed, and whether it got any
    color */
-let explain = (~caret_on=shown_projector, source: string) => {
+let explain = (~caret_on=shown_projector, ~projector_rows=?, source: string) => {
   let z =
     PersistentZipper.parse_text(~source="highlight test", ~root=Exp, source)
     |> Option.value_exn;
@@ -76,10 +76,15 @@ let explain = (~caret_on=shown_projector, source: string) => {
            module H = Virtual_dom_test_helpers.Node_helpers;
            let view =
              H.unsafe_convert_exn(Virtual_dom.Vdom.Node.span(nodes));
-           !
-             List.is_empty(
-               H.select(view, ~selector=".projector-highlight.highlight"),
+           let selector =
+             ".projector-highlight.highlight"
+             ++ (
+               switch (projector_rows) {
+               | None => ""
+               | Some(n) => sprintf("[viewBox$=' %d']", n)
+               }
              );
+           !List.is_empty(H.select(view, ~selector));
          } else {
            !List.is_empty(nodes);
          };
@@ -88,13 +93,13 @@ let explain = (~caret_on=shown_projector, source: string) => {
   |> List.sort(~compare=Poly.compare);
 };
 
-let case = (name, ~caret_on=?, source, expected) =>
+let case = (name, ~caret_on=?, ~projector_rows=?, source, expected) =>
   test_case(name, `Quick, () =>
     check(
       list(pair(string, bool)),
       source,
       expected,
-      explain(~caret_on?, source),
+      explain(~caret_on?, ~projector_rows?, source),
     )
   );
 
@@ -104,6 +109,13 @@ let shown = List.map(~f=term => (term, true));
 let tests = (
   "HighlightProjector",
   [
+    case(
+      "a card's tint includes its deferred row",
+      ~caret_on=tile("let"),
+      ~projector_rows=2,
+      "let c = ^^card((Spades, Jack)) in c",
+      shown(["^^card((Spades, Jack))", "c", "c"]),
+    ),
     case(
       "table seen from outside",
       ~caret_on=tile("let"),

@@ -224,15 +224,29 @@ let segment_rows =
     switch (Measured.find_pr_opt(p, measured)) {
     | None => failwith("Highlight.of_projector: missing measurement")
     | Some(m) =>
-      let shard = shard_svg(~start_shape, m, Projector(p));
-      on_projector(shard);
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
-      switch (shape.vertical) {
-      | Inline
-      | Tab(0)
-      | Block(0) => [Some((shard, Content))]
-      | Tab(n)
-      | Block(n) => List.init(n + 1, ~f=_ => None)
+      /* Tab rows are deferred until the next newline in the text, but
+         the tint covers them here. Block rows are already measured. */
+      let (extent, breaks) =
+        switch (shape.vertical) {
+        | Inline => (m, 0)
+        | Block(n) => (m, n)
+        | Tab(n) =>
+          let last = Point.add(m.last, Point.mk(~row=n, ~col=0));
+          (
+            {
+              ...m,
+              last,
+            },
+            n,
+          );
+        };
+      let shard = shard_svg(~start_shape, extent, Projector(p));
+      on_projector(shard);
+      if (breaks == 0) {
+        [Some((shard, Content))];
+      } else {
+        List.init(breaks + 1, ~f=_ => None);
       };
     }
   and of_segment =
