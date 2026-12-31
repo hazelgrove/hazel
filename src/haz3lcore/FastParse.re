@@ -474,7 +474,9 @@ let weave =
                  Piece.is_grout(p) || Piece.is_secondary(p)
                )
           | []
-          | [_, ..._] => false
+          | [Grout(_), ..._]
+          | [Secondary(_), ..._]
+          | [Projector(_), ..._] => false
           }) {
         note("a projected type hole needs its enclosing sort");
         raise(Mismatch);
