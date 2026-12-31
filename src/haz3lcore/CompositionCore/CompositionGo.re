@@ -1160,7 +1160,8 @@ module Local = {
                 )
               ) {
               | Some(content) when Token.ends_line(content) => m ++ "\n"
-              | _ => m
+              | Some(_)
+              | None => m
               };
             introduce(
               ~root,
