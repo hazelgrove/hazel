@@ -9477,11 +9477,17 @@ let selection_laws = {
       List.for_all(
         Selecting.switching_ends,
         ~f=step => {
-          let z' = Selecting.step(z, step);
+          let z' = perform(z, [Select(step)]);
           let (anchor, focus) = ends(z);
-          let switched =
-            !Direction.equal(z.selection.focus, z'.selection.focus);
-          String.equal(copied(z), copied(z'))
+          let expected =
+            switch (step) {
+            | SetFocus(d) => d
+            | ToggleFocus => Direction.toggle(z.selection.focus)
+            | _ => assert(false)
+            };
+          let switched = !Direction.equal(z.selection.focus, expected);
+          Direction.equal(expected, z'.selection.focus)
+          && String.equal(copied(z), copied(z'))
           && Poly.equal(
                ends(z'),
                switched ? (focus, anchor) : (anchor, focus),
@@ -9590,6 +9596,15 @@ let selection_form_tests = {
       "Fold is not offered on part of a form",
       mk({|¦fun x -> x|}) @ sel_r_token(5),
       false,
+    ),
+    test_case(
+      "A comment inside nested forms keeps a mixed selection unchanged",
+      `Quick,
+      () => {
+        let z = parse_zipper("§((1\n# c #\n))¦");
+        let after = perform(z, [ToggleLineComment]);
+        check(string, "mixed lines", "((1\n# c #\n))¦", printer(after));
+      },
     ),
     toggles_comments("by token", sel_r_token(12)),
     toggles_comments("by smart steps", sel_smart_r(14)),

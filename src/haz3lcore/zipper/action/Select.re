@@ -72,20 +72,6 @@ let rec by_char = (step: step, d: Direction.t, z: Zipper.t): option(Zipper.t) =>
 and grow_by_char =
     (step: step, d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   let is_empty = Selection.is_empty(z.selection);
-  /* Ensure focus direction matches growth direction */
-  let z =
-    if (is_empty) {
-      {
-        ...z,
-        selection: {
-          ...z.selection,
-          focus: d,
-        },
-      };
-    } else {
-      z;
-    };
-
   switch (z.caret) {
   | Inner(n) when is_empty =>
     let+ z = start_inside(step, d, z);
@@ -166,17 +152,7 @@ and shrink_by_char =
     /* Focus is at a piece boundary. Look at the focus-side boundary
      * piece in the selection to see if we should enter it. */
     switch (Selection.focus_piece(z.selection)) {
-    | None =>
-      /* Empty selection — toggle and grow */
-      let selection = Selection.toggle_focus(z.selection);
-      grow_by_char(
-        step,
-        d,
-        {
-          ...z,
-          selection,
-        },
-      );
+    | None => None
     | Some(p) =>
       switch (piece_max_idx(p)) {
       | None =>

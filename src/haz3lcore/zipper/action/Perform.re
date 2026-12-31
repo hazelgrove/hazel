@@ -339,15 +339,29 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
 let keep_keyword_space = (~before: Zipper.t, z: Zipper.t) => {
   let beside = (z, d, f) =>
     Option.exists(Zipper.generalized_neighbor(d, z), ~f);
+  let keyword = (z, d) =>
+    Option.exists(Zipper.neighbor_token(d, z), ~f=Language.Token.is_keyword);
   let across = d => {
     let other = Direction.toggle(d);
-    beside(before, d, Piece.is_whitespace)
-    && Option.exists(
-         Zipper.neighbor_token(d, z),
-         ~f=Language.Token.is_keyword,
-       )
-    && beside(z, other, Piece.is_space)
-      ? Zipper.move(other, z) : None;
+    if (beside(before, d, Piece.is_whitespace)
+        && keyword(z, d)
+        && beside(z, other, Piece.is_whitespace)) {
+      Zipper.move(other, z)
+      |> Option.map(~f=moved
+           /* One separator between two keywords has no safe interior.
+              Keep a space on the caret's original side as well. */
+           =>
+             keyword(moved, other)
+               ? Zipper.replace_selected(
+                   other,
+                   [Piece.Secondary(Secondary.mk_space(Id.mk()))],
+                   z,
+                 )
+               : moved
+           );
+    } else {
+      None;
+    };
   };
   if (before.caret == Outer
       && z.caret == Outer

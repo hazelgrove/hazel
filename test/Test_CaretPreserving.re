@@ -47,7 +47,7 @@ let dedents = performs(AdjustIndent(Left, Always));
 let prettifies = performs(Format(Pretty));
 let spaces = performs(Format(Spacing));
 
-let type_after = (kind, init, goal) =>
+let type_after = (~twice=false, kind, init, goal) =>
   test_case(
     init,
     `Quick,
@@ -55,7 +55,8 @@ let type_after = (kind, init, goal) =>
       let z =
         Test_Editing.perform(
           Test_Editing.parse_zipper(init),
-          [Format(kind), Insert("y")],
+          (twice ? [Action.Format(kind)] : [])
+          @ [Action.Format(kind), Insert("y")],
         );
       check(string, "keyword stays separate", goal, Test_Editing.printer(z));
     },
@@ -100,6 +101,13 @@ let tests = [
   (
     "CaretPreserving: next to space that is replaced",
     [
+      type_after(
+        ~twice=true,
+        Spacing,
+        "let x = 1 in ¦ fun a -> a",
+        "let x = 1 in y¦~ fun a -> a",
+      ),
+      type_after(Pretty, "let x = 1 in ¦ x", "let x = 1 in\ny¦x"),
       type_after(Spacing, "if a then ¦ b else c", "if a then y¦b else c"),
       type_after(Pretty, "if ab then 1\n¦  else 2", "if ab then 1y¦ else 2"),
       prettifies(
