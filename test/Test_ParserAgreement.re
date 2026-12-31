@@ -770,6 +770,17 @@ let found = [
       "1 : Int ⧖ { let x = 1 }",
     ],
   ),
+  (
+    "literals outside call-argument types",
+    [
+      "let x : (1, 2) = ? in x",
+      "let x : [1, 2] = ? in x",
+      "let x : (a=1, b=2) = ? in x",
+      "let x : F@<(1, 2)>.T = ? in x",
+      "let x : F([1, 2]).T = ? in x",
+      "let x : + (1, 2) = ? in x",
+    ],
+  ),
   ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
   (
     "derivation keywords",
@@ -1024,6 +1035,14 @@ let agree = [
       "type t = + A + B.c + D in 1",
       "x : A.b",
       "x : A -> B.c",
+    ],
+  ),
+  (
+    "nested tuple arguments with literals",
+    [
+      "let x : F((1, 2), A).T = ? in x",
+      "let x : F(a=(1, 2)).T = ? in x",
+      "let x : + C(1, 2) = ? in x",
     ],
   ),
 ];
