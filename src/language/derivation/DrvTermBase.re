@@ -856,32 +856,86 @@ and Typ: {
     x |> f_typ(rec_call);
   };
 
-  let rec subst = (v: t, x: string, e: t) => {
+  let bound_var = (tp: tpat_t): option(string) =>
+    switch (IdTagged.term_of(tp)) {
+    | Var(x) => Some(x)
+    | Hole(_)
+    | Quote(_) => None
+    };
+
+  /* Holes are skipped, as [subst] does not look inside them either. */
+  let rec free_vars = (t: t): String.Set.t =>
+    switch (IdTagged.term_of(t)) {
+    | Var(x) => String.Set.singleton(x)
+    | Rec(tp, body) =>
+      Option.fold(bound_var(tp), ~init=free_vars(body), ~f=Set.remove)
+    | Parens(t) => free_vars(t)
+    | Arrow(t1, t2)
+    | Prod(t1, t2)
+    | Sum(t1, t2) => Set.union(free_vars(t1), free_vars(t2))
+    | Hole(_)
+    | Quote(_)
+    | Num
+    | Bool
+    | Unit
+    | TypHole => String.Set.empty
+    };
+
+  /* [subst(v, x, t)] replaces the free occurrences of [x] in [t] with [v].
+     It renames a [rec] binder that would capture a free variable of [v];
+     types are compared up to such renaming (see [eq]). */
+  let rec subst = (v: t, x: string, e: t): t => {
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let subst = subst(v, x);
-    let is_shadow = (p: tpat_t) =>
-      switch (IdTagged.term_of(p)) {
-      | Var(x') => String.equal(x', x)
-      | _ => false
-      };
-    let subst' = p => is_shadow(p) ? Fn.id : subst;
+    let go = subst(v, x);
     switch (term) {
     | Hole(_) => e
     | Quote(_) => e
     | Var(x') => String.equal(x', x) ? v : e
     | Num => e
     | Bool => e
-    | Arrow(t1, t2) => Arrow(subst(t1), subst(t2)) |> rewrap
-    | Prod(t1, t2) => Prod(subst(t1), subst(t2)) |> rewrap
+    | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
+    | Prod(t1, t2) => Prod(go(t1), go(t2)) |> rewrap
     | Unit => e
-    | Sum(t1, t2) => Sum(subst(t1), subst(t2)) |> rewrap
-    | Rec(tp, t) => Rec(tp, subst'(tp, t)) |> rewrap
-    | Parens(t) => Parens(subst(t)) |> rewrap
+    | Sum(t1, t2) => Sum(go(t1), go(t2)) |> rewrap
+    | Rec(tp, body) =>
+      switch (bound_var(tp)) {
+      | Some(y) when String.equal(x, y) => e
+      | Some(y)
+          when Set.mem(free_vars(v), y) && Set.mem(free_vars(body), x) =>
+        let taken = Set.union(free_vars(v), free_vars(body));
+        let name = Var.free_name(y, Set.to_list(taken));
+        let body = subst(IdTagged.fresh(Var(name): term), y, body);
+        let tp: tpat_t = {
+          ...tp,
+          term: Var(name),
+        };
+        Rec(tp, go(body)) |> rewrap;
+      | Some(_)
+      | None => Rec(tp, go(body)) |> rewrap
+      }
+    | Parens(t) => Parens(go(t)) |> rewrap
     | TypHole => e
     };
   };
 
   let fresh: term => t = IdTagged.fresh;
+
+  /* Put the bodies of [rec a1. a2] and [rec b1. b2] under one binder name, so
+     [eq] and [glb] can compare or combine them. Returns the name and the two
+     renamed bodies. Keeps [a1] when that cannot capture anything ([a1] is not
+     free in [b2]), so the result stays readable; otherwise renames both
+     bodies to a fresh name. */
+  let align_rec_binders =
+      (a1: string, a2: t, b1: string, b2: t): (string, t, t) =>
+    if (String.equal(a1, b1)) {
+      (a1, a2, b2);
+    } else if (!Set.mem(free_vars(b2), a1)) {
+      (a1, a2, subst(fresh(Var(a1)), b1, b2));
+    } else {
+      let rep = Var.free_name(a1, Set.union(free_vars(a2), free_vars(b2)) |> Set.to_list);
+      let rep_var = fresh(Var(rep));
+      (rep, subst(rep_var, a1, a2), subst(rep_var, b1, b2));
+    };
 
   let rec eq = (x: t, y: t, ~skip_hole: bool) => {
     let eq = eq(~skip_hole);
@@ -908,8 +962,8 @@ and Typ: {
     | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
     | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
-      let rep_id = fresh(Var(Id.mk() |> Id.show));
-      eq(subst(rep_id, a1, a2), subst(rep_id, b1, b2));
+      let (_, a2, b2) = align_rec_binders(a1, a2, b1, b2);
+      eq(a2, b2);
     | (Rec(_), _) => false
     | (Parens(t1), Parens(t2)) => eq(t1, t2)
     | (Parens(_), _) => false
@@ -920,8 +974,12 @@ and Typ: {
 
   let rec glb = (t1: t, t2: t): t => {
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
-    | _ when eq(t1, t2, ~skip_hole=false) => t1
+    | (Parens(t1), _) => glb(t1, t2)
+    | (_, Parens(t2)) => glb(t1, t2)
+    /* [?] says nothing about a type, so the bound of [?] with any type, of
+       whatever constructor, is that type: [?] is the identity of [glb]. */
     | (TypHole, _) => t2
+    /* The same identity on the other side. */
     | (_, TypHole) => t1
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       Arrow(glb(t11, t21), glb(t12, t22)) |> fresh
@@ -929,7 +987,21 @@ and Typ: {
       Prod(glb(t11, t21), glb(t12, t22)) |> fresh
     | (Sum(t11, t12), Sum(t21, t22)) =>
       Sum(glb(t11, t21), glb(t12, t22)) |> fresh
-    | _ => Hole(Invalid("Glb Failure")) |> fresh
+    /* Take the glb of the bodies under a common binder (see
+       [align_rec_binders]). A [rec] whose binder is not a [Var] (a hole or a
+       quote) falls through to failure below: student terms always have [Var]
+       binders. */
+    | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
+      let (x, a2, b2) = align_rec_binders(a1, a2, b1, b2);
+      Rec(IdTagged.fresh(Var(x): tpat_term), glb(a2, b2)) |> fresh;
+    | _ when eq(t1, t2, ~skip_hole=false) => t1
+    | (
+        Hole(_) | Quote(_) | Var(_) | Num | Bool | Arrow(_) | Prod(_) | Unit |
+        Sum(_) |
+        Rec(_),
+        _,
+      ) =>
+      Hole(Invalid("Glb Failure")) |> fresh
     };
   };
 }

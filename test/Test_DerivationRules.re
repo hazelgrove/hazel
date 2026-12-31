@@ -334,9 +334,110 @@ let test_contexts_with_holes = () => {
 };
 
 
+let test_s_if_gt = () => {
+  let prems = arrow => [
+    "|- b <= Bool",
+    "|- p " ++ arrow ++ " Num",
+    "|- q " ++ arrow ++ " ?",
+  ];
+  let concl = "|- (if b then p else q) => Num";
+  correct(S_If_GT, concl, prems("=>"));
+  wrong(S_If_GT, concl, prems(":"));
+};
+
+let test_roll_open_type = () => {
+  let t = "(rec a -> (c + rec c -> a))";
+  let unrolled = binder => "(c + rec " ++ binder ++ " -> " ++ t ++ ")";
+  correct(T_Roll, "|- roll(z) : " ++ t, ["|- z : " ++ unrolled("d")]);
+  wrong(T_Roll, "|- roll(z) : " ++ t, ["|- z : " ++ unrolled("c")]);
+  correct(T_Unroll, "|- unroll(z) : " ++ unrolled("d"), ["|- z : " ++ t]);
+  wrong(T_Unroll, "|- unroll(z) : " ++ unrolled("c"), ["|- z : " ++ t]);
+
+  /* Unrolling replaces the variable in every form of type. */
+  List.iter(
+    [
+      (a => "(" ++ a ++ " -> Num)", "(Num -> Num)"),
+      (a => "(Num * " ++ a ++ ")", "(Num * Num)"),
+    ],
+    ~f=((body, unchanged)) => {
+      let t = "(rec a -> " ++ body("a") ++ ")";
+      let step = (verdict, unrolled) =>
+        verdict(
+          Rule.T_Unroll,
+          "|- unroll(z) : " ++ unrolled,
+          ["|- z : " ++ t],
+        );
+      step(correct, body(t));
+      step(wrong, body("a"));
+      step(wrong, unchanged);
+    },
+  );
+};
+
+let test_recursive_glb = () => {
+  let check_bound = (a, b, result) =>
+    correct(S_If_GT, "|- (if c then p else q) => " ++ result,
+      ["|- c <= Bool", "|- p => " ++ a, "|- q => " ++ b]);
+  let left = "(rec a -> (a + ?))";
+  let right = "(rec a -> (a + Num))";
+  check_bound(left, right, right);
+  check_bound(left, "(rec b -> (b + Num))", right);
+  check_bound(left, "(rec b -> (b + a))", "(rec c -> (c + a))");
+  wrong(S_If_GT, "|- (if c then p else q) => (rec a -> (a + a))",
+    ["|- c <= Bool", "|- p => " ++ left, "|- q => (rec b -> (b + a))"]);
+};
+
+let t_fresh = (t: Drv.Typ.term): Drv.Typ.t => Drv.Typ.fresh(t);
+let t_num = t_fresh(Num);
+let t_hole = t_fresh(TypHole);
+
+let check_glb = (~msg, t1, t2, expected) =>
+  check(
+    bool,
+    msg,
+    true,
+    Drv.Typ.eq(Drv.Typ.glb(t1, t2), expected, ~skip_hole=false),
+  );
+
+let test_glb_parens = () => {
+  let parens = t => t_fresh(Parens(t));
+  check_glb(~msg="glb((Num), Num) = Num", parens(t_num), t_num, t_num);
+  check_glb(~msg="glb(Num, (?)) = Num", t_num, parens(t_hole), t_num);
+  check_glb(
+    ~msg="glb((?), (Num)) = Num",
+    parens(t_hole),
+    parens(t_num),
+    t_num,
+  );
+  check_glb(
+    ~msg="glb((Num), (Num)) = Num",
+    parens(t_num),
+    parens(t_num),
+    t_num,
+  );
+  let arrow = t_in => t_fresh(Arrow(t_in, t_num));
+  check_glb(
+    ~msg="glb((Num) -> Num, (Num) -> Num) = Num -> Num",
+    arrow(parens(t_num)),
+    arrow(parens(t_num)),
+    arrow(t_num),
+  );
+  check_glb(
+    ~msg="glb((Num), (?)) = Num",
+    parens(t_num),
+    parens(t_hole),
+    t_num,
+  );
+};
+
+
 let tests = (
   "DerivationRules",
   [test_case("case binders", `Quick, test_case_binders),test_case("names of bound variables", `Slow, test_bound_names),test_case("contexts are sets of hypotheses", `Quick, test_contexts),
 test_case("contexts with holes are partly correct", `Quick, test_contexts_with_holes),
+test_case("unrolling preserves free type variables", `Quick, test_roll_open_type),
+test_case("S_If_GT synthesizes both branches", `Quick, test_s_if_gt),
+test_case("recursive branch types agree up to bound names", `Quick, test_recursive_glb),
+test_case("glb looks through parentheses", `Quick, test_glb_parens),
 ] @ substitution_law @ context_law,
 );
