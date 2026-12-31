@@ -57,13 +57,16 @@ let cases = n => {
   );
 };
 
+/* Two rows leave a neighbour to retain on a quick edit. In full,
+   three rows allow an interior edit and 160 test a long definition. */
+let short_rows = QuickAndSlow.is_quick_run ? 2 : 3;
 let both_sizes = (name, holds) =>
   QuickAndSlow.law(
     ~quick=1,
     ~count=1,
     ~slow_cases=cases(160),
     name,
-    cases(3),
+    cases(short_rows),
     holds,
   );
 
@@ -75,7 +78,7 @@ let inside = (i, (n, row, digit)) => {
   let at = after(AtOnce.zipper(text), token);
   let typed = act(at, Insert(digit));
   require("edited the chosen numeral", contains(typed, token ++ digit));
-  if (n == 3 && String.equal(name, "local-case")) {
+  if (n == short_rows && String.equal(name, "local-case")) {
     ignore(act(typed, Paste("let y = 2 in\ny")));
   } else {
     let deleted = act(typed, Destruct(Local(Left, ByChar)));
@@ -139,7 +142,7 @@ let nested = (edit, (n, row, digit)) => {
 
 let tests = (
   "DefinitionEdits",
-  List.concat_mapi(definitions(3), ~f=(i, (name, _, text)) =>
+  List.concat_mapi(definitions(short_rows), ~f=(i, (name, _, text)) =>
     [
       Alcotest.test_case("wrap the first keyword of a " ++ name, `Quick, () =>
         wrap(text)
