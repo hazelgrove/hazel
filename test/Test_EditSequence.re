@@ -282,7 +282,7 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+let step = (~now=true, ~evaluate=?, clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
@@ -311,7 +311,7 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     /* The UI's two ways of declining an action (e.g. no undo left). */
     | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
     | u when u.recalculate =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
+      CodeWithStatics.StaticsDebounce.force_on_next := now;
       History.Update.calculate(
         ~schedule_action=_ => (),
         ~is_edited=u.is_edit,
@@ -327,7 +327,8 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   after;
 };
 
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
+let run =
+    (~prepare=Fn.id, ~now=_ => true, ~evaluate=?, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
@@ -343,11 +344,12 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
         let edit = (before, key) => {
           attempt(key);
           let text = clipboard^;
-          let after = step(~evaluate?, clipboard, before, key);
+          let after =
+            step(~now=now(key), ~evaluate?, clipboard, before, key);
           observe(before, key, text, after);
           after;
         };
-        let start = Test_Undo.mk_model();
+        let start = prepare(Test_Undo.mk_model());
         let init = Option.is_some(evaluate) ? elaborating(start) : start;
         ignore(List.fold(keys, ~init, ~f=edit));
       },
@@ -823,6 +825,16 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
+/* A change to the left of an unchanged completion prefix. Return to
+   the field and retype the last letter to request a visible suffix. */
+let rename_field = [
+  Edit(Paste("let m = (length=1, x=2) in m.le")),
+  Edit(Select(PointToPoint((at(9), at(15))))),
+  Edit(Paste("lemon")),
+  Edit(Move(End)),
+];
+let retype_field = rename_field @ [backspace, Edit(Insert("e")), Tab];
+
 let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
@@ -834,6 +846,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return(type_keys(s))),
         (9, return([Edit(Paste(s))])),
         (1, gestures),
+        (1, return(retype_field @ [Undo, Redo])),
         (1, unfinished_alias),
         (2, quoted_deletion),
       ]);
@@ -841,7 +854,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(Int.min(6, max_blocks), max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -880,13 +893,15 @@ let location = exn => {
 
 /* Stop a history on its first exception. Keep drawing independent histories
    so a common failure does not hide a second one in the same seed. */
-let check = (~start, ~evaluate=?, ~attempt, keys) => {
+let check = (~start, ~prepare=?, ~now=?, ~evaluate=?, ~attempt, keys) => {
   let prefix = ref([]);
   let record = key => {
     attempt();
     prefix := [key, ...prefix^];
   };
-  switch (run(~evaluate?, ~observe=start(), ~attempt=record, keys)) {
+  switch (
+    run(~prepare?, ~now?, ~evaluate?, ~observe=start(), ~attempt=record, keys)
+  ) {
   | () => None
   | exception (Mismatch(kind, what, details)) =>
     Some(((kind, what), List.rev(prefix^), details))
@@ -971,11 +986,13 @@ let law =
       ~parts=?,
       ~max_shrinks=Int.max_value,
       ~evaluate=?,
+      ~prepare=?,
+      ~now=?,
       ~kinds=[],
       ~start=((), _, _, _, _) => (),
       name,
     ) => {
-  let check = check(~start, ~evaluate?);
+  let check = check(~start, ~prepare?, ~now?, ~evaluate?);
   let actions = QuickAndSlow.aim("actions tried");
   let counts =
     List.map(["crashes", "caret", "ids", ...kinds], ~f=k =>
