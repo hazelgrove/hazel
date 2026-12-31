@@ -311,6 +311,7 @@ module View = {
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
+        ~info_map,
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
@@ -332,6 +333,7 @@ module View = {
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
+          ~coverage=false,
           ~info_map=model.statics.info_map,
           ~measured=model.editor.syntax.measured,
           warning_ids,

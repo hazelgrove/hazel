@@ -657,9 +657,74 @@ let test_issue_3709_examples = () =>
     },
   );
 
+/* A missing pattern is drawn on the binder, with its witness in text. */
+let missing_pattern = src => {
+  let editor = Test_ProblemCollection.editor_of_src(src);
+  let statics = Test_ProblemCollection.statics_of_editor(editor);
+  let info_map = statics.info_map;
+  let drawn =
+    ErrorSites.drawn(
+      ~info_map,
+      ~measured=editor.syntax.measured,
+      statics.error_ids,
+    );
+  let targets =
+    List.map(drawn, ~f=id =>
+      switch (Id.Map.find_exn(info_map, id)) {
+      | InfoPat(_) as info => ErrorPrint.term_string_of(info)
+      | _ => "not a pattern"
+      }
+    );
+  check(list(string), src, ["true"], targets);
+  let messages = ErrorPrint.all(info_map);
+  check(int, src, 1, List.length(messages));
+  check(
+    bool,
+    src,
+    true,
+    String.is_substring(List.hd_exn(messages), ~substring="false"),
+  );
+};
+
+/* Neither indication style covers the arms that were written. */
+let missing_case = () => {
+  let editor =
+    Test_ProblemCollection.editor_of_src("case true | true => 1 end");
+  let statics = Test_ProblemCollection.statics_of_editor(editor);
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  List.iter(
+    [false, true],
+    ~f=simple_indication => {
+      let globals = {
+        ...globals,
+        settings: {
+          ...globals.settings,
+          simple_indication,
+        },
+      };
+      let view =
+        Web.CodeWithStatics.View.view(
+          ~globals,
+          Web.CodeWithStatics.Model.mk(~statics, editor),
+        )
+        |> H.unsafe_convert_exn;
+      let count = selector => List.length(H.select(view, ~selector));
+      check(int, "one header", 1, count(".errors svg.shard"));
+      check(int, "no arms", 0, count(".errors path.child-line"));
+    },
+  );
+};
+
 let tests = (
   "Arms",
   [
+    test_case("incomplete bindings", `Quick, () =>
+      List.iter(
+        ["fun true -> 1", "let true = true in 1", "{let true = true}"],
+        ~f=missing_pattern,
+      )
+    ),
+    test_case("incomplete case", `Quick, missing_case),
     test_case("connectors at every small position", `Quick, test_connectors),
     test_case(
       "issue 3709 projection examples",

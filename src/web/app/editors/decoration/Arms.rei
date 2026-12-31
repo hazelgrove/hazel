@@ -66,6 +66,7 @@ module Errors: {
     (
       ~refine_sort: (Haz3lcore.Id.t, Haz3lcore.Sort.t) => Haz3lcore.Sort.t=?,
       ~is_warning: bool=?,
+      ~info_map: Language.Statics.Map.t=?,
       ~simple_indication: bool=?,
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,

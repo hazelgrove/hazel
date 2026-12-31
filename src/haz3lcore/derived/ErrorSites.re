@@ -1,5 +1,36 @@
 open Language;
 
+/* The witness belongs to the whole form. For static coverage, point to
+   the pattern, or the case keyword when no single row is responsible.
+   A runtime failure has a value instead and stays on its application. */
+let coverage_site = (~info_map: Statics.Map.t, id: Id.t) =>
+  switch (Statics.Map.lookup(id, info_map)) {
+  | Some(info) =>
+    switch (Mark.highest(Info.marks_of(info)), Info.any_of(info)) {
+    | (Some(InexhaustiveMatch(_, Pat(_))), Some(term)) =>
+      switch (term) {
+      | Exp({ term: Fun(p, _, _, _) | Let(p, _, _), _ }) =>
+        `Binder(Pat.rep_id(p))
+      | Mod(item) =>
+        Mod.binder(item)
+        |> Option.value_map(~default=`Whole, ~f=p => `Binder(Pat.rep_id(p)))
+      | Exp({ term: Match(_), _ }) => `Header
+      | _ => `Whole
+      }
+    | _ => `Whole
+    }
+  | None => `Whole
+  };
+
+let case_header = (~info_map, ~measured: Measured.t, id) =>
+  switch (coverage_site(~info_map, id)) {
+  | `Header =>
+    Id.Map.find(measured.tiles, id)
+    |> Option.bind(~f=shards => List.Assoc.find(shards, 0, ~equal=Int.equal))
+  | `Whole
+  | `Binder(_) => None
+  };
+
 /* ERRORSITES.re — where the editor shows what statics marked.
 
    The mark belongs to the term at fault. An implicit type abstraction
@@ -7,11 +38,17 @@ open Language;
    a polymorphic function. Draw its mark on the body, before falling back
    to the enclosing projector for syntax folded away altogether.
 
-   A mark is drawn on more, or on another term, in two cases: the parentheses
+   Parentheses
    around a tuple are drawn as part of it, and a projection's label is drawn by
    its projection (`.b` as one postfix operator). */
 let located =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
+    (
+      ~coverage=false,
+      ~info_map: Statics.Map.t,
+      ~measured: Measured.t,
+      id: Id.t,
+    )
+    : option(Id.t) => {
   let is_measured = id =>
     Option.is_some(Measured.find_opt_by_id(id, measured));
   let rec on_body = e => {
@@ -22,7 +59,14 @@ let located =
     );
   };
   if (is_measured(id)) {
-    Some(id);
+    if (!coverage) {
+      Some(id);
+    } else {
+      switch (coverage_site(~info_map, id)) {
+      | `Binder(p) when is_measured(p) => Some(p)
+      | _ => Some(id)
+      };
+    };
   } else {
     let body =
       Option.bind(Statics.Map.lookup_exp(id, info_map), ~f=info =>
@@ -142,10 +186,15 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 
 /* The terms whose syntax draws the marks on `ids`, each once. */
 let drawn =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, ids: list(Id.t))
+    (
+      ~coverage=true,
+      ~info_map: Statics.Map.t,
+      ~measured: Measured.t,
+      ids: list(Id.t),
+    )
     : list(Id.t) =>
   List.concat_map(ids, ~f=id =>
-    switch (located(~info_map, ~measured, id)) {
+    switch (located(~coverage, ~info_map, ~measured, id)) {
     | Some(shown) when Id.equal(shown, id) =>
       switch (enclosing_projection(~info_map, id)) {
       | Some(proj)

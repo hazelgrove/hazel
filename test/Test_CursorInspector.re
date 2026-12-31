@@ -3108,7 +3108,12 @@ let tests = (
         shows(NotAParameter, "type T(1) = Int in ?");
         shows(NotAParameter, "let x : poly 1 -> Int = ? in x");
         shows(NotAParameter, "typfun 1 -> 2");
-        shows(NotCapitalized, "type 1 = Int in ?");
+        check(
+          list(mark),
+          "invalid alias",
+          [BadToken("1")],
+          marks("type 1 = Int in ?"),
+        );
       },
     ),
     test_case(

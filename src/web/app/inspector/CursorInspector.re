@@ -914,11 +914,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
 };
 
 let inexhaustive_view = (~globals, what: string, example): list(Node.t) => {
-  let message =
-    switch (example) {
-    | Grammar.Exp(_) => "No pattern matches the value "
-    | _ => what ++ " is inexhaustive. An example of a missing pattern is "
-    };
+  let message = Haz3lcore.ErrorPrint.inexhaustive(what, example);
   [text(message), view_any(~globals, example)];
 };
 
@@ -1385,6 +1381,8 @@ let mod_view =
     )
     : Node.t =>
   switch (Mark.highest(marks)) {
+  | Some((BadToken(_) | IsMulti) as mark) =>
+    div_err([text(Haz3lcore.ErrorPrint.module_syntax_error(mark))])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(
@@ -1404,7 +1402,6 @@ let mod_view =
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
-      BadToken(_) |
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
@@ -1438,7 +1435,6 @@ let mod_view =
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
-      IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>
@@ -1522,8 +1518,8 @@ let tpat_view =
     | None => div_err([text("(internal) missing type pattern mark")])
     | Some(m) =>
       switch (m) {
-      | TPatNotAVar(NotCapitalized) =>
-        div_err([text("Not a valid type name")])
+      | BadToken(_)
+      | IsMulti => div_err([text(Haz3lcore.ErrorPrint.tpat_mark_string(m))])
       | TPatNotAVar(NotAParameter) =>
         div_err([
           text("Expected a type parameter, a name such as"),
@@ -1566,7 +1562,6 @@ let tpat_view =
       | BadLivelitModel(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
-      | BadToken(_)
       | BadLabel(_)
       | InvalidLabel(_)
       | UnexpectedLabelSort(_)
@@ -1594,7 +1589,6 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedTheoremName
       | ExpectedStringLiteral
-      | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)

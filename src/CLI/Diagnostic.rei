@@ -12,6 +12,7 @@ let format_diagnostic_with_location:
     ~severity: string,
     ~message: string,
     ~fallback: string=?,
+    ~span: Haz3lcore.Measured.measurement=?,
     ~source: string,
     ~path: string,
     Haz3lcore.Measured.t,

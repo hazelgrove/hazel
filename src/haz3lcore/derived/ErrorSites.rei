@@ -3,8 +3,20 @@
    parentheses are drawn alongside the tuple's own mark, and the mark on a
    projection's label is drawn on its projection. */
 
-let located:
+/* The opening keyword of a case whose rows miss a pattern. */
+let case_header:
   (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
+  option(Measured.measurement);
+
+/* Navigation needs the whole term whose inspector supplies the witness.
+   For display, underline its pattern when it has one. */
+let located:
+  (
+    ~coverage: bool=?,
+    ~info_map: Language.Statics.Map.t,
+    ~measured: Measured.t,
+    Language.Id.t
+  ) =>
   option(Language.Id.t);
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
@@ -14,6 +26,7 @@ let enclosing_parens:
 
 let drawn:
   (
+    ~coverage: bool=?,
     ~info_map: Language.Statics.Map.t,
     ~measured: Measured.t,
     list(Language.Id.t)

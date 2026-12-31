@@ -873,7 +873,7 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod],
+    @ [Any, Rul],
   );
 
 /* A broken item of a module or of a signature is listed once, as what it is,
@@ -937,6 +937,36 @@ let broken_items_of_a_signature =
   );
 
 let is_syntax_error_cases = [
+  test_case(
+    "Broken type binders have one syntax problem",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "type 123 = Int in 1",
+          "type A B = Int in 1",
+          "type T(1) = Int in 1",
+          "typfun 1 -> 2",
+        ],
+        ~f=src => {
+          let (_, problems) = from_string_exn(src);
+          /* A gap between two names also has its own structural problem. */
+          let marked =
+            List.filter(problems, ~f=(p: ProblemCollection.problem) =>
+              switch (p.source) {
+              | FromInfo(Language.Info.InfoTPat(_)) => true
+              | _ => false
+              }
+            );
+          check(int, src, 1, count_by_category(Syntax, marked));
+          check(int, src, 0, count_by_category(Static, problems));
+        },
+      );
+      let (_, problems) = from_string_exn("type Int = Bool in 1");
+      check(int, "shadowing Int", 1, count_by_category(Static, problems));
+      check(int, "valid syntax", 0, count_by_category(Syntax, problems));
+    },
+  ),
   test_case("Broken items of a module", `Quick, () =>
     List.iter(~f=broken_item, broken_items_of_a_module)
   ),

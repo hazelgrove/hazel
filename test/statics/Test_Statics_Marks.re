@@ -381,8 +381,7 @@ let empty = (term: Any.t) =>
 /* Whether `mark` says that `token`, read as the invalid `term`, is none. */
 let names_token = (term: Any.t, token, mark: Mark.t) =>
   switch (term, mark) {
-  | (TPat(_), TPatNotAVar(NotCapitalized | NotAParameter)) => true
-  | (TPat(_), _) => false
+  | (TPat(_), TPatNotAVar(NotAParameter)) => true
   /* Other sorts name the token. */
   | _ => equal_mark(mark, BadToken(token))
   };
@@ -394,14 +393,17 @@ let wrong_or_missing = (sort, token) =>
     token,
   );
 
-/* Each term that is read as invalid has a mark of its own that names its
-   token. */
-let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, marks) =>
+/* Each term that is read as invalid has its own syntax error, naming
+   the token or saying that a parameter is required. */
+let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, infos) =>
   Id.Map.for_alli(parsed.terms, ~f=(~key as id, ~data as term) =>
     switch (invalid(term)) {
     | None => true
     | Some((sort, token)) =>
-      List.exists(marks_at(marks, id), ~f=names_token(term, token))
+      Option.exists(Id.Map.find(infos, id), ~f=info =>
+        Info.is_syntax_error(info)
+        && List.exists(Info.marks_of(info), ~f=names_token(term, token))
+      )
       || wrong_or_missing(sort, token)
     }
   );
@@ -458,9 +460,9 @@ let token_marks = {
           Option.iter(invalid(term), ~f=((sort, _)) => count(sort));
         },
       );
-      let marks = collect_errors(statics_unchecked(parsed.term));
+      let infos = statics_unchecked(parsed.term);
       no_token_is_lost(parsed, token, replaced)
-      && every_invalid_name_has_an_error(parsed, marks);
+      && every_invalid_name_has_an_error(parsed, infos);
     },
   );
 };

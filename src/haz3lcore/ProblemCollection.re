@@ -47,7 +47,7 @@ type problem_context = {
 };
 
 /* `id`, or its nearest ancestor present in `measured`. */
-let nearest_measured_id = ErrorSites.located;
+let nearest_measured_id = ErrorSites.located(~coverage=false);
 
 let make_problem_context =
     (

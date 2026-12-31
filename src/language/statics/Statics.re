@@ -533,6 +533,15 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
+/* A module item can also be checked out of position inside a hole. */
+let module_syntax_marks = (item: Mod.t): list(Mark.t) =>
+  switch (item.term) {
+  | Invalid(token) => [BadToken(token)]
+  | MultiHole(_) => [IsMulti]
+  /* A hole to fill and the ordinary items are valid syntax. */
+  | _ => []
+  };
+
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -5837,6 +5846,7 @@ and uexp_to_info_map_core =
             let m =
               add_item(
                 ~ctx,
+                ~marks=module_syntax_marks(item),
                 ~ty=None,
                 ~co_ctx,
                 ~scope_co_ctx=c.co_ctx,
@@ -9062,13 +9072,9 @@ and utpat_to_info_map =
         }
       }
     | Tuple(_) => ([], Some(Message.Default))
-    | Invalid(_)
-    | MultiHole(_) when !at_alias_head => (
-        [TPatNotAVar(NotAParameter)],
-        None,
-      )
-    | Invalid(_) => ([TPatNotAVar(NotCapitalized)], None)
-    | MultiHole(_) => ([TPatNotAVar(Other)], None)
+    | Invalid(_) when !at_alias_head => ([TPatNotAVar(NotAParameter)], None)
+    | Invalid(token) => ([BadToken(token)], None)
+    | MultiHole(_) => ([IsMulti], None)
     };
   let add = (~co_ctx, m) => {
     let st =
@@ -9358,7 +9364,7 @@ and mod_to_info_map =
         sort: Mod,
         ctx,
         ancestors,
-        marks: [],
+        marks: module_syntax_marks(m_term),
         ty: None,
         co_ctx: CoCtx.empty,
         scope_co_ctx: CoCtx.empty,
@@ -9579,7 +9585,7 @@ and sig_to_info_map =
     let mark = (tm: Any.t): Mark.t =>
       switch (tm) {
       | Typ(_) => TypParseFailure
-      | TPat(_) => TPatNotAVar(Other)
+      | TPat(_)
       | Exp(_)
       | Pat(_)
       | Rul(_)

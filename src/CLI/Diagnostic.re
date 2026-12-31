@@ -57,14 +57,20 @@ let format_diagnostic_with_location =
       ~severity: string,
       ~message: string,
       ~fallback: option(string)=?,
+      ~span=?,
       ~source: string,
       ~path: string,
       measured: Haz3lcore.Measured.t,
       id: Util.Id.t,
     )
     : string => {
+  let position =
+    switch (span) {
+    | Some(_) => span
+    | None => Haz3lcore.Measured.find_by_id(id, measured)
+    };
   let header = severity ++ ": " ++ message;
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (position) {
   | Some({ origin, last }) =>
     let lines = lines_of_string(source);
     let row = origin.row;
@@ -111,12 +117,13 @@ let format_diagnostic_with_location =
    the editor shows it, at the nearest enclosing term that has one. */
 let located_id =
     (
+      ~coverage=false,
       ~info_map: Language.Statics.Map.t,
       measured: Haz3lcore.Measured.t,
       info: Language.Info.t,
     ) => {
   let id = Language.Info.id_of(info);
-  Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
+  Haz3lcore.ErrorSites.located(~coverage, ~info_map, ~measured, id)
   |> Option.value(~default=id);
 };
 
@@ -138,12 +145,18 @@ let format_error_with_location =
       Some(
         format_diagnostic_with_location(
           ~severity="error",
+          ~span=?
+            Haz3lcore.ErrorSites.case_header(
+              ~info_map,
+              ~measured,
+              Info.id_of(info),
+            ),
           ~message,
           ~fallback,
           ~source,
           ~path,
           measured,
-          located_id(~info_map, measured, info),
+          located_id(~coverage=true, ~info_map, measured, info),
         ),
       );
     }

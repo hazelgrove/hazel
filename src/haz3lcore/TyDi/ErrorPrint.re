@@ -642,6 +642,18 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
       List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
+let module_syntax_error = (mark: Mark.t) =>
+  switch (mark) {
+  | BadToken(token) => prn("\"%s\" isn't a valid module item", token)
+  | _ => "Expected a single module item"
+  };
+
+let inexhaustive = (what, example: Any.t) =>
+  switch (example) {
+  | Exp(_) => "No pattern matches the value "
+  | _ => what ++ " is inexhaustive. An example of a missing pattern is "
+  };
+
 let exp_mark_to_string =
     (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
     : string => {
@@ -649,7 +661,8 @@ let exp_mark_to_string =
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
-  | InexhaustiveMatch(_) => "Match is not exhaustive"
+  | InexhaustiveMatch(_, example) =>
+    inexhaustive(Cls.show(cls), example) ++ Print.term(example)
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
@@ -970,7 +983,9 @@ let sig_mark_string: Mark.t => string =
 let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
-  | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
+  | BadToken(token) => prn("Not a valid type name: %s", token)
+  | IsMulti => "Expected a single type name"
+  | TPatNotAVar(Other) => "Not a valid type name"
   | TypOnlyItself(name) => only_itself(name)
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
@@ -1001,7 +1016,6 @@ let tpat_mark_string: Mark.t => string =
   | BadLivelitModel(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
-  | BadToken(_)
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
@@ -1029,7 +1043,6 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedSignatureName
   | ExpectedTheoremName
   | ExpectedStringLiteral
-  | IsMulti
   | DuplicateLabel(_) => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
@@ -1100,6 +1113,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
+    | Some((BadToken(_) | IsMulti) as m)
+        when Sort.equal(Info.sort_of(info), Mod) =>
+      module_syntax_error(m)
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
