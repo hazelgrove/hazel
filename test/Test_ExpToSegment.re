@@ -4482,7 +4482,39 @@ module AfterAngle = {
 
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint @ arb_perturbed_fixpoint @ AfterAngle.tests,
+  arb_segment_fixpoint
+  @ arb_perturbed_fixpoint
+  @ AfterAngle.tests
+  @ [
+    test_case("Literal arguments keep their molds when printed", `Quick, () =>
+      List.iter(
+        [
+          "x:x(0)",
+          {|():x("abc")|},
+          "fun x:T(true) -> x",
+          "let x:T(1e3) = y in x",
+          "x : T -> U( 007 )",
+          "x:T(f(0))",
+          "type t = F(0).t in x",
+          "(x:T)(0)",
+          "x:T(a)",
+        ],
+        ~f=text => {
+          let seg =
+            Settle.type_text(
+              ~auto_indent=false,
+              Token.to_list(text),
+              Zipper.init(),
+              ~root=Exp,
+            )
+            |> Option.value_exn
+            |> Zipper.unselect_and_zip(~erase_buffer=true);
+          check(string, "as typed", text, print_seg(seg));
+          check(bool, text, true, exact_print_is_identity(seg));
+        },
+      )
+    ),
+  ],
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
