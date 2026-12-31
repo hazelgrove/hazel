@@ -273,6 +273,34 @@ let tests = (
   "Evaluator: an action with a hole",
   [
     test_case(
+      "stepper handles belong to one cached expression",
+      `Quick,
+      () => {
+        let root = parse_exp("1");
+        let other = parse_exp("1");
+        let (_, host) = floats([4.]);
+        let read = a => answer(apply("fun a -> peek(a, 0)", a));
+        let a =
+          BuiltinsAct.with_stepper_store(root, () => snd(floats([7.])));
+        BuiltinsAct.with_stepper_store(
+          root,
+          () => {
+            check(string, "next click", "7", read(a));
+            BuiltinsAct.with_stepper_store(other, () =>
+              check(
+                bool,
+                "new elaboration",
+                false,
+                String.equal(read(a), "7"),
+              )
+            );
+            check(string, "resume first stepper", "7", read(a));
+          },
+        );
+        check(string, "host intact", "4", read(host));
+      },
+    ),
+    test_case(
       "step previews release only their own array and object handles",
       `Quick,
       () => {

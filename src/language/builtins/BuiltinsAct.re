@@ -58,16 +58,86 @@ let next = ref(0);
 let objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))) =
   Stdlib.Hashtbl.create(16);
 
-/* A suspended run carries one opaque id. Private copies are indexed by
-   the original handle, so aliases share a copy and no private handle can
-   escape in the result. Only runs that write need an entry. */
+/* A handle names the same array or object through every alias. Snapshot
+   its base once on first write. Subsequent writes share the base and
+   unchanged map paths with the versions saved by earlier steps. */
+module Index = Stdlib.Map.Make(Stdlib.Int);
+type private_values('a) = {
+  base: array('a),
+  changes: Index.t('a),
+};
 type scope = {
-  local_arrays: Stdlib.Hashtbl.t(int, (kind, array(float))),
-  local_objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))),
+  local_arrays: Index.t(private_values(float)),
+  local_objects: Index.t(private_values((string, DHExp.t))),
+};
+let empty_scope = {
+  local_arrays: Index.empty,
+  local_objects: Index.empty,
 };
 let scopes: Stdlib.Hashtbl.t(int, scope) = Stdlib.Hashtbl.create(4);
 
-let suspended_scopes = () => Stdlib.Hashtbl.length(scopes);
+/* A stepper can keep any earlier read after the run returns. Its saved
+   integer term owns the replay data weakly. A run with no saved step
+   leaves no permanent root for the arrays or objects it copied. */
+module Replays =
+  Stdlib.Ephemeron.K1.Make({
+    type t = DHExp.term;
+    let equal = phys_equal;
+    let hash = Stdlib.Hashtbl.hash;
+  });
+let replays: Replays.t(scope) = Replays.create(4);
+
+/* A stepper may retain handles across clicks. Keep the store with its
+   cached, substituted expression. A fresh elaboration gets a new store,
+   and closing one stepper cannot clear a sibling or a host's handles. */
+type store = {
+  arrays: Stdlib.Hashtbl.t(int, (kind, array(float))),
+  objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))),
+  /* A linear evaluator retires its previous version on the next write
+     or return. A stepper can abandon any continuation, so its token
+     alone owns the version through replays. */
+  scopes: option(Stdlib.Hashtbl.t(int, scope)),
+  replays: Replays.t(scope),
+};
+let current_store =
+  ref({
+    arrays,
+    objects,
+    scopes: Some(scopes),
+    replays,
+  });
+module Steppers =
+  Stdlib.Ephemeron.K1.Make({
+    type t = DHExp.t;
+    let equal = phys_equal;
+    let hash = Stdlib.Hashtbl.hash;
+  });
+let steppers: Steppers.t(store) = Steppers.create(4);
+let with_stepper_store = (root, f) => {
+  let previous = current_store^;
+  let store =
+    switch (Steppers.find_opt(steppers, root)) {
+    | Some(store) => store
+    | None =>
+      let store = {
+        arrays: Stdlib.Hashtbl.create(4),
+        objects: Stdlib.Hashtbl.create(4),
+        scopes: None,
+        replays: Replays.create(4),
+      };
+      Steppers.replace(steppers, root, store);
+      store;
+    };
+  current_store := store;
+  Stdlib.Fun.protect(~finally=() => current_store := previous, f);
+};
+
+let suspended_scopes = () =>
+  Option.value_map(
+    current_store^.scopes,
+    ~default=0,
+    ~f=Stdlib.Hashtbl.length,
+  );
 
 /* The store, as an evaluation sees it.
 
@@ -146,8 +216,8 @@ let dry_run = (f: unit => 'a): 'a => {
        handle since entry, including any created in a nested transaction.
        Leave the counter monotone so an old handle cannot be reused. */
     for (h in first to next^ - 1) {
-      Stdlib.Hashtbl.remove(arrays, h);
-      Stdlib.Hashtbl.remove(objects, h);
+      Stdlib.Hashtbl.remove(current_store^.arrays, h);
+      Stdlib.Hashtbl.remove(current_store^.objects, h);
     };
   };
   switch (f()) {
@@ -164,9 +234,10 @@ let dry_run = (f: unit => 'a): 'a => {
    (hazeljs) that holds a program's functions between calls does not, its handles kept. touches counted, so nothing
    kept from before is reused as if the old store were still there */
 let reset = (): unit => {
-  Stdlib.Hashtbl.reset(arrays);
-  Stdlib.Hashtbl.reset(objects);
-  Stdlib.Hashtbl.reset(scopes);
+  Stdlib.Hashtbl.reset(current_store^.arrays);
+  Stdlib.Hashtbl.reset(current_store^.objects);
+  Option.iter(current_store^.scopes, ~f=Stdlib.Hashtbl.reset);
+  Replays.clear(current_store^.replays);
   incr(touches);
 };
 let transaction = (f: unit => 'a): 'a => {
@@ -237,7 +308,11 @@ let new_array = (k: kind, n: int): DHExp.t => {
   incr(touches);
   let h = next^;
   next := h + 1;
-  Stdlib.Hashtbl.replace(arrays, h, (k, Array.create(~len=max(n, 0), 0.)));
+  Stdlib.Hashtbl.replace(
+    current_store^.arrays,
+    h,
+    (k, Array.create(~len=max(n, 0), 0.)),
+  );
   Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None);
 };
 /* an existing array's contents under a new handle: a host's array, handed over (the host API, #2859; here only
@@ -246,7 +321,7 @@ let adopt = (k: kind, xs: array(float)): (int, DHExp.t) => {
   incr(touches);
   let h = next^;
   next := h + 1;
-  Stdlib.Hashtbl.replace(arrays, h, (k, xs));
+  Stdlib.Hashtbl.replace(current_store^.arrays, h, (k, xs));
   (h, Fresh.Exp.constructor(handle_prefix ++ string_of_int(h), None));
 };
 
@@ -272,14 +347,9 @@ let adopt_obj = (fs: list((string, DHExp.t))): (int, DHExp.t) => {
   incr(touches);
   let h = next^;
   next := h + 1;
-  Stdlib.Hashtbl.replace(objects, h, Array.of_list(fs));
+  Stdlib.Hashtbl.replace(current_store^.objects, h, Array.of_list(fs));
   (h, Fresh.Exp.constructor(obj_prefix ++ string_of_int(h), None));
 };
-/* an object's fields as a record, a copy */
-let record_of = (fs: array((string, DHExp.t))): DHExp.t =>
-  Fresh.Exp.tuple_entries(
-    List.map(Array.to_list(fs), ~f=((l, v)) => Fresh.Exp.labeled(l, v)),
-  );
 /* A preview may take the first or last step of a suspended run.
    Roll back table changes in the same order as element writes. */
 let on_undo = f =>
@@ -287,41 +357,45 @@ let on_undo = f =>
   | [t, ..._] => t.undo = [f, ...t.undo]
   | [] => ()
   };
-let lookup = (table, local, copy, scope, writing, h) =>
-  switch (scope) {
-  | None => Stdlib.Hashtbl.find_opt(table, h)
-  | Some(s) =>
-    let copies = local(s);
-    switch (Stdlib.Hashtbl.find_opt(copies, h)) {
-    | Some(_) as found => found
-    | None =>
-      Option.map(Stdlib.Hashtbl.find_opt(table, h), ~f=value =>
-        if (writing) {
-          let private_value = copy(value);
-          Stdlib.Hashtbl.replace(copies, h, private_value);
-          on_undo(() => Stdlib.Hashtbl.remove(copies, h));
-          private_value;
-        } else {
-          value;
-        }
-      )
-    };
+let value_at = (scope, local, h, xs, i) =>
+  switch (Option.bind(scope, ~f=s => Index.find_opt(h, local(s^)))) {
+  | None => xs[i]
+  | Some({ base, changes }) =>
+    Option.value(Index.find_opt(i, changes), ~default=base[i])
   };
-let object_at = (scope, writing, h) =>
-  lookup(objects, s => s.local_objects, Array.copy, scope, writing, h);
+let changed = (copies, h, xs, i, x) => {
+  let values =
+    Option.value_or_thunk(Index.find_opt(h, copies), ~default=() =>
+      {
+        base: Array.copy(xs),
+        changes: Index.empty,
+      }
+    );
+  Index.add(
+    h,
+    {
+      ...values,
+      changes: Index.add(i, x, values.changes),
+    },
+    copies,
+  );
+};
+let array_value = (scope, h, xs, i) =>
+  value_at(scope, s => s.local_arrays, h, xs, i);
+let object_value = (scope, h, fs, i) =>
+  value_at(scope, s => s.local_objects, h, fs, i);
 
 /* the field k of the object o: its object's fields and its index there */
 let field_at =
-    (~scope, ~writing, o: DHExp.t, k: DHExp.t)
-    : option((array((string, DHExp.t)), int)) =>
+    (o: DHExp.t, k: DHExp.t): option((int, array((string, DHExp.t)), int)) =>
   switch (obj_handle_of(o)) {
   | Some(h) =>
     let-unbox k = (Atom(String), k);
-    switch (object_at(scope, writing, h)) {
+    switch (Stdlib.Hashtbl.find_opt(current_store^.objects, h)) {
     | Some(fs) =>
       Option.map(
         Array.findi(fs, ~f=(_, (l, _)) => String.equal(l, k)), ~f=((i, _)) =>
-        (fs, i)
+        (h, fs, i)
       )
     | None => None
     };
@@ -364,23 +438,13 @@ let int_of = (d: DHExp.t): option(int) => {
   let-unbox n = (Atom(Int), d);
   Bigint.to_int(n);
 };
-let at =
-    (~scope=None, ~writing=false, a: DHExp.t, i: DHExp.t)
-    : option((kind, array(float), int)) => {
+let at = (a: DHExp.t, i: DHExp.t): option((int, kind, array(float), int)) => {
   incr(touches);
   switch (handle_of(a), int_of(i)) {
   | (Some(h), Some(i)) =>
-    switch (
-      lookup(
-        arrays,
-        s => s.local_arrays,
-        ((kind, xs)) => (kind, Array.copy(xs)),
-        scope,
-        writing,
-        h,
-      )
-    ) {
-    | Some((k, xs)) when i >= 0 && i < Array.length(xs) => Some((k, xs, i))
+    switch (Stdlib.Hashtbl.find_opt(current_store^.arrays, h)) {
+    | Some((k, xs)) when i >= 0 && i < Array.length(xs) =>
+      Some((h, k, xs, i))
     | _ => None
     }
   | _ => None
@@ -414,12 +478,12 @@ let read = (~scope, c: DHExp.t): option(DHExp.t) =>
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
-      switch (at(~scope, ~writing=false, a, i)) {
-      | Some((k, xs, i)) => Some(elem(k, xs[i]))
+      switch (at(a, i)) {
+      | Some((h, k, xs, i)) => Some(elem(k, array_value(scope, h, xs, i)))
       | None =>
         /* an object's field */
-        switch (field_at(~scope, ~writing=false, a, i)) {
-        | Some((fs, j)) => Some(snd(fs[j]))
+        switch (field_at(a, i)) {
+        | Some((h, fs, j)) => Some(snd(object_value(scope, h, fs, j)))
         | None => None
         }
       }
@@ -432,21 +496,41 @@ let write = (~scope, c: DHExp.t, v: DHExp.t): bool =>
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
-      switch (at(~scope, ~writing=true, a, i)) {
-      | Some((k, xs, i)) =>
+      switch (at(a, i)) {
+      | Some((h, k, xs, i)) =>
         switch (num(k, v)) {
         | Some(x) =>
-          note_write(xs, i);
-          xs[i] = store(k, x);
+          let x = store(k, x);
+          switch (scope) {
+          | None =>
+            note_write(xs, i);
+            xs[i] = x;
+          | Some(s) =>
+            s :=
+              {
+                ...s^,
+                local_arrays: changed(s^.local_arrays, h, xs, i, x),
+              }
+          };
           true;
         | None => false
         }
       | None =>
         /* an object's field, any value */
-        switch (field_at(~scope, ~writing=true, a, i)) {
-        | Some((fs, j)) =>
-          note_field(fs, j);
-          fs[j] = (fst(fs[j]), v);
+        switch (field_at(a, i)) {
+        | Some((h, fs, j)) =>
+          let entry = (fst(fs[j]), v);
+          switch (scope) {
+          | None =>
+            note_field(fs, j);
+            fs[j] = entry;
+          | Some(s) =>
+            s :=
+              {
+                ...s^,
+                local_objects: changed(s^.local_objects, h, fs, j, entry),
+              }
+          };
           true;
         | None => false
         }
@@ -487,7 +571,18 @@ let rec run_step = (~run, ~scope, m: DHExp.t): option(DHExp.t) =>
   | Some(("%Fields", o)) =>
     incr(touches);
     switch (obj_handle_of(o)) {
-    | Some(h) => Option.map(object_at(scope, false, h), ~f=record_of)
+    | Some(h) =>
+      Option.map(Stdlib.Hashtbl.find_opt(current_store^.objects, h), ~f=fs =>
+        Fresh.Exp.tuple_entries(
+          List.init(
+            Array.length(fs),
+            ~f=i => {
+              let (label, value) = object_value(scope, h, fs, i);
+              Fresh.Exp.labeled(label, value);
+            },
+          ),
+        )
+      )
     | None => None
     };
   | Some(("%New", n)) => new_of(F32, n)
@@ -574,14 +669,15 @@ let rec run_step = (~run, ~scope, m: DHExp.t): option(DHExp.t) =>
   | _ => None
   };
 
-/* The continuation retains the scope across binds. Release all copies
-   together when the action answers, without touching the caller's store. */
+/* A write gives its continuation a fresh token. The active table
+   holds the latest version, and a saved step owns its old version only
+   as long as the stepper still retains the token. */
 let scoped_name = "%run_scoped";
-let scoped = (id, m) =>
+let scoped = (saved, m) =>
   Fresh.Exp.ap(
     Forward,
     Fresh.Exp.builtin_fun(scoped_name),
-    Fresh.Exp.tuple([m, Fresh.Exp.int(id)]),
+    Fresh.Exp.tuple([m, saved]),
   );
 let scoped_step = d =>
   switch (parts(d)) {
@@ -590,31 +686,52 @@ let scoped_step = d =>
       int_of(saved),
       ~f=id => {
         incr(touches);
-        let current = Stdlib.Hashtbl.find_opt(scopes, id);
-        let scope =
-          Option.value_or_thunk(current, ~default=() =>
-            {
-              local_arrays: Stdlib.Hashtbl.create(4),
-              local_objects: Stdlib.Hashtbl.create(4),
-            }
-          );
+        let { scopes, replays, _ } = current_store^;
+        let current =
+          Option.bind(scopes, ~f=table => Stdlib.Hashtbl.find_opt(table, id));
+        let token = DHExp.term_of(saved);
+        let prior =
+          switch (current) {
+          | Some(_) => current
+          | None => Replays.find_opt(replays, token)
+          };
+        let before = Option.value(prior, ~default=empty_scope);
+        let scope = ref(before);
         let continuing = ref(false);
-        let run = next => {
+        let run = next_action => {
           continuing := true;
-          scoped(id, next);
+          if (phys_equal(before, scope^)) {
+            scoped(saved, next_action);
+          } else {
+            let new_id = next^;
+            incr(next);
+            let state = Fresh.Exp.int(new_id);
+            switch (scopes) {
+            | Some(active) =>
+              Stdlib.Hashtbl.replace(active, new_id, scope^);
+              on_undo(() => Stdlib.Hashtbl.remove(active, new_id));
+            | None =>
+              let key = DHExp.term_of(state);
+              Replays.replace(replays, key, scope^);
+              on_undo(() => Replays.remove(replays, key));
+            };
+            scoped(state, next_action);
+          };
         };
         let result = run_step(~run, ~scope=Some(scope), m);
-        switch (current, continuing^, result) {
-        | (None, true, _)
-            when
-              Stdlib.Hashtbl.length(scope.local_arrays) > 0
-              || Stdlib.Hashtbl.length(scope.local_objects) > 0 =>
-          Stdlib.Hashtbl.replace(scopes, id, scope);
-          on_undo(() => Stdlib.Hashtbl.remove(scopes, id));
-        | (Some(_), false, Some(_)) =>
-          Stdlib.Hashtbl.remove(scopes, id);
-          on_undo(() => Stdlib.Hashtbl.replace(scopes, id, scope));
-        | _ => ()
+        switch (scopes, current) {
+        | (Some(active), Some(_)) =>
+          if (Option.is_some(result)
+              && (! continuing^ || !phys_equal(before, scope^))) {
+            Stdlib.Hashtbl.remove(active, id);
+            Replays.replace(replays, token, before);
+            on_undo(() => {
+              Replays.remove(replays, token);
+              Stdlib.Hashtbl.replace(active, id, before);
+            });
+          }
+        | (None, None | Some(_))
+        | (Some(_), None) => ()
         };
         result;
       },
@@ -652,7 +769,7 @@ let fns: list(fn) = [
       switch (handle_of(d)) {
       | Some(h) =>
         incr(touches);
-        switch (Stdlib.Hashtbl.find_opt(arrays, h)) {
+        switch (Stdlib.Hashtbl.find_opt(current_store^.arrays, h)) {
         | Some((_, xs)) => Some(Fresh.Exp.int(Array.length(xs)))
         | None => None
         };
@@ -669,7 +786,7 @@ let fns: list(fn) = [
     imp:
       binary((a, i) =>
         switch (at(a, i)) {
-        | Some((k, xs, i)) => Some(elem(k, xs[i]))
+        | Some((_, k, xs, i)) => Some(elem(k, xs[i]))
         | None => None
         }
       ),
@@ -883,7 +1000,7 @@ let fns: list(fn) = [
       let id = next^;
       incr(next);
       incr(touches);
-      Some(scoped(id, Fresh.Exp.typ_ap(m, q())));
+      Some(scoped(Fresh.Exp.int(id), Fresh.Exp.typ_ap(m, q())));
     },
     custom_statics: None,
   },
@@ -914,7 +1031,7 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* an action of no scope (an array made outside the run, read or written) as one of the scope s */
+    /* Lift store actions into scope s. UpdateCmd is consistent with JS, so an editor command such as foreign_new can type-check here. It stays stuck because the private runner has no editor. */
 
     name: "lift_in",
     arg: Named("JS", [var("a")]),

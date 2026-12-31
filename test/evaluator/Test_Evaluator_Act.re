@@ -247,13 +247,18 @@ let scoped = [
       };
       let pair = (a, b) => F.tuple([a, b]);
       let step = call("%run_scoped");
-      let extra = (e: Exp.t) =>
+      let continuation = (e: Exp.t) =>
         switch (e.term) {
-        | Grammar.Ap(_, _, { term: Tuple([_, state]), _ }) =>
-          TupleEntry.value(state)
+        | Grammar.Ap(_, _, { term: Tuple([action, state]), _ }) => (
+            TupleEntry.value(action),
+            TupleEntry.value(state),
+          )
+        /* Every suspended action is %run_scoped((next, state)).
+           A terminal answer cannot supply the next step's state. */
         | _ => fail("expected a scoped continuation")
         };
-      let initial = extra(call("run_in", F.int(0)));
+      let continuation_state = e => snd(continuation(e));
+      let initial = continuation_state(call("run_in", F.int(0)));
       let before = BuiltinsAct.suspended_scopes();
       let cells =
         List.init(
@@ -267,11 +272,83 @@ let scoped = [
       let bind = call("bind");
       let get = call("get");
       let write = (state, c, n) =>
-        extra(
+        continuation_state(
           step(
             pair(bind(pair(set(pair(c, F.int(n))), F.int(0))), state),
           ),
         );
+      /* Replay the exact bound read, including the token from before
+         the write. Its argument to the continuation must not change. */
+      let replay = (cell, state, old) => {
+        let input = pair(bind(pair(get(cell), F.int(0))), state);
+        let read = () => {
+          let (action, token) = continuation(step(input));
+          switch (action.term) {
+          | Grammar.Ap(_, _, arg) =>
+            check(dhexp_typ, "saved read", F.int(old), arg)
+          /* Bind must apply its continuation to the value just read. */
+          | _ => fail("expected an application to the value read")
+          };
+          token;
+        };
+        let next = write(read(), cell, 42);
+        ignore(read());
+        check(
+          dhexp_typ,
+          "later read",
+          F.int(42),
+          step(pair(get(cell), next)),
+        );
+        ignore(read());
+      };
+      let cell = List.hd_exn(cells);
+      replay(cell, initial, 0);
+      replay(cell, write(initial, cell, 7), 7);
+      let obj =
+        call(
+          "obj",
+          F.tuple_entries([
+            F.labeled("x", F.int(3)),
+            F.labeled("y", F.int(4)),
+          ]),
+        );
+      let field = call("field", pair(obj, F.string("x")));
+      replay(field, initial, 3);
+      replay(field, write(initial, field, 8), 8);
+      let root = F.int(0);
+      let (c, kept, branch) =
+        BuiltinsAct.with_stepper_store(
+          root,
+          () => {
+            let (_, a) = BuiltinsAct.adopt(I32, [|0.|]);
+            let c = call("cell", pair(a, F.int(0)));
+            let start = continuation_state(call("run_in", F.int(0)));
+            /* Back up across a write, discard its continuation and repeat it.
+               Keep two different versions for the next stepper click. */
+            ignore(write(start, c, 7));
+            let kept = write(start, c, 7) |> Exp.replace_all_ids;
+            let branch = write(kept, c, 9);
+            (c, kept, branch);
+          },
+        );
+      BuiltinsAct.with_stepper_store(
+        root,
+        () => {
+          check(
+            dhexp_typ,
+            "later write",
+            F.int(9),
+            step(pair(get(c), branch)),
+          );
+          check(
+            dhexp_typ,
+            "saved write",
+            F.int(7),
+            step(pair(get(c), kept)),
+          );
+          check(int, "no abandoned scope", 0, BuiltinsAct.suspended_scopes());
+        },
+      );
       let saved =
         List.foldi(cells, ~init=initial, ~f=(i, state, c) =>
           write(state, c, i + 1)
@@ -305,6 +382,25 @@ let scoped = [
         step(pair(get(first), saved)),
       );
       check(int, "scope released", before, BuiltinsAct.suspended_scopes());
+      let seventh = List.nth_exn(cells, 6);
+      let final_read = pair(get(seventh), saved);
+      check(dhexp_typ, "replay the saved read", F.int(7), step(final_read));
+      BuiltinsAct.dry_run(() => {
+        let resumed = write(saved, seventh, 99);
+        check(
+          dhexp_typ,
+          "preview of a completed run",
+          F.int(99),
+          step(pair(get(seventh), resumed)),
+        );
+      });
+      check(
+        int,
+        "preview left no active scope",
+        before,
+        BuiltinsAct.suspended_scopes(),
+      );
+      check(dhexp_typ, "repeat the saved read", F.int(7), step(final_read));
     },
   ),
   test_case(
@@ -517,6 +613,45 @@ let errors_in = (program: string): int => {
   );
 };
 let js_runs_only_in_a_livelit = [
+  test_case(
+    "a private run cannot allocate an editor reference",
+    `Quick,
+    () => {
+      let p = "run_in@<ForeignRef>(typfun s -> lift_in@<s>@<ForeignRef>(foreign_new(1)))";
+      check(int, "accepted through JS consistency", 0, errors_in(p));
+      let before = BuiltinsAct.suspended_scopes();
+      let shown = Exp.show(parse_and_evaluate(p));
+      check(
+        bool,
+        "editor request remains pending",
+        true,
+        String.is_substring(shown, ~substring="NewForeign"),
+      );
+      check(
+        int,
+        "no private scope retained",
+        before,
+        BuiltinsAct.suspended_scopes(),
+      );
+    },
+  ),
+  test_case(
+    "js_number needs a JavaScript host",
+    `Quick,
+    () => {
+      let p = {|js_number("42")|};
+      check(int, "available signature", 0, errors_in(p));
+      check(
+        bool,
+        "interpreter leaves the call pending",
+        true,
+        String.is_substring(
+          Exp.show(parse_and_evaluate(p)),
+          ~substring="js_number",
+        ),
+      );
+    },
+  ),
   test_case(
     "run_act is not a builtin a program can call",
     `Quick,
