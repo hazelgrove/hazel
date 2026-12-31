@@ -384,9 +384,6 @@ let starts = [
   "([1], [2])",
   "{a = 1, b = 2}",
   "1 #note# + 2",
-  "let y = 1 in # a #3 b #\ny",
-  "#\nx",
-  "# a\nb# + # c",
   "\"hello world\"",
   "fun x ->\n  (x, x)",
   "",
@@ -485,21 +482,9 @@ let source = (~slide=?, ()) => {
     list_size(int_range(1, 10), oneof_list(fragments))
     >|= String.concat(~sep="");
   switch (slide) {
-  | None =>
-    oneof_weighted([
-      (5, intact),
-      (3, damaged),
-      (2, pieces),
-      (2, CommentExamples.fragments),
-    ])
+  | None => oneof_weighted([(5, intact), (3, damaged), (2, pieces)])
   | Some(slide) =>
-    oneof_weighted([
-      (4, intact),
-      (3, slide),
-      (2, damaged),
-      (2, pieces),
-      (2, CommentExamples.fragments),
-    ])
+    oneof_weighted([(4, intact), (3, slide), (2, damaged), (2, pieces)])
   };
 };
 
@@ -751,6 +736,30 @@ let block = (~slides, s) => {
   ]);
 };
 
+/* A probe survives as the surrounding program changes sort and its
+   binder becomes incomplete. Check every prefix while the alias has
+   no name, including the click after the list is closed. */
+let unfinished_alias = {
+  open QCheck.Gen;
+  let+ head = oneof_list(["type else", "type in", "type else type in"]);
+  [
+    Edit(Paste({|let rows = [(a=1, b="x"), (a=2, b="y")] in
+^^probe(rows)|})),
+    Edit(Move(Start)),
+  ]
+  @ type_keys(head ++ " [)=>")
+  @ [
+    Edit(Move(Local(Right, ByToken))),
+    Edit(Insert("]")),
+    Edit(Move(Local(Right, ByChar))),
+    Edit(Unselect),
+    Edit(Move(Vertical(Down, ByChar))),
+    Edit(Move(Local(Left, ByToken))),
+    click(Util.Point.mk(~row=1, ~col=4)),
+    Edit(Select(Smart(3, Right))),
+  ];
+};
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -763,7 +772,6 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
-    [Edit(Insert("#")), backspace, Undo, Redo],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
@@ -776,32 +784,6 @@ let gestures = {
     across(10),
     across(11),
   ]);
-};
-
-let hashes = {
-  open QCheck.Gen;
-  let* s = CommentExamples.fragments;
-  let* p = point(s);
-  let* at_end = bool;
-  let* insert =
-    oneof_list([
-      Edit(Insert("#")),
-      Edit(Paste("#")),
-      Edit(ToggleLineComment),
-      Edit(Paste("x # \"#\" + ^^probe(1)")),
-      Edit(Paste("a\n^^fold(2)#")),
-    ]);
-  let* step =
-    oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
-  let+ more = block(~slides=false, s);
-  [Edit(Paste(s)), click(p), insert, step, ...more]
-  @ [
-    Edit(Move(at_end ? End : Start)),
-    Edit(Insert("#")),
-    backspace,
-    Undo,
-    Redo,
-  ];
 };
 
 /* Delete within a quoted token, across two, or in the fragment left
@@ -855,7 +837,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return(type_keys(s))),
         (9, return([Edit(Paste(s))])),
         (1, gestures),
-        (3, hashes),
+        (1, unfinished_alias),
         (2, quoted_deletion),
       ]);
     };
@@ -1333,7 +1315,7 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected, after_line) =>
+      let play = (q, a, b, expected) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -1349,7 +1331,7 @@ let recut_caret =
               | Edit(Destruct(Line(_))) =>
                 Alcotest.(check(string))(
                   "delete to start",
-                  after_line,
+                  "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q,
                   Printer.of_zipper(~holes="", ~concave_holes="", z),
                 )
               | _ => ()
@@ -1364,18 +1346,12 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
-      /* The initial paste supplies no missing hash. Wrapping
-         >= therefore closes the first comment and opens another.
-         The cut stays inside the surviving first comment. */
-      List.iter(quotes, ~f=q =>
-        if (Token.is_comment_delim(q)) {
-          play(q, 4, 2, (Inner(1), Some("#ee,=#")), "e,=#>=#]");
-          play(q, 1, 4, (Inner(0), Some("#e,=#")), "e,=#>=#]");
-        } else {
-          let after_line = "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q;
-          play(q, 4, 2, (Inner(0), Some("ee")), after_line);
-          play(q, 1, 4, (Outer, Some("e")), after_line);
-        }
+      List.iter(
+        quotes,
+        ~f=q => {
+          play(q, 4, 2, (Inner(0), Some("ee")));
+          play(q, 1, 4, (Outer, Some("e")));
+        },
       );
     },
   );
@@ -1495,12 +1471,11 @@ let shown_twice =
     )
   );
 
-/* The inner offset belongs to the comment after the expanding livelit.
-   Pasting a lone hash leaves the caret outside an unfinished comment.
-   Replace it by typing the opener to put the caret inside the pair. */
+/* The paste both expands a livelit and opens a comment after it.
+   The inner offset belongs to the comment. */
 let livelit_comment =
   Alcotest.test_case(
-    "expanding a livelit leaves the caret in the following comment",
+    "expanding a pasted livelit leaves the caret in the following comment",
     `Quick,
     () => {
       let play = keys =>
@@ -1531,40 +1506,15 @@ let livelit_comment =
           keys @ [Undo, Redo, Edit(Insert("x"))],
         );
       List.iter(["^slider", "^emotion"], ~f=name =>
-        play([
-          Edit(Paste("=")),
-          Edit(Paste(name ++ " #")),
-          backspace,
-          Edit(Insert("#")),
-        ])
+        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
       );
-      /* Pasting the same selection back leaves the name in the comment. */
       let stop = Util.Point.mk(~row=1, ~col=10);
-      let text = "#ab#\n#^slider #\n#c#";
-      run(
-        ~attempt=_ => (),
-        ~observe=
-          (_, key, _, m) =>
-            switch (key) {
-            | Redo
-            | Edit(Insert("x")) =>
-              Alcotest.(check(string))(
-                "no trigger in a comment",
-                Poly.equal(key, Redo) ? text : "#ab#\n#^slider #x\n#c#",
-                Printer.of_zipper(~holes="", ~concave_holes="", zipper(m)),
-              )
-            | _ => () /* Check the restored paste and the next keystroke. */
-            },
-        [
-          Edit(Paste(text)),
-          Edit(Select(PointToPoint((at(2), stop)))),
-          Edit(Copy),
-          PasteClipboard,
-          Undo,
-          Redo,
-          Edit(Insert("x")),
-        ],
-      );
+      play([
+        Edit(Paste("#ab#\n#^slider #\n#c#")),
+        Edit(Select(PointToPoint((at(2), stop)))),
+        Edit(Copy),
+        PasteClipboard,
+      ]);
     },
   );
 
@@ -1584,6 +1534,35 @@ let select_across_pastes =
     )
   );
 
+/* A result writes the declaration of a constructor around it where that has
+   ended. A card reads its constructors as text, and the declaration is new
+   syntax, which has ids of its own. */
+let shows_ended_constructors =
+  Alcotest.test_case(
+    "a result with constructors whose declarations have ended", `Quick, () =>
+    List.iter(
+      [
+        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+      ],
+      ~f=text =>
+      run(
+        ~evaluate=evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, m) => {
+            Alcotest.(check(bool))(
+              "shows a result",
+              true,
+              Option.is_some(shown_result(m)),
+            );
+            view_page(m);
+          },
+        [Edit(Paste(text))],
+      )
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1600,6 +1579,7 @@ let tests = (
     shown_twice,
     recut_caret,
     livelit_comment,
+    shows_ended_constructors,
     ...law(
          ~quick=2,
          ~parts=20,

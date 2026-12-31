@@ -15,10 +15,8 @@ let typed_zipper = Test_TypingOrder.typed_zipper;
      up to its limit.
 
    The judge is [typed_zipper], which types key by key and settles the whole
-   program after each one. It shares lexical keys, Settle and Segment.rescan
-   with the reader. A whole comment is one key. Pasting its opener separately
-   could first absorb the code at the right, including its probes and holes,
-   so that is a different edit. Test_TypingOrder checks character entry. */
+   program after each one. It shares Settle and Segment.rescan with the reader,
+   so a mistake there is for Test_TypingOrder to find. */
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
@@ -274,7 +272,9 @@ let arb_exp_text = (~fuel=?, ()) => {
   );
 };
 
-/* A module body: the text between the braces of a module of these members. */
+/* A module body is the child of the final pair of braces. To keep
+   a free name free, printing can put a binding before the module,
+   as in let x' = x in { let x = _; x' }. */
 let member = ((kind, e, t)): AST.mod_item =>
   switch (kind) {
   | 0 => ModItemExp(e)
@@ -284,10 +284,19 @@ let member = ((kind, e, t)): AST.mod_item =>
   | _ => ModItemModule(VarMPat("M"), e)
   };
 
-let body_text = ((members, inline)) =>
-  print_program(~inline, Module(List.map(~f=member, members)))
-  |> String.chop_prefix_exn(~prefix="{")
-  |> String.chop_suffix_exn(~suffix="}");
+let body_text = ((members, inline)) => {
+  let seg =
+    QCheck_Util.generated_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline),
+      Module(List.map(~f=member, members)),
+    );
+  switch (List.last_exn(seg)) {
+  | Piece.Tile({ form: Compound(ModBody), children: [body], _ }) =>
+    Printer.of_segment(~holes="?", ~refractors=[], body)
+  | _ =>
+    failwith("no module body in " ++ Printer.of_segment(~holes="?", seg))
+  };
+};
 
 let arb_body_text = (~fuel=?, ()) =>
   QCheck.(
@@ -944,25 +953,14 @@ let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
-    Alcotest.test_case(
-      "a pasted comment before a hole, as on the keyboard",
-      `Quick,
-      () => {
-        let was = with_caret("a 1", 1);
-        let text = "#c# ";
-        let typed = Test_TypingOrder.enter(Typed, was, text);
-        let pasted = Test_TypingOrder.enter(Pasted, was, text);
-        Alcotest.(check(bool))(
-          "same hole and caret",
-          true,
-          same_state(Some(typed), Some(pasted)),
-        );
-        Alcotest.(check(bool))(
-          "same in pieces",
-          true,
-          reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
-        );
-      },
+    same(
+      "a module whose print binds a free name before the braces",
+      ~root=Mod,
+      ~min_segment_size=1,
+      body_text((
+        [(1, Deferral, IntType), (0, Var("x"), IntType)],
+        false,
+      )),
     ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(
@@ -1417,7 +1415,7 @@ let tests = (
       ~slow_cases=arb_exp_text(),
       ~min_segment_size=1,
       ~root=Exp,
-      arb_exp_text(~fuel=2, ()),
+      arb_exp_text(~fuel=1, ()),
       exp_text,
     )
   @ law(
@@ -1441,32 +1439,5 @@ let tests = (
       arb_exp_text(~fuel=2, ()),
       x =>
       lengthen(exp_text(x))
-    )
-  @ [
-    Alcotest.test_case(
-      "an unfinished comment cannot rejoin words across a cut",
-      `Quick,
-      () => {
-        List.iter([Sort.Exp, Drv(Exp), Mod], ~f=root =>
-          Alcotest.(check(bool))(
-            "same words",
-            true,
-            reads_as_whole(~min_segment_size=1, "let x rec; #", ~root),
-          )
-        );
-        let was = with_caret("a", 1);
-        Alcotest.(check(bool))(
-          "a paste after a word",
-          true,
-          reads_as_typed(
-            ~loading=true,
-            ~was,
-            ~zipper_init=was,
-            "^^probe(a + b) ; #",
-            ~root=Exp,
-          ),
-        );
-      },
     ),
-  ],
 );

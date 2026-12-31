@@ -212,10 +212,7 @@ let probe_cursor =
       literal("\"a\"", TextArea);
       play(
         [
-          /* Turning on the automatic probe needs the caret inside
-             the empty pair. Only typing supplies that pair. */
-          Edit(Paste("1 :")),
-          Edit(Insert("#")),
+          Edit(Paste("1 :#")),
           Edit(Probe(ToggleAuto)),
           Edit(Select(All)),
           Edit(Copy),

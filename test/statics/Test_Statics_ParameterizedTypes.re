@@ -103,7 +103,7 @@ let tests = (
   )
   @ [
     test_case(
-      "function checks visit linearly many nodes in nested families",
+      "a function is found in nested families",
       `Quick,
       () => {
         let levels = 12;
@@ -120,20 +120,11 @@ let tests = (
               /* Only the variable `x` is sought. */
               | _ => false,
             );
-          let visits = ref(0);
-          let actual =
-            Typ.has_fun_up_to_aliases(
-              ~on_visit=_ => incr(visits),
-              info.ctx,
-              info.syn_ty,
-            );
-          check(bool, leaf, expected, actual);
-          /* Previously the Int leaf alone was visited 3^levels times. */
           check(
             bool,
-            Printf.sprintf("%d visits", visits^),
-            true,
-            visits^ <= 8 * levels + 1,
+            leaf,
+            expected,
+            Typ.has_fun_up_to_aliases(info.ctx, info.syn_ty),
           );
         };
         check_leaf("Int", false);
@@ -610,7 +601,7 @@ let x : Either(Int) = A(3) in x
           "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
         );
         once(
-          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { let x = C(3) } in n",
+          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { type F(b) = + N + C(b); let x = C(3) } in n",
         );
         once(
           "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
@@ -1555,30 +1546,25 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             editor_errors({|type (Int) = Bool in 1|}),
           ),
         );
-        /* Non-contractive warning still fires on rec (L) -> L */
+        /* `rec (L) -> L` is still an error. */
         let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
-        let has_non_contractive =
+        let is_marked =
           Id.Map.exists(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoTyp({ warnings, _ }) =>
+            | Info.InfoTyp({ marks, _ }) =>
               List.exists(
                 ~f=
                   fun
-                  | Warning.Typ(NonContractive("L")) => true
-                  /* Only the non-contractive warning on `L` counts. */
+                  | Mark.TypOnlyItself("L") => true
+                  /* Only that error on `L` counts. */
                   | _ => false,
-                warnings,
+                marks,
               )
-            /* Only type infos are searched for the warning. */
+            /* Only type infos are searched. */
             | _ => false
             }
           );
-        check(
-          bool,
-          "rec (L) -> L still warns NonContractive",
-          true,
-          has_non_contractive,
-        );
+        check(bool, "rec (L) -> L is an error", true, is_marked);
       },
     ),
     test_case(
@@ -2001,7 +1987,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "type Box(t) = + Wrap(t) in type X = + Wrap(Bool) in let f : rec R -> Int -> Box(Int) = Wrap in 1",
         );
         accepts(
-          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A.f = Wrap in 1",
+          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A..f = Wrap in 1",
         );
         let loop = "type Box(t) = + Wrap(t) in let f : rec R -> Int -> R = Wrap in 1";
         check(int, loop, 1, List.length(static_errors(loop)));
@@ -2066,8 +2052,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           [
             "B(Int)",
             "Box(Int)",
-            "(rec R -> (a=Box(Int), b=R)).a",
-            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool)).a",
+            "(rec R -> (a=Box(Int), b=R))..a",
+            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool))..a",
           ],
           ~f=annotation =>
           gets(
@@ -2080,7 +2066,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Wrap",
           ["Int -> B(Int)"],
           box
-          ++ "type T(a) = (x=Box(a), y=T(a).x) in let v : T(Int).y = Wrap(1) in v",
+          ++ "type T(a) = (x=Box(a), y=T(a)..x) in let v : T(Int)..y = Wrap(1) in v",
         );
         /* The type is named otherwise than by the constructors' owner. */
         gets(

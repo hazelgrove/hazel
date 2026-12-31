@@ -12,88 +12,6 @@ let fresh = (c: CellEditor.Model.t) => {
   |> CellEditor.Model.mk;
 };
 
-let editors = (editors: Editors.Model.t): Editors.Model.t => {
-  let derivation = (m: DerivationExerciseMode.Model.t) => {
-    ...m,
-    cells: DerivationExercise.map_stitched((_, c) => fresh(c), m.cells),
-  };
-  let scratch = (m: ScratchMode.Model.t) => {
-    let pad = List.nth_exn(m.scratchpads, m.current);
-    let kind: ScratchMode.Scratchpad.kind =
-      switch (pad.kind) {
-      | Code(c) =>
-        Code({
-          ...c,
-          editor: fresh(c.editor),
-        })
-      | Drv(m) => Drv(derivation(m))
-      };
-    {
-      ...m,
-      scratchpads:
-        Util.ListUtil.put_nth(
-          m.current,
-          {
-            ...pad,
-            kind,
-          },
-          m.scratchpads,
-        ),
-    };
-  };
-  switch (editors) {
-  | Scratch(m) => Scratch(scratch(m))
-  | Documentation(m) => Documentation(scratch(m))
-  | Exercises(m) =>
-    let exercise: ExercisesMode.Model.exercise =
-      switch (ExercisesMode.Model.get_current(m)) {
-      | Code(c) =>
-        Code({
-          ...c,
-          cells: CodeExercise.map_stitched((_, c) => fresh(c), c.cells),
-        })
-      | Derivation(m) => Derivation(derivation(m))
-      | Theorem(t) =>
-        let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
-          t.cells;
-        Theorem({
-          ...t,
-          cells: {
-            prelude: fresh(prelude),
-            lemmas: fresh(lemmas),
-            theorem: fresh(theorem),
-          },
-        });
-      };
-    Exercises({
-      ...m,
-      exercises: Util.ListUtil.put_nth(m.current, exercise, m.exercises),
-    });
-  | Tutorial(m) =>
-    let tutorial = TutorialsMode.Model.get_current(m);
-    let { user_impl, hidden_tests }: Tutorial.stitched(CellEditor.Model.t) =
-      tutorial.cells;
-    Tutorial(
-      TutorialsMode.Model.put_current(
-        m,
-        {
-          ...tutorial,
-          cells: {
-            user_impl: fresh(user_impl),
-            hidden_tests: fresh(hidden_tests),
-          },
-        },
-      ),
-    );
-  | Config(m) =>
-    let (ty, c) = ConfigurationMode.Model.get_current_config(m);
-    Config({
-      ...m,
-      configs: Util.ListUtil.put_nth(m.current, (ty, fresh(c)), m.configs),
-    });
-  };
-};
-
 let printed = (m: EvalResult.Model.t) =>
   switch (m.display) {
   | Evaluation(Calculated(Some((value, ed)))) => (
@@ -204,19 +122,11 @@ let compare = (~errors, page) => {
   let fresh: page = {
     ...page,
     scheduled: Queue.create(),
-    model: {
-      model: {
-        ...page.model.model,
-        current: {
-          current: {
-            ...current,
-            editors: editors(current.editors),
-          },
-          undo_stack: [],
-          redo_stack: [],
-        },
-      },
-    },
+    model:
+      Test_LivePage.wrap({
+        ...current,
+        editors: map_cells((_, c) => fresh(c), current.editors),
+      }),
   };
   refresh(fresh);
   let rec deliver = n =>

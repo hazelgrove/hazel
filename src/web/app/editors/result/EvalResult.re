@@ -336,11 +336,7 @@ module Update = {
       Calc.set(~eq=same_program, statics.elaborated, elab)
       |> (reask ? Calc.make_new : Fn.id);
     let targets =
-      Calc.set(
-        ~eq=Id.Map.equal(Sample.equal_capture_spec),
-        statics.targets,
-        cached_targets,
-      );
+      Calc.set(~eq=Sample.equal_targets, statics.targets, cached_targets);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -385,6 +381,7 @@ module Update = {
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
+          asked := None;
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
@@ -400,7 +397,7 @@ module Update = {
               },
             )
           | Error(e) => ProgramResult.ResultFail(e)
-          }
+          };
         };
       };
 
@@ -502,10 +499,20 @@ module Update = {
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
+              let ctx =
+                Haz3lcore.ExpToSegment.result_context(
+                  statics.term,
+                  statics.info_map,
+                );
               Some((
                 exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
-              ))
+                exp
+                |> CodeSelectable.Model.mk_from_exp(
+                     ~ctx,
+                     ~settings,
+                     ~root=Exp,
+                   ),
+              ));
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -887,6 +894,7 @@ module View = {
           elab
           |> Haz3lcore.ExpToSegment.(
                exp_to_segment(
+                 ~ctx=in_scope_everywhere,
                  ~settings=
                    Settings.of_core(~inline=false, globals.settings.core),
                )

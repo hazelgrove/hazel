@@ -58,13 +58,16 @@ let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
+let ignoring_ascriptions_settings: settings;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => IdTagged.annotation_trace;
+/* Whether two equal terms are also shown alike, by the same lexemes and the
+   same names of types. */
+let same_annotations: (Any.t, Any.t) => bool;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
-/* The same, but each two expressions or types are compared only once, also as
-   parts of others. Make one for each batch of comparisons that overlap: it
-   holds on to its answers. */
+/* The same, but each pair of expressions, types or module tails is compared
+   only once, also as parts of others. Make one for each batch of overlapping
+   comparisons, as it holds on to its answers. */
 let syntactic_with_annotations_remembering: unit => equality;
 /* Also distinguish sites recorded in the result. Use the same comparison
    when deciding to run a cell and when reusing parts of its evaluation.

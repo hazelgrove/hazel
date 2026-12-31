@@ -130,7 +130,7 @@ let tests = (
         check_shown("before", ("1", "1"), page);
         type_(page, "2");
         refresh(page);
-        run(1);
+        run();
         check_shown("the edit runs", ("12", "pending"), page);
         act(page, undo);
         refresh(page);
@@ -147,7 +147,7 @@ let tests = (
       with_page((page, ~run, ~finish) => {
         type_(page, "1");
         refresh(page);
-        run(1);
+        run();
         check_shown("it runs", ("1", "pending"), page);
         type_(page, "2");
         refresh(page);
@@ -165,7 +165,7 @@ let tests = (
       with_page((page, ~run, ~finish) => {
         type_(page, "1");
         refresh(page);
-        run(1);
+        run();
         act(page, pin);
         finish();
         check_shown("with the pin", ("1", "1"), page);
@@ -188,7 +188,7 @@ let tests = (
           };
         type_(page, "1");
         refresh(page);
-        run(1);
+        run();
         act(page, Editors(Scratch(AddSlide)));
         fire_timer(page);
         finish();
@@ -223,17 +223,61 @@ let tests = (
         finish();
         type_(page, "2");
         refresh(page);
-        run(1);
+        run();
         Queue.enqueue(page.scheduled, undo);
         finish();
         check_shown("after undo", ("1", "1"), page);
+      })
+    ),
+    test_case(
+      "Undo behind a Shortcuts answer restores the bindings and redo",
+      `Slow,
+      () =>
+      with_page((page, ~run as _, ~finish) => {
+        let bindings = () =>
+          history(page).current.globals.settings.shortcut_overrides;
+        act(page, Editors(ShowConfig(Shortcuts)));
+        fire_timer(page);
+        finish();
+        let original = bindings();
+        act(page, Test_SaveLeft.config_cell);
+        check(bool, "built-in bindings", false, List.is_empty(original));
+        act(page, Globals(ActiveEditor(Select(All))));
+        act(page, Globals(ActiveEditor(Paste("2"))));
+        refresh(page);
+        complete(page);
+        Queue.enqueue(page.scheduled, undo);
+        let autosave = ref(false);
+        apply_one(
+          ~on_edit=() => autosave := true,
+          page,
+          Queue.dequeue_exn(page.scheduled),
+        );
+        check(
+          bool,
+          "the answer clears the bindings",
+          true,
+          List.is_empty(bindings()),
+        );
+        check(bool, "save the new bindings", true, autosave^);
+        settle(page);
+        check(
+          list(pair(string, option(string))),
+          "restored bindings",
+          original,
+          bindings(),
+        );
+        check(int, "can redo the paste", 1, redo_len(history(page)));
+        act(page, redo);
+        check(string, "redone program", "2", text_of(history(page)));
+        check(bool, "redone bindings", true, List.is_empty(bindings()));
       })
     ),
     /* Leaving a configuration slide while it runs must abandon its request so
        returning to it asks again instead of staying pending forever. */
     test_case(
       "A config slide left while it runs gets its result on coming back",
-      `Quick,
+      `Slow,
       () =>
       with_page((page, ~run, ~finish) => {
         let config_status = () =>
@@ -250,9 +294,12 @@ let tests = (
           | Tutorial(_)
           | Exercises(_) => fail("not in Config mode")
           };
+        ConfigurationMode.StoreConfig.save(
+          Test_ConfigurationMode.small_slides(),
+        );
         act(page, Editors(SwitchMode(Config)));
         fire_timer(page);
-        run(1);
+        run();
         check(
           string,
           "first config slide running",
@@ -316,7 +363,7 @@ let tests = (
       with_page((page, ~run, ~finish) => {
         type_(page, "1");
         refresh(page);
-        run(1);
+        run();
         check_shown("before the snapshot", ("1", "pending"), page);
         /* The page is known to be good once it is on the screen. */
         Test_EditSequence.with_fake_dom(() =>
@@ -340,25 +387,21 @@ let tests = (
     /* In student mode, TheoremExerciseMode's Prelude is read-only to the user
        but still receives evaluation results from the worker. */
     test_case(
-      "TheoremExerciseMode accepts Prelude results in student mode", `Quick, () =>
+      "TheoremExerciseMode accepts Prelude results in student mode", `Slow, () =>
       with_page((page, ~run as _, ~finish) => {
         act(page, Editors(SwitchMode(Exercises)));
         let thm_idx = Test_SaveLeft.index_of_kind(`Theorem);
         act(page, Editors(Exercises(SwitchExercise(thm_idx))));
         act(page, Editors(Exercises(TheoremExercise(RefreshStatics))));
         finish();
-        let done_ =
-          switch (history(page).current.editors) {
-          | Exercises(m) =>
-            switch (ExercisesMode.Model.get_current(m)) {
-            | Theorem(t) =>
-              !EvalResult.Model.eval_is_pending(t.cells.prelude.result)
-            | Code(_)
-            | Derivation(_) => fail("not a theorem exercise")
-            }
-          | _ => fail("not in Exercises mode")
-          };
-        check(bool, "prelude finished in student mode", true, done_);
+        let prelude =
+          List.Assoc.find_exn(cells(page), "prelude", ~equal=String.equal);
+        check(
+          bool,
+          "prelude has a value",
+          true,
+          Option.is_some(EvalResult.Model.get_value(prelude.result)),
+        );
       })
     ),
   ]

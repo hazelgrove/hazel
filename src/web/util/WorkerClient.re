@@ -318,8 +318,7 @@ let supersede =
 
 let request =
     (
-      ~request_id: int,
-      batch: Request.batch,
+      request: Request.t,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
       ~on_ack: Request.batch => unit,
@@ -330,7 +329,7 @@ let request =
   let (batch, callbacks) =
     supersede(
       latest_request^,
-      batch,
+      request.batch,
       {
         on_result,
         on_timeout,
@@ -338,8 +337,8 @@ let request =
         on_stream,
       },
     );
-  let request: Request.t = {
-    request_id,
+  let request = {
+    ...request,
     batch,
   };
   /* The request id doubles as the metrics row id, so the two panels correlate.

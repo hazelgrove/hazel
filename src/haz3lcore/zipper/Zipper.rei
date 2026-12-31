@@ -9,7 +9,6 @@ let refresh_ids: t => t;
 let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
-let take_manuals: (Segment.t, t) => (Refractor.RefractorList.t, t);
 let has_manual: (t, Util.Id.t) => bool;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
@@ -32,8 +31,6 @@ let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
 let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
-let exposed_pieces: (list(Token.t), t, ~root: Sort.t) => Segment.t;
-let exposed: (string, t, ~root: Sort.t) => Segment.t;
 let split_char_selection:
   (t, ~root: Sort.t) => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: (t, ~root: Sort.t) => t;
@@ -81,10 +78,6 @@ let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
-/* The same text position inside a comment, including its unfinished end. */
-let in_comment: t => option(t);
-/* Reach the given comment edge through zero-width holes. */
-let beside_comment: (~closed: bool, Util.Direction.t, t) => option(t);
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;

@@ -116,21 +116,25 @@ let start = page =>
    smaller first slice lets a short program show intermediate samples. */
 let evaluate = (v: WorkerServer.Request.value) => {
   open Language;
+  /* Play the worker's deadline in units of work. A single transition
+     can copy a whole term when closing a probe environment. Count nodes
+     as in Test_PerfBudgets and check often, independently of when the
+     worker would flush a stream. The fresh page uses this budget too. */
+  let before = IdTagged.built^;
   let rec run = (acc, evaluation) => {
     let drained = evaluation => {
       let stream = Evaluator.drain_streaming_outbox(evaluation);
       IncrEval.outbox_is_empty(stream) ? acc : [stream, ...acc];
     };
-    switch (
-      Evaluator.run_yielding_slice(
-        ~step_budget=
-          Evaluator.yielding_step_count(evaluation) == 0 ? 100 : 5000,
-        evaluation,
+    switch (Evaluator.run_yielding_slice(~step_budget=100, evaluation)) {
+    | _ when IdTagged.built^ - before >= 100_000 => (
+        acc,
+        Error(ProgramResult.Timeout),
       )
-    ) {
     | EvaluationYielded(next) =>
-      let acc = drained(next);
-      Evaluator.yielding_step_count(next) >= 1_000_000
+      let steps = Evaluator.yielding_step_count(next);
+      let acc = steps mod 5000 == 100 ? drained(next) : acc;
+      steps >= 1_000_000
         ? (acc, Error(ProgramResult.Timeout)) : run(acc, next);
     | EvaluationCompleted((value, state)) => (
         drained(evaluation),
@@ -174,7 +178,7 @@ let complete = (~errors=[], page) =>
   );
 
 let with_page = f =>
-  Test_SaveLeft.with_clean_store(
+  TestStore.with_clean_store(
     () => {
       WorkerClient.cancel();
       let request = ref(None);
@@ -190,19 +194,11 @@ let with_page = f =>
       );
       let saved = CrashHandling.last_known_good^;
       let page = {
-        model: {
-          model: {
-            current: mk_model(),
-            future_log: [],
-            past_log: [],
-            replay_messages: [],
-            replay_toggle: false,
-          },
-        },
+        model: Test_LivePage.wrap(mk_model().current),
         scheduled: Queue.create(),
         request,
       };
-      let run = _ => {
+      let run = () => {
         start(page);
         settle(page);
       };
@@ -235,52 +231,107 @@ let with_page = f =>
   );
 
 /* The cells of the open slide or exercise, by the worker's keys. */
-let cells = (page: page): list((string, CellEditor.Model.t)) => {
+let map_cells = (f, editors: Editors.Model.t): Editors.Model.t => {
   let derivation = (m: DerivationExerciseMode.Model.t) => {
-    let cells = ref([]);
-    DerivationExercise.map_stitched(
-      (pos, cell) =>
-        cells :=
-          [(DerivationExercise.key_for_statics(pos), cell), ...cells^],
-      m.cells,
-    )
-    |> ignore;
-    cells^;
-  };
-  switch (history(page).current.editors) {
-  | Scratch(m)
-  | Documentation(m) =>
-    switch (List.nth_exn(m.scratchpads, m.current).kind) {
-    | Code({ editor, _ }) => [("", editor)]
-    | Drv(m) => derivation(m)
-    }
-  | Exercises(m) =>
-    switch (ExercisesMode.Model.get_current(m)) {
-    | Code(m) =>
-      let cells = ref([]);
-      CodeExercise.map_stitched(
-        (pos, cell) =>
-          cells := [(CodeExercise.key_for_statics(pos), cell), ...cells^],
+    ...m,
+    cells:
+      DerivationExercise.map_stitched(
+        (pos, c) => f(DerivationExercise.key_for_statics(pos), c),
         m.cells,
-      )
-      |> ignore;
-      cells^;
-    | Derivation(m) => derivation(m)
-    | Theorem({ cells: { prelude, lemmas, theorem }, _ }) => [
-        ("prelude", prelude),
-        ("lemmas", lemmas),
-        ("theorem", theorem),
-      ]
-    }
-  | Tutorial(m) =>
-    let { user_impl, hidden_tests }: Tutorial.stitched(CellEditor.Model.t) =
-      TutorialsMode.Model.get_current(m).cells;
-    [
-      (Tutorial.key_for_statics(YourImpl), user_impl),
-      (Tutorial.key_for_statics(HiddenTests), hidden_tests),
-    ];
-  | Config(m) => [("", snd(ConfigurationMode.Model.get_current_config(m)))]
+      ),
   };
+  let scratch = (m: ScratchMode.Model.t) => {
+    let pad = List.nth_exn(m.scratchpads, m.current);
+    let kind: ScratchMode.Scratchpad.kind =
+      switch (pad.kind) {
+      | Code(c) =>
+        Code({
+          ...c,
+          editor: f("", c.editor),
+        })
+      | Drv(m) => Drv(derivation(m))
+      };
+    {
+      ...m,
+      scratchpads:
+        Util.ListUtil.put_nth(
+          m.current,
+          {
+            ...pad,
+            kind,
+          },
+          m.scratchpads,
+        ),
+    };
+  };
+  switch (editors) {
+  | Scratch(m) => Scratch(scratch(m))
+  | Documentation(m) => Documentation(scratch(m))
+  | Exercises(m) =>
+    let exercise: ExercisesMode.Model.exercise =
+      switch (ExercisesMode.Model.get_current(m)) {
+      | Code(c) =>
+        Code({
+          ...c,
+          cells:
+            CodeExercise.map_stitched(
+              (pos, c) => f(CodeExercise.key_for_statics(pos), c),
+              c.cells,
+            ),
+        })
+      | Derivation(m) => Derivation(derivation(m))
+      | Theorem(t) =>
+        let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
+          t.cells;
+        Theorem({
+          ...t,
+          cells: {
+            prelude: f("prelude", prelude),
+            lemmas: f("lemmas", lemmas),
+            theorem: f("theorem", theorem),
+          },
+        });
+      };
+    Exercises({
+      ...m,
+      exercises: Util.ListUtil.put_nth(m.current, exercise, m.exercises),
+    });
+  | Tutorial(m) =>
+    let tutorial = TutorialsMode.Model.get_current(m);
+    Tutorial(
+      TutorialsMode.Model.put_current(
+        m,
+        {
+          ...tutorial,
+          cells:
+            Tutorial.map_stitched(
+              (pos, c) => f(Tutorial.key_for_statics(pos), c),
+              tutorial.cells,
+            ),
+        },
+      ),
+    );
+  | Config(m) =>
+    let (ty, c) = ConfigurationMode.Model.get_current_config(m);
+    Config({
+      ...m,
+      configs: Util.ListUtil.put_nth(m.current, (ty, f("", c)), m.configs),
+    });
+  };
+};
+
+let cells = page => {
+  let seen = ref([]);
+  ignore(
+    map_cells(
+      (key, cell) => {
+        seen := [(key, cell), ...seen^];
+        cell;
+      },
+      history(page).current.editors,
+    ),
+  );
+  seen^;
 };
 
 let cell = (page: page): CellEditor.Model.t =>

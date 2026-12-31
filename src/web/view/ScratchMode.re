@@ -936,6 +936,7 @@ module Update = {
       };
 
     | ResetCurrent =>
+      WorkerClient.cancel();
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
@@ -964,7 +965,6 @@ module Update = {
             ),
         };
       | Drv(_) =>
-        WorkerClient.cancel();
         let new_sp =
           switch (
             is_documentation
@@ -1001,6 +1001,7 @@ module Update = {
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
             |> CellEditor.Model.unpersist(~settings=settings.core);
+          WorkerClient.cancel();
 
           let scratchpads =
             ListUtil.put_nth(

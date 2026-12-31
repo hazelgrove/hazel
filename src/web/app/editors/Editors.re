@@ -295,7 +295,7 @@ module Update = {
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
-        ~schedule_global: Globals.Update.t => unit,
+        ~apply_settings: Settings.Update.t => unit,
         action: t,
         model: Model.t,
       ) => {
@@ -315,7 +315,7 @@ module Update = {
       let* config =
         ConfigurationMode.Update.update(
           ~schedule_action=a => schedule_action(Configuration(a)),
-          ~schedule_global,
+          ~apply_settings,
           ~settings=globals.settings,
           action,
           m,
@@ -417,12 +417,12 @@ module Update = {
   };
 
   let update =
-      (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+      (~globals: Globals.t, ~schedule_action, ~apply_settings, action, model) => {
     let updated =
       update_model(
         ~globals,
         ~schedule_action,
-        ~schedule_global,
+        ~apply_settings,
         action,
         model,
       );

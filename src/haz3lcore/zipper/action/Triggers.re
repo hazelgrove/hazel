@@ -86,6 +86,7 @@ let refractor_of_invoke_token =
 
 let exp_to_seg =
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...
         ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
@@ -328,13 +329,13 @@ let destruct = (z: t): option(t) =>
   };
 
 /* Parameterized version: takes a wrapper function for customizing output */
-let rec refractor_seg_to_seg_with =
-        (
-          ~wrapper: (Refractor.entry, Segment.t) => Segment.t,
-          refractors: Zipper.Refractor.RefractorList.t,
-          seg: Segment.t,
-        )
-        : (Zipper.Refractor.RefractorList.t, Segment.t) => {
+let refractor_seg_to_seg_with =
+    (
+      ~wrapper: (Refractor.entry, Segment.t) => Segment.t,
+      refractors: Zipper.Refractor.RefractorList.t,
+      seg: Segment.t,
+    )
+    : (Zipper.Refractor.RefractorList.t, Segment.t) => {
   /* This function transforms a segment by wrapping terms that have refractors
    * with their invocation syntax (e.g., ^^probe(...)).
    *
@@ -456,7 +457,9 @@ let rec refractor_seg_to_seg_with =
   if (List.is_empty(refractors)) {
     (refractors, seg);
   } else {
-    /* Only fragments can have missing operands at their edges. */
+    /* Segment.skel throws exceptions for incomplete/malformed segments
+     * (e.g., "1 +" without the right operand). In such cases, return
+     * the segment unchanged. */
     try({
       let skel = Segment.skel(seg);
       let (skel_start, skel_end) = Skel.range(skel);
@@ -469,35 +472,7 @@ let rec refractor_seg_to_seg_with =
       (map, leading @ new_seg @ trailing);
     }) {
     | Skel.Nonconvex_segment
-    | Failure(_) =>
-      /* A line going into a comment or onto the clipboard can be
-         just the tail of an expression, e.g. + ^^probe(1). Supply
-         the missing operands for the skeleton only. An invocation
-         that needs an outside operand is itself outside the cut. */
-      let needs_operand = d =>
-        switch (Segment.shape_affix(d, seg, Convex)) {
-        | Convex => false
-        | Concave(_) => true
-        };
-      let left = needs_operand(Right);
-      let right = needs_operand(Left);
-      if (!left && !right) {
-        (refractors, seg);
-      } else {
-        let pad = Piece.Grout(Grout.mk(Convex));
-        let outside = p => phys_equal(p, pad);
-        let seg = left ? [pad, ...seg] : seg;
-        let seg = right ? Segment.snoc(seg, pad) : seg;
-        let (map, printed) =
-          refractor_seg_to_seg_with(
-            ~wrapper=
-              (entry, body) =>
-                List.exists(body, ~f=outside) ? body : wrapper(entry, body),
-            refractors,
-            seg,
-          );
-        (map, List.filter(printed, ~f=p => !outside(p)));
-      };
+    | Failure(_) => (refractors, seg)
     };
   };
 };

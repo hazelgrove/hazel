@@ -225,8 +225,18 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
@@ -256,6 +266,14 @@ let tests = (
       )
     ),
     verbatim("hole", "let x = ? in x"),
+    semantic("whole signature item hole", "{} : { ? }"),
+    semantic(
+      "item and name holes",
+      "type S = { let ?; ?; type T = Int; module ? } in 1",
+    ),
+    hole_pieces("a signature item hole keeps its spelling", hole =>
+      "type S = { let x : Int; " ++ hole ++ " } in 1"
+    ),
     test_case(
       "float spellings match by the float they spell",
       `Quick,
@@ -607,6 +625,24 @@ let tests = (
         check(bool, "nothing precedes the caret", true, before_caret == []);
       },
     ),
+    test_case(
+      "A long list is one flat segment, including in a module",
+      `Slow,
+      () => {
+        let entries = List.init(6001, ~f=i => Int.to_string(- i - 100));
+        let list = "[" ++ String.concat(~sep=", ", entries) ++ "]";
+        List.iter(
+          [(Language.Sort.Exp, list), (Mod, "let xs = " ++ list)],
+          ~f=((root, text)) =>
+          check(
+            option(string),
+            Language.Sort.show(root),
+            Some(text),
+            FastParse.of_text(~root, text) |> Option.map(~f=print_seg),
+          )
+        );
+      },
+    ),
     test_case("mod root wraps and unwraps", `Quick, () => {
       check(
         bool,
@@ -641,16 +677,5 @@ let tests = (
       },
     ),
   ]
-  @ reads_what_is_written
-  @ QuickAndSlow.law(
-      ~quick=12,
-      ~count=100,
-      "Weave every comment verbatim, including the last, unclosed one",
-      CommentExamples.arb,
-      ((text, _)) =>
-      switch (FastParse.of_text(~root=Exp, text)) {
-      | None => QCheck.Test.fail_report("FastParse refused " ++ text)
-      | Some(seg) => String.equal(text, print_seg(seg))
-      }
-    ),
+  @ reads_what_is_written,
 );

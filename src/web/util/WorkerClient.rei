@@ -49,8 +49,7 @@ let supersede:
   (WorkerServer.Request.batch, callbacks);
 let request:
   (
-    ~request_id: int,
-    WorkerServer.Request.batch,
+    WorkerServer.Request.t,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
     ~on_ack: WorkerServer.Request.batch => unit,

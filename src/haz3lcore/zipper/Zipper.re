@@ -81,17 +81,6 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
-/* Probes that become text belong to the comment until their
-   invocation becomes code again. All other attachments stay live. */
-let take_manuals = (seg, z: t) => {
-  let covered = lazy(Id.Set.of_list(Segment.IDs.all(seg)));
-  let (taken, kept) =
-    List.partition_tf(z.refractors.manuals, ~f=((id, _)) =>
-      Id.Set.mem(Lazy.force(covered), id)
-    );
-  (taken, List.is_empty(taken) ? z : update_manuals(_ => kept, z));
-};
-
 let has_manual = (z: t, id) =>
   List.Assoc.mem(
     z.refractors.manuals,
@@ -155,12 +144,32 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
     };
-  {
-    ...z,
-    relatives,
-  }
-  |> regrout(~grout_id?, Direction.toggle(d))
-  |> keep_inside;
+  let d = Direction.toggle(d);
+  let z =
+    regrout(
+      ~grout_id?,
+      d,
+      {
+        ...z,
+        relatives,
+      },
+    );
+  /* At "type T = Int" followed by a line break, the first letter
+     typed can still be a type until regrouting puts a missing
+     operator before it. Only now can remolding see the start of
+     the next item. Removing the line break leaves the same hole
+     but makes the two sides one item again. */
+  let z =
+    switch (Ancestors.sort(root, z.relatives.ancestors)) {
+    | Mod
+    | Sig =>
+      let (l, r) = z.relatives.siblings;
+      List.exists(l, ~f=Segment.item_hole)
+      || List.exists(r, ~f=Segment.item_hole)
+        ? remold_regrout(d, z, ~root) : z;
+    | _ => z
+    };
+  keep_inside(z);
 };
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
@@ -390,19 +399,6 @@ let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t => {
   };
 };
 
-/* What remains on either side of a cut through a comment. The caret
-   stays at the cut. Reassociate joins any comments extending beyond it. */
-let exposed_pieces = (words, z, ~root) =>
-  List.map(words, ~f=t => typed_piece(~id=Id.mk(), t, z, ~root))
-  |> Segment.rescan(~fresh=true);
-
-let exposed = (text, z, ~root) =>
-  exposed_pieces(
-    Form.exposed_tokens(Language.QuotedText.split(text)),
-    z,
-    ~root,
-  );
-
 let destroy_selection = (z: t): t =>
   unselect({
     ...z,
@@ -563,7 +559,7 @@ let normalize_char_selection = (z: t, ~root): t =>
     let left_remainder = outside(List.hd(content), left_offset, fst);
     let right_remainder = outside(List.last(content), right_offset, snd);
 
-    /* A string or quoted label cut by a selection boundary must stay closed:
+    /* A string or comment cut by a selection boundary must stay closed:
      * add back each of its delimiters that falls inside the selection.
      * Within one piece, the opening delimiter is selected iff the
      * selection starts at the piece's edge, and likewise the closing one.
@@ -571,7 +567,8 @@ let normalize_char_selection = (z: t, ~root): t =>
      * delimiter and a last piece cut partway loses its opening one. */
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
-      | Some(tok) when Token.is_quoted(tok) => Some(Token.delims(tok))
+      | Some(tok) when Token.is_string_or_comment(tok) =>
+        Some(Token.delims(tok))
       | Some(_)
       | None => None
       };
@@ -610,14 +607,7 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    /* A comment can lose either delimiter. Its unselected text can
-       now be any number of tokens. */
-    let remainder = (edge, tok, z) =>
-      Option.exists(
-        Option.bind(edge, ~f=Piece.token_of),
-        ~f=Token.is_comment,
-      )
-        ? exposed(tok, z, ~root) : [typed_piece(~id=Id.mk(), tok, z, ~root)];
+    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
@@ -637,13 +627,13 @@ let normalize_char_selection = (z: t, ~root): t =>
           (
             /* No left remainder: piece on right, caret before it */
             [],
-            remainder(List.hd(content), combined, z),
+            [mk_remainder_piece(combined)],
             Outer,
           );
         } else if (seam_pos >= combined_len) {
           (
             /* No right remainder: piece on left, caret after it */
-            remainder(List.hd(content), combined, z),
+            [mk_remainder_piece(combined)],
             [],
             Outer,
           );
@@ -651,7 +641,7 @@ let normalize_char_selection = (z: t, ~root): t =>
           (
             /* Seam in middle: piece on right, Inner caret at seam */
             [],
-            [typed_piece(~id=Id.mk(), combined, z, ~root)],
+            [mk_remainder_piece(combined)],
             Inner(min(seam_pos - 1, combined_len - 2)),
           );
         };
@@ -659,20 +649,20 @@ let normalize_char_selection = (z: t, ~root): t =>
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
         let left =
-          Option.to_list(left_remainder)
-          |> List.concat_map(~f=tok => remainder(List.hd(content), tok, z));
+          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
         /* The left fragment can open a form for the right one, as
            when deleting the x and first bar in casex ||. */
         let right =
           Option.to_list(right_remainder)
-          |> List.concat_map(~f=tok =>
-               remainder(
-                 List.last(content),
+          |> List.map(~f=tok =>
+               typed_piece(
+                 ~id=Id.mk(),
                  tok,
                  {
                    ...z,
                    relatives: Relatives.prepend(Left, left, z.relatives),
                  },
+                 ~root,
                )
              );
         (left, right, Outer);
@@ -1193,25 +1183,6 @@ let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
   | Some(p) => Piece.token_of(p)
   | None => neighbor_token(Right, z)
-  };
-
-/* Holes at the same column contribute no characters. Look across
-   them for a comment edge before deciding what a hash does. */
-let rec beside_comment = (~closed, d, z: t) =>
-  switch (Siblings.neighbor(d, z.relatives.siblings)) {
-  | Some(Secondary({ content: Comment(_), _ })) when closed => Some(z)
-  | Some(p) when !closed && Piece.is_unclosed_comment(p) => Some(z)
-  | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
-    Option.bind(move(d, z), ~f=beside_comment(~closed, d))
-  | Some(_) /* An actual character intervenes. */
-  | None => None
-  };
-
-let in_comment = (z: t) =>
-  switch (z.caret) {
-  | Inner(_) =>
-    Option.exists(caret_token(z), ~f=Token.is_comment) ? Some(z) : None
-  | Outer => beside_comment(~closed=false, Left, z)
   };
 
 /* Caret (and any selection) within one string or quoted label, where an
