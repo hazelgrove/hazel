@@ -47,3 +47,31 @@ Following the later ten-mistake limit I chose before running to lose abs_int, ta
 ### First round
 
 Tried one environment switch at a time in a single build. I used `-e` and the Builtins groups, Atom, Operators, Evaluator.ListBuiltins, Evaluator.Builtins, Evaluator.Operators and Evaluator.DynamicErrors, 220 cases. This runner printed several failures for round even with `-e`. Seed 42 caught ties in Builtins.Float 2, UTF-16 starts in Builtins.String 3, dollar interpolation in Builtins.String 11 and the swap in Evaluator.ListBuiltins 22 (subtraction). The other six passed all 220 at each of 42, 161 and 847. I reserved the one whole quick run for the final head as directed. These are survivors in the selected groups.
+
+### What changed and where the models come from
+
+I ran the new laws at 42 with the old code first. The string law found a match before the requested start. The arithmetic law got as far as a negative divisor, including `int_mod(0,-2)` in its second slow part. Both conversion laws failed. All four new power examples raised. The smallest forms I tried by hand are above. I tried the following repairs separately in commits and ran the affected groups together.
+
+* 1b4dfc7648 keeps the dividend and takes the magnitude of the divisor. The independent model uses truncating remainder and adds the modulus when the remainder is negative. It checks the complete error for zero. The zero-only examples could not notice either a wrong residue or an exception with a nonzero divisor.
+* 6836cceafc maps just the host RangeError from Bigint.pow to IntegerTooBig through the existing operator semantics. Infix syntax gets the error hole and a named call stays in place. The step and evaluation example also requires `1 ** 2147483647` to work. There is no new cutoff. Very large results that do fit can still exhaust resources. I did not try allocating them. FinalOps only accepts a result overflow with independent evidence. Its sufficient test for Node uses at least 2^30 as the exponent and a base of magnitude at least two. It can still reject a genuine overflow with a larger base and smaller exponent.
+* 772520ffab uses existing Float to Int truncation and shares the Int/Nat to SInt range check. I chose agreement with `sint_of_int(int_of_float(x))` over preserving the JS wrap. The test checks the truncated float against both limits. cf9fc0ad21 keeps Zarith's base and underscore handling but requires a digit after an optional sign and radix prefix. Token.int_regexp (Token.re:402) handles a narrower decimal grammar. The test tries each generated incomplete spelling and the same spelling completed with a digit. Numeric text conversions are checked against small integers in each representation. I did not enumerate every legal or illegal string.
+* 0e8606cf5b reuses HazelString's offset loop on the already segmented string. TextAreaProj needs its public clamping behavior. Regex compilation still comes first, so a malformed pattern cannot pass because the start is too large. The generator assembles Test_Unicode.re:31's corpus with controls and replacement characters. Its reference_graphemes at line 21 resegments across joins. This checks both fast paths against Intl, but shares the platform segmenter for complex clusters. Literal split and replacement use byte splitting on an ASCII separator. I did not test arbitrary regex running time, malformed UTF-8 or the full Unicode case tables.
+* Test_Atom.re:5 supplies signed short integers. I extended its float generator for identities and conversions. I kept decimal-only tests on random bits and short decimals. There is no assumption in the new value laws. Programs.re:521 generates a source digit, with no corresponding expected value, and a general expression can depend on surrounding bindings. For the arithmetic model I scale the existing signed draws past machine range and make calls with FreshGrammar like Test_Evaluator_DynamicErrors.re:27. This includes Nat and SInt without surface literals. Operators, constants and transcendental functions outside these laws still have no general numerical oracle.
+* The lists use QCheck.list_size with small signed values so repeats, unequal lengths and empty lists recur. The position model uses indexed filters and an alternating sum. The paired model uses host zip on equal prefixes. The order checks use library sort and stable deduplication. I used Test_Evaluator_Prelude.re:36 and AtOnce.exp for actual programs. Parsing the expected values as in parse_and_evaluate_test at line 429 would compare `-1` as a negation against a literal, which I saw with the one-element fold. Expected lists are built as values. List metadata remains outside the comparison. I did not test every callback, aliases, very long lists, or list functions in general under arbitrary casts.
+
+### Replay
+
+I rebuilt with the switches on top of the repairs. With all switches off, all 36 cases in Builtins.String and Builtins.Numbers passed. I selected the one relevant quick case for each switch at 42. All ten failed for the intended reason. I selected the corresponding law for each original survivor at 161 and 847 too. All twelve failed for the same reasons. No switch is in the branch.
+
+|Change|Before at 42|What caught it on replay|
+|---|---|---|
+|abs_int leaves negatives alone|miss|Magnitude as the larger of x and its opposite|
+|int_mod uses absolute dividend|miss|Adjusted truncating remainder|
+|monus reverses the comparison|miss|Maximum of zero and the difference|
+|nat_of_int rejects zero|miss|Nonnegative conversion|
+|log10 uses log|miss|Decimal power, shrank to exponent -1|
+|round drops half ties|hit|Existing 0.5 example|
+|Search starts in UTF-16|hit|Existing emoji before the start|
+|Replacement interpolates dollars|hit|Existing literal replacement|
+|drop stops only at zero|miss|Position filter, shrank to drop([0],-1)|
+|fold_right swaps its arguments|hit|Existing subtraction example|
