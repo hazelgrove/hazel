@@ -3635,7 +3635,7 @@ let tests = (
     law(
       "Nor does any program of the generator the properties share",
       ~count=120,
-      ~enough=6,
+      ~enough=30,
       ~print=Fn.id,
       Gen.map(
         QCheck_Util.show_core_exp,

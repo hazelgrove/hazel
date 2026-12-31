@@ -578,6 +578,32 @@ let qcheck_pattern_equivalence_test = {
   );
 };
 
+/* `form` where the program made of `definitions` ends. */
+let below = (definitions: string, form: Exp.t): Exp.t => {
+  let here = "here";
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Var(x) when String.equal(x, here) => form
+        /* Every other expression is one of the definitions. */
+        | _ => continue(e)
+        },
+    Programs.parse(definitions ++ here),
+  );
+};
+
+/* A value ascribed a type that it has is what a let with that annotation gives. */
+let ascription_is_annotated_let = ({ types, typ, value, _ }: Programs.typed) => {
+  check_pattern_equivalence(
+    ~around=below(types),
+    ~require_comparison=true,
+    Programs.parse(value),
+    Test_Statics_Prelude.parse_typ(typ),
+  );
+  true;
+};
+
 /* An arbitrary type seldom fits an arbitrary expression, and then the cast to it
    has little to do. Here the type is one of the value's, by an alias or not. */
 let typed_pattern_equivalence =
@@ -595,32 +621,7 @@ let typed_pattern_equivalence =
         quantifiers: false,
       }),
     ),
-    ({ types, typ, value, _ }) => {
-      let here = "here";
-      let around = form =>
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) =>
-              switch (e.term) {
-              | Var(x) when String.equal(x, here) => form
-              /* Every other expression is one of the definitions. */
-              | _ => continue(e)
-              },
-          Programs.parse(types ++ here),
-        );
-      switch (Programs.parse("? : " ++ typ).term) {
-      | Asc(_, typ) =>
-        check_pattern_equivalence(
-          ~around,
-          ~require_comparison=true,
-          Programs.parse(value),
-          typ,
-        )
-      /* The text is an ascription. */
-      | _ => fail("no type in " ++ typ)
-      };
-      true;
-    },
+    ascription_is_annotated_let,
   );
 
 /* #3339: the definition is function-shaped and mentions `x`, so a let binding

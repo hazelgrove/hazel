@@ -59,9 +59,12 @@ let edit_law =
     (~quick, ~count, ~slow_programs=?, ~require_comparison, programs, name) => {
   let limited = QuickAndSlow.aim("runs stopped at the step limit");
   let compared =
-    QuickAndSlow.aim(~minimum=1, "compared at least one edit or replay");
+    QuickAndSlow.aim(
+      ~minimum=count * 9 / 10,
+      "compared at least one edit or replay",
+    );
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
-  let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
+  let reused = QuickAndSlow.aim(~minimum=count / 10, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
   let aim = QuickAndSlow.aim(~minimum=require_comparison ? 1 : 0);
   let left_out = aim("with a quantifier left out");
