@@ -2523,7 +2523,10 @@ let slide_history = () => {
       List.map([opened, moved, c, closed], ~f=panes),
       List.map(s.scratchpads, ~f=panes),
     )
-  | _ => fail("lost scratchpad")
+  | Documentation(_)
+  | Exercises(_)
+  | Tutorial(_)
+  | Config(_) => fail("lost scratchpad")
   };
 };
 
