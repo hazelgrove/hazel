@@ -1,5 +1,15 @@
 let revealTree = new URLSearchParams(location.search).get("scene") === "tree";
 
+// Large programs take several seconds to reach their first compiled view.
+const progress = document.createElement("div");
+if (revealTree) {
+  progress.setAttribute("role", "status");
+  progress.style.cssText = "position:fixed;bottom:2rem;left:1rem;z-index:5000;padding:.75rem 1rem;background:Canvas;color:CanvasText;border:1px solid;border-radius:8px;font:16px system-ui;pointer-events:none";
+  progress.textContent = "Opening Tree… Hazel is checking the slide.";
+  document.body.append(progress);
+  setTimeout(() => progress.remove(), 60000);
+}
+
 // Only the element that asked for a callback can claim it. Requests
 // expire on disconnect and cannot be replayed by another instance.
 const waiting = new Map();
@@ -50,9 +60,17 @@ class HazelTree extends HTMLElement {
       receive: respond => {
         if (!current()) return;
         const request = (c, v) => respond({c, v:encode(v)}).v;
-        if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
-        this.#scene.configure(request);
-        this.attributeChangedCallback();
+        try {
+          if (!this.#scene) {
+            this.shadowRoot.replaceChildren();
+            this.#scene = this.#mount(this.shadowRoot);
+          }
+          this.#scene.configure(request);
+          this.attributeChangedCallback();
+          progress.remove();
+        } catch (error) {
+          this.#failed(error);
+        }
       }
     });
     field.value = ticket;
@@ -85,10 +103,35 @@ class HazelTree extends HTMLElement {
     this.attachShadow({ mode: "open" });
   }
 
+  #failed(error) {
+    progress.remove();
+    this.#scene?.dispose();
+    this.#scene = undefined;
+    const message = document.createElement("p");
+    message.style.cssText = "padding:4rem 2rem;text-align:center;font:16px system-ui";
+    message.textContent = "Tree unavailable. Check WebGL 2 support or reopen the slide. ";
+    const retry = document.createElement("a");
+    retry.href = "part9b.html";
+    retry.target = "_blank";
+    retry.rel = "noopener";
+    retry.textContent = "Open Tree in a new tab";
+    message.append(retry);
+    this.shadowRoot.replaceChildren(message);
+    console.error(error);
+  }
+
   async connectedCallback() {
     this.#panel = this.closest(".tree-study");
     this.#panel?.addEventListener("click", this.#onClick, true);
     const generation = ++this.#generation;
+    if (revealTree) {
+      progress.textContent = "Drawing the tree and navigation diagram…";
+      requestAnimationFrame(() => {
+        if (!revealTree || generation !== this.#generation || !this.isConnected) return;
+        revealTree = false;
+        this.scrollIntoView({block:"center"});
+      });
+    }
     try {
       const { mount } = await import(/* @vite-ignore */ new URL("tree.js", document.baseURI).href);
       if (generation !== this.#generation) return;
@@ -99,15 +142,10 @@ class HazelTree extends HTMLElement {
         this.#observer.observe(use, {attributes:true, attributeFilter:["data-livelit-revision"]});
       }
       this.#install();
-      if (revealTree) {
-        revealTree = false;
-        requestAnimationFrame(() => this.scrollIntoView({ block: "center" }));
-      }
       this.attributeChangedCallback();
     } catch (error) {
       if (generation !== this.#generation) return;
-      this.shadowRoot.textContent = "Tree unavailable. Check WebGL 2 support.";
-      console.error(error);
+      this.#failed(error);
     }
   }
 
