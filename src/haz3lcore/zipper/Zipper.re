@@ -11,6 +11,7 @@ let init: unit => t = () => {
   },
   caret: Outer,
   refractors: Refractor.init,
+  inserted: [],
 };
 
 let zip = (z: t): Segment.t =>
@@ -28,6 +29,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   },
   caret: Outer,
   refractors: Refractor.init,
+  inserted: [],
 };
 
 /* caret-to-start via a single structural rebuild: preserves refractors and
@@ -35,6 +37,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
 let caret_to_start = (z: t): t => {
   ...unzip(~direction=Left, zip(z)),
   refractors: z.refractors,
+  inserted: z.inserted,
 };
 
 /* During completion and regrouting a protected operand hole must count

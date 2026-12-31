@@ -77,6 +77,7 @@ module Update = {
     | Reparse
     | Buffer(_)
     | Paste(_)
+    | ToggleExplicables
     | Copy
     | Cut
     | Move(_)
@@ -101,6 +102,7 @@ module Update = {
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
     | Introduce
+    | ToggleExplicables
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
@@ -158,6 +160,7 @@ module Update = {
              | Put_down
              | Buffer(Set(_) | Accept | Clear)
              | Paste(_)
+             | ToggleExplicables
              | Copy
              | Cut
              | Reparse

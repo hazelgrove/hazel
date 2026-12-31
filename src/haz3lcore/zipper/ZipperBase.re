@@ -18,6 +18,8 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
+  [@sexp.default []] [@sexp_drop_default.sexp] [@yojson.default []]
+  inserted: list(Inserted.t),
 };
 
 let update_refractors = (z: t, f: Refractor.t => Refractor.t): t => {

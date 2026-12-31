@@ -191,7 +191,7 @@ module Update = {
         ...state,
         zipper,
       },
-      syntax,
+      syntax: a == ToggleExplicables ? CachedSyntax.mark_old(syntax) : syntax,
       pending_edit: Action.is_edit(a),
     };
   };

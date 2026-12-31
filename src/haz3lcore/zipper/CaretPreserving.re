@@ -234,6 +234,7 @@ let try_transform =
   let z = {
     ...z,
     refractors,
+    inserted: before.inserted,
   };
 
   let reposition = () =>

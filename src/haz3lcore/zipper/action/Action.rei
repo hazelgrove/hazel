@@ -122,6 +122,7 @@ type t =
   | Reparse
   | Buffer(buffer)
   | Paste(paste)
+  | ToggleExplicables
   | Copy
   | Cut
   | Project(project)

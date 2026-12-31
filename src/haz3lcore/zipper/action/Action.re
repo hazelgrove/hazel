@@ -171,6 +171,7 @@ type t =
   | Reparse
   | Buffer(buffer)
   | Paste(paste)
+  | ToggleExplicables
   | Copy
   | Cut
   | Project(project)
@@ -236,6 +237,7 @@ let is_edit: t => bool =
   | AdjustIndent(_, _)
   | Structural(_)
   | ToggleLineComment => true
+  | ToggleExplicables
   | Copy
   | Move(_)
   | Select(_)
@@ -263,6 +265,7 @@ let is_edit: t => bool =
  * model_step drops a SetModel that leaves the model the same for history. */
 let is_historic: t => bool =
   fun
+  | ToggleExplicables
   | Copy
   | Move(_)
   | Select(_)
@@ -318,6 +321,7 @@ let should_animate: t => bool =
   | Put_down
   | ApplyCompletion(_)
   | Buffer(Accept | Clear | Set(_))
+  | ToggleExplicables
   | Copy
   | Move(_)
   | Structural(_)
