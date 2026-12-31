@@ -581,6 +581,150 @@ let signature_name_marks = {
   );
 };
 
+/* Grow two types around a single disagreement. Keep the two names
+   for each binder together so a shared leaf can use either spelling. */
+let misfit_case = {
+  open QCheck.Gen;
+  let f = Printf.sprintf;
+  let rec shape = (scope, depth, rs) => {
+    let sub = shape(scope, depth - 1);
+    let (x, y) = oneof_list([("String", "String"), ...scope], rs);
+    let wrap = (kind, left, right) => {
+      let (a, b, _) = sub(rs);
+      (left(a), right(b), kind);
+    };
+    let both = (kind, put) => wrap(kind, put, put);
+    let bind = (kind, put) => {
+      let x = f("a%d", depth);
+      let y = int_bound(3, rs) > 0 ? f("b%d", depth) : x;
+      let (a, b, _) = shape([(x, y), ...scope], depth - 1, rs);
+      (put(x, a), put(y, b), kind);
+    };
+    if (depth == 0) {
+      /* Exercise renaming even when the only binder is outside several
+         layers of the disagreement. */
+      let expected =
+        switch (scope) {
+        | [] => "Int"
+        | [_, ..._] => fst(oneof_list(scope, rs))
+        };
+      (expected, "Bool", "leaf");
+    } else {
+      switch (int_bound(8, rs)) {
+      | 0 => both("list", f("[%s]"))
+      | 1 =>
+        let arrow =
+          bool(rs)
+            ? ((x, a) => f("(%s -> %s)", x, a))
+            : ((x, a) => f("(%s -> %s)", a, x));
+        wrap("arrow", arrow(x), arrow(y));
+      | 2 => wrap("tuple", f("(a=%s, b=%s)", x), f("(a=%s, b=%s)", y))
+      | 3 =>
+        wrap(
+          "sum",
+          a => f("(+ A(%s) + B(%s))", a, x),
+          f("(+ B(%s) + A(%s))", y),
+        )
+      | 4 => bind("poly", (v, a) => f("(poly %s -> (%s, %s))", v, v, a))
+      | 5 =>
+        bind("rec", (v, a) => f("(rec %s -> (+ N + C(%s, %s)))", v, a, v))
+      | 6 =>
+        let (left, right) =
+          oneof_list(
+            [
+              ("Ign(Int, %s)", "Ign(String, %s)"),
+              ("Ign((Int, Int), %s)", "Ign((x=Int, Int), %s)"),
+              ("First(%s, Int)", "First(%s, String)"),
+              ("Curried(Int)(%s)", "Curried(String)(%s)"),
+            ],
+            rs,
+          );
+        let put = (s, t) =>
+          String.substr_replace_all(s, ~pattern="%s", ~with_=t);
+        wrap("phantom", put(left), put(right));
+      | 7 => both("application", f("Box(%s)"))
+      /* The final choice puts parentheses around the disagreement. */
+      | _ => both("parens", f("(%s)"))
+      };
+    };
+  };
+  rs => {
+    let (ana, ann, kind) = shape([], int_range(1, 3, rs), rs);
+    let pattern = bool(rs);
+    let source =
+      "type Box(t) = (v=t) in type Ign(a, b) = b in type First(a, b) = a in type Curried(a) = abs b -> b in "
+      ++ (
+        pattern
+          ? f("let (p : %s) : %s = ? in p", ann, ana)
+          : f("let p : %s = (? : %s) in p", ana, ann)
+      );
+    (source, kind, pattern);
+  };
+};
+
+/* Only the changed Bool leaf has an error, and its expected type is
+   inconsistent with Bool and uses names in scope at that leaf. */
+let misfit_marks_the_changed_leaf = src => {
+  let info =
+    statics_unchecked(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
+  switch (marked(info)) {
+  | [
+      InfoTyp({
+        user_term: { term: Atom(Bool), _ },
+        ctx,
+        marks:
+          [
+            ExpectationMismatch({
+              ana,
+              syn: { term: Atom(Bool), _ } as syn,
+              _,
+            }),
+          ],
+        _,
+      }),
+    ] =>
+    !Typ.is_consistent(ctx, ana, syn)
+    && List.for_all(Typ.free_vars(ana), ~f=v =>
+         Option.is_some(Ctx.lookup_tvar(ctx, v))
+       )
+  /* Missing, extra and misplaced marks all violate the same law. */
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "expected one mismatch at Bool, got %s",
+      String.concat(~sep=", ", messages(info)),
+    )
+  };
+};
+
+let misfit_ascription_marks = {
+  let (aims, count) =
+    coverage([
+      "list",
+      "arrow",
+      "tuple",
+      "sum",
+      "poly",
+      "rec",
+      "phantom",
+      "application",
+      "parens",
+      "expression",
+      "pattern",
+    ]);
+  QuickAndSlow.law(
+    ~quick=16,
+    ~count=1000,
+    ~aims,
+    "only the changed leaf of an annotation has a mismatch",
+    QCheck.make(~print=((src, _, _)) => src, misfit_case),
+    ((src, kind, pattern)) => {
+      count(kind);
+      count(pattern ? "pattern" : "expression");
+      misfit_marks_the_changed_leaf(src);
+    },
+  );
+};
+
 /* Any pattern but a bare variable is no name of a theorem. The error stands on
    the whole of it, whatever errors its parts have. */
 let theorem_name_marks = {
@@ -611,5 +755,9 @@ let theorem_name_marks = {
 
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
+  type_marks
+  @ token_marks
+  @ signature_name_marks
+  @ theorem_name_marks
+  @ misfit_ascription_marks,
 );

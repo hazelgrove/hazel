@@ -65,9 +65,110 @@ let test_matches = (name, type_testable, request, term, unboxed) =>
     },
   );
 
+/* Each way to use a constructor of each arity, read by a pattern of the same
+   name and of another. */
+let constructor_cases =
+  List.cartesian_product(
+    ["A", "B"],
+    [
+      `Nullary,
+      `Nullary_applied,
+      `Arrow,
+      `Arrow_ascribed,
+      `Arrow_applied,
+      `Poly,
+      `Poly_ascribed,
+      `Poly_applied,
+    ],
+  );
+let name = "A";
+let arg = F.Exp.int(7);
+
+let constructor_use = shape => {
+  open F;
+  let sum = payload =>
+    Typ.sum([
+      ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, payload),
+      ConstructorMap.Variant("Other", ConstructorMap.empty_variant_ann, None),
+    ]);
+  let ty =
+    switch (shape) {
+    | `Nullary
+    | `Nullary_applied => sum(None)
+    | `Arrow
+    | `Arrow_ascribed
+    | `Arrow_applied => Typ.arrow(Typ.int(), sum(Some(Typ.int())))
+    | `Poly
+    | `Poly_ascribed
+    | `Poly_applied => Typ.poly(TPat.var("a"), sum(None))
+    };
+  let ctor = Exp.constructor(name, Some(Some(ty)));
+  switch (shape) {
+  | `Nullary
+  | `Arrow
+  | `Poly => ctor
+  | `Arrow_ascribed
+  | `Poly_ascribed => Exp.asc(ctor, ty)
+  | `Nullary_applied
+  | `Poly_applied
+  | `Arrow_applied => Exp.ap(Forward, ctor, arg)
+  };
+};
+
+/* A constructor exposes exactly its declared data to patterns and to Variant. */
+let agrees_with_arity = ((pat, shape)) => {
+  open Unboxing;
+  let expr = constructor_use(shape);
+  let same = String.equal(name, pat);
+  let expect = (bare, applied, variant, finished) =>
+    Poly.equal(unbox(SumNoArg(pat), expr), bare)
+    && equal_unboxed(Exp.fast_equal, unbox(SumWithArg(pat), expr), applied)
+    && equal_unboxed(
+         ((x, a), (y, b)) =>
+           String.equal(x, y) && Option.equal(Exp.fast_equal, a, b),
+         unbox(Variant, expr),
+         variant,
+       )
+    && Bool.equal(Ascriptions.is_finished(expr), finished)
+    && Bool.equal(ValueChecker.is_value(expr), finished);
+  switch (shape) {
+  | `Nullary =>
+    expect(
+      same ? Matches() : DoesNotMatch,
+      DoesNotMatch,
+      Matches((name, None)),
+      true,
+    )
+  | `Arrow_applied =>
+    expect(
+      DoesNotMatch,
+      same ? Matches(arg) : DoesNotMatch,
+      Matches((name, Some(arg))),
+      true,
+    )
+  | `Nullary_applied
+  | `Poly_applied => expect(IndetMatch, IndetMatch, IndetMatch, false)
+  | `Arrow
+  | `Poly
+  | `Arrow_ascribed
+  | `Poly_ascribed => expect(DoesNotMatch, DoesNotMatch, IndetMatch, true)
+  };
+};
+
+let arity_law =
+  test_case(
+    "unboxing a constructor agrees with its arity and cast", `Quick, () =>
+    List.iter(
+      constructor_cases,
+      ~f=((pat, shape) as case) => {
+        let shown = pat ++ " reads " ++ Exp.show(constructor_use(shape));
+        check(bool, shown, true, agrees_with_arity(case));
+      },
+    )
+  );
+
 open IdTagged.FreshGrammar;
-let tests = (
-  "Unboxing",
+let examples =
   Unboxing.(
     Exp.[
       // ListLit requests
@@ -307,5 +408,5 @@ let tests = (
         },
       ),
     ]
-  ),
-);
+  );
+let tests = ("Unboxing", [arity_law, ...examples]);

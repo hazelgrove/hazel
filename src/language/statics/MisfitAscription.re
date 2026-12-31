@@ -172,15 +172,33 @@ let rec misfits =
        of one type function can fail to fit by them. */
     let in_application = ann => {
       let (ann_fn, ann_args) = Typ.head_and_args(ann);
-      let owner = TypeDecl.read(~any_kind=true, ctx, ann_fn);
+      let owner = TypeDecl.read(~any_kind=true, ~known, ctx, ann_fn);
       switch (Typ.called_by_family(ctx, ~owner, ana)) {
       | Some(ana_args)
           when !List.exists(ann_args @ ana_args, ~f=TypDeferral.has_deferral) =>
         let go = (ann, ana) =>
           misfits(~any_kind=true, ~known, ctx, ~ann, ~ana);
         let slots = List.concat_map(~f=TypDeferral.slots);
-        switch (List.map2(slots(ann_args), slots(ana_args), ~f=go)) {
-        | Ok(parts) => within_parts([go(ann_fn, owner), ...parts])
+        /* Only parameters used by the family can explain a mismatch.
+           Like head_and_args, uses_of_parameters lists them in call order. */
+        let s = Definition.scope(ctx);
+        let uses =
+          Definition.uses_of_parameters(
+            s,
+            ~params=0,
+            ~entry=[],
+            Definition.of_typ(s, owner),
+          );
+        let check = (i, (ann, expected)) =>
+          switch (List.nth(uses, i)) {
+          | Some(Idle) => None
+          /* No declared parameter to rule it out, or the family needs it. */
+          | None
+          | Some(Compatible | Exact) => go(ann, expected)
+          };
+        switch (List.zip(slots(ann_args), slots(ana_args))) {
+        | Ok(pairs) =>
+          within_parts([go(ann_fn, owner), ...List.mapi(pairs, ~f=check)])
         | Unequal_lengths => None
         };
       | Some(_)
