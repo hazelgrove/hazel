@@ -1,7 +1,8 @@
 # Which changes would pass the quick tests?
 
-From a trusted checkout with Steve, Node, npm and the `hazel-js-upgrade` switch,
-run this on a PR branch (or use the merge's first parent and merge commit).
+With Steve and [Hazel's build dependencies](../README.md#building-hazel),
+run this in a trusted checkout on a PR branch (or use the merge's first
+parent and merge commit). The tool uses the active opam switch.
 
 ```sh
 steve build --cpu 4 --mem 6 -- scripts/changed_lines.py \

@@ -17,9 +17,6 @@ import time
 from coverage_diff import changed_hunks
 
 
-OPAM = ["opam", "exec", "--switch=hazel-js-upgrade", "--"]
-
-
 def run(*args, **kw):
     return subprocess.run(args, check=True, **kw)
 
@@ -255,12 +252,12 @@ def hook_tests():
 def build(hunks, seed):
     for name, package in [("mutaml", "mutaml.0.4"), ("random", "stdlib-random.1.2.0"),
                           ("yojson", "ppx_deriving_yojson.3.10.0")]:
-        run("opam", "source", "--switch=hazel-js-upgrade", package, "--dir=vendortrial/" + name)
+        run("opam", "source", package, "--dir=vendortrial/" + name)
     with open("dune", "a") as f:
         f.write("\n(vendored_dirs vendortrial)\n")
     instrument(hunks, seed)
     hook_tests()
-    dune = [*OPAM, "dune", "build", "--root", ".", "--sandbox=none", "-j", "4"]
+    dune = ["opam", "exec", "--", "dune", "build", "--root", ".", "--sandbox=none", "-j", "4"]
     run(*dune, "@check")
     run(*dune, "test/haz3ltest.bc.js", "test/idb_stub.js")
 
@@ -478,6 +475,8 @@ def main():
                       npm_config_cache=str(tmp / "npm"))
     start = time.monotonic()
     original = Path.cwd()
+    # Resolve a directory-local switch before leaving the checkout.
+    os.environ["OPAMSWITCH"] = subprocess.check_output(["opam", "switch", "show"], text=True).strip()
     clone = Path(tempfile.mkdtemp(prefix="changed-lines-", dir=tmp))
     print(f"Review clone {clone}", file=sys.stderr)
     try:
