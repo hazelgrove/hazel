@@ -578,11 +578,53 @@ test_case("edit and run the last line",`Slow,page),
 test_case("reuse and edit 1000 lets",`Slow,reuse(1000)),
 ] @ comparisons);
 
+let depth = () => {
+  let statics = z => {
+    let editor = Editor.Model.mk(~root=Exp,z);
+    Web.CodeWithStatics.Update.calculate(
+      ~settings=CoreSettings.on, ~is_dynamic_term=false, ~is_edited=true,
+      ~stitch=Fn.id, ~dynamics=Dynamics.Map.empty,Web.CodeWithStatics.Model.mk(editor)
+    ).statics;
+  };
+  let body = Fn.apply_n_times(~n=1500,e=>F.Exp.bin_op(Int(Plus),e,F.Exp.int(1)),F.Exp.int(0));
+  let fn=F.Exp.fn(F.Pat.var("x"),body,None,None);
+  switch(WorkerServer.evaluate_sync({expr:fn,eval_info_map:EvalInfo.empty,prev:IncrEval.empty})){
+    | Error(NestedTooDeeply(Evaluation))=>()
+    | Error(_) | Ok(_) =>fail("expected depth failure in the worker")
+  };
+  let text=String.concat(~sep="+",List.init(1500,~f=_=>"1"));
+  let z=PersistentZipper.parse_text(~source="depth",~root=Exp,text) |> Option.value_exn;
+  check(string,"preserves the program",text,print(Zipper.zip(z)));
+  let deep=statics(z);
+  let statics = text=>statics(EditorWork.zipper_of(text));
+  let calculate = (~queue_worker=None,st,model) =>
+    Web.EvalResult.Update.calculate(~settings=CoreSettings.on,~queue_worker,~is_edited=true,st,model);
+  let shown = (model:Web.EvalResult.Model.t) => Util.Calc.get_value(model.result);
+  let stage = (expected,model) =>
+    switch(shown(model)){
+    | ResultFail(NestedTooDeeply(stage)) =>
+      check(string,"reported stage",ProgramResult.depth_message(expected),ProgramResult.depth_message(stage))
+    | _=>fail("no depth message")
+    };
+  let failed = calculate(deep,Web.EvalResult.Model.init);
+  stage(Checking,failed);
+  let value=(expected,model)=>switch(shown(model)){
+    | ResultOk({result,_}) => check_true("shallow program ran",Equality.syntactic.exp(result,F.Exp.int(expected)))
+    | _=>fail("evaluation did not resume")
+    };
+  let short=calculate(statics("2"),failed);
+  value(2,short);
+  let request=statics("3");
+  let failed=calculate(~queue_worker=Some(_=>raise(Stack_overflow)),request,short);
+  stage(Evaluation,failed);
+  stage(Evaluation,calculate(~queue_worker=Some(_=>fail("retried the same program")),request,failed));
+  value(4,calculate(statics("4"),failed));
+};
 let () =
   Alcotest.run(
     "Small stack",
     [
-      tests,worker,
+      tests,worker,("Depth",[test_case("recover after checking and evaluation",`Slow,depth)]),
       Test_LongSegments.tests,
       ("Long prints", [Test_ExpToSegment.strip_long]),
     ],
