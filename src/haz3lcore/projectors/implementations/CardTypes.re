@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type suit =
   | UnknownS
   | Hearts
@@ -8,7 +8,7 @@ type suit =
   | Clubs
   | Spades;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type rank =
   | UnknownR
   | Ace
@@ -25,39 +25,39 @@ type rank =
   | Queen
   | King;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type card = (suit, rank);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hand = list(card);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sort =
   | Exp
   | Pat;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type collection =
   | Card(card)
   | Hand(hand);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = (sort, collection);
 
 let sort_of = (sort: Sort.t): sort =>
   switch (sort) {
   | Sort.Exp => Exp
   | Sort.Pat => Pat
-  /* Card only initialises on expressions and patterns (CardSyntax), so no
-     other sort reaches here. */
-  | Sort.Drv(_)
-  | Sort.Any
-  | Sort.Typ
-  | Sort.TPat
-  | Sort.Rul
-  | Sort.Mod
-  | Sort.Sig
-  | Sort.MPat => Exp
+  | Drv(_)
+  | Any
+  | Typ
+  | TPat
+  | Rul
+  | Mod
+  | Sig
+  | Hyp
+  | MPat
+  | Label => Exp
   };
 
 let to_sort = (sort: sort): Sort.t =>

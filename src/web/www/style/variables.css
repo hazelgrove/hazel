@@ -59,6 +59,7 @@
      never reach the TOP LEVEL UI below, despite the larger numbers. */
   --proof-step-raised-z: calc(var(--projector-overlay-z) + 1);
   --proof-step-panel-z: calc(var(--projector-overlay-z) + 2);
+  --proof-step-popup-z: calc(var(--projector-overlay-z) + 3);
 
   /* TOP LEVEL UI */
   --context-menu-z: 30; /* must be over num-samples badge */

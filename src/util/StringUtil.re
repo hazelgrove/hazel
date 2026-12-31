@@ -55,40 +55,29 @@ let replace = Js_of_ocaml.Regexp.global_replace;
 
 let search = Js_of_ocaml.Regexp.search;
 
-let plain_split: (string, string) => list(string) =
-  (str, sep) =>
-    Js_of_ocaml.Regexp.split(Js_of_ocaml.Regexp.regexp_string(sep), str);
-
-let plain_match: (string, string) => bool =
-  regexp => match(Js_of_ocaml.Regexp.regexp(regexp));
-
-let plain_replace: (string, string, string) => string =
-  regexp => replace(Js_of_ocaml.Regexp.regexp(regexp));
+let plain_split: (string, string) => list(string) = (str, sep) =>
+  Js_of_ocaml.Regexp.split(Js_of_ocaml.Regexp.regexp_string(sep), str);
 
 /* a LITERAL substring search: the needle is quoted, not compiled as a
    pattern — the insert tools search for the code they were given, and
    `let count : [Monster] -> Int =` as a regexp is a syntax error */
-let plain_search: (string, string, int) => int =
-  (needle, str, idx) =>
-    switch (search(Js_of_ocaml.Regexp.regexp_string(needle), str, idx)) {
-    | Some((idx, _)) => idx
-    | None => (-1)
-    };
-
-let to_lines = s => String.split(s, ~on='\n');
-
-/* Grapheme clusters per line. For LAYOUT widths use
-   Unicode.Width.columns_of_string, which counts the two columns a wide
-   cluster occupies. */
-let line_widths = (s: string): list(int) =>
-  s |> to_lines |> List.map(~f=Unicode.length);
-
-let max_line_width = (s: string): int =>
-  s |> line_widths |> List.fold_left(~f=max, ~init=0);
+let plain_search: (string, string, int) => int = (needle, str, idx) =>
+  switch (search(Js_of_ocaml.Regexp.regexp_string(needle), str, idx)) {
+  | Some((idx, _)) => idx
+  | None => (-1)
+  };
 
 let num_linebreaks = (s: string) => {
   String.count(s, ~f=Char.equal('\n'));
 };
+
+/* The line ends of Windows and of old Macs, as `\n` */
+let unix_linebreaks = (s: string): string =>
+  String.contains(s, '\r')
+    ? s
+      |> replace(regexp("\r\n"), _, "\n")
+      |> replace(regexp("\r"), _, "\n")
+    : s;
 
 let escape_linebreaks: string => string = replace(regexp("\n"), _, "\\n");
 
@@ -97,14 +86,10 @@ let unescape_linebreaks: string => string =
 
 let trim_leading = (s: string): string => {
   s
-  |> replace(regexp("\r\n"), _, "\n")  // Normalize Windows line breaks
-  |> replace(regexp("\r"), _, "\n")  // Normalize old Mac line breaks
+  |> unix_linebreaks
   |> replace(regexp("^[\\t \\r]*"), _, "")  // Leading horizontal WS at start
   |> replace(regexp("\n[\\t \\r]*"), _, "\n"); // After each newline
 };
-
-let split_first = (~on: char, s: string): option((string, string)) =>
-  String.lsplit2(s, ~on);
 
 /* Strip exactly one final newline: the artifact a writer appends (POSIX
    final newline in files; PersistentZipper.persist). All other edge
@@ -120,24 +105,15 @@ let strip_final_newline = (s: string): string => {
   };
 };
 
-let isEmptyOrWhitespace = str => {
-  let trimmed = String.strip(str);
-  String.length(trimmed) == 0;
-};
+let isEmptyOrWhitespace = str => String.is_empty(String.strip(str));
 
-let compress = (s: string): string => {
-  let result =
-    Js_of_ocaml.Js.encodeURIComponent(Js_of_ocaml.Js.string(s))
-    |> Js_of_ocaml.Js.to_string;
-  result;
-};
+let compress = (s: string): string =>
+  Js_of_ocaml.Js.encodeURIComponent(Js_of_ocaml.Js.string(s))
+  |> Js_of_ocaml.Js.to_string;
 
-let decompress = (s: string): string => {
-  let result =
-    Js_of_ocaml.Js.decodeURIComponent(Js_of_ocaml.Js.string(s))
-    |> Js_of_ocaml.Js.to_string;
-  result;
-};
+let decompress = (s: string): string =>
+  Js_of_ocaml.Js.decodeURIComponent(Js_of_ocaml.Js.string(s))
+  |> Js_of_ocaml.Js.to_string;
 
 let sanitize_filename = (s: string): string => {
   replace(regexp("[^a-zA-Z0-9_-]"), s, "");
@@ -163,105 +139,41 @@ let prefixes = (s: string): list(string) => {
   };
 };
 
-let levenshtein_distance = (a: string, b: string): int => {
-  let a_len = String.length(a);
-  let b_len = String.length(b);
+let levenshtein =
+    (~equal: ('a, 'a) => bool, a: array('a), b: array('a)): int => {
+  let a_len = Array.length(a);
+  let b_len = Array.length(b);
   if (a_len == 0) {
     b_len;
   } else if (b_len == 0) {
     a_len;
   } else {
-    let prev = Array.init(b_len + 1, ~f=i => i);
+    let prev = Array.init(b_len + 1, ~f=Fn.id);
     let curr = Array.create(~len=b_len + 1, 0);
     for (i in 1 to a_len) {
       curr[0] = i;
-      let ai = a.[i - 1];
       for (j in 1 to b_len) {
-        let bj = b.[j - 1];
-        let cost =
-          if (Char.equal(ai, bj)) {
-            0;
-          } else {
-            1;
-          };
-        let deletion = prev[j] + 1;
-        let insertion = curr[j - 1] + 1;
-        let substitution = prev[j - 1] + cost;
-        let m =
-          if (deletion < insertion) {
-            deletion;
-          } else {
-            insertion;
-          };
-        curr[j] = (
-          if (m < substitution) {
-            m;
-          } else {
-            substitution;
-          }
-        );
+        let cost = equal(a[i - 1], b[j - 1]) ? 0 : 1;
+        curr[j] = min(min(prev[j] + 1, curr[j - 1] + 1), prev[j - 1] + cost);
       };
-      for (k in 0 to b_len) {
-        prev[k] = curr[k];
-      };
+      Array.blit(
+        ~src=curr,
+        ~src_pos=0,
+        ~dst=prev,
+        ~dst_pos=0,
+        ~len=b_len + 1,
+      );
     };
     prev[b_len];
   };
 };
+
+let levenshtein_distance = (a: string, b: string): int =>
+  levenshtein(~equal=Char.equal, String.to_array(a), String.to_array(b));
 
 /* Compute edit distance between two lists of strings using the Levenshtein algorithm */
-let levenshtein_list_distance = (a: list(string), b: list(string)): int => {
-  let a_len = List.length(a);
-  let b_len = List.length(b);
-  /* Fast-paths */
-  if (a_len == 0) {
-    b_len;
-  } else if (b_len == 0) {
-    a_len;
-  } else {
-    let a_arr = Array.of_list(a);
-    let b_arr = Array.of_list(b);
-    let prev = Array.init(b_len + 1, ~f=i => i);
-    let curr = Array.create(~len=b_len + 1, 0);
-
-    let min3 = (x, y, z) => {
-      let m =
-        if (x < y) {
-          x;
-        } else {
-          y;
-        };
-      if (m < z) {
-        m;
-      } else {
-        z;
-      };
-    };
-
-    for (i in 1 to a_len) {
-      curr[0] = i;
-      let ai = a_arr[i - 1];
-      for (j in 1 to b_len) {
-        let bj = b_arr[j - 1];
-        let cost =
-          if (String.equal(ai, bj)) {
-            0;
-          } else {
-            1;
-          };
-        let deletion = prev[j] + 1;
-        let insertion = curr[j - 1] + 1;
-        let substitution = prev[j - 1] + cost;
-        curr[j] = min3(deletion, insertion, substitution);
-      };
-      /* copy curr into prev for next iteration */
-      for (k in 0 to b_len) {
-        prev[k] = curr[k];
-      };
-    };
-    prev[b_len];
-  };
-};
+let levenshtein_list_distance = (a: list(string), b: list(string)): int =>
+  levenshtein(~equal=String.equal, Array.of_list(a), Array.of_list(b));
 
 // Removes double quotes from string and escapes newlines
 // Update once https://github.com/hazelgrove/hazel/issues/786 is done

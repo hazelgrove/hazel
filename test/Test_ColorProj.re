@@ -9,19 +9,13 @@ module L = ColorProj.Literal;
 
 let literal = testable(L.pp_literal, L.equal_literal);
 
-let parse = (s: string): Language.Exp.t =>
-  switch (Parser.to_term(s, ~root=Language.Sort.Exp)) {
-  | Some(e) => e
-  | None => fail("failed to parse " ++ s)
-  };
-
 let info_of_seg = (syntax: Segment.t): ProjectorBase.info => {
   id: Id.invalid,
   syntax,
   statics: None,
   dynamics: None,
   elaborated: None,
-  utility: ProjectorInfo.utility,
+  utility: ProjectorInfo.utility_shown,
 };
 
 let info_of_text = (s: string): ProjectorBase.info =>
@@ -30,66 +24,14 @@ let info_of_text = (s: string): ProjectorBase.info =>
   | None => fail("failed to parse " ++ s)
   };
 
-let info_of_exp = (e: Language.Exp.t): ProjectorBase.info =>
-  info_of_seg(ProjectorInfo.utility.term_to_seg(~inline=true, Exp(e)));
-
 let term_of_seg = (seg: Segment.t): Language.Exp.t =>
-  switch (ProjectorInfo.utility.seg_to_term(seg)) {
+  switch (ProjectorInfo.utility_shown.seg_to_term(seg)) {
   | Some(Exp(e)) => e
   | _ => fail("segment is not an expression")
   };
 
 let read = (seg: Segment.t): option(L.literal) =>
   L.of_any(Exp(term_of_seg(seg)));
-
-let has_slider = (e: Language.Exp.t): bool => {
-  let found = ref(false);
-  let _ =
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Projector({kind: Slider, _}, _) =>
-            found := true;
-            continue(e);
-          | _ => continue(e)
-          },
-      e,
-    );
-  found^;
-};
-
-/* `Rgb(<slider 1>, 2, 3)`: a slider projector on the first component. */
-let rgb_with_slider = (): Language.Exp.t => {
-  let (module S) = ProjectorInit.to_module(Slider);
-  let first = ref(true);
-  Language.Exp.map_term(
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Atom(Int(_)) when first^ =>
-          first := false;
-          let model =
-            switch (S.init(Exp(e))) {
-            | Some(m) => m
-            | None => fail("slider should init on an int")
-            };
-          {
-            ...e,
-            term:
-              Projector(
-                {
-                  kind: Slider,
-                  model,
-                },
-                e,
-              ),
-          };
-        | _ => continue(e)
-        },
-    parse("Rgb(1, 2, 3)"),
-  );
-};
 
 let writes_through = (text, ()) => {
   let info = info_of_text(text);
@@ -113,14 +55,13 @@ let writes_through = (text, ()) => {
   );
 };
 
+let slider_info = () =>
+  Test_ProjectorEdits.parse("Rgb(^^slider(1),(2),((3)))")
+  |> Zipper.unselect_and_zip
+  |> info_of_seg;
+
 let slider_component = () => {
-  let info = info_of_exp(rgb_with_slider());
-  check(
-    bool,
-    "fixture has a slider",
-    true,
-    has_slider(term_of_seg(info.syntax)),
-  );
+  let info = slider_info();
   check(
     option(literal),
     "reads through the slider",
@@ -135,11 +76,15 @@ let slider_component = () => {
     read(same_kind),
   );
   check(
-    bool,
-    "same-kind write keeps the slider",
-    true,
-    has_slider(term_of_seg(same_kind)),
+    string,
+    "same-kind write keeps each wrapper in place",
+    "Rgb(^^slider(10), (20), ((30)))",
+    Printer.of_segment(same_kind),
   );
+};
+
+let convert_slider = () => {
+  let info = slider_info();
   let other_kind = L.put(info, LOklch(50., 0.1, 120.));
   check(
     option(literal),
@@ -147,6 +92,58 @@ let slider_component = () => {
     Some(L.LOklch(50., 0.1, 120.)),
     read(other_kind),
   );
+  check(
+    string,
+    "conversion writes bare channels",
+    "Oklch(50.0, 0.1, 120.0)",
+    Printer.of_segment(other_kind),
+  );
+};
+
+/* Generate nested wrappers at the application, tuple and channels. */
+let wrapped_colors = {
+  let wrap = (n, s) => String.make(n, '(') ++ s ++ String.make(n, ')');
+  QCheck.make(
+    ~print=Fun.id,
+    QCheck.Gen.(
+      map(
+        ((rgb, a, b, (c, d, e))) => {
+          let (name, x, y, z) =
+            rgb ? ("Rgb", "1", "2", "3") : ("Oklch", "40.0", "0.2", "60.0");
+          wrap(
+            a,
+            name
+            ++ wrap(
+                 b,
+                 wrap(c, x) ++ "," ++ wrap(d, y) ++ "," ++ wrap(e, z),
+               ),
+          );
+        },
+        quad(
+          bool,
+          int_range(1, 3),
+          int_range(1, 3),
+          triple(int_bound(3), int_bound(3), int_bound(3)),
+        ),
+      )
+    ),
+  );
+};
+
+/* Reading a wrapped color after a pick returns exactly the chosen channels. */
+let read_after_pick = text => {
+  let info = info_of_text(text);
+  Option.is_some(read(info.syntax))
+  && List.for_all(
+       ~f=
+         chosen =>
+           Option.equal(
+             L.equal_literal,
+             Some(chosen),
+             read(L.put(info, chosen)),
+           ),
+       [L.LRgb(11, 22, 33), L.LOklch(30., 0.25, 100.)],
+     );
 };
 
 let tests = [
@@ -170,6 +167,14 @@ let tests = [
         writes_through("Rgb((1), 2, 3)"),
       ),
       test_case("slider on a component", `Quick, slider_component),
-    ],
+      test_case("conversion drops channel wrappers", `Quick, convert_slider),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=8,
+        ~count=80,
+        "read after pick",
+        wrapped_colors,
+        read_after_pick,
+      ),
   ),
 ];

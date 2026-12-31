@@ -10,99 +10,21 @@ module C = Language.BuiltinsADT.Color;
 module Literal = {
   /* In the literal's own units: bytes stay bytes, so reading an `Rgb` does not
      lose a step through OKLCH before anything is touched. */
-  [@deriving (show({with_path: false}), eq)]
+  [@deriving (show({ with_path: false }), eq)]
   type literal =
     | LOklch(float, float, float)
     | LRgb(int, int, int);
 
-  /* Parens and projectors (a slider on one component, say) can wrap any
-     layer of the literal. Returns the term under them and a function that
-     puts a replacement back under the same wrappers, so reading and writing
-     see through exactly the same chain. The wrappers are those of
-     `Exp.strip_wrappers` (not `Asc`), listed in full so a new one has to be
-     decided on here too. */
-  let rec through_wrappers =
-          (e: Language.Exp.t)
-          : (Language.Exp.t, Language.Exp.t => Language.Exp.t) =>
-    switch (e.term) {
-    | Parens(inner) =>
-      let (core, rewrap) = through_wrappers(inner);
-      (
-        core,
-        (
-          c => {
-            ...e,
-            term: Parens(rewrap(c)),
-          }
-        ),
-      );
-    | Projector(data, inner) =>
-      let (core, rewrap) = through_wrappers(inner);
-      (
-        core,
-        (
-          c => {
-            ...e,
-            term: Projector(data, rewrap(c)),
-          }
-        ),
-      );
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Module(_)
-    | ModuleExp(_) => (e, Fun.id)
-    };
-
   let byte_of = (v): option(int) => Bigint.to_int(v);
 
-  let same_kind = (a: literal, b: literal): bool =>
-    switch (a, b) {
-    | (LOklch(_), LOklch(_))
-    | (LRgb(_), LRgb(_)) => true
-    | (LOklch(_), LRgb(_))
-    | (LRgb(_), LOklch(_)) => false
-    };
+  type form =
+    | AsOklch
+    | AsRgb;
+
+  let form_of_literal =
+    fun
+    | LOklch(_) => AsOklch
+    | LRgb(_) => AsRgb;
 
   /* The literal `e` holds, and how to write another in its place. Same kind
      rewrites only the three leaves, under their wrappers, so every id and any
@@ -114,16 +36,19 @@ module Literal = {
      tuple and the whole literal are kept either way. */
   let decompose =
       (e: Language.Exp.t): option((literal, literal => Language.Exp.t)) => {
-    let (ap, rewrap_ap) = through_wrappers(e);
+    let (ap, rewrap_ap) = Language.Exp.split_wrappers(e);
     switch (ap.term) {
     | Ap(Forward, ctr, arg) =>
-      let (ctr_core, rewrap_ctr) = through_wrappers(ctr);
-      let (tup, rewrap_tup) = through_wrappers(arg);
+      let (ctr_core, rewrap_ctr) = Language.Exp.split_wrappers(ctr);
+      let (tup, rewrap_tup) = Language.Exp.split_wrappers(arg);
       switch (ctr_core.term, tup.term) {
-      | (Constructor(name, _), Tuple([e1, e2, e3])) =>
-        let (a1, rewrap1) = through_wrappers(e1);
-        let (a2, rewrap2) = through_wrappers(e2);
-        let (a3, rewrap3) = through_wrappers(e3);
+      | (
+          Constructor(name, _),
+          Tuple([Unlabeled(e1), Unlabeled(e2), Unlabeled(e3)]),
+        ) =>
+        let (a1, rewrap1) = Language.Exp.split_wrappers(e1);
+        let (a2, rewrap2) = Language.Exp.split_wrappers(e2);
+        let (a3, rewrap3) = Language.Exp.split_wrappers(e3);
         let current =
           switch (name, a1.term, a2.term, a3.term) {
           | ("Oklch", Atom(Float(l)), Atom(Float(c)), Atom(Float(h))) =>
@@ -136,7 +61,8 @@ module Literal = {
           | _ => None
           };
         let write = (current: literal, l: literal): Language.Exp.t => {
-          let kept = same_kind(current, l);
+          let kept =
+            Poly.equal(form_of_literal(current), form_of_literal(l));
           let (name, v1, v2, v3) =
             switch (l) {
             | LOklch(l, c, h) =>
@@ -168,9 +94,9 @@ module Literal = {
                   ...tup,
                   term:
                     Tuple([
-                      set(a1, rewrap1, v1),
-                      set(a2, rewrap2, v2),
-                      set(a3, rewrap3, v3),
+                      Unlabeled(set(a1, rewrap1, v1)),
+                      Unlabeled(set(a2, rewrap2, v2)),
+                      Unlabeled(set(a3, rewrap3, v3)),
                     ]),
                 }),
               ),
@@ -194,6 +120,8 @@ module Literal = {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Label(_)
+    | Hyp(_)
     | Any(_) => None
     };
 
@@ -212,6 +140,8 @@ module Literal = {
         | (
             Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
             MPat(_) |
+            Label(_) |
+            Hyp(_) |
             Any(_)
           ) as other => other,
         info.syntax,
@@ -240,14 +170,7 @@ module Literal = {
    canvas: each plane is one or two CSS gradients, so the browser interpolates
    and there is nothing to redraw imperatively. */
 module M: Projector = {
-  /* Read off the term, not held in the model, so the lit tab and the
-     constructor on screen cannot disagree. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type form =
-    | AsOklch
-    | AsRgb;
-
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type target =
     | Plane /* Oklch: lightness x chroma.  Rgb: saturation x value */
     | Hue;
@@ -256,12 +179,12 @@ module M: Projector = {
      because that is what a saturation x value square addresses: drag value to
      the floor and the hue must still be there on the way back up, which is
      what `C.hsv_of_rgb`'s `~like` preserves. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type components =
     | Lch(float, float, float) /* l 0..100, chroma, hue 0..360 */
     | Hsv(float, float, float); /* hue 0..360, s 0..1, v 0..1 */
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = {
     open_: bool,
     /* Feedback only; the syntax is written once, on pointerup, so a drag is
@@ -275,7 +198,7 @@ module M: Projector = {
     dragging: bool,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Toggle
     | Set(target, float, float)
@@ -318,14 +241,11 @@ module M: Projector = {
 
   open Literal;
 
-  let form_of_literal =
-    fun
-    | LOklch(_) => AsOklch
-    | LRgb(_) => AsRgb;
-
   let literal_of_info = (info: info): literal =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(of_any)
+      info.syntax
+      |> info.utility.seg_to_term
+      |> Option.bind(~f=Literal.of_any)
     ) {
     | Some(t) => t
     | None => failwith("Color: Get: not an Oklch or Rgb literal")
@@ -333,17 +253,16 @@ module M: Projector = {
 
   let form_of_info = (info: info): form =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(of_any)
+      info.syntax
+      |> info.utility.seg_to_term
+      |> Option.bind(~f=Literal.of_any)
     ) {
     | Some(l) => form_of_literal(l)
     | None => AsOklch
     };
 
   let init = (any: Language.Any.t) =>
-    switch (of_any(any)) {
-    | Some(_) => Some(init_model)
-    | None => None
-    };
+    Option.map(Literal.of_any(any), ~f=_ => init_model);
 
   /* --- moving between the two representations --- */
 
@@ -442,10 +361,7 @@ module M: Projector = {
         | _ => None
         };
       | None =>
-        switch (C.rgb_of_css(s)) {
-        | Some((r, g, b)) => Some(LRgb(r, g, b))
-        | None => None
-        }
+        Option.map(C.rgb_of_css(s), ~f=((r, g, b)) => LRgb(r, g, b))
       };
     switch (parsed) {
     | None => None
@@ -467,11 +383,12 @@ module M: Projector = {
     let target = e##.currentTarget |> Js.Opt.get(_, _ => failwith("target"));
     let r = target##getBoundingClientRect;
     let clamp = x => Float.min(1., Float.max(0., x));
-    let w = r##.right -. r##.left;
-    let h = r##.bottom -. r##.top;
+    let (left, top) = (Js.to_float(r##.left), Js.to_float(r##.top));
+    let w = Js.to_float(r##.right) -. left;
+    let h = Js.to_float(r##.bottom) -. top;
     (
-      clamp((float_of_int(e##.clientX) -. r##.left) /. Float.max(1., w)),
-      clamp((float_of_int(e##.clientY) -. r##.top) /. Float.max(1., h)),
+      clamp((Js.to_float(e##.clientX) -. left) /. Float.max(1., w)),
+      clamp((Js.to_float(e##.clientY) -. top) /. Float.max(1., h)),
     );
   };
 
@@ -516,7 +433,7 @@ module M: Projector = {
         }
       : ProjectorCore.Shape.inline(2);
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) => {
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) => {
     let current = showing(model, info);
     let form = form_of_info(info);
     let swatch = (~extra=[], ()) =>
@@ -536,7 +453,7 @@ module M: Projector = {
         Node.div(
           ~attrs=[
             Attr.classes(["cp-closed"]),
-            Attr.on_pointerdown(e =>
+            Attr.on_pointerdown_js_of_ocaml(e =>
               primary(e)
                 ? Effect.Many([local(Toggle), Effect.Stop_propagation])
                 : Effect.Ignore
@@ -583,9 +500,9 @@ module M: Projector = {
           ]);
         };
       let drag_attrs = t => [
-        Attr.on_pointerdown(grab(t)),
-        Attr.on_mousemove(move(t)),
-        Attr.on_pointerup(release(t)),
+        Attr.on_pointerdown_js_of_ocaml(grab(t)),
+        Attr.on_mousemove_js_of_ocaml(move(t)),
+        Attr.on_pointerup_js_of_ocaml(release(t)),
       ];
       let pct = x => Printf.sprintf("%.2f%%", x *. 100.);
       let dot = (~extra=[], style) =>
@@ -705,7 +622,7 @@ module M: Projector = {
           ~attrs=
             [
               Attr.classes(["cp-tab", ...Poly.equal(form, f) ? ["on"] : []]),
-              Attr.on_pointerdown(e =>
+              Attr.on_pointerdown_js_of_ocaml(e =>
                 if (!primary(e)) {
                   Effect.Ignore;
                 } else if (Poly.equal(f, form)) {
@@ -743,7 +660,7 @@ module M: Projector = {
           ~attrs=[
             Attr.classes(["cp-text"]),
             Attr.string_property("value", text_of(form, current)),
-            Attr.on_change((_, v) =>
+            Attr.on_change_js_of_ocaml((_, v) =>
               switch (parse_text(form, v)) {
               | Some(l) => parent(SetSyntax(put(info, l)))
               | None => Effect.Ignore
@@ -751,7 +668,7 @@ module M: Projector = {
             ),
             /* The editor treats keystrokes as edits; the text field needs
                them. */
-            Attr.on_keydown(_ => Effect.Stop_propagation),
+            Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           (),
         );
@@ -765,7 +682,7 @@ module M: Projector = {
                rather than opening the editor's menu on top of it. The closed
                swatch is the opposite -- there the code underneath is what you
                are pointing at. */
-            Attr.on_pointerdown(_ => Effect.Stop_propagation),
+            Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
           ],
           surface
           @ [
@@ -775,7 +692,7 @@ module M: Projector = {
                 Node.div(
                   ~attrs=[
                     Attr.classes(["cp-close"]),
-                    Attr.on_pointerdown(e =>
+                    Attr.on_pointerdown_js_of_ocaml(e =>
                       primary(e)
                         ? Effect.Many([
                             local(Toggle),
