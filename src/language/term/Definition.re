@@ -1853,6 +1853,7 @@ let needs = (s, v: value): list(need) => {
    end. It has no kind, and [on_endless] is told. [on_look]: is told each look. */
 let at_new =
     (
+      ~under_holes=false,
       ~on_endless=() => (),
       ~on_look=(_: seen) => (),
       s,
@@ -1872,11 +1873,14 @@ let at_new =
     | []
     | [_, ..._] =>
       switch (head) {
-      | Abs(Some(_), { id, _ }, _)
-          when List.mem(opened, id, ~equal=Int.equal) =>
+      | Abs(None, _, _) when !under_holes => (n, head)
+      | Abs(_, { id, _ }, _) when List.mem(opened, id, ~equal=Int.equal) =>
         on_endless();
         (n, unknown);
-      | Abs(Some(k), body, env) =>
+      | Abs(arity, body, env) =>
+        /* A binder hole binds no name. For contractivity look through it
+           too, or type F(?) = F takes parameters without end. */
+        let k = Option.value(arity, ~default=0);
         let args = Array.init(k, ~f=i => Unknown_type(New(n + i)));
         go(
           ~opened=[body.id, ...opened],
@@ -1969,10 +1973,13 @@ let is_contractive = (ctx, ty: Typ.t): bool =>
       | None => ()
       };
     ignore(
-      at_new(~on_endless=not_, ~on_look, s, value(s, part, [])): (
-                                                                   int,
-                                                                   head,
-                                                                 ),
+      at_new(
+        ~under_holes=true,
+        ~on_endless=not_,
+        ~on_look,
+        s,
+        value(s, part, []),
+      ): (int, head),
     );
     is_contractive^;
   /* Only a definition comes back to itself. */

@@ -2679,6 +2679,7 @@ let tests = (
     check_type_errors(
       "A type that is only itself at more or fewer arguments is one error",
       [
+        ("{type x(?)=x}", ["Parameterized type alias: TypOnlyItself"]),
         (
           "type X = X(Int) in let x : X ... (a=Int) = ? in x",
           ["Type alias: TypOnlyItself"],
