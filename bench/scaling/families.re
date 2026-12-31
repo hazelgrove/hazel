@@ -1011,6 +1011,18 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Each let sees the same changed read after all the remaining x's. */
+    name: "unchanged reads before a changed member",
+    text: n =>
+      "module M = { let x = 2; let y = 3 } in\n"
+      ++ repeat(n, i => Printf.sprintf("let a%d = M.x in\n", i))
+      ++ "M.y",
+    edit_after: _ => "let y = 3",
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "users of a module",
     text: users_of_a_module,
     edit_after: middle_lit,

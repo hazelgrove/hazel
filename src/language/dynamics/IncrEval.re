@@ -489,8 +489,14 @@ let update_maps_after_binding =
 /* Check a path in the previous program against the current binding.
    Remember common prefixes: missing M.N.x can lead straight to checking
    M.N. The table lives for just this evaluation. */
-type selections =
-  (Environment.t(Exp.t), Exp.t) => option((Id.t, string, Exp.t));
+type selections = {
+  lookup: (Environment.t(Exp.t), Exp.t) => option((Id.t, string, Exp.t)),
+  suffixes:
+    ObjectTable.t(
+      list(CoCtx.entry),
+      (string, Exp.t, option(Id.Map.t(unit))),
+    ),
+};
 
 let selections = (): selections => {
   let table = ObjectTable.create();
@@ -518,38 +524,90 @@ let selections = (): selections => {
         | Rows(_)
         | Unresolved => None
         };
-      | _ => None // Only a Var or Dot can prove a direct path.
+      /* Only a variable followed by dots depends on lookup and selection
+         alone. Other forms can require evaluation of the receiver. */
+      | _ => None
       }
     );
   };
-  lookup;
+  {
+    lookup,
+    suffixes: ObjectTable.create(),
+  };
+};
+
+/* CoCtx.union shares the last list of uses. A let and its body can thus
+   ask about the same suffix, even in different environments. Within this
+   evaluation the previous entries are fixed and a direct path depends
+   only on the value bound to its root. Remember both hits and misses
+   under that name and value. Stop at the first changed use. */
+let check_uses = (~select, ~env, ~name, ~check, uses) => {
+  open OptUtil.Syntax;
+  let* value = Environment.lookup(env, name);
+  let rec walk = (pending, uses) =>
+    switch (uses) {
+    | [] => (pending, Some(Id.Map.empty))
+    | [use, ...rest] =>
+      switch (ObjectTable.find(select.suffixes, uses)) {
+      | Some((x, v, result))
+          when String.equal(x, name) && phys_equal(v, value) => (
+          pending,
+          result,
+        )
+      | None
+      | Some(_) =>
+        switch (check(use)) {
+        | None => (pending, None)
+        | Some(dot) => walk([(uses, dot), ...pending], rest)
+        }
+      }
+    };
+  let (pending, result) = walk([], uses);
+  List.fold(
+    pending,
+    ~init=result,
+    ~f=(tail, (uses, dot)) => {
+      let result =
+        Option.map(tail, ~f=ids => Id.Map.set(ids, ~key=dot, ~data=()));
+      ObjectTable.set(select.suffixes, uses, (name, value, result));
+      result;
+    },
+  );
 };
 
 /* Reject a changed read before comparing and copying the whole term.
    A names-only co-context has no witness for its reads. */
 let unchanged_reads = (~select: selections, ~prev, ~env, dirty) => {
   open OptUtil.Syntax;
-  let check = (name, ids, use: CoCtx.entry) => {
+  let check = (name, use: CoCtx.entry) => {
     let* dot = use.selected_by;
     let* entry = Id.Map.find(prev.entries, dot);
     switch (entry.prev_program_term.term) {
     | Dot(_) =>
-      let* (id, x, v) = select(env, entry.prev_program_term);
-      let+ () =
-        Option.some_if(
-          Id.equal(use.id, id)
-          && String.equal(name, x)
-          && phys_equal(v, entry.value),
-          (),
-        );
-      Id.Map.set(ids, ~key=dot, ~data=());
-    | _ => None // Only a Dot can witness this selection id.
+      let* (id, x, v) = select.lookup(env, entry.prev_program_term);
+      Option.some_if(
+        Id.equal(use.id, id)
+        && String.equal(name, x)
+        && phys_equal(v, entry.value),
+        dot,
+      );
+    /* An edit can leave the id on another expression. Its old value
+       says nothing about which member the dot selected. */
+    | _ => None
     };
   };
   OptUtil.fold_left_opt(
     (ids, (name, uses)) =>
-      List.is_empty(uses)
-        ? None : OptUtil.fold_left_opt(check(name), uses, ids),
+      switch (uses) {
+      | [] => None
+      | [use] =>
+        let+ dot = check(name, use);
+        Id.Map.set(ids, ~key=dot, ~data=());
+      | [_, _, ..._] =>
+        let+ dots =
+          check_uses(~select, ~env, ~name, ~check=check(name), uses);
+        Id.Map.merge_skewed(ids, dots, ~combine=(~key as _, (), ()) => ());
+      },
     dirty,
     Id.Map.empty,
   );
