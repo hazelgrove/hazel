@@ -12,6 +12,7 @@ let coverage_site = info =>
     | Mod(item) =>
       Option.value_map(Mod.binder(item), ~default=`Whole, ~f=binder)
     | Exp({ term: Match(_), _ }) => `Header
+    /* Only these forms identify a smaller repair site. Without one the mark belongs to its owner. */
     | _ => `Whole
     };
   | _ => `Whole
