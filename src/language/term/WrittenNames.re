@@ -907,6 +907,9 @@ let apart =
         };
         let items = List.folding_map(items, ~init=inside, ~f=item(~member));
         outside(member, wrap(Module(items)));
+      /* These read the constructors in them as text. With the declaration
+         of one around it, the projector would have nothing to show. */
+      | Projector({ kind: Card | Color, _ }, _) => e
       | _ => go(e)
       };
     }
