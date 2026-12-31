@@ -131,6 +131,8 @@ let there_and_back = (check, start, i, at) => {
     if (j < 0 || j >= Array.length(at)) {
       switch (attempt(key, start)) {
       | Error(Cant_move) => true
+      /* Only Cant_move signals the edge. Success or any other refusal,
+         including a future one, breaks the movement contract. */
       | _ =>
         QCheck.Test.fail_reportf(
           "%s should stop at the edge",
@@ -338,6 +340,8 @@ let known_faults = {
         check(string, "before", "a", copied_text(z));
         switch (perform_one(Select(Term(Current)), z)) {
         | Error(Cant_select) => ()
+        /* This pins exactly Cant_select. A success or any other failure,
+           including a future one, means the observed fault has changed. */
         | _ => fail("check that the whole word ab is now selected")
         };
       },
