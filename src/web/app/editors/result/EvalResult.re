@@ -299,7 +299,9 @@ module Update = {
      * (during which `result` itself is ResultPending). What an evaluation
      * that an edit cut short has sent is not added: entries hold for each
      * other only when one evaluation made or reused them all. */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
+    let prev_incr =
+      Calc.get_value(settings).incremental_eval
+        ? Calc.get_saved(IncrEval.empty, incr_eval) : IncrEval.empty;
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
