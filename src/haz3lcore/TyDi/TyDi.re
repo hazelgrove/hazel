@@ -34,6 +34,19 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
   | _ => []
   };
 
+/* A witness spells a delimiter. Only ask for a completion of the
+   whole program if one of those spellings could survive the filter.
+   The one-letter gate and the suggestion list share the same answer. */
+let witnesses = (~prefix=?, z) =>
+  lazy(
+    switch (prefix) {
+    | Some(prefix)
+        when !List.exists(Form.delims, ~f=String.is_prefix(~prefix)) =>
+      []
+    | _ => suggest_witnesses(z)
+    }
+  );
+
 /* Check if the expected type is unknown (no type annotation context) */
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
@@ -112,7 +125,7 @@ let label_completion =
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
-let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
+let suggest_with = (~prefix=?, ~witnesses, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
@@ -163,14 +176,14 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       |> List.sort(~compare=TyDiSuggestion.compare);
     if (has_unknown_expectation(ci)) {
       /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(z)
+      Lazy.force(witnesses)
       @ entry_labels
       @ forms
       @ ctx_suggestions
       @ operators;
     } else {
       /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(z)
+      Lazy.force(witnesses)
       @ entry_labels
       @ ctx_suggestions
       @ forms
@@ -178,6 +191,9 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     };
   };
 };
+
+let suggest = (~prefix=?, ci, z) =>
+  suggest_with(~prefix?, ~witnesses=witnesses(~prefix?, z), ci, z);
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -258,6 +274,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
+  let witnesses = witnesses(~prefix=tok_to_left, z);
   let starts_with_typed = ({ content, _ }: TyDiSuggestion.t) =>
     String.is_prefix(content, ~prefix=tok_to_left);
   /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
@@ -266,14 +283,14 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
      expectation_backed below). Where none begins with it, as for the first
      letter of nearly every name, the other suggestions are not computed. */
   let* _ =
-    long_enough || List.exists(suggest_witnesses(z), ~f=starts_with_typed)
+    long_enough || List.exists(Lazy.force(witnesses), ~f=starts_with_typed)
       ? Some() : None;
   /* witness suggestions need no statics — ci is None on exactly the
      states they serve (completion consumed the prefix token) */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
-    | None => suggest_witnesses(z)
+    | Some(ci) => suggest_with(~prefix=tok_to_left, ~witnesses, ci, z)
+    | None => Lazy.force(witnesses)
     };
   let suggestions = List.filter(suggestions, ~f=starts_with_typed);
   /* expectation-backed suggestions bypass the length gate: a 1-char
