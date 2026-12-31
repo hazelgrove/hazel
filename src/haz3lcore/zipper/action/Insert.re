@@ -529,7 +529,8 @@ let merge = (z: t, ~root): option(t) => {
     fun
     | Some(Piece.Tile(t)) =>
       Tile.arity(t) == 1 && Zipper.has_manual(z, t.id)
-    | _ => false;
+    | Some(Secondary(_) | Grout(_) | Projector(_))
+    | None => false;
   let token = Option.bind(~f=Piece.token_of);
   switch (token(left), token(right)) {
   | (Some(l), Some(r))
