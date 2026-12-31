@@ -246,7 +246,9 @@ and form = (scope, ty: Typ.t): form => {
     switch (Ctx.TyVarMap.find(scope.names, x)) {
     | Some((depth, A_param(i))) => Param(scope.depth - depth - 1, i)
     | Some((depth, A_definition(d))) => Again(scope.depth - depth, d)
-    | Some((_, A_value))
+    /* A returned member may be the entire argument. Read its root
+       in the same scope as the root of a longer path. */
+    | Some((_, A_value)) => Type_of(Option.value_exn(path(scope, ty)))
     | None => Name(x)
     }
   | List(ty) => List(here(ty))

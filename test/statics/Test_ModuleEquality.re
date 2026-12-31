@@ -522,13 +522,34 @@ let prop_interchangeable_equality = (~limit=?, { pre, s, t, _ }: typ_pair) => {
   );
 };
 
-/* Law 3g: The result of a function may name its parameter if and only if an equal
-   type without the parameter exists, and s and t agree on it. A module's scope
-   ends nothing: there both are accepted, at one type. */
+/* A call without a path works exactly when the result can do without the
+   parameter. A module's own scope may still leave a hidden name. */
 let prop_interchangeable_escape =
     (~limit=?, { pre, s, t, witness, may_escape, _ }: escape_pair) => {
-  let via_fun = ty =>
-    fmt("%sfun (m : { type U; let u : U }) -> (%s : %s)", pre, witness, ty);
+  let via_fun = ty => {
+    let source =
+      pre
+      ++ fmt(
+           "type Input={type U;let u:U} in fun (x:Input,y:Input) -> (fun (m:Input) -> (%s:%s))(if true then x else y)",
+           witness,
+           ty,
+         );
+    switch (verdict_of(source)) {
+    | Clean(_) when may_escape => ()
+    | Refused([error])
+        when
+          !may_escape
+          && String.is_substring(
+               error,
+               ~substring=Haz3lcore.ErrorPrint.result_path,
+             ) =>
+      ()
+    | Limit => Option.iter(limit, ~f=QuickAndSlow.reach)
+    | Clean(_) => fail_prop("a path is needed", source, "accepted")
+    | Refused(errors) =>
+      fail_prop("a path is needed", source, String.concat(~sep="\n", errors))
+    };
+  };
   let block = ty =>
     fmt(
       "module m : { type U; let u : U } = { type U = Int; let u = 1 } in (%s : %s)",
@@ -547,14 +568,7 @@ let prop_interchangeable_escape =
       block(t),
     );
   };
-  let through_function = () =>
-    if (may_escape) {
-      ignore(accept(~property="escape fun s", ~limit?, via_fun(s)));
-      ignore(accept(~property="escape fun t", ~limit?, via_fun(t)));
-    } else {
-      refuse(~property="escape fun s refused", via_fun(s));
-      refuse(~property="escape fun t refused", via_fun(t));
-    };
+  let through_function = () => List.iter([s, t], ~f=via_fun);
   QuickAndSlow.share(
     ~quick=1,
     ~key=s ++ t,
@@ -2366,7 +2380,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
         may_escape: true,
       },
     ];
-  let must_refuse_cases = [
+  let needs_path_cases = [
     {
       kind: "direct hidden type",
       pre: "type Id(a) = a in ",
@@ -2416,7 +2430,7 @@ let gen_escape_pair: Gen.t(escape_pair) = rs => {
       may_escape: false,
     },
   ];
-  oneof_list(may_escape_cases @ must_refuse_cases, rs);
+  oneof_list(may_escape_cases @ needs_path_cases, rs);
 };
 
 /* Generator of order-independence scenarios: an earlier expression touching
@@ -3283,15 +3297,15 @@ let law_interchangeable = {
 };
 
 let law_escape = {
-  let allowed = QuickAndSlow.aim(~minimum=20, "escaping allowed");
-  let refused = QuickAndSlow.aim(~minimum=20, "escaping refused");
+  let allowed = QuickAndSlow.aim(~minimum=20, "the call needs no path");
+  let refused = QuickAndSlow.aim(~minimum=20, "the call needs a path");
   let limit = QuickAndSlow.aim(~maximum=10, "the comparison stopped");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=200,
     ~parts=4,
     ~aims=[allowed, refused, limit],
-    "a function gives a type that names its parameter iff an equal one does not, and a module's scope ends nothing",
+    "equal results need a path at the same calls and agree outside a module",
     QCheck.make(
       ~print=
         (ep: escape_pair) =>
@@ -3579,6 +3593,29 @@ let call_is_body = (d: Laws.draw) => {
   };
 };
 
+/* In a written type, a member returning the argument names its type at that call. */
+let returned_path = (d: Laws.draw) => {
+  let (member, path) =
+    d.shadow ? ("module M=m", "M") : ("module N={module M=m}", "N.M");
+  let f = fmt("let f=fun (m:%s) -> {%s;let v=m.x} in ", sig0, member);
+  let pre = decl_a0 ++ fmt("module Other:%s=%s in ", sig0, mod0) ++ f;
+  let through = a => fmt("f(%s).%s.T", a, path);
+  let source =
+    pre ++ Laws.by(d, "A", a => fmt("let it:%s=A.x in it", through(a)));
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, "A.T");
+  if (Typ.equal_up_to_aliases(
+        ctx,
+        ty,
+        Laws.Show.read(ctx, through("Other")),
+      )) {
+    fail_prop("returned path", source, "both calls name the same type");
+  };
+  let outside = decl_a0 ++ fmt("let it=(%sf(A).v) in it", f);
+  let (ctx, ty) = Laws.at_it(Laws.clean(outside));
+  Laws.reads(outside, ctx, ty, "A.T");
+};
+
 /* Reading the displayed type binds exactly the occurrences that the function binds. */
 let named_result_reads = (d: Laws.draw) => {
   let source =
@@ -3810,6 +3847,11 @@ let dependent_results =
     [permuted, eta_known, eta_pair, binder_examples],
     results("a result selects the supplied entry", tuple_result),
     results("a named result reads back under shadowing", named_result_reads),
+    results(
+      ~quick=1,
+      "a returned member names its argument at each call",
+      returned_path,
+    ),
   ]);
 
 let tests = (

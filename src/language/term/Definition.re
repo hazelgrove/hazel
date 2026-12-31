@@ -1189,7 +1189,11 @@ and by_first_name = (s, typ, p: path): path => {
       base,
       parameters,
       called: p.called,
-      known_as: Option.first_some(first.known_as, p.about.at),
+      /* A spelling in a result can name the formal argument. Only the
+         first path was read with its arguments in place. */
+      known_as:
+        List.is_empty(this.parameters)
+          ? Option.first_some(first.known_as, p.about.at) : first.known_as,
     };
   };
 }

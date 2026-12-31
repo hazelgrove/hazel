@@ -323,7 +323,8 @@ let says =
       a0
       ++ "let f = fun (m : S) -> { let a = (? : Int); module M = m; let v = m.x } in f(A).v",
       Gives({
-        ty: "f(A).M.T",
+        /* f(A).M is the argument itself. */
+        ty: "A.T",
         value: "1",
       }),
     ),
