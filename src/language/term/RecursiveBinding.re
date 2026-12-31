@@ -111,24 +111,56 @@ let rec has_function = e =>
   | _ => is_fun(e)
   };
 
-/* A projection evaluates even the fields it discards. */
-let rec guarded = (mentions, e: TermBase.Exp.t) =>
-  switch (e.term) {
-  | Parens(inner)
-  | Projector(_, inner)
-  | Asc(inner, _)
-  | Dot(inner, _) => guarded(mentions, inner)
-  | Tuple(es) => List.for_all(es, ~f=e => guarded(mentions, TupleEntry.value(e)))
-  /* Only a function delays its body. */
-  | _ => is_fun(e) || !mentions(e)
+/* A projection evaluates even the fields it discards. Check the same
+   leaves here that elaboration will bind outside the fixpoint. */
+let map_eager = (~leaf, ~changed, def) => {
+  let edits = ref(0);
+  let rec go = (e: TermBase.Exp.t): TermBase.Exp.t => {
+    let before = edits^;
+    let wrap = (term: TermBase.Exp.term) =>
+      before == edits^
+        ? e
+        : changed({
+            ...e,
+            term,
+          });
+    switch (e.term) {
+    | Parens(inner) => wrap(Parens(go(inner)))
+    | Projector(data, inner) => wrap(Projector(data, go(inner)))
+    | Asc(inner, ty) => wrap(Asc(go(inner), ty))
+    | Dot(inner, label) => wrap(Dot(go(inner), label))
+    | Tuple(es) => wrap(Tuple(List.map(es, ~f=TupleEntry.map(go))))
+    /* Only functions delay their bodies. */
+    | _ when is_fun(e) => e
+    | _ =>
+      let result = leaf(e);
+      if (!phys_equal(e, result)) {
+        incr(edits);
+      };
+      result;
+    };
   };
+  go(def);
+};
+
+let guarded = (mentions, def) => {
+  let safe = ref(true);
+  let leaf = e => {
+    safe := safe^ && !mentions(e);
+    e;
+  };
+  ignore(map_eager(~leaf, ~changed=Fn.id, def));
+  safe^;
+};
 
 /* Type-only traversals can see the shape before name resolution. */
 let possible = (~mentions=?, arity, def) =>
-  switch (arity, definition_head(def).term) {
-  | (Some(n), Tuple(es)) => n == List.length(es) && has_function(def)
-  | (Some(1), _) => is_fun(def)
-  /* Other patterns cannot unpack this group. */
-  | _ => false
-  }
+  (
+    switch (arity, definition_head(def).term) {
+    | (Some(n), Tuple(es)) => n == List.length(es) && has_function(def)
+    | (Some(1), _) => is_fun(def)
+    /* Other patterns cannot unpack this group. */
+    | _ => false
+    }
+  )
   && Option.for_all(mentions, ~f=mentions => guarded(mentions, def));

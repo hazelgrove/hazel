@@ -360,6 +360,12 @@ let tests = (
         "let x = 1 in let (f, x) = (fun y -> x, 2) in f(0)",
       )
     ),
+    test_case("An eager use keeps both entries in the outer scope", `Quick, () =>
+      parse_and_evaluate_test(
+        "(1, 2)",
+        "let x = 1 in let (f, x) = (fun y -> x, x + 1) in (f(0), x)",
+      )
+    ),
     test_case("Recursion across a nested tuple uses its value", `Quick, () =>
       parse_and_evaluate_test(
         "5",

@@ -1044,12 +1044,8 @@ let mentions = (bound, def) => {
     continue(any);
   };
   ignore(map_term(~f_exp, ~f_typ, ~f_any, def));
-  has_other_use^
-  || has_name^
-  && List.exists(free_vars(def), ~f=is_bound);
+  has_other_use^ || has_name^ && List.exists(free_vars(def), ~f=is_bound);
 };
-
-
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */

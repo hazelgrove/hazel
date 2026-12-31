@@ -747,7 +747,7 @@ let tests = (
       `Quick,
       () =>
       List.iter(
-        ["f(2)", "(a=1, b=f(2)).a"],
+        ["f(2)", "(a=1, b=f(2)).a", "[fun m -> f(m)]"],
         ~f=entry => {
           let code =
             Printf.sprintf(

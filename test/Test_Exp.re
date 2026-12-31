@@ -167,15 +167,16 @@ let tests = (
         );
       },
     ),
-    test_case("definition_head selects the projected entry", `Quick, () => {
-      switch (Haz3lcore.Parser.to_term("(a=(1, 2), b=3, c=4).a", ~root=Exp)) {
-      | Some(e) =>
+    test_case(
+      "definition_head selects the projected entry",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("(a=(1, 2), b=3, c=4).a");
         switch (Exp.definition_head(e).term) {
         | Tuple([_, _]) => ()
         | _ => fail("expected the pair in a")
-        }
-      | None => fail("parse failure")
-      }
-    }),
+        };
+      },
+    ),
   ],
 );

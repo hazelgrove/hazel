@@ -2260,7 +2260,15 @@ let map_types_in_exp =
       (below, p, go(within, def));
     | None =>
       let (below, p) = pat(ctx, p);
-      (below, p, go(RecursiveBinding.possible(Pat.get_num_of_vars(p), def) ? below : ctx, def));
+      (
+        below,
+        p,
+        go(
+          RecursiveBinding.possible(Pat.get_num_of_vars(p), def)
+            ? below : ctx,
+          def,
+        ),
+      );
     }
   and module_binding =
       (ctx, mp: TermBase.MPat.t, def)
@@ -2276,7 +2284,11 @@ let map_types_in_exp =
       (
         below,
         TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
-        go(RecursiveBinding.possible(Pat.get_num_of_vars(p), def) ? below : ctx, def),
+        go(
+          RecursiveBinding.possible(Pat.get_num_of_vars(p), def)
+            ? below : ctx,
+          def,
+        ),
       );
     };
   };

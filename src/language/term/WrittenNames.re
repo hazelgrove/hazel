@@ -371,7 +371,8 @@ let apart =
       resolve(above, target, label, save);
     };
     let recursive = (arity, names, def) => {
-      let mentions = Option.map(mentions, ~f=f => e => f(Lazy.force(names), e));
+      let mentions =
+        Option.map(mentions, ~f=(f, e) => f(Lazy.force(names), e));
       RecursiveBinding.possible(~mentions?, arity, def);
     };
     let parameters = (scope, p: TPat.t) => {
@@ -709,7 +710,9 @@ let apart =
         expr(
           ~at_let=Option.is_none(MPat.of_pat(p)),
           {
-            ...recursive(Pat.get_num_of_vars(p), lazy(Pat.bound_vars(p)), d) ? below : scope,
+            ...
+              recursive(Pat.get_num_of_vars(p), lazy(Pat.bound_vars(p)), d)
+                ? below : scope,
             in_definition: true,
           },
           d,

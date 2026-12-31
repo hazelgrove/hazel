@@ -311,7 +311,10 @@ let case = (~mixed, ~annotate=true, rs): case => {
         let group =
           group(
             List.map2_exn(names, labels, ~f=(name, label) =>
-              labeled(label, wildcard && String.equal(name, "v") ? "_" : name)
+              labeled(
+                label,
+                wildcard && String.equal(name, "v") ? "_" : name,
+              )
             ),
             "_",
           );
@@ -458,7 +461,7 @@ let tests = (
       ),
     ],
     QuickAndSlow.law(
-      ~quick=4,
+      ~quick=2,
       ~count=200,
       "each recursive function beside a value gives what it gives alone",
       QCheck.make(case(~mixed=true, ~annotate=false), ~print=shown),

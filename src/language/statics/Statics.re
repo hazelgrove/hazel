@@ -1551,7 +1551,8 @@ and uexp_to_info_map_core =
     let bound = lazy(Pat.bound_vars(p));
     let mentions = e => Exp.mentions(Lazy.force(bound), e);
     let names_binders = lazy(mentions(def));
-    let fn_shaped = RecursiveBinding.possible(~mentions, Pat.get_num_of_vars(p), def);
+    let fn_shaped =
+      RecursiveBinding.possible(~mentions, Pat.get_num_of_vars(p), def);
     let is_recursive = RecursiveDefinition.fits(ctx, def);
     /* A variable has no type to impose on its definition. Only a
        function-shaped definition can need it in scope for a probe.
@@ -1954,11 +1955,15 @@ and uexp_to_info_map_core =
         (d, b.def.elab_syn_ty, m);
       } else {
         let whole = binder_typ(ctx, m, b.ty_p, p_elab);
+        let avoid =
+          lazy(Pat.bound_vars(b.p) @ List.map(b.def.co_ctx, ~f=fst));
+        let (body, wrap, m) =
+          RecursiveDefinition.share(~avoid, b.def_elab, m);
         let to_fixpoint = def_elab => {
           let def_elab =
             def_elab
             |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.is_var(b.p)));
-          /* Give the fixpoint the function's surface id (which IS in
+          /* Give the wrapped fixpoint the definition's surface id (which IS in
            * info_map, so it gets a cache entry), and give the inner Fun a
            * derived id (which isn't in info_map, but that's fine — the
            * FixF's cache entry subsumes it). This makes the function->closure
@@ -1970,7 +1975,7 @@ and uexp_to_info_map_core =
           let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
           let fixf =
             fixpoint(ctx, ~whole, p_elab, def_elab, b.def.elab_syn_ty, None);
-          IdTagged.mk_internal([fun_id], fixf);
+          IdTagged.mk_internal([fun_id], wrap(fixf));
         };
         /* The fixpoint binds the names that the function uses recursively. A
            probe at this id samples where they are not bound yet. So they go
@@ -2001,7 +2006,7 @@ and uexp_to_info_map_core =
           in_program(
             ~probe_targets=p_ana.probe_targets,
             to_fixpoint,
-            b.def_elab,
+            body,
             m,
           );
         (fixf, whole, m);
