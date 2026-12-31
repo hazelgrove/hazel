@@ -909,7 +909,7 @@ let settle =
        whichever way it was read. */
     Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root)
     |> trigger
-    |> Reassociate.paste_ids(~was)
+    |> Reassociate.preserve_ids(~was, `Paste)
   | Reparse
   | Buffer(_)
   | Copy

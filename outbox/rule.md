@@ -8,4 +8,6 @@ This gives a partial one-to-one assignment. Distinct old starts on either side m
 
 A name appended to on the left of the paste keeps its ID by the normal typing rule. A name extended on the right of the paste keeps its ID even when earlier pasted text separated from it. As in `Insert.merge_or_noop`, this right name wins if both join. Otherwise keep the reader’s choice unless the ID is reserved. An opener that takes a missing delimiter supplies the form's ID.
 
+A cut can itself retype a run, as when removing the space in `1 ./x`. In this smaller operation the text is identical on both sides of the rereading. The same rule applies with zero displacement everywhere.
+
 A gap on the right would stop a temporary word like `fi` plus `x`. It would also hide real closing brackets and waiting delimiters from the reader. It would do nothing for symbols recut on the left, or for forms opened and closed again away from the caret. Settle with both sides in view, then assign IDs once, before indentation uses them. This leaves tokenization, the caret and the syntax tree to the existing readers, including the clipboard cache and fast paste.

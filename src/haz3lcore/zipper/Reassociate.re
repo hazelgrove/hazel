@@ -877,23 +877,32 @@ let match_side = (~remember, d: Direction.t, old, now) => {
   );
 };
 
+/* Neither selected tokens nor the token cut by an inner caret are
+   wholly on either side. A selection includes both boundary pieces. */
+let outside_paste = (was: t, old) => {
+  let (l, r) = List.split_n(old, Relatives.tokens_before(was.relatives));
+  let skip =
+    switch (was.caret, was.selection.content) {
+    | (Inner(_), []) => 1
+    | (_, selected) => Segment.count_tokens(selected)
+    };
+  (l, List.drop(r, skip));
+};
+
 /* A paste is a single edit. Its intermediate keys may have given the ID
    to another piece ('a(' before 'x') or lost it altogether ('fix ' before
    'x' in '[x]'). Rename all shards together, leaving probes at their IDs. */
-let paste_ids = (~was: t, z: t): t => {
+let preserve_ids = (~was: t, edit, z: t): t => {
   let old = Zipper.zip(was);
   if (!List.exists(old, ~f=p => Option.is_some(Piece.is_tile(p)))) {
     z;
   } else {
     let old = taken_apart(old);
     let now = taken_apart(Zipper.zip(z));
-    let (l, r) = List.split_n(old, Relatives.tokens_before(was.relatives));
-    /* A selection already contains both boundary pieces. Without one
-       an inner caret divides its right neighbor. */
-    let r =
-      switch (was.caret, was.selection.content) {
-      | (Inner(_), []) => List.drop(r, 1)
-      | (_, selected) => List.drop(r, Segment.count_tokens(selected))
+    let (l, r) =
+      switch (edit) {
+      | `Paste => outside_paste(was, old)
+      | `Recut => (old, [])
       };
     let changes = Hashtbl.create((module Id.Key));
     let (before, after) = (carries_id(old), carries_id(now));
