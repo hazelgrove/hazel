@@ -182,12 +182,29 @@ let refused_with =
       String.concat(~sep="; ", expected),
     );
   };
+  /* An already matching name receives the field itself. Only the
+     field's value can then be wrapped by more specific type information. */
+  let (ty, field) = literal.field;
+  let expected_result =
+    if (fits && pattern) {
+      "[" ++ field ++ "]";
+    } else if (fits && String.equal(ty, "?")) {
+      field;
+    } else {
+      expected_result;
+    };
   let rejected = !pattern && !List.is_empty(expected);
   let correct =
     rejected
       ? Test_LabelSoundness.shows_why(v)
-      : String.equal(result, expected_result);
-  if (!fits && !correct) {
+      : pattern
+          ? Alcotest.equal(
+              Test_Evaluator_Prelude.dhexp_typ,
+              parse_exp(expected_result),
+              v,
+            )
+          : String.equal(result, expected_result);
+  if (!correct) {
     QCheck.Test.fail_reportf(
       "`%s` gives %s, expected %s%s",
       src,

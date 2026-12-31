@@ -477,8 +477,7 @@ let result = (src: string): option(Exp.t) => {
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
-let compared_with =
-    (~holes, v: Exp.t, src: string, src': string): verdict =>
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
   switch (result(src')) {
   | None => SaysNothing
   | Some(v') =>
@@ -508,8 +507,7 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same =
-    (~holes=false, src: string, src': string): verdict =>
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
   switch (finished_result(~holes, src)) {
   | None => SaysNothing
   | Some(v) => compared_with(~holes, v, src, src')
@@ -655,16 +653,7 @@ let filling = (~one_hole=false, src: string): verdict => {
     };
   let verdicts =
     switch (finished_result(~holes=true, src)) {
-    | Some(v) =>
-      List.map(
-        fills(src),
-        ~f=
-          compared_with(
-            ~holes=true,
-            v,
-            src,
-          ),
-      )
+    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -862,7 +851,7 @@ type open_program = {
   tuple: string,
   as_typed: string,
 };
-let open_program = entries: Gen.t(open_program) => {
+let open_program = (entries): Gen.t(open_program) => {
   let* es = entries;
   let* named = named_by_type(es);
   let* as_typed = weighted([(3, es), (2, named)]);
@@ -899,12 +888,7 @@ let open_program = entries: Gen.t(open_program) => {
     String.equal(taken, "true") ? ("w", other) : (other, "w");
   };
   let fix = p =>
-    Printf.sprintf(
-      "let x : %s = fix %s -> $ in %s",
-      ty,
-      p,
-      body,
-    );
+    Printf.sprintf("let x : %s = fix %s -> $ in %s", ty, p, body);
   let* program =
     pick([
       Printf.sprintf(
@@ -1899,11 +1883,14 @@ let two_ways: Gen.t(two_ways) = {
      disables inference for all other entries of that argument tuple.
      Keep the arbitrary rest below for the direct/by-name comparison. */
   let complete = (places, args) =>
-    is_known && List.exists(args, ~f=((l, _)) => is_name(l))
+    List.exists(args, ~f=((l, _)) => is_name(l))
       ? List.map2_exn(places, args, ~f=(place, (l, v)) =>
           (String.is_empty(l) ? place : l, v)
         )
       : args;
+  /* With the function type hidden, the only names the second call
+     can see are the ones on the deferrals themselves. */
+  let places = is_known ? places : labels;
   let first = complete(places, first);
   let args = complete(places, args);
   let rest_places =
@@ -2125,8 +2112,12 @@ let errors_beside_labels =
 
 /* What the cursor inspector says of the labels that each tuple is given */
 let label_inferences = (map: Statics.Map.t): list(string) => {
-  let of_: 'a. option(Info.label_inference('a)) => list(string) =
-    fun
+  let rec of_ = (next, inference) =>
+    switch (inference) {
+    | Some(Info.SingletonLabelInference({ label, pre_labeled_info })) => [
+        "wraps " ++ label,
+        ...of_(next, next(pre_labeled_info)),
+      ]
     | Some(MultiLabelInference({ reordered, introduced_labels, _ })) => [
         Printf.sprintf(
           "adds (%s)%s",
@@ -2134,13 +2125,15 @@ let label_inferences = (map: Statics.Map.t): list(string) => {
           reordered ? " and reorders" : "",
         ),
       ]
-    | Some(SingletonLabelInference(_))
-    | None => [];
+    | None => []
+    };
   primary_infos(map)
   |> List.concat_map(~f=(info: Info.t) =>
        switch (info) {
-       | InfoExp({ label_inference, _ }) => of_(label_inference)
-       | InfoPat({ label_inference, _ }) => of_(label_inference)
+       | InfoExp({ label_inference, _ }) =>
+         of_((i: Info.exp) => i.label_inference, label_inference)
+       | InfoPat({ label_inference, _ }) =>
+         of_((i: Info.pat) => i.label_inference, label_inference)
        | InfoTyp(_)
        | InfoTPat(_)
        | InfoMod(_)
@@ -2311,17 +2304,14 @@ let repeated_say_nothing = (marked: string): verdict => {
       String.concat(~sep="; ", inferred'),
     );
   } else if (!String.equal(show(elab), show(elab'))) {
-    differ("Results", show(evaluate(elab)), show(evaluate(elab')));
+    differ("Elaborations", show(elab), show(elab'));
   } else {
-    let v = evaluate(elab);
-    switch (same_value(~holes=false, v, v)) {
-    | None => Holds /* the types, errors and elaborations already agree */
-    | Some(_) =>
-      switch (soundness(~stops=true, src')) {
-      | Fails(_) as fails => fails
-      | Holds
-      | SaysNothing => Holds
-      }
+    /* Even a blocked result must be explained if erasing the
+       repeated labels left a well-typed program. */
+    switch (soundness(~stops=true, src')) {
+    | Fails(_) as fails => fails
+    | Holds
+    | SaysNothing => Holds
     };
   };
 };

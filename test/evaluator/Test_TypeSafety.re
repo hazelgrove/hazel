@@ -42,7 +42,7 @@ type said = {
 };
 
 /* A tuple with a label hole records its inferred labels on the
-   tuple until the cast can supply them. Read just those names and
+   tuple while the cast waits for the hole. Read just those names and
    check the types of the actual fields, even beneath inserted casts
    and implicit type functions. */
 let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>

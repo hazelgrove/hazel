@@ -20,8 +20,9 @@ type slot = option((IdTagged.IdTag.t, Label.t));
    two depends on what the entry is:
    - a type's is Open if it is `?`, whose values may have a label, and
      otherwise Closed (Typ.label_claim);
-   - one that is written out in an expression or a pattern is Open, as it
-     takes the label of the place it goes to (term_claim);
+   - a pattern can read any name at an unwritten slot (term_claim).
+     In an expression this requires the whole literal to be eligible
+     for inference (claim_at);
    - a value's is Closed: while a program runs, no entry gets a label
      (value_claim). */
 type claim =
@@ -162,17 +163,18 @@ let has_repeated_label: (list(t('e)), t('e)) => bool;
 let take_repeated_labels: list(t('e)) => list(t((slot, 'e)));
 /* The same, without what was taken; the very list if no label is repeated */
 let without_repeated_labels: list(t('e)) => list(t('e));
+/* Whether this slot was left open for a module binding to determine. */
+let implicit_label: t('e) => bool;
 /* The label an entry placed at a named field or a label hole is inferred to have:
    only an unlabeled entry takes it. One whose label slot was written,
    even as _ or ?, keeps what it wrote. */
-let inferred_label:
-  (t('ty), t('e)) => option(Label.t);
+let inferred_label: (t('ty), t('e)) => option(Label.t);
 let value: t('e) => 'e;
 let unlabeled_value: t('e) => option('e);
 let map: ('e1 => 'e2, t('e1)) => t('e2);
 let labeled_with: (Label.term, 'e) => t('e);
 let labeled: (LabeledTuple.label, 'e) => t('e);
-let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
+let with_inferred_label: (t('ty), t('e)) => t('e);
 let find: (LabeledTuple.label, list(t('e))) => option('e);
 let eq_ids: list(t('e)) => list(Id.t);
 let value_at_eq: (Id.t, list(t('e))) => option('e);

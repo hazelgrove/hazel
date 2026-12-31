@@ -88,6 +88,9 @@ type source('e) =
 
 let may_add_labels =
   fun
+  /* The written slot may turn out to be the requested singleton
+     itself. It is too early to wrap it in another one. */
+  | Literal([entry]) when label_unknown(entry) => false
   | Literal(entries) =>
     !
       List.exists(entries, ~f=entry =>
@@ -604,9 +607,19 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | None => Unlabeled(v)
   };
 
+/* A signature can leave the label of a pattern variable open
+   (ModuleHelpers). No hole was written for that slot. */
+let implicit_label = (entry: t('e)) =>
+  switch (entry) {
+  | Labeled(_, { term: EmptyHole, _ } as l, _) =>
+    Id.is_implicit(Label.rep_id(l))
+  | _ => false
+  };
+
 let inferred_label = (field: t('ty), entry: t('e)): option(Label.t) =>
   switch (field, entry) {
-  | (Labeled(_, {term: Label(_) | EmptyHole, _} as l, _), Unlabeled(_)) =>
+  | (Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _), Unlabeled(_))
+      when !implicit_label(field) =>
     Some(Label.for_type(l))
   | _ => None
   };
@@ -672,10 +685,10 @@ let unlabeled_value = (entry: t('e)): option('e) =>
 
 /* Inference may label a plain entry, but never overwrites a written label,
    including a hole or an explicit non-label. */
-let with_inferred_label = (name, entry: t('e)): t('e) =>
-  switch (entry) {
-  | Unlabeled(v) => labeled(name, v)
-  | Labeled(_) => entry
+let with_inferred_label = (field, entry) =>
+  switch (inferred_label(field, entry)) {
+  | Some(l) => labeled_with(l.term, value(entry))
+  | None => entry
   };
 
 /* Keep whole entries: an unknown label is not an absent label. */

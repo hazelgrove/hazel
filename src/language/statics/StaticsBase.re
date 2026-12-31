@@ -1100,7 +1100,8 @@ let rec refined_by_binder =
         | Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _)
             when !label_is_marked(p) =>
           Written(IdTagged.IdTag.temp(), Label.for_type(l))
-        | Labeled(_) | Unlabeled(_) => Open
+        | Labeled(_)
+        | Unlabeled(_) => Open
         };
       Typ.closed_if(
         Typ.is_closed(ty),
@@ -1288,16 +1289,10 @@ let should_emit_nomeet_mark =
    label, even a hole, stays as it is. */
 let expected_in_message = {
   let unknown = Unknown(Internal) |> Typ.temp;
-  let implicit = (entry: TupleEntry.t(Typ.t)) =>
-    switch (entry) {
-    | Labeled(_, { term: EmptyHole, _ } as l, _) =>
-      Id.is_implicit(Label.rep_id(l))
-    | _ => false
-    };
   let has_implicit =
     Typ.somewhere(ty =>
       switch (ty.term) {
-      | Prod(ts) => List.exists(ts, ~f=implicit)
+      | Prod(ts) => List.exists(ts, ~f=TupleEntry.implicit_label)
       | _ => false
       }
     );
@@ -1315,7 +1310,7 @@ let expected_in_message = {
           actual,
           ~f=(t, e) => {
             let ty = show(TupleEntry.value(t), TupleEntry.value(e));
-            TupleEntry.map(_ => ty, implicit(t) ? e : t);
+            TupleEntry.map(_ => ty, TupleEntry.implicit_label(t) ? e : t);
           },
         );
       {

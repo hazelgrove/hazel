@@ -315,7 +315,12 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   switch (Pat.strip_wrappers(p).term) {
   | Tuple(entries) =>
     let entries = TupleEntry.without_repeated_labels(entries);
-    Option.some_if(!TupleEntry.may_add_labels(Literal(entries)), entries);
+    Option.some_if(
+      List.exists(entries, ~f=e =>
+        Option.is_some(TupleEntry.known_label_name(e))
+      ),
+      entries,
+    );
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -349,7 +354,6 @@ let label_source = (ctx: Ctx.t, e: Exp.t): TupleEntry.source(Exp.t) => {
   | TypAp(fn, _)
   | Ap(_, fn, _)
   | DeferredAp(fn, _) => constructed(Exp.ctr_name(fn))
-  | Tuple([entry]) when TupleEntry.label_unknown(entry) => Typed
   | Tuple(es) => Literal(TupleEntry.without_repeated_labels(es))
   | Atom(_)
   | DrvQuote(_)
@@ -715,6 +719,7 @@ let partial_application =
     && !TupleEntry.label_unknown(entry)
     && List.length(fields) > 1
       ? Grammar.Unlabeled(TupleEntry.value(entry)) : entry;
+  let unlabeled = expects_no_labels(ctx, ~ana, ~is_only);
   let placed =
     Typ.align_entries(fields, numbered)
     |> List.map2_exn(fields, ~f=(field, arg) =>
@@ -728,6 +733,18 @@ let partial_application =
                when
                  TupleEntry.label_unknown(field) && List.length(fields) > 1 =>
              Grammar.Labeled(eq, l, d)
+           /* A bare argument later fills this named slot directly.
+              A cast cannot create a singleton around it. */
+           | (Some(_), _, Labeled(eq, { term: Label(_), _ } as label, d))
+               when is_only && unlabeled =>
+             Grammar.Labeled(
+               eq,
+               label,
+               {
+                 ...d,
+                 term: (Deferral(InApBare): Exp.term),
+               },
+             )
            /* A `_` where the field has a name stays, and misfits. */
            | (Some(_), _, _) =>
              Option.is_none(TupleEntry.known_label_name(field))
@@ -757,37 +774,11 @@ let partial_application =
     | entries => Prod(entries) |> Typ.temp
     };
   };
+  /* When rechecking the elaboration, the expectation may be gone. */
   let with_labels =
-    !expects_no_labels(ctx, ~ana, ~is_only)
-    && !
-         List.exists(left, ~f=((_, entry)) =>
-           switch (TupleEntry.value(entry).term) {
-           | Deferral(InApBare) => true
-           | _ => false
-           }
-         );
-  /* With an unlabeled input, fill the named slot with the argument
-     itself. A cast cannot create a singleton around that argument. */
-  let placed =
-    if (is_only && !with_labels && !waits) {
-      List.map(placed, ~f=((field, arg)) =>
-        switch (arg) {
-        | Labeled(_, { term: Label(_), _ }, { term: Deferral(_), _ }) => (
-            field,
-            TupleEntry.map(
-              (d: Exp.t) =>
-                {
-                  ...d,
-                  term: (Deferral(InApBare): Exp.term),
-                },
-              arg,
-            ),
-          )
-        | _ => (field, arg)
-        }
-      );
-    } else {
-      placed;
+    switch (left) {
+    | [(_, Labeled(_, _, { term: Deferral(InApBare), _ }))] => false
+    | _ => !unlabeled
     };
   {
     placed,
@@ -827,6 +818,7 @@ let ascribe_partial_application =
 let match_entries =
     (
       ctx: Ctx.t,
+      ~pattern=false,
       ~expected_labels: option(expected_labels),
       ana: Typ.t,
       entries: list(TupleEntry.t('e)),
@@ -847,8 +839,11 @@ let match_entries =
      inferred to have. */
   let source =
     Option.is_some(ctx.use_mode) ? TupleEntry.Literal(entries) : Typed;
-  let entry_claim = TupleEntry.claim_at(source);
-  let infer = TupleEntry.may_add_labels(source);
+  /* A pattern reads fields of an existing tuple. An unwritten slot
+     accepts any name, as in PatternMatch, even beside a named slot.
+     Only expressions can add a field to a value. */
+  let infer = pattern || TupleEntry.may_add_labels(source);
+  let entry_claim = infer ? TupleEntry.term_claim : TupleEntry.value_claim;
   let match_with_ana = entries => {
     let (entries, tys) =
       MatchedTyp.prod_strict(ctx, entries, entry_claim, ana);
@@ -858,10 +853,7 @@ let match_entries =
     | Some(_) when !infer => (unnamed(entries), tys)
     | Some(fields) => (
         List.map2_exn(fields, entries, ~f=(field, entry) =>
-          (
-            TupleEntry.inferred_label(field, entry),
-            entry,
-          )
+          (TupleEntry.inferred_label(field, entry), entry)
         ),
         tys,
       )

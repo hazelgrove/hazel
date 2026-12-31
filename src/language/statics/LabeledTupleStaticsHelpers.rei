@@ -106,6 +106,7 @@ let ascribe_partial_application:
 let match_entries:
   (
     Ctx.t,
+    ~pattern: bool=?,
     ~expected_labels: option(expected_labels),
     Typ.t,
     list(TupleEntry.t('e))

@@ -305,7 +305,8 @@ let runs_where_open =
       ),
     ],
   )
-  |> List.map(~f=(((label, entries, expected), (place, (within, program)))) =>
+  |> List.map(
+       ~f=(((label, entries, expected), (place, (within, program)))) =>
        runs(
          label ++ " " ++ place,
          within(expected),

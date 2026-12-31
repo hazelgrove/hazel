@@ -2,43 +2,72 @@ open Language;
 
 /* The requested label is fresh for Programs.gen_typed. Look on expressions,
    never in a type (including the type on a stuck cast). */
-let added =
+let contains = name =>
   Programs.has(
     fun
-    | Tuple(es) => Option.is_some(TupleEntry.find("added", es))
+    | Tuple(es) => Option.is_some(TupleEntry.find(name, es))
     | _ => false,
   );
+
+type observation = {
+  accepted: bool,
+  inferences: list(string),
+  inserted: bool,
+  returned: bool,
+  kept: bool,
+  stopped: bool,
+};
 
 let observe = src => {
   let (info, elab) =
     StandaloneProgram.statics_and_elab(Programs.parse(src));
   let result = Test_Evaluator_Prelude.evaluate(elab);
-  (
-    List.is_empty(Statics.Map.error_ids(info)),
-    added(elab),
-    added(result),
-  );
+  {
+    accepted: List.is_empty(Statics.Map.error_ids(info)),
+    inferences: Test_LabelSoundness.label_inferences(info),
+    inserted: contains("added", elab),
+    returned: contains("added", result),
+    kept: contains("kept", elab) && contains("kept", result),
+    stopped: Test_LabelSoundness.shows_why(result),
+  };
 };
 
-/* Hiding a binding's type leaves the labels inserted by elaboration and
-   those present after evaluation unchanged. */
-let same_labels = (((_, a, b), (_, c, d))) =>
-  if (!Bool.equal(a, c) || !Bool.equal(b, d)) {
-    QCheck.Test.fail_report("same_labels: inserting : ? changed the labels");
+/* Hiding one binding's type preserves the inferred labels, including
+   the one on the surrounding literal, through evaluation. */
+let same_labels = (a, b) =>
+  if (!List.equal(String.equal, a.inferences, b.inferences)
+      || !a.kept
+      || !b.kept
+      || !Bool.equal(a.inserted, b.inserted)
+      || !Bool.equal(a.returned, b.returned)) {
+    QCheck.Test.fail_reportf(
+      "same_labels: inferred [%s] and [%s], surrounding label retained %b and %b",
+      String.concat(~sep=", ", a.inferences),
+      String.concat(~sep=", ", b.inferences),
+      a.kept,
+      b.kept,
+    );
   };
 
-/* Neither the annotation on a reference nor the cast on its unknown
-   counterpart supplies a missing label, even inside a larger value. */
-let no_new_labels = (((known, a, b), (unknown, c, d))) =>
-  if (known || !unknown || a || b || c || d) {
+/* A reference missing a field is rejected statically or blocked by
+   a cast, and never acquires that field. */
+let no_new_labels = (known, hidden) =>
+  if (known.accepted
+      || !hidden.accepted
+      || !hidden.stopped
+      || known.inserted
+      || known.returned
+      || hidden.inserted
+      || hidden.returned) {
     QCheck.Test.fail_reportf(
-      "no_new_labels: accepted, elaborated with label, returned with label = (%b,%b,%b) and (%b,%b,%b)",
-      known,
-      a,
-      b,
-      unknown,
-      c,
-      d,
+      "no_new_labels: accepted, elaborated with label, returned with label = (%b,%b,%b) and (%b,%b,%b), blocked cast %b",
+      known.accepted,
+      known.inserted,
+      known.returned,
+      hidden.accepted,
+      hidden.inserted,
+      hidden.returned,
+      hidden.stopped,
     );
   };
 
@@ -70,34 +99,39 @@ let examples = {
   ));
 };
 
+let around = ((prefix, target), subject) =>
+  prefix ++ "(0, " ++ subject ++ ") : (kept=Int, " ++ target ++ ")";
+
 let labels_of_bindings =
   QuickAndSlow.law(
     ~quick=3,
     ~count=100,
     "A binding gains no labels, with its type known or hidden",
-    QCheck.make(
-      ~print=((prefix, target)) => prefix ++ "subject : " ++ target,
-      examples,
-    ),
-    ((prefix, target)) => {
-      let at = subject => observe(prefix ++ subject ++ " : " ++ target);
-      let both = (at("subject"), at("(subject : ?)"));
-      same_labels(both);
-      no_new_labels(both);
+    QCheck.make(~print=example => around(example, "subject"), examples),
+    example => {
+      let known = observe(around(example, "subject"));
+      let hidden = observe(around(example, "(subject : ?)"));
+      same_labels(known, hidden);
+      no_new_labels(known, hidden);
       true;
     },
   );
 
 let example = (src, expected) =>
-  Alcotest.test_case(src, `Quick, () =>
-    Alcotest.(
-      check(
-        triple(bool, bool, bool),
-        "accepted, elaborated, evaluated",
-        expected,
-        observe(src),
-      )
-    )
+  Alcotest.test_case(
+    src,
+    `Quick,
+    () => {
+      let o = observe(src);
+      Alcotest.(
+        check(
+          triple(bool, bool, bool),
+          "accepted, elaborated, evaluated",
+          expected,
+          (o.accepted, o.inserted, o.returned),
+        )
+      );
+    },
   );
 
 let tests = (

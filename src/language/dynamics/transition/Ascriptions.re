@@ -1165,7 +1165,8 @@ let rec has_failed = (d: DHExp.t): bool =>
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
-  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !Typ.has_label_hole(ty)
+  | Constructor(_, Some(Some(ty))) =>
+    is_nullary(d) && !Typ.has_label_hole(ty)
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
     !Typ.has_label_hole(ty)
   /* Not surely one. */

@@ -4309,14 +4309,28 @@ module Abstract = {
     let arg = i => i % 2 == 0 ? "A" : "B";
     let args = List.map(entries, ~f=i => labeled(i, arg(i)));
     let call = xs => name ++ "@<Int>" ++ group(xs);
-    let direct = call(List.map(entries, ~f=arg));
+    /* A group of several arguments is a tuple literal. A single
+       argument here is a module name, so spell its field explicitly. */
+    let supplied = (i, x) => curried || n == 1 ? labeled(i, x) : x;
+    let direct = call(List.map(entries, ~f=i => supplied(i, arg(i))));
     let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
     let changed =
       List.map(entries, ~f=j =>
-        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+        call(
+          List.map(entries, ~f=i => supplied(i, arg(i == j ? i + 1 : i))),
+        )
       );
-    let via = curried ? spelled : name ++ "@<Int>(p)";
-    let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
+    let (pre, via) =
+      if (curried) {
+        let vars = List.map(entries, ~f=i => fmt("p%d", i));
+        let pre =
+          List.fold2_exn(vars, args, ~init=pre, ~f=(pre, v, arg) =>
+            pre ++ fmt("let %s=(%s) in ", v, arg)
+          );
+        (pre, call(vars));
+      } else {
+        (pre ++ fmt("let p=%s in ", group(args)), name ++ "@<Int>(p)");
+      };
     (pre, direct, spelled, via, changed);
   };
 

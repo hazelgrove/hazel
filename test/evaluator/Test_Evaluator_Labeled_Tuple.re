@@ -67,6 +67,15 @@ let failed_casts = (name, programs) =>
           true,
           Test_LabelSoundness.shows_why(result),
         );
+        check(
+          Alcotest.bool,
+          "no outer field in " ++ src,
+          false,
+          switch (DHExp.strip_ascriptions(result).term) {
+          | Tuple(es) => Option.is_some(TupleEntry.find("a", es))
+          | _ => false
+          },
+        );
       },
     )
   );

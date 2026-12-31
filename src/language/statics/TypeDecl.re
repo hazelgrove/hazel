@@ -251,14 +251,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
               ~f=(e, ty) => {
                 let e =
                   TupleEntry.map(argument(ctx, TupleEntry.value(ty)), e);
-                if (!infer) {
-                  e;
-                } else {
-                  Option.value_map(
-                    TupleEntry.known_label_name(ty), ~default=e, ~f=l =>
-                    TupleEntry.with_inferred_label(l, e)
-                  );
-                };
+                infer ? TupleEntry.with_inferred_label(ty, e) : e;
               },
             ),
           ),

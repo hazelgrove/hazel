@@ -1616,7 +1616,7 @@ and uexp_to_info_map_core =
               when List.length(ds) == List.length(ps) =>
             TupleEntry.arrange(
               ~place=Typ.label_claim,
-              ~entry=TupleEntry.term_claim,
+              ~entry=TupleEntry.claim_at(Literal(ds)),
               es,
               ds,
             )
@@ -3091,7 +3091,10 @@ and uexp_to_info_map_core =
         );
       let new_labels =
         List.map(inferred_es, ~f=((inferred, e)) =>
-          Option.first_some(TupleEntry.known_label_name(e), Option.bind(inferred, ~f=Label.name))
+          Option.first_some(
+            TupleEntry.known_label_name(e),
+            Option.bind(inferred, ~f=Label.name),
+          )
         );
       /* Each entry's type in the tuple's elab syn type and in its syn type:
          the same label on its value's elab syn type and syn type. */
@@ -3100,7 +3103,7 @@ and uexp_to_info_map_core =
         | Some({ term: Prod(ts), _ })
             when List.length(ts) == List.length(ana_tys) =>
           TupleEntry.arrange(
-            ~place=TupleEntry.term_claim,
+            ~place=TupleEntry.claim_at(Literal(taken)),
             ~entry=Typ.label_claim,
             List.map(inferred_es, ~f=snd),
             ts,
@@ -6962,13 +6965,17 @@ and upat_to_info_map =
       let (inferred_ps, modes, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
+          ~pattern=true,
           ~expected_labels,
           ana,
           taken,
         );
       let new_labels =
         List.map(inferred_ps, ~f=((inferred, p)) =>
-          Option.first_some(TupleEntry.known_label_name(p), Option.bind(inferred, ~f=Label.name))
+          Option.first_some(
+            TupleEntry.known_label_name(p),
+            Option.bind(inferred, ~f=Label.name),
+          )
         );
       /* Both orders are permutations, including unnamed entries
          and those whose labels repeat. */
@@ -6982,7 +6989,10 @@ and upat_to_info_map =
         |> List.mapi(~f=(matched, ((inferred, entry), mode)) => {
              let (i, _, _) = TupleEntry.value(entry);
              /* A pattern asks for an actual name only. */
-             (i, (matched, Option.bind(inferred, ~f=Label.name), entry, mode));
+             (
+               i,
+               (matched, Option.bind(inferred, ~f=Label.name), entry, mode),
+             );
            })
         |> by_index;
       let ctx_tuple = ctx;

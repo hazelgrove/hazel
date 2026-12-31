@@ -540,10 +540,9 @@ module LetPatternLabels = {
       "A tuple pattern takes a variable definition's labels",
       "let t = (a=1, b=2) in let (a, b) = t in a",
     ),
-    marks(
-      "A partly labeled tuple pattern lacks a label",
+    no_marks(
+      "A partly labeled tuple pattern takes the label it lacks",
       "let (a, b=b) = (a=1, b=2) in a",
-      ["Missing label a; expecting labels a, b"],
     ),
     no_marks(
       "A nested tuple pattern takes a literal definition's labels",
@@ -973,7 +972,7 @@ module InferredLabels = {
     ),
     inferred_label_of_x(
       "An unlabeled pattern entry takes the field's label",
-      "let (x, y) : (a=Int, b=Int) = (a=1, b=2) in x + y",
+      "let (x, b=y) : (a=Int, b=Int) = (a=1, b=2) in x + y",
       Some("a"),
     ),
     inferred_label_of_x(

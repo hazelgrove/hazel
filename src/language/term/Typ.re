@@ -634,12 +634,7 @@ let align_entries =
       entries,
     )
     |> List.map2(tys, ~f=(ty, entry) =>
-         switch (match_tup_label(ty)) {
-         | Some((name, _)) when infer =>
-           TupleEntry.with_inferred_label(name, entry)
-         | Some(_)
-         | None => entry
-         }
+         infer ? TupleEntry.with_inferred_label(ty, entry) : entry
        )
   ) {
   | Ok(entries) => entries

@@ -437,9 +437,17 @@ let laws_of_small_tuples =
 /* Dropping _= in a value preserves the fit against every kind of slot,
    regardless of what expression fills the field. */
 let same_fit_after_dropping = () => {
-  let field = F.Exp.labeled'(F.Label.explicit_non_label(), F.Exp.empty_hole());
-  let dropped = TupleEntry.drop_explicit_nonlabel([field, Unlabeled(F.Exp.int(2))]) |> List.hd_exn;
-  check(bool, "the marker was dropped", false, TupleEntry.is_explicit_nonlabel(dropped));
+  let field =
+    F.Exp.labeled'(F.Label.explicit_non_label(), F.Exp.empty_hole());
+  let dropped =
+    TupleEntry.drop_explicit_nonlabel([field, Unlabeled(F.Exp.int(2))])
+    |> List.hd_exn;
+  check(
+    bool,
+    "the marker was dropped",
+    false,
+    TupleEntry.is_explicit_nonlabel(dropped),
+  );
   let fit = (against, e) =>
     switch (TupleEntry.line_up(against, TupleEntry.value_claim(e))) {
     | Agree(_) => "agrees"
@@ -454,7 +462,11 @@ let same_fit_after_dropping = () => {
 let tests = (
   "LabeledTuple",
   [
-    test_case("A value has no open slot after dropping _=", `Quick, same_fit_after_dropping),
+    test_case(
+      "A value has no open slot after dropping _=",
+      `Quick,
+      same_fit_after_dropping,
+    ),
     test_arrange("Singleton unlabeled", [""], [""], [1]),
     test_arrange("Singleton labeled", ["a"], ["a"], [1]),
     test_arrange(
