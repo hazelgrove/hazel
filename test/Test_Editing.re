@@ -8918,6 +8918,45 @@ let fold_tests = [
     },
   ),
   test_case(
+    "Inner caret after a grout matches printed hole width",
+    `Quick,
+    () => {
+      let g = spaces =>
+        Piece.Grout({
+          id: Id.mk(),
+          shape: Convex,
+          spaces,
+        });
+      let z_of = spaces =>
+        Zipper.unzip(
+          ~direction=Left,
+          [g(spaces), Piece.mk_tile((Tok("234"), Exp), [])],
+        )
+        |> perform(
+             _,
+             [Move(Local(Right, ByToken)), Move(Local(Right, ByChar))],
+           );
+      check(
+        string,
+        "empty hole string",
+        "2¦34",
+        Printer.of_zipper(~holes="", ~caret=caret_char, z_of(0)),
+      );
+      check(
+        string,
+        "wide hole string",
+        "⟨⟩2¦34",
+        Printer.of_zipper(~holes="⟨⟩", ~caret=caret_char, z_of(0)),
+      );
+      check(
+        string,
+        "multi-space grout",
+        "  2¦34",
+        Printer.of_zipper(~caret=caret_char, z_of(2)),
+      );
+    },
+  ),
+  test_case(
     "Print the caret and selection around a fold",
     `Quick,
     () => {
