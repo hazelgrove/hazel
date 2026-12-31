@@ -311,6 +311,11 @@ let error_says = (~absent=false, source, phrase) => {
 };
 
 let shown_tests = [
+  shows(
+    "A hole in a signature does not make M and M.x aliases",
+    "module N={type T=Int;let x=1} in module M:{type T=Int;let x:?}=N in let it:M.T=1 in it",
+    "M.T",
+  ),
   test("Earlier tuple bindings name the module in later annotations", () => {
     let def = "module M = {type T=Int} in ";
     let whole = "(M, [?, ?, ?])";
@@ -1101,6 +1106,16 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  /* Also on dev. The last element chose the nested argument's name. */
+  together(
+    "Nested type arguments keep the same spelling in either list order",
+    "type A=Int in",
+    [
+      "[(?:Option(Option(A))),(?:Option(Option(Int)))]",
+      "[(?:Option(Option(Int))),(?:Option(Option(A)))]",
+    ],
+    "[Option(Option(A))]",
+  ),
   together(
     "Disagreement follows the member in either order of the branches",
     ~said="Age and Size",

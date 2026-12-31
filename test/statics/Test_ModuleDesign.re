@@ -3189,6 +3189,11 @@ let nameless_module =
          "type S = { module ? : Int } in ()",
          Runs("()"),
        ),
+       line(
+         "a signature comes back through an unnamed module",
+         "type S = { module ? : S } in ()",
+         Runs("()"),
+       ),
      ]);
 
 /* The inner type is held to the outer one, which is the member's. */
