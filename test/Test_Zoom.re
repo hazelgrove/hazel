@@ -817,6 +817,42 @@ let closer =
     },
   );
 
+/* A new right side can absorb the following let until its semicolon
+   is typed. Compare the two editors at every intermediate spelling. */
+let interrupted = () => {
+  let source =
+    OutlineHarness.seg("module M = {\n  let a = 1;\n  let c = 3\n} in M.c");
+  let m = page(source);
+  let (body, zoom) =
+    enter(m, List.hd_exn(Outline.build(Outline.create(), source)));
+  let at = click(zoom, body, 1, 12);
+  let whole = key(m, Move(Point(Util.Point.mk(~row=1, ~col=12), None)));
+  same_editor("after a", source, whole, at);
+  let run = ((plain, zoom), a) => {
+    let next = key(plain, a);
+    let here = key(zoom, a);
+    same_editor(Action.show(a), source, next, here);
+    retained(zoom, here);
+    check(bool, "still zoomed", true, inside(here, body));
+    (next, here);
+  };
+  let (_, here) =
+    List.fold(
+      [
+        Action.Insert(Token.linebreak),
+        ...Test_Editing.string_to_ltr_actions("let b =2;"),
+      ],
+      ~init=(whole, at),
+      ~f=run,
+    );
+  check(
+    string,
+    "a new sibling",
+    "module M = {\n  let a = 1;\n  let b =2;\n  let c = 3\n} in M.c",
+    U.text_of(here),
+  );
+};
+
 let empty_comment = () =>
   with_slide("module M = {} in 0", (m, rows) => {
     let (body, z) = enter(m, List.hd_exn(rows));
@@ -1658,6 +1694,7 @@ let tests = (
   ]
   @ closer
   @ [
+    test_case("a new member before c", `Quick, interrupted),
     test_case("empty comment", `Quick, empty_comment),
     test_case("backspace after a probe", `Quick, probe_delete),
     test_case(

@@ -29,6 +29,7 @@ let recovered_rule = () => {
 let history = (~root) => {
   let cache = Outline.create();
   let paths = ref(EntryPath.empty);
+  let previous = ref([]);
   (z: Zipper.t) => {
     let source = MakeTerm.semantic_source(z);
     let rows = Outline.build(~root, cache, source);
@@ -42,9 +43,23 @@ let history = (~root) => {
       );
     };
     paths := EntryPath.update(paths^, rows);
-    check_parse(~root, source, cold);
-    check_paths(source, paths^, cold);
-    check_jumps(source, paths^, cold);
+    check_parse(~root, source, rows);
+    check_paths(source, paths^, rows);
+    /* A removed id must lose its path too. Include separators and other
+       written pieces even when no row claims them. */
+    let current = Segment.ids(source);
+    let fresh = EntryPath.update(EntryPath.empty, cold);
+    List.iter(previous^ @ current, ~f=id =>
+      if (!
+            Poly.equal(
+              EntryPath.of_piece(paths^, id),
+              EntryPath.of_piece(fresh, id),
+            )) {
+        QCheck.Test.fail_reportf("stale path in %s", text(source));
+      }
+    );
+    previous := current;
+    check_jumps(source, paths^, rows);
     z;
   };
 };
@@ -164,6 +179,88 @@ let change_root = () => {
   );
 };
 
+/* A selection can strand the right shards of a let inside its pattern.
+   Follow the actual edit, since parsing its text loses that state. */
+let stranded = () => {
+  let before = Test_Editing.parse_with_caret("let y ¦= x in y");
+  let see = history(~root=Exp);
+  let after =
+    Test_Editing.perform(
+      see(before),
+      [Select(Resize(Line(Right))), Insert("(")],
+    );
+  ignore(see(after));
+  check(
+    bool,
+    "opening parenthesis",
+    true,
+    String.is_substring(
+      text(MakeTerm.semantic_source(after)),
+      ~substring="(",
+    ),
+  );
+};
+
+let interrupted = () => {
+  let see = history(~root=Exp);
+  let source = seg("module M = {\n  let a = 1;\n  let c = 3\n} in M.c");
+  let a = List.nth_exn(flatten(Outline.build(Outline.create(), source)), 1);
+  let z =
+    see(Option.value_exn(Move.jump_to_tile(Zipper.unzip(source), a.id)));
+  let step = (z, action) =>
+    see(
+      Test_Editing.perform(
+        ~settings=Test_RoundtripFuzz.settings,
+        z,
+        [action],
+      ),
+    );
+  let z =
+    List.fold(
+      [Action.Move(Line(Right)), Insert(Token.linebreak)]
+      @ Test_Editing.string_to_ltr_actions("let b ="),
+      ~init=z,
+      ~f=step,
+    );
+  let syntax = CachedSyntax.init(z);
+  /* Directly after = the next let can supply a local binding as the
+     operand. Completion expects its in. The separator ends that reading. */
+  check(
+    list(string),
+    "local let needs in",
+    ["in"],
+    List.map(syntax.missing_shards, ~f=t => text([Piece.Tile(t)])),
+  );
+  check(
+    string,
+    "c visible",
+    "module M [let a, let b [let c]], result",
+    show(~kinds=true, Outline.build(Outline.create(), syntax.segment)),
+  );
+  let z = List.fold([Action.Insert("2"), Insert(";")], ~init=z, ~f=step);
+  let rows = Outline.build(Outline.create(), MakeTerm.semantic_source(z));
+  check(
+    bool,
+    "no missing shards",
+    true,
+    List.is_empty(CachedSyntax.init(z).missing_shards),
+  );
+  check(
+    string,
+    "c remains a sibling",
+    "module M [let a, let b, let c], result",
+    show(~kinds=true, rows),
+  );
+  let marked =
+    EntryPath.at_caret(EntryPath.update(EntryPath.empty, rows), z);
+  check(
+    list(string),
+    "after the separator",
+    ["M", "b"],
+    List.map(marked, ~f=row => row.label),
+  );
+};
+
 let tests = (
   "Outline",
   edits(~root=Exp)
@@ -175,6 +272,30 @@ let tests = (
       param_comma,
     ),
     test_case("a let in a type parameter", `Quick, hosted),
+    test_case("an unmatched let in a pattern", `Quick, stranded),
+    test_case("unfinished member", `Quick, interrupted),
+    test_case(
+      "leading hole after an incomplete type",
+      `Quick,
+      () => {
+        expect("type T *", "type T, result");
+        let see = history(~root=Exp);
+        List.iter(["+let y = 2 in y", "test true end+test false end"], ~f=s =>
+          ignore(see(Zipper.unzip(seg(s))))
+        );
+      },
+    ),
+    test_case(
+      "repeated names have their own paths",
+      `Quick,
+      () => {
+        let source =
+          seg("let x = 1 in let x = { let x = 2; let x = 3 } in x");
+        let rows = Outline.build(Outline.create(), source);
+        check(string, "four bindings", "x, x [x, x], result", show(rows));
+        check_paths(source, EntryPath.update(EntryPath.empty, rows), rows);
+      },
+    ),
     test_case("members and their last expression", `Quick, members),
     test_case("the same pieces at a different root", `Quick, change_root),
     test_case("a theorem between definitions", `Quick, () =>

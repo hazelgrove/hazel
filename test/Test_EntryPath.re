@@ -339,6 +339,15 @@ let check_owners = (s, expected) => {
     List.map(flatten(rows), ~f=Tree.errors(marks, ~folded=false)),
   );
 };
+/* An error hidden by a fold is shown where the fold is drawn. */
+let projector = () => {
+  let s = "let a = ^^fold(module M = {let x = missing; let y = 2} in M.y) in a";
+  let source = seg(s);
+  let rows = Outline.build(Outline.create(), source);
+  check_parse(~root=Exp, source, rows);
+  check_jumps(source, EntryPath.update(EntryPath.empty, rows), rows);
+  check_owners(s, [1, 0, 0, 0, 0]);
+};
 /* The two operands of a sequence are part of the same surrounding
    definition. Only the expression before the semicolon is a statement. */
 let owners = () => {
@@ -750,12 +759,13 @@ let rebuilt = (want, z) => {
   let (index, _) = draw(EntryPath.empty, z);
   let entries = Outline.built(cache);
   let n = Web.OutlineSidebar.built(views);
+  check(int, "one title per row", entries, n);
   let after = Option.value_exn(Insert.go("1", z, ~root=Exp));
   let (kept, rows) = draw(index, after);
   let fresh =
     Outline.build(Outline.create(), MakeTerm.semantic_source(after));
   check(bool, "fresh rows", true, Poly.equal(rows, fresh));
-  check_paths(MakeTerm.semantic_source(after), kept, fresh);
+  check_paths(MakeTerm.semantic_source(after), kept, rows);
   Stdio.printf(
     "of %d rows, built %d, titles %d\n",
     entries,
@@ -771,6 +781,35 @@ let rebuilt = (want, z) => {
   check(int, "same titles", 0, Web.OutlineSidebar.built(views) - n);
   entries;
 };
+/* Editing one member replaces it and its parent. The other rows
+   keep the very records that hold their error and test marks. */
+let locality = () => {
+  let cache = Outline.create();
+  let source =
+    seg(
+      "module M = { let a = 1; let b = 2; test a == 1 end } in let y = M.b in y",
+    );
+  let before = Outline.build(cache, source);
+  let count = Outline.built(cache);
+  let edited = change(source, "2", "3");
+  let after = Outline.build(cache, edited);
+  check(
+    bool,
+    "full rebuild",
+    true,
+    Poly.equal(after, Outline.build(Outline.create(), edited)),
+  );
+  check(int, "only b and M", 2, Outline.built(cache) - count);
+  List.iter2_exn(flatten(before), flatten(after), ~f=(a, b) =>
+    check(
+      bool,
+      a.label,
+      !List.mem(["M", "b"], a.label, ~equal=String.equal),
+      phys_equal(a, b),
+    )
+  );
+};
+
 let nested_edit = () => {
   let z =
     Test_Editing.parse_with_caret(
@@ -843,8 +882,14 @@ let tests = (
   @ [
     test_case("an unfinished test keyword", `Quick, partial_test),
     test_case("one key on line 4000", `Slow, long_edit),
+    test_case(
+      "an edit rebuilds only the member and its parent",
+      `Quick,
+      locality,
+    ),
     test_case("one key in a submodule", `Quick, nested_edit),
     test_case("old signs and a timeout after an edit", `Quick, late),
+    test_case("a definition inside a fold projector", `Quick, projector),
     test_case("errors round a semicolon", `Quick, owners),
     test_case("non-exhaustive function parameters", `Quick, parameters),
     test_case(

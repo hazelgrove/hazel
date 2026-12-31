@@ -171,7 +171,12 @@ let check_paths = (source, paths, rows) => {
       ~f=e => {
         let here = [e, ...ancestors];
         List.iter(e.owned, ~f=id =>
-          if (!Poly.equal(List.rev(here), EntryPath.of_piece(paths, id))) {
+          if (!
+                List.equal(
+                  phys_equal,
+                  List.rev(here),
+                  EntryPath.of_piece(paths, id),
+                )) {
             QCheck.Test.fail_reportf(
               "path to %s in %s",
               e.label,
