@@ -334,6 +334,7 @@ module Simple: {
   let to_group: t => group;
   let mk_2:
     (
+      ~first: string => Haz3lcore.Piece.t=?,
       (string, Haz3lcore.Id.t),
       (string, Haz3lcore.Id.t),
       (Haz3lcore.Piece.t, Haz3lcore.Piece.t) => Haz3lcore.Segment.t

@@ -1,9 +1,15 @@
 open ExplainThisForm;
 open Example;
 
+let label_piece = name =>
+  name
+  |> abbreviate
+  |> Haz3lcore.Token.quote_label_when_necessary
+  |> Example.label;
+
 let label = (n: string): form => {
   id: Label,
-  syntactic_form: [n |> abbreviate |> exp],
+  syntactic_form: [label_piece(n)],
   colorings: [],
   expandable_id: None,
   explanation:
@@ -20,7 +26,7 @@ let labels = (n: string): group => singleton(label(n));
 let module_member = (n: string, ~what: string): group =>
   singleton({
     id: ModuleMember,
-    syntactic_form: [n |> abbreviate |> exp],
+    syntactic_form: [label_piece(n)],
     colorings: [],
     expandable_id: None,
     explanation:

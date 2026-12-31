@@ -78,7 +78,7 @@ let exp_form: exp_t => (Segment.t, string) = exp =>
       MatchedArrow(t, Arrow(t1, t2) |> Drv.Typ.fresh)
       |> Drv.Exp.fresh
       |> f_jdmt,
-      "The matched arrow judgement defines that the type t matches the arrow type Arrow(t1, t2). When t is already an arrow type, it matches to itself. When t is the unknown type, then it gets matched to ? -> f.",
+      "The matched arrow judgement defines that the type t matches the arrow type Arrow(t1, t2). When t is already an arrow type, it matches to itself. When t is the unknown type, then it gets matched to ? -> ?.",
     )
   | MatchedProd(_) => (
       MatchedProd(t, Prod(t1, t2) |> Drv.Typ.fresh)
@@ -162,7 +162,7 @@ let exp_form: exp_t => (Segment.t, string) = exp =>
     )
   | Let(_, _, _) => (
       Let(x, e_def, e_body) |> Drv.Exp.fresh |> f_exp,
-      "The let expression defines a binding of the variable x to the expression e_body in the expression e.",
+      "The let expression defines a binding of the variable x to the expression e_def in the expression e_body.",
     )
   | Fix(_, _) => (
       Fix(x, e) |> Drv.Exp.fresh |> f_exp,

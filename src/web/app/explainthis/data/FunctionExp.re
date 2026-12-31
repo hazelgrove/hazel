@@ -310,9 +310,9 @@ let function_strlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~s: string): form => {
   expandable_id: Some((Piece.id(p), [pat("StringLit")])),
   explanation:
     sprintf(
-      "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
+      "The only value that matches the [*argument pattern*](%s) is %s. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      s,
+      code_string_lit(s),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -474,7 +474,7 @@ let function_labeled_exp =
     Some((Piece.id(lp'), [pat("x"), labeled_pat(), pat("y")])),
   explanation:
     sprintf(
-      "A function with one [*labeled argument*]. Only labeled arguments that match the [*label*](%s) 'x' are accepted, and are bound to the [*parameter*](%s) 'y' in the function [*body*](%s).",
+      "A function with one *labeled argument*. Only arguments matching the [*label*](%s) are accepted, and are bound to the [*parameter*](%s) in the function [*body*](%s).",
       Id.to_string(label_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),

@@ -1,3 +1,4 @@
+let triv_exps: ExplainThisForm.group;
 let deferral_exps: ExplainThisForm.group;
 let bool_exps: bool => ExplainThisForm.group;
 let int_exps: Bigint.t => ExplainThisForm.group;

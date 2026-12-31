@@ -396,12 +396,13 @@ module Simple = {
 
   let mk_2 =
       (
+        ~first=Example.exp,
         (n1: string, id_1: Id.t),
         (n2: string, id_2: Id.t),
         mk_form: (Piece.t, Piece.t) => Segment.t,
       )
       : (Segment.t, list((Id.t, Id.t))) => {
-    let (p1, p2) = (Example.exp(n1), Example.exp(n2));
+    let (p1, p2) = (first(n1), Example.exp(n2));
     (mk_form(p1, p2), [(Piece.id(p1), id_1), (Piece.id(p2), id_2)]);
   };
 };
