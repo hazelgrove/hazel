@@ -241,6 +241,8 @@ let tests = (
             switch (Exp.term_of(lhs), Exp.term_of(rhs)) {
             | (Wildcard(AnyExp), Atom(Int(n))) =>
               Bigint.equal(n, Bigint.of_int(1))
+            /* This fixture specifically demands an expression wildcard
+               followed by the integer one. */
             | _ => false
             },
           )
