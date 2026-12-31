@@ -1,7 +1,9 @@
 """Run with python3 scripts/test_changed_lines.py. No Hazel build needed."""
 
 import io
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +70,25 @@ rename to src/New.re
         for rows in [[("ok", "7")], [("fail", "2")], [("skip", "7"), ("fail", "2")]]:
             with self.assertRaises(ValueError):
                 review.check_plan(plan, rows, "incomplete")
+
+    def test_activated_outcomes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hits = Path(folder) / "edit.hits"
+            log = Path(folder) / "edit.log"
+            hits.with_suffix(".hits.active").write_text("m")
+
+            def status(code, rows="", output=""):
+                hits.write_text(rows)
+                log.write_text(output)
+                return review.score("edit", "m", code, log, hits, 1)[0]
+
+            self.assertEqual(status(None), "hung")
+            self.assertEqual(status(0, "ok\t7\tm\n"), "unnoticed")
+            self.assertEqual(status(1, "fail\t7\n"), "noticed")
+            for prefix in ("Fatal error: exception", "Uncaught exception:"):
+                self.assertEqual(status(2, output=prefix + " Exit\n"), "startup")
+            with self.assertRaisesRegex(RuntimeError, "invalid run"):
+                status(1, "ok\t7\tm\n")
 
     # Only a failing quick case earns a catch, even if other edits stop the process.
     def test_only_quick_failures_count(self):
