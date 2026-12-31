@@ -535,12 +535,7 @@ let step_into_resolution =
              Option.is_some(Statics.Map.lookup_pat(id, info_map))
              && String.equal(render(id), source)
            )
-      | None =>
-        switch (Id.Map.find(info_map, body_id)) {
-        | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
-          Pat.rep_id(pat)
-        | _ => body_id
-        }
+      | None => body_id
       };
     let jump = Option.value(List.hd(params), ~default=button);
     check_step(
@@ -601,24 +596,6 @@ let step_into_tests = [
     (),
   ),
   step_into(
-    ~name="a parenthesized definition",
-    ~fn="f",
-    ~program="module M = { let f = (fun x -> x + 1) } in M.f(1)",
-    ~body="(fun x -> x + 1)",
-    ~destination=Some("x"),
-    ~param="<none>",
-    (),
-  ),
-  step_into(
-    ~name="a folded function literal",
-    ~fn="f",
-    ~program="module M = { let f = ^^fold(fun x -> x + 1) } in M.f(1)",
-    ~reachable=false,
-    ~body="^^fold(fun x -> x + 1)",
-    ~param="<none>",
-    (),
-  ),
-  step_into(
     ~name="the definition is hidden inside a folded module",
     ~fn="f",
     ~program="module M = ^^fold({ let f(x) = x }) in M.f(1)",
@@ -632,6 +609,7 @@ let step_into_tests = [
     ~fn="map",
     ~program="let f = fun x -> x in (fun map -> (map)(1))(f)",
     ~body="fun x -> x",
+    ~destination=Some("x"),
     ~param="<none>",
     ~recorded=Some("fun x -> x"),
     (),
@@ -641,6 +619,7 @@ let step_into_tests = [
     ~fn="g",
     ~program="let f = fun x -> x in (fun g -> (g)(1))(f)",
     ~body="fun x -> x",
+    ~destination=Some("x"),
     ~param="<none>",
     ~recorded=Some("fun x -> x"),
     (),
@@ -650,6 +629,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="module M = { let f = fun x -> x } in M.f(1)",
     ~body="fun x -> x",
+    ~destination=Some("x"),
     ~param="<none>",
     (),
   ),
@@ -667,6 +647,7 @@ let step_into_tests = [
     ~program=
       "let f = fun y -> 0 in module M = { let f = fun x -> x } in ^^fold(M.f)(1)",
     ~body="fun x -> x",
+    ~destination=Some("x"),
     ~param="<none>",
     (),
   ),
@@ -747,10 +728,34 @@ let step_into_tests = [
     ~fn="f",
     ~program="let f = fun (x: Int, y: Int) -> x + y in f(1, 2)",
     ~body="fun (x: Int, y: Int) -> x + y",
+    ~destination=Some("(x: Int, y: Int)"),
     ~param="<none>",
     (),
   ),
 ];
+
+/* A visible literal keeps its parameter through any combination of
+   head wrappers. Folding the literal hides that same parameter. */
+let wrapped_definitions =
+  List.concat_map(["M.f", "(M.f)", "^^fold(M.f)"], ~f=head =>
+    List.map(
+      [("", true), ("^^fold", false)],
+      ~f=((wrapper, reachable)) => {
+        let body = wrapper ++ "(fun x -> x + 1)";
+        step_into(
+          ~name=head ++ " bound to " ++ body,
+          ~fn="f",
+          ~program=
+            "module M = { let f = " ++ body ++ " } in " ++ head ++ "(1)",
+          ~body,
+          ~reachable,
+          ~destination=Some("x"),
+          ~param="<none>",
+          (),
+        );
+      },
+    )
+  );
 
 let wrapped_calls =
   List.map(["(f)", "^^fold(f)", "(^^fold((f)))"], ~f=head =>
@@ -759,6 +764,7 @@ let wrapped_calls =
       ~fn="f",
       ~program="let f = fun (a, b) -> a + b in " ++ head ++ "(1)",
       ~body="fun (a, b) -> a + b",
+      ~destination=Some("(a, b)"),
       ~param="<none>",
       (),
     )
@@ -1180,7 +1186,10 @@ let tests = [
   ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
-  ("Autoprobe.StepInto", step_into_tests @ wrapped_calls),
+  (
+    "Autoprobe.StepInto",
+    step_into_tests @ wrapped_calls @ wrapped_definitions,
+  ),
   ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),
   ("Autoprobe.Seq", seq_tests),
