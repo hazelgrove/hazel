@@ -1003,10 +1003,7 @@ module Update = {
             |> CellEditor.Model.persist
           | true => Init.default_documentation_slide_name(scratchpad.name)
           };
-        let* data =
-          source
-          |> CellEditor.Model.unpersist(~settings=settings.core)
-          |> Updated.return;
+        let* data = source |> CellEditor.Model.unpersist |> Updated.return;
         {
           ...model,
           scratchpads:

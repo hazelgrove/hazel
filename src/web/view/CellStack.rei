@@ -20,7 +20,6 @@ module Work: {
 let restore: (~zoom: Id.t=?, list(Id.t)) => t;
 let restore_focus: (~saved: t, t) => t;
 let keep_zoom: (t, CellEditor.Model.t) => CellEditor.Model.t;
-let empty: t;
 let active: (t, Id.t) => bool;
 let current: t => option(CodeEditable.Model.t);
 let refresh: (t, CellEditor.Model.t) => t;
