@@ -340,7 +340,7 @@ let generalise = (st, e: Exp.t): Exp.t => {
 let part = (e, st) =>
   switch (places(e)) {
   | [] => e
-  | parts => pick(parts, st)
+  | [_, ..._] as parts => pick(parts, st)
   };
 let pattern = (st, body: Exp.t, later: list(Exp.t)): Exp.t =>
   switch (int(12, st)) {
