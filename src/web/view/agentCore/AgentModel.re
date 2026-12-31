@@ -117,6 +117,7 @@ module Persistent = {
   };
 
   let persist = (model: Model.t): t => {
+    let model = Model.reset_transients(model);
     let cur = current_prompt();
     /* chat root messages hold the TRIMMED prompt (mk_prompt_message) */
     let cur_msg = String.strip(cur);
@@ -129,7 +130,7 @@ module Persistent = {
         }
         : msg;
     {
-      ...Model.reset_transients(model),
+      ...model,
       chat_system: map_prompt_messages(swap_out, model.chat_system),
       prompting: {
         ...model.prompting,
@@ -144,6 +145,7 @@ module Persistent = {
   };
 
   let unpersist = (p: t): Model.t => {
+    let p = Model.reset_transients(p);
     let cur = current_prompt();
     let cur_msg = String.strip(cur);
     let swap_in = (msg: Message.Model.t) =>
@@ -155,7 +157,7 @@ module Persistent = {
         }
         : msg;
     {
-      ...Model.reset_transients(p),
+      ...p,
       chat_system: map_prompt_messages(swap_in, p.chat_system),
       prompting: {
         ...p.prompting,

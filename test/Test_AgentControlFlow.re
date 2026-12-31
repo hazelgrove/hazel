@@ -1222,6 +1222,20 @@ let history_confirm = () => {
     true,
     Id.Map.mem(ask.chat_system.chat_map, id),
   );
+  let saved = Agent.Persistent.persist(ask);
+  check(
+    bool,
+    "save dismisses the question",
+    true,
+    saved.chat_system.ui.active_screen == History,
+  );
+  let loaded = Agent.Persistent.unpersist(ask);
+  check(
+    bool,
+    "load dismisses the question",
+    true,
+    loaded.chat_system.ui.active_screen == History,
+  );
   let kept = history_event(ask, "onkeydown", "Escape");
   check(
     bool,
