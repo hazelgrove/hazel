@@ -13,9 +13,11 @@ type t =
       Id.t,
     )
   | /** Phase 2 of a send, scheduled from SendMessage via a 0ms timeout so
-        the browser paints between the phases. */
+        the browser paints between the phases. The count belongs to this
+        send, since several slides may be waiting for evaluation at once. */
     DispatchSend(
       Id.t,
+      int,
     )
   | /** Last [int] is elapsed wall-time (ms) from send to reply,
         used to render "Thought for Ns" on reasoning-bearing turns. */

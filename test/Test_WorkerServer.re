@@ -344,6 +344,73 @@ let test_supersede_twice = () =>
     },
   );
 
+/* Navigation can drop a derivation from a batch that also carries work for
+   other slides. Retaining keys must preserve each callback's original owner. */
+let retain_law = {
+  module Client = Web.WorkerClient;
+  let cases =
+    QCheck.make(
+      ~print=QCheck.Print.list(QCheck.Print.bool),
+      QCheck.Gen.(list_size(0 -- 6, bool)),
+    );
+  let holds = flags => {
+    let log = ref([]);
+    let keys =
+      List.mapi([true, false, ...flags], ~f=(i, keep) =>
+        (Int.to_string(i), keep)
+      );
+    let kept =
+      List.filter_map(keys, ~f=((key, keep)) => keep ? Some(key) : None);
+    let prev =
+      latest_of(-1, List.map(keys, ~f=fst), logging_callbacks(log, "old"));
+    let (batch, callbacks) =
+      Client.supersede(
+        Some(prev),
+        [("new", supersede_value())],
+        logging_callbacks(log, "new"),
+      );
+    let before: Client.latest = {
+      ...prev,
+      request: {
+        ...prev.request,
+        batch,
+      },
+      callbacks,
+    };
+    Client.cancel();
+    Client.latest_request := Some(before);
+    Exn.protect(
+      ~finally=Client.cancel,
+      ~f=() => {
+        let expected = ["new", ...kept];
+        Client.retain(key => List.mem(expected, key, ~equal=String.equal));
+        let after = Option.value_exn(Client.latest_request^);
+        let actual = List.map(after.request.batch, ~f=fst);
+        fire_all(after.callbacks, actual);
+        let events =
+          List.concat_map(actual, ~f=key =>
+            List.map(["ack", "result", "stream", "timeout"], ~f=kind =>
+              (String.equal(key, "new") ? "new" : "old", kind, key)
+            )
+          );
+        after.request.request_id != before.request.request_id
+        && List.equal(String.equal, actual, expected)
+        && Poly.equal(
+             List.sort(log^, ~compare=Poly.compare),
+             List.sort(events, ~compare=Poly.compare),
+           );
+      },
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=40,
+    "retaining keys preserves their callbacks",
+    cases,
+    holds,
+  );
+};
+
 let test_cancel_drops_in_flight = () =>
   test_case(
     "cancel is idempotent when idle and stops supersede from carrying old keys",
@@ -608,7 +675,8 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
-    ],
+    ]
+    @ retain_law,
   ),
   (
     "WorkerServer cost gate",

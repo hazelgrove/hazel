@@ -375,7 +375,7 @@ let test_send_appends_user_message_before_dispatch = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(chat_id, 0),
       ~equal=Poly.equal,
     ),
   );
@@ -721,7 +721,11 @@ let test_eval_gate_waits_while_pending = () => {
   let scheduled = ref([]);
   /* init editor's result is ResultPending(AwaitingWorkerAck) */
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(
+      Agent.Update.Action.DispatchSend(chat_id, 0),
+      agent,
+      scheduled,
+    );
   Agent.Update.max_eval_wait_attempts := 0;
   check(
     bool,
@@ -733,12 +737,10 @@ let test_eval_gate_waits_while_pending = () => {
     bool,
     "a retry DispatchSend was scheduled",
     true,
-    List.exists(
-      ~f=
-        fun
-        | Agent.Update.Action.DispatchSend(id) => Id.equal(id, chat_id)
-        | _ => false,
+    List.mem(
       scheduled^,
+      Agent.Update.Action.DispatchSend(chat_id, 1),
+      ~equal=Poly.equal,
     ),
   );
 };
@@ -750,7 +752,11 @@ let test_eval_gate_gives_up_after_budget = () => {
   let chat_id = agent.chat_system.current;
   let scheduled = ref([]);
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(
+      Agent.Update.Action.DispatchSend(chat_id, 0),
+      agent,
+      scheduled,
+    );
   check(
     bool,
     "pending flag consumed",
@@ -779,7 +785,7 @@ let test_eval_gate_settled_dispatches = () => {
   let scheduled = ref([]);
   let agent' =
     run_update_with_editor(
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(chat_id, 0),
       agent,
       ce,
       scheduled,
@@ -798,6 +804,48 @@ let test_eval_gate_settled_dispatches = () => {
              | _ => false,
            scheduled^,
          ),
+  );
+};
+
+let independent_waits = () => {
+  let start = () => {
+    let agent = Agent.Utils.init();
+    let actions = ref([]);
+    let pending =
+      AgentSend.defer_follow_up_llm(agent, agent.chat_system.current, a =>
+        actions := [a, ...actions^]
+      );
+    (pending, List.hd_exn(actions^));
+  };
+  let first = start();
+  let second = start();
+  let wait = ((agent, dispatch)) => {
+    let actions = ref([]);
+    let after = run_update(dispatch, agent, actions);
+    check(
+      bool,
+      "still pending",
+      true,
+      Option.is_some(after.pending_dispatch_send),
+    );
+    (after, List.hd_exn(actions^));
+  };
+  let budget = Agent.Update.max_eval_wait_attempts^;
+  Exn.protect(
+    ~finally=() => Agent.Update.max_eval_wait_attempts := budget,
+    ~f=
+      () => {
+        Agent.Update.max_eval_wait_attempts := 1;
+        let (agent, retry) = wait(first);
+        ignore(wait(second));
+        let after = run_update(retry, agent, ref([]));
+        check(
+          bool,
+          "first send exhausted its own budget",
+          true,
+          Option.is_none(after.pending_dispatch_send),
+        );
+      },
   );
 };
 
@@ -910,6 +958,7 @@ let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("separate evaluation waits", `Quick, independent_waits),
       test_case("stop after a tool edit", `Quick, stop_after_tool),
       test_case("separate streams", `Quick, stream_owners(~compact=false)),
       test_case(

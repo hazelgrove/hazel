@@ -584,6 +584,55 @@ let background_worker = (~navigate=false, ~undo=false, model, ct, segment) => {
   m^;
 };
 
+/* Restoring a snapshot does not deliver a fresh result for its hidden theme. */
+let restore_hidden_colors = () => {
+  Test_HazelDB.fake_storage();
+  let paint = dark => {
+    let result =
+      Test_ColorConfiguration.uniform_value(
+        ~dark,
+        Web.ColorConfiguration.CS.palette,
+      );
+    update(
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result,
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      config_model(),
+    );
+  };
+  let cache = () =>
+    Util.JsUtil.get_local_storage("HAZEL_THEME") |> Option.value_exn;
+  let restored = update(SwitchConfig(1), paint(false));
+  let original = cache();
+  ignore(paint(true));
+  check(
+    bool,
+    "different theme painted",
+    false,
+    String.equal(original, cache()),
+  );
+  ignore(
+    CM.Update.calculate(
+      ~settings={
+        ...Language.CoreSettings.on,
+        dynamics: false,
+      },
+      ~autoprobe_mode=Off,
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      restored,
+    ),
+  );
+  check(string, "restored theme applied from Shortcuts", original, cache());
+};
+
 let hidden_colors = () => {
   Test_HazelDB.fake_storage();
   Util.JsUtil.set_local_storage("HAZEL_THEME", "");
@@ -676,17 +725,21 @@ let only_title = (ct, id, before: CM.Model.t, after: CM.Model.t) => {
   before.current == after.current
   && Id.equal(old.current, now.current)
   && Id.Map.equal(Poly.equal, others(old.chat_map), others(now.chat_map))
-  && List.for_all(before.configs, ~f=((kind, slide)) => {
-       let next = CM.Model.get_slide(kind, after);
-       phys_equal(slide.editor, next.editor)
-       && (Poly.equal(ct, kind) || phys_equal(slide.agent, next.agent));
-     })
+  && List.for_all(
+       before.configs,
+       ~f=((kind, slide)) => {
+         let next = CM.Model.get_slide(kind, after);
+         phys_equal(slide.editor, next.editor)
+         && (Poly.equal(ct, kind) || phys_equal(slide.agent, next.agent));
+       },
+     )
   || QCheck.Test.fail_report("only_title");
 };
 
 let reply_law = {
   let index = QCheck.int_bound(List.length(CM.Model.all_of_config_type) - 1);
-  let cases = QCheck.(list_size(Gen.int_range(1, 6), triple(index, index, bool)));
+  let cases =
+    QCheck.(list_size(Gen.int_range(1, 6), triple(index, index, bool)));
   let deliver = (model, (ask, visit, new_chat)) => {
     let m = update(SwitchConfig(ask), model);
     let (ct, slide) = CM.Model.get_current_slide(m);
@@ -694,22 +747,33 @@ let reply_law = {
     let title = chat_title(slide.agent) ++ "!";
     let reply =
       switch (Web.AgentView.availability(Config(m))) {
-      | Available(target) => target.action(HandleChatNamingResponse(title, id))
+      | Available(target) =>
+        target.action(HandleChatNamingResponse(title, id))
       | Excluded(_) => fail("missing assistant")
       };
-    let m = new_chat ? agent_update(ChatSystemAction(NewChat("s", "d")), m) : m;
+    let m =
+      new_chat ? agent_update(ChatSystemAction(NewChat("s", "d")), m) : m;
     let before = update(SwitchConfig(visit), m);
     switch (editor_update(reply, Config(before))) {
     | Config(after) =>
-      ignore(title_follows_chat(ct, id, title, after) && only_title(ct, id, before, after));
+      ignore(
+        title_follows_chat(ct, id, title, after)
+        && only_title(ct, id, before, after),
+      );
       after;
     | _ => fail("reply changed mode")
     };
   };
-  QuickAndSlow.law(~quick=4, ~count=200, "titles follow chats across Configuration slides", cases, steps => {
-    ignore(List.fold(steps, ~init=config_model(), ~f=deliver));
-    true;
-  });
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=200,
+    "titles follow chats across Configuration slides",
+    cases,
+    steps => {
+      ignore(List.fold(steps, ~init=config_model(), ~f=deliver));
+      true;
+    },
+  );
 };
 
 let reply_after_mode_change = () => {
@@ -800,6 +864,7 @@ let tests = [
     "ConfigurationMode.agent",
     [
       test_case("reply after mode change", `Quick, reply_after_mode_change),
+      test_case("restore hidden Colors", `Quick, restore_hidden_colors),
       test_case("hidden Colors repaints", `Slow, hidden_colors),
       test_case("title after undo", `Quick, undo_title),
       test_case(
@@ -838,7 +903,8 @@ let tests = [
         `Quick,
         agent_is_per_slide,
       ),
-    ] @ reply_law,
+    ]
+    @ reply_law,
   ),
   (
     "ConfigurationMode.models",

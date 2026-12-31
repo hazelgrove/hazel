@@ -100,8 +100,9 @@ let update =
     };
   | SendMessage(message, chat_id) =>
     AgentSend.send_message(message, chat_id, model, editor, schedule_action)
-  | DispatchSend(chat_id) =>
+  | DispatchSend(chat_id, attempt) =>
     AgentSend.handle_dispatch_send(
+      ~attempt,
       chat_id,
       model,
       editor,

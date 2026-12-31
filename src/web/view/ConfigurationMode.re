@@ -251,9 +251,9 @@ module AgentStore = {
 
   /* Save every opened slide, including background replies. An unopened
      slide still has a placeholder that must never overwrite its chat. */
-  let save = (~autosave, model: Model.t): unit =>
+  let save_open = (~autosave, ~keep, model: Model.t): unit =>
     List.iter(model.configs, ~f=((ct, { agent, _ }: Model.slide)) =>
-      if (!dormant(model, ct)) {
+      if (!dormant(model, ct) && keep(ct)) {
         AgentPersist.save_if_changed(
           ~autosave,
           prefix,
@@ -262,6 +262,14 @@ module AgentStore = {
         );
       }
     );
+
+  let save = (~autosave, model) =>
+    save_open(~autosave, ~keep=_ => true, model);
+
+  /* Undo can restore a placeholder before the reverted chat is autosaved.
+     The next activation will read that chat from storage. */
+  let save_left = (~from, to_) =>
+    save_open(~autosave=false, ~keep=dormant(to_), from);
 
   let activate = (model: Model.t) => {
     let (ct, slide) = Model.get_current_slide(model);
@@ -316,6 +324,8 @@ module AgentStore = {
   let import_all = data => {
     let archive =
       try(Some(data |> Sexplib.Sexp.of_string |> archive_of_sexp)) {
+      /* Exceptions are open. Any decoding failure leaves the programs and
+         their conversations unreadable as a unit, so write neither. */
       | _ => None
       };
     Option.iter(
@@ -631,21 +641,14 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     };
   };
-  let reconcile_colors =
-      (config_type: Model.config_type, model: Model.t, ed: CellEditor.Model.t)
-      : unit =>
-    switch (
-      config_type,
-      EvalResult.Model.get_value(ed.result),
-      applied_theme^,
-    ) {
-    | (ColorScheme, Some(value), Some(painted))
-        when phys_equal(value, painted) =>
-      ()
-    | (ColorScheme, Some(value), _) => apply_color_theme(model, value)
-    | (ColorScheme, None, _)
-    | (Shortcuts, _, _) => ()
+  let reconcile_colors = (model: Model.t) => {
+    let colors = Model.get_slide(ColorScheme, model);
+    switch (EvalResult.Model.get_value(colors.editor.result), applied_theme^) {
+    | (Some(value), Some(painted)) when phys_equal(value, painted) => ()
+    | (Some(value), _) => apply_color_theme(model, value)
+    | (None, _) => ()
     };
+  };
 
   let calculate =
       (
@@ -679,7 +682,7 @@ module Update = {
        printed result go back while the document keeps the colors of a future
        that was undone. Reconciling here, against whatever model is current,
        covers undo and every other path that swaps a model in wholesale. */
-    reconcile_colors(config_type, model, new_ed);
+    reconcile_colors(model);
     model;
   };
 };
