@@ -249,14 +249,15 @@ let scan_frontier =
             |> List.filter(~f=(m: Mold.t) =>
                  List.exists(~f=sr => sort_fits(m.out, sr), sorts)
                );
-          if (List.is_empty(fitting)) {
-            /* A pattern operator outside an annotation ends the type
-               continuation, as in x:(A,B)->C::xs or x:(A,B)->C,y:D. */
-            pattern_tail
-            && List.exists(molds, ~f=(m: Mold.t) =>
-                 Sort.equal(m.out, Pat) && Mold.is_infix_op(m)
-               )
-              ? None : Some(j);
+          /* A comma can continue the type OR return to the surrounding
+             pattern. Either reading suffices, even before a literal. */
+          if (pattern_tail
+              && List.exists(molds, ~f=(m: Mold.t) =>
+                   Sort.equal(m.out, Pat) && Mold.is_infix_op(m)
+                 )) {
+            None;
+          } else if (List.is_empty(fitting)) {
+            Some(j);
           } else {
             let opened =
               fitting
@@ -801,6 +802,14 @@ let opener_schedule =
       | Secondary(_)
       | Grout({ shape: Concave, _ }) => None
       };
+    /* A type cannot wrap a later pattern ascription. Since the frontier
+       only grows, a tile it rejects also rules out every start up to
+       that tile. Restart beyond it, visiting each stretch once. */
+    let rec type_start = (j, span) =>
+      switch (scan_frontier(~start=Typ, span)) {
+      | None => j
+      | Some(k) => type_start(j + k + 1, List.drop(span, k + 1))
+      };
     /* A closer ends the sort changes inside its brackets. Restart the
        frontier at the wrapped operand's sort: in `x : Int) -> Int`,
        the arrow continues a type but cannot continue a pattern.
@@ -811,6 +820,13 @@ let opener_schedule =
       | Convex =>
         let first = skip_space(idx, at);
         let after = lazy(List.drop(subseg, idx + 1));
+        let earliest_type =
+          lazy(
+            type_start(
+              first,
+              List.take(List.drop(subseg, first), idx - first),
+            )
+          );
         let rec fit = (j, rejected) =>
           if (j >= idx) {
             at;
@@ -820,7 +836,9 @@ let opener_schedule =
               let pattern_tail =
                 Sort.equal(s, Typ)
                 && List.mem(rejected, Sort.Pat, ~equal=Sort.equal);
-              if (List.mem(rejected, s, ~equal=Sort.equal)) {
+              if (pattern_tail && j < Lazy.force(earliest_type)) {
+                fit(Lazy.force(earliest_type), rejected);
+              } else if (List.mem(rejected, s, ~equal=Sort.equal)) {
                 fit(j + 1, rejected);
               } else if (!clippable_sort(s)
                          || span_fits_sort(

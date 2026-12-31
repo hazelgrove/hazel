@@ -879,6 +879,21 @@ let leading_tests = [
     ~input="let x:,B)->C=0 in x",
     ~expected="let x:(?,B)->C=0 in x",
   ),
+  test(
+    ~name="arrow before a literal pattern",
+    ~input="case ? | x:Int,Int)->Int,0 => 1 | _ => 0 end",
+    ~expected="case ? | x:(Int,Int)->Int,0 => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="list domain before a boolean pattern",
+    ~input="case ? | x:Int,Int]->Int,true => 1 | _ => 0 end",
+    ~expected="case ? | x:[Int,Int]->Int,true => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="second annotation keeps its binder",
+    ~input="let x:Int,y:Int,Int)->Int=? in x",
+    ~expected="let x:Int,y:(Int,Int)->Int=? in x",
+  ),
   /* negative: no inner start makes the tail well-formed, so the maximal
      placement is kept */
   test(
@@ -2182,10 +2197,9 @@ let placement_guard_tests = [
    at the nearest span fitting its interior slot (clippable sorts),
    while Exp-slot wrappers keep their maximal span. */
 /* Deleting the opening bracket of an arrow domain preserves both
-   annotations of a tuple pattern when the editor completes it. */
-let restores_domain = (((left, right), a, b)) => {
-  let before = "let x:";
-  let after = a ++ "," ++ b ++ right ++ "->Int,y:Int=? in x";
+   parts of a tuple pattern when the editor completes it. */
+let restores_domain = ((((left, right), (before, tail)), a, b)) => {
+  let after = a ++ "," ++ b ++ right ++ "->Int" ++ tail;
   let actual =
     edit_complete(
       Test_Editing.mk(before ++ left ++ "¦" ++ after) @ [destruct_l],
@@ -2200,7 +2214,18 @@ let domain_law = {
     ~quick=1,
     ~count=20,
     "restores_domain",
-    QCheck.triple(QCheck.oneof_list([("(", ")"), ("[", "]")]), atom, atom),
+    QCheck.triple(
+      QCheck.pair(
+        QCheck.oneof_list([("(", ")"), ("[", "]")]),
+        QCheck.oneof_list([
+          ("let x:", ",y:Int=? in x"),
+          ("let x:Int,y:", "=? in x"),
+          ("case ? | x:", ",0 => 1 | _ => 0 end"),
+        ]),
+      ),
+      atom,
+      atom,
+    ),
     restores_domain,
   );
 };
@@ -2217,7 +2242,9 @@ let placement_after_edit = (name, change, expected) =>
         List.map(seg, ~f=p =>
           switch (p) {
           | Piece.Tile(t) => Piece.Tile(change(t))
-          | _ => p
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => p
           }
         );
       let result =
