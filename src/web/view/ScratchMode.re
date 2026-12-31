@@ -130,12 +130,24 @@ module Persist = {
      "A:agent" that of A's conversation. No new name ends ":agent", with a
      slide "A" or without one: undo can bring "A" back, and its conversation,
      unchanged, would not be written again. Every new name is to pass this. */
+  let slide_keys = (prefix, name) => [
+    slide_key(prefix, name),
+    agent_key(prefix, name),
+  ];
+  let deck_keys = (prefix, names) => [
+    meta_key(prefix),
+    ...List.concat_map(names, ~f=slide_keys(prefix)),
+  ];
+
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
-    let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
-    let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
+    let used = deck_keys(prefix, names);
     !String.is_suffix(name, ~suffix=":agent")
-    && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+    && !
+         List.exists(
+           slide_keys(prefix, name),
+           ~f=List.mem(used, ~equal=String.equal),
+         );
   };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
@@ -147,6 +159,9 @@ module Persist = {
   let checked_meta = (prefix, { current, names }: slide_meta): slide_meta => {
     if (List.is_empty(names)) {
       failwith("Empty slide list");
+    };
+    if (List.contains_dup(deck_keys(prefix, names), ~compare=String.compare)) {
+      failwith("Conflicting slide keys");
     };
     let current =
       Store.selected(meta_key(prefix), current, names)

@@ -836,11 +836,50 @@ module Law = {
     );
 };
 
+let conflicting_names = () => {
+  let file = Test_LivePage.small_export(Off);
+  let (_, slides) =
+    file.scratch
+    |> Sexplib.Sexp.of_string
+    |> ScratchMode.Model.persistent_of_sexp;
+  let slide = List.hd_exn(slides);
+  save("scratch", 0, [("keep", "1")]);
+  let before = HazelDB.cache^;
+  List.iter(
+    [["A", "A"], ["_meta"], ["A", "A:agent"]],
+    ~f=names => {
+      let slides =
+        List.map(names, ~f=name =>
+          {
+            ...slide,
+            name,
+          }
+        );
+      let scratch =
+        ScratchMode.Model.sexp_of_persistent((0, slides))
+        |> Sexplib.Sexp.to_string;
+      reported("scratch", () =>
+        import({
+          ...file,
+          scratch,
+        })
+      );
+      check(
+        bool,
+        "no partial writes",
+        true,
+        phys_equal(before, HazelDB.cache^),
+      );
+    },
+  );
+};
+
 let row = (~speed=`Quick, name, f) =>
   test_case(name, speed, TestStore.with_clean_store(f));
 let tests = (
   "Saved work",
   [
+    row("conflicting slide keys reject the entire file", conflicting_names),
     row("#3935 damaged tutorial leaves every key alone", damaged_import),
     row("#3936 open B beside a truncated A", () => {
       truncated();
