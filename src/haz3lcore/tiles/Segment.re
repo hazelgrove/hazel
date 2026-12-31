@@ -2924,11 +2924,11 @@ let last_string =
     | Piece.Tile(t) => Tile.effective_label(t) |> List.last_exn
     };
 
-let sort_of = (skel: Skel.t, seg: t): Sort.t =>
-  Skel.root(skel) |> Aba.first_a |> List.nth_exn(seg) |> Piece.sort |> fst;
+let root_piece = (skel: Skel.t, seg: t) =>
+  Skel.root(skel) |> Aba.first_a |> List.nth_exn(seg);
 
-let root_id = (skel: Skel.t, seg: t): Id.t =>
-  skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
+let sort_of = (skel, seg) => Piece.sort(root_piece(skel, seg)) |> fst;
+let root_id = (skel, seg) => Piece.id(root_piece(skel, seg));
 
 /* Whether `f` holds of a piece, in the tiles' children too. */
 let exists_deep = (~f: Piece.t => bool) => {
@@ -2964,6 +2964,18 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
    * specified, sort will be Any (see Piece.Sort) */
   let sort = Option.value(sort, ~default=sort_of(skel(seg), seg));
   mk_duo(sort, seg);
+};
+
+/* Commas at the root of a trigger must stay inside one operand. Only
+   a whole file has no surrounding syntax to join, even after a paste. */
+let refractor_target = (~whole, seg) => {
+  let root = root_piece(skel(seg), seg);
+  if (!whole && Piece.is_comma(root)) {
+    let pair = mk_duo(fst(Piece.sort(root)), seg);
+    ([pair], Piece.id(pair));
+  } else {
+    (seg, Piece.id(root));
+  };
 };
 
 let unparenthesize = (seg: t): t =>

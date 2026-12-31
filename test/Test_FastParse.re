@@ -222,9 +222,87 @@ let reads_what_is_written =
     },
   );
 
+/* A probe of several entries occupies one slot. Its printed boundary
+   encloses those entries, and survives the next load. */
+let tuple_probe_keeps_its_slot = ((source, grouped)) => {
+  let fast = text =>
+    switch (PersistentZipper.fast_load(~root=Exp, text)) {
+    | Ok((_, z)) => z
+    | Error(why) => fail(text ++ " did not load fast: " ++ why)
+    };
+  let expected = fast(grouped);
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let same = z =>
+    String.equal(Printer.of_zipper(z), grouped)
+    && Language.Equality.syntactic.exp(term(expected), term(z));
+  same(fast(source))
+  && same(
+       Parser.to_zipper(~root=Exp, ~loading=true, source) |> Option.value_exn,
+     )
+  && same(expected);
+};
+
+/* Pasting the probe into one of two positions leaves exactly two entries. */
+let paste_keeps_two_entries = ((source, _)) =>
+  switch (AtOnce.exp(source).term) {
+  | Parens({ term: Tuple([_, _]), _ })
+  | Ap(Forward, _, { term: Tuple([_, _]), _ })
+  | ListLit(([_, _], _)) => true
+  | _ => false
+  };
+
+let tuple_probes = {
+  open QCheck.Gen;
+  let gen = {
+    let* entries = list_size(int_range(2, 5), int_range(0, 100));
+    let* left = bool;
+    let* (before, after) =
+      oneof_list([("(", ")"), ("[", "]"), ("f(", ")")]);
+    let+ kind = oneof_list(["^^probe", "^^statics"]);
+    let tuple =
+      String.concat(~sep=", ", List.map(entries, ~f=Int.to_string));
+    let place = x => {
+      let marked = kind ++ "(" ++ x ++ ")";
+      before ++ (left ? marked ++ ", 3" : "3, " ++ marked) ++ after;
+    };
+    (place(tuple), place("(" ++ tuple ++ ")"));
+  };
+  QCheck.make(~print=fst, gen);
+};
+
 let tests = (
   "FastParse",
-  [
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "tuple_probe_keeps_its_slot and paste_keeps_two_entries",
+    tuple_probes,
+    pair =>
+    tuple_probe_keeps_its_slot(pair) && paste_keeps_two_entries(pair)
+  )
+  @ [
+    test_case(
+      "a bare tuple probe loads at the root and in patterns and types",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("^^probe(1, 2)", "^^probe(1, 2)"),
+          ("[^^probe(1, 2), (3, 4)]", "[^^probe((1, 2)), (3, 4)]"),
+          ("(^^probe(a = 1, b = 2), 3)", "(^^probe((a = 1, b = 2)), 3)"),
+          (
+            "let (^^probe(x, y), z) = t in z",
+            "let (^^probe((x, y)), z) = t in z",
+          ),
+          (
+            "v : (^^statics(Int, Bool), Int)",
+            "v : (^^statics((Int, Bool)), Int)",
+          ),
+        ],
+        ~f=pair =>
+        check(bool, fst(pair), true, tuple_probe_keeps_its_slot(pair))
+      )
+    ),
     semantic("nullary module parameter", "module M () = x in x"),
     semantic("last module parameter is empty", "module M(X)() = x in x"),
     semantic("nullary module item", "{ module M() = x }"),

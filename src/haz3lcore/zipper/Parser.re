@@ -187,6 +187,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
    left. */
 let type_keys =
     (
+      ~uncut,
       ~loading,
       ~name: string,
       ~root,
@@ -198,6 +199,7 @@ let type_keys =
   let z =
     try(
       Settle.type_text(
+        ~file_end=loading && uncut && List.is_empty(rest),
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
@@ -624,7 +626,17 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (
+        type_keys(
+          ~uncut=List.is_empty(settled) && List.is_empty(cuts),
+          ~loading,
+          ~name,
+          ~root,
+          ~last,
+          z,
+          cs,
+        )
+      ) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If

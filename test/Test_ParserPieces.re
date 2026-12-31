@@ -487,7 +487,15 @@ let arb_tokens_with = (~often) => {
       map3(
         (arg, sep, rest) =>
           [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
-        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        oneof_list([
+          "a + b",
+          "a +",
+          "f(x)",
+          "let x in a",
+          "a, b",
+          "a, b, c",
+          "x = 1, y = 2",
+        ]),
         oneof_list([";", ";", "*", "+", ","]),
         QCheck.gen(any),
       )
@@ -1271,16 +1279,14 @@ let tests = (
       `Slow,
       recovery_corpus,
     ),
-    Alcotest.test_case(
-      "a cut keeps the probe of a tuple whose pair goes", `Quick, () => {
-      /* The pair is the command's, so the tuple joins the one around it. Both
-         ways of reading cut at the first blank. */
+    Alcotest.test_case("a cut keeps the probed tuple in one slot", `Quick, () => {
+      /* Cutting at the first blank must keep the tuple together. */
       List.iter(
         [
-          ("1, ^^probe(a, b)", "1, a, b"),
-          ("f(1, ^^probe(a, b))", "f(1, a, b)"),
-          ("[1, ^^probe(2, 3)]", "[1, 2, 3]"),
-          ("(x = ^^probe(1, 2))", "(x = 1, 2)"),
+          ("1, ^^probe(a, b)", "1, (a, b)"),
+          ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
+          ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
+          ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
         ],
         ~f=((text, expected)) =>
         switch (Recovery.to_zipper(text, ~root=Exp)) {
