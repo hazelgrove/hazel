@@ -642,7 +642,7 @@ module M: Projector = {
       | Some((ll_name, model)) =>
         /* Writes a new model into the program in place of the use's. */
         let refuse = reason => local(Some("Model unchanged. " ++ reason));
-        let write = (new_model: Exp.t) => {
+        let prepare_write = (new_model: Exp.t) => {
           let syntax =
             try(
               info.utility.lift_syntax(
@@ -655,24 +655,37 @@ module M: Projector = {
             };
           switch (syntax) {
           | Some(s) =>
-            let send = parent(SetSyntax(s));
-            switch (failure) {
-            | None => send
-            | Some(_) => Effect.Many([local(None), send])
-            };
-          | None => refuse("The new model could not be converted to code.")
+            Ok(
+              () => {
+                let send = parent(SetSyntax(s));
+                switch (failure) {
+                | None => send
+                | Some(_) => Effect.Many([local(None), send])
+                };
+              },
+            )
+          | None => Error("The new model could not be converted to code.")
           };
         };
+        let publish = result =>
+          switch (result) {
+          | Ok(send) => send()
+          | Error(err) => refuse(err)
+          };
         /* Writes a new model into the use as a term, which keeps the code of
            each splice the use already has (SetTerm). */
-        let write_term = (new_model: Exp.t) =>
+        let prepare_term = (new_model: Exp.t) =>
           switch (info.utility.seg_to_term(info.syntax)) {
           | Some(term) =>
-            Effect.Many([
-              local(None),
-              parent(SetTerm(replace_model_term(new_model, term), true)),
-            ])
-          | None => refuse("The model could not be read.")
+            let replacement = replace_model_term(new_model, term);
+            Ok(
+              () =>
+                Effect.Many([
+                  local(None),
+                  parent(SetTerm(replacement, true)),
+                ]),
+            );
+          | None => Error("The model could not be read.")
           };
         /* A splice of this use, by the id its ref names: its sub-editor, or
            the value it had, drawn as the projector draws a term. */
@@ -700,7 +713,8 @@ module M: Projector = {
           switch (Ctx.lookup_livelit(ctx, ll_name)) {
           | None => Ok((ll_name, Node.text("No livelit found")))
           | Some({ impl: LivelitCtx.Builtin({ update, view, _ }), _ }) =>
-            let send = action => write(update(action, model));
+            let send = action =>
+              publish(prepare_write(update(action, model)));
             switch (view(model, send)) {
             | LivelitCtx.Vdom(node) => Ok((ll_name, node))
             /* An HTML value's handlers make actions. */
@@ -757,11 +771,9 @@ module M: Projector = {
                            && Exp.fast_equal(base, new_model) =>
                        Ok(() => local(None))
                      | (new_model, []) when List.is_empty(existing) =>
-                       Result.map(writable(new_model), ~f=(model, ()) =>
-                         write(model)
-                       )
+                       Result.bind(writable(new_model), ~f=prepare_write)
                      | (new_model, effects) =>
-                       Result.map(
+                       Result.bind(
                          SpliceStore.prepare_model(
                            ~ctx,
                            ~model_t,
@@ -770,11 +782,10 @@ module M: Projector = {
                            ~existing,
                            new_model,
                          ),
-                         ~f=(model, ()) =>
-                         write_term(model)
+                         ~f=prepare_term,
                        )
                      };
-                   switch (
+                   publish(
                      switch (compiled) {
                      | Some((new_model, commit)) =>
                        Result.map(
@@ -791,11 +802,8 @@ module M: Projector = {
                          base,
                          action,
                        )
-                     }
-                   ) {
-                   | Ok(publish) => publish()
-                   | Error(err) => refuse(err)
-                   };
+                     },
+                   );
                  };
                  (
                    "defined-livelit",
