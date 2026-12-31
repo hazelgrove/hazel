@@ -206,6 +206,7 @@ let chips_at_caret =
                 );
           next ? owned : [];
         }
+      /* Readiness restricts only noninitial shards of an existing form. Other offers have no preceding shard to check. */
       | _ => owned
       };
     probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
