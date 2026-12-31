@@ -144,8 +144,17 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
+  let nonempty = names =>
+    if (List.is_empty(names)) {
+      failwith("Empty slide list");
+    };
+
   let load_meta = (prefix: string): option(slide_meta) =>
-    Store.read(meta_key(prefix), slide_meta_of_sexp);
+    Store.read(meta_key(prefix), sexp => {
+      let meta = slide_meta_of_sexp(sexp);
+      nonempty(meta.names);
+      meta;
+    });
 
   /* A lost roster needn't orphan slides. A chat may be the only saved
      part of an untouched slide. Only scan for names without a roster:
@@ -170,9 +179,8 @@ module Persist = {
 
   let roster = (prefix, ~default_current, ~default_names) =>
     switch (load_meta(prefix)) {
-    | Some({current, names: [_, ..._] as names}) =>
+    | Some({current, names}) =>
       (checked_current(prefix, current, names), names)
-    | Some({names: [], _})
     | None =>
       let names = recover_names(prefix, default_names);
       switch (names) {
@@ -432,9 +440,7 @@ module Persist = {
     Store.sexp(prefix, sexp => {
       let (current, slides) = Model.persistent_of_sexp(sexp);
       let names = List.map(slides, ~f=(s: Scratchpad.persistent) => s.name);
-      if (List.is_empty(names)) {
-        failwith("Empty slide list");
-      };
+      nonempty(names);
       () => {
         save_meta(prefix, {current: checked_current(prefix, current, names), names});
         List.iter(slides, ~f=import_slide(prefix));
@@ -859,7 +865,9 @@ module Update = {
                   current: max(model.current - 1, 0),
                 },
               );
-        Updated.return(m);
+        /* Cancelling the replacement of the last documentation slide
+           leaves the original slide selected. */
+        List.is_empty(m.scratchpads) ? return_quiet(model) : Updated.return(m);
       } else {
         model |> return_quiet;
       };
@@ -924,12 +932,12 @@ module Update = {
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
-          let new_data =
-            data
-            |> Sexplib.Sexp.of_string
-            |> CellEditor.Model.persistent_of_sexp
+          let parse = sexp =>
+            CellEditor.Model.persistent_of_sexp(sexp)
             |> CellEditor.Model.unpersist(~settings=settings.core);
-
+          switch (Store.sexp("the scratchpad file", parse, data) |> Store.accept) {
+          | None => model |> return_quiet
+          | Some(new_data) =>
           let scratchpads =
             ListUtil.put_nth(
               model.current,
@@ -948,6 +956,7 @@ module Update = {
             scratchpads,
           }
           |> Updated.return;
+          };
         | Drv(_) => model |> return_quiet
         };
       };

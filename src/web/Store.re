@@ -110,11 +110,16 @@ let selected = (key, index, items) =>
    resolution of exercise ids, then commit only a complete set. */
 type prepared = Result.t(unit => unit, string);
 
-let commit = (writes: prepared) =>
-  switch (writes) {
-  | Ok(write) => write()
-  | Error(reason) => report(reason ++ " Nothing imported.")
+let accept = result =>
+  switch (result) {
+  | Ok(value) => Some(value)
+  | Error(reason) =>
+    report(reason ++ " Nothing imported.");
+    None;
   };
+
+let commit = (writes: prepared) =>
+  Option.iter(accept(writes), ~f=write => write());
 
 let lookup = (specs, id_of, id) =>
   List.find(specs, ~f=spec => Haz3lcore.Id.equal(id_of(spec), id));

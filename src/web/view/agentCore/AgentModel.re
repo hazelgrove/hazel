@@ -154,9 +154,23 @@ module Persistent = {
           api_message: Some(OpenRouter.Message.Utils.mk_system_msg(cur_msg)),
         }
         : msg;
+    let chats = map_prompt_messages(swap_in, p.chat_system);
+    let chat_system =
+      if (Id.Map.mem(chats.chat_map, chats.current)) {
+        chats;
+      } else {
+        Store.report("The assistant’s selected chat is unavailable.");
+        switch (Id.Map.min_elt(chats.chat_map)) {
+        | Some((id, _)) => ChatSystem.Utils.switch_chat(id, chats)
+        | None =>
+          ChatSystem.Utils.new_chat(
+            ~system_prompt=cur, ~dev_notes=p.prompting.dev_notes, chats,
+          )
+        };
+      };
     {
       ...Model.reset_transients(p),
-      chat_system: map_prompt_messages(swap_in, p.chat_system),
+      chat_system,
       prompting: {
         ...p.prompting,
         system_prompt:

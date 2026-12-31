@@ -12,7 +12,6 @@ module Entry: {
   type s = list(t);
   let mk: Page.Update.t => t;
   let save: t => unit;
-  let s_of_sexp_opt: Sexplib.Sexp.t => list(option(t));
 };
 let get_and: (string => unit) => unit;
 let sync_count: unit => unit;

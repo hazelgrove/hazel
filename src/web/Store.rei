@@ -17,6 +17,7 @@ let report: string => unit;
 let read: (~legacy: bool=?, string, Sexplib.Sexp.t => 'a) => option('a);
 let selected: (string, int, list('a)) => option((int, 'a));
 type prepared = Result.t(unit => unit, string);
+let accept: Result.t('a, string) => option('a);
 let commit: prepared => unit;
 let known_id: (list('a), 'a => Haz3lcore.Id.t, Haz3lcore.Id.t) => Haz3lcore.Id.t;
 let prepare_exercises: (

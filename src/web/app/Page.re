@@ -99,7 +99,7 @@ module Model = {
   };
 };
 
-module WebStore = Store;
+let accept_import = Store.accept;
 module Store = {
   let load = (): Model.t => {
     let globals = Globals.Model.load();
@@ -384,11 +384,9 @@ module Update = {
         data,
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_lessons=TutorialSettings.lessons,
-      )) {
-      | Error(reason) =>
-        WebStore.report(reason ++ " Nothing imported.");
-        model |> return_quiet;
-      | Ok(write) =>
+      ) |> accept_import) {
+      | None => model |> return_quiet
+      | Some(write) =>
         /* A file need not replace everything that is open. */
         Store.save(model);
         write();

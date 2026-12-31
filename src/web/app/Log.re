@@ -36,20 +36,7 @@ module Entry = {
       (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
     );
 
-  let s_of_sexp_opt = (sexp: Sexplib.Sexp.t): list(option(t)) =>
-    switch (sexp) {
-    | Sexplib.Sexp.List(lst) =>
-      List.rev_map(
-        ~f=
-          entry_sexp =>
-            try(Some(t_of_sexp(entry_sexp))) {
-            | _ => None
-            },
-        lst,
-      )
-      |> List.rev
-    | _ => []
-    };
+
 };
 
 let get_and = (f: string => unit): unit =>
@@ -60,19 +47,14 @@ let sync_count = (): unit =>
   DB.get_all(entries => LogCount.set(List.length(entries)));
 
 let import = (data: string): unit =>
-  /* Should be fine to fire saves concurrently? */
-  DB.clear_and(() => {
-    try(
-      data
-      |> Sexplib.Sexp.of_string
-      |> Entry.s_of_sexp
-      |> List.iter(~f=Entry.save)
-    ) {
-    | _ => printf("Log.Entry.import: Deserialization error")
-    };
-    // Sync count after import completes
-    sync_count();
-  });
+  switch (Store.sexp("the action log", Entry.s_of_sexp, data)) {
+  | Error(reason) => Store.report(reason ++ " Kept the existing log.")
+  | Ok(entries) =>
+    DB.clear_and(() => {
+      List.iter(entries, ~f=Entry.save);
+      sync_count();
+    })
+  };
 
 let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {

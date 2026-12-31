@@ -57,9 +57,11 @@ module Update = {
         let of_data = (data: string): list((float, History.Update.t)) =>
           Export.import_just_log(data)
           |> Sexplib.Sexp.of_string
-          |> Log.Entry.s_of_sexp_opt
-          |> List.filter_opt;
-        let actions = data |> of_data |> Log.flatten_imports(~of_data);
+          |> Log.Entry.s_of_sexp;
+        let parse = data => data |> of_data |> Log.flatten_imports(~of_data);
+        switch (Store.decode("the action log", parse, data) |> Store.accept) {
+        | None => model |> return_quiet
+        | Some(actions) =>
         let previous = model.current.current;
         let current = History.Model.reset();
         let page =
@@ -106,6 +108,7 @@ module Update = {
           ],
         }
         |> Updated.return_quiet;
+        };
       | NextLog =>
         switch (model.future_log) {
         | [] =>
