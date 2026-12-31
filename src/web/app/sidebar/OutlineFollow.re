@@ -116,7 +116,12 @@ let keydown = (row, evt) => {
       { key: D(key), shift: Up, alt: Up, ctrl: Up, meta: Up, _ },
       Some(target),
     )
-      when Option.is_some(row) || String.equal(key, "Escape") =>
+      /* Enter and Space bubble from the row's buttons before the
+         browser clicks them. Only the focused row owns navigation. */
+      when
+        Option.is_none(row)
+          ? String.equal(key, "Escape")
+          : phys_equal(evt##.target, evt##.currentTarget) =>
     let rows =
       lazy(Dom_html.document##querySelectorAll(Js.string(".outline-row")));
     let position = () => {

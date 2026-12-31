@@ -646,7 +646,6 @@ let reload = () =>
 /* Keep the old key listeners through a click and the following keys. */
 let frame = (~require_action=false, m) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
-  open Js_of_ocaml;
   let sent = ref([]);
   let current = ref(m.History.Model.current);
   let dispatch =
@@ -672,29 +671,19 @@ let frame = (~require_action=false, m) => {
     )
     |> Virtual_dom.Vdom.Node.div
     |> H.unsafe_convert_exn;
-  let js = Js.Unsafe.inject;
-  let ignore = js(Js.wrap_callback(() => ()));
   (~on=".current", ~ctrl=false, ~shift=false, m, key) => {
     sent := [];
     current := m.History.Model.current;
-    H.trigger(
+    FakePage.keydown(
+      ~ctrl,
+      ~shift,
       H.select_first_exn(
         tree,
         ~selector=
           List.is_empty(ids(m))
             ? ".code-editor" : ".program-cell" ++ on ++ " .code-editor",
       ),
-      ~event_name="onkeydown",
-      ~extra_fields=[
-        ("key", js(Js.string(key))),
-        ("code", js(Js.string(key))),
-        ("shiftKey", js(Js.bool(shift))),
-        ("ctrlKey", js(Js.bool(ctrl))),
-        ("altKey", js(Js._false)),
-        ("metaKey", js(Js._false)),
-        ("preventDefault", ignore),
-        ("stopPropagation", ignore),
-      ],
+      key,
     );
     if (require_action && List.is_empty(sent^)) {
       QCheck.Test.fail_reportf("no key listener handled %s", key);

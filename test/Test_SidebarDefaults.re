@@ -549,7 +549,6 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
    and right edges in opposite directions must save the same width. */
 let resize_keys = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
-  open Js_of_ocaml;
   let resize = (side, width, key) => {
     let saved = ref(None);
     let save = w => {
@@ -559,22 +558,7 @@ let resize_keys = () => {
     let handle =
       PanelResize.view(~side, ~minimum=300, ~maximum=500, ~save, width)
       |> H.unsafe_convert_exn;
-    let js = Js.Unsafe.inject;
-    let ignore = js(Js.wrap_callback(() => ()));
-    H.trigger(
-      handle,
-      ~event_name="onkeydown",
-      ~extra_fields=[
-        ("key", js(Js.string(key))),
-        ("code", js(Js.string(key))),
-        ("shiftKey", js(Js._false)),
-        ("ctrlKey", js(Js._false)),
-        ("altKey", js(Js._false)),
-        ("metaKey", js(Js._false)),
-        ("preventDefault", ignore),
-        ("stopPropagation", ignore),
-      ],
-    );
+    FakePage.keydown(handle, key);
     saved^;
   };
   List.iter(

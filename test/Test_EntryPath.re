@@ -139,6 +139,41 @@ let inspector_names = () => {
   );
 };
 
+/* A key on a row jumps. The same key bubbling from one of its buttons
+   must leave the browser free to activate that button. */
+let button_keys = () =>
+  Test_HazelDOM.with_page(() => {
+    open Js_of_ocaml;
+    let jumps = ref(0);
+    open Virtual_dom.Vdom;
+    let keys =
+      Web.OutlineFollow.keys(
+        ~jump=() => Ui_effect.of_thunk(() => incr(jumps)),
+        ~toggle=() => Ui_effect.Ignore,
+        ~parent=None,
+        ~expanded=None,
+      );
+    let row =
+      Node.div(~attrs=[keys], [Node.button([Node.text("Open")])])
+      |> Node.to_dom_js_of_ocaml;
+    let button = Js.Unsafe.get(Js.Unsafe.get(row, "childNodes"), 0);
+    let press = (key, target, consumed) => {
+      jumps := 0;
+      let prevented = ref(false);
+      let fields = FakePage.key_fields(~prevent=() => prevented := true, key);
+      FakePage.dispatch(target, "keydown", fields);
+      check(bool, key ++ " prevented", consumed, prevented^);
+      check(int, key ++ " jumps", consumed ? 1 : 0, jumps^);
+    };
+    List.iter(
+      ["Enter", " "],
+      ~f=key => {
+        press(key, row, true);
+        press(key, button, false);
+      },
+    );
+  });
+
 let keyboard = () => {
   open Web.OutlineFollow;
   let command = (~closed=false, ~inside=false, marked) =>
@@ -1071,6 +1106,7 @@ let tests = (
       inspector_names,
     ),
     test_case("focus and navigate the visible rows", `Quick, keyboard),
+    test_case("a button owns Enter and Space", `Quick, button_keys),
     test_case("fold and unfold a module in one slide", `Quick, folding),
     test_case("a missing in and a key in the result", `Quick, unfinished(2)),
     test_case("one missing in among 100 lets", `Slow, unfinished(100)),
