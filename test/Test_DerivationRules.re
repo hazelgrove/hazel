@@ -431,6 +431,179 @@ let test_glb_parens = () => {
 };
 
 
+let test_binder_annotations = () => {
+  /* A pair binding has no separate annotated rule. */
+  let let_pair = ann => "[] |- let (x : " ++ ann ++ ", y) = (1, True) in x";
+  let prems = [
+    "[] |- (1, True) => Num * Bool",
+    "[(x : Num), (y : Bool)] |- x => Num",
+  ];
+  wrong(S_LetPair, let_pair("Bool") ++ " => Num", prems);
+  correct(S_LetPair, let_pair("Num") ++ " => Num", prems);
+
+  let prems = [
+    "[] |- (1, True) => Num * Bool",
+    "matched_prod Num * Bool with Num * Bool",
+    "[(x : Num), (y : Bool)] |- x => Num",
+  ];
+  wrong(S_LetPair_GT, let_pair("Bool") ++ " => Num", prems);
+  correct(S_LetPair_GT, let_pair("Num") ++ " => Num", prems);
+
+  let prems = ["[] |- 1 : Num", "[x : Num] |- x : Num"];
+  wrong(T_Let, "[] |- (let (x : Bool) = 1 in x) : Num", prems);
+  correct(T_LetAnn, "[] |- (let (x : Num) = 1 in x) : Num", prems);
+  correct(T_Let, "[] |- (let x = 1 in x) : Num", prems);
+
+  let prems = ["[x : Num] |- x : Num"];
+  wrong(T_Fun, "[] |- (fun (x : Bool) -> x) : (Num -> Num)", prems);
+  correct(T_FunAnn, "[] |- (fun (x : Num) -> x) : (Num -> Num)", prems);
+
+  /* Evaluation does not look at annotations. */
+  correct(
+    E_Let,
+    "(let (x : Bool) = 1 in x) \\=/ 1",
+    ["1 \\=/ 1", "1 \\=/ 1"],
+  );
+};
+
+let test_let_ann = () => {
+  let num = "(let x : Num = 1 in x)";
+  wrong(
+    T_LetAnn,
+    "|- " ++ num ++ " : Bool",
+    ["|- 1 : Num", "[x : Bool] |- x : Bool"],
+  );
+  correct(
+    T_LetAnn,
+    "|- " ++ num ++ " : Num",
+    ["|- 1 : Num", "[x : Num] |- x : Num"],
+  );
+  wrong(
+    S_LetAnn,
+    "|- " ++ num ++ " => Bool",
+    ["|- 1 <= Num", "[x : Bool] |- x => Bool"],
+  );
+  correct(
+    S_LetAnn,
+    "|- " ++ num ++ " => Num",
+    ["|- 1 <= Num", "[x : Num] |- x => Num"],
+  );
+  wrong(
+    A_LetAnn,
+    "|- " ++ num ++ " <= Bool",
+    ["|- 1 <= Num", "[x : Bool] |- x <= Bool"],
+  );
+  correct(
+    A_LetAnn,
+    "|- " ++ num ++ " <= Num",
+    ["|- 1 <= Num", "[x : Num] |- x <= Num"],
+  );
+};
+
+let test_fix_ann = () => {
+  let concl = "|- (fix (x : Num) -> y) : Num";
+  wrong(T_FixAnn, concl, ["[y : Num] |- y : Num"]);
+  wrong(T_FixAnn, concl, ["[x : Bool] |- y : Num"]);
+  correct(T_FixAnn, concl, ["[x : Num] |- y : Num"]);
+};
+
+let test_a_case_gt = () => {
+  let prems = branch => [
+    "|- s => Num + Bool",
+    "matched_sum Num + Bool with Num + Bool",
+    "[x : Num] |- p <= " ++ branch,
+    "[y : Bool] |- q <= " ++ branch,
+  ];
+  let concl = "|- case s | L(x) => p | R(y) => q end <= Num";
+  wrong(A_Case_GT, concl, prems("Bool"));
+  correct(A_Case_GT, concl, prems("Num"));
+};
+
+let test_e_let_pair = () => {
+  let step = (result, verdict) =>
+    verdict(
+      Rule.E_LetPair,
+      "(let (x, y) = p in y) \\=/ " ++ result,
+      ["p \\=/ (1, fun u -> x)", result ++ " \\=/ " ++ result],
+    );
+  step("(fun u -> x)", correct);
+  step("(fun u -> 1)", wrong);
+  /* Neither value changes the other, in either order. */
+  correct(
+    E_LetPair,
+    "(let (x, y) = p in x + y) \\=/ 3",
+    ["p \\=/ (y, x)", "y + x \\=/ 3"],
+  );
+  /* The second binder shadows the first when they have the same name. */
+  correct(
+    E_LetPair,
+    "(let (x, x) = p in x) \\=/ 2",
+    ["p \\=/ (1, 2)", "2 \\=/ 2"],
+  );
+  /* What the student sees. */
+  let shown =
+    RuleSpec.of_spec(E_LetPair).tests
+    |> List.map(~f=test =>
+         ExpToSegment.drv_formula_to_pretty(test, Jdmt)
+         |> Printer.of_segment(~holes="?", _)
+         |> String.filter(~f=c => !Char.equal(c, ' '))
+       );
+  check(
+    list(string),
+    "side condition",
+    ["e_body'=[v1,v2/x,y]e_body"],
+    shown,
+  );
+};
+
+/* What the student sees of a side condition that extends the context. */
+let test_binding_side_condition = () =>
+  check(
+    list(string),
+    "side condition",
+    ["gamma'=(x:t_def)::gamma"],
+    RuleSpec.of_spec(T_Let).tests
+    |> List.map(~f=test =>
+         ExpToSegment.drv_formula_to_pretty(test, Jdmt)
+         |> Printer.of_segment(~holes="?", _)
+         |> String.filter(~f=c => !Char.equal(c, ' '))
+       ),
+  );
+
+/* An annotation needs its own rule even if the type happens to agree.
+   In RecursiveALFA that rule also asks for a validity premise. */
+let test_annotated_rules = () => {
+  let id = "[] |- (fun (x : b) -> x) : (b -> b)";
+  let body = "[x : b] |- x : b";
+  wrong(T_Fun, id, [body]);
+  wrong(T_FunAnn_TV, id, [body]);
+  correct(T_FunAnn_TV, id, ["[] |- valid b end", body]);
+  wrong(T_Fix, "[] |- (fix (x : b) -> x) : b", [body]);
+  wrong(T_Let, "[] |- (let (x : b) = p in x) : b", ["[] |- p : b", body]);
+};
+
+/* The stored documentation examples should still earn full credit. */
+let test_documentation = () => {
+  module D = Web.DerivationExercise;
+  module V = Web.DrvGrading.VerifiedTree;
+  let slides = Web.Init.documentation_drv_slides;
+  check(bool, "derivation slides loaded", false, List.is_empty(slides));
+  List.iter(slides, ~f=((title, spec)) => {
+    let editors = D.mapi(spec, (pos, z) => Editor.Model.mk(z, ~root=D.root_of_pos(pos)));
+    let results = D.map_stitched(
+      (pos, item: D.TermItem.t) => switch (pos) {
+      | Prelude | Setup => None
+      | Trees(_) => Some(Test_Evaluator_Prelude.(evaluate(elaborate(item.term))))
+      },
+      D.stitch_term(editors));
+    let nodes = V.mk(editors, ~stitched_results=results) |> List.concat_map(~f=Util.Tree.flatten);
+    check(bool, title, false, List.is_empty(nodes));
+    List.iteri(nodes, ~f=(i, node: V.info) =>
+      check(string, title ++ " node " ++ string_of_int(i), V.show_res(Correct), V.show_res(node.res))
+    );
+  });
+};
+
 let tests = (
   "DerivationRules",
   [test_case("case binders", `Quick, test_case_binders),test_case("names of bound variables", `Slow, test_bound_names),test_case("contexts are sets of hypotheses", `Quick, test_contexts),
@@ -439,5 +612,13 @@ test_case("unrolling preserves free type variables", `Quick, test_roll_open_type
 test_case("S_If_GT synthesizes both branches", `Quick, test_s_if_gt),
 test_case("recursive branch types agree up to bound names", `Quick, test_recursive_glb),
 test_case("glb looks through parentheses", `Quick, test_glb_parens),
+test_case("check binder annotations", `Quick, test_binder_annotations),
+test_case("check annotated let contexts", `Quick, test_let_ann),
+test_case("check annotated fix contexts", `Quick, test_fix_ann),
+test_case("both branches must analyze at the case type", `Quick, test_a_case_gt),
+test_case("substitute a pair simultaneously", `Quick, test_e_let_pair),
+test_case("display the extended context", `Quick, test_binding_side_condition),
+test_case("require annotated typing rules", `Quick, test_annotated_rules),
+test_case("documentation derivations earn full credit", `Slow, test_documentation),
 ] @ substitution_law @ context_law,
 );

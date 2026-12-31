@@ -306,6 +306,25 @@ let go_test = (map: map, test: test): option(failure) => {
     fun
     | (_, TPat(syntax)) => syntax
     | _ => raise(Unreachable);
+  /* Evaluation erases annotations. Typing rules either match the
+     annotation explicitly or check it against the type of the binding. */
+  let binder = (s, ~annotation) => {
+    let (spec, _) as specced = lookup(s);
+    let rec name = p =>
+      switch (Drv.Pat.term_of(p)) {
+      | Var(x) => x
+      | Parens(p) => name(p)
+      | Cast(p, t) =>
+        annotation(spec, t);
+        name(p);
+      | Hole(_)
+      | Quote(_)
+      | InjL(_)
+      | InjR(_)
+      | Pair(_) => raise(Failure(FailUnbox((spec, Pat(p)), Pat(Var))))
+      };
+    name(pat_of_specced(specced));
+  };
   let rec go: type a. RuleFormula.t(a) => a = formula =>
     switch (formula.term) {
     | LookUpExp(s) => s |> lookup |> exp_of_specced
@@ -329,20 +348,57 @@ let go_test = (map: map, test: test): option(failure) => {
     | UnboxNumLit(_) => raise(Unreachable)
     | UnboxExpVar({ term: LookUpExp(s), _ }) =>
       let specced = lookup(s);
-      switch (Drv.Exp.term_of(exp_of_specced(specced))) {
-      | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, Exp(Var))))
-      };
+      let rec f = e =>
+        switch (Drv.Exp.term_of(e)) {
+        | Var(s) => s
+        | Parens(e) => f(e)
+        | Hole(_)
+        | Quote(_)
+        | Tuple(_)
+        | Val(_)
+        | Eval(_)
+        | Entail(_)
+        | Consistent(_)
+        | MatchedArrow(_)
+        | MatchedProd(_)
+        | MatchedSum(_)
+        | Ctx(_)
+        | Cons(_)
+        | Concat(_)
+        | Type(_)
+        | HasType(_)
+        | Syn(_)
+        | Ana(_)
+        | And(_)
+        | Or(_)
+        | Impl(_)
+        | Truth
+        | Falsity
+        | NumLit(_)
+        | Neg(_)
+        | BinOp(_)
+        | True
+        | False
+        | If(_)
+        | Let(_)
+        | Fix(_)
+        | Fun(_)
+        | Ap(_)
+        | Pair(_)
+        | Triv
+        | PrjL(_)
+        | PrjR(_)
+        | InjL(_)
+        | InjR(_)
+        | Case(_)
+        | Roll(_)
+        | Unroll(_)
+        | ExpHole => raise(Failure(FailUnbox(specced, Exp(Var))))
+        };
+      f(exp_of_specced(specced));
     | UnboxExpVar(_) => raise(Unreachable)
     | UnboxPatVar({ term: LookUpPat(s), _ }) =>
-      let specced = lookup(s);
-      let rec f = p =>
-        switch (Drv.Pat.term_of(p)) {
-        | Var(s) => s
-        | Cast(p, _) => f(p)
-        | _ => raise(Failure(FailUnbox(specced, Pat(Var))))
-        };
-      f(pat_of_specced(specced));
+      binder(s, ~annotation=(_, _) => ())
     /* Listed because [Bigint.t] is abstract, so the compiler cannot tell
        that a number is never a pattern. */
     | UnboxPatVar({
@@ -365,13 +421,29 @@ let go_test = (map: map, test: test): option(failure) => {
       let specced = lookup(s);
       switch (Drv.TPat.term_of(tpat_of_specced(specced))) {
       | Var(s) => s
-      | _ => raise(Failure(FailUnbox(specced, TPat(Var))))
+      | Hole(_) | Quote(_) => raise(Failure(FailUnbox(specced, TPat(Var))))
       };
     | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
     | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh
+    | Binds(mode, { term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
+      let expected = lookup(t);
+      let typ = typ_of_specced(expected);
+      let annotation = (spec, ann) =>
+        switch (mode) {
+        | `Plain => raise(Failure(FailUnbox(lookup(x), Pat(Var))))
+        | `Check =>
+          if (!Drv.Typ.eq(ann, typ, ~skip_hole=false)) {
+            raise(Failure(NotEqual((spec, Typ(ann)), expected)));
+          }
+        };
+      let x = binder(x, ~annotation);
+      HasType(Drv.Exp.fresh(Var(x)), typ) |> Drv.Exp.fresh;
+    | Binds(_) => raise(Unreachable)
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh
     | Fix(p, e) => Fix(go(p), go(e)) |> Drv.Exp.fresh
     | Subst(e, p, e') => Drv.Exp.subst(go(e), go(p), go(e'))
+    | SubstPair((v1, v2), (x, y), e) =>
+      Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
     | Cons(e, ctx) => Drv.Exp.cons_ctx(go(ctx), go(e))
     | Neg(e) => Bigint.neg(go(e))

@@ -229,6 +229,7 @@ and Exp: {
     t;
 
   let subst: (t, string, t) => t;
+  let subst_pair: ((t, t), (string, string), t) => t;
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 
@@ -496,6 +497,13 @@ and Exp: {
 
   let subst = (v: t, x: string, e: t): t =>
     replace(String.Map.singleton(x, replace_with(v)), e);
+
+  let subst_pair = ((v1, v2), (x, y), e: t): t =>
+    replace(
+      String.Map.singleton(x, replace_with(v1))
+      |> Map.set(~key=y, ~data=replace_with(v2)),
+      e,
+    );
 
   /* [bound] pairs the variables bound around [x] with those bound around
      [y], the innermost first. */
