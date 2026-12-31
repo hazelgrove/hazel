@@ -587,6 +587,38 @@ module Session = {
       };
       let model = proof(~exercise, "sam");
       proved("before export", model);
+      let fold = {
+        open Haz3lcore;
+        let id = Exp.rep_id(term(exercise.theorem));
+        let folded =
+          Test_ProjectorEdits.parse(
+            "theorem goal = forall n : Int -> same(n) == ^^fold(n) in ()",
+          );
+        let seg = Zipper.unselect_and_zip(folded);
+        let (tile, rest) = (List.hd_exn(seg), List.tl_exn(seg));
+        let tile = Piece.is_tile(tile) |> Option.value_exn;
+        Zipper.unzip([
+          Tile({
+            ...tile,
+            id,
+          }),
+          ...rest,
+        ]);
+      };
+      let cell = model.cells.theorem;
+      let editor =
+        CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, fold)).
+          editor;
+      let model = {
+        ...model,
+        cells: {
+          ...model.cells,
+          theorem: {
+            ...cell,
+            editor,
+          },
+        },
+      };
       ExercisesMode.Store.save_exercise(
         Theorem({
           ...model,

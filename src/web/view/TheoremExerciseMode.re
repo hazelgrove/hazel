@@ -70,6 +70,11 @@ module Model = {
      A paste or a fresh parse can change its ID without changing either.
      Count declarations in source order to distinguish repeated goals. */
   let proof_keys = (cell, zipper) => {
+    /* A student export drops instructor folds along with the statement
+       override. The declaration key must still match the assigned goal. */
+    let projector_to_segment = (p: Base.projector) =>
+      ProjectorCore.Kind.equal(p.kind, Fold)
+        ? Piece.unparenthesize(p.syntax) : Triggers.projector_to_invoke(p);
     let { term_data, _ }: MakeTerm.t =
       MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
     Zipper.unselect_and_zip(~erase_buffer=true, zipper)
@@ -85,7 +90,7 @@ module Model = {
            cell
            ++ Int.to_string(index)
            ++ ":"
-           ++ MarkerParse.seg_to_text([Tile(tile)]);
+           ++ MarkerParse.seg_to_text(~projector_to_segment, [Tile(tile)]);
          (tile.id, Id.mk_str(key));
        });
   };
