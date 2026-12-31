@@ -8,12 +8,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+function workflowJob(file, name) {
+  const yml = fs.readFileSync(path.join(__dirname, '../workflows', file), 'utf8');
+  const job = yml.split(new RegExp(`^  ${name}:\\r?$`, 'm'))[1];
+  assert.ok(job, `${file} has no ${name} job`);
+  return job.split(/^  \S/m)[0];
+}
+
 // The `script: |` block of the choose-runner job.
 function chooseRunnerScript() {
-  const yml = fs.readFileSync(path.join(__dirname, '../workflows/ci.yml'), 'utf8');
-  const job = yml.split(/^  choose-runner:\r?$/m)[1];
-  assert.ok(job, 'ci.yml has no choose-runner job');
-  const lines = job.split(/\r?\n/);
+  const lines = workflowJob('ci.yml', 'choose-runner').split(/\r?\n/);
   const start = lines.findIndex((l) => l.trim() === 'script: |');
   assert.ok(start >= 0, 'choose-runner has no script block');
   const indent = lines[start].indexOf('script') + 2;
@@ -31,6 +35,32 @@ const script = new AsyncFunction('core', 'context', 'process', 'fetch', chooseRu
 const BATCAT = ['self-hosted', 'Linux', 'ARM64', 'batcat'];
 const FPLAB = ['self-hosted', 'Linux', 'X64', 'fplab'];
 const HOSTED = ['ubuntu-24.04-arm'];
+
+test('only a first push can query or use a self-hosted pool', () => {
+  // These two expressions use operators shared with JS. Supply the original
+  // labels even on retry, as when only the failed check is re-run.
+  const condition = workflowJob('ci.yml', 'choose-runner').match(/^    if: \$\{\{(.*?)\}\}/m);
+  const choice = workflowJob('checks.yml', 'Static').match(
+    /^    runs-on: &(\S+) >-\s+\$\{\{([^}]+)\}\}/m
+  );
+  assert.ok(condition);
+  assert.ok(choice);
+  assert.equal(workflowJob('checks.yml', 'Fast').match(/^    runs-on: \*(\S+)/m)?.[1], choice[1]);
+  const query = new Function('github', 'cancelled', `return (${condition[1]})`);
+  const select = new Function('github', 'fromJSON', 'labels',
+    `return (${choice[2].replace('inputs.runs-on', 'labels')})`);
+  for (const [event_name, run_attempt, eligible] of [
+    ['push', '1', true],
+    ['push', '2', false],
+    ['merge_group', '1', false],
+    ['pull_request', '1', false],
+  ]) {
+    const github = { event_name, run_attempt };
+    assert.equal(query(github, () => false), eligible);
+    const result = select(github, JSON.parse, JSON.stringify(BATCAT));
+    assert.deepEqual([result].flat(), eligible ? BATCAT : HOSTED);
+  }
+});
 
 // Runners as the REST API lists them.
 const runners = (count, labels, extra = {}) =>
