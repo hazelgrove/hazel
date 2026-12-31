@@ -191,7 +191,7 @@ let earlier_open = (rs: Relatives.t) => {
   Segment.exists_deep(~f=Piece.is_unclosed_comment, before);
 };
 
-let go = (original: t, ~root): option(t) => {
+let legacy = (original: t, ~root): option(t) => {
   open OptUtil.Syntax;
   let multi = !List.is_empty(original.selection.content);
   let z =
@@ -232,3 +232,69 @@ let go = (original: t, ~root): option(t) => {
     multi ? reselect_lines(z, String.count(text, ~f=Char.equal('\n'))) : z;
   };
 };
+
+/* Like #2970, expand at whole pieces. A token that crosses a line
+   break belongs to the selection in its entirety. */
+let whole_rows = (z: t) => {
+  let last_break =
+    Option.exists(List.last(z.selection.content), ~f=Piece.is_linebreak);
+  let z = {
+    ...z,
+    caret: Outer,
+    selection: {
+      ...z.selection,
+      anchor_caret: Outer,
+      smart_rounded: false,
+    },
+  };
+  let extend = (d, z) =>
+    OptUtil.replace(
+      do_until_text_linebreak(Select.local, d),
+      set_focus(z, d),
+    );
+  let z = extend(Left, z);
+  let z = set_focus(z, Right);
+  last_break ? OptUtil.replace(Select.local(Left), z) : extend(Right, z);
+};
+
+let without_marker = line => {
+  let rest = String.lstrip(line, ~drop=c => c == ' ' || c == '\t');
+  let spaces =
+    String.prefix(line, String.length(line) - String.length(rest));
+  String.is_prefix(rest, ~prefix="#") && !Token.is_block(rest)
+    ? Some(
+        spaces
+        ++ String.drop_prefix(
+             rest,
+             String.is_prefix(rest, ~prefix="# ") ? 2 : 1,
+           ),
+      )
+    : None;
+};
+
+let toggle = text => {
+  let lines = String.split(text, ~on='\n');
+  let lines =
+    switch (Option.all(List.map(lines, ~f=without_marker))) {
+    | Some(code) => code
+    | None => List.map(lines, ~f=s => "# " ++ s)
+    };
+  (String.concat(~sep="\n", lines), List.length(lines) - 1);
+};
+
+let rows = (z: t, ~root) => {
+  open OptUtil.Syntax;
+  let selected = whole_rows(z);
+  let (refractors, cut) =
+    Zipper.take_manuals(selected.selection.content, selected);
+  let (text, _) =
+    Printer.selected_text(~holes="", ~concave_holes="", ~refractors, cut);
+  let (text, breaks) = toggle(text);
+  let start = Zipper.destroy_selection(cut) |> Caret.set(Outer);
+  let+ z = Parser.to_zipper(~root, ~was=selected, ~zipper_init=start, text);
+  let z = Settle.go(~was=selected, ~root, z);
+  reselect_lines(z, breaks);
+};
+
+let go = (z, ~root) =>
+  Language.QuotedText.two_comments^ ? rows(z, ~root) : legacy(z, ~root);

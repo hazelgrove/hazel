@@ -270,7 +270,7 @@ let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
         [Piece.secondary(Secondary.mk_newline(Id.mk())), ...acc],
         rest,
       )
-    | [OPiece(p), ...rest] when Piece.is_unclosed_comment(p) =>
+    | [OPiece(p), ...rest] when Piece.ends_line(p) =>
       go(None, [p, ...acc], end_comment_line(rest))
     | [OPiece(p), ...rest] when Piece.is_gap(p) =>
       go(prev, [p, ...acc], rest)
@@ -825,7 +825,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
      lands on its own line. For non-binding prefixes, commas take priority
      since they bind more loosely in MakeTerm. Trailing holes get the same
      HardBreak treatment even in non-binding positions. */
-  let body_doc = (is_binding): doc =>
+  let body_doc = (~in_on_own_line=false, is_binding): doc =>
     switch (rest) {
     | [] => Empty
     /* Single trailing hole body: always break onto its own line */
@@ -841,6 +841,9 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
         );
       switch (rest_after) {
       | [] => comment_suffix
+      | _ when in_on_own_line && List.is_empty(comments) =>
+        /* The note has already made a fresh line for the body. */
+        Group(cats([Break, Group(segment_to_doc(s, rest_after))]))
       | _ =>
         cats([
           comment_suffix,
@@ -1018,7 +1021,10 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
           }
         };
       let let_in_doc = Group(cats([prefix, binding_doc]));
-      Group(cats([let_in_doc, body_doc(true)]));
+      let in_on_own_line =
+        Language.QuotedText.two_comments^
+        && Option.exists(List.last(binding_content), ~f=Piece.ends_line);
+      Group(cats([let_in_doc, body_doc(~in_on_own_line, true)]));
     | _ => fallback()
     }
 

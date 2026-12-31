@@ -66,3 +66,5 @@ let try_remove_syntax_projector:
   (~term_data: TermData.t, Util.Id.t, Zipper.t) => option(Zipper.t);
 let revalidate_projectors_in_segment:
   (Zipper.t, Base.segment) => (Zipper.t, Base.segment, bool);
+
+let before_close: Segment.t => Segment.t;

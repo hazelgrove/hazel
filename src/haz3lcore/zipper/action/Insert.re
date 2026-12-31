@@ -766,10 +766,23 @@ let selected_text = (delim, z) => fst(quote_selection(delim, z));
 
 /* Check if text is valid for wrapping in the given delimiter.
  * Comments allow linebreaks; strings and labels remain single-line. */
+let wrapped_text = (delim, text) =>
+  Token.is_comment_delim(delim) && Language.QuotedText.two_comments^
+    ? "#(" ++ text ++ ")#" : delim ++ text ++ delim;
+
 let is_valid_quote_content = (delim: string, text: string): bool =>
   Token.is_comment_delim(delim)
-    ? Token.is_comment(delim ++ text ++ delim)
+    ? switch (Token.comment(wrapped_text(delim, text))) {
+      | Some(Comment(_)) => true
+      | _ => false
+      }
     : !String.contains(text, '\n') && !String.contains(text, delim.[0]);
+
+let unsafe_comment_wrap = (z: t) =>
+  Language.QuotedText.two_comments^
+  && !Selection.is_empty(z.selection)
+  && !Selection.is_buffer(z.selection)
+  && !is_valid_quote_content("#", selected_text("#", z));
 
 /* Inserting a wrapped selection follows the same rule as typing at an
    inner caret. In particular, #b# inside "ac" is still one string. */
@@ -809,9 +822,11 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
  * Returns None if the text contains invalid characters, causing
  * fallthrough to normal insert behavior (selection replacement). */
 let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
+  let original = z;
   let (text, z) = quote_selection(char, z);
   if (!is_valid_quote_content(char, text)) {
-    None;
+    Language.QuotedText.two_comments^ && Token.is_comment_delim(char)
+      ? Some(original) : None;
   } else {
     /* Delete exactly the selected characters. For a char-level selection
      * this splits the boundary tokens and keeps their exterior, leaving the
@@ -824,7 +839,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         /* Whole-piece selection: an Inner caret left over from the destroyed
          * selection would be misread against whatever ends up on the right. */
         : destroy_selection(z) |> Caret.set(Outer);
-    let token = char ++ text ++ char;
+    let token = wrapped_text(char, text);
     switch (z.caret, Zipper.neighbor_tokens(z)) {
     | (Inner(idx), (_, Some(t))) =>
       insert_inside(~auto_indent, z, token, idx + 1, t, ~root)
@@ -854,7 +869,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
 let wrap_brackets = (char, z: t, ~root) =>
   switch (z.selection.content, Zipper.char_selection_offsets(z)) {
   | (
-      [Secondary({ id, content: UnclosedComment(text) })],
+      [Secondary({ id, content: UnclosedComment(text) | Comment(text) })],
       (Some(left), right),
     ) =>
     let lo = left + 1;
@@ -975,10 +990,16 @@ let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
       let char =
         /* Only continuation rows take the comment's indentation.
            Enter ends an unfinished comment and returns to code. */
-        if (auto_indent
+        if (!legacy
+            && keyboard
             && char == "\n"
-            && closed_comment(t)
-            && (legacy || Token.is_block(t))) {
+            && Token.is_comment(t)
+            && !Token.is_block(t)) {
+          "\n# ";
+        } else if (auto_indent
+                   && char == "\n"
+                   && closed_comment(t)
+                   && (legacy || Token.is_block(t))) {
           let (prefix, _) = Token.split_nth(t, idx);
           let lines = String.split(prefix, ~on='\n');
           let indent =

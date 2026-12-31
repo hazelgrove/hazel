@@ -198,7 +198,8 @@ let delete_to_line_start = (z: t, ~root) => {
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
       Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
+    | Some((idx, _)) when idx > 0 =>
+      select_chars(Language.QuotedText.two_comments^ ? idx - 1 : idx, z)
     | Some(_)
     | None =>
       let z =
@@ -213,6 +214,8 @@ let delete_to_line_start = (z: t, ~root) => {
     switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
     | (Outer, left) when Option.exists(left, ~f=Piece.is_multiline_comment) =>
       let* z = Move.by_char(Left, z);
+      let* z =
+        Language.QuotedText.two_comments^ ? Move.by_char(Left, z) : Some(z);
       let* z = Select.to_linebreak(Left, z);
       delete_selection(z, ~root);
     | (Outer | Inner(_), _) => None

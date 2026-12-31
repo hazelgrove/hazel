@@ -1918,6 +1918,25 @@ let high_level_node_map_tests = (
 let composition_view_print_tests = (
   "CompositionView.print_zipper",
   [
+    test_case(
+      "expanded notes are exact and folded definitions hide them", `Quick, () =>
+      CommentExamples.enabled(() => {
+        let text = "1 # n\n+ #(why)# 2";
+        check(
+          string,
+          "both comments",
+          text,
+          CompositionView.Public.print_zipper(mk_zipper(text)),
+        );
+        let fold = "let a = ^^fold(" ++ text ++ ") in a";
+        check(
+          string,
+          "definition hidden",
+          "let a = ⋱ in a",
+          CompositionView.Public.print_zipper(mk_zipper(fold)),
+        );
+      })
+    ),
     test_case("hole renders as question mark, not absence", `Quick, () =>
       check_rendered(
         "hole as question mark",
@@ -5394,6 +5413,25 @@ let oversized_literal = () =>
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
+    test_case("semicolons and keywords in notes stay inert", `Quick, () =>
+      CommentExamples.enabled(() => {
+        let first = "let x = 1 #( ; #( ; )# ; )#";
+        let second = "let y = 2 # ; let eval = 1; ";
+        let input = first ++ "; " ++ second;
+        check(
+          list(string),
+          "only two members",
+          [first, second],
+          CompositionGo.Local.PerformUtils.split_members(input),
+        );
+        check(
+          option(string),
+          "no reserved binder",
+          None,
+          CompositionGo.Local.PerformUtils.find_reserved_binder(input),
+        );
+      })
+    ),
     test_case(
       "expanding a member keeps the route to it open",
       `Quick,

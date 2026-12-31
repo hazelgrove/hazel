@@ -45,3 +45,5 @@ let go:
   option(Zipper.t);
 /* Only the keyboard pairs a new # or steps over a closing one. */
 let key: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+
+let unsafe_comment_wrap: ZipperBase.t => bool;

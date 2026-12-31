@@ -29,6 +29,25 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
   | _ => None
   };
 
+/* A line note at the end of the argument must not absorb the
+   invocation's closing parenthesis when we print or share it. */
+let before_close = (seg: Segment.t) =>
+  switch (List.find(List.rev(seg), ~f=p => !Piece.is_gap(p))) {
+  | Some(p) when Piece.ends_line(p) =>
+    Segment.snoc(seg, Piece.secondary(Secondary.mk_newline(Id.mk())))
+  | _ => seg
+  };
+
+let projection_value = (kind, seg) => {
+  /* A fold stores the whole selection. Only its value, used for
+     initialization, excludes leading and trailing layout. */
+  let value =
+    ProjectorCore.Kind.equal(kind, Fold) && Language.QuotedText.two_comments^
+      ? seg |> Segment.trim_secondary(Left) |> Segment.trim_secondary(Right)
+      : seg;
+  List.is_empty(value) ? None : MakeTerm.for_projection(value);
+};
+
 /* Initialize a projector on a segment. For projectors with
  * elaborate_syntax=true, if the raw syntax doesn't pass init,
  * validates against the elaborated form but stores the original
@@ -44,9 +63,11 @@ let init =
   /* In the text a projector is an invocation, and an unfinished comment could
      take in its end: at once, or when a later hash closes it. */
   let* () =
-    Segment.exists_deep(~f=Piece.is_unclosed_comment, seg) ? None : Some();
-  let orig_piece = Segment.parenthesize(seg);
-  let any = MakeTerm.for_projection(seg);
+    ! Language.QuotedText.two_comments^
+    && Segment.exists_deep(~f=Piece.is_unclosed_comment, seg)
+      ? None : Some();
+  let orig_piece = Segment.parenthesize(before_close(seg));
+  let any = projection_value(kind, seg);
 
   /* Try raw syntax first; for elaborate_syntax projectors, fall back to the
      elaborated form keyed by the term's id. */
@@ -723,7 +744,7 @@ let revalidate_projectors_in_segment =
     | Projector(pr) =>
       let inner0 = Piece.unparenthesize(pr.syntax);
       let (z1, inner_seg, inner_ch) = go_seg(z, inner0);
-      switch (MakeTerm.for_projection(inner_seg)) {
+      switch (projection_value(pr.kind, inner_seg)) {
       | None =>
         let z2 =
           switch (seg_root_id(inner_seg)) {

@@ -190,6 +190,7 @@ let expand_projector = (z: t): option(t) => {
 let refractor_to_invoke =
     (~model: option(string)=?, kind: ProjectorCore.Kind.t, seg: Segment.t)
     : Segment.t => {
+  let seg = ProjectorPerform.before_close(seg);
   let opt_suffix =
     switch (Option.bind(model, ~f=refractor_opt_of_model(kind))) {
     | Some(opt) => "_" ++ opt
@@ -213,8 +214,9 @@ let refractor_to_invoke_text =
     (kind: ProjectorCore.Kind.t, seg: Segment.t): Segment.t =>
   switch (kind) {
   | Probe =>
+    let seg = ProjectorPerform.before_close(seg);
     [Piece.mk_tile((Form.Tok(Token.probe_start), Sort.Any), []), ...seg]
-    @ [Piece.mk_tile((Form.Tok(Token.probe_end), Sort.Any), [])]
+    @ [Piece.mk_tile((Form.Tok(Token.probe_end), Sort.Any), [])];
   | Fold
   | Statics
   | Checkbox

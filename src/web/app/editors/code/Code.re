@@ -222,7 +222,15 @@ let view =
           @ [comment_text(~font_metrics, cls, line)]
         )
         |> List.concat;
-      span(nodes);
+      let attrs =
+        Language.QuotedText.two_comments^ && !Token.is_block(str)
+          ? [
+            Attr.title(
+              "This note runs to the end of the line. Use #( … )# to keep code after it on the same line.",
+            ),
+          ]
+          : [];
+      span(~attrs, nodes);
     };
 
   let of_projector = (pr: Base.projector) => {

@@ -402,7 +402,7 @@ let small_parses_are_kept = () => {
 };
 
 /* Semantic parses share go's small/large split: 20 small cells stay cached
-   (and share their MakeTerm.t with go when complete), while large programs
+   and share the completed source, while large programs
    (>1000 pieces) are bounded at 8 in both go and the semantic tables. */
 let semantic_parses_share_bound = () => {
   /* Small zippers, with caret moved inside `(...)` so ancestors are non-empty */
@@ -433,7 +433,7 @@ let semantic_parses_share_bound = () => {
   );
   check(
     bool,
-    "complete semantic parses share MakeTerm.t with go and keep physical sharing",
+    "complete semantic parses share source, with layout only in the source parse",
     true,
     List.for_all2_exn(
       small_zips,
@@ -441,12 +441,14 @@ let semantic_parses_share_bound = () => {
       ~f=(z, r) => {
         let (r', comp) =
           Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+        let written = Haz3lcore.MakeTerm.go(comp.source);
+        let has_layout = e =>
+          Test_Statics_Secondary.has_secondary(Language.Exp.sexp_of_t(e));
         phys_equal(r, r')
         && phys_equal(comp.completed, comp.source)
-        && phys_equal(
-             r,
-             Haz3lcore.MakeTerm.go(Haz3lcore.MakeTerm.semantic_source(z)),
-           );
+        && Language.Equality.syntactic.exp(r'.term, written.term)
+        && has_layout(written.term)
+        && !has_layout(r'.term);
       },
     ),
   );

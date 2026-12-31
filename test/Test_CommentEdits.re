@@ -64,6 +64,168 @@ let close_across = () => {
   );
 };
 let cases = [
+  example("a final line note stays on one line until a separator follows", () => {
+    let check_format = t => {
+      let z = parse(t);
+      let out = perform(z, [Format(Pretty)]);
+      let written = source(out);
+      check(
+        bool,
+        "comma outside the note",
+        true,
+        String.is_substring(written, ~substring="# n\n"),
+      );
+      check(
+        bool,
+        "same term after reload",
+        true,
+        Test_ParserAgreement.same_term(
+          MakeTerm.go(reading(z)).term,
+          MakeTerm.go(reading(parse(written))).term,
+        ),
+      );
+    };
+    let single = perform(parse("1 # n"), [Format(Pretty)]);
+    check(string, "field", "1 # n", source(single));
+    check_format("1 # n\n, 2");
+    check_format("(1 # n\n, 2)");
+  }),
+  row("07 split a note", "1 # ab", 5, [Insert("\n")], "1 # a\n# b"),
+  append(
+    "08 leave a note",
+    "1 # a",
+    [Insert("\n"), Insert("+"), Insert("2")],
+    "1 # a\n+2",
+  ),
+  example("25 parentheses inside a note", () => {
+    let z = perform(select("# abc", (0, 2), (0, 4)), [Insert("(")]);
+    check(string, "wrap", "# (ab)c", source(z));
+    check(string, "selection", "ab", Insert.selected_text("", z));
+  }),
+  example("26 hash over a selection", () =>
+    same(
+      "1 + #(2)#",
+      perform(select("1 + 2", (0, 4), (0, 5)), [Insert("#")]),
+    )
+  ),
+  example("decline a wrap that would close early", () => {
+    let z = perform(parse("x )# y"), [Select(All)]);
+    check(
+      bool,
+      "still selected",
+      true,
+      Zipper.equal(z, perform(z, [Insert("#")])),
+    );
+  }),
+  example("27 partial selection takes its row", () =>
+    same(
+      "# (1) + 2 # n",
+      perform(select("(1) + 2 # n", (0, 0), (0, 5)), [ToggleLineComment]),
+    )
+  ),
+  example("28 toggle across probe and fold", () => {
+    let z = perform(load("^^probe(1)\n# n\n^^fold(2)"), [Select(All)]);
+    let commented = perform(z, [ToggleLineComment]);
+    check(
+      string,
+      "all invocations",
+      "# ^^probe(1)\n# # n\n# ^^fold(2)",
+      source(commented),
+    );
+    check_probes("hidden", [], commented);
+    check(
+      bool,
+      "identical zipper",
+      true,
+      Zipper.equal(z, perform(commented, [ToggleLineComment])),
+    );
+  }),
+  append(
+    "29 formatting before in",
+    "let x=1 # n\nin x",
+    [Format(Pretty)],
+    "let x = 1 # n\nin x",
+  ),
+  example("30 fold includes final note", () => {
+    let z = perform(parse("1 # n"), [Select(All), fold]);
+    check(string, "visible close", "^^fold(1 # n\n)", source(z));
+    check(
+      EditingPrelude.segment,
+      "fold on reload",
+      reading(z),
+      reading(load(source(z))),
+    );
+  }),
+  example("expand through a cut block", () => {
+    let z = at("1 #(a\nb)# + 2\n+ 3", 1, 1);
+    check(
+      string,
+      "whole block",
+      "# 1 #(a\n# b)# + 2\n+ 3",
+      source(perform(z, [ToggleLineComment])),
+    );
+  }),
+  example("omit untouched final row", () => {
+    let z = select("1\n+ 2", (0, 0), (1, 0));
+    check(
+      string,
+      "only first row",
+      "# 1\n+ 2",
+      source(perform(z, [ToggleLineComment])),
+    );
+  }),
+  example("live terms in the examples", () => {
+    let live = (program, expected) => {
+      let term = s => MakeTerm.from_zip_for_sem(parse(s), ~root=Exp).term;
+      check(
+        bool,
+        program,
+        true,
+        Test_ParserAgreement.same_term(term(program), term(expected)),
+      );
+    };
+    List.iter(
+      [
+        "1 #+ 2",
+        "1 #(",
+        "1 #(a)#",
+        "1 # a\n# b",
+        "1 # a+2",
+        "1 #a)# +2",
+        "1 #(a) +2",
+        "1 #(a# +2",
+        "1 # (a) #3676 #(",
+      ],
+      ~f=t =>
+      live(t, "1")
+    );
+    live("1 #()#+ 2", "1 + 2");
+    live("1 # a\n+2", "1 + 2");
+    live("f(x)#note", "f(x)");
+    live("#( \"#(\" )#\n2", "2");
+    live("let x = 1 # n\nin x", "let x = 1 in x");
+    live("^^fold(1 # n\n)", "^^fold(1)");
+    live("1 + #(2)#", "1 + ");
+  }),
+  example("adjacent notes and a blank row", () => {
+    let before = perform(parse("  #bare\n # note\n#"), [Select(All)]);
+    let uncommented = perform(before, [ToggleLineComment]);
+    check(
+      string,
+      "strip one marker",
+      "  bare\n note\n",
+      source(uncommented),
+    );
+    check(
+      bool,
+      "direction and spaces",
+      true,
+      Zipper.equal(before, perform(uncommented, [ToggleLineComment])),
+    );
+    let mixed =
+      perform(parse("(1)\n\n #n"), [Select(All), ToggleLineComment]);
+    check(string, "every line", "# (1)\n# \n#  #n", source(mixed));
+  }),
   example("paste ) next to an inner opener", () =>
     same(
       "1 #(#()#(ab)#)#)# + 2\n+ 3 # tail",
@@ -386,6 +548,65 @@ let edit_law = (name, gen, property) =>
     property,
   );
 
+/* Cmd+/ must do something on the first press and return the exact
+   selection, piece ids, folds and renderer choices on the second. */
+let toggles = ((text, _)) =>
+  CommentExamples.enabled(() => {
+    let before = perform(parse(text), [Select(All)]);
+    let hidden = perform(before, [ToggleLineComment]);
+    let shown = perform(hidden, [ToggleLineComment]);
+    !String.equal(source(before), source(hidden))
+    && Zipper.equal(before, shown)
+    || QCheck.Test.fail_reportf(
+         "Toggle twice: %S -> %S -> %S",
+         text,
+         source(hidden),
+         source(shown),
+       );
+  });
+
+/* Require unchanged meaning, ordered comment tokens, reading on
+   reload and idempotence, even for an unfinished block. */
+let formats = ((text, _)) =>
+  CommentExamples.enabled(() => {
+    let before = parse(text);
+    let format = z => perform(z, [Format(Pretty)]);
+    Test_FormatReading.formatting_keeps(format, before)
+    && survives_save(format(before));
+  });
+
+let closings = {
+  open QCheck.Gen;
+  let* (program, _) = CommentExamples.programs;
+  let* n = int_range(1, 4);
+  let+ paste = bool;
+  let text =
+    program
+    ++ "\n"
+    ++ String.concat(List.init(n, ~f=_ => "#("))
+    ++ "\n^^probe_table(1) + ^^fold(2)\n"
+    ++ String.concat(List.init(n - 1, ~f=_ => ")#"))
+    ++ (paste ? "" : ")");
+  (text, paste);
+};
+
+/* Both the history stack and a literal deletion undo a distant
+   close, including the probe renderer and its target. */
+let restores = ((text, paste)) =>
+  CommentExamples.enabled(() => {
+    let erase = back;
+    open Test_Undo;
+    let before = apply(mk_model(), edit(Paste(text)));
+    let after = apply(before, edit(paste ? Paste(")#") : Insert("#")));
+    check(bool, "undo entry", true, undo_len(after) > undo_len(before));
+    check(int, "a live probe", 1, List.length(probes(zipper(before))));
+    check_probes("hidden", [], zipper(after));
+    Test_HistoryLaw.expect("undo close", before, apply(after, undo));
+    let z = perform(zipper(after), paste ? [erase, erase] : [erase]);
+    check(bool, "literal inverse", true, Zipper.equal(zipper(before), z));
+    true;
+  });
+
 let tests = (
   "Comment Edits",
   cases
@@ -395,6 +616,27 @@ let tests = (
       CommentExamples.enabled(() => cost(1000))
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "Toggle twice restores the whole editor",
+      CommentExamples.arb,
+      toggles,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "Formatting preserves meaning and comments",
+      CommentExamples.arb,
+      formats,
+    )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "Undo a distant pair with a probe and fold",
+      QCheck.make(~print=QCheck.Print.(pair(string, bool)), closings),
+      restores,
+    )
   @ edit_law(
       "An edit in prose leaves code live and survives saving",
       edits,
