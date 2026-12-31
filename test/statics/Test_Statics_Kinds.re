@@ -1264,6 +1264,7 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
         )
         |> Option.map(~f=fst)
       )
+    /* Only module type declarations can own these generated entries. */
     | _ => None
     };
   /* The dot can be under another binder or in an entry of its own. */

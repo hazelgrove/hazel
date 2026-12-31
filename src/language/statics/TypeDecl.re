@@ -753,7 +753,14 @@ and sig_item_scopes_in =
     List.filter_map(declarations, ~f=((item, declares)) =>
       switch (item.term, declares) {
       | (SigType(tp, Some(def)), Some(_)) => Some((tp, def))
-      | _ => None
+      | (SigType(_, Some(_)), None)
+      | (
+          SigType(_, None) | SigLet(_) | SigModule(_) | SigHole(_) | Invalid(_) |
+          EmptyHole |
+          MultiHole(_),
+          _,
+        ) =>
+        None
       }
     );
   let types =
@@ -762,7 +769,8 @@ and sig_item_scopes_in =
       switch (declares) {
       | Some((label, name)) when Sig.declares_type(item) =>
         Ctx.TyVarMap.set(types, ~key=name, ~data=Grammar.TypeRoot(label))
-      | _ => types
+      | Some(_)
+      | None => types
       }
     );
   /* Abstract members have no equation for the group reader. Their
@@ -773,7 +781,14 @@ and sig_item_scopes_in =
       switch (item.term, declares) {
       | (SigType(_, None), Some((_, x))) when !Ctx.is_base_typ(x) =>
         Ctx.TyVarMap.set(m, ~key=x, ~data=item)
-      | _ => m
+      | (SigType(_, None), _)
+      | (
+          SigType(_, Some(_)) | SigLet(_) | SigModule(_) | SigHole(_) |
+          Invalid(_) |
+          EmptyHole |
+          MultiHole(_),
+          _,
+        ) => m
       }
     );
   let prepare = (ctx, tp, def) =>
@@ -783,7 +798,8 @@ and sig_item_scopes_in =
           switch (Ctx.TyVarMap.find(abstract, x)) {
           | Some(item) when Option.is_none(Ctx.lookup_tvar(ctx, x)) =>
             Typ.bind_sig_item(ctx, item)
-          | _ => ctx
+          | Some(_)
+          | None => ctx
           }
         );
   with_lines(

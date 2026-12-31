@@ -283,6 +283,7 @@ let through_sibling = t =>
       failf("splitting the binder changed %s", Typ.pretty_print(to_typ(t)));
     };
     split;
+  /* This split is defined only on the generator’s applied rec binder. */
   | _ => failwith("expected a recursive application")
   };
 

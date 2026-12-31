@@ -1805,6 +1805,7 @@ let tests = (
           find(infos, ~f=info =>
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
+            /* Look for the jump on the alias reference itself. */
             | _ => false
             }
           )

@@ -480,7 +480,8 @@ let free_vars_by =
             TyVar.of_written(label),
             name,
           ]
-        | _ => []
+        | Some(_)
+        | None => []
         }
       );
     List.fold_right(

@@ -26,6 +26,7 @@ let check = (source, expected) => {
       map,
       fun
       | Var("witness") => true
+      /* Read the client type at the occurrence of witness. */
       | _ => false,
     );
   let ty =
@@ -113,7 +114,9 @@ let spellings = ({ order, family, grow, start, use }) => {
   let payload =
     switch (use) {
     | Wrong => "false"
-    | _ => "7"
+    | Fits
+    | Missing
+    | Redundant => "7"
     };
   let value =
     step(start, stop(second, grow ? "[" ++ payload ++ "]" : payload));
@@ -380,6 +383,7 @@ let examples = {
   let good = no_marks_test;
   let two = "{ type A = + X + Y(B); type B = + Z(A) }";
   let reversed = "{ type B = + Z(A); type A = + X + Y(B) }";
+  /* Each single-mark predicate accepts just its named diagnostic. */
   let loop = (name, src) =>
     single_mark_test(
       name,
@@ -657,6 +661,7 @@ let examples = {
             check("checking", decl.peers);
           },
         );
+      /* This fixture must parse as a module. */
       | _ => Alcotest.fail("expected a module")
       }
     }),
@@ -819,6 +824,7 @@ let examples = {
               QCheck_Util.show_core_exp(Exp.fresh(Module([item])))
             )
             |> List.sort(~compare=String.compare)
+          /* Both evaluations must produce module values. */
           | _ => Alcotest.fail("expected a module")
           };
         };
@@ -1007,7 +1013,9 @@ let cost = (shape, n) => {
           switch (shape) {
           | "independent" => "[Int]"
           | "chain" when next == 0 => "[Int]"
-          | _ => "[T" ++ Int.to_string(next) ++ "]"
+          | "chain"
+          | "ring" => "[T" ++ Int.to_string(next) ++ "]"
+          | _ => failwith("unknown cost example")
           };
         Printf.sprintf("type T%d = %s", i, rhs);
       },

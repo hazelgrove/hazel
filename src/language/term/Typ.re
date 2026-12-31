@@ -2113,7 +2113,8 @@ let forward_scope = (~by_site=false, heads) => {
         let key = TyVar.of_written(TyVar.written(x));
         let name = by_site ? TyVar.named_at(x, TPat.rep_id(head)) : x;
         Ctx.TyVarMap.set(types, ~key, ~data=(name, head));
-      | _ => types
+      | Some(_)
+      | None => types
       }
     );
   (ctx, def) =>
@@ -2122,7 +2123,8 @@ let forward_scope = (~by_site=false, heads) => {
       | Some((name, head))
           when !by_site || Option.is_none(Ctx.lookup_tvar(ctx, name)) =>
         bind_named(ctx, ~name, head, Abstract)
-      | _ => ctx
+      | Some(_)
+      | None => ctx
       }
     );
 };
@@ -4669,6 +4671,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         |> Option.bind(~f=signature =>
              switch (term_of(head(ctx, signature))) {
              | Sig(s) => equations_of(s, name)
+             /* Only a signature supplies member equations. */
              | _ => None
              }
            );

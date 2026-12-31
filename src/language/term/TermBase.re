@@ -104,14 +104,26 @@ let module_equations = (items: list(mod_t)) =>
   List.filter_map(items, ~f=item =>
     switch (item.term) {
     | ModType(tp, def) => Some((tp, def))
-    | _ => None
+    | ModLet(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | ModVal(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
     }
   );
 let signature_heads = (items: list(sig_t)) =>
   List.filter_map(items, ~f=item =>
     switch (item.term) {
     | SigType(tp, _) => Some(tp)
-    | _ => None
+    | SigLet(_)
+    | SigModule(_)
+    | SigHole(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
     }
   );
 
@@ -1555,8 +1567,16 @@ and TPat: {
   let explicit_nonrec = tp =>
     switch (unwrap_parens(tp).term) {
     | Nonrec(_) => true
-    | _ => false
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_)
+    | Parens(_) => false
     };
+  /* A re-export must be the same bare name or an application of
+     that name to exactly its parameters. Only TypTuple separates arguments. */
   let reexports = (tp, def) => {
     let names = (x, ty) =>
       switch (Typ.strip_wrappers(ty).term) {

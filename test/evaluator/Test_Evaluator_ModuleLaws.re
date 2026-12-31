@@ -1329,6 +1329,7 @@ let same_scope = declared => {
           )
         )
       )
+    /* as_items must parse as one module. */
     | _ => fail("expected a module")
     };
   let names = List.map(defs, ~f=fst);

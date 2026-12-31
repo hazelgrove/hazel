@@ -690,6 +690,8 @@ let definition = (~head, ~params=[], ~closed, counter, scope, fuel, rs): typ => 
     Gen.int_bound(2, rs) == 0
       ? sum(~closed, counter, scope, fuel, rs)
       : typ(~closed, counter, scope, fuel, rs);
+  /* Only the bare head or its application to its own parameters
+     can become a literal re-export on either side. */
   let reexports = side => {
     let matches = (name, ty: typ) =>
       switch (ty) {
@@ -899,7 +901,8 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
       switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
       | 0 => `Type(Gen.oneof_list(types, rs))
       | 1 => `Value
-      | _ => `Module
+      | 2 => `Module
+      | _ => failwith("item choice outside 0..2")
       }
     );
   let forward =
@@ -944,6 +947,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
                     String.equal(x.left, b.names.left)
                   ) =>
               Arrow(t, Int)
+            /* Only a name at the head can import later constructors here. */
             | _ => t
             };
           let cs = ctrs_of(scope_def, t);
