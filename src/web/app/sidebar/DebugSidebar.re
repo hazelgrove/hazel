@@ -28,7 +28,11 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
 let typ_to_text = (~settings, typ: Typ.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
-    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ)
+    Haz3lcore.TypToSegment.typ_to_segment(
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~settings,
+      typ,
+    )
     |> Haz3lcore.CutTypes.to_copy,
   );
 
@@ -169,6 +173,7 @@ let field_typ =
           () =>
             copy_segment(
               Haz3lcore.TypToSegment.typ_to_segment(
+                ~ctx,
                 ~settings=code_settings_ml,
                 typ,
               ),
@@ -194,6 +199,7 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
           ? Util.JsUtil.write_clipboard(Any.show(any))
           : copy_segment(
               Haz3lcore.ExpToSegment.any_to_segment(
+                ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
                 ~settings=code_settings_ml,
                 any,
               ),
@@ -236,10 +242,10 @@ let ctx_entry_node = (~globals, ~ctx, entry: Ctx.entry): Node.t => {
   let typ_node = CodeViewable.view_linked_typ(~globals, ~ctx);
   switch (entry) {
   | VarEntry({ name, typ, _ }) =>
-    ctx_row(text(name ++ " :"), Some(typ_node(typ)))
+    ctx_row(text(TyVar.written(name) ++ " :"), Some(typ_node(typ)))
   | ConstructorEntry({ name, typ, _ }) =>
     ctx_row(
-      text("ctor " ++ name ++ " :"),
+      text("ctor " ++ TyVar.written(name) ++ " :"),
       Some(typ_node(~of_constructor=true, typ)),
     )
   | TVarEntry({ name, kind: Singleton(ty), _ }) =>
@@ -252,6 +258,7 @@ let ctx_entry_node = (~globals, ~ctx, entry: Ctx.entry): Node.t => {
       None,
     )
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
+  | TheoremEntry({ name, _ }) => ctx_row(text("theorem " ++ name), None)
   };
 };
 
@@ -302,9 +309,12 @@ let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t =>
 let ctx_entry_text = (entry: Ctx.entry): string =>
   switch (entry) {
   | VarEntry({ name, typ, _ }) =>
-    name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+    TyVar.written(name) ++ " : " ++ typ_to_text(~settings=code_settings, typ)
   | ConstructorEntry({ name, typ, _ }) =>
-    "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+    "ctor "
+    ++ TyVar.written(name)
+    ++ " : "
+    ++ typ_to_text(~settings=code_settings, typ)
   | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     "type "
     ++ TyVar.show(name)
@@ -314,6 +324,7 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   | TVarEntry({ name, kind: Called(called), _ }) =>
     "type " ++ TyVar.show(name) ++ ", called " ++ called
   | LivelitEntry(_) => "livelit"
+  | TheoremEntry({ name, _ }) => "theorem " ++ name
   };
 
 let ctx_to_text = (ctx: Ctx.t): string =>
@@ -420,7 +431,7 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
   | None => "None"
   | Some(SingletonLabelInference({ label, _ })) =>
     "SingletonLabelInference(" ++ label ++ ")"
-  | Some(MultiLabelInference({ reordered, introduced_labels })) =>
+  | Some(MultiLabelInference({ reordered, introduced_labels, matched: _ })) =>
     sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,
@@ -515,7 +526,6 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("expects", TypExpectation.show(info.expects)),
       field_str("typ_kind", TypKind.to_string(info.typ_kind)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -528,7 +538,6 @@ let tpat_view = (~globals, ~raw, info: Info.tpat): list(Node.t) =>
       field_str("ancestors", ancestors_str(info.ancestors)),
       field_any(~globals, ~raw, "user_term", TPat(info.user_term)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -585,14 +594,25 @@ let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
       field_str("marks", marks_str(l.marks)),
       field_str(
         "dot_labels",
-        "[" ++ String.concat(~sep=", ", l.dot_labels) ++ "]",
+        "[" ++ String.concat(~sep=", ", Lazy.force(l.dot_labels)) ++ "]",
       ),
       field_str(
         "labels_to_apply",
-        "[" ++ String.concat(~sep=", ", l.labels_to_apply) ++ "]",
+        "[" ++ String.concat(~sep=", ", Lazy.force(l.labels_to_apply)) ++ "]",
       ),
       field_str("ancestors", ancestors_str(l.ancestors)),
       field_ctx(~globals, ~raw, "ctx", l.ctx),
+    ]
+  );
+
+let hyp_view = (~globals, ~raw, h: Info.hyp): list(Node.t) =>
+  section(~globals, "InfoHyp", () =>
+    [
+      field_str("id", id_str(h.id)),
+      field_str("cls", Cls.show(h.cls)),
+      field_str("marks", marks_str(h.marks)),
+      field_str("ancestors", ancestors_str(h.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", h.ctx),
     ]
   );
 
@@ -609,6 +629,7 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
   | InfoLabel(l) => label_view(~globals, ~raw, l)
+  | InfoHyp(h) => hyp_view(~globals, ~raw, h)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   };
