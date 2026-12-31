@@ -5,6 +5,6 @@ let view:
   (
     ~globals: Globals.t,
     ~details: TypeOutlineView.place => list(Node.t),
-    ~context: unit => Node.t
+    ~context: (~width: int, ~rows: int) => Node.t
   ) =>
   Node.t;

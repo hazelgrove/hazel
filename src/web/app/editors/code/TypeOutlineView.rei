@@ -8,6 +8,14 @@ type place =
   | Bar
   | Context(Id.t)
   | Probe(Id.t)
+  | Scope({
+      key: string,
+      width: int,
+      rows: int,
+      budget: int,
+      modules: bool,
+      search: bool,
+    })
   | Panel(string, int, int)
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);
 let comparison_open: (Typ.t, Typ.t) => ref(bool);

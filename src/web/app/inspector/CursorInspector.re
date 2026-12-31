@@ -2156,7 +2156,9 @@ let expanded_view =
             };
           snd(inspector_contents(~place, ~globals, cursor, ci));
         },
-    ~context=() => ContextInspector.view(~globals, cursor.info),
+    ~context=
+      (~width, ~rows) =>
+        ContextInspector.view(~width, ~rows, ~globals, cursor.info),
   );
 
 /* The one-line views also serve the problems sidebar. */

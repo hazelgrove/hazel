@@ -2,11 +2,8 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
-/* Inline `span` (not a `div`) so an alias name placed alongside
-   another inline node — e.g. the `type` keyword — sits on the same
-   line. The parent `.context-entry` is `display: flex` so it
-   shrinks to its single-line content; only the wrapper line as a
-   whole is wrapped/expanded on hover. */
+open Haz3lcore;
+
 let alias_view = (s: string): Node.t =>
   span_c("typ-alias-view", [text(s)]);
 
@@ -33,21 +30,45 @@ let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
 
 /* [ctx]: the context that the panel shows, which [entry] is in. [beside]: the
    names in all its rows. */
+type allocation = {
+  budget: int,
+  rows: int,
+  search: bool,
+  prelude: bool,
+};
 let context_entry_view =
     (
       ~globals,
       ~width,
+      ~scope: option(allocation)=None,
       ~ctx: Language.Ctx.t,
       ~beside,
       entry: Language.Ctx.entry,
     )
     : Node.t => {
   let id = Language.Ctx.get_id(entry);
+  let key = "context:" ++ Language.Id.to_string(id);
+  let name = ScopeOutline.name(entry);
+  let module_entry =
+    Option.is_some(scope) && ScopeOutline.is_module(ctx, entry);
   let outline: TypeOutlineView.place =
     switch ((width: option(int))) {
     | None => Context(id)
     | Some(columns) =>
-      Panel("context:" ++ Language.Id.to_string(id), columns, 5)
+      switch (scope) {
+      | Some({ budget, rows, search, _ }) =>
+        let columns =
+          max(16, columns - String.length(name) - (module_entry ? 16 : 8));
+        Scope({
+          key: key ++ (search ? ":filtered" : ""),
+          width: columns,
+          rows,
+          budget,
+          modules: module_entry,
+          search: module_entry && search,
+        });
+      | None => Panel(key, columns, 5)
+      }
     };
   let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
@@ -59,7 +80,27 @@ let context_entry_view =
       ~of_constructor,
       ty,
     );
-  let div_name = div(~attrs=[clss(["name"])]);
+  let div_name = nodes =>
+    if (Option.exists(scope, ~f=scope => scope.prelude)
+        || Language.Id.equal(id, Language.Id.invalid)) {
+      div(~attrs=[clss(["name"])], nodes);
+    } else {
+      button(
+        ~attrs=[
+          clss(["name"]),
+          Attr.type_("button"),
+          Attr.title("Jump to " ++ name),
+          Attr.create("aria-label", "Jump to " ++ name),
+          Attr.on_click(_ =>
+            Effect.Many([
+              Effect.Stop_propagation,
+              globals.inject_global(jump_to(entry)),
+            ])
+          ),
+        ],
+        nodes,
+      );
+    };
   /* Render a type alias entry as a declaration:
        `type Name(a, b) = body` for parameterized aliases,
        `type Name = body` for non-parameterized,
@@ -125,10 +166,7 @@ let context_entry_view =
       };
     };
   };
-  let attrs = [
-    Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
-    clss(["context-entry", "code"]),
-  ];
+  let attrs = [clss(["context-entry", "code"])];
   let own_type = () =>
     typ_of(entry)
     |> Option.map(~f=({ typ, of_constructor }: CodeViewable.own_typ) =>
@@ -141,7 +179,11 @@ let context_entry_view =
     div(
       ~attrs,
       [
-        div_name([text(Language.TyVar.written(name))]),
+        div_name([
+          text(
+            (module_entry ? "module " : "") ++ Language.TyVar.written(name),
+          ),
+        ]),
         div_c("seperator", [text(":")]),
         ...own_type(),
       ],
@@ -149,12 +191,7 @@ let context_entry_view =
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
   | LivelitEntry({ name, _ }) =>
     div(
-      ~attrs=[
-        Attr.on_click_js_of_ocaml(_ =>
-          globals.inject_global(jump_to(entry))
-        ),
-        clss(["context-entry", "code", "livelit-entry"]),
-      ],
+      ~attrs=[clss(["context-entry", "code", "livelit-entry"])],
       [
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
@@ -163,10 +200,7 @@ let context_entry_view =
     )
   | TheoremEntry({ name, _ }) =>
     div(
-      ~attrs=[
-        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
-        clss(["context-entry", "code"]),
-      ],
+      ~attrs,
       [
         div_name([text(name)]),
         div(~attrs=[clss(["seperator"])], [text(":")]),
@@ -197,15 +231,194 @@ let ctx_sorts_view = (~width=?, ~globals, ctx: Language.Ctx.t): list(Node.t) => 
 let ctx_view = (~width=?, ~globals, ctx: Language.Ctx.t): Node.t =>
   div_c("context-inspector", ctx_sorts_view(~width?, ~globals, ctx));
 
-let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
-  let clss =
-    clss(
-      ["context-inspector"]
-      @ (globals.settings.context_inspector ? ["visible"] : []),
+/* A search has temporary pages and folds of its own. Closing the search
+   restores the original view. Individual types are keyed by their binding
+   and source in TypeOutlineView. */
+let choices = () => (
+  ref(ValueOutline.no_folds),
+  ref(ValueOutline.no_folds),
+  ref(ScopeOutline.closed),
+);
+let regular = ref(choices());
+let search_choices = () => (
+  ref(ValueOutline.no_folds),
+  ref(ValueOutline.no_folds),
+  ref(ValueOutline.no_folds),
+);
+let filtering = ref(search_choices());
+let query = ref("");
+/* Keep the projected type of a search hit while that search and context
+   are in use. TypeOutlineView stores its folds by physical type. */
+let searches = Util.PhysMemo.create();
+let editor = ref("");
+let in_editor = key =>
+  if (!String.equal(editor^, key)) {
+    editor := key;
+    query := "";
+    Util.PhysMemo.clear(searches);
+    regular := choices();
+    filtering := search_choices();
+  };
+let search = (~globals: Globals.t) =>
+  input(
+    ~attrs=[
+      Attr.id("context-search"),
+      Attr.type_("search"),
+      Attr.placeholder("Search names and module members"),
+      Attr.create(
+        "aria-label",
+        "Search names, module members and the prelude",
+      ),
+      Attr.value(query^),
+      Attr.on_input_js_of_ocaml((_, value) => {
+        query := value;
+        Util.PhysMemo.clear(searches);
+        filtering := search_choices();
+        globals.inject_global(Redraw);
+      }),
+      Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
+    ],
+    (),
+  );
+
+let sections = (~width, ~rows, ~query, ctx) => {
+  let (local, given) = ScopeOutline.split(ctx);
+  let filter =
+    if (String.is_empty(query)) {
+      Fn.id;
+    } else {
+      let last =
+        Util.PhysMemo.find_or_add(searches, ctx, ~compute=() =>
+          ref(("", Fn.id))
+        );
+      if (!String.equal(fst(last^), query)) {
+        last := (query, ScopeOutline.search(~ctx, ~query));
+      };
+      snd(last^);
+    };
+  let (modules, names) =
+    List.partition_tf(filter(local), ~f=ScopeOutline.is_module(ctx));
+  let (here, there, prelude) =
+    String.is_empty(query) ? regular^ : filtering^;
+  let available = ref(rows - 1);
+  let section = (~show_empty=false, kind, state, entries) =>
+    if (List.is_empty(entries) && !show_empty) {
+      [];
+    } else {
+      let layout =
+        ScopeOutline.layout(
+          ~width,
+          ~rows=max(4, available^),
+          ~folds=state^,
+          kind,
+          entries,
+        );
+      available := available^ - ValueOutline.rows(layout);
+      [(kind, state, layout)];
+    };
+  let local = section(Local, here, names);
+  let modules = section(Modules, there, modules);
+  let builtin =
+    switch (given) {
+    | None => []
+    | Some(_) when ValueOutline.closed(prelude^, "") =>
+      section(~show_empty=true, Prelude, prelude, [])
+    | Some(entries) =>
+      section(Prelude, prelude, filter(Lazy.force(entries)))
+    };
+  (available^, local @ modules @ builtin);
+};
+
+let tree = (~globals: Globals.t, ~query, ~width, ~rows, ctx) => {
+  let (remaining, groups) = sections(~width, ~rows, ~query, ctx);
+  let entries =
+    ScopeOutline.bindings(List.map(groups, ~f=((_, _, layout)) => layout));
+  let beside =
+    CodeViewable.names_beside(
+      ~globals,
+      ctx,
+      List.filter_map(entries, ~f=typ_of),
     );
+  let height = max(1, 1 + remaining / max(1, List.length(entries)));
+  let draw = ((kind, state, layout)) => {
+    let prelude =
+      switch (kind) {
+      | ScopeOutline.Prelude => true
+      | _ => false
+      };
+    let change = (key, choice) => {
+      state := ValueOutline.change(state^, key, choice);
+      globals.inject_global(Redraw);
+    };
+    let view_inline = entry =>
+      context_entry_view(
+        ~globals,
+        ~width=Some(width),
+        ~scope=
+          Some({
+            budget: height,
+            rows,
+            search: !String.is_empty(query),
+            prelude,
+          }),
+        ~ctx,
+        ~beside,
+        entry,
+      );
+    div(
+      ~attrs=[
+        clss(["context-section"]),
+        Attr.create("role", "group"),
+        Attr.create("aria-label", ScopeOutline.title(kind)),
+      ],
+      [
+        ValueOutlineView.mk(
+          ~change,
+          ~view_inline,
+          ~view_seg=seg => CodeViewable.view_segment(~globals, seg),
+          layout,
+        ),
+      ],
+    );
+  };
+  div_c(
+    "context-inspector",
+    List.is_empty(groups)
+      ? [
+        div(
+          ~attrs=[Attr.create("role", "status")],
+          [text("No matching names")],
+        ),
+      ]
+      : List.map(groups, ~f=draw),
+  );
+};
+
+let view =
+    (
+      ~width=80,
+      ~rows=16,
+      ~globals: Globals.t,
+      ci: option(Language.Statics.Info.t),
+    )
+    : Node.t => {
   switch (ci) {
   | Some(ci) when globals.settings.context_inspector =>
-    div(~attrs=[clss], ctx_sorts_view(~globals, Language.Info.ctx_of(ci)))
-  | _ => div([])
+    div_c(
+      "context-browser",
+      [
+        search(~globals),
+        tree(
+          ~globals,
+          ~query=String.strip(query^),
+          ~width,
+          ~rows,
+          Language.Info.ctx_of(ci),
+        ),
+      ],
+    )
+  | _ => div([text("Place the cursor on a term to see its context.")])
   };
 };
