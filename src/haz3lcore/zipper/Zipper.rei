@@ -4,6 +4,7 @@ include (module type of {
 let init: unit => t;
 let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
+let leading_whitespace_context: t => option((int, Util.Id.t));
 let caret_to_start: t => t;
 let refresh_ids: t => t;
 let hole_markers:

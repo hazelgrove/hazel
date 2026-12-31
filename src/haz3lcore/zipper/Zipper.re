@@ -32,6 +32,25 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   clamped_comments: [],
 };
 
+/* Caret sits in a line's leading whitespace: only spaces between it
+   and an actual linebreak (segment start doesn't count). Returns the
+   space count and the linebreak's id. */
+let leading_whitespace_context = (z: t): option((int, Id.t)) =>
+  if (!List.is_empty(z.selection.content) || z.caret != Outer) {
+    None;
+  } else {
+    let (left_sibs, _) = z.relatives.siblings;
+    let rec count_spaces = (sibs, n) =>
+      switch (sibs) {
+      | [] => None /* Start of segment is not a line start */
+      | [p, ...rest] when Piece.is_space(p) => count_spaces(rest, n + 1)
+      | [Piece.Secondary(w), ..._] when Piece.is_linebreak(Secondary(w)) =>
+        Some((n, w.id))
+      | _ => None
+      };
+    count_spaces(List.rev(left_sibs), 0);
+  };
+
 /* caret-to-start via a single structural rebuild: preserves refractors and
    avoids Move.to_start's slow per-token walk (too slow for many editors). */
 let caret_to_start = (z: t): t => {

@@ -153,11 +153,17 @@ let after_edit =
       } else {
         let (old, _) = first_tokens(before);
         let (current, opening) = first_tokens(~local=!enabled, full);
+        /* If the paste ends in indentation, any leading delimiter on
+           the caret line was already to its right. Keep that suffix. */
+        let skip_new_lines =
+          Poly.equal(edit, Paste)
+          && (
+            enabled || Option.is_some(Zipper.leading_whitespace_context(z))
+          );
         let changed =
           Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
             switch (k, Id.Map.find(old, lb)) {
-            | (Some(_), None) when enabled && Poly.equal(edit, Paste) =>
-              false
+            | (Some(_), None) when skip_new_lines => false
             | (Some(key), was) =>
               !Poly.equal(was, Some(k))
               && (!Poly.equal(edit, Deletion) || corrected(z, key))

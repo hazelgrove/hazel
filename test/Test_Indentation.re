@@ -1280,6 +1280,19 @@ let first_expression = (~typed, ~expected, ~completed) =>
 
 let pending_delimiter_tests = [
   test_case(
+    "A pasted newline leaves the existing spaces and closer after the caret",
+    `Quick,
+    () => {
+      let z = parse_with_caret("  (\n    1¦  )");
+      check(
+        string,
+        "only the newline was pasted",
+        "  (\n    1\n¦  )",
+        perform(z, [Paste("\n")]) |> printer,
+      );
+    },
+  ),
+  test_case(
     "Backspace uses Enter's width in a manually indented block",
     `Quick,
     () => {
