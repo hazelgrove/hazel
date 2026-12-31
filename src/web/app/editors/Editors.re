@@ -173,7 +173,8 @@ module Store = {
 
   let load_config = (~settings) =>
     ConfigurationMode.StoreConfig.load()
-    |> ConfigurationMode.Model.unpersist(~settings);
+    |> ConfigurationMode.Model.unpersist(~settings)
+    |> ConfigurationMode.AgentStore.load;
 
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
@@ -219,6 +220,7 @@ module Store = {
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
+      ConfigurationMode.AgentStore.save(~autosave, m);
     };
   };
 
@@ -329,6 +331,17 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    /* Mode changes discard the old model. Its scheduled callbacks may
+       still arrive after the panel is gone. */
+    | (
+        Configuration(AgentAction(_) | SlideResult(_)),
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_),
+      )
+    | (
+        Scratch(AgentAction(_) | SlideResult(_)),
+        Config(_) | Tutorial(_) | Exercises(_),
+      ) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -340,7 +353,10 @@ module Update = {
     | (Exercises(_), Config(_))
     | (Exercises(_), Tutorial(_))
     | (Exercises(_), Documentation(_))
-    | (Configuration(_), _) => model |> raise_invalid_action
+    | (Configuration(_), Scratch(_))
+    | (Configuration(_), Documentation(_))
+    | (Configuration(_), Tutorial(_))
+    | (Configuration(_), Exercises(_)) => model |> raise_invalid_action
     | (SwitchMode(Scratch), Scratch(_))
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))

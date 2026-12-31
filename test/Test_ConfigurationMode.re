@@ -341,7 +341,7 @@ let slide_models = () => {
   let (_, stored) =
     CM.Model.persist({
       ...original,
-      configs: [(ColorScheme, cell)],
+      configs: [(ColorScheme, CM.Model.mk_slide(cell))],
     });
   check(
     bool,
@@ -349,7 +349,7 @@ let slide_models = () => {
     true,
     Option.is_some(snd(List.hd_exn(stored))),
   );
-  let edit = ((ct, cell)) => {
+  let edit = ((ct, { editor: cell, _ }: CM.Model.slide)) => {
     let z = zipper(cell);
     let edited =
       ZipperBase.MapPiece.go(
@@ -370,7 +370,12 @@ let slide_models = () => {
       PersistentZipper.to_string(z),
       PersistentZipper.to_string(edited),
     );
-    (ct, Web.CellEditor.Model.mk(Editor.Model.mk(edited, ~root=Exp)));
+    (
+      ct,
+      CM.Model.mk_slide(
+        Web.CellEditor.Model.mk(Editor.Model.mk(edited, ~root=Exp)),
+      ),
+    );
   };
   let edited = {
     ...original,
@@ -387,7 +392,7 @@ let slide_models = () => {
     Poly.equal(defaults, CM.Model.persist(original)),
   );
   let programs = (m: CM.Model.t) =>
-    List.map(m.configs, ~f=((_, cell)) =>
+    List.map(m.configs, ~f=((_, { editor: cell, _ }: CM.Model.slide)) =>
       PersistentZipper.persist(zipper(cell)).zipper
     );
   check(
@@ -398,7 +403,290 @@ let slide_models = () => {
   );
 };
 
+/* ── The coding agent works on config slides ──────────────────────────
+
+   Configuration mode used to fall through to the agent panel's "not
+   available here" placeholder, together with Tutorial and Exercises. Config
+   slides are plain cell editors, like Scratch code slides, so the agent runs
+   there: each slide has its own agent, and its edits land in that slide. */
+/* Routing is independent of the large built-in settings programs. */
+let config_model = (): CM.Model.t => {
+  current: 0,
+  configs:
+    List.map(CM.Model.all_of_config_type, ~f=ct =>
+      (
+        ct,
+        CM.Model.mk_slide(
+          Web.CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
+        ),
+      )
+    ),
+};
+
+let update = (action: CM.Update.t, model: CM.Model.t) =>
+  CM.Update.update(
+    ~schedule_action=_ => (),
+    ~schedule_global=_ => (),
+    ~settings={
+      ...Web.Settings.Model.init,
+      core: {
+        ...Web.Settings.Model.init.core,
+        dynamics: false,
+      },
+    },
+    action,
+    model,
+  ).
+    model;
+
+/* An agent action from the current slide's panel, as AgentView routes it */
+let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
+  update(
+    AgentAction(CM.Model.get_current_config_type(model), action),
+    model,
+  );
+
+let chat_title = (agent: Web.Agent.Model.t): string =>
+  Web.ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system).
+    title;
+
+let agent_available_in_config = () => {
+  let model = config_model();
+  let (_, slide) = CM.Model.get_current_slide(model);
+  check(
+    bool,
+    "the panel targets the current config slide's editor and agent",
+    true,
+    switch (Web.AgentView.availability(Config(model))) {
+    | Available({ editor, agent, _ }) =>
+      phys_equal(editor, slide.editor) && phys_equal(agent, slide.agent)
+    | Excluded(_) => false
+    },
+  );
+};
+
+let agent_excluded_on_derivation_slides = () => {
+  let drv =
+    Web.ScratchMode.Scratchpad.blank_drv(
+      ~settings=Language.CoreSettings.on,
+      "Derivation 1",
+    );
+  check(
+    bool,
+    "a derivation slide is a named exclusion",
+    true,
+    switch (
+      Web.AgentView.availability(
+        Scratch({
+          current: 0,
+          scratchpads: [drv],
+        }),
+      )
+    ) {
+    | Excluded(Derivation) => true
+    | Excluded(Tutorial | Exercises)
+    | Available(_) => false
+    },
+  );
+};
+
+let agent_edits_land_in_config_editor = () => {
+  let model = config_model();
+  let segment =
+    switch (Parser.to_zipper(~root=Exp, "1 + 2")) {
+    | Some(z) => Zipper.zip(z)
+    | None => fail("could not parse the replacement program")
+    };
+  let model' = agent_update(LoadSegmentIntoEditor(segment), model);
+  check(
+    string,
+    "the agent's program replaces the current config slide's",
+    "1 + 2",
+    CM.Model.get_current_config(model')
+    |> snd
+    |> Web.CellEditor.Model.to_string,
+  );
+};
+
+let background_edit = () => {
+  let model = config_model();
+  let asker = CM.Model.get_current_config_type(model);
+  let switched = update(SwitchConfig(1), model);
+  let segment =
+    Parser.to_zipper(~root=Exp, "1 + 2") |> Option.value_exn |> Zipper.zip;
+  let edited =
+    update(AgentAction(asker, LoadSegmentIntoEditor(segment)), switched);
+  let slide = CM.Model.get_slide(asker, edited);
+  check(
+    string,
+    "edited program",
+    "1 + 2",
+    Web.CellEditor.Model.to_string(slide.editor),
+  );
+  check(
+    bool,
+    "background program checked",
+    false,
+    Id.Map.is_empty(slide.editor.editor.statics.info_map),
+  );
+};
+
+let background_result = () => {
+  let model = config_model();
+  let result = Language.Exp.fresh(EmptyHole);
+  let current = CM.Model.get_current_slide(model) |> snd;
+  let action =
+    Web.EvalResult.Update.UpdateResult(
+      ResultOk({
+        result,
+        state: Language.EvaluatorState.empty,
+      }),
+    );
+  let edited = update(SlideResult(Shortcuts, action), model);
+  check(
+    bool,
+    "result reaches Shortcuts",
+    true,
+    Web.EvalResult.Model.get_value(
+      CM.Model.get_slide(Shortcuts, edited).editor.result,
+    )
+    |> Option.exists(~f=value => phys_equal(result, value)),
+  );
+  check(
+    bool,
+    "Colors unchanged",
+    true,
+    phys_equal(current, CM.Model.get_current_slide(edited) |> snd),
+  );
+};
+
+let agent_is_per_slide = () => {
+  let model = config_model();
+  let disabled = (slide: CM.Model.slide) =>
+    List.mem(
+      slide.agent.prompting.disabled_tool_names,
+      "insert_after",
+      ~equal=String.equal,
+    );
+  let model' = agent_update(SetToolEnabled("insert_after", false), model);
+  check(
+    list(bool),
+    "only the current slide's agent changes",
+    List.mapi(~f=(i, _) => i == model.current, model.configs),
+    List.map(~f=((_, slide)) => disabled(slide), model'.configs),
+  );
+};
+
+/* Agent replies arrive asynchronously. One that arrives after you switched
+   slides still belongs to the slide that asked: it used to land on the
+   current slide instead, raising "Chat not found" for chat-addressed
+   replies (dropping the reply and leaving the asking agent waiting). */
+let agent_reply_follows_its_slide = () => {
+  let model = config_model();
+  let (asker, slide) = CM.Model.get_current_slide(model);
+  let chat = slide.agent.chat_system.current;
+  let switched = update(SwitchConfig(1 - model.current), model);
+  let (other, _) = CM.Model.get_current_slide(switched);
+  let replied =
+    update(
+      AgentAction(asker, HandleChatNamingResponse("Greener comments", chat)),
+      switched,
+    );
+  check(
+    string,
+    "the reply lands on the slide that asked",
+    "Greener comments",
+    chat_title(CM.Model.get_slide(asker, replied).agent),
+  );
+  check(
+    bool,
+    "the current slide's agent is untouched",
+    true,
+    phys_equal(
+      CM.Model.get_slide(other, replied).agent,
+      CM.Model.get_slide(other, switched).agent,
+    ),
+  );
+  check(
+    int,
+    "the current slide stays current",
+    switched.current,
+    replied.current,
+  );
+};
+
+/* Conversations persist on their own keys (config:<slide>:agent) and come
+   back on load; the StoreConfig blob, rewritten on every autosave, carries
+   no conversation. */
+let agent_persists_apart_from_config = () => {
+  let title = "Config agent persistence round trip";
+  let model = config_model();
+  let (asker, slide) = CM.Model.get_current_slide(model);
+  let named =
+    agent_update(
+      HandleChatNamingResponse(title, slide.agent.chat_system.current),
+      model,
+    );
+  CM.AgentStore.save(~autosave=false, named);
+  CM.StoreConfig.save(CM.Model.persist(named));
+  let reloaded = config_model() |> CM.AgentStore.load;
+  check(
+    string,
+    "the conversation comes back on its slide",
+    title,
+    chat_title(CM.Model.get_slide(asker, reloaded).agent),
+  );
+  check(
+    bool,
+    "the StoreConfig blob does not carry it",
+    false,
+    String.is_substring(
+      CM.StoreConfig.load()
+      |> CM.StoreConfig.sexp_of_t
+      |> Sexplib.Sexp.to_string,
+      ~substring=title,
+    ),
+  );
+};
+
 let tests = [
+  (
+    "ConfigurationMode.agent",
+    [
+      test_case("worker result follows its slide", `Quick, background_result),
+      test_case("background edit is checked", `Quick, background_edit),
+      test_case(
+        "agent is available in Configuration",
+        `Quick,
+        agent_available_in_config,
+      ),
+      test_case(
+        "agent is excluded on derivation slides",
+        `Quick,
+        agent_excluded_on_derivation_slides,
+      ),
+      test_case(
+        "agent edits land in the config editor",
+        `Quick,
+        agent_edits_land_in_config_editor,
+      ),
+      test_case(
+        "agent reply follows its slide",
+        `Quick,
+        agent_reply_follows_its_slide,
+      ),
+      test_case(
+        "agent persists apart from the config blob",
+        `Quick,
+        TestStore.with_clean_store(agent_persists_apart_from_config),
+      ),
+      test_case(
+        "each config slide has its own agent",
+        `Quick,
+        agent_is_per_slide,
+      ),
+    ],
+  ),
   (
     "ConfigurationMode.models",
     [test_case("save model-only changes", `Slow, slide_models)],

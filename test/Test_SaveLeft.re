@@ -255,7 +255,11 @@ let say = (m: History.Model.t): History.Model.t => {
     m,
     Editors(
       Scratch(
-        AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
+        AgentAction(
+          List.nth_exn(scratchpads(m).scratchpads, scratchpads(m).current).
+            id,
+          AppendSlashCommandOutput(chat_id, Notice(mark)),
+        ),
       ),
     ),
   );
@@ -772,9 +776,7 @@ let busy = (m: History.Model.t): History.Model.t => {
 let leaving_a_busy_conversation =
   with_clean_store(() => {
     let stored = () =>
-      HazelDB.kv_get(
-        ScratchMode.Persist.agent_key("scratch", "Scratchpad 1"),
-      )
+      HazelDB.kv_get(AgentPersist.key("scratch", "Scratchpad 1"))
       |> Option.exists(~f=marked);
     let m = open_in(Scratch) |> busy;
     Page.Store.save(m.current);
@@ -1243,7 +1245,7 @@ module ConversationLaw = {
       | Code({ agent, _ }) when !sp.dormant =>
         let held = said(Agent.Persistent.persist(agent));
         let stored =
-          ScratchMode.Persist.load_agent("scratch", sp.name)
+          AgentPersist.load("scratch", sp.name)
           |> Option.value_map(~f=said, ~default=0);
         if (held != stored) {
           QCheck.Test.fail_reportf(

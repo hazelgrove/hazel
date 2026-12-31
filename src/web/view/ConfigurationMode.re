@@ -13,11 +13,19 @@ module Model = {
     | ColorScheme
     | Shortcuts;
 
+  /* A config slide: its editor and the coding agent working on it. Like a
+     Scratch code slide, each has its own agent, so a conversation about the
+     color scheme does not follow you to the shortcuts. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type slide = AgentSlide.t;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
-    configs: list((config_type, CellEditor.Model.t)),
+    configs: list((config_type, slide)),
   };
+
+  let mk_slide = AgentSlide.create;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
@@ -25,8 +33,38 @@ module Model = {
     list((string, option(CellEditor.Model.persistent))),
   );
 
-  let get_current_config = (model: t): (config_type, CellEditor.Model.t) => {
+  let get_current_slide = (model: t): (config_type, slide) => {
     List.nth_exn(model.configs, model.current);
+  };
+
+  let get_current_config = (model: t): (config_type, CellEditor.Model.t) => {
+    let (config_type, slide) = get_current_slide(model);
+    (config_type, slide.editor);
+  };
+
+  /* A slide by its config type, which, unlike its position, an action
+     scheduled now still names correctly when it arrives later. */
+  let get_slide = (config_type: config_type, model: t): slide =>
+    List.Assoc.find_exn(~equal=Poly.equal, model.configs, config_type);
+
+  let put_slide = (config_type: config_type, slide: slide, model: t): t => {
+    ...model,
+    configs:
+      List.map(model.configs, ~f=((ct, s)) =>
+        (ct, Poly.equal(ct, config_type) ? slide : s)
+      ),
+  };
+
+  let put_current_editor = (editor: CellEditor.Model.t, model: t): t => {
+    let (ct, slide) = get_current_slide(model);
+    put_slide(
+      ct,
+      {
+        ...slide,
+        editor,
+      },
+      model,
+    );
   };
 
   let get_current_config_type = (model: t): config_type => {
@@ -111,7 +149,8 @@ module Model = {
     model.current,
     List.map(
       ~f=
-        ((config_type: config_type, m: CellEditor.Model.t)) => {
+        ((config_type: config_type, { editor: m, _ }: slide)) => {
+          /* the agent is stored on its own key; see [AgentStore] */
           let name = persistence_key(config_type);
           let current_zipper = m.editor.editor.state.zipper;
           (
@@ -140,7 +179,8 @@ module Model = {
           default_source(config_type)
           |> CellEditor.Model.from_persistent_zipper(~root=Exp)
         )
-        |> CellEditor.Model.unpersist(~settings),
+        |> CellEditor.Model.unpersist(~settings)
+        |> mk_slide,
       );
     };
     {
@@ -168,7 +208,8 @@ module Model = {
                      config_type,
                      default_source(config_type)
                      |> CellEditor.Model.from_persistent_zipper(~root=Exp)
-                     |> CellEditor.Model.unpersist(~settings),
+                     |> CellEditor.Model.unpersist(~settings)
+                     |> mk_slide,
                    )
                  ),
           all_of_config_type,
@@ -195,6 +236,49 @@ module StoreConfig =
       ),
     );
   });
+
+/* Each slide's agent conversation lives on its own key, in the layout of
+   [AgentPersist] (`config:<persistence key>:agent`), rather than inside
+   StoreConfig: that blob is rewritten on every autosave, and a long
+   conversation is far too large to serialize that often. */
+module AgentStore = {
+  let prefix = "config";
+
+  /* Every slide, not just the current one: a reply can land on a slide
+     you switched away from (see [Update.AgentAction]). The change gate
+     makes an untouched slide's save free. */
+  let save = (~autosave, model: Model.t): unit =>
+    List.iter(model.configs, ~f=((config_type, { agent, _ }: Model.slide)) =>
+      AgentPersist.save_if_changed(
+        ~autosave,
+        prefix,
+        Model.persistence_key(config_type),
+        agent,
+      )
+    );
+
+  let load = (model: Model.t): Model.t => {
+    ...model,
+    configs:
+      List.map(
+        ~f=
+          ((config_type, slide: Model.slide)) =>
+            (
+              config_type,
+              switch (
+                AgentPersist.load(prefix, Model.persistence_key(config_type))
+              ) {
+              | Some(agent) => {
+                  ...slide,
+                  agent: Agent.Persistent.unpersist(agent),
+                }
+              | None => slide
+              },
+            ),
+        model.configs,
+      ),
+  };
+};
 
 /* ── The color theme, applied at startup ───────────────────────────────
 
@@ -382,42 +466,69 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | SlideResult(Model.config_type, EvalResult.Update.t)
+    /* Routed by slide rather than to the current one: agent replies arrive
+       asynchronously, possibly after you switched slides. */
+    | AgentAction(Model.config_type, Agent.Update.Action.t)
     | SwitchConfig(int)
     | ResetCurrent
     | RefreshStatics;
 
+  let calculate_slide = (~schedule_action, config_type) =>
+    EvalRequest.calculate_slide(
+      ~key=Model.persistence_key(config_type),
+      ~dispatch=a => schedule_action(SlideResult(config_type, a)),
+      ~ana=?Model.expected_type(config_type),
+    );
+
   let update =
       (
-        ~schedule_action as _,
+        ~schedule_action,
         ~schedule_global: Globals.Update.t => unit,
         ~settings: Settings.t,
         action: t,
         model: Model.t,
       )
       : Updated.t(Model.t) => {
-    switch (action) {
-    | CellAction(a) =>
-      switch (a) {
-      | CellEditor.Update.ResultAction(
-          UpdateResult(ResultOk({ result, _ })),
-        ) =>
-        let (config_type, _) = Model.get_current_config(model);
-        perform_side_effect(~schedule_global, model, config_type, result);
-      // Continue with normal cell update
+    let update_cell = (config_type, action: CellEditor.Update.t) => {
+      let slide = Model.get_slide(config_type, model);
+      switch (action) {
+      | ResultAction(UpdateResult(ResultOk({ result, _ }))) =>
+        perform_side_effect(~schedule_global, model, config_type, result)
       | _ => ()
       };
-
-      let (_, ed) = Model.get_current_config(model);
-      let* new_ed = CellEditor.Update.update(~settings, a, ed);
-      {
-        ...model,
-        configs:
-          ListUtil.put_nth(
-            model.current,
-            (Model.get_current_config_type(model), new_ed),
-            model.configs,
-          ),
-      };
+      let* editor = CellEditor.Update.update(~settings, action, slide.editor);
+      Model.put_slide(
+        config_type,
+        {
+          ...slide,
+          editor,
+        },
+        model,
+      );
+    };
+    switch (action) {
+    | CellAction(a) => update_cell(Model.get_current_config_type(model), a)
+    | SlideResult(config_type, a) =>
+      update_cell(config_type, ResultAction(a))
+    | AgentAction(config_type, a) =>
+      let slide = Model.get_slide(config_type, model);
+      let* slide =
+        AgentSlide.update(
+          ~settings,
+          ~schedule_action=a => schedule_action(AgentAction(config_type, a)),
+          ~background=
+            !Poly.equal(config_type, Model.get_current_config_type(model)),
+          ~calculate=
+            calculate_slide(
+              ~schedule_action,
+              config_type,
+              ~statics_mode=StaticsMode.Normal,
+            ),
+          a,
+          slide,
+        );
+      Model.put_slide(config_type, slide, model);
     | SwitchConfig(i) =>
       Updated.return({
         ...model,
@@ -426,20 +537,14 @@ module Update = {
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);
-      Updated.return({
-        ...model,
-        configs:
-          ListUtil.put_nth(
-            model.current,
-            (
-              config_type,
-              source
-              |> CellEditor.Model.from_persistent_zipper(~root=Exp)
-              |> CellEditor.Model.unpersist(~settings),
-            ),
-            model.configs,
-          ),
-      });
+      /* resets the program, not the conversation about it */
+      Model.put_current_editor(
+        source
+        |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+        |> CellEditor.Model.unpersist(~settings),
+        model,
+      )
+      |> Updated.return;
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -474,46 +579,18 @@ module Update = {
       CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
         schedule_action(RefreshStatics)
       );
-    let (config_type, ed) = List.nth_exn(model.configs, model.current);
-    let worker_request = ref([]);
-    let queue_worker =
-      Some(
-        (req_value: WorkerServer.Request.value) => {
-          worker_request := worker_request^ @ [("", req_value)]
-        },
-      );
+    let (config_type, ed) = Model.get_current_config(model);
     let new_ed =
-      CellEditor.Update.calculate(
+      calculate_slide(
+        ~schedule_action,
+        config_type,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
         ~statics_mode,
-        /* the Shortcuts slide is checked against the known action set */
-        ~ana=?Model.expected_type(config_type),
-        ~queue_worker,
-        ~stitch=Fn.id,
         ed,
       );
-    let dispatch = (_key, action) =>
-      schedule_action(CellAction(ResultAction(action)));
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
-    );
-    let model = {
-      ...model,
-      configs:
-        ListUtil.put_nth(
-          model.current,
-          (config_type, new_ed),
-          model.configs,
-        ),
-    };
+    let model = Model.put_current_editor(new_ed, model);
     /* The painted theme is DOM state, so unlike a rendered view it does not
        follow the model on its own -- something has to put it back. Applying it
        when an evaluation ARRIVES is not enough: undo installs a whole snapshot
@@ -542,7 +619,7 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(CellAction(a)),
           ~selection,
-          List.nth_exn(model.configs, model.current) |> snd,
+          Model.get_current_config(model) |> snd,
         );
       Update.CellAction(a);
     | TextBox => empty
@@ -552,7 +629,7 @@ module Selection = {
   let jump_to_tile = (tile, model: Model.t): option((Update.t, t)) =>
     CellEditor.Selection.jump_to_tile(
       tile,
-      List.nth_exn(model.configs, model.current) |> snd,
+      Model.get_current_config(model) |> snd,
     )
     |> Option.map(~f=((x, y)) => (Update.CellAction(x), Cell(y)));
 };
@@ -581,7 +658,7 @@ module View = {
           },
         ~locked=false,
         ~lines=true,
-        List.nth_exn(model.configs, model.current) |> snd,
+        Model.get_current_config(model) |> snd,
       ),
     ];
   };
