@@ -81,6 +81,8 @@ let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
         | Unequal_lengths => None
       )
     | (Nobody, Nobody) => Some([])
+    /* Root equality requires matching constructors. The left side
+       enumerates them all so a new root needs its own comparison. */
     | (
         Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
         Nobody,
