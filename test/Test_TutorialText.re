@@ -554,6 +554,7 @@ let check_jump = (page, pos, id, action) => {
   switch (after.selection) {
   | Tutorial(Cell(selected, MainEditor)) when Poly.equal(pos, selected) =>
     ()
+  /* Only the requested main editor can show this source caret. */
   | _ => fail("wrong jump selection")
   };
   let expected =
