@@ -544,8 +544,7 @@ module View = {
     /* one flatten + one completion shared by every completion-aware
        decoration; lazy so healthy-code renders with quiver off never
        pay them */
-    let engine_seg =
-      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+    let engine_seg = Lazy.from_fun(() => MakeTerm.semantic_source(z));
     let completion =
       Lazy.from_fun(() =>
         CanonicalCompletion.for_editor(Lazy.force(engine_seg))

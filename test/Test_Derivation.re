@@ -1137,6 +1137,7 @@ let test_scratch_drv_refresh_statics = () => {
               ),
             prev: IncrEval.empty,
             foreign: [],
+            store_refresh: false,
           })
         ) {
         | Ok((result, state)) =>

@@ -2768,3 +2768,11 @@ let for_editor =
     ~cache_size_bound=64,
     for_editor,
   );
+
+/* A structural hit can still walk the entire program when the key was
+   built by another zipper. Remember that hit for this exact segment. */
+let for_editor = {
+  let seen = Util.PhysMemo.create();
+  (seg: Segment.t) =>
+    Util.PhysMemo.find_or_add(seen, seg, ~compute=() => for_editor(seg));
+};

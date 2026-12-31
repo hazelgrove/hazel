@@ -14,6 +14,8 @@ module Request = {
        queries read the store, and the worker has none of its own
        (^ticket(1071)). */
     foreign: list((string, Language.Exp.t)),
+    /* No pending source edits or reused entries to decorate. */
+    store_refresh: bool,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -183,23 +185,41 @@ module MarshalEncoding: ENCODING = {
     switch (req) {
     | Evaluate({
         request_id,
-        batch: [(key, { expr, eval_info_map, prev, foreign })],
+        batch:
+          [(key, { expr, eval_info_map, prev, foreign, store_refresh })],
       })
         when
           phys_equal(prev, Language.IncrEval.empty)
           && !List.is_empty(foreign) =>
       Refresh(
         program(expr, eval_info_map),
-        Marshal.to_string((request_id, key, foreign), []),
+        Marshal.to_string((request_id, key, foreign, store_refresh), []),
       )
     | _ => Whole(Marshal.to_string(req, []))
     };
+  /* Repeated refreshes send the same program through structured clone.
+     Compare its bytes, including annotations and probe targets. Only the
+     immutable expression and EvalInfo are shared, never evaluation state. */
+  let decoded: ref(option((string, (Language.Exp.t, Language.EvalInfo.t)))) =
+    ref(None);
+  let decode_program = bytes =>
+    switch (decoded^) {
+    | Some((last_bytes, program)) when String.equal(last_bytes, bytes) => program
+    | Some(_)
+    | None =>
+      let program = Marshal.from_string(bytes, 0);
+      decoded := Some((bytes, program));
+      program;
+    };
   let decode_request = (w: request): ClientMessage.t =>
     switch (w) {
-    | Whole(bytes) => Marshal.from_string(bytes, 0)
+    | Whole(bytes) =>
+      decoded := None;
+      Marshal.from_string(bytes, 0);
     | Refresh(bytes, update) =>
-      let (expr, eval_info_map) = Marshal.from_string(bytes, 0);
-      let (request_id, key, foreign) = Marshal.from_string(update, 0);
+      let (expr, eval_info_map) = decode_program(bytes);
+      let (request_id, key, foreign, store_refresh) =
+        Marshal.from_string(update, 0);
       Evaluate({
         request_id,
         batch: [
@@ -210,6 +230,7 @@ module MarshalEncoding: ENCODING = {
               eval_info_map,
               prev: Language.IncrEval.empty,
               foreign,
+              store_refresh,
             },
           ),
         ],
@@ -273,7 +294,7 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{ expr, eval_info_map, prev, foreign } = req_value;
+  let Request.{ expr, eval_info_map, prev, foreign, _ } = req_value;
   Language.ForeignStore.replace_all(foreign);
   /* (#2873 bug 7) each evaluation of the program its own store */
   Language.BuiltinsAct.reset();
@@ -303,6 +324,7 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  progress: ServerMessage.stream_update => ServerMessage.stream_update,
 };
 
 type runtime =
@@ -370,7 +392,7 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 };
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{ expr, eval_info_map, prev, foreign } = req_value;
+  let Request.{ expr, eval_info_map, prev, foreign, _ } = req_value;
   /* the worker's store becomes the editor's copy, before the run */
   Language.ForeignStore.replace_all(foreign);
   /* (#2873 bug 7) each evaluation of the program its own store */
@@ -435,9 +457,48 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, request_id, key, evaluation) => {
+/* An unchanged program has no pending source decorations and a foreign
+   write starts without cache reuse. Publish the current observations at
+   the root: the same StreamCollector runs here instead of in the editor,
+   without transferring closures and reuse metadata after each slice.
+   The final Result still carries the entire new incremental cache. */
+let progress_for = (request: Request.value) => {
+  let id = Language.Exp.rep_id(request.expr);
+  if (!request.store_refresh
+      || !Language.IncrEval.is_empty(request.prev)
+      || Id.equal(id, Id.invalid)) {
+    Fn.id;
+  } else {
+    let accumulated = ref(Language.IncrEval.empty_outbox);
+    update => {
+      accumulated := Language.IncrEval.merge_outbox(update, accumulated^);
+      let state =
+        Language.StreamCollector.collect_stream_state(
+          accumulated^,
+          request.expr,
+        );
+      Language.IncrEval.set_outbox_current(
+        ~id,
+        ~state={
+          ...state,
+          incr_eval: Language.IncrEval.empty,
+        },
+        Language.IncrEval.empty_outbox,
+      );
+    };
+  };
+};
+
+let flush_stream_update = (model, running: running, evaluation) => {
   let update = Language.Evaluator.drain_streaming_outbox(evaluation);
-  post_stream_update(model, request_id, key, update);
+  if (!Language.IncrEval.outbox_is_empty(update)) {
+    post_stream_update(
+      model,
+      running.request_id,
+      running.key,
+      running.progress(update),
+    );
+  };
 };
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
@@ -480,6 +541,7 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
             remaining,
             completed,
             evaluation,
+            progress: progress_for(req_value),
           }),
       };
       model;
@@ -522,21 +584,20 @@ and run_scheduled_slice = model => {
     ) {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
-    | EvaluationCompleted(value) =>
+    | EvaluationCompleted((result, state)) =>
       /* The final Result carries the complete state and immediately
          replaces any stream in EvalResult. Send a partial update only
          if other items still have to run before we can post Result. */
       if (!List.is_empty(running.remaining)) {
-        flush_stream_update(
-          model,
-          running.request_id,
-          running.key,
-          running.evaluation,
-        );
+        flush_stream_update(model, running, running.evaluation);
       };
-      finish_current_item(model, running, Ok(value));
+      finish_current_item(
+        model,
+        running,
+        Ok((result, Language.EvaluatorState.clear_transient(state))),
+      );
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running.request_id, running.key, evaluation);
+      flush_stream_update(model, running, evaluation);
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(

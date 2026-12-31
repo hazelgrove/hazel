@@ -261,6 +261,26 @@ module Update = {
     };
   };
 
+  /* A new store version changes query answers, but the presence of a
+     query depends only on the immutable elaboration. Retain at most one
+     answer without keeping the elaboration alive. */
+  let reads_foreign = {
+    module E = Stdlib.Ephemeron.K1;
+    let last = ref(None);
+    expr =>
+      switch (Option.bind(last^, ~f=e => E.query(e, expr))) {
+      | Some(reads) => reads
+      | None =>
+        let reads =
+          List.exists(Exp.free_vars(expr), ~f=x =>
+            String.equal(x, "foreign_query")
+            || String.equal(x, BuiltinsADT.foreign_query_name)
+          );
+        last := Some(E.make(expr, reads));
+        reads;
+      };
+  };
+
   let calculate =
       (
         ~settings: CoreSettings.t,
@@ -300,12 +320,10 @@ module Update = {
     let foreign = {
       let now = Language.ForeignStore.version^;
       let last = Calc.get_saved(now, cached_foreign);
-      let reads_foreign = () =>
-        List.exists(Exp.free_vars(Calc.get_value(elab)), ~f=x =>
-          String.equal(x, "foreign_query")
-          || String.equal(x, BuiltinsADT.foreign_query_name)
-        );
-      Calc.set(now == last || reads_foreign() ? now : last, cached_foreign);
+      Calc.set(
+        now == last || reads_foreign(Calc.get_value(elab)) ? now : last,
+        cached_foreign,
+      );
     };
 
     /* Previous incremental map, if the last evaluation produced one. Pull
@@ -329,6 +347,14 @@ module Update = {
           statics.info_map,
         )
       );
+    /* A store-only refresh re-evaluates queries, but none of the source
+       is newly edited. Keep the result pending without painting every
+       expression in the unchanged editor as pending. */
+    let store_refresh =
+      Calc.is_new(foreign)
+      && !Calc.is_new(elab)
+      && !Calc.is_new(targets)
+      && !Calc.is_new(settings);
     let result =
       result
       |> {
@@ -347,6 +373,7 @@ module Update = {
             eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
             foreign: Language.ForeignStore.snapshot(),
+            store_refresh,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -357,6 +384,7 @@ module Update = {
               eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
               foreign: Language.ForeignStore.snapshot(),
+              store_refresh,
             })
           ) {
           | Ok((exp, state)) =>
@@ -384,14 +412,6 @@ module Update = {
         };
       };
 
-    /* A store-only refresh re-evaluates queries, but none of the source
-       is newly edited. Keep the result pending without painting every
-       expression in the unchanged editor as pending. */
-    let store_refresh =
-      Calc.is_new(foreign)
-      && !Calc.is_new(elab)
-      && !Calc.is_new(targets)
-      && !Calc.is_new(settings);
     let pending_eval_ids =
       switch (result) {
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck))

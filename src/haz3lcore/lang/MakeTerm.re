@@ -2774,10 +2774,16 @@ type completion_snapshot = {
   completed: Segment.t,
 };
 
-let semantic_source = (z: Zipper.t): Segment.t =>
-  z
-  |> Zipper.clear_unparsed_buffer
-  |> Zipper.unselect_and_zip(~erase_buffer=true);
+/* Repainting a livelit leaves its zipper intact. Share the resulting
+   segment between completion queries until that zipper changes. */
+let semantic_source = {
+  let sources = Util.PhysMemo.create();
+  (z: Zipper.t) => (
+    Util.PhysMemo.find_or_add(sources, z, ~compute=() =>
+      Zipper.unselect_and_zip(~erase_buffer=true, z)
+    ): Segment.t
+  );
+};
 
 /* The semantic term depends on the caret-free source alone, so it is
    memoized on that segment: a caret move or a selection changes the zipper

@@ -11,11 +11,12 @@ let at_caret =
   } else {
     let* snapshot = statics.completion;
     let source = MakeTerm.semantic_source(z);
+    /* Healthy code needs no comparison of the full completion snapshot. */
+    let* chip = CompletionQuery.chip_at_caret(~seg=source, z);
     /* Include IDs: Segment.equal deliberately ignores tile identity. */
     if (!Poly.equal(source, snapshot.source)) {
       None; /* Includes annotation/context edits during the statics debounce. */
     } else {
-      let* chip = CompletionQuery.chip_at_caret(~seg=source, z);
       switch (chip.delimiters) {
       | [
           {

@@ -1272,6 +1272,7 @@ let messages =
                     eval_info_map,
                     prev: IncrEval.empty,
                     foreign: [],
+                    store_refresh: false,
                   },
                 ),
               ],

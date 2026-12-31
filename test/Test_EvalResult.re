@@ -219,6 +219,12 @@ let test_superseded_evaluation = () => {
         let refresh = calculate(initial, query);
         check(
           bool,
+          "refresh streams observations only",
+          true,
+          last_request().store_refresh,
+        );
+        check(
+          bool,
           "a store refresh has no pending source decorations",
           true,
           List.is_empty(Web.EvalResult.Model.pending_eval_ids(refresh)),
@@ -242,6 +248,12 @@ let test_superseded_evaluation = () => {
             query,
           );
         let edited = calculate(refresh, edit);
+        check(
+          bool,
+          "superseding edit streams entries",
+          false,
+          last_request().store_refresh,
+        );
         check(
           bool,
           "a superseding source edit still has progress decorations",

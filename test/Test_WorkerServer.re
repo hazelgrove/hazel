@@ -161,6 +161,7 @@ let test_supersede_keeps_other_keys = () =>
         eval_info_map: EvalInfo.empty,
         prev: IncrEval.empty,
         foreign: [],
+        store_refresh: false,
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
@@ -208,6 +209,7 @@ let supersede_value = (): WorkerServer.Request.value => {
   eval_info_map: EvalInfo.empty,
   prev: IncrEval.empty,
   foreign: [],
+  store_refresh: false,
 };
 
 let test_foreign_refresh = () =>
@@ -222,6 +224,7 @@ let test_foreign_refresh = () =>
           ...base,
           expr,
           foreign: [("rpm", store)],
+          store_refresh: true,
         };
         let request =
           WorkerServer.ClientMessage.Evaluate({
@@ -446,9 +449,152 @@ let request =
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
       prev,
       foreign: [],
+      store_refresh: false,
     },
   );
 };
+
+let test_store_progress = () =>
+  test_case(
+    "A store refresh streams observations without replay entries",
+    `Quick,
+    () => {
+      let (_, req) =
+        request(parse("let k = 4 in test k == 4 end; test k == 5 end; k"));
+      let normal = WorkerServer.progress_for(req);
+      let project =
+        WorkerServer.progress_for({
+          ...req,
+          store_refresh: true,
+        });
+      let evaluation =
+        Evaluator.start_yielding_evaluation(
+          ~eval_info=req.eval_info_map,
+          ~env=Builtins.env_init,
+          req.expr,
+        );
+      let rec step = (acc, evaluation) => {
+        let slice = Evaluator.run_yielding_slice(~step_budget=3, evaluation);
+        let update = Evaluator.drain_streaming_outbox(evaluation);
+        let full = IncrEval.merge_outbox(normal(update), acc);
+        let expected = StreamCollector.collect_stream_state(full, req.expr);
+        let compact = project(update);
+        check(
+          bool,
+          "no provisional cache",
+          true,
+          IncrEval.is_empty(compact.completed),
+        );
+        let actual = StreamCollector.collect_stream_state(compact, req.expr);
+        check(
+          string,
+          "same observations",
+          EvaluatorState.show({
+            ...expected,
+            incr_eval: IncrEval.empty,
+          }),
+          EvaluatorState.show(actual),
+        );
+        switch (slice) {
+        | EvaluationYielded(next) => step(full, next)
+        | EvaluationCompleted((_, state)) =>
+          check(
+            int,
+            "both tests reached the UI",
+            2,
+            List.length(TestMap.to_list(actual.tests)),
+          );
+          check(
+            bool,
+            "complete cache survives",
+            false,
+            IncrEval.is_empty(state.incr_eval),
+          );
+        };
+      };
+      step(IncrEval.empty_outbox, evaluation);
+    },
+  );
+
+let test_decoded_refresh = () =>
+  test_case(
+    "Marshal reuses the decoded program but reads each new store",
+    `Quick,
+    () => {
+      module Wire = WorkerServer.MarshalEncoding;
+      let saved = ForeignStore.snapshot();
+      let run = (value: WorkerServer.Request.value, rpm, expected) => {
+        let value = {
+          ...value,
+          foreign: [("rpm", IdTagged.FreshGrammar.Exp.int(rpm))],
+        };
+        let bytes =
+          Wire.encode_request(
+            Evaluate({
+              request_id: rpm,
+              batch: [("tree", value)],
+            }),
+          );
+        switch (Wire.decode_request(structured_clone(bytes))) {
+        | Evaluate({ batch: [(_, input)], _ }) =>
+          switch (WorkerServer.evaluate_sync(input)) {
+          | Ok((answer, _)) =>
+            check(
+              bool,
+              "updated projection",
+              true,
+              Exp.fast_equal(
+                answer,
+                IdTagged.FreshGrammar.Exp.int(expected),
+              ),
+            );
+            input;
+          | Error(_) => fail("evaluation failed")
+          }
+        | Evaluate(_) => fail("expected one decoded input")
+        };
+      };
+      Exn.protect(
+        ~finally=() => ForeignStore.replace_all(saved),
+        ~f=
+          () => {
+            let (_, value) =
+              request(
+                parse(
+                  {|foreign_query(ForeignRef(("rpm", 1)), fun x : Int -> x + 1, 0.)|},
+                ),
+              );
+            let first = run(value, 2, 3);
+            let next = run(value, 3, 4);
+            check(
+              bool,
+              "same expression",
+              true,
+              phys_equal(first.expr, next.expr),
+            );
+            check(
+              bool,
+              "same projection",
+              true,
+              phys_equal(first.eval_info_map, next.eval_info_map),
+            );
+            let (_, edit) =
+              request(
+                parse(
+                  {|foreign_query(ForeignRef(("rpm", 1)), fun x : Int -> x + 2, 0.)|},
+                ),
+              );
+            let changed = run(edit, 4, 6);
+            check(
+              bool,
+              "edited expression",
+              false,
+              phys_equal(next.expr, changed.expr),
+            );
+          },
+      );
+    },
+  );
 
 /* The cache that the worker's evaluation of a request leaves. */
 let run = (~prev=?, exp: Exp.t) => {
@@ -636,6 +782,8 @@ let tests = [
     "WorkerServer encodings",
     [
       test_foreign_refresh(),
+      test_decoded_refresh(),
+      test_store_progress(),
       test_marshal_depth_proof(),
       test_eval_time_round_trips(),
       test_span_yojson(),

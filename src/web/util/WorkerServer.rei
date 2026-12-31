@@ -8,6 +8,8 @@ module Request: {
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
     foreign: list((string, Language.Exp.t)),
+    /* No pending source edits or reused entries to decorate. */
+    store_refresh: bool,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -80,12 +82,15 @@ let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
+let progress_for:
+  (Request.value, ServerMessage.stream_update) => ServerMessage.stream_update;
 type running = {
   request_id: int,
   key,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  progress: ServerMessage.stream_update => ServerMessage.stream_update,
 };
 type runtime =
   | Idle
