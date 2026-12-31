@@ -1367,6 +1367,8 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
   let target =
     switch (action) {
     | Destruct(Local(d, ByChar | BySmart)) => deleting(d)
+    /* Only character deletion can expose an old edge. Every other action
+       needs a newly written hash here, outside protected text. */
     | _ when writes_hash && !Zipper.within_string_or_label(z) =>
       neighbor(z.caret == Outer ? Left : Right)
     | _ => None
