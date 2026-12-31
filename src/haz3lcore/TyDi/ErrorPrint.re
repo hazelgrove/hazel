@@ -336,11 +336,11 @@ let correction = (~ctx, ~ana=?, cls: Cls.t, name): list(part) => {
     | None => true
     | Some(ty) => TyDiCtx.accepts_name(~pattern, ctx, candidate, ty)
     };
-  let accept =
+  let (literals, accept) =
     switch (cls) {
-    | Exp(_) => fits(~pattern=false)
-    | Pat(_) => fits(~pattern=true)
-    | Typ(_)
+    | Exp(_) => (Token.bools, fits(~pattern=false))
+    | Pat(_) => (Token.bools, fits(~pattern=true))
+    | Typ(_) => (Token.base_typs, (_ => true))
     | Drv(_)
     | TPat(_)
     | Rul(_)
@@ -349,14 +349,7 @@ let correction = (~ctx, ~ana=?, cls: Cls.t, name): list(part) => {
     | Sig(_)
     | MPat(_)
     | Label(_)
-    | Hyp(_) => (_ => true)
-    };
-  let literals =
-    switch (cls) {
-    | Typ(_) => Token.base_typs
-    | Exp(_)
-    | Pat(_) => Token.bools
-    | _ => []
+    | Hyp(_) => ([], (_ => true))
     };
   switch (closest(~accept, name, literals @ spellings(cls, ctx))) {
   | Some(found) => [Text(". Did you mean "), Code(found), Text("?")]
