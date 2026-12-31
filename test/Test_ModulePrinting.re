@@ -103,6 +103,7 @@ let signature_items = [
 let around_modules = [
   "let v : F(One, Two).T = x in v",
   "let v : F@<Int>(a=One, b=G(Two, 1)).T = x in v",
+  "let v : G(x=p.x).T = x in v",
   "module N () = 1 in N()",
   "module N () = 1 in ??, true",
   "module m() = 1 in m()",
@@ -304,9 +305,63 @@ let missing_braces =
       )
     )
   );
+let single_labeled_call_arg =
+  Alcotest.test_case(
+    "A single labeled argument in a path call uses the call's parentheses",
+    `Quick,
+    () => {
+      let ty =
+        Typ.temp(
+          Path(
+            Select(
+              Typ.temp(
+                Path(
+                  Call(
+                    Typ.temp(Var(TyVar.of_written("G"))),
+                    Typ.temp(
+                      Prod([
+                        TupleEntry.labeled(
+                          "x",
+                          Typ.temp(
+                            Path(
+                              Select(
+                                Typ.temp(Var(TyVar.of_written("p"))),
+                                ModuleStep,
+                                Label.temp(Label("x")),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+              TypeStep,
+              Label.temp(Label("T")),
+            ),
+          ),
+        );
+      let printed =
+        ExpToSegment.any_to_segment(
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~settings=
+            ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+          Typ(ty),
+        )
+        |> Printer.of_segment(~holes="?");
+      Alcotest.check(
+        Alcotest.string,
+        "no double parens",
+        "G(x=p.x).T",
+        printed,
+      );
+    },
+  );
 let tests = (
   "ModulePrinting",
   [
+    single_labeled_call_arg,
     missing_braces,
     gaps,
     comments_at_gaps,

@@ -2158,16 +2158,33 @@ and parenthesize_typ =
   | Label(_) => typ
   | Path(Literal(_) | Hidden(_) | This) => typ
   | Path(Call(f, x)) =>
-    Path(
-      Call(
-        callee(f),
-        parenthesize_typ(
-          ~already_paren=Option.is_some(Typ.tuple_elements(x)),
-          x,
-        ),
-      ),
-    )
-    |> rewrap
+    let already_paren =
+      switch (Typ.term_of(x)) {
+      | Prod([_, ..._]) => true
+      | Prod([])
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Sum(_)
+      | Deferral
+      | Label(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | Sig(_)
+      | TypeMember(_)
+      | Path(_) => false
+      };
+    Path(Call(callee(f), parenthesize_typ(~already_paren, x))) |> rewrap;
   | Path(Instantiate(p, t)) =>
     Path(Instantiate(callee(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>
