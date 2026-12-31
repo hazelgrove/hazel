@@ -1196,7 +1196,7 @@ let in_one_order = (members: list((string, Part.member))) =>
 
 /* What a head is but for its parts and variables, and these, always in the same
    order. */
-let rec parts_of = (s, head: head): (string, list(child)) =>
+let rec parts_of = (~casts, head: head): (string, list(child)) =>
   switch (head) {
   | Unknown(_) => ("?", [])
   | Atom(c) => ("a" ++ Atom.show_cls(c), [])
@@ -1228,7 +1228,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
         | Named(name) => quoted(name)
         | NoLabel => ","
         /* When it runs, one that is written at one place is one label. */
-        | UnknownLabel => s.casts ? "=" ++ quoted(Label.show(l)) : "="
+        | UnknownLabel => casts ? "=" ++ quoted(Label.show(l)) : "="
         }
       };
     (
@@ -1275,7 +1275,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     );
     let parts =
       List.map(in_one_order(members), ~f=of_member)
-      @ (s.casts ? List.map(open_items, ~f=of_item) : []);
+      @ (casts ? List.map(open_items, ~f=of_item) : []);
     (
       "{"
       ++ (holes.values ? "v" : "")
@@ -1287,7 +1287,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     let (text, parts) = parts_of_path(p);
     ("T" ++ quoted(name) ++ text, parts);
   | Applied(fn, args) =>
-    let (text, parts) = parts_of(s, fn);
+    let (text, parts) = parts_of(~casts, fn);
     (
       "(" ++ text ++ ")" ++ Int.to_string(List.length(args)),
       parts @ List.map(args, ~f=v => Value(v)),
@@ -1555,7 +1555,7 @@ let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
     } else {
       let part = v => In(None, (), v);
       List.concat_map(
-        snd(parts_of(s, head)),
+        snd(parts_of(~casts=s.casts, head)),
         ~f=
           fun
           | Value(v) => [part(v)]
@@ -1753,7 +1753,7 @@ let needs = (s, v: value): list(need) => {
   and of_head = head =>
     switch (head) {
     | Hidden(p, name) => of_member(p, Some(name))
-    | _ => of_parts(snd(parts_of(s, head)))
+    | _ => of_parts(snd(parts_of(~casts=s.casts, head)))
     }
   /* What a member of the module at [p] needs. */
   and of_member = (p, member) => {
