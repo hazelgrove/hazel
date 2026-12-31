@@ -545,16 +545,21 @@ module HoleMatchLaw = {
       d,
     );
 
-  /* The same list, with a cast around it and around each remaining list */
-  let rec with_casts = (d: Exp.t): Exp.t =>
-    F.Exp.asc(
-      switch (d.term) {
-      | Cons(x, xs, ty) => F.Exp.cons(~ty, x, with_casts(xs))
-      /* No other form has a remaining list of its own. */
-      | _ => d
-      },
-      F.Typ.list(F.Typ.unknown(Internal)),
-    );
+  /* The same list, with a cast around each remaining list. One around the
+     whole list would push all the others in before the match. */
+  let rec cast_tails = (d: Exp.t): Exp.t =>
+    switch (d.term) {
+    | Cons(x, xs, ty) =>
+      F.Exp.(
+        cons(
+          ~ty,
+          x,
+          asc(cast_tails(xs), F.Typ.list(F.Typ.unknown(Internal))),
+        )
+      )
+    /* No other form has a remaining list of its own. */
+    | _ => d
+    };
 
   let undecided = QuickAndSlow.aim("undecided before filling");
   let decisive = QuickAndSlow.aim(~minimum=10, "mismatch beside uncertainty");
@@ -680,11 +685,12 @@ module HoleMatchLaw = {
     | (_, []) => true
     };
 
-  /* Casts that ask nothing of a list change neither decision nor bindings. */
+  /* A cast to [?] around a remaining list changes neither decision nor
+     bindings. */
   let casts_to_unknown_change_nothing = (p, d, actual) =>
     expect(
       "casts_to_unknown_change_nothing",
-      match_of(p, with_casts(d)),
+      match_of(p, cast_tails(d)),
       actual,
     );
 
