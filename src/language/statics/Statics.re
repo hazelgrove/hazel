@@ -4886,7 +4886,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
-          | _ => t
+          | None
+          | Some(_) => t
           };
         };
         Typ.needs_owner(ty) ? Typ.map_member_refs(~f=from_sibling, ty) : ty;
