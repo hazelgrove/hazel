@@ -14,7 +14,7 @@ let parse = (text: string): Zipper.t =>
 let editor = (text: string): CodeEditable.Model.t =>
   CodeEditable.Model.mk(Editor.Model.mk(parse(text), ~root=Exp));
 
-let press = (~overrides=[], hotkey: string): list(Action.t) => {
+let press = (~overrides=[], ~prevented=true, hotkey: string): list(Action.t) => {
   let performed = ref([]);
   let inject = (a: CodeEditable.Update.t) =>
     Ui_effect.of_sync_fun(
@@ -34,6 +34,7 @@ let press = (~overrides=[], hotkey: string): list(Action.t) => {
       editor("1"),
     );
   Test_Keyboard.dispatch(
+    ~prevented,
     ~overrides,
     Test_Keyboard.browser(),
     NinjaKeys.data(~overrides, cursor.contextual_actions),
@@ -89,8 +90,13 @@ let rebound_keys = () => {
     [Format(Reformat)],
     press_rebound("ctrl+shift+j"),
   );
-  check(actions, "old key", [], press_rebound("ctrl+s"));
-  check(actions, "old key", [], press_rebound("ctrl+shift+s"));
+  check(actions, "old key", [], press_rebound(~prevented=false, "ctrl+s"));
+  check(
+    actions,
+    "old key",
+    [],
+    press_rebound(~prevented=false, "ctrl+shift+s"),
+  );
   let overrides = [
     (A.label(TidySpacing), None),
     (A.label(Reformat), Some("ctrl+s")),
