@@ -1531,6 +1531,35 @@ let select_across_pastes =
     )
   );
 
+/* A result writes the declaration of a constructor around it where that has
+   ended. A card reads its constructors as text, and the declaration is new
+   syntax, which has ids of its own. */
+let shows_ended_constructors =
+  Alcotest.test_case(
+    "a result with constructors whose declarations have ended", `Quick, () =>
+    List.iter(
+      [
+        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+      ],
+      ~f=text =>
+      run(
+        ~evaluate=evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, m) => {
+            Alcotest.(check(bool))(
+              "shows a result",
+              true,
+              Option.is_some(shown_result(m)),
+            );
+            view_page(m);
+          },
+        [Edit(Paste(text))],
+      )
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1547,6 +1576,7 @@ let tests = (
     shown_twice,
     recut_caret,
     livelit_comment,
+    shows_ended_constructors,
     ...law(
          ~quick=2,
          ~parts=20,

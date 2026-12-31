@@ -123,7 +123,10 @@ type facts = {
   at_args,
   mutable needs: option(list(need)),
   mutable written: option(written),
-  mutable comes_back: option(bool),
+  /* The parts that it comes back to itself over, itself too. None of them if it does
+     not. */
+  mutable circle: option(Hash_set.t(int)),
+  mutable parts_called: option(list(Part.t)),
 };
 
 type scope = {
@@ -221,7 +224,8 @@ let no_facts = () => {
   at_args: no_args(),
   needs: None,
   written: None,
-  comes_back: None,
+  circle: None,
+  parts_called: None,
 };
 
 /* VALID for as long as the names in the part mean the same: always, if it has none.
@@ -344,8 +348,8 @@ let at_root = (~in_scope=true, root, typ) => {
   open_: None,
   path_key: None,
 };
-/* What stands for the binders around a part, where nothing is known of them. */
-let around = (s, part: Part.t): env => {
+/* Number parameters from this part, including those its siblings refer to. */
+let around = (s, part: Part.t, ~self): env => {
   let rec go = (up, binders: list(Part.binder)): env =>
     switch (binders) {
     | [] => []
@@ -357,15 +361,8 @@ let around = (s, part: Part.t): env => {
       ]
     | [Members(signature), ...rest] =>
       let rest = go(up + 1, rest);
-      [
-        Self(
-          at_root(
-            The(Self_around(up)),
-            lazy(Some(value(s, Lazy.force(signature), rest))),
-          ),
-        ),
-        ...rest,
-      ];
+      let typ = lazy(Some(value(s, Lazy.force(signature), rest)));
+      [Self(self(up, typ)), ...rest];
     };
   go(0, part.around);
 };
@@ -376,22 +373,19 @@ let symbolic = (s, part: Part.t): value => {
   switch (facts.symbolic) {
   | Some(v) => v
   | None =>
-    let v = Closure(closure(part, around(s, part)));
+    let self = (up, typ) => at_root(The(Self_around(up)), typ);
+    let v = Closure(closure(part, around(s, part, ~self)));
     facts.symbolic = Some(v);
     v;
   };
 };
 
-let step_into = (p: path, step, typ) => {
+/* [about]: what is known of what is there. */
+let step_into = (p: path, step, ~about, typ) => {
   root: p.root,
   steps: [step, ...p.steps],
   typ,
-  about:
-    switch (step) {
-    | Field(name) => Known.member(p.about, name)
-    | Argument(_)
-    | Types(_) => Known.result_of(p.about)
-    },
+  about,
   base:
     switch (step) {
     | Field(_) => Some(Option.value(p.base, ~default=p))
@@ -526,6 +520,12 @@ let through = (step, f) => {
   Exn.protect(~f, ~finally=after);
 };
 
+/* VALID for the life of the written extension. In two tuple literals
+   the labels and open slots do not depend on the arguments. Keep just
+   the parts, never the values that their parameters stand for. */
+let literal_extensions: ObjectTable.t(Part.t, option(Part.tuple(Part.t))) =
+  ObjectTable.create();
+
 /* RULE. `τ ⇓ ω`: reduce until no rule applies at the head,
 
      D(σ̄) → τ[σ̄/ā]     (λā.τ)(σ̄) → τ[σ̄/ā]     (…, l=τ, …)..l → τ
@@ -554,20 +554,24 @@ let rec look = (s, v: value): seen =>
     }
   | Closure({ found: Some(seen), _ }) => seen
   | Closure(c) =>
-    let seen =
-      switch (find(s, c)) {
-      | Done(seen) => seen
-      | Is(v) => after(c, look(s, v))
-      };
-    c.found = Some(seen);
-    seen;
+    switch (find(s, c)) {
+    | Done(seen) => seen
+    | Is(v) => keep(c, after(c, look(s, v)))
+    }
   }
+/* What was found of [c] is kept. */
+and keep = (c, seen) => {
+  c.found = Some(seen);
+  seen;
+}
 and head_of = (s, v) => look(s, v).head
 /* What was found of [c], on the way of which [seen] was. */
 and after = (c, seen) => {
   ...seen,
   calls: [c, ...seen.calls],
 }
+/* What is said of a part that is still looked for, for whoever needs it on its own
+   way, is no answer about it, and is not kept: it lacks the way. */
 and find = (s, { part, _ } as c: closure): outcome =>
   if (part.busy) {
     Done({
@@ -576,10 +580,15 @@ and find = (s, { part, _ } as c: closure): outcome =>
     });
   } else {
     part.busy = true;
-    Exn.protect(
-      ~f=() => through(Head(part), () => reduce(s, c)),
-      ~finally=() => part.busy = false,
-    );
+    let outcome =
+      Exn.protect(
+        ~f=() => through(Head(part), () => reduce(s, c)),
+        ~finally=() => part.busy = false,
+      );
+    switch (outcome) {
+    | Done(seen) => Done(keep(c, seen))
+    | Is(_) => outcome
+    };
   }
 /* What [v] is, found inside of the part that it was put in, or, if it is put
    in from outside, for whoever asked for that part. */
@@ -590,9 +599,7 @@ and inside = (s, env: env, v: value): outcome =>
     switch (v) {
     | Closure({ found: None, _ } as c) =>
       switch (find(s, c)) {
-      | Done(seen) =>
-        c.found = Some(seen);
-        Done(seen);
+      | Done(_) as found => found
       | Is(v) => inside(s, env, v)
       }
     | Closure({ found: Some(_), _ })
@@ -606,9 +613,7 @@ and body_head = (s, env: env, part: Part.t, own): outcome =>
   | (Param(_), v) => inside(s, env, v)
   | (_, Closure({ found: None, _ } as c)) =>
     switch (find(s, c)) {
-    | Done(seen) as found =>
-      c.found = Some(seen);
-      found;
+    | Done(_) as found => found
     | Is(v) => inside(s, env, v)
     }
   | (_, v) => Done(look(s, v))
@@ -793,17 +798,29 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
     | None => nothing_of([e])
     };
   | Extend(a, b) =>
-    let (a, b) = (operand(a), operand(b));
-    switch (a.head, b.head) {
-    | (Prod({ entries: left, _ }), Prod({ entries: right, _ })) =>
-      switch (extension(Lazy.force(left), Lazy.force(right))) {
-      | Some(entries) => give(Prod(Part.tuple(entries)))
+    let (left, right) = (operand(a), operand(b));
+    switch (left.head, right.head) {
+    | (Prod(l), Prod(r)) =>
+      let product =
+        switch (a.form, b.form) {
+        | (Prod(l), Prod(r)) =>
+          /* As for Prod, taking one field need not instantiate its siblings.
+             A(t) can ask for a different one at every A([t]). */
+          ObjectTable.find_or_add(literal_extensions, part, () =>
+            extension(l, r)
+          )
+          |> Option.map(~f=Part.map_tuple(~f=here))
+        /* The labels themselves may have come from other definitions. */
+        | _ => extension(l, r)
+        };
+      switch (product) {
+      | Some(tuple) => give(Prod(tuple))
       /* A label that is a hole could be one of the other's. */
       | None => nothing
-      }
+      };
     /* Only tuples extend each other: an error where it is written
        (Mark.TypWantProduct). */
-    | _ => nothing_of([a, b])
+    | _ => nothing_of([left, right])
     };
   | Member(p, name) => member(s, c, path(s, p, env), name)
   | Type_of(p) =>
@@ -846,10 +863,16 @@ and entry = (s, e: seen, name): option(value) =>
     };
   | _ => None
   }
-and extension = (left, right) => {
-  let entries = List.map(~f=({ value, _ }: Part.entry(value)) => value);
+and extension
+    : 'a. (Part.tuple('a), Part.tuple('a)) => option(Part.tuple('a)) =
+    (left, right) => {
+  let (left, right) = (
+    Lazy.force(left.entries),
+    Lazy.force(right.entries),
+  );
+  let entries = List.map(~f=({ value, _ }: Part.entry('a)) => value);
   let is_open_entry = entry =>
-    List.exists(left @ right, ~f=(e: Part.entry(value)) =>
+    List.exists(left @ right, ~f=(e: Part.entry('a)) =>
       phys_equal(e.value, entry) && Part.is_open(e)
     );
   let (l, r) = (entries(left), entries(right));
@@ -864,22 +887,24 @@ and extension = (left, right) => {
         }
       );
     Some(
-      switch (entries) {
-      | []
-      | [_] => entries
-      | [_, _, ..._] =>
-        List.map(entries, ~f=({ value, closed }) =>
-          TupleEntry.is_explicit_nonlabel(value)
-            ? {
-              Part.value: Unlabeled(TupleEntry.value(value)),
-              closed: true,
-            }
-            : {
-              value,
-              closed,
-            }
-        )
-      },
+      Part.tuple(
+        switch (entries) {
+        | []
+        | [_] => entries
+        | [_, _, ..._] =>
+          List.map(entries, ~f=({ value, closed }) =>
+            TupleEntry.is_explicit_nonlabel(value)
+              ? {
+                Part.value: Unlabeled(TupleEntry.value(value)),
+                closed: true,
+              }
+              : {
+                value,
+                closed,
+              }
+          )
+        },
+      ),
     );
   };
 }
@@ -979,7 +1004,13 @@ and path = (s, p: Part.path, env: env): path => {
           | None => None
           }
         );
-      step_into(f, Argument(argument(x)), typ) |> by_first_name(s, typ);
+      step_into(
+        f,
+        Argument(argument(x)),
+        ~about=Known.result_of(f.about),
+        typ,
+      )
+      |> by_first_name(s, typ);
     | Instantiate(p, args) =>
       let p = read(p);
       let args = List.map(args, ~f=part);
@@ -993,7 +1024,8 @@ and path = (s, p: Part.path, env: env): path => {
           | None => None
           }
         );
-      step_into(p, Types(args), typ) |> by_first_name(s, typ);
+      step_into(p, Types(args), ~about=Known.result_of(p.about), typ)
+      |> by_first_name(s, typ);
     };
   read(p);
 }
@@ -1013,8 +1045,7 @@ and module_named = (s, x) =>
   }
 /* The same for one whose name has ended: its entry says what it is. */
 and ended = (s, { typ, known, _ } as entry: Grammar.hidden(_)) => {
-  let names =
-    List.concat_map([typ, ...Known.paths(known)], ~f=TypWalk.free_vars);
+  let names = TypWalk.free_vars_of_ended(entry);
   ObjectTable.find_or_add(found_in(s, names).of_ended, entry, () =>
     named(s, Ended(entry), typ, known)
   );
@@ -1069,6 +1100,7 @@ and path_of_part = (s, part, env) =>
   | { form: Name(x), _ } => Some(module_named(s, x))
   | _ => None
   }
+/* A member of a module, or an entry of a tuple by its label. */
 and field = (s, p: path, name) => {
   let typ =
     lazy(
@@ -1082,13 +1114,42 @@ and field = (s, p: path, name) => {
       | None =>
         switch (type_at(s, p)) {
         | Some(Unknown(_) as head) => Some(Made(head))
+        | Some(Prod({ named, _ })) =>
+          Some(Option.value(named(name), ~default=Made(unknown)))
         | Some(_)
         | None => None
         }
       }
     );
-  step_into(p, Field(name), typ) |> by_first_name(s, typ);
-};
+  step_into(p, Field(name), ~about=known_of_field(s, p, name), typ)
+  |> by_first_name(s, typ);
+}
+/* What is known of the entries of a tuple has them by their places, which its type says. */
+and known_of_field = (s, p: path, name) =>
+  switch (p.about.parts) {
+  | Entries(_) =>
+    let place =
+      switch (type_at(s, p)) {
+      | Some(Prod({ entries, _ })) =>
+        List.findi(
+          Lazy.force(entries), ~f=(_, { value, _ }: Part.entry(value)) =>
+          Option.exists(
+            TupleEntry.known_label_name(value),
+            ~f=String.equal(name),
+          )
+        )
+      | Some(_)
+      | None => None
+      };
+    switch (place) {
+    | Some((i, _)) => Known.entry(p.about, i)
+    | None => Known.nothing
+    };
+  | Members(_)
+  | Result(_)
+  | Elements(_)
+  | Nothing => Known.member(p.about, name)
+  };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
 
@@ -1313,28 +1374,33 @@ type distances('q) = {
    part is that does, by the names of the members it is under. The least set over
    the parts, found in rounds as [needs] is: a parameter says what its argument
    does, so `F([a])`, which grows without end, is asked nothing new. The rounds end,
-   as there are finitely many parts and a distance only gets less. */
+   as there are finitely many parts and a distance only gets less. What a part leads
+   to is found before a round, which goes from the last found to the first, so that a
+   chain of definitions takes one. */
 let nearest_that_says =
     (
       type q,
       ~look,
+      ~is_open: path => bool,
       s,
       ~says: (q, seen) => list(says(q, 'found)),
       q: q,
       v: value,
     )
     : option((list(string), 'found)) => {
-  /* A part can be under a module, and under a signature that is nobody's. Only
-     that is told of what it is under. */
-  let places = env =>
+  /* An answer is for a part under any modules of these places. All else that a type
+     of a module depends on is its signature, and that is read with the types around
+     it as parameters ([around] in [of_part]). */
+  let places =
     List.map(
-      env,
       ~f=
         fun
-        | Args(_) => None
-        | Self({ root: The(_) | Nobody, _ }) => Some(false)
-        | Self({ root: Module(_) | Ended(_) | Literal(_) | Unfinished(_), _ }) =>
-          Some(true),
+        | Args(_) => `Types
+        | Self({ root: Nobody, _ }) => `Nobody
+        | Self({ root: The(_), _ }) => `Of_the_type
+        | Self({ root: Unfinished(_), _ }) => `A_hole
+        | Self({ root: Module(_) | Ended(_) | Literal(_), in_scope, _ } as p) =>
+          `Module((in_scope, is_open(p))),
     );
   let min = Option.merge(~f=Int.min);
   let further = (n, { own, through }) => {
@@ -1363,6 +1429,8 @@ let nearest_that_says =
     );
   let found = Hashtbl.Poly.create();
   let asked = ref([]);
+  /* Those that it is not known of yet what they lead to. */
+  let new_ = ref([]);
   let changed = ref(false);
   /* VALID for one round: an argument can be one object in many places. */
   let of_closures = ref(ObjectTable.create());
@@ -1377,17 +1445,21 @@ let nearest_that_says =
       found,
       (q, part.id, places(env)),
       ~default=() => {
-        let env =
-          List.mapi(env, ~f=up =>
-            fun
-            | Args(args) =>
-              Args(
-                Array.mapi(args, ~f=(i, _) => Unknown_type(Around(up, i))),
-              )
-            | Self(_) as self => self
-          );
-        asked :=
-          [((q, part.id, places(env)), q, value(s, part, env)), ...asked^];
+        /* A sibling can name a parameter. So the signature around must use the same
+           numbering as the part itself, also that of a module with a name, or the
+           answer is for its arguments alone. */
+        let self = (up, typ) =>
+          switch (List.nth_exn(env, up)) {
+          | Self(p) => {
+              ...p,
+              typ,
+            }
+          | Args(_) => Part.impossible("a signature without its binder")
+          };
+        let env = around(s, part, ~self);
+        let part = ((q, part.id, places(env)), q, value(s, part, env));
+        asked := [part, ...asked^];
+        new_ := [part, ...new_^];
         changed := true;
         none;
       },
@@ -1438,8 +1510,19 @@ let nearest_that_says =
          )
       |> nearest
     };
+  let rec find_parts = () =>
+    switch (new_^) {
+    | [] => of_closures := ObjectTable.create()
+    | [(_, q, v), ...rest] =>
+      new_ := rest;
+      ignore(of_seen(q, look(s, v)): distances(q));
+      find_parts();
+    };
   let rec distance = (q, v): option(int) => {
     let { own, _ } = of_value(q, v);
+    if (!List.is_empty(new_^)) {
+      find_parts();
+    };
     List.iter(
       asked^,
       ~f=((key, q, v)) => {
@@ -1531,7 +1614,8 @@ let types_in_path = (p: path): list(value) => {
 /* Whether a type with this head has a part that [is_here] holds of, in the tree
    that one gets by going on below each constructor. [in_paths]: and in the types
    that its paths are made with. */
-let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
+let is_in_tree =
+    (~look, ~is_open, ~in_paths, ~is_here: head => bool, s, v): bool => {
   let says = ((), { head, at, _ }: seen) =>
     if (is_here(head)) {
       [Here()];
@@ -1550,7 +1634,9 @@ let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
           | In_a_hole(_) => [],
       );
     };
-  Option.is_some(nearest_that_says(~look, s, ~says, (), v));
+  Option.is_some(
+    nearest_that_says(~look, ~is_open=is_open(s), s, ~says, (), v),
+  );
 };
 
 let rec is_a_hole =
@@ -1580,7 +1666,14 @@ let rec is_a_hole =
   | Hidden(_)
   | Abs(Some(_), _, _)
   | Poly(Some(_), _, _) => false;
-let has_a_hole = is_in_tree(~look, ~in_paths=true, ~is_here=is_a_hole);
+/* This [look] does not ask whether a path is open. */
+let has_a_hole =
+  is_in_tree(
+    ~look,
+    ~is_open=(_, _) => false,
+    ~in_paths=true,
+    ~is_here=is_a_hole,
+  );
 let path_has_a_hole = (s, p) =>
   List.exists(types_in_path(p), ~f=has_a_hole(s));
 
@@ -1630,7 +1723,7 @@ let look = (s, v) => {
 };
 let head_of = (s, v) => look(s, v).head;
 let nearest_that_says = (s, ~says, q, v) =>
-  nearest_that_says(~look, s, ~says, q, v);
+  nearest_that_says(~look, ~is_open=is_open(s), s, ~says, q, v);
 
 /* RULE. A name is needed in a type if it occurs in the tree that one gets by
    going on below each constructor, in the path of an abstract type too. This is
@@ -1855,6 +1948,18 @@ let at_new =
           then_,
           look(s, value(s, body, [Args(args), ...env])),
         );
+      /* A hole for the parameters: how many come here is not known, so none that
+         comes later is counted, but it can come to itself as any other. */
+      | Abs(None, body, env) =>
+        if (!List.mem(opened, body.id, ~equal=Int.equal)) {
+          let under = look(s, value(s, body, [Args([||]), ...env]));
+          ignore(
+            go(~opened=[body.id, ...opened], n, [], under): (int, head),
+          );
+        } else {
+          on_endless();
+        };
+        (n, head);
       | _ => (n, head)
       }
     };
@@ -1955,9 +2060,8 @@ type use =
   | Compatible
   | Exact;
 
-let uses_of_parameters = (~casts, ctx, ~params, ~entry, fn: Typ.t): list(use) => {
-  let s = scope(~casts, ctx);
-  let (n, head) = at_new(s, ~params, ~then_=entry, of_typ(s, fn));
+let uses_of_parameters = (s, ~params, ~entry, fn: value): list(use) => {
+  let (n, head) = at_new(s, ~params, ~then_=entry, fn);
   let needs = needs(s, Made(head));
   List.init(n, ~f=i =>
     switch (
@@ -2131,6 +2235,7 @@ let is_function = (s, v): bool => {
 let may_have_module =
   is_in_tree(
     ~look,
+    ~is_open,
     ~in_paths=false,
     ~is_here=
       fun
