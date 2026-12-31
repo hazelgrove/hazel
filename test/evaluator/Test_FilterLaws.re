@@ -158,6 +158,8 @@ let verdict = (e: Exp.t, id: Id.t): option(FilterAction.action) => {
     | Filter(Filter(f), _) => scope := [f, ...scope^]
     | Filter(Residue(act, level), _) => offer(level, act)
     | Filter(Unresolved(_), _) => ()
+    /* Every non-filter ancestor is a possible pattern match by definition.
+     */
     | _ =>
       let n = List.length(scope^);
       List.iteri(scope^, ~f=(i, f: TermBase.filter) =>
