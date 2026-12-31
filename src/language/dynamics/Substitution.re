@@ -70,22 +70,19 @@ let has_closure = exp =>
 let in_drv_with =
     (~normalize: Exp.t => Exp.t, env: Environment.t(Exp.t), drv: Drv.Any.t)
     : Drv.Any.t => {
-  let rec unquoted = (~expanded=false, d: Exp.t): DrvTermBase.unquoted =>
+  let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
     switch (d.term) {
     | DrvQuote(drv, _) => Term(drv)
     | Var(y) =>
       String.is_prefix(y, ~prefix="$") ? Name(y) : NoTerm(AbbrNotFound)
     /* The evaluator wraps undefined variables in a closure, and a closure
-       may also bind names quoted inside another derivation quotation. Expand
-       its environment once so those bindings apply. */
-    | Closure(_, inner) =>
-      expanded
-        ? unquoted(~expanded=true, inner)
-        : unquoted(~expanded=true, normalize(d))
+       may also bind names quoted inside another derivation quotation. What
+       `normalize` gives has no closures. */
+    | Closure(_) => unquoted(normalize(d))
     /* Such a variable keeps the annotation of the name. A derivation term does
        so only where it is not of that type. */
     | Asc(d, _) =>
-      switch (unquoted(~expanded, d)) {
+      switch (unquoted(d)) {
       | Term(_) => NoTerm(AbbrNotDrvTerm)
       | (Name(_) | NoTerm(_)) as variable => variable
       }
