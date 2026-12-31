@@ -375,12 +375,27 @@ let neighbors = root =>
 
 /* Replay adjacent states even through undo, redo, probe and fold changes. */
 let history_agrees = keys => {
-  let prev = ref(CachedStatics.empty);
   Test_EditSequence.run(
+    ~evaluate=Fn.id,
     ~attempt=_ => (),
     ~observe=
-      (_, _, _, m) =>
-        prev := step(~root=Exp, prev^, Test_EditSequence.zipper(m)),
+      (_, _, _, m) => {
+        let z = Test_EditSequence.zipper(m);
+        Edit.after_key(~root=Exp, z);
+        let st = Web.Page.Update.get_editor(m.current).statics;
+        /* Before the first accepted key the scratchpad can still be unloaded. */
+        let st =
+          phys_equal(st, CachedStatics.empty)
+            ? step(~root=Exp, st, z) : CachedStatics.up_to_date(z, st);
+        let current = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+        check(
+          bool,
+          "history shows the current term",
+          true,
+          FloatLitBits.same_exp(st.term, current),
+        );
+        ignore(WholeCheck.check(st));
+      },
     keys,
   );
   true;
@@ -564,6 +579,465 @@ let long = members => {
   );
 };
 
+/* #3609's retokening, using the shared tile visitor for nested modules. */
+let retoken = (~index=0, seg, needle, repl) => {
+  let remaining = ref(index);
+  let change = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) when List.equal(String.equal, Tile.label(t), [needle]) =>
+      decr(remaining);
+      remaining^ == (-1)
+        ? Piece.Tile({
+            ...t,
+            form: Form.Tok(repl),
+          })
+        : p;
+    | _ => p
+    };
+  let edited = Segment.map_deep(List.map(~f=change), seg);
+  check(bool, "retokened " ++ needle, true, remaining^ < 0);
+  edited;
+};
+
+let segment = s => Parser.to_segment(~root=Exp, s) |> Option.value_exn;
+
+/* A different argument changes the owner of a hidden result. */
+let tickets = () => {
+  let seg =
+    segment(
+      "type Desk={let start:Int} in module Red={let start=1} in module Blue={let start=1} in let tickets:Desk -> {type T; let issue:T; let number:T -> Int} = fun d -> {type T=Int; let issue=d.start; let number=fun n -> n} in module Alias=Red in let r=tickets(Alias) in let t:tickets(Red).T=r.issue in tickets(Red).number(t)",
+    );
+  let edited = retoken(~index=1, seg, "Alias", "Blue");
+  let a = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
+  let b = step(~root=Exp, a, Zipper.unzip(edited));
+  check(int, "same owner", 0, List.length(a.error_ids));
+  check(bool, "different owner", false, List.is_empty(b.error_ids));
+};
+
+/* A second seal gives B.T a different owner even when the body is A. */
+let resealing = () => {
+  let sealed =
+    Programs.parse(
+      "type Id={type T; let make:Int -> T; let read:T -> Int} in module A:Id={type T=Int; let make(n)=n; let read(x)=x} in module B:Id=A in let key:B.T=A.make(7) in B.read(key)",
+    );
+  let alias = ProgramEdits.apply(Reseal(1), sealed);
+  let a = term_step(CachedStatics.empty, alias);
+  let b = term_step(a, sealed);
+  check(int, "alias", 0, List.length(a.error_ids));
+  check(bool, "independent seal", false, List.is_empty(b.error_ids));
+};
+
+let walk = CachedStatics.Walks.previous(~root=Exp);
+
+let frame =
+    (
+      ~key="scratch:0",
+      ~statics_mode=Web.StaticsMode.Force,
+      ~autoprobe_mode=AutoProbe.Off,
+      previous,
+      z,
+    ) =>
+  CachedStatics.Walks.during(
+    ~key,
+    () => {
+      let model =
+        Web.CodeWithStatics.Model.mk(
+          ~statics=previous,
+          Editor.Model.mk(~root=Exp, z),
+        );
+      Web.CodeWithStatics.Update.calculate(
+        ~settings,
+        ~autoprobe_mode,
+        ~is_edited=true,
+        ~statics_mode,
+        ~stitch=Fn.id,
+        ~dynamics=Dynamics.Map.empty,
+        ~is_dynamic_term=false,
+        model,
+      ).
+        statics;
+    },
+  );
+
+/* A deferred key has no completed result. Autoprobes belong to the
+   refreshed zipper and an old slide has no live cache. */
+let refresh = () => {
+  let seg = segment("let x = 1 in let f(n) = n + x in f(3)");
+  let z = Zipper.unzip(retoken(seg, "1", "2"));
+  let a = frame(CachedStatics.empty, Zipper.unzip(seg));
+  let pending = frame(~statics_mode=Defer, a, z);
+  check(bool, "waiting for statics", true, Option.is_some(pending.catch_up));
+  check(
+    bool,
+    "waiting for completion",
+    true,
+    Option.is_none(pending.completion),
+  );
+  check(
+    bool,
+    "unpublished",
+    true,
+    phys_equal(
+      Option.value_exn(walk(a)),
+      Option.value_exn(walk(pending)),
+    ),
+  );
+  let b = frame(~autoprobe_mode=All, pending, z);
+  check(bool, "autoprobe added probes", false, Id.Map.is_empty(b.probe_ids));
+  check(bool, "finished", true, Option.is_some(b.completion));
+  ignore(WholeCheck.check(b));
+  check(
+    bool,
+    "returned the new program",
+    false,
+    Exp.fast_equal_with_annotations(a.term, b.term),
+  );
+  check(bool, "replaced", true, Option.is_none(walk(a)));
+  ignore(frame(~key="scratch:1", CachedStatics.empty, z));
+  check(bool, "switched away", true, Option.is_none(walk(b)));
+};
+
+/* Replacing one token keeps its id. Check typing, then undo and redo. */
+let replace = ((name, text, needle, repl)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let seg = segment(text);
+      let edited = retoken(seg, needle, repl);
+      let a = Zipper.unzip(seg);
+      let b = Zipper.unzip(edited);
+      ignore(
+        List.fold(
+          [a, b, a, b],
+          ~init=CachedStatics.empty,
+          ~f=step(~root=Exp),
+        ),
+      );
+    },
+  );
+
+let examples =
+  [
+    ("a use appears", "let a = 1 in let b = 2 in b", "2", "a"),
+    (
+      "a previously missing constructor",
+      "type T = + A in let x = B in x",
+      "A",
+      "B",
+    ),
+    (
+      "a constructor in both pattern and expression",
+      "type T = + C(Int) in let f = fun C(n) -> n in f(C(3))",
+      "Int",
+      "Bool",
+    ),
+    (
+      "a shadowed module",
+      "module M = { type T = Int } in let a : M.T = 1 in module M = { type T = Bool } in let b = a in b + 1",
+      "Int",
+      "Float",
+    ),
+    (
+      "a new expectation at an exported member",
+      "module M : {let x:Int} = {let x=1} in M.x",
+      "Int",
+      "Bool",
+    ),
+    (
+      "a signature around a nested module",
+      "type S = {let x:Int; let y:Int} in module O={module M:S={let x=1; let y=2}} in O.M.x",
+      "Int",
+      "Bool",
+    ),
+    (
+      "a nested member",
+      "module M={module N={let x=1; let y=x}; let p=N.y} in M.p",
+      "1",
+      "true",
+    ),
+    (
+      "an exported use changes",
+      "module M={let x=1; let y=2} in M.x",
+      "y",
+      "x",
+    ),
+    (
+      "a different arithmetic mode",
+      "use Float in let x = 1.0 + 2.0 in x",
+      "Float",
+      "Int",
+    ),
+    (
+      "a hole depends on its enclosing function",
+      "let f = fun x -> let y = ? in y + x in f",
+      "+",
+      "&&",
+    ),
+    (
+      "a changed dependency at the same type",
+      "let x = 1 in let y = x + 1 in y",
+      "1",
+      "12",
+    ),
+  ]
+  |> List.map(~f=replace);
+
+/* A probe edit refreshes captures as well as references in enclosing entries. */
+let probe_only = () => {
+  let e = Programs.parse("let x = 1 in let f(n) = n + x in f(3)");
+  let (p, d) =
+    switch (e.term) {
+    | Let(p, d, _) => (Pat.rep_id(p), Exp.rep_id(d))
+    | _ => fail("expected a let")
+    };
+  let before = term_step(CachedStatics.empty, e);
+  let sample = ((before, prev), (id, all)) => {
+    let own = Option.to_list(id);
+    let after =
+      term_step(
+        ~probes={
+          all,
+          own,
+        },
+        before,
+        e,
+      );
+    let (_, warm) = evaluate(~prev, after);
+    let (_, cold) = evaluate(after);
+    let samples = EvaluatorState.get_probes(warm);
+    Eval.check_same_samples(
+      "probe edit",
+      Eval.written_ids(e),
+      EvaluatorState.get_probes(cold),
+      samples,
+    );
+    List.iter(own, ~f=id =>
+      check(
+        bool,
+        "a real sample",
+        true,
+        Option.exists(Id.Map.find(samples, id), ~f=xs => !List.is_empty(xs)),
+      )
+    );
+    (after, warm.incr_eval);
+  };
+  let (_, state) = evaluate(before);
+  ignore(
+    List.fold(
+      [
+        (Some(p), false),
+        (Some(d), false),
+        (Some(p), true),
+        (None, true),
+        (None, false),
+      ],
+      ~init=(before, state.incr_eval),
+      ~f=sample,
+    ),
+  );
+};
+
+let warm_entries = () => {
+  let analyze = (~probe_ids, ctx, term) => {
+    let (_, _, cached) =
+      Statics.incremental(~previous=None, ~probe_ids, ctx, term);
+    let (m, e, _) =
+      Statics.incremental(~previous=Some(cached), ~probe_ids, ctx, term);
+    (m, e);
+  };
+  List.iter(
+    [chain_src, e_src, "let f(x) = if x == 0 then 0 else f(x - 1) in f(2)"],
+    ~f=text =>
+    ProgramEntries.check(~analyze, Programs.parse(text))
+  );
+};
+
+/* Exact entry equality includes the bits of a known literal, even when
+   the type, the name and all the sites are unchanged. */
+let zero = () => {
+  let a = Programs.parse("let a = 0.0 in let b = a in b");
+  let b =
+    Exp.map_term(a, ~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Atom(Float(0.0)) => {
+          ...e,
+          term: Atom(Float(-0.0)),
+        }
+      | _ => continue(e)
+      }
+    );
+  check(bool, "changed bits", false, FloatLitBits.same_exp(a, b));
+  ignore(
+    List.fold([a, b, a], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* A changed return must recompute warnings without rechecking a definition. */
+let uses = () => {
+  let a = Programs.parse("let x = 1 in let y = x + 1 in y");
+  let with_body = e =>
+    switch (a.term) {
+    | Let(p, d, { term: Let(q, f, _), _ } as rest) => (
+        {
+          ...a,
+          term:
+            Let(
+              p,
+              d,
+              {
+                ...rest,
+                term: Let(q, f, e),
+              },
+            ),
+        }: Exp.t
+      )
+    | _ => fail("expected a chain")
+    };
+  let def =
+    switch (a.term) {
+    | Let(_, _, { term: Let(_, f, _), _ }) => Exp.rep_id(f)
+    | _ => fail("expected a chain")
+    };
+  let first = term_step(CachedStatics.empty, a);
+  let old = Id.Map.find_exn(first.info_map, def);
+  let hole = term_step(first, with_body(Programs.parse("?")));
+  let lost = term_step(hole, with_body(Programs.parse("0")));
+  check(int, "possible use", 0, List.length(hole.warning_ids));
+  check(int, "unused", 1, List.length(lost.warning_ids));
+  check(
+    bool,
+    "definition reused",
+    true,
+    phys_equal(old, Id.Map.find_exn(lost.info_map, def)),
+  );
+};
+
+/* A lazy input once closed over the pass which held the previous walk.
+   Counting fields by walking JS objects would miss that edge. Give each
+   walk a private marker and let V8 count the survivors after a full GC.
+   Keep the last walk live through the count. */
+let retained = () => {
+  open Js_of_ocaml;
+  let mark =
+    Js.Unsafe.eval_string(
+      {|(() => {
+          class Walk {}
+          const key = Symbol();
+          return walk => {
+            if (walk) { walk[key] = new Walk(); return 0; }
+            return process.getBuiltinModule("v8").queryObjects(Walk);
+          };
+        })()|},
+    );
+  let count = (walk): int =>
+    Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
+  let seg = segment("let a = 1 in let b = a in b");
+  let versions = [|
+    Zipper.unzip(seg),
+    Zipper.unzip(retoken(seg, "1", "2")),
+  |];
+  /* Keep all displayed results, just as the history does. */
+  let history = ref([CachedStatics.empty]);
+  for (n in 1 to 40) {
+    let previous = List.hd_exn(history^);
+    let st =
+      CachedStatics.init(
+        ~previous,
+        ~settings,
+        ~root=Exp,
+        ~is_dynamic_term=false,
+        ~stitch=Fn.id,
+        versions[n mod 2],
+      );
+    ignore(count(Option.value_exn(walk(st))));
+    history := [st, ...history^];
+  };
+  let alive = count(0);
+  check(int, "displayed answers still live", 41, List.length(history^));
+  check(int, "only the current walk survives", 1, alive);
+  check(
+    int,
+    "only the current answer has a walk",
+    1,
+    List.count(history^, ~f=s => Option.is_some(walk(s))),
+  );
+};
+
+/* An item's original ancestors can disappear while its scope stays the
+   same. Conversely removing a binding can leave the syntax unchanged. */
+let remove_parent = (text, ()) => {
+  let e = Programs.parse(text);
+  let body =
+    switch (e.term) {
+    | Let(_, _, body)
+    | Seq(_, body) => body
+    | _ => fail("expected a parent")
+    };
+  ignore(
+    List.fold([e, body, e], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* If an id moves out of a deleted declaration it must survive the
+   retirement of the old local Info map. */
+let moved_ids = () => {
+  let a = Programs.parse("let x = 1 in let y = 2 in y");
+  let b =
+    switch (a.term) {
+    | Let(_, d, { term: Let(p, _, body), _ } as item) => (
+        {
+          ...item,
+          term: Let(p, d, body),
+        }: Exp.t
+      )
+    | _ => fail("expected two items")
+    };
+  ignore(
+    List.fold([a, b, a], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* Unchanged tail syntax can be checked against another external type. */
+let expected = () => {
+  let term = Programs.parse("1");
+  let check = (previous, atom) => {
+    let ana = Typ.temp(Atom(atom));
+    let (info_map, elaborated, cache) =
+      Statics.incremental(~previous, ~ana, WholeCheck.ctx, term);
+    let st = {
+      ...CachedStatics.empty,
+      term,
+      info_map,
+      elaborated,
+      error_ids: Statics.Map.error_ids(info_map),
+      warning_ids: Statics.Map.warning_ids(info_map),
+    };
+    ignore(WholeCheck.check(~ana, st));
+    Some(cache);
+  };
+  let types: list(Atom.cls) = [Int, Bool, Int];
+  ignore(List.fold(types, ~init=None, ~f=check));
+};
+
+/* Even when the ids are unchanged, a different final expression
+   changes elaboration. */
+let statement = () => {
+  let a = Programs.parse("let x = true in 1");
+  let b = token(~keep_id=true, "1", "2", a);
+  ignore(
+    List.fold([a, b, a], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -578,5 +1052,33 @@ let tests = (
   @ [
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
+    test_case("A changed finish", `Quick, uses),
+    test_case("Signed zero", `Quick, zero),
+    test_case("Probe-only changes", `Quick, probe_only),
+    test_case("Program entries after reuse", `Quick, warm_entries),
+    test_case(
+      "Autoprobe after a deferred edit and slide switch",
+      `Quick,
+      refresh,
+    ),
+    test_case("Retained walks", `Slow, retained),
+    test_case("Call paths", `Quick, tickets),
+    test_case("Independent seals", `Quick, resealing),
+  ]
+  @ examples
+  @ [
+    test_case(
+      "A different scope",
+      `Quick,
+      remove_parent("let a = 1 in let b = a in b"),
+    ),
+    test_case(
+      "A different ancestor",
+      `Quick,
+      remove_parent("1; let a = 1 in a"),
+    ),
+    test_case("A site moves", `Quick, moved_ids),
+    test_case("A different expected type", `Quick, expected),
+    test_case("A changed final expression", `Quick, statement),
   ],
 );

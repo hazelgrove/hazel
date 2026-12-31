@@ -20,7 +20,10 @@ let fixed = term => {
 
 /* A single bijection over elaboration, diagnostics, targets, keys and
    contents. Looking at equal subterms must establish their pairs too. */
+let pairs = () =>
+  Js_of_ocaml.Js.Unsafe.(new_obj(get(global, "WeakMap"), [||]));
 type relation = {
+  seen: Js_of_ocaml.Js.Unsafe.any,
   fixed: Id.t => bool,
   mutable left: Id.Map.t(Id.t),
   mutable right: Id.Map.t(Id.t),
@@ -50,8 +53,8 @@ let pair = (r, a, b) =>
 let compare_data =
   Js_of_ocaml.Js.Unsafe.pure_js_expr(
     {|
-  (function(left, right, builtins, sample, pair) {
-    const seen = new WeakMap(), tail = sample.slice(8);
+  (function(left, right, builtins, sample, pair, seen) {
+    const tail = sample.slice(8);
     const minted = x => typeof x === "string" && x.length === 16 && x.slice(8) === tail;
     function visit(x,y) {
       if (minted(x) || minted(y)) return minted(x) && minted(y) && pair(x,y);
@@ -83,6 +86,7 @@ let agrees = (r, x: 'a, y: 'a): bool => {
         inject(ctx.entries),
         inject(sample),
         inject(link),
+        inject(r.seen),
       |],
     )
   );
@@ -121,7 +125,7 @@ let rec synthetic = (r, left, right) =>
       | Some(y) =>
         let next = {
           ...r,
-          left: r.left,
+          seen: pairs(),
         };
         pair(next, key, other)
         && agrees(next, data, info(y))
@@ -193,14 +197,15 @@ let programs_agree = (r, (info_map, program), actual: CachedStatics.t) => {
   require("programs_agree: probes", agrees(r, targets, actual.targets));
 };
 
-let check = (actual: CachedStatics.t) => {
+let check = (~ana=?, actual: CachedStatics.t) => {
   let r = {
+    seen: pairs(),
     fixed: fixed(actual.term),
     left: Id.Map.empty,
     right: Id.Map.empty,
   };
   let (expected, _) as whole =
-    Statics.whole(~probe_ids=actual.probe_ids, ctx, actual.term);
+    Statics.whole(~ana?, ~probe_ids=actual.probe_ids, ctx, actual.term);
   programs_agree(r, whole, actual);
   diagnostics_agree(r, expected, actual);
   sites_agree(r, expected, actual.info_map);

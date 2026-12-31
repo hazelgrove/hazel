@@ -730,7 +730,7 @@ let reseal = (index, exp) =>
     here => {
       let f_mpat = (continue, p: MPat.t) =>
         switch (p.term) {
-        | Asc(inner, _) when here() => inner
+        | Asc(inner, _) => here() ? inner : p
         | Var(_) when here() =>
           MPat.fresh(Asc(p, Typ.fresh(Sig(Open([])))))
         | _ => continue(p)
