@@ -1232,6 +1232,10 @@ let cold_editor_tests = {
     );
   let program = () => fresh_copy(zipper_of(let_chain(100)));
   [
+    /* Typing one character at a time can also pass the verbatim test. */
+    budget("FastParse graph module", ~budget=145000, ((), ()) =>
+      ignore(FastParse.of_text(~root=Exp, graph_module))
+    ),
     budget(
       "Cold MakeTerm",
       ~budget=800000,

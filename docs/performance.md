@@ -272,9 +272,10 @@ For each program, `bench/scaling/scaling.re` counts parsing, making the term,
 statics with elaboration, syntax, cold evaluation, editing and re-evaluation.
 The edit types a digit in the middle of an open program through
 `Editor.Update` with the previous state. Re-evaluation uses the cache from
-the cold run. Families outside the fast parser can measure just statics
-(`statics_only`). Families that grow a value while keeping the text size
-fixed can measure just evaluation (`eval_only`).
+the cold run. Some families measure just statics (`statics_only`).
+For `poly placement`, doubling both binders and leaves exposes a walk of
+the expression per binder as quadratic growth. Families that grow a value
+while keeping the text size fixed can measure just evaluation (`eval_only`).
 
 The `spaces before an operator` family measures formatting alone, with one
 piece per space between `1` and `+2`. The three hole chains (expression,

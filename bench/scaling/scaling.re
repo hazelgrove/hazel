@@ -182,6 +182,7 @@ let known: list(exception_) = {
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
   "doubled entries",
   "doubled entries, of a hole",
