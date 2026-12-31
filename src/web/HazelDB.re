@@ -74,6 +74,7 @@ let with_store = (~failed=() => warn(WriteFailed), store, f): unit => {
     };
   let opened = db =>
     switch (store(db)) {
+    /* Browser exceptions are open-ended. None leaves us a usable store. */
     | exception _ => failed()
     | st => f(st)
     };
