@@ -1122,6 +1122,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
     /* What becomes of a type depends on nothing but the type, so an object in
        many places becomes one, in as many. */
     let visits = TypWalk.visits();
+    let made = Known.made();
     let rec go = (ty: t): t =>
       TypWalk.visit(visits, ty, () =>
         switch (IdTagged.called(ty)) {
@@ -1150,7 +1151,8 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Poly(_)
       | TypAbs(_)
       | Sig(Closed(_))
-          when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
+      /* With all that is known of the modules in it. */
+      | Path(_) when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
       | Atom(_)
       | TypeMember(_) => ty
       | Label(name) => Grammar.Label(name) |> rewrap
@@ -1181,7 +1183,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
-      | Path(_) => TypWalk.map_parts(go, ty)
+      | Path(_) => TypWalk.map_parts(~made, go, ty)
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | Sig(Open(_)) => raise(Sig.OpenSignature)
       /* The items bind nothing by name, but a member can be referred to in
@@ -2388,7 +2390,7 @@ let resolved = (~this: t) =>
   Known.map_members(~f=TypWalk.map_roots(at_this(this)));
 
 /* The places of a name that are other modules, itself first if it is one, each with
-   that one's path. */
+   that one's path. What is in a module that is at two of them is at the first. */
 let aliases_of: Ctx.var_entry => list((t, t)) = {
   let found = ObjectTable.create();
   entry =>
@@ -2398,12 +2400,28 @@ let aliases_of: Ctx.var_entry => list((t, t)) = {
       () => {
         let owner = temp(Var(entry.name));
         List.map(
-          Known.places(resolved(~this=owner, entry.known)),
+          Known.first_places(resolved(~this=owner, entry.known)),
           ~f=((first, place)) =>
           (project(~last=ModuleStep, owner, place), first)
         );
       },
     );
+};
+
+/* The other module that is at the place [path] of a name. */
+let alias_at = ({ name, known, _ }: Ctx.var_entry, path): option(t) => {
+  let rec go = (path: t): option(Known.t) =>
+    switch (path.term) {
+    | Var(x) => Option.some_if(TyVar.equal(x, name), known)
+    | Path(Select(p, ModuleStep, { term: Label(member), _ })) =>
+      Option.map(go(p), ~f=Known.member(_, member))
+    | Parens(p)
+    | Projector(_, p) => go(p)
+    /* No other path is a place of a name. */
+    | _ => None
+    };
+  Option.bind(go(path), ~f=it => it.at)
+  |> Option.map(~f=TypWalk.map_roots(at_this(temp(Var(name)))));
 };
 
 /* The name that a path was written by, where it can still be read. */
@@ -2489,9 +2507,7 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
         long_path_root(p)
         |> Option.filter(~f=resolve)
         |> Option.bind(~f=Ctx.lookup_var_named(ctx))
-        |> Option.bind(~f=entry =>
-             List.Assoc.find(aliases_of(entry), p, ~equal)
-           )
+        |> Option.bind(~f=alias_at(_, p))
         |> by(p)
       /* No other step supplies a name to replace. */
       | _ => p
@@ -5541,14 +5557,11 @@ let sig_module_member_names =
   );
 };
 
-let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
-  switch (
-    List.find_map(TypWalk.substitution_vars(ty), ~f=x =>
-      Option.map(def(x), ~f=defined => (x, defined))
-    )
-  ) {
-  | Some((x, defined)) =>
-    spell_out(~def, subst(defined, Var(x) |> TPat.fresh, ty))
+/* [written_out]: what puts the definition of a name in its place, for those that have
+   one to be put in. */
+let rec spell_out = (~written_out: TyVar.t => option(t => t), ty: t): t =>
+  switch (List.find_map(TypWalk.substitution_vars(ty), ~f=written_out)) {
+  | Some(write_out) => spell_out(~written_out, write_out(ty))
   | None => ty
   };
 
@@ -5639,12 +5652,18 @@ let leave_scope =
     | _ => ty
     };
   };
-  let in_entries = TypWalk.visits();
+  /* What was found of each type, and what puts the definition of each name in its place.
+     A type that is in many places stays one object: what is known of a module is in
+     each that holds the module. */
+  let once = () => (TypWalk.visits(), Hashtbl.Poly.create());
+  let in_entries = once();
+  let entries = ObjectTable.create();
+  let known_in_entries = Known.made();
   /* [bound]: the type variables that binders around [ty] have, which are so in
      [inner] too. Where `type Q = {type F = S(Q)..F}` ends together with S, `Q` is
      a name of the variable below `rec Q -> …`, and no longer that type. */
-  let rec leave = (~keep, ~bound, ~inner, visits, ty) => {
-    let go = leave(~keep, ~bound, ~inner, visits);
+  let rec leave = (~keep, ~bound, ~inner, (visits, substs) as found, ty) => {
+    let go = leave(~keep, ~bound, ~inner, found);
     let shadows = tp => List.exists(TPat.tyvars_of(tp), ~f=is_bound(inner));
     let below = tp => {
       let names = TPat.tyvars_of(tp);
@@ -5652,7 +5671,7 @@ let leave_scope =
         ~keep=x => keep(x) || List.mem(names, x, ~equal=TyVar.equal),
         ~bound=names @ bound,
         ~inner=bind_binders(inner, TPat.binders_of(tp)),
-        TypWalk.visits(),
+        once(),
       );
     };
     /* Whether a type variable is in it that a binder around it has. */
@@ -5750,6 +5769,21 @@ let leave_scope =
           ...ty,
           term: TypAbs(tp, below(tp, body)),
         }
+      /* It is an entry, wherever it is written. */
+      | Path(Hidden({ name, typ, known })) =>
+        ObjectTable.find_or_add(entries, ty, (): t =>
+          {
+            ...ty,
+            term:
+              Path(
+                Hidden({
+                  name,
+                  typ: in_an_entry(typ),
+                  known: in_what_is_known(known),
+                }),
+              ),
+          }
+        )
       | _ => continue(ty)
       };
     };
@@ -5760,8 +5794,14 @@ let leave_scope =
             ? ty : TypWalk.visit(visits, ty, () => one(continue, ty)),
       ty,
     )
-    |> spell_out(~def=x =>
-         keep(x) ? None : Option.map(ended_type(x), ~f=go)
+    |> spell_out(~written_out=x =>
+         keep(x)
+           ? None
+           : Option.map(ended_type(x), ~f=definition =>
+               Hashtbl.find_or_add(substs, x, ~default=() =>
+                 subst(go(definition), Var(x) |> TPat.fresh)
+               )
+             )
        );
   }
   and by_hidden_name = ({ name, id, typ, known, _ }: Ctx.var_entry) =>
@@ -5781,11 +5821,11 @@ let leave_scope =
   and in_an_entry = ty =>
     leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
   and in_what_is_known = known =>
-    Known.map(known, ~f=path =>
+    Known.map(known, ~made=known_in_entries, ~f=path =>
       Some(changes(path) ? in_an_entry(canonical_path(inner, path)) : path)
     );
   {
-    typ: leave(~keep, ~bound=[], ~inner, TypWalk.visits()),
+    typ: leave(~keep, ~bound=[], ~inner, once()),
     known: in_what_is_known,
   };
 };

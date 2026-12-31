@@ -1011,8 +1011,7 @@ and module_named = (s, x) =>
   }
 /* The same for one whose name has ended: its entry says what it is. */
 and ended = (s, { typ, known, _ } as entry: Grammar.hidden(_)) => {
-  let names =
-    List.concat_map([typ, ...Known.paths(known)], ~f=TypWalk.free_vars);
+  let names = TypWalk.free_vars_of_ended(entry);
   ObjectTable.find_or_add(found_in(s, names).of_ended, entry, () =>
     named(s, Ended(entry), typ, known)
   );
