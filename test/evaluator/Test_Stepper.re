@@ -256,22 +256,27 @@ let pause_fac_program = (body: string): Exp.t =>
     ),
   );
 
-/* The filter delays the conditional until the enclosing cast needs its operand. */
 let filtered_if = rs => {
   open Test_Evaluator_ListTypes;
   let ty = random_ty(rs);
   let left = exp(~size=0, less(ty, rs), rs);
   let right = exp(~size=0, less(ty, rs), rs);
-  Printf.sprintf(
-    "(debug () in if ? then %s else %s) : %s",
-    left,
-    right,
-    print_ty(ty),
-  );
+  let body = (a, b) =>
+    Printf.sprintf(
+      "(debug () in if ? then %s else %s) : %s",
+      a,
+      b,
+      print_ty(ty),
+    );
+  switch (below(3, rs)) {
+  | 0 => body(left, right)
+  | 1 => "let x = " ++ left ++ " in " ++ body("x", right)
+  | _ => "let x = " ++ right ++ " in " ++ body(left, "x")
+  };
 };
 
-/* Stepping and evaluating a filtered conditional must leave the same casts on both branches. */
-let same_branch_casts = src => {
+/* Saving and taking the first offered step must give the evaluator's result, casts included. */
+let same_conditional_result = src => {
   check(
     testable_core_exp,
     src,
@@ -908,17 +913,25 @@ m.two@<Int>(4)|},
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
     test_case(
-      "A filtered if in a list keeps the same branch casts (#2514)", `Quick, () =>
-      same_branch_casts("[(), (debug () in if ? then () else B)]")
+      "A filtered if in a list keeps the same cast (#2514)", `Quick, () =>
+      same_conditional_result("[(), (debug () in if ? then () else B)]")
+    ),
+    test_case("A cast waits on a conditional with a bound name", `Quick, () =>
+      same_conditional_result("let x=1 in (if ? then x else x):Int")
+    ),
+    test_case("A filter does not change a cast over a bound name", `Quick, () =>
+      same_conditional_result(
+        "let x=1 in (debug () in if ? then x else x):Int",
+      )
     ),
     test_case(
-      "A cast on an undecided if leaves both operations unevaluated",
+      "A cast waits outside an undecided if and leaves both operations unevaluated",
       `Quick,
       () =>
       check(
         testable_core_exp,
         "neither error nor sum",
-        parse_exp("if ? then 1 / 0 else 2 + 3"),
+        parse_exp("(if ? then 1 / 0 else 2 + 3) : Int"),
         step_to_value("(debug () in if ? then 1 / 0 else 2 + 3) : Int"),
       )
     ),
@@ -1500,10 +1513,10 @@ m.two@<Int>(4)|},
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=100,
-      "Stepping a filtered if preserves both branch casts",
+      "Stepping a filtered if agrees with evaluation including casts",
       QCheck.make(~print=Fn.id, filtered_if),
       src => {
-        same_branch_casts(src);
+        same_conditional_result(src);
         true;
       },
     ),
