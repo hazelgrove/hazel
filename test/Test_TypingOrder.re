@@ -1418,12 +1418,12 @@ let with_remainder = (before, id, rest, z) => {
 /* Deleting the 1 from x!=1.2 can leave != and .2 where a fresh parse
    sees !=. and 2. In that case require the entire original segment
    with just that one digit removed, including all surviving ids. */
-let only_digit_changed = (~start, edit, z) =>
+let only_digit_changed = (~root=Sort.Exp, ~start, edit, z) =>
   switch (edit) {
   | Key(at, side) =>
     let i = Util.Direction.equal(side, Left) ? at - 1 : at;
     let before = Zipper.unselect_and_zip(start);
-    let tokens = reading(before).tokens;
+    let tokens = reading(~root, before).tokens;
     List.exists(tokens, ~f=t =>
       t.at == i
       && Token.is_float(t.word)
@@ -2147,9 +2147,10 @@ let action_sequence = ((root, text, actions)) => {
   let edit = (before, a) => {
     let z = step(before, a);
     /* A suggestion becomes code only when accepted. */
-    let code = Zipper.clear_buffer(z);
-    if (!String.equal(printed(Zipper.clear_buffer(before)), printed(code))) {
-      let code = Zipper.MapPiece.go(mark_probed_holes(code), code);
+    let before_code = Zipper.clear_buffer(before);
+    let code_raw = Zipper.clear_buffer(z);
+    if (!String.equal(printed(before_code), printed(code_raw))) {
+      let code = Zipper.MapPiece.go(mark_probed_holes(code_raw), code_raw);
       let (text, read, code) =
         with_fold_as_operand(~root, printed(code), code);
       let read_r = reading(~root, read);
@@ -2174,7 +2175,41 @@ let action_sequence = ((root, text, actions)) => {
            as in `fun1.2->[]` after deleting the blank. In that case
            check the second law about what the form can keep. */
         switch (against_whole(~root, ~pieces, text, read, code)) {
-        | Otherwise(what) => fail(what)
+        | Otherwise(what) =>
+          let preserved =
+            switch (a) {
+            | Action.Destruct(Local(side, ByChar))
+                when Selection.is_empty(before_code.selection) =>
+              only_digit_changed(
+                ~root,
+                ~start=before_code,
+                Key(offset(before_code), side),
+                code_raw,
+              )
+            | Action.Insert(s) when Selection.is_empty(before_code.selection) =>
+              let at = offset(before_code);
+              let seg = Zipper.unselect_and_zip(before_code);
+              let tokens = reading(~root, seg).tokens;
+              List.exists(tokens, ~f=t =>
+                Token.is_fraction(t.word)
+                && t.at < at
+                && at <= Reading.stop(t)
+                && List.exists(tokens, ~f=left =>
+                     Reading.stop(left) == t.at
+                     && Token.is_potential_operator(left.word)
+                   )
+                && {
+                  let (l, r) = Token.split_nth(t.word, at - t.at);
+                  let next = l ++ s ++ r;
+                  Token.is_fraction(next)
+                  && with_remainder(seg, t.tile, next, code_raw);
+                }
+              );
+            | _ => false
+            };
+          if (!preserved) {
+            fail(what);
+          };
         | Alike
         | Hysteresis => ()
         };
@@ -5460,6 +5495,26 @@ let tests = [
     @ [
       Alcotest.test_case("shorten a minus beside a definition", `Quick, () =>
         ignore(decimal_roundtrip(("let a =", "=", "-", ". in a", Left)))
+      ),
+      Alcotest.test_case(
+        "action_sequence accepts shortening and extending a decimal beside an operator",
+        `Quick,
+        () =>
+        Alcotest.(check(bool))(
+          "shortened and extended fraction",
+          true,
+          action_sequence((
+            Exp,
+            "a!=1.2",
+            [
+              Action.Move(Point(Util.Point.mk(~row=0, ~col=4), None)),
+              Action.Destruct(Local(Left, ByChar)),
+              Action.Move(Local(Right, ByChar)),
+              Action.Move(Local(Right, ByChar)),
+              Action.Insert("3"),
+            ],
+          )),
+        )
       ),
     ],
   ),
