@@ -17,6 +17,12 @@ let arithmetic =
   | (Int(Power), Int(_), Int(n))
   | (Nat(Power), Nat(_), Nat(n)) when Bigint.(n > of_int(Int.max_value)) =>
     Some(IntegerTooBig)
+  /* A sufficient witness on Node: a result with more than 2^30 bits.
+     In particular 0, 1 and -1 cannot justify a result overflow. */
+  | (Int(Power), Int(x), Int(n))
+  | (Nat(Power), Nat(x), Nat(n))
+      when Bigint.(abs(x) > one && n >= of_int(1073741824)) =>
+    Some(IntegerTooBig)
   | (SInt(Power), SInt(_), SInt(n)) when n < 0 => Some(NegativeExponent)
   /* No other arithmetic operation on these literals produces an error. */
   | _ => None
@@ -66,7 +72,11 @@ let outside_domain = (name, arg: Exp.t) =>
   | ("int_of_string" | "nat_of_string", Atom(String(s))) =>
     switch (Bigint.of_string_opt(s)) {
     | None => true
-    | Some(n) => String.equal(name, "nat_of_string") && Bigint.(n < zero)
+    | Some(n) =>
+      /* Zarith accepts bare signs and prefixes as zero. The machine
+         parser can check these short spellings without overflow. */
+      (String.length(s) <= 3 && Option.is_none(int_of_string_opt(s)))
+      || (String.equal(name, "nat_of_string") && Bigint.(n < zero))
     }
   | ("sint_of_string", Atom(String(s))) =>
     Option.is_none(int_of_string_opt(s))
@@ -76,6 +86,9 @@ let outside_domain = (name, arg: Exp.t) =>
     Option.is_none(float_of_string_opt(s))
   | ("nat_of_int", Atom(Int(n))) => Bigint.(n < zero)
   | ("nat_of_sint", Atom(SInt(n))) => n < 0
+  | ("sint_of_float", Atom(Float(n))) =>
+    let z = Stdlib.Float.trunc(n);
+    !Float.is_finite(z) || Float.(z < of_int(Int.min_value) || z > of_int(Int.max_value))
   | ("int_of_float", Atom(Float(n))) => !Float.is_finite(n)
   | ("nat_of_float", Atom(Float(n))) =>
     !Float.is_finite(n) || Float.(n < 0.)
