@@ -805,6 +805,21 @@ let replay_regressions = (
         Destruct(Local(Left, ByChar)),
       ],
     ),
+    /* #3404, seed 1043029942. The space belongs to the projector
+       after deletion leaves it alone in the signature. */
+    actions_case(
+      "space before a text projector in a signature",
+      [
+        Insert(":"),
+        Insert("{"),
+        Insert("\""),
+        Insert("\n"),
+        Insert(" "),
+        Insert("f"),
+        Destruct(Local(Left, ByChar)),
+        Move(Local(Left, ByChar)),
+      ],
+    ),
     /* The other way around: deleting the `:` leaves a projected type, with
        spaces around it, where an expression belongs. */
     actions_case(
