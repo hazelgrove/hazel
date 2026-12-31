@@ -119,13 +119,21 @@ let mk_example = str =>
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
 
+/* Omd folds newlines in code spans and splits paragraphs at blank lines.
+   Mark percent-encoded literals for ExplainThis to decode after parsing. */
+let multiline_class = "hazel-multiline";
+
 /* Formats a string literal as an inline Markdown code span, picking a
    backtick fence longer than any run of backticks inside [s]. */
 let code_string_lit = (s: string): string => {
   let quoted = Token.string_quote(s);
-  let ticks = String.count(quoted, ~f=Char.equal('`'));
-  let fence = String.make(ticks + 1, '`');
-  fence ++ quoted ++ fence;
+  if (String.mem(quoted, '\n')) {
+    "`" ++ Util.StringUtil.compress(quoted) ++ "`{." ++ multiline_class ++ "}";
+  } else {
+    let ticks = String.count(quoted, ~f=Char.equal('`'));
+    let fence = String.make(ticks + 1, '`');
+    fence ++ quoted ++ fence;
+  };
 };
 
 /* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for

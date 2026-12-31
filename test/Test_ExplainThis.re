@@ -1246,7 +1246,7 @@ let string_pattern = s => {
   let id = Id.mk_str("q");
   let shows = (g: Web.ExplainThisForm.group) => {
     let form = List.hd_exn(g.forms);
-    let text =
+    let rendered =
       ET.mk_explanation(
         ~globals,
         ~inject=_ => Ui_effect.Ignore,
@@ -1256,9 +1256,24 @@ let string_pattern = s => {
         docs,
       )
       |> fst
-      |> H.unsafe_convert_exn
-      |> H.inner_text;
-    String.is_substring(text, ~substring=Token.string_quote(s));
+      |> H.unsafe_convert_exn;
+    List.exists(
+      H.select(rendered, ~selector=".code"),
+      ~f=
+        fun
+        | H.Element({ children: [H.Text(text)], styles, _ }) =>
+          String.equal(text, Token.string_quote(s))
+          && (
+            !String.mem(s, '\n')
+            || List.mem(
+                 styles,
+                 ("white-space", "pre-wrap"),
+                 ~equal=Poly.equal,
+               )
+          )
+        /* A literal must occupy one uninterrupted code span. */
+        | _ => false,
+    );
   };
   shows(Web.TerminalPat.strlit(s))
   && shows(Web.FunctionExp.functions_str(~pat_id=id, ~body_id=id, ~s))
@@ -2069,6 +2084,7 @@ let extension_info = () =>
     "(x=1) ... (y=2)",
     fun
     | InfoExp({ user_term: { term: TupleExtension(_), _ }, _ }) => true
+    /* Only the extension itself is the sidebar target, so skip all other cursor entries. */
     | _ => false,
   );
 
@@ -3109,7 +3125,8 @@ let fun_and_let_invalid_pat = () =>
   );
 
 let string_pattern_markdown = () =>
-  List.iter(["", "a`b", "a``b"], ~f=s =>
+  List.iter(
+    ["", "a`b", "a``b", "a\nb", "a\n\nb", "\n`\n", "a\\nb", "%0A\n\\n"], ~f=s =>
     Alcotest.(check(bool))(s, true, string_pattern(s))
   );
 
@@ -3145,7 +3162,7 @@ let tests = (
       op_comparison_example_messages,
     ),
     Alcotest.test_case(
-      "string patterns quote empty strings and backticks safely in Markdown",
+      "string patterns preserve empty strings, backticks and line breaks in Markdown",
       `Quick,
       string_pattern_markdown,
     ),

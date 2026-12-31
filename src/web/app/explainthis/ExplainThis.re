@@ -84,8 +84,19 @@ let example_feedback_view =
   );
 };
 
-let code_node = text =>
-  Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
+let code_node = (attrs, text) =>
+  switch (attrs) {
+  | [("class", name)] when String.equal(name, Example.multiline_class) =>
+    Node.span(
+      ~attrs=[
+        clss(["code"]),
+        Attr.style(Css_gen.create(~field="white-space", ~value="pre-wrap")),
+      ],
+      [Node.text(Util.StringUtil.decompress(text))],
+    )
+  /* Ordinary inline code is already literal. */
+  | _ => Node.span(~attrs=[clss(["code"])], [Node.text(text)])
+  };
 
 let highlight =
     (
@@ -147,7 +158,10 @@ let translate =
         );
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
-    | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
+    | Omd.Code(attrs, d) => (
+        List.append(msg, [code_node(attrs, d)]),
+        mapping,
+      )
     | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
       let id = Option.value(Id.of_string(destination), ~default=Id.invalid);
