@@ -140,6 +140,7 @@ let cancel =
               && phys_equal(before.redo_stack, after.redo_stack),
             )
           );
+        /* Only the hash requests cancellation. Every step still runs observe below. */
         | _ => ()
         };
         observe(before, key, text, after);
