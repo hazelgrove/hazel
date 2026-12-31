@@ -459,27 +459,40 @@ let result_text = (f: float): string =>
      )
   |> Haz3lcore.Printer.of_segment(~holes="?");
 
-let conversion_tests = [
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name=
-        "string_of_float is a finite float's text in a result, and float_of_string reads it back",
-      ~count=1000,
-      /* any 64 bits, so nan and the infinities too */
-      QCheck.float,
-      f => {
-        let text = converted("string_of_float", String, Float(f));
-        let back = converted("float_of_string", Float, String(text));
-        /* a result names the infinities, as code has to */
-        (Float.is_inf(f) || String.equal(text, result_text(f)))
-        && (
-          Float.is_nan(f)
-            ? Float.is_nan(back) : Util.FloatUtil.same(back, f)
-        );
-      },
-    ),
-  ),
-];
+let nonfinite = QuickAndSlow.aim(~minimum=10, "nonfinite");
+let zeros = QuickAndSlow.aim(~minimum=5, "signed zeros");
+
+/* Conversion text reads back bit for bit and results spell infinities by name. */
+let text_roundtrips = f => {
+  let text = converted("string_of_float", String, Float(f));
+  let back = converted("float_of_string", Float, String(text));
+  let displayed =
+    Float.is_inf(f) ? (Float.ieee_negative(f) ? "neg_infinity" : "infinity") : text;
+  String.equal(displayed, result_text(f)) && Util.FloatUtil.same(back, f);
+};
+
+/* A decimal power has its exponent as base-ten logarithm. */
+let log10_of_power = n => {
+  let x = float_of_string(Printf.sprintf("1e%d", n));
+  Float.(abs(call1("log10", x) -. of_int(n)) < 1e-12);
+};
+
+let conversion_tests =
+  QuickAndSlow.law(
+    ~quick=40, ~count=1000, ~aims=[nonfinite, zeros],
+    "Float text reads back exactly and results name the infinities",
+    Test_Atom.any_float,
+    f => {
+      if (!Float.is_finite(f)) {QuickAndSlow.reach(nonfinite);};
+      if (Float.equal(f, 0.)) {QuickAndSlow.reach(zeros);};
+      text_roundtrips(f);
+    },
+  )
+  @ QuickAndSlow.law(
+    ~quick=20, ~count=200,
+    "log10 of a decimal power gives its exponent",
+    QCheck.int_range(-300, 300), log10_of_power,
+  );
 
 let tests = (
   "Builtins.Float",
