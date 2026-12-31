@@ -8,7 +8,7 @@ the result on screen. The topic docs listed at the end go deeper on each part.
 
 Each top-level directory in `src/` holds one or more dune libraries or
 executables. An arrow points from a library to a user or implementation of it.
-The diagram omits dependencies already visible through another library.
+The diagram may omit a direct arrow when another path connects the two.
 
 ```mermaid
 flowchart LR
