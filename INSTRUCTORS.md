@@ -52,11 +52,7 @@ current zipper datatype; the shipped examples are instead stored as
 changes. See `src/web/exercises/examples/A-Guide-To-Zipper-Transitions.md`
 for converting between the two.
 
-# Building
-
-`make` and `make release` create instructor mode versions of Hazel.
-
-`make dev-student` and `make release-student` create student mode versions, which obviously don't let you enter instructor mode.
+# What students can see in the bundle
 
 Hazel encodes bundled exercise data during compilation so a text search
 of `hazel.js` does not reveal solutions, mutants or hidden tests. The
@@ -65,6 +61,12 @@ the data. Keep confidential material out of client-side exercises.
 
 After building, run `bash test/check_exercise_bundle.sh` to check the
 shipped Oddly Recursive example.
+
+# Building
+
+`make` and `make release` create instructor mode versions of Hazel.
+
+`make dev-student` and `make release-student` create student mode versions, which obviously don't let you enter instructor mode.
 
 Notably, student and instructor mode have a different serialization format, so it probably won't work to go
 between the two without clearing your local storage (in browser dev tools).
