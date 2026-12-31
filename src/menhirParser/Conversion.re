@@ -631,6 +631,7 @@ module rec Exp: {
     | Var(s)
     | Label(s)
     | Constructor(s, None) => IndicatedG.Label.label(s)
+    | Wildcard(w) => IndicatedG.Label.label(Language.Wildcard.token(w))
     | ExplicitNonlabel
     | Deferral => IndicatedG.Label.explicit_non_label()
     | EmptyHole => IndicatedG.Label.empty_hole()
@@ -661,7 +662,6 @@ module rec Exp: {
         IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
       };
     | FilterAction(_)
-    | Wildcard(_)
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)

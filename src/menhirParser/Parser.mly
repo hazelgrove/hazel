@@ -27,10 +27,15 @@ let typ_label = function
    holds the two parsers to this on random texts. *)
 let give_up () = raise Stdlib.Parsing.Parse_error
 
+let exp_of_ident v =
+  match Language.Wildcard.of_token v with
+  | Some w -> Wildcard w
+  | None -> Var v
+
 (* Before a pattern's dot the editor has an expression. The common
    prefix is read as a pattern until the dot decides its sort. *)
 let rec qualifier = function
-  | VarPat x -> Var x
+  | VarPat x -> exp_of_ident x
   | ConstructorPat (c, None) -> Constructor (c, None)
   | ParenPat p -> ParenExp (qualifier p)
   | AscPat (p,t) -> Asc (qualifier p,t)
@@ -910,11 +915,7 @@ exp:
     | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
-    | v = expIdent {
-        match Language.Wildcard.of_token v with
-        | Some w -> Wildcard w
-        | None -> Var v
-      }
+    | v = expIdent { exp_of_ident v }
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)

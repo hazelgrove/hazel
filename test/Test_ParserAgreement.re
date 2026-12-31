@@ -371,7 +371,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | $e . C | $v . C | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -381,7 +381,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | debug eval(x) in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $e | $v | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | debug eval(x) in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -834,6 +834,8 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("wildcard spellings as projection labels", ["($e=1).$e", "($v=1).$v"]),
+  ("wildcards in pattern receivers", ["fun $e.C -> 1", "fun $v.C -> 1"]),
   (
     "a floating-point comparison keeps a numeric operand",
     ["x >. 1e3", "x@<Int> >. 1.00"],
