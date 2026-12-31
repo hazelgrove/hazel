@@ -1278,32 +1278,32 @@ type mode =
   | Recursive;
 
 let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
-  let (pushing, recursive) =
-    switch (mode) {
-    | Push => (true, false)
-    | Single => (false, false)
-    | Recursive => (false, true)
-    };
-  let recur = d =>
-    recursive ? step(Recursive, d) |> Option.value(~default=d) : d;
-  let ascribe = (part: DHExp.t, ty) => {
-    let cast = Asc(part, ty) |> DHExp.fresh;
-    switch (part.term) {
-    | Asc(_) => step(Push, cast) |> Option.value(~default=cast)
-    /* With no cast to join, the pushed cast stays on the part. */
-    | _ => cast
-    };
-  };
-  let cast_part = (part, ty) =>
-    !recursive
-      ? ascribe(part, ty)
-      : has_type(part, ty) ? part : recur(Asc(part, ty) |> DHExp.fresh);
   switch (DHExp.term_of(d)) {
   /* A fixpoint can carry the marker for synthesis on its body.
      It requests no cast, even if substitution has already exposed a
      module. Only a real unknown can make the module forget members. */
   | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
   | Asc(e, t) =>
+    let (pushing, recursive) =
+      switch (mode) {
+      | Push => (true, false)
+      | Single => (false, false)
+      | Recursive => (false, true)
+      };
+    let recur = d =>
+      recursive ? step(Recursive, d) |> Option.value(~default=d) : d;
+    let ascribe = (part: DHExp.t, ty) => {
+      let cast = Asc(part, ty) |> DHExp.fresh;
+      switch (part.term) {
+      | Asc(_) => step(Push, cast) |> Option.value(~default=cast)
+      /* With no cast to join, the pushed cast stays on the part. */
+      | _ => cast
+      };
+    };
+    let cast_part = (part, ty) =>
+      !recursive
+        ? ascribe(part, ty)
+        : has_type(part, ty) ? part : recur(Asc(part, ty) |> DHExp.fresh);
     let t_head = head_of(t);
     switch (DHExp.term_of(e), Typ.term_of(t_head)) {
     /* The tuple is new, and the value keeps its id as the entry's. */
@@ -1728,7 +1728,7 @@ let transition = (~recursive=false, d) =>
   step(recursive ? Recursive : Single, d);
 
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
-  switch (transition(~recursive=true, d)) {
+  switch (step(Recursive, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
   };
