@@ -1,13 +1,18 @@
 """Build a separate native project. Leave all tests in the main runner."""
 from pathlib import Path
-import os, re, shutil
+import filecmp, os, re, shutil
 
 root = Path(os.environ["TMPDIR"]) / "native"
 here = Path(__file__).parent
 root.mkdir(exist_ok=True)
+def refresh(source, target):
+    if not os.path.exists(target) or not filecmp.cmp(source, target, shallow=False):
+        shutil.copy2(source, target)
+    return target
+
 (root/"dune-project").write_text("(lang dune 3.17)\n(using menhir 2.0)\n")
 for src in ["src/util", "src/language", "src/menhirParser", "src/haz3lcore", "src/ppx_fuse_fun", "src/docslides", "src/tutorialslides", "src/b2t2", "hazel-programs"]:
-    shutil.copytree(src, root/src, dirs_exist_ok=True)
+    shutil.copytree(src, root/src, dirs_exist_ok=True, copy_function=refresh)
 
 def edit(file, first, after, text):
     p = root/file
@@ -23,7 +28,9 @@ def replace(file, old, new):
     p.write_text(source.replace(old, new))
 
 def adapter(file, text):
-    (root/file).write_text(text)
+    path = root/file
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
 
 u = 'src/util/'
 shutil.copy(here/'host.c', root/u)
@@ -123,7 +130,7 @@ for name in sorted(selected):
     adapter('test/'+name+'.re', read(name))
     intf = paths[name].with_suffix('.rei')
     if intf.is_file():
-        shutil.copy(intf, root/'test')
+        refresh(intf, root/'test'/intf.name)
     print(paths[name])
 edit('test/SuiteRunner.re','let cpu_seconds =','/* Keep bench', 'let cpu_seconds = Stdlib.Sys.time;')
 if 'FinalOps' in selected:
@@ -154,7 +161,7 @@ SuiteRunner.run(suites);
 ''')
 (root/'bench').mkdir(exist_ok=True)
 for f in ['sameResults.re','sameResults.rei','editorWork.re','editorWork.rei']:
-    shutil.copy('bench/'+f,root/'bench')
+    refresh('bench/'+f,root/'bench'/f)
 adapter('bench/dune',Path('bench/dune').read_text().split('(executable')[0])
 adapter('test/dune','''(executable (name cut)
  (modules cut '''+' '.join(sorted(selected))+''')
