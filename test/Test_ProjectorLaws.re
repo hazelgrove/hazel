@@ -227,7 +227,11 @@ let check = ((kind, source)) => {
   if (ProjectorKind.equal(kind, Fold) && !fold_opens_and_closes(p, info)) {
     fail("fold_opens_and_closes", source);
   };
-  if (!rejects_foreign_edits(z, Csv, "NoFile", "[]")) {
+  let rejected =
+    ProjectorKind.equal(kind, Csv)
+      ? rejects_foreign_edits(z, TextArea, "()", {|""|})
+      : rejects_foreign_edits(z, Csv, "NoFile", "[]");
+  if (!rejected) {
     fail("rejects_foreign_edits", source);
   };
   if (!gives_the_program_back(original, z)) {
@@ -236,10 +240,19 @@ let check = ((kind, source)) => {
   QuickAndSlow.reach(checked);
 };
 
-let inputs = ((n, e)) => [
-  (ProjectorKind.Fold, "(" ++ QCheck_Util.show_core_exp(e) ++ ")"),
-  ...Test_SelectionEdits.projector_inputs(n),
-];
+let inputs = ((n, e)) => {
+  let operands = Test_SelectionEdits.projector_inputs(n);
+  List.iter(ProjectorKind.all, ~f=kind =>
+    if (!ProjectorKind.is_refractor(kind)
+        && !List.Assoc.mem(operands, kind, ~equal=ProjectorKind.equal)) {
+      fail("missing projector operand", ProjectorKind.name(kind));
+    }
+  );
+  [
+    (ProjectorKind.Fold, "(" ++ QCheck_Util.show_core_exp(e) ++ ")"),
+    ...operands,
+  ];
+};
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 module Js = Js_of_ocaml.Js;
@@ -523,7 +536,7 @@ let tests = (
       ~quick=1,
       ~count=40,
       ~aims=[checked],
-      "projection draws the operand, rejects stale CSV edits and gives the program back",
+      "projection draws the operand, rejects foreign edits and gives the program back",
       QCheck.pair(
         QCheck.int_bound(100),
         QCheck_Util.arb_exp(~minimal_idents=false, 4),

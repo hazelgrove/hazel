@@ -14,6 +14,9 @@ let projector_inputs = (n: int): list((Language.ProjectorKind.t, string)) => {
     ++ ")";
   [
     (Fold, number ++ " + ?"),
+    (Csv, "[]"),
+    (Color, "Rgb(" ++ number ++ ", 2, 3)"),
+    (Keybinding, "Unbound"),
     (Slider, number),
     (SliderF, number ++ ".5"),
     (Checkbox, Bool.to_string(n mod 2 == 0)),
