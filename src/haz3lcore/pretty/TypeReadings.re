@@ -47,16 +47,35 @@ let is_label = (ty: Typ.t) =>
   | _ => false
   };
 
+/* A pattern of names leaves the types of its parts to the definition.
+   Its first pass has synthesis switches, its second has internal unknowns.
+   A written hole is neither. */
+let rec inferred_shape = (~pattern, ty: Typ.t) =>
+  switch (Typ.strip_wrappers(ty).term) {
+  | Unknown(SynSwitch) => !pattern
+  | Unknown(Internal) => pattern
+  | Prod([_, ..._] as entries) =>
+    List.for_all(entries, ~f=e =>
+      inferred_shape(~pattern, TupleEntry.value(e))
+    )
+  | List(item) => inferred_shape(~pattern, item)
+  | _ => false
+  };
+
 let common =
     (~cls: Cls.t, ~unsaid, ~changed_labels, ok: Message.ok_common): types =>
   switch (ok) {
   | Syn(syn) => Self(own(unsaid, syn))
   | Ana(Inconsistent({ syn, ana })) => Inconsistent(syn, ana)
-  | Ana(Consistent({ syn, ana, _ })) =>
+  | Ana(Consistent({ syn, ana, meet })) =>
     switch (cls) {
     /* ApFunc is the binder of the whole function in let f(args) = ... */
     | Exp(EmptyHole)
     | Pat(EmptyHole | Var | Wild | ApFunc) => Expected(ana)
+    | Pat(_) when !changed_labels && inferred_shape(~pattern=true, syn) =>
+      Self(own(unsaid, meet))
+    | Exp(_) when !changed_labels && inferred_shape(~pattern=false, ana) =>
+      Self(own(unsaid, syn))
     /* An annotation such as x : Int can be all a pattern says. */
     | Pat(_)
         when
@@ -152,6 +171,9 @@ let lifted_ty_exp = (~m: option(Mark.t)=?, info: Info.exp): option(Typ.t) => {
   };
 };
 
+let labels_changed = (lifted_ty, introduced_labels, reordered) =>
+  Option.is_some(lifted_ty) || !List.is_empty(introduced_labels) || reordered;
+
 let exp = (~with_subject=false, info: Info.exp) => {
   let mark = Mark.highest(info.marks);
   let ctx =
@@ -186,7 +208,8 @@ let exp = (~with_subject=false, info: Info.exp) => {
         common(
           ~cls=info.cls,
           ~unsaid=ConstructorStaticsHelpers.typ_if_unsaid(InfoExp(info)),
-          ~changed_labels=false,
+          ~changed_labels=
+            labels_changed(lifted_ty, introduced_labels, reordered),
           ok,
         );
       switch (msg) {
@@ -223,9 +246,7 @@ let pat = (info: Info.pat) => {
     introduced((i: Info.pat) => i.label_inference, info.label_inference);
   let reordered = reordered(info.label_inference);
   let changed_labels =
-    Option.is_some(lifted_ty)
-    || !List.is_empty(introduced_labels)
-    || reordered;
+    labels_changed(lifted_ty, introduced_labels, reordered);
   /* Redundancy is reported after any error on the pattern. */
   let mark =
     switch (info.marks) {

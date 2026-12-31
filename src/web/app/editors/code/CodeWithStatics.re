@@ -60,30 +60,63 @@ module Model = {
 
   let get_statics = (model: t) => model.statics;
 
+  /* The editor already has the term ranges. A segment such as 1+2 in
+     1+2*3 parses by itself but is no term of this program. */
+  let selected_term = (model: t) => {
+    open Util.OptUtil.Syntax;
+    let z = model.editor.state.zipper;
+    let { term_data, measured, _ }: CachedSyntax.t = model.editor.syntax;
+    let sel = z.selection.content;
+    if (Selection.is_empty(z.selection)
+        || Selection.is_buffer(z.selection)
+        || Zipper.has_char_selection(z)) {
+      None;
+    } else {
+      let* id = TermData.get_root_id_using_ranges(sel, term_data, measured);
+      let* segment = TermData.segment(id, term_data);
+      if (segment == sel) {
+        let* piece = TermData.root_piece(id, term_data);
+        let+ info = Language.Statics.Map.lookup(id, model.statics.info_map);
+        (piece, info);
+      } else {
+        None;
+      };
+    };
+  };
+
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
-    inspected:
-      Indicated.presented_ci(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    entry_value:
-      Indicated.entry_value(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    implied_hole: Lazy.from_val(None),
-    indicated_piece:
-      Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selection: Some(model.editor.state.zipper.selection.content),
-    editor: Some(model.editor),
-    editor_read_only: true,
-    editor_action: x => Some(x),
-    undo_action: None,
-    redo_action: None,
-    error_ids: model.statics.error_ids,
-    contextual_actions: [],
+    let z = model.editor.state.zipper;
+    let map = model.statics.info_map;
+    let info = Indicated.ci_of(z, map);
+    let (indicated_piece, inspected, entry_id) =
+      switch (selected_term(model)) {
+      | Some((piece, selected)) => (
+          Some(piece),
+          Some(selected),
+          Some(Piece.id(piece)),
+        )
+      | None => (
+          Indicated.for_decoration(z)
+          |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+          info,
+          Indicated.index(z),
+        )
+      };
+    {
+      info,
+      inspected: Indicated.presented(map, inspected),
+      entry_value: Indicated.entry_value_of(entry_id, map),
+      implied_hole: Lazy.from_val(None),
+      indicated_piece,
+      selection: Some(model.editor.state.zipper.selection.content),
+      editor: Some(model.editor),
+      editor_read_only: true,
+      editor_action: x => Some(x),
+      undo_action: None,
+      redo_action: None,
+      error_ids: model.statics.error_ids,
+      contextual_actions: [],
+    };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]

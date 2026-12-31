@@ -347,6 +347,7 @@
 #cursor-inspector > .status:has(+ .status.warning),
 #cursor-inspector > .status.warning,
 #cursor-inspector > .status.error > .code-box-container:has(+ .ci-note),
+#cursor-inspector .alias-definition,
 #cursor-inspector .ci-note {
   display: block;
   overflow: hidden;
@@ -362,6 +363,7 @@
 
 /* Give the note 3.5em, then grow it only once the type fits. */
 #cursor-inspector > .status.warning,
+#cursor-inspector .alias-definition,
 #cursor-inspector .ci-note {
   flex: 1 0 3.5em;
   max-width: max-content;
@@ -369,6 +371,7 @@
 
 #cursor-inspector > .status:has(+ .status.warning) div,
 #cursor-inspector > .status.warning div,
+#cursor-inspector .alias-definition div,
 #cursor-inspector > .status.error > .code-box-container:has(+ .ci-note) div {
   display: inline;
 }

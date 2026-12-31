@@ -819,6 +819,18 @@ let sampled_readings =
 let tests = (
   "TypeProj",
   [
+    test_case(
+      "a hole's alias definition explains its single reading", `Quick, () =>
+      check(
+        bool,
+        "linked type in both modes",
+        true,
+        projector_shows_what_the_inspector_shows((
+          false,
+          AtOnce.exp("type t = Int in let x : t = ? in x"),
+        )),
+      )
+    ),
     /* A type leaving the scope of its alias is an applied type function,
        which is shown applied, as the cursor inspector shows it. */
     shows(
