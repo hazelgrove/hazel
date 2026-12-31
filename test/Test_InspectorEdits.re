@@ -214,6 +214,7 @@ let after_edits = case => {
     | Action.Destruct(Local(Left, _)) => QuickAndSlow.reach(backspaces)
     | Destruct(Local(Right, _)) => QuickAndSlow.reach(deletes)
     | Probe(_) => QuickAndSlow.reach(probes)
+    /* Only delete and probe actions are counted as aims here. */
     | _ => ()
     }
   );

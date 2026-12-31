@@ -166,6 +166,7 @@ let rows = ctx => {
            Test_CursorInspector.squeeze(text(row)),
            id,
          )
+       /* Any other action list violates the single-jump invariant. */
        | _ => fail("one jump from a context row")
        };
      });
