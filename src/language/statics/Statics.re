@@ -1088,11 +1088,13 @@ and uexp_to_info_map_core =
        knows nothing of. test/statics/Test_Statics_ElabTypes.re checks this.
 
        If the rule's type fails ana (marked here), use ana, so
-       the failure goes no further up. A synthetic ana, such as a function
+       the failure goes no further up. Keep what the rule inferred where
+       ana asked for synthesis. A synthetic ana, such as a function
        position's, leaves the rule's type as it is. */
     let settled =
       switch (mismatch, met) {
-      | (Some(_), _) when !Typ.is_syn_plus(ana) => Some(ana)
+      | (Some(_), _) when !Typ.is_syn_plus(ana) =>
+        Some(Typ.match_synswitch(~ctx, ana, elab_syn_ty))
       | (None, Some(met)) when refined_by_ana => Some(met)
       | (Some(_), _)
       | (None, _) => None

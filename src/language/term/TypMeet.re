@@ -654,14 +654,24 @@ let is_to_fill =
 /* [filled]: what each object was found to become with another beside it, so that
    each pair is matched once. */
 let rec match_with =
-        (~filled: TypWalk.visits(list((t, t))), t1: t, t2: t): t =>
+        (~ctx, ~filled: TypWalk.visits(list((t, t))), t1: t, t2: t): t =>
   if (!is_to_fill(t1)) {
     t1;
   } else {
-    TypWalk.visit_pair(filled, t1, t2, () => match_within(~filled, t1, t2));
+    TypWalk.visit_pair(filled, t1, t2, () =>
+      match_within(~ctx, ~filled, t1, t2)
+    );
   }
-and match_within = (~filled, t1, t2) => {
-  let match_synswitch = match_with(~filled);
+and match_within = (~ctx, ~filled, t1, t2) => {
+  let match_synswitch = match_with(~ctx, ~filled);
+  /* Expose only the structure needed to match a pattern. A synthesis
+     request takes the original type, including its name. */
+  let t2 =
+    switch (ctx) {
+    | Some(ctx) when !is_syn(t1) && !is_own_head(t2) => head(ctx, t2)
+    | Some(_)
+    | None => t2
+    };
   let (term1, rewrap1) = unwrap_written(t1);
   switch (term1, written_term(t2)) {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
@@ -676,6 +686,7 @@ and match_within = (~filled, t1, t2) => {
   | (Deferral, _)
   | (Var(_), _)
   | (Rec(_), _)
+  | (TypeMember(_), _)
   | (TypAbs(_), _)
   | (Path(_), _)
   | (ProdProjection(_), _)
@@ -750,22 +761,47 @@ and match_within = (~filled, t1, t2) => {
           Unlabeled(_),
         ) => e1
       };
-    Prod(List.map2_exn(tys1, tys2, ~f=match_entry)) |> rewrap1;
+    let aligned =
+      TupleEntry.arrange(~place=label_claim, ~entry=label_claim, tys1, tys2);
+    Prod(
+      List.map2_exn(tys1, aligned, ~f=(e1, e2) =>
+        may_line_up(e1, e2) ? match_entry(e1, e2) : e1
+      ),
+    )
+    |> rewrap1;
   | (Prod(_), _) => t1
   | (Sum(sm1), Sum(sm2)) =>
     let sm' =
       ConstructorMap.match_synswitch(match_synswitch, equal, sm1, sm2);
     Sum(sm') |> rewrap1;
   | (Sum(_), _) => t1
-  // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
-  | (Poly(_), Poly(_)) => t2
-  | (Poly(_), _) => t1
-  | (TypeMember(_), _)
-  | (Sig(_), _) => t1
+  /* A written poly can leave a tuple label open. Only a synthetic
+     body asks for the whole poly, including its binder. */
+  | (Poly(_, body), Poly(_)) => is_syn(body) ? t2 : t1
+  | (Sig(_), Poly(_))
+  | (
+      Poly(_) | Sig(_),
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Deferral | Label(_) | Var(_) |
+      Rec(_) |
+      TypAbs(_) |
+      Path(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      List(_) |
+      TypParamAp(_) |
+      TypTuple(_) |
+      Arrow(_) |
+      Prod(_) |
+      Sum(_) |
+      TypeMember(_) |
+      Sig(_) |
+      Parens(_) |
+      Projector(_),
+    ) => t1
   };
 };
-let match_synswitch = (t1: t, t2: t): t =>
-  match_with(~filled=TypWalk.visits(), t1, t2);
+let match_synswitch = (~ctx=?, t1: t, t2: t): t =>
+  match_with(~ctx, ~filled=TypWalk.visits(), t1, t2);
 
 let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
   List.fold(tys, ~init=Some(temp(Unknown(Internal))), ~f=(met, ty) =>
