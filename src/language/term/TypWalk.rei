@@ -92,7 +92,7 @@ let path_types: t => list(t);
 let map_path_types: (t => t, t) => t;
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
-let map_parts: (t => t, t) => t;
+let map_parts: (~made: Known.made=?, t => t, t) => t;
 
 /* Number of outer signatures needed to bind the type's member
    references. -1 means there are no references, even local ones. */
@@ -125,6 +125,9 @@ let with_entries:
    nor any in a type that is displayed as `?` (Typ.ill_kinded). */
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
+
+/* Those of the type of a thing that has ended, and of all that is known of it. */
+let free_vars_of_ended: Grammar.hidden(IdTagged.IdTag.t) => list(TyVar.t);
 
 /* Substitution also reaches the arguments of a name. The path by which
    a type was called, unlike an argument, is not itself substituted. */

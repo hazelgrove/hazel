@@ -4,6 +4,7 @@ open Grammar;
 type typ = Grammar.typ_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Grammar.known(IdTagged.IdTag.t);
+type parts = Grammar.known_parts(IdTagged.IdTag.t);
 
 let nothing: t = {
   at: None,
@@ -99,46 +100,77 @@ let element_of = (k: t) =>
     },
   );
 
-/* [k] with [parts] of its own kind. */
-let with_parts = (at, made: t): t => {
-  ...made,
-  at,
-};
+/* RULE. What is known of a module is one object, however many names hold it. So
+   whoever goes through it asks for each once, and what has not changed stays the
+   object that it was.
 
-let rec map = (~f, k: t): t => {
-  let go = map(~f);
-  let at = Option.bind(k.at, ~f);
-  switch (k.parts) {
-  | Nothing => with_parts(at, nothing)
-  | Entries(ks) => with_parts(at, entries(List.map(ks, ~f=go)))
-  | Members(ks) =>
-    with_parts(
-      at,
-      members(List.map(ks, ~f=((name, k)) => (name, go(k)))),
-    )
-  | Result(k) => with_parts(at, result(go(k)))
-  | Elements(k) => with_parts(at, elements(go(k)))
-  };
-};
+   [made]: what the parts gone through became, for a walk through types that goes
+   through what is known in many of them. */
+type made = Lazy.t(ObjectTable.t(parts, parts));
+let made = (): made => lazy(ObjectTable.create());
 
-let rec map_members = (~f, k: t): t => {
-  at: Option.map(k.at, ~f),
-  parts:
-    switch (k.parts) {
-    | Members(ks) =>
-      Members(List.map(ks, ~f=((name, k)) => (name, map_members(~f, k))))
-    | (Nothing | Entries(_) | Result(_) | Elements(_)) as parts => parts
-    },
+/* [f] of the parts that [through] goes into. */
+let map_through =
+    (~through: parts => bool, ~made: made, ~f: typ => option(typ)): (t => t) => {
+  let rec go = ({ at, parts } as k: t): t => {
+    let at' = Option.bind(at, ~f);
+    let parts' = go_parts(parts);
+    Option.equal(phys_equal, at, at') && phys_equal(parts, parts')
+      ? k
+      : {
+        at: at',
+        parts: parts',
+      };
+  }
+  and go_parts = parts =>
+    switch (parts) {
+    | Nothing => parts
+    | Entries(_)
+    | Members(_)
+    | Result(_)
+    | Elements(_) when !through(parts) => parts
+    | Entries(ks) => once(parts, ks, x => entries(x))
+    | Members(named) =>
+      let (names, ks) = List.unzip(named);
+      once(parts, ks, ks => members(List.zip_exn(names, ks)));
+    | Result(k) => once(parts, [k], ks => result(List.hd_exn(ks)))
+    | Elements(k) => once(parts, [k], ks => elements(List.hd_exn(ks)))
+    }
+  and once = (parts, ks, make) =>
+    ObjectTable.find_or_add(
+      Lazy.force(made),
+      parts,
+      () => {
+        let ks' = List.map(ks, ~f=go);
+        List.for_all2_exn(ks, ks', ~f=phys_equal) ? parts : make(ks').parts;
+      },
+    );
+  go;
 };
+let map = (~made=made(), ~f, k) =>
+  map_through(~through=_ => true, ~made, ~f, k);
+let map_members = (~f, k) =>
+  map_through(
+    ~through=
+      fun
+      | Members(_) => true
+      | Nothing
+      | Entries(_)
+      | Result(_)
+      | Elements(_) => false,
+    ~made=made(),
+    ~f=path => Some(f(path)),
+    k,
+  );
 
 let paths = (k: t) => {
   let found = ref([]);
   let _ =
     map(
       k,
-      ~f=p => {
-        found := [p, ...found^];
-        Some(p);
+      ~f=path => {
+        found := [path, ...found^];
+        Some(path);
       },
     );
   List.rev(found^);
@@ -151,13 +183,18 @@ let compare_places = (a: place, b: place) =>
   | shorter => shorter
   };
 
-let places = (k: t): list((typ, place)) => {
-  let rec go = (way, { at, parts }: t) =>
-    Option.to_list(Option.map(at, ~f=p => (p, List.rev(way))))
-    @ (
+/* Those with a way of one length after the other, in order. [is_new]: whether the parts
+   of what is at a place are gone through. */
+let places_by = (~is_new: ((option(typ), place), parts) => bool, k: t) => {
+  let below = level =>
+    List.concat_map(level, ~f=((way, { at, parts })) =>
       switch (parts) {
-      | Members(ks) =>
-        List.concat_map(ks, ~f=((name, k)) => go([name, ...way], k))
+      | Members(ks) when is_new((at, List.rev(way)), parts) =>
+        List.stable_sort(ks, ~compare=((a, _), (b, _)) =>
+          String.compare(a, b)
+        )
+        |> List.map(~f=((name, k)) => ([name, ...way], k))
+      | Members(_)
       /* No path leads to a part of these. */
       | Nothing
       | Entries(_)
@@ -165,6 +202,28 @@ let places = (k: t): list((typ, place)) => {
       | Elements(_) => []
       }
     );
-  go([], k)
-  |> List.stable_sort(~compare=((_, a), (_, b)) => compare_places(a, b));
+  Sequence.unfold(~init=lazy([([], k)]), ~f=level =>
+    switch (Lazy.force(level)) {
+    | [] => None
+    | [_, ..._] as level =>
+      Some((Sequence.of_list(level), lazy(below(level))))
+    }
+  )
+  |> Sequence.concat
+  |> Sequence.filter_map(~f=((way, { at, _ })) =>
+       Option.map(at, ~f=path => (path, List.rev(way)))
+     );
+};
+let places = places_by(~is_new=(_, _) => true);
+/* What is met again was met at a place before this one, and each of its parts too. */
+let first_places = (~goes_below=_ => true, k) => {
+  let gone_through = ObjectTable.create();
+  let is_new = ((at, place), parts) =>
+    Option.for_all(at, ~f=path => goes_below((path, place)))
+    && Option.is_none(ObjectTable.find(gone_through, parts))
+    && {
+      ObjectTable.set(gone_through, parts, ());
+      true;
+    };
+  Sequence.to_list(places_by(~is_new, k));
 };

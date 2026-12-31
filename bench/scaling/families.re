@@ -221,6 +221,131 @@ let module_type_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.x", n - 1);
 
+/* module M = { type T0 = Int; let x0 : T0 = 1000;
+     module M = { type T1 = T0; let x1 : T1 = x0 + 1001; ... } } in M.M...x{n-1}
+   What is known of a module holds all of the modules in it. */
+let modules_in_modules = (n: int): string => {
+  let rec from = i =>
+    i == n
+      ? ""
+      : Printf.sprintf(
+          "%smodule M = {\ntype T%d = %s; let x%d : T%d = %s%s%s }",
+          i == 0 ? "" : ";\n",
+          i,
+          i == 0 ? "Int" : Printf.sprintf("T%d", i - 1),
+          i,
+          i,
+          i == 0 ? "" : Printf.sprintf("x%d + ", i - 1),
+          lit(i),
+          from(i + 1),
+        );
+  from(0) ++ " in\n" ++ repeat(n, _ => "M.") ++ Printf.sprintf("x%d", n - 1);
+};
+
+/* module M0 = { DEF = 1000 } in
+   module M1 = { module A = M0; module B = M0; let y = 1001 } in ...
+   M{n-1}.A.A...x
+   One module in 2^i places of M{i}: it is to be gone through once. */
+let module_held_twice = (~first, n: int): string =>
+  first
+  ++ lit(0)
+  ++ " } in\n"
+  ++ repeat(n - 1, i =>
+       Printf.sprintf(
+         "module M%d = { module A = M%d; module B = M%d; let y = %s } in\n",
+         i + 1,
+         i,
+         i,
+         lit(i + 1),
+       )
+     )
+  ++ Printf.sprintf("M%d.", n - 1)
+  ++ repeat(n - 1, _ => "A.")
+  ++ "x";
+
+/* let f = fun (m : { type T; let x : T }) -> fun (k : Int) ->
+     { module M0 = m; module M1 = { module A = M0; module B = M0; let y = 1001 }; ...;
+       let z = m.x } in 0
+   The same below an arrow, where the name m ends. */
+let functor_holds_twice = (n: int): string =>
+  "let f = fun (m : { type T; let x : T }) -> fun (k : Int) -> {\nmodule M0 = m;\n"
+  ++ repeat(n - 1, i =>
+       Printf.sprintf(
+         "module M%d = { module A = M%d; module B = M%d; let y = %s };\n",
+         i + 1,
+         i,
+         i,
+         lit(i + 1),
+       )
+     )
+  ++ "let z = m.x } in 0";
+
+/* module M = { type T = Int; let x : T = 999 } in
+   module N0 = M in let y0 : N0.T = N0.x + 1000 in
+   module N1 = M in let y1 : N1.T = N1.x + 1001 in ... y{n-1} */
+let module_of_many_names = (~first, n: int): string =>
+  first
+  ++ "999 } in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "module N%d = M in let y%d : (N%d.T, Int) = (N%d.x, %s) in\n",
+         i,
+         i,
+         i,
+         i,
+         lit(i),
+       )
+     )
+  ++ Printf.sprintf("y%d", n - 1);
+
+/* A module without a signature, whose n members each use the one before:
+   module M = { type T0 = Int; let x0 : T0 = 1000; type T1 = Int;
+     let x1 : T1 = x0 + 1001; ... } in [M.x0, M.x1, ...] */
+let members_in_turn = (n: int): string =>
+  "module M = {\n"
+  ++ String.concat(
+       ";\n",
+       List.init(n, i =>
+         Printf.sprintf(
+           "type T%d = Int; let x%d : T%d = %s%s",
+           i,
+           i,
+           i,
+           i == 0 ? "" : Printf.sprintf("x%d + ", i - 1),
+           lit(i),
+         )
+       ),
+     )
+  ++ "\n} in\n";
+let module_of_many_members = (n: int): string =>
+  members_in_turn(n)
+  ++ "["
+  ++ String.concat(", ", List.init(n, Printf.sprintf("M.x%d")))
+  ++ "]";
+
+/* n modules beside each other. Each uses the one before, one halfway to the
+   first, and the first. */
+let modules_beside = (~signature, n: int): string =>
+  repeat(n, i =>
+    Printf.sprintf(
+      "module M%d%s = { type T = Int; let x : T = %s; %s } in\n",
+      i,
+      signature,
+      lit(i),
+      i == 0
+        ? "let f = fun (y : Int) -> y"
+        : Printf.sprintf(
+            "let f = fun (y : Int) -> let a : M%d.T = M%d.x in let b : M%d.T = M%d.x in M0.f(M%d.f(y))",
+            i - 1,
+            i - 1,
+            i / 2,
+            i / 2,
+            i / 2,
+          ),
+    )
+  )
+  ++ Printf.sprintf("M%d.x", n - 1);
+
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
    text, and ANNOTATION is written after each name. */
@@ -792,6 +917,81 @@ let editor_families: list(t) = [
     text: module_type_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "modules in modules",
+    text: modules_in_modules,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module held twice",
+    text:
+      module_held_twice(~first="module M0 = { type T = Int; let x : T = "),
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "hidden module held twice",
+    text:
+      module_held_twice(
+        ~first="module M0 : { type T; let x : T } = { type T = Int; let x = ",
+      ),
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "functor of two parameters holds twice",
+    text: functor_holds_twice,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module of many names",
+    text:
+      module_of_many_names(~first="module M = { type T = Int; let x : T = "),
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "hidden module of many names",
+    text:
+      module_of_many_names(
+        ~first="module M : { type T; let x : T } = { type T = Int; let x = ",
+      ),
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module of many members",
+    text: module_of_many_members,
+    edit_after: middle_lit,
+    largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "hidden modules beside each other",
+    text:
+      modules_beside(
+        ~signature=" : { type T; let x : T; let f : Int -> Int }",
+      ),
+    edit_after: middle_lit,
+    largest: 128,
     by_typing: false,
     probed: false,
   },

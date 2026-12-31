@@ -6,7 +6,7 @@ type t = Typ.t;
 
 let parts = TermBase.typ_parts;
 
-let map_parts = (f: t => t, ty: t): t => {
+let map_parts = (~made=?, f: t => t, ty: t): t => {
   let changed = ref(false);
   let f = ty => {
     let ty' = f(ty);
@@ -48,11 +48,16 @@ let map_parts = (f: t => t, ty: t): t => {
     | Path(This) => term
     | Path(Hidden({ name, typ, known })) =>
       let typ = f(typ);
+      let known' = Known.map(~made?, ~f=path => Some(f(path)), known);
+      /* [made] can have it without asking [f]. */
+      if (!phys_equal(known, known')) {
+        changed := true;
+      };
       Path(
         Hidden({
           name,
           typ,
-          known: Grammar.map_known(f, known),
+          known: known',
         }),
       );
     | Rec(tp, ty) => Rec(tp, f(ty))
@@ -356,6 +361,7 @@ let free_vars_by =
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let named = ObjectTable.create();
+  let in_known = ObjectTable.create();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
   let union = (xs, ys) =>
@@ -406,6 +412,10 @@ let free_vars_by =
     | ProdExtension(_)
     /* An argument that grows is a long chain of these. */
     | List(_) => ObjectTable.find_or_add(table, ty, () => of_parts(ty))
+    | Path(Hidden({ typ, known, _ })) =>
+      ObjectTable.find_or_add(table, ty, () =>
+        union(free(typ), of_known(known))
+      )
     | Sig(Open(items)) when !types_only =>
       ObjectTable.find_or_add(table, ty, () => of_items(items))
     | Unknown(_)
@@ -420,6 +430,23 @@ let free_vars_by =
     | Sig(Open(_))
     | TypeMember(_) => of_parts(ty)
     }
+  /* What is known of a module is in what is known of each that holds it. */
+  and of_known = ({ at, parts }: Known.t): list('x) => {
+    let of_parts = ks =>
+      ObjectTable.find_or_add(in_known, parts, () =>
+        List.fold(ks, ~init=[], ~f=(xs, k) => union(xs, of_known(k)))
+      );
+    union(
+      of_types(Option.to_list(at)),
+      switch (parts) {
+      | Nothing => []
+      | Entries(ks) => of_parts(ks)
+      | Members(ks) => of_parts(List.map(ks, ~f=snd))
+      | Result(k)
+      | Elements(k) => of_parts([k])
+      },
+    );
+  }
   /* Items as written scope sequentially, and a type's name is in scope in its
      own definition too. */
   and of_items = (items: list(Sig.t)): list('x) =>
@@ -474,6 +501,11 @@ let free_vars = (~bound=[], ~types_only=false, ty: t): list(TyVar.t) =>
     ~bound,
     types_only ? free_vars_in_types(ty) : free_vars_in_all(ty),
   );
+let free_vars_of_ended = (entry): list(TyVar.t) =>
+  free_vars_in_all({
+    term: Path(Hidden(entry)),
+    annotation: IdTagged.IdTag.temp(),
+  });
 let substitution_vars = names_by(~in_arguments=true, ());
 let mentioned_vars_in_all = names_by(~in_names=true, ());
 let mentioned_vars = (~bound=[], ty: t): list(TyVar.t) =>
@@ -576,8 +608,16 @@ let rec table_for =
   | Some(_)
   | None => visits.found
   };
+/* What has ended is kept from the first step on: it holds all that is known of it,
+   and has to stay one object in each type that it is in. */
+let is_ended = (ty: t) =>
+  switch (ty.term) {
+  | Path(Hidden(_)) => true
+  /* The rest holds no more than what is written there. */
+  | _ => false
+  };
 let visit = (visits: visits('a), ty: t, find: unit => 'a): 'a =>
-  is_long(visits)
+  is_long(visits) || is_ended(ty)
     ? ObjectTable.find_or_add(table_for([ty], visits), ty, find) : find();
 
 let visit_pair =

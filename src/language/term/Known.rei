@@ -40,14 +40,19 @@ let member: (t, string) => t;
 let result_of: t => t;
 let element_of: t => t;
 
-/* [f] of each path in it, None if that is not kept. */
-let map: (~f: typ => option(typ), t) => t;
+/* [f] of each path in it, None if that is not kept. A part that is in many places is
+   gone through once, and what has not changed is the same object. The [made] of a walk
+   through types is for all that is known of the modules in them, with one [f]: a
+   module is in what is known of each around it. */
+type made;
+let made: unit => made;
+let map: (~made: made=?, ~f: typ => option(typ), t) => t;
 
 /* [f] of the path of the thing and of those of its members, which are all that can
    start with its [This]. */
 let map_members: (~f: typ => typ, t) => t;
 
-/* All paths in it. */
+/* All paths in it, those of a part that is in many places once. */
 let paths: t => list(typ);
 
 /* Which part of a module: the names of the members on the way to it, a shorter way
@@ -55,5 +60,11 @@ let paths: t => list(typ);
 type place = list(string);
 let compare_places: (place, place) => int;
 
-/* The modules in a thing of which it is known which they are, by their places. */
-let places: t => list((typ, place));
+/* The modules in a thing of which it is known which they are, by their places in order.
+   They can be many more than there are things, and are found as they are asked for. */
+let places: t => Sequence.t((typ, place));
+/* The same without the parts of what is at an earlier place already: each thing is at
+   its first place, and what is known of a module is gone through once. [goes_below]:
+   whether the parts of what is at a place are looked at. */
+let first_places:
+  (~goes_below: ((typ, place)) => bool=?, t) => list((typ, place));
