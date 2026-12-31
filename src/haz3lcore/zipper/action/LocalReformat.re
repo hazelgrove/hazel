@@ -279,13 +279,16 @@ let all_piece_ids = (seg: Segment.t): Id.Map.t(unit) =>
 let snapshot_pieces = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(all_piece_ids(Zipper.unselect_and_zip(z))) : None;
 
-let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  Segment.map_indents(seg, ~f=(w, spaces) =>
+/* map_indents already descends into children. Apply it once per outer
+   segment, including the children held apart by the caret. */
+let set_lb_indents = (targets: Id.Map.t(int), z: Zipper.t): Zipper.t => {
+  let resize = (w: Secondary.t, spaces) =>
     switch (Id.Map.find(targets, w.id)) {
     | None => spaces
     | Some(n) => resize_run(n, spaces)
-    }
-  );
+    };
+  ZipperBase.map_segments(Segment.map_indents(~f=resize), z);
+};
 
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
@@ -341,10 +344,7 @@ let go_region =
           };
       List.is_empty(targets)
         ? z
-        : ZipperBase.MapSegment.go(
-            set_lb_indents(targets |> Id.Map.of_list),
-            z,
-          )
+        : set_lb_indents(Id.Map.of_list(targets), z)
           |> follow_comments_seg(~before_seg=full);
     };
   };

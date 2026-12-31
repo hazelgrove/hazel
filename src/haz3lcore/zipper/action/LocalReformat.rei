@@ -18,7 +18,7 @@ type child_plan =
   | Shift(int)
   | Leave;
 let snapshot_pieces: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
-let set_lb_indents: (Id.Map.t(int), Segment.t) => Segment.t;
+let set_lb_indents: (Id.Map.t(int), Zipper.t) => Zipper.t;
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
    landing on that row moves by the column the paste started at */

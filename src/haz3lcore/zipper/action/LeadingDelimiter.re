@@ -205,10 +205,7 @@ let after_edit =
         Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
           Id.Map.find(Lazy.force(levels), lb)
         );
-      ZipperBase.MapSegment.go(
-        LocalReformat.set_lb_indents(targets),
-        updated,
-      )
+      LocalReformat.set_lb_indents(targets, updated)
       |> follow_comments(~before_seg=full);
     };
   };
