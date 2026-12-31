@@ -30,6 +30,11 @@ let runs = (name, source, value) =>
     Alcotest.(check(string, source, value, Laws.value(Laws.clean(source))))
   );
 
+let is_accepted = (name, source) =>
+  Alcotest.test_case(name, `Quick, () =>
+    ignore(Laws.clean(source): Laws.checked)
+  );
+
 /* ==================== Literals ==================== */
 
 let at_floats = (~below, x, y) =>
@@ -198,7 +203,56 @@ let signatures = [
   ),
 ];
 
+/* ==================== A meet inside of its own signature ==================== */
+
+/* Both come back at the abstract type of each signature inside. With `?` in two places
+   neither says all that the other does, so a meet is made. */
+let two_families = (~n, ~of_family) => {
+  let family = (name, p, q) =>
+    fmt(
+      "type %s(a) = {type T; let v : a; let p : %s; let q : %s; let eat : T -> Int; %s : %s} in\n",
+      name,
+      p,
+      q,
+      n,
+      of_family(name),
+    );
+  family("D1", "Int", "?") ++ family("D2", "?", "Int");
+};
+let modules = two_families(~n="module N", ~of_family=fmt("%s(T)"));
+let functions = two_families(~n="let n", ~of_family=fmt("() -> %s(T)"));
+let either = "fun (c : Bool, a : D1(Int), b : D2(Int)) -> let r = if c then a else b in\n";
+/* [T] is Int, then Bool in the signature inside, and then a value of that. */
+let made_of_functions =
+  functions
+  ++ "let again : () -> D1(Bool) = fun u -> again(u) in\n"
+  ++ "let a : D1(Int) = {type T = Int; let v = 1; let p = 1; let q = 1; let eat = fun x -> x + 1; let n = fun u -> {type T = Bool; let v = 1; let p = 1; let q = 1; let eat = fun x -> if x then 1 else 0; let n = fun u -> {type T = Bool; let v = true; let p = 1; let q = 1; let eat = fun x -> if x then 1 else 0; let n = again } } } in\n"
+  ++ "let stop : () -> D2(Int) = fun u -> stop(u) in\n"
+  ++ "let r = if true then a else stop(()) in let r1 = r.n(()) in let r2 = r1.n(()) in\n";
+let meets = [
+  refused(
+    "a type of the module inside is not that of the one around it",
+    modules ++ either ++ "r.eat(r.N.N.v)",
+  ),
+  refused(
+    "nor behind a function",
+    functions
+    ++ either
+    ++ "let r1 = r.n(()) in let r2 = r1.n(()) in r.eat(r2.v)",
+  ),
+  refused("nor with values", made_of_functions ++ "r.eat(r2.v)"),
+  runs(
+    "it is the type of the module inside",
+    made_of_functions ++ "r1.eat(r2.v)",
+    "1",
+  ),
+  is_accepted(
+    "the same of a member",
+    modules ++ either ++ "r.N.eat(r.N.N.v)",
+  ),
+];
+
 let tests = (
   "Statics: remembered questions",
-  literals @ signatures @ literal_law,
+  List.concat([literals, signatures, meets, literal_law]),
 );
