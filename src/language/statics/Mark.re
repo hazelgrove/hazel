@@ -212,22 +212,6 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-type on_pattern = {
-  is_redundant: bool,
-  error: option(t),
-};
-let on_pattern = (marks: list(t)): on_pattern => {
-  let (redundant, others) = List.partition_tf(marks, ~f=is_redundant);
-  {
-    is_redundant: !List.is_empty(redundant),
-    error:
-      Option.first_some(
-        List.find(others, ~f=is_expectedconstructor),
-        highest(others),
-      ),
-  };
-};
-
 let beside_members = (marks: list(t)): list(t) =>
   switch (highest(marks)) {
   | Some(m) when is_modulemissingmembers(m) =>

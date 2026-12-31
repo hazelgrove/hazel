@@ -332,6 +332,7 @@ let kinds = [
   ("ExpectedConstructor", "case 1 | f(x) => 0 | _ => 1 end"),
   ("ExpectedConstructor", "module M(1(2)) = { let x = 1 } in 0"),
   ("ExpectedSignatureName", "? : { let 1 : Int }"),
+  ("ExpectedSignatureName", "? : { module F(X) : { let x : Int } }"),
   ("ExpectedTheoremName", "theorem 1 = true in 0"),
   ("ExpectedStringLiteral", "hint 1 test true end"),
   ("IsMulti", "1 2"),

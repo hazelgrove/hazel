@@ -1278,35 +1278,53 @@ let pat_marks_err_view =
       info: Info.pat,
       { ctx, lifted_ty, introduced_labels, mark, _ }: Readings.t,
     ) => {
+  let marks = info.marks;
   let ana = info.ana;
   let inferred_label = info.inferred_label;
-  let pat_mark_view = m =>
-    switch (m) {
-    | Mark.ExpectedConstructor => [text("Expected a constructor")]
-    /* The other marks of a pattern are among those of core_mark_err_view. */
-    | _ =>
-      core_mark_err_view(
-        ~globals,
-        ~show_type_colon,
-        ~inferred_label,
-        ~introduced_labels,
-        ~lifted_ty,
-        ~ctx,
-        ~ana,
-        cls,
-        m,
+  switch (marks) {
+  | [Redundant, ..._] =>
+    switch (mark) {
+    | None => div_err([text("Pattern is redundant")])
+    | Some(m) =>
+      div_err([
+        div_err(
+          core_mark_err_view(
+            ~globals,
+            ~show_type_colon,
+            ~inferred_label,
+            ~introduced_labels,
+            ~lifted_ty,
+            ~ctx,
+            ~ana,
+            cls,
+            m,
+          ),
+        )
+        |> code_box_container,
+        text("; pattern is redundant"),
+      ])
+    }
+  | [ExpectedConstructor, ..._] => div_err([text("Expected a constructor")])
+  /* Any other mark is said by itself, the highest one first (Mark.highest);
+     the two above are about the pattern as a whole. */
+  | _ =>
+    switch (mark) {
+    | None => div_err([text("(internal) pattern error but no pat syn mark")])
+    | Some(m) =>
+      div_err(
+        core_mark_err_view(
+          ~globals,
+          ~show_type_colon,
+          ~inferred_label,
+          ~introduced_labels,
+          ~lifted_ty,
+          ~ctx,
+          ~ana,
+          cls,
+          m,
+        ),
       )
-    };
-  switch (Mark.on_pattern(info.marks).is_redundant, mark) {
-  | (true, None) => div_err([text("Pattern is redundant")])
-  | (true, Some(m)) =>
-    div_err([
-      div_err(pat_mark_view(m)) |> code_box_container,
-      text("; pattern is redundant"),
-    ])
-  | (false, None) =>
-    div_err([text("(internal) pattern error but no pat syn mark")])
-  | (false, Some(m)) => div_err(pat_mark_view(m))
+    }
   };
 };
 

@@ -426,8 +426,9 @@ let binding_cases: list(binding_case) = {
         ),
       expected_unused: is_warned ? ["p"] : [],
     },
-    /* The name of a theorem need not be used. */
     {
+      /* The name of a theorem need not be used. */
+
       src: Printf.sprintf("theorem %s = true in %s", var, body),
       expected_unused: [],
     },

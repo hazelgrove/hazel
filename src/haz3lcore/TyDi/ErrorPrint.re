@@ -803,20 +803,23 @@ let exp_mark_to_string =
 };
 
 let pat_marks_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string => {
-  let message =
-    fun
-    | Mark.ExpectedConstructor => "Expected a constructor"
-    /* The other marks of a pattern are among those of core_mark_string. */
-    | m => core_mark_string(~cls, ctx, ana, m);
-  switch (Mark.on_pattern(marks)) {
-  | { is_redundant: true, error: None } => "Redundant"
-  | { is_redundant: true, error: Some(m) } =>
-    message(m) ++ "; pattern is redundant"
-  | { is_redundant: false, error: Some(m) } => message(m)
-  | { is_redundant: false, error: None } => "(static error)"
+    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
+  switch (marks) {
+  | [Redundant, ...tl] =>
+    switch (Mark.highest(tl)) {
+    | None => "Redundant"
+    | Some(m) =>
+      core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
+    }
+  | [ExpectedConstructor, ..._] => "Expected a constructor"
+  /* As in the cursor inspector: any other mark is said by itself, the
+     highest one first. */
+  | _ =>
+    switch (Mark.highest(marks)) {
+    | None => "(static error)"
+    | Some(m) => core_mark_string(~cls, ctx, ana, m)
+    }
   };
-};
 
 let typ_mark_string =
     (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>

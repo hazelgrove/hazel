@@ -227,13 +227,17 @@ let pat = (info: Info.pat) => {
     || !List.is_empty(introduced_labels)
     || reordered;
   /* Redundancy is reported after any error on the pattern. */
-  let { is_redundant, error: mark }: Mark.on_pattern =
-    Mark.on_pattern(info.marks);
+  let mark =
+    switch (info.marks) {
+    | [Redundant, ...others] => Mark.highest(others)
+    | marks => Mark.highest(marks)
+    };
   let types =
-    switch (mark, info.message) {
-    | (Some(m), _) => marked(m, info.syn_ty, info.ana)
-    | (None, _) when is_redundant => marked(Redundant, info.syn_ty, info.ana)
-    | (None, Pat(msg)) =>
+    switch (mark, info.marks, info.message) {
+    | (Some(m), _, _) => marked(m, info.syn_ty, info.ana)
+    | (None, [Redundant, ..._], _) =>
+      marked(Redundant, info.syn_ty, info.ana)
+    | (None, _, Pat(msg)) =>
       let ok =
         switch (msg) {
         | Default => Message.Syn(info.syn_ty)
@@ -245,7 +249,7 @@ let pat = (info: Info.pat) => {
         ~changed_labels,
         ok,
       );
-    | (None, Exp(_) | TypOk(_) | TPatOk(_)) =>
+    | (None, _, Exp(_) | TypOk(_) | TPatOk(_)) =>
       failwith("expected Message.Pat")
     };
   {

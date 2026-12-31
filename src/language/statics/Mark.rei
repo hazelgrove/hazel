@@ -176,15 +176,6 @@ type t =
   | DuplicateVar(string, Typ.t);
 let compare: (t, t) => int;
 let highest: list(t) => option(t);
-/* What the marks of a pattern say of it, in whatever order they came: whether an
-   earlier one matches all that it does, and the error to report. That is the
-   highest, but for the head of an application, where it is always that it is no
-   constructor. */
-type on_pattern = {
-  is_redundant: bool,
-  error: option(t),
-};
-let on_pattern: list(t) => on_pattern;
 /* A module's missing members are its first error, and the Module arm in
    Statics can mark the module with them and with a member that doesn't fit
    its signature both. The mismatch is reported after the first. */
