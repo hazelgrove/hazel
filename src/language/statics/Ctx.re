@@ -851,19 +851,6 @@ let filter_shadowed = (ctx: t): t =>
   |> (((ctx, _, _, _)) => List.rev(ctx))
   |> of_entries(~use_mode=ctx.use_mode);
 
-let filter_stepper_filter_variables = (ctx: t): t =>
-  List.filter(ctx.entries, ~f=entry =>
-    switch (entry) {
-    | TheoremEntry({ name, _ })
-    | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
-    | VarEntry({ name, _ })
-    | ConstructorEntry({ name, _ })
-    | TVarEntry({ name, _ }) =>
-      !String.is_prefix(TyVar.written(name), ~prefix="$")
-    }
-  )
-  |> of_entries(~use_mode=ctx.use_mode);
-
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>
   Option.exists(TyVar.as_written(x), ~f=name =>

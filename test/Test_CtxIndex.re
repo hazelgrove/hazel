@@ -370,22 +370,16 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
           some,
         ),
       ),
-      /* These choose the entries they keep; that is not the index's. */
+      /* Which entries to keep is up to filter_shadowed. */
       (
         1,
-        oneof_list([
-          ("filter_shadowed", Ctx.filter_shadowed),
-          ("filter $", Ctx.filter_stepper_filter_variables),
-        ])
-        >|= (
-          ((what, f)) => (
-            what,
-            ctx => {
-              let ctx = f(ctx);
-              (ctx, ctx.entries);
-            },
-          )
-        ),
+        return((
+          "filter_shadowed",
+          ctx => {
+            let ctx = Ctx.filter_shadowed(ctx);
+            (ctx, ctx.entries);
+          },
+        )),
       ),
     ])
   );
