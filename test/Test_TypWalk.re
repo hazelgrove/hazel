@@ -1275,9 +1275,32 @@ let shown_together = {
   ];
 };
 
+let inert_context =
+  test_case(
+    "a second float key skips a context of plain types",
+    `Quick,
+    () => {
+      let ctx = Ctx.extend_alias(Ctx.empty, x, Id.mk(), int_ty());
+      let e = Exp.fresh(EmptyHole);
+      let reads = ana => {
+        let before = looks^;
+        ignore(FloatLitBits.of_key(~ana, ~ctx, e));
+        looks^ - before;
+      };
+      check(
+        bool,
+        "first walk reads the alias",
+        true,
+        reads(Typ.fresh_atom(Int)) > 0,
+      );
+      check(int, "same entries", 0, reads(Typ.fresh_atom(Bool)));
+    },
+  );
+
 let tests = (
   "TypWalk",
-  programs
+  [inert_context]
+  @ programs
   @ shown_together
   @ resolved
   @ shared
