@@ -217,6 +217,159 @@ let strays = (~root) => {
   );
 };
 
+/* Check the syntax actually installed on the page. Recalculating it
+   before checking would hide a stale selection or resized projector. */
+let current = (m: Web.History.Model.t) =>
+  Web.Page.Update.get_editor(m.current);
+
+let check_page = (m: Web.History.Model.t) => {
+  let { editor, statics, dynamics, _ }: Web.CodeWithStatics.Model.t =
+    current(m);
+  let s = editor.syntax;
+  let z = editor.state.zipper;
+  let globals = m.current.globals;
+  let fresh =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=
+        globals.settings.core.show_implicit_quantifiers,
+      ~info_map=statics.info_map,
+      ~dyn_map=dynamics,
+      ~elaborated=Some(statics.elaborated),
+      z,
+    );
+  require(
+    "projector shapes",
+    Id.Map.equal(Poly.equal, fresh.shape_map, s.shape_map),
+  );
+  require(
+    "display rows",
+    Id.Map.equal(Int.equal, fresh.refractor_rows, s.refractor_rows),
+  );
+  after_key(~root=editor.root, z);
+  Draw.check([], s.segment, s.shape_map, s.refractor_rows, s.measured);
+  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  require(
+    "installed picture",
+    Draw.same_picture(~globals, ~statics, editor, s, whole),
+  );
+  m;
+};
+
+module History = Test_Undo;
+module Debounce = Web.CodeWithStatics.StaticsDebounce;
+
+let calculate = (~now, ~is_edited, model) => {
+  Debounce.force_on_next := now;
+  Web.History.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited,
+    ~dynamics=false,
+    model,
+  )
+  |> check_page;
+};
+
+let apply = (~now=false, model, action) => {
+  let updated = History.update(model, action);
+  calculate(~now, ~is_edited=updated.is_edit, updated.model);
+};
+
+let restored = (before, changed) => {
+  let pieces = m => current(m).editor.syntax.segment;
+  let back = apply(changed, History.undo);
+  require("undo restores ids", Poly.equal(pieces(before), pieces(back)));
+  let again = apply(back, History.redo);
+  require("redo restores ids", Poly.equal(pieces(changed), pieces(again)));
+  again;
+};
+
+let with_debounce = run => {
+  let saved = Debounce.force_on_next^;
+  let timer = Debounce.timer_id^;
+  let committed = Util.AgentPulse.projector_commit^;
+  Debounce.timer_id := None;
+  Exn.protect(
+    ~f=run,
+    ~finally=() => {
+      Debounce.force_on_next := true;
+      ignore(Debounce.consume(~is_edited=false, ~schedule_refresh=() => ()));
+      Debounce.timer_id := timer;
+      Debounce.force_on_next := saved;
+      Util.AgentPulse.projector_commit := committed;
+    },
+  );
+};
+
+/* Undo and redo a paste before and after its type check, then type
+   into a binding and repeat. Every frame agrees with a whole drawing. */
+let delayed = ((text, n)) =>
+  with_debounce(() => {
+    let head = "let x = " ++ Int.to_string(n);
+    let initial = apply(~now=true, History.mk_model(), edit(Paste("0")));
+    let start = apply(initial, edit(Select(All)));
+    let before = current(start).statics.info_map;
+    let pending = apply(start, edit(Paste(head ++ " in\n" ++ text)));
+    require(
+      "statics pending",
+      phys_equal(before, current(pending).statics.info_map),
+    );
+    require(
+      "paste changed the code",
+      !String.equal(History.text_of(start), History.text_of(pending)),
+    );
+    let refresh = calculate(~now=true, ~is_edited=false);
+    let ready = restored(start, pending) |> refresh;
+    require(
+      "late statics arrived",
+      !phys_equal(before, current(ready).statics.info_map),
+    );
+    ignore(restored(start, ready));
+    let at =
+      apply(
+        ready,
+        edit(
+          Move(
+            Point(Util.Point.mk(~row=0, ~col=String.length(head)), None),
+          ),
+        ),
+      );
+    let typed = apply(at, edit(Insert("7")));
+    require(
+      "edited the pasted definition",
+      String.is_prefix(History.text_of(typed), ~prefix=head ++ "7"),
+    );
+    ignore(restored(at, typed) |> refresh);
+    true;
+  });
+
+let history = {
+  let slide = name =>
+    lazy({
+      let path = "hazel-programs/docs/b2t2/table-api-" ++ name ++ ".hz";
+      In_channel.read_all(
+        Stdlib.Sys.file_exists(path) ? path : Filename.concat("..", path),
+      );
+    });
+  let full =
+    List.map(Array.to_list(item_programs(~root=Exp)), ~f=s => lazy(s))
+    @ [slide("properties-nrows"), slide("access-subcomponents-getrow")];
+  let draws = texts =>
+    QCheck.(
+      pair(
+        oneof_list(texts) |> map(Lazy.force) |> set_print(Print.string),
+        int_bound(999),
+      )
+    );
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=36,
+    ~slow_cases=draws(full),
+    "paste, undo and redo still agree when statics arrive late",
+    draws([lazy("^^fold(42)")]),
+    delayed,
+  );
+};
+
 let tests = (
   "ItemDrawing",
   [
@@ -225,6 +378,7 @@ let tests = (
       MarkerParse.of_text(~root=Exp, text) |> Option.value_exn
     ),
   ]
+  @ history
   @ grouping
   @ List.concat_map([Sort.Exp, Mod], ~f=root =>
       strays(~root) @ after_edits(~root)
