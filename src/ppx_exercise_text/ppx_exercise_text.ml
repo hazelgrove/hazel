@@ -17,6 +17,8 @@ let encode =
             pexp_ident ~loc { txt = Longident.parse "Core.String.rev"; loc }
           in
           pexp_apply ~loc rev [ (Nolabel, estring ~loc (Base.String.rev s)) ]
+      (* Ppxlib owns this AST. Every other expression must be traversed
+         so that any string literals nested inside it are encoded too. *)
       | _ -> super#expression e
   end
 
