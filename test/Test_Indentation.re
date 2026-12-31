@@ -1293,16 +1293,28 @@ let pending_delimiter_tests = [
     },
   ),
   test_case(
-    "A pasted newline leaves the existing spaces and closer after the caret",
+    "Pasting a newline and spaces before an existing closer is an exact splice",
     `Quick,
     () => {
-      let z = parse_with_caret("  (\n    1¦  )");
-      check(
-        string,
-        "only the newline was pasted",
-        "  (\n    1\n¦  )",
-        perform(z, [Paste("\n")]) |> printer,
-      );
+      let widths = ["", " ", "  "];
+      let check_line = ((margin, existing)) => {
+        let before = margin ++ "(\n" ++ margin ++ "  1";
+        let after = existing ++ ")";
+        let z = parse_with_caret(before ++ "¦" ++ after);
+        List.iter(
+          widths,
+          ~f=spaces => {
+            let pasted = "\n" ++ spaces;
+            check(
+              string,
+              "only the clipboard text was inserted",
+              before ++ pasted ++ "¦" ++ after,
+              perform(z, [Paste(pasted)]) |> printer,
+            );
+          },
+        );
+      };
+      List.iter(List.cartesian_product(widths, widths), ~f=check_line);
     },
   ),
   test_case(
