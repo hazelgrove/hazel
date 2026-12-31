@@ -249,6 +249,7 @@ let tests = (
         /* Only integer addition is the operator written by this fixture. */
         | _ => Alcotest.fail("expected the pattern $e + 1")
         }
+      /* The source contains exactly one direct call that must resolve. */
       | _ => Alcotest.fail("expected one resolved filter")
       }
     ),
