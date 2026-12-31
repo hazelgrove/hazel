@@ -341,7 +341,7 @@ module rec Any: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -414,7 +414,7 @@ module rec Any: {
         )
       | Typ(x) =>
         Typ(
-          Typ.map_term(
+          TypMap.map_term(
             ~f_exp,
             ~f_pat,
             ~f_typ,
@@ -575,7 +575,7 @@ and Exp: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -643,7 +643,7 @@ and Exp: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -874,7 +874,7 @@ and Pat: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -940,7 +940,7 @@ and Pat: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1039,35 +1039,19 @@ and Pat: {
     x |> f_pat(rec_call);
   };
 }
-and Typ: {
+and TypMap: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
-  /* Only syntax and annotations. For the shape a type stands for use Typ.view. */
-  let written_term: t => term;
-  let with_term: (t, term) => t;
-  let unwrap_written: t => (term, term => t);
-  let ids: t => list(Util.Id.t);
-  let rep_id: t => Util.Id.t;
-  let fresh: term => t;
-  /* Adapt a generic annotation walk to types. */
-  let map_written:
-    (
-      (IdTagged.t(term) => IdTagged.t(term), IdTagged.t(term)) =>
-      IdTagged.t(term),
-      t => t,
-      t
-    ) =>
-    t;
 
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1087,27 +1071,6 @@ and Typ: {
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
-  let written_term: t => term = ty => Grammar.written(ty).term;
-  let with_term = (ty, term) =>
-    Grammar.typ({
-      ...Grammar.written(ty),
-      term,
-    });
-  let ids = ty => IdTagged.ids(Grammar.written(ty));
-  let unwrap_written: t => (term, term => t) = ty => {
-    let (term, wrap) = IdTagged.unwrap(Grammar.written(ty));
-    (term, term => Grammar.typ(wrap(term)));
-  };
-  let rep_id: t => Id.t = ty => IdTagged.rep_id(Grammar.written(ty));
-
-  let fresh: term => t = term => Grammar.typ(IdTagged.fresh(term));
-  let map_written = (f, continue, ty) =>
-    Grammar.typ(
-      f(
-        node => Grammar.written(continue(Grammar.typ(node))),
-        Grammar.written(ty),
-      ),
-    );
 
   let map_term =
       (
@@ -1126,7 +1089,7 @@ and Typ: {
         x,
       ) => {
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1340,7 +1303,7 @@ and Typ: {
         let f_typ = (cont, ty) =>
           has_nothing_to_map(ty)
             ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
-        Typ.map_term(
+        TypMap.map_term(
           ~f_exp,
           ~f_pat,
           ~f_typ,
@@ -1371,7 +1334,7 @@ and TPat: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1543,7 +1506,7 @@ and Rul: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1656,7 +1619,7 @@ and Mod: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1722,7 +1685,7 @@ and Mod: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1826,7 +1789,7 @@ and Sig: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -1877,7 +1840,7 @@ and Sig: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -1969,7 +1932,7 @@ and MPat: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2051,7 +2014,7 @@ and MPat: {
         ~f_any,
       );
     let typ_map_term =
-      Typ.map_term(
+      TypMap.map_term(
         ~f_exp,
         ~f_pat,
         ~f_typ,
@@ -2097,7 +2060,7 @@ and Label: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2175,7 +2138,7 @@ and Hyp: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2250,7 +2213,7 @@ and StepperFilterKind: {
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_typ: (TypMap.t => TypMap.t, TypMap.t) => TypMap.t=?,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
       ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
@@ -2321,4 +2284,30 @@ and StepperFilterKind: {
         t => t
     );
   };
+};
+
+/* Keep accessors outside the recursive group so the JS compiler can inline them. */
+module Typ = {
+  include TypMap;
+  let written_term: t => term = ty => Grammar.written(ty).term;
+  let with_term = (ty, term) =>
+    Grammar.typ({
+      ...Grammar.written(ty),
+      term,
+    });
+  let ids = ty => IdTagged.ids(Grammar.written(ty));
+  let unwrap_written: t => (term, term => t) = ty => {
+    let (term, wrap) = IdTagged.unwrap(Grammar.written(ty));
+    (term, term => Grammar.typ(wrap(term)));
+  };
+  let rep_id: t => Id.t = ty => IdTagged.rep_id(Grammar.written(ty));
+
+  let fresh: term => t = term => Grammar.typ(IdTagged.fresh(term));
+  let map_written = (f, continue, ty) =>
+    Grammar.typ(
+      f(
+        node => Grammar.written(continue(Grammar.typ(node))),
+        Grammar.written(ty),
+      ),
+    );
 };
