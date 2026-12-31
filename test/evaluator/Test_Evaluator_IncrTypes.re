@@ -638,8 +638,9 @@ let same_after_member_edit = (defs, probing) => {
 let member_edits = {
   Test_Evaluator_Incremental.Waiting.(
     QuickAndSlow.law(
-      ~quick=4,
+      ~quick=2,
       ~count=300,
+      ~parts=15,
       "a member edit gives the same result and samples with reuse as from scratch",
       QCheck.pair(
         QCheck.make(~print=source_of, program(members)),

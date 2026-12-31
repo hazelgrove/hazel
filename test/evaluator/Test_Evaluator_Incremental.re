@@ -4649,8 +4649,9 @@ module Waiting = {
         },
       ]);
     QuickAndSlow.law(
-      ~quick=7,
+      ~quick=3,
       ~count=500,
+      ~parts=15,
       "only readers of the edited number or member run again",
       QCheck.make(
         ~print=source_of,
