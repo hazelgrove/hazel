@@ -855,12 +855,14 @@ let modifier_result = (ts: types, f) => {
     switch (Exp.term_of(e)) {
     | Parens(inner) => result(inner)
     | Asc(_, ty) => Some(ty)
-    | Atom(Int(_))
-    | BinOp(Int(Plus | Minus | Times | Divide | Power), _, _) =>
-      Some(G.Typ.int())
-    | Atom(Float(_))
-    | BinOp(Float(Plus | Minus | Times | Divide | Power), _, _) =>
-      Some(G.Typ.float())
+    | Atom(a) => Some(Typ.fresh_atom(Atom.cls_of_t(a)))
+    | BinOp(op, _, _) =>
+      switch (Operators.semantics_of_bin_op(op)) {
+      | Defined(_, _, output, _) =>
+        Some(Typ.fresh_atom(Atom.cls_of_kind(output)))
+      | DefinedPoly(_)
+      | Undefined(_) => None
+      }
     /* Other expressions need their own type evidence. */
     | _ => None
     };
