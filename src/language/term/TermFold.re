@@ -18,13 +18,7 @@ module type Visitor = {
   let item: ((acc, TermBase.typ_t) => acc, acc, TermBase.mod_t) => acc;
 };
 
-module Make =
-       (F: Visitor)
-       : {
-         let exp: (F.acc, TermBase.exp_t) => F.acc;
-         let typ: (F.acc, TermBase.typ_t) => F.acc;
-         let list: (('a, 'b) => 'a, 'a, list('b)) => 'a;
-       } => {
+module Make = (F: Visitor) => {
   type acc = F.acc;
   let opt = (f, acc, o) =>
     switch (o) {
