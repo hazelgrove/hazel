@@ -801,6 +801,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ty =>
       switch (freshen(~f_typ=TypWalk.once(f), ~f_mod=f, ~f_sig=f, Typ(ty))) {
       | Typ(ty) => ty
+      /* map_program rewrites children and ids within the supplied Typ tag. */
       | _ => assert(false)
       },
   );
