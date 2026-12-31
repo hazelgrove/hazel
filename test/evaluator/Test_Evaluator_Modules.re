@@ -2316,7 +2316,10 @@ module ModuleBindingWrittenTypes = {
            is not the type of any value: statics and elaboration read `?`. */
         let resolved =
           info.ty
-          |> Kinding.erase_kind_errors(~known=Statics.Map.kind_of(m_user), ctx)
+          |> Kinding.erase_kind_errors(
+               ~known=Statics.Map.kind_of(m_user),
+               ctx,
+             )
           |> embedded;
         /* Elaboration writes out the implicit `poly` that the annotation's
            unbound type variables stand for. A written one has to match. */
