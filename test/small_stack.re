@@ -656,7 +656,7 @@ let depth = () => {
   | Error(_)
   | Ok(_) => fail("expected depth failure in the worker")
   };
-  let text = String.concat(~sep="+", List.init(1500, ~f=_ => "1"));
+  let text = String.concat(~sep="+", List.init(500, ~f=_ => "1"));
   let z =
     PersistentZipper.parse_text(~source="depth", ~root=Exp, text)
     |> Option.value_exn;
@@ -673,7 +673,21 @@ let depth = () => {
     );
   let shown = (model: Web.EvalResult.Model.t) =>
     Util.Calc.get_value(model.result);
-  let stage = (expected, model) =>
+  let stage = (expected, model) => {
+    let settings = Web.Settings.Model.init;
+    let globals =
+      Web.Globals.Model.init(~settings={...settings, core: CoreSettings.on}, ());
+    let footer = Web.EvalResult.View.footer(
+      ~globals={...globals, inject_global: _ => Ui_effect.Ignore},
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=_ => Ui_effect.Ignore,
+      ~selected=None,
+      ~locked=false,
+      model,
+    );
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    let node = Virtual_dom.Vdom.Node.div(footer) |> H.unsafe_convert_exn;
+    check_true("the error bar renders", String.is_substring(H.inner_text(node), ~substring=ProgramResult.depth_message(expected)));
     switch (shown(model)) {
     | ResultFail(NestedTooDeeply(stage)) =>
       check(
@@ -684,6 +698,7 @@ let depth = () => {
       )
     | _ => fail("no depth message")
     };
+  };
   let failed = calculate(deep, Web.EvalResult.Model.init);
   stage(Checking, failed);
   let value = (expected, model) =>
@@ -714,6 +729,20 @@ let depth = () => {
     ),
   );
   value(4, calculate(statics("4"), failed));
+  let tuple = Fn.apply_n_times(
+    ~n=1500,
+    e => F.Exp.tuple([e, F.Exp.int(1)]),
+    F.Exp.int(0),
+  );
+  let pending = calculate(~queue_worker=Some(_ => ()), request, short);
+  let reply = Web.EvalResult.Update.update(
+    ~settings=Web.Settings.Model.init,
+    UpdateResult(ResultOk({result: tuple, state: EvaluatorState.empty})),
+    pending,
+  ).model;
+  let failed = calculate(request, reply);
+  stage(Evaluation, failed);
+  value(5, calculate(statics("5"), failed));
 };
 /* The usual programs are short. Put an arbitrary one after more
    definitions than a recursive pass could cross at this limit. */

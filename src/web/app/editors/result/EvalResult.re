@@ -564,6 +564,7 @@ module Update = {
         cached_settings: Calculated(settings),
         cached_targets: Calculated(statics.targets),
         elab: Calculated(statics.elaborated),
+        display: Evaluation(Calculated(None)),
         result: OldValue(ResultFail(NestedTooDeeply(Evaluation))),
       }
     };
