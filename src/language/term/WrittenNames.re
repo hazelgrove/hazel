@@ -149,7 +149,7 @@ let apart =
     (
       ~ctx=?,
       ~same_type=Equality.semantic.typ,
-      ~functions,
+      ~mentions=?,
       ~keep=(~exposed as _, _) => (),
       any: TermBase.Any.t,
     ) => {
@@ -370,13 +370,10 @@ let apart =
         |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)));
       resolve(above, target, label, save);
     };
-    /* A tuple, even a single labeled entry, can be the function
-       definition that makes a member recursive when read again. */
-    let recursive = (vars, def) =>
-      switch (vars, functions(def)) {
-      | (Some(n), Some(m)) => n != 0 && n == m
-      | _ => false
-      };
+    let recursive = (arity, names, def) => {
+      let mentions = Option.map(mentions, ~f=f => e => f(Lazy.force(names), e));
+      RecursiveBinding.possible(~mentions?, arity, def);
+    };
     let parameters = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
       /* A list of parameters must itself read as distinct names. */
@@ -712,7 +709,7 @@ let apart =
         expr(
           ~at_let=Option.is_none(MPat.of_pat(p)),
           {
-            ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
+            ...recursive(Pat.get_num_of_vars(p), lazy(Pat.bound_vars(p)), d) ? below : scope,
             in_definition: true,
           },
           d,
@@ -1011,7 +1008,7 @@ let apart =
             TyVar.at(x, Binder(id))
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
-        let inside = recursive(Some(1), d) ? below : scope;
+        let inside = recursive(Some(1), lazy([x]), d) ? below : scope;
         (
           below,
           Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),
@@ -1065,7 +1062,7 @@ let apart =
 };
 
 let typ = t =>
-  switch (apart(~functions=_ => None, Typ(t))) {
+  switch (apart(Typ(t))) {
   | Typ(t) => t
   | _ => assert(false)
   };

@@ -1548,36 +1548,11 @@ and uexp_to_info_map_core =
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
     let binder_info = binder_info(~ctx, ~ancestors);
-    /* Some(n) when the definition is function-shaped: n functions for
-       the n variables the pattern binds. Only then can it be recursive. */
-    let fn_vars =
-      switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-      | (Some(num_vars), Some(num_fns))
-          when num_vars != 0 && num_vars == num_fns =>
-        Some(num_vars)
-      | (Some(_), Some(_))
-      | (None, _)
-      | (_, None) => None
-      };
-    let fn_shaped = Option.is_some(fn_vars);
-    let is_recursive = (syn: Typ.t) =>
-      switch (fn_vars) {
-      | None => false
-      | Some(num_vars) =>
-        let norm = MatchedTyp.head(ctx, syn);
-        switch (norm |> Typ.term_of) {
-        | Prod(syns) when List.length(syns) == num_vars =>
-          syns
-          |> List.for_all(~f=entry =>
-               Typ.is_function(ctx, TupleEntry.value(entry))
-             )
-        /* As a tuple of as many: `(f, g) : ?` is `(f, g) : (?, ?)`. */
-        | Unknown(_) => true
-        | _ when Typ.is_function(ctx, norm) => num_vars == 1
-        /* Only functions are recursive, whatever other types there are. */
-        | _ => false
-        };
-      };
+    let bound = lazy(Pat.bound_vars(p));
+    let mentions = e => Exp.mentions(Lazy.force(bound), e);
+    let names_binders = lazy(mentions(def));
+    let fn_shaped = RecursiveBinding.possible(~mentions, Pat.get_num_of_vars(p), def);
+    let is_recursive = RecursiveDefinition.fits(ctx, def);
     /* A variable has no type to impose on its definition. Only a
        function-shaped definition can need it in scope for a probe.
        Check the pattern at the definition's type below in either case. */
@@ -1711,59 +1686,6 @@ and uexp_to_info_map_core =
 
        The probe starts from an empty info map, so that its map holds
        exactly the infos it added. */
-    let names_binders =
-      lazy({
-        let bound = Pat.bound_vars(p);
-        let is_bound = x => List.mem(bound, x, ~equal=String.equal);
-        /* Most definitions do not have the names at all, which this one walk
-           settles. It also finds the uses free_vars does not count: a
-           module's name is written as a constructor, and a derivation quotes
-           names (any derivation counts, whatever it quotes). */
-        let has_name = ref(false);
-        let has_other_use = ref(false);
-        let f_exp = (continue, e: Exp.t) => {
-          switch (e.term) {
-          | Var(x) when is_bound(x) => has_name := true
-          | Constructor(x, _) when is_bound(x) => has_other_use := true
-          | DrvQuote(_) => has_other_use := true
-          /* Every other form has a name in an expression inside, whatever
-             forms there are. */
-          | _ => ()
-          };
-          has_other_use^ ? e : continue(e);
-        };
-        /* A path of types in the definition may start at a binder. */
-        let f_typ = (continue, ty: Typ.t) => {
-          switch (ty.term) {
-          | Var(x) when is_bound(TyVar.written(x)) => has_other_use := true
-          /* Every other form has a name in a type or expression inside,
-             whatever forms there are. */
-          | _ => ()
-          };
-          has_other_use^ ? ty : continue(ty);
-        };
-        let f_any = (continue, any: Any.t) => {
-          switch (any) {
-          | Drv(_) => has_other_use := true
-          | Exp(_)
-          | Pat(_)
-          | TPat(_)
-          | Typ(_)
-          | Rul(_)
-          | Mod(_)
-          | Sig(_)
-          | Hyp(_)
-          | MPat(_)
-          | Label(_)
-          | Any(_) => ()
-          };
-          continue(any);
-        };
-        ignore(Exp.map_term(~f_exp, ~f_typ, ~f_any, def));
-        has_other_use^
-        || has_name^
-        && List.exists(Exp.free_vars(def), ~f=is_bound);
-      });
     let may_be_final =
       lazy(
         !Typ.has_unknown(p_syn_ty)

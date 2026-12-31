@@ -167,29 +167,15 @@ let tests = (
         );
       },
     ),
-    /* (a=(fun x -> x, fun y -> y), b=1).a holds the two functions of a,
-       not none for the tuple holding b=1 */
-    test_case(
-      "A projection counts the functions of the entry it projects",
-      `Quick,
-      () => {
-        let e =
-          switch (
-            Haz3lcore.Parser.to_term(
-              "(a=(fun x -> x, fun y -> y), b=1).a",
-              ~root=Exp,
-            )
-          ) {
-          | Some(e) => e
-          | None => fail("parse failure")
-          };
-        check(
-          option(int),
-          "functions",
-          Some(2),
-          Exp.get_num_of_functions(e),
-        );
-      },
-    ),
+    test_case("definition_head selects the projected entry", `Quick, () => {
+      switch (Haz3lcore.Parser.to_term("(a=(1, 2), b=3, c=4).a", ~root=Exp)) {
+      | Some(e) =>
+        switch (Exp.definition_head(e).term) {
+        | Tuple([_, _]) => ()
+        | _ => fail("expected the pair in a")
+        }
+      | None => fail("parse failure")
+      }
+    }),
   ],
 );

@@ -4,7 +4,7 @@ let apart:
   (
     ~ctx: Ctx.t=?,
     ~same_type: (TermBase.Typ.t, TermBase.Typ.t) => bool=?,
-    ~functions: TermBase.Exp.t => option(int),
+    ~mentions: (list(Var.t), TermBase.Exp.t) => bool=?,
     ~keep: (~exposed: bool, TPat.t) => unit=?,
     TermBase.Any.t
   ) =>
