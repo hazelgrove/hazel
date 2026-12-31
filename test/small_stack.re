@@ -741,7 +741,8 @@ let depth = () => {
         "shallow program ran",
         Equality.syntactic.exp(result, F.Exp.int(expected)),
       )
-    | _ => fail("evaluation did not resume")
+    | ResultPending(_)
+    | ResultFail(_) => fail("evaluation did not resume")
     };
   let short = calculate(statics("2"), failed);
   value(2, short);
