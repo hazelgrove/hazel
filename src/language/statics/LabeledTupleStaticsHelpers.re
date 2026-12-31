@@ -515,6 +515,17 @@ let rec gives_labeled_literal = (e: Exp.t): bool =>
   Option.is_some(labeled_literal(e))
   || List.exists(value_positions(e), ~f=gives_labeled_literal);
 
+let is_only_entry_for = (entries, field) =>
+  switch (entries) {
+  | [entry] =>
+    TupleEntry.may_line_up(
+      Typ.label_claim(field),
+      TupleEntry.term_claim(entry),
+    )
+  | []
+  | [_, _, ..._] => false
+  };
+
 /* The labels that are missing around a literal with these entries for it to be
    of type `ana`, outermost first, and the type expected within them: `c` and `d`
    for (a=1, b=2) where (c=(d=(a=Int, b=Int))) is expected. No labels if the
@@ -525,16 +536,7 @@ let rec gives_labeled_literal = (e: Exp.t): bool =>
 let rec labels_missing_around =
         (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
         : option((list(LabeledTuple.label), Typ.t)) => {
-  let is_only_entry_for = field =>
-    switch (entries) {
-    | [entry] =>
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.term_claim(entry),
-      )
-    | []
-    | [_, _, ..._] => false
-    };
+  let is_only_entry_for = is_only_entry_for(entries, _);
   switch (sole_labeled_field(ctx, ana)) {
   | Some((field, _, _)) when is_only_entry_for(field) => Some(([], ana))
   | Some((_, label, ty)) =>
