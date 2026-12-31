@@ -24,14 +24,7 @@ let live_of = (m: CrashHandling.Model.t): Globals.Live.t =>
 
 let update =
     (action: Page.Update.t, m: CrashHandling.Model.t): CrashHandling.Model.t =>
-  CrashHandling.Update.update(
-    ~import_log=_ => (),
-    ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
-    action,
-    m,
-  ).
-    model;
+  Test_HazelDB.update(CrashHandling.Update.update, action, m);
 
 [@deriving show({ with_path: false })]
 type step =

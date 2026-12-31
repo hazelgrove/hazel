@@ -90,6 +90,7 @@ module Model = {
       m.exercises,
     );
 };
+let lesson_id = (lesson: TutorialText.lesson) => lesson.id;
 module StoreTutorialKey =
   Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -97,20 +98,30 @@ module StoreTutorialKey =
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () => List.hd_exn(TutorialSettings.lessons).id;
     let key = Store.CurrentTutorial;
+    let contents = Store.Preference;
+    let t_of_sexp = data =>
+      Store.known_id(TutorialSettings.lessons, lesson_id, t_of_sexp(data));
   });
 module Store = {
-  let save_exercise = (exercise: TutorialMode.Model.t) => {
-    let key = Tutorial.id_of(exercise.editors);
-    let value = TutorialMode.Model.persist(exercise);
+  /* The export already holds the same persistent values as the store.
+     Importing them need not build live editors for the entire course. */
+  let save_work = (key, value) => {
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = TutorialMode.Model.persistent;
         let default = () => failwith("default should not be used in save");
         let key = Store.Tutorial(key);
+        let contents = Store.Work;
       });
     S.save(value);
   };
+  let save_exercise = (exercise: TutorialMode.Model.t) => {
+    let key = Tutorial.id_of(exercise.editors);
+    let value = TutorialMode.Model.persist(exercise);
+    save_work(key, value);
+  };
+
   let init_exercise = (~settings, spec, ~instructor_mode) => {
     let key = Tutorial.id_of(spec);
     let exercise =
@@ -121,15 +132,19 @@ module Store = {
   };
   /* The saved work in a lesson, or `default` where there is none. */
   let load_exercise =
-      (key, ~default as fallback): TutorialMode.Model.persistent => {
+      (~title=?, key, ~default as fallback): TutorialMode.Model.persistent => {
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = TutorialMode.Model.persistent;
         let default = fallback;
         let key = Store.Tutorial(key);
+        let contents = Store.Work;
       });
-    S.load();
+    switch (title) {
+    | Some(name) => S.load_named("lesson " ++ name)
+    | None => S.load()
+    };
   };
   let save = (model: Model.t) => {
     save_exercise(Model.get_current(model));
@@ -158,7 +173,10 @@ module Store = {
       List.map(
         ~f=
           (lesson: TutorialText.lesson) =>
-            (lesson.id, load_exercise(lesson.id, ~default=() => [])),
+            (
+              lesson.id,
+              load_exercise(~title=lesson.title, lesson.id, ~default=() => []),
+            ),
         TutorialSettings.lessons,
       );
     {
@@ -180,7 +198,7 @@ module Store = {
                 |> TutorialMode.Model.of_spec(~settings, ~instructor_mode)
                 |> TutorialMode.Model.persist;
               let programs =
-                load_exercise(lesson.id, ~default)
+                load_exercise(~title=lesson.title, lesson.id, ~default)
                 |> List.filter(~f=((pos, _)) =>
                      Tutorial.is_editable(pos, ~instructor_mode)
                    );
@@ -192,30 +210,23 @@ module Store = {
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
 
-  let import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
-    let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreTutorialKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let lesson =
-            List.find_exn(tutorial_lessons, ~f=(l: TutorialText.lesson) =>
-              l.id == key
-            );
-          save_exercise(
-            value
-            |> TutorialMode.Model.unpersist(
-                 ~settings,
-                 ~instructor_mode,
-                 _,
-                 Lazy.force(lesson.spec),
-               ),
-          );
-        },
-      exercise_export.exercise_data,
+  let prepare_import = (data, ~tutorial_lessons) =>
+    Store.sexp(
+      "tutorial",
+      sexp => {
+        let data = exercise_export_of_sexp(sexp);
+        Store.prepare_exercises(
+          ~name="lesson",
+          ~specs=tutorial_lessons,
+          ~id_of=lesson_id,
+          ~save_current=StoreTutorialKey.save,
+          ~save=save_work,
+          data.cur_exercise,
+          data.exercise_data,
+        );
+      },
+      data,
     );
-  };
 
   let reset = (~settings, ~instructor_mode) => {
     List.iter(
