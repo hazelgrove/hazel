@@ -185,18 +185,20 @@ after deletions. See the script for the limits of the check.
 The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
 GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on branch pushes and in the merge queue.
-**Working branches** such as `finish/my-change` get automatic CI and previews only
-with an open PR in this repository, including a draft. See `branches-ignore`
-in `ci.yml` for the patterns after the merge queue entry.
-On opening, reopening or pushing to that PR, `working-branch.yml`
-dispatches both workflows on the head branch. The checks belong to the head
-commit and the preview uses the branch name. Older branches need to merge
-`dev` to pick up the dispatch triggers in both workflows. Anyone with write access can also
-start either workflow manually on a branch, including `dev`.
+`.github/workflows/ci.yml` checks ordinary branch pushes and merge queue entries.
+**Working branches** (`finish/**`, `**.partial-*`, `mm/suggested/**`, `tyvars*`,
+`small-merge-*`) get automatic checks and previews only with an open PR in
+this repository. Opening, reopening or pushing to the PR runs CI on its head
+commit, including for drafts and PRs into branches other than `dev`.
+`working-branch.yml` separately starts Deploy under the branch name.
+Both jobs ignore events for a closed PR or an outdated head.
 
-GitHub [doesn't run pull_request workflows during merge conflicts](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
-Push the resolution to start them. A bot pushing with
+For an ordinary branch the PR event skips the call to `checks.yml`. GitHub
+then shows only `checks` as skipped. Skipping the jobs inside that workflow
+would give the PR two passing required checks even if the push never ran.
+
+GitHub [starts no `pull_request` runs during a merge conflict](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+until you push the resolution. A bot pushing with
 [`GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
 starts no push workflows, and its PR update needs a writer to approve the
 workflows. Mergemageddon uses its own token, so its merges of `dev` trigger
@@ -242,9 +244,9 @@ On the first run of a push, **Choose runner** in `ci.yml` gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
 online, idle runners for the planned Static and Fast checks, preferring
 `batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
-fails, both use GitHub's `ubuntu-24.04-arm`. Dispatches, fork PRs, merge groups,
-re-runs, Coverage and Full tests always use GitHub. The planner's test command
-above also runs `.github/scripts/choose-runner.test.js`.
+fails, both use GitHub's `ubuntu-24.04-arm`. Working-branch PRs, fork PRs,
+merge groups, re-runs, Coverage and Full tests always use GitHub.
+The planner's test command above also runs `.github/scripts/choose-runner.test.js`.
 
 If a runner disappears during a check, the job can fail early or time out
 45 minutes after it started. GitHub does not move the running job to another
@@ -255,12 +257,12 @@ before it starts. Cancel a stranded run and re-run it on GitHub.
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without coverage (forks get no secrets for the Codecov upload).
 
-`.github/workflows/deploy.yml` follows the same branch rules as CI, skips
-the merge queue and builds in
-`release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
-[docs/deployment.md](docs/deployment.md)).
-Deliberately not gated on the checks: a red suite should not stop you looking at
-your branch.
+`.github/workflows/deploy.yml` builds in `release` mode on ordinary branch
+pushes and on dispatch. It publishes to `https://build.hazel.org/<branch name>/`
+(see [docs/deployment.md](docs/deployment.md)) independently of the checks.
+Anyone with write access can start Deploy manually on a branch, including
+`dev`. Tags and merge queue refs are excluded. Merge `dev` into older branches
+to pick up the Deploy trigger.
 
 `.github/workflows/extended-tests.yml` runs **nightly against `dev`**, replaying
 the whole suite with new seeds and QCheck's counts multiplied (see the [test
