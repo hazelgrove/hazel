@@ -731,32 +731,39 @@ let evaluates_to_type = (src: string, expected: Typ.term) => {
   );
 };
 
-/* The test results of a documentation slide, evaluated as the editor
-   runs it. */
-let slide_test_results = (name: string): TestResults.t => {
-  let slide =
-    List.Assoc.find_exn(
-      Docslides.Slides.all_slides,
-      name,
-      ~equal=String.equal,
-    );
-  let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
-  let (_, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      exp,
-    );
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  TestResults.mk_results(EvaluatorState.get_tests(state));
-};
-
-let slide_tests_pass = (name: string) =>
+/* Load a registered slide with its probes and run its assertions. */
+let slide_tests_pass = (~check_slide=(_, _) => (), name: string) =>
   test_case(
     name ++ " slide passes all its tests",
     `Quick,
     () => {
-      let results = slide_test_results(name);
+      let slide =
+        List.Assoc.find_exn(
+          Docslides.Slides.all_slides,
+          name,
+          ~equal=String.equal,
+        );
+      let z =
+        Haz3lcore.PersistentZipper.from_backup_text(
+          slide.backup_text,
+          ~root=Exp,
+        );
+      let statics =
+        Haz3lcore.CachedStatics.init(
+          ~settings=CoreSettings.on,
+          ~is_dynamic_term=false,
+          ~root=Exp,
+          ~stitch=Fn.id,
+          z,
+        );
+      let (_, state) =
+        Evaluator.evaluate(
+          ~eval_info=EvalInfo.of_targets(statics.targets),
+          ~env=Builtins.env_init,
+          statics.elaborated,
+        );
+      check_slide(slide.backup_text, EvaluatorState.get_probes(state));
+      let results = TestResults.mk_results(EvaluatorState.get_tests(state));
       check(bool, "has tests", true, results.total > 0);
       check(
         int,
