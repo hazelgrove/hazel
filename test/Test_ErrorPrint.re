@@ -1325,8 +1325,8 @@ let tests = [
               ctx: Builtins.ctx_init(Some(Operators.default_mode)),
               ancestors: [],
               marks: [IsMulti],
-              dot_labels: [],
-              labels_to_apply: [],
+              dot_labels: lazy([]),
+              labels_to_apply: lazy([]),
             });
           check(
             string,

@@ -4569,7 +4569,10 @@ module Computed = {
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
       | InfoTyp({
-          message: Some(TypOk(WHNormalizedTo({ whnormalized, _ }))),
+          message:
+            Some(
+              TypOk(WHNormalizedTo({ whnormalized: lazy(whnormalized), _ })),
+            ),
           ctx,
           _,
         }) =>
@@ -4824,6 +4827,100 @@ let signature_clients =
     }
   );
 
+/* Only the value x can hide a type. It gets its type via the sibling K. */
+let projected_sibling =
+  Alcotest.test_case("Hiding through a projected sibling", `Quick, () =>
+    List.iter(
+      [("Int", false), ("{type U}", true)],
+      ~f=((arg, hidden)) => {
+        let source =
+          "type R(a) = {type T = {module K : {type S = a}; let x : K.S}} in "
+          ++ "type B(s) = {let i : R(s)..T} in "
+          ++ "fun (it : B("
+          ++ arg
+          ++ ")) -> it";
+        let (ctx, ty) = at_it(clean(source));
+        Alcotest.(check(bool, source, hidden, Typ.hides_members(ctx, ty)));
+      },
+    )
+  );
+
+/* What a type under a module hides depends on the arguments of its signature, and on
+   whether the path to it is open, and not on what was asked of another module of the
+   same signature. */
+let siblings_in_two_modules =
+  Alcotest.test_case(
+    "Hiding through a sibling in each of two modules", `Quick, () =>
+    List.iter(
+      [
+        ("p.T", false, false),
+        ("q.T", true, true),
+        ("(p.T, p.T)", false, false),
+        ("(p.T, q.T)", true, true),
+        ("(q.T, p.T)", true, true),
+        ("c.T", false, false),
+        ("f@<?>.T", false, true),
+        ("(c.T, f@<?>.T)", false, true),
+        ("(f@<?>.T, c.T)", false, true),
+      ],
+      ~f=((it, hides, by_a_hole)) => {
+        let source =
+          "type B(a) = {module K : {type S = a}; type T = {let x : K.S}} in "
+          ++ "type C = {module K : {type S}; type T = {let x : K.S}} in "
+          ++ "fun (p : B(Int)) -> fun (q : B({type U})) -> "
+          ++ "fun (c : C) -> fun (f : poly a -> C) -> let g = fun (it : "
+          ++ it
+          ++ ") -> it in 1";
+        let (ctx, ty) = at_it(clean(source));
+        Alcotest.(check(bool, source, hides, Typ.hides_members(ctx, ty)));
+        Alcotest.(
+          check(
+            bool,
+            source ++ ", once its holes are filled",
+            by_a_hole,
+            Typ.hides_members(~by_a_hole=true, ctx, ty),
+          )
+        );
+      },
+    )
+  );
+
+/* `module m = { A = …; N = { B = m.A } }`: a member is written from the module, at
+   any depth, so that it is right for whoever has the module by another name. */
+let members_of_a_name =
+  Alcotest.test_case(
+    "A module's members are known from it",
+    `Quick,
+    () => {
+      let m = TyVar.at("m", Binder(Id.mk()));
+      let entry: Ctx.var_entry = {
+        name: m,
+        id: Id.invalid,
+        typ: Typ.temp(Unknown(Internal)),
+        custom_statics: None,
+        known: Known.nothing,
+      };
+      let scope = Ctx.extend(Ctx.empty, VarEntry(entry));
+      let a = root => Typ.project(~last=ModuleStep, Typ.temp(root), ["A"]);
+      let known = path =>
+        Known.members([
+          ("A", Known.nothing),
+          ("N", Known.members([("B", Known.at(path))])),
+        ]);
+      let paths = k => List.map(Known.paths(k), ~f=Typ.show);
+      let found = Path.bind(~ctx=scope, ~scope, [(m, known(a(Var(m))))]);
+      Alcotest.(
+        check(
+          list(string),
+          "from the module",
+          paths(known(a(Path(This)))),
+          Ctx.TyVarMap.find(found, m)
+          |> Option.value_map(~default=[], ~f=paths),
+        )
+      );
+    },
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -4840,6 +4937,7 @@ let tests = {
         short_calls,
         computed_signatures,
         signature_clients,
+        [projected_sibling, siblings_in_two_modules, members_of_a_name],
       ],
     ),
   );

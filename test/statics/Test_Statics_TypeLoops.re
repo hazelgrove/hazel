@@ -524,6 +524,35 @@ let tests = (
         },
       )
     ),
+    /* So one text is asked once whether it comes back (Question.first_staying). F and T
+       come back, and are given last to a text that was met before with another. */
+    Alcotest.test_case(
+      "what applies or extends a parameter is unknown, whatever it is given",
+      `Quick,
+      () => {
+        let apply = "type F(a) = (a, F(a)) in type Ap(f) = f(Int) in ";
+        let extend = "type T = (t=T) in type E(a) = a ... (y=Int) in ";
+        let functor_ = "module Q = { type F(a) = (a, F(a)) } in let g = fun (x : { type F(a) = ? }) -> { type T = x.F(Int) } in module R = g(Q) in module P = { type F(a) = R.T } in module S = g(P) in ";
+        List.iter(
+          [
+            apply ++ "let x : Ap(F) = ? in 0",
+            apply ++ "let x : Ap(abs a -> Ap(F)) = ? in 0",
+            extend ++ "let x : E(T) = ? in 0",
+            extend ++ "let x : E(E(T)) = ? in 0",
+            functor_ ++ "let x : R.T = ? in 0",
+            functor_ ++ "let x : S.T = ? in 0",
+          ],
+          ~f=src => {
+            let (ctx, ty) = annotation(src);
+            Alcotest.(check(bool))(
+              src,
+              true,
+              Typ.is_unknown(Typ.normalize(ctx, ty)),
+            );
+          },
+        );
+      },
+    ),
     Alcotest.test_case(
       "a projection after applying a recursive member stays folded", `Quick, () =>
       List.iter(

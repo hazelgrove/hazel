@@ -696,7 +696,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   | WHNormalizedTo({ unnormalized, whnormalized }) => [
       view_type(unnormalized),
       text("is equal to"),
-      view_type(whnormalized),
+      view_type(Lazy.force(whnormalized)),
     ]
   | Kind(kind) => [text("has kind "), code(TypKind.to_string(kind))]
   | TypeFunction(ty, kind) => [
@@ -1608,7 +1608,7 @@ let label_info_view =
         Text(sort),
         as_part(name),
         Text(of_),
-        ...Haz3lcore.ErrorPrint.some_of(~as_part, dot_labels),
+        ...Haz3lcore.ErrorPrint.some_of(~as_part, Lazy.force(dot_labels)),
       ],
     );
   let is_member =
@@ -1619,7 +1619,7 @@ let label_info_view =
     );
   switch (Mark.highest(marks)) {
   | None =>
-    switch (user_term.term, dot_labels) {
+    switch (user_term.term, Lazy.force(dot_labels)) {
     | (Label(name), []) =>
       div_ok([
         span([

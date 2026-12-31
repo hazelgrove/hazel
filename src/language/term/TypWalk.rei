@@ -70,9 +70,10 @@ let parts: t => list(t);
    [written] reads applications in a receiver before name resolution. */
 let map_value_path:
   (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
+/* [dot] chooses the node whose annotation a module selection receives. */
 let as_expression:
   (
-    ~dot: (t, IdTagged.IdTag.t) => unit=?,
+    ~dot: t => t=?,
     ~view: t => bool=?,
     ~root: TyVar.t => string=?,
     ~in_type: t => t=?,
@@ -92,7 +93,7 @@ let path_types: t => list(t);
 let map_path_types: (t => t, t) => t;
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
-let map_parts: (t => t, t) => t;
+let map_parts: (~made: Known.made=?, t => t, t) => t;
 
 /* Number of outer signatures needed to bind the type's member
    references. -1 means there are no references, even local ones. */
@@ -126,6 +127,9 @@ let with_entries:
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
+/* Those of the type of a thing that has ended, and of all that is known of it. */
+let free_vars_of_ended: Grammar.hidden(IdTagged.IdTag.t) => list(TyVar.t);
+
 /* Substitution also reaches the arguments of a name. The path by which
    a type was called, unlike an argument, is not itself substituted. */
 let substitution_vars: t => list(TyVar.t);
@@ -136,6 +140,10 @@ let substitution_vars: t => list(TyVar.t);
    can be that the type itself has not, as in `Tag(c)` where
    `type Tag(a) = Int`. */
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+/* The same in all that is known of the parts of a thing. It is kept with them, so it
+   says without a walk whether there is something in them for one that is for some
+   names. */
+let mentioned_vars_in_parts: Known.parts => list(TyVar.t);
 /* Those of [free_vars], [types_only], each with its first use. */
 let first_uses: t => list((TyVar.t, t));
 

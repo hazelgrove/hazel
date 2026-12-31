@@ -13,12 +13,15 @@ let is_module_dot = (m, id) =>
    a mismatch belongs to the argument, including inside a nested call.
    A seal creates a new owner, even if the sealed module has a name. */
 let as_expression = (ctx, path: Typ.t) => {
-  /* What is found of a part is found by its id. The path of an embedded type
-     (Typ.erase_hidden) has none, and gets them here. */
-  let annotation = (p: Typ.t) => IdTagged.IdTag.replace_temp(p.annotation);
   let dots = ref([]);
-  let dot = (p, annotation) =>
-    dots := [(p, IdTagged.IdTag.rep_id(annotation)), ...dots^];
+  /* In a normalized path such as f(a.i).T the call and its argument
+     can both have the temporary id. Give the dot a place of its own
+     or the call overwrites the entry that invalid_dot reads. */
+  let dot = p => {
+    let p = IdTagged.replace_temp(p);
+    dots := [p, ...dots^];
+    p;
+  };
   let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
   /* After a module has stepped, an earlier item binds a path root
      only. Make it available to the expression checker just for this
@@ -43,15 +46,11 @@ let as_expression = (ctx, path: Typ.t) => {
     };
     written;
   };
-  Result.map(
-    TypWalk.as_expression(~root, ~dot, ~view, ~annotation, path), ~f=e =>
+  Result.map(TypWalk.as_expression(~root, ~dot, ~view, path), ~f=e =>
     (
       in_path^,
       e,
-      m =>
-        List.find_map(dots^, ~f=((t, id)) =>
-          Option.some_if(!is_module_dot(m, id), t)
-        ),
+      m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))),
     )
   );
 };
@@ -420,8 +419,12 @@ let rec at_expected =
         switch (actual(find)) {
         | None => written
         | Some(ty) =>
-          Typ.is_consistent(ctx, written, ty)
-            ? ty : Typ.refine_member(ctx, written, ty)
+          /* Read the declaration beside its siblings. A projection
+             like P..x can stand for a hidden type there and look like
+             an unknown when P is out of scope. */
+          let declared = Option.value(find(expected), ~default=written);
+          Typ.is_consistent(ctx, declared, ty)
+            ? ty : Typ.refine_member(ctx, written, ty);
         };
       let item = (item: Sig.t) => {
         let at = f => Sig.map_typ(f, item);

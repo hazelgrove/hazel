@@ -2325,7 +2325,8 @@ let tests = (
             ("(x=1)", named("x"), "Label x"),
             (
               "(a=1, b=2).b",
-              l => named("b", l) && !List.is_empty(l.dot_labels),
+              l =>
+                named("b", l) && !List.is_empty(Lazy.force(l.dot_labels)),
               "Label b of a tuple with labels: a, b",
             ),
             (
@@ -2415,7 +2416,8 @@ let tests = (
             ("(c=1)", named("c"), "Label", ["c"]),
             (
               "(a=1, b=2).a",
-              l => named("a", l) && !List.is_empty(l.dot_labels),
+              l =>
+                named("a", l) && !List.is_empty(Lazy.force(l.dot_labels)),
               "Label",
               ["a", "a", "b"],
             ),
