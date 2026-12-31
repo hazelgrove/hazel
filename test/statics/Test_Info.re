@@ -1117,7 +1117,8 @@ let gen_binding_program: QCheck.Gen.t(string) =
 
 let binding_site_law =
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=15,
+    ~parts=2,
     ~count=300,
     "a name leads to its binder, and the declaration of a constructor nowhere",
     QCheck.make(~print=Fn.id, gen_binding_program),
