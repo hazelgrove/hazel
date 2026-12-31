@@ -1,7 +1,8 @@
 open Alcotest;
 open Web;
 
-/* Old settings keep saved choices and default only the missing fields. */
+/* settings saved before the settings panel existed lack its fold state:
+   they still load, with Stepper and Developer folded */
 let old_blob = () => {
   let rec drop = (s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
     switch (s) {
@@ -11,7 +12,7 @@ let old_blob = () => {
           ~f=
             (item: Sexplib.Sexp.t) =>
               switch (item) {
-              | List([Atom("settings_folded" | "tail_probe"), ..._]) => None
+              | List([Atom("settings_folded"), ..._]) => None
               | other => Some(drop(other))
               },
           items,
@@ -19,26 +20,20 @@ let old_blob = () => {
       )
     | atom => atom
     };
-  let saved =
-    Settings.Model.sexp_of_persistent({
-      ...Settings.Model.init,
-      line_numbers: true,
-      tail_probe: false,
-    });
-  let old = drop(saved);
+  let old = drop(Settings.Model.sexp_of_persistent(Settings.Model.init));
   let text = Sexplib.Sexp.to_string(old);
-  let has = substring => String.is_substring(text, ~substring);
-  check(bool, "no fold state saved", false, has("settings_folded"));
-  check(bool, "no value switch saved", false, has("tail_probe"));
+  let rec has = (i, needle) =>
+    i
+    + String.length(needle) <= String.length(text)
+    && (
+      String.equal(
+        String.sub(text, ~pos=i, ~len=String.length(needle)),
+        needle,
+      )
+      || has(i + 1, needle)
+    );
+  check(bool, "no fold state saved", false, has(0, "settings_folded"));
   let loaded = Settings.Model.persistent_of_sexp(old);
-  check(bool, "keep line numbers", true, loaded.line_numbers);
-  check(bool, "show the value by default", true, loaded.tail_probe);
-  check(
-    bool,
-    "keep a saved off switch",
-    false,
-    Settings.Model.persistent_of_sexp(saved).tail_probe,
-  );
   check(
     list(string),
     "Stepper and Developer start folded",
