@@ -1079,6 +1079,21 @@ type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J
     ]),
   ),
   line(
+    "a poly that never comes to an arrow is no function",
+    {|type F = poly a -> F in let f : F = typfun a -> f@<a> in 1|},
+    Errors(["f: Variable f is not bound"]),
+  ),
+  line(
+    "nor is one whose argument grows",
+    {|type F(b) = poly a -> F([b]) in let f : F(Int) = typfun a -> f@<a> in 1|},
+    Errors(["f: Variable f is not bound"]),
+  ),
+  line(
+    "a poly that comes to an arrow is one, also if it gives itself",
+    {|type F = poly a -> (a -> F) in let f : F = typfun a -> fun (x : a) -> f in 1|},
+    Runs("1"),
+  ),
+  line(
     "refining a binder ends for two definitions that both grow",
     {|type P(a) = (a, Int, [P((a, a))]) in type Q(a) = (a, Bool, [Q((a, a))]) in
       let (x : Q(Int)) : P(Int) = ? in 1|},
@@ -3172,6 +3187,11 @@ let nameless_module =
        line(
          "a hole for a declared module's name",
          "type S = { module ? : Int } in ()",
+         Runs("()"),
+       ),
+       line(
+         "a signature comes back through an unnamed module",
+         "type S = { module ? : S } in ()",
          Runs("()"),
        ),
      ]);

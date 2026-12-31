@@ -71,7 +71,8 @@ type ok_typ =
   | TypeAlias(TyVar.t, Typ.t)
   | WHNormalizedTo({
       unnormalized: Typ.t,
-      whnormalized: Typ.t,
+      /* Made when it is shown: it can be long, and is said at each use. */
+      whnormalized: lazy_t(Typ.t),
     })
   | Kind(TypKind.t)
   | Type(Typ.t)
