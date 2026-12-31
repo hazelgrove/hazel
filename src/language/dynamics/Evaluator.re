@@ -201,7 +201,7 @@ let rec evaluate =
     let.trampoline (status, effects, next) =
       eval_0_main(~reuse_map, ~call_stack, ~delegations, ~state, env, exp);
 
-    let (call_stack, new_state) =
+    let (call_stack, new_state, next_env) =
       EvaluatorState.update(eval_info, state^, call_stack, env, exp, effects);
 
     state := new_state;
@@ -210,21 +210,6 @@ let rec evaluate =
     switch (status) {
     | Final => Trampoline.return(next)
     | Uneval(kind, items) =>
-      let env =
-        List.fold(
-          ~f=
-            (env, effect) =>
-              switch (effect) {
-              | EvaluatorState.SetEnv(new_env) => new_env
-              | RecordTest(_)
-              | RecordStackFrame(_)
-              | RecordPatMatch(_)
-              | RecordTheorem(_)
-              | RecordPrint(_) => env
-              },
-          ~init=env,
-          effects,
-        );
       let in_place = in_place && stays_in_place(kind);
       /* Out of place there is no incremental cache, so nothing downstream
        * consumes the map: skip the update. */
@@ -274,7 +259,7 @@ let rec evaluate =
               ~delegations,
               ~parent_state=state,
               ~current_top_id,
-              env,
+              next_env,
               next,
             ),
         );

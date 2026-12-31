@@ -28,8 +28,8 @@ open PatternMatch;
     sub-expression, i=1 the second etc.
 
     If there are any sub-expressions that are not requirements, and therefore not
-    guaranteed to be run, you should add a `let.wrap_closure () = env` to ensure that
-    the closure isn't lost if the expression is indet.
+    guaranteed to run, use `let.wrap_closure _ = (env, expr)` to keep the
+    environment of those parts if the expression gets stuck.
 
     Finally, we have the Step construct that defines the actual step. Note "Step"s
     should be used if and only if they change the expression. If they do not change
@@ -646,16 +646,19 @@ module Transition = (EV: EV_MODE) => {
       | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => rule
       };
 
-    /* Environment mode evaluates `expr` under `env` on the next step
-       (`SetEnv`). Substitution mode writes `env` into the term. */
-    let under_env = (env, expr, side_effects) =>
-      switch (mode) {
-      | `Environment => (
-          expr,
-          [EvaluatorState.SetEnv(env), ...side_effects],
-        )
-      | `Substitution => (expr |> Substitution.in_exp(env), side_effects)
-      };
+    /* The evaluator enters the body in its scope. The stepper writes that
+       scope into the body. A bare type function already has its values. */
+    let body_step = (kind, scope, expr, side_effects) => {
+      let (expr, side_effects) =
+        switch (scope, mode) {
+        | (None, _) => (expr, side_effects)
+        | (Some(env), `Environment) =>
+          (expr, [EvaluatorState.SetEnv(env), ...side_effects])
+        | (Some(env), `Substitution) =>
+          (Substitution.in_exp(env, expr), side_effects)
+        };
+      Step({expr, side_effects, kind, is_value: false, at: None});
+    };
 
     /* Expressions inside a malformed label are not evaluated. Close just
        those expressions where the label occurs. Closing the whole projection
@@ -728,25 +731,18 @@ module Transition = (EV: EV_MODE) => {
       | DoesNotMatch => Indet
       | Matches(bindings) =>
         let env' = Environment.add_bindings(env, bindings);
-        let (expr, side_effects) =
-          under_env(
-            env',
-            d2,
-            [
-              RecordPatMatch({
-                pat: dp,
-                rhs: d1,
-                samples,
-              }),
-            ],
-          );
-        Step({
-          expr,
-          side_effects,
-          kind: LetBind(step_vars(dp)),
-          is_value: false,
-          at: None,
-        });
+        body_step(
+          LetBind(step_vars(dp)),
+          Some(env'),
+          d2,
+          [
+            RecordPatMatch({
+              pat: dp,
+              rhs: d1,
+              samples,
+            }),
+          ],
+        );
       };
 
     | Theorem({ term: Var(n), _ } as name, e, d1) =>
@@ -755,15 +751,12 @@ module Transition = (EV: EV_MODE) => {
       /* A theorem is a judgment, not a value, so its name binds no variable.
          Later goals cite the statement as it is here. */
       let env' = Environment.extend_fact(env, (Hyp.rep_id(name), e'));
-      let (expr, side_effects) =
-        under_env(env', d1, [RecordTheorem(DHExp.rep_id(d), n, env, e')]);
-      Step({
-        expr,
-        side_effects,
-        kind: TheoremBind([n]),
-        is_value: false,
-        at: None,
-      });
+      body_step(
+        TheoremBind([n]),
+        Some(env'),
+        d1,
+        [RecordTheorem(DHExp.rep_id(d), n, env, e')],
+      );
     | Theorem(_)
     | Forall(_) =>
       let. _ = otherwise(env, d);
@@ -817,25 +810,18 @@ module Transition = (EV: EV_MODE) => {
           )
         | None => bind_self(env)
         };
-      let (expr, side_effects) =
-        under_env(
-          env'',
-          d1,
-          [
-            RecordPatMatch({
-              pat: dp,
-              rhs: d1,
-              samples: [],
-            }),
-          ],
-        );
-      Step({
-        expr,
-        side_effects,
-        kind: FixUnwrap(step_vars(dp)),
-        is_value: false,
-        at: None,
-      });
+      body_step(
+        FixUnwrap(step_vars(dp)),
+        Some(env''),
+        d1,
+        [
+          RecordPatMatch({
+            pat: dp,
+            rhs: d1,
+            samples: [],
+          }),
+        ],
+      );
     | Test(d'') =>
       let. _ = otherwise(env, d => Test(d) |> rewrap)
       and. d' = req_final(req(env), d => Test(d) |> wrap_ctx, d'');
@@ -980,21 +966,12 @@ module Transition = (EV: EV_MODE) => {
             );
           /* Like a value call, the body depends on this invocation.
              Its source ids alone cannot key the specialized values. */
-          let stack_frame: list(EvaluatorState.effect) = [
-            RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
-          ];
-          let (expr, side_effects) =
-            switch (closure_env) {
-            | Some(env) => under_env(env, substituted, stack_frame)
-            | None => (substituted, stack_frame)
-            };
-          Step({
-            expr,
-            side_effects,
-            kind: typ_fun_ap(utpat),
-            is_value: false,
-            at: None,
-          });
+          body_step(
+            typ_fun_ap(utpat),
+            closure_env,
+            substituted,
+            [RecordStackFrame(name, None, get_fn_def_id_from_expr(d'))],
+          );
         };
       };
     | DeferredAp(d1, ds) =>
@@ -1150,28 +1127,21 @@ module Transition = (EV: EV_MODE) => {
                 Option.value(closure_env, ~default=Environment.empty),
                 added_env,
               );
-            let (expr, side_effects) =
-              under_env(
-                env'',
-                d3,
-                [
-                  RecordStackFrame(fn_name, Some(d2'), fn_def_id),
-                  /* Use pre-req_final `d2` so dirty propagation walks the
-                   * source tree's stable ids (cache entries live at those). */
-                  RecordPatMatch({
-                    pat: dp,
-                    rhs: d2,
-                    samples: matches.samples,
-                  }),
-                ],
-              );
-            Step({
-              expr,
-              side_effects,
-              kind: FunAp(step_vars(dp)),
-              is_value: false,
-              at: None,
-            });
+            body_step(
+              FunAp(step_vars(dp)),
+              Some(env''),
+              d3,
+              [
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                /* Use pre-req_final `d2` so dirty propagation walks the
+                 * source tree's stable ids (cache entries live at those). */
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
+              ],
+            );
           };
         | BuiltinFun(ident) =>
           if (String.equal(ident, "print")) {
@@ -1599,84 +1569,33 @@ module Transition = (EV: EV_MODE) => {
       );
       switch (next_rule(rules)) {
       | Some((dp, env', d2, samples)) =>
-        let (expr, side_effects) =
-          under_env(
-            Environment.add_bindings(env, env'),
-            d2,
-            /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
-             * propagation walks its stable source ids, which carry cache
-             * entries. */
-            [
-              RecordPatMatch({
-                pat: dp,
-                rhs: d1,
-                samples,
-              }),
-            ],
-          );
-        Step({
-          expr,
-          side_effects,
-          kind: CaseApply(step_vars(dp)),
-          is_value: false,
-          at: None,
-        });
+        body_step(
+          CaseApply(step_vars(dp)),
+          Some(Environment.add_bindings(env, env')),
+          d2,
+          /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
+           * propagation walks its stable source ids, which carry cache
+           * entries. */
+          [
+            RecordPatMatch({
+              pat: dp,
+              rhs: d1,
+              samples,
+            }),
+          ],
+        );
       | None =>
         let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
         Indet;
       };
     | Closure(_, body) =>
-      /* A closure is a finished form — `let.wrap_closure` only wraps values
-         and stuck results, while bodies evaluate under `SetEnv` instead.
-         Functions are values; everything else that needed a closure (holes,
-         stuck `if`/`case`/`let`/`and`/`or`, stuck propositions, stuck
-         modules) is stuck. */
       let. _ = otherwise(env, d);
       switch (DHExp.term_of(body)) {
       | Fun(_)
       | TypFun(_) => Value
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Tuple(_)
-      | LabelLit(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | Let(_)
-      | Theorem(_)
-      | Forall(_)
-      | FixF(_)
-      | TyAlias(_)
-      | Use(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Seq(_)
-      | Test(_)
-      | HintedTest(_)
-      | Filter(_)
-      | Closure(_)
-      | Parens(_)
-      | Projector(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | Match(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Module(_)
-      | ModuleExp(_) => Indet
+      /* Only functions and stuck forms need a closure at the end of a
+         step. The remaining forms keep their unevaluated parts in scope. */
+      | _ => Indet
       };
     | MultiHole(_) =>
       let. _ = otherwise(env, d);
@@ -1891,14 +1810,12 @@ module Transition = (EV: EV_MODE) => {
                  records that suffix at the first item in it. */
               switch (mode) {
               | `Environment =>
-                let (rest, side_effects) =
-                  under_env(env'', Mod.suffix(suffix), side_effects);
                 ModuleStep({
                   items: prefix',
-                  rest,
-                  side_effects,
+                  rest: Mod.suffix(suffix),
+                  side_effects: [SetEnv(env''), ...side_effects],
                   kind,
-                });
+                })
               | `Substitution =>
                 Step({
                   expr:

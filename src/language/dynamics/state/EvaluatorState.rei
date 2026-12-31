@@ -43,7 +43,7 @@ let update:
     DHExp.t,
     list(effect)
   ) =>
-  (CallStack.t, t);
+  (CallStack.t, t, Environment.t(Exp.t));
 let update_reuse_map_after_effects:
   (
     ~rhs_reused: Util.Id.t => bool,

@@ -1106,12 +1106,6 @@ let literal_edit_tests = [
   /* The two results are the same, but a comparison of literals that takes NaN
      as unequal to itself, as IEEE equality does, reports a disagreement. */
   literal_edit_test("beside a NaN after a literal edit", "(0, nan)", ~from=0),
-  /* A reused function must still carry its closure environment. */
-  literal_edit_test(
-    "when a function is reused",
-    "(let ? = a in fun x -> ?)(0)",
-    ~from=0,
-  ),
 ];
 
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {

@@ -1283,9 +1283,7 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
-    /* A type application passes the closure's environment via SetEnv rather
-       than wrapping the body in a Closure, so assign_name_if_none reaches
-       the specialized function. */
+    /* Specialization names the function before it takes its environment. */
     test_case(
       "type application keeps the specialized function name",
       `Quick,
