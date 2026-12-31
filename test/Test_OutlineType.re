@@ -317,9 +317,53 @@ let sibling_definition = () => {
   );
 };
 
+/* A wide type starts on one line in a projector. Opening it gives a
+   page of members, with the same rows after closing and opening again. */
+let projector_page = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let ty = signature(160);
+  let id = Id.mk();
+  let globals = {
+    ...Test_ContextInspector.globals,
+    inject_global:
+      fun
+      | Redraw => Ui_effect.Ignore
+      | _ => fail("a fold only requests a redraw"),
+  };
+  let draw = () =>
+    Web.CodeViewable.view_typ(
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~settings,
+      ~outline=Probe(id),
+      ty,
+    )
+    |> H.unsafe_convert_exn;
+  let read = () =>
+    H.select(draw(), ~selector=".fold-row")
+    |> List.map(~f=Test_ContextInspector.text);
+  let click = () => Test_ProbeDrawer.click_fold(draw(), "");
+  let first = read();
+  check(list(string), "starts closed", ["{…}"], first);
+  click();
+  let page = read();
+  check(
+    bool,
+    "first member",
+    true,
+    List.exists(page, ~f=String.is_prefix(~prefix="let x0")),
+  );
+  check(int, "one count", 1, Test_ProbeDrawer.count(draw(), ".more"));
+  click();
+  check(list(string), "one row", first, read());
+  click();
+  check(list(string), "same page", page, read());
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case("projector_page", `Quick, projector_page),
     test_case("sibling_definition", `Quick, sibling_definition),
     test_case("name_in_a_row", `Quick, name_in_a_row),
     test_case("declaration_name", `Quick, declaration_name),
