@@ -215,6 +215,8 @@ module OfForms = {
           [|"01"|],
         ])
       | Drv(Typ) => Array.append(atoms(sort), [|"1"|])
+      /* The extra words exercise integer and unit spellings and a float
+         in expression position. Every sort starts from its own atoms. */
       | _ => atoms(sort)
       };
     let word =
