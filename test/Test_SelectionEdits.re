@@ -245,6 +245,55 @@ let delete_suffix =
     },
   );
 
+let select_digit = (z, col, d) => {
+  let point: Util.Point.t = {row: 0, col};
+  Test_Editing.perform(z, [
+    Select(All), Probe(ToggleManual), Move(Point(point, None)),
+    Select(Resize(Local(d, ByChar))),
+  ]);
+};
+
+/* Editing part of a probed number keeps the probe on the remaining number. */
+let keeps_probe = ((n, left)) => {
+  let z = select_digit(AtOnce.zipper(string_of_int(11 + n)), 1, left ? Left : Right);
+  let id = Piece.id(List.hd_exn(Zipper.zip(z)));
+  let probed = z =>
+    Zipper.has_manual(z, id)
+    && Id.equal(Piece.id(List.hd_exn(Zipper.zip(z))), id);
+  !Selection.is_empty(z.selection)
+  && Zipper.has_char_selection(z)
+  && probed(z)
+  && List.for_all(
+       [
+         (Action.Cut, ""),
+         (Destruct(Local(Left, ByChar)), ""),
+         (Insert("3"), "3"),
+         (Paste("4"), "4"),
+       ],
+       ~f=((a, replacement)) => {
+         let after = Test_Editing.perform(z, [a]);
+         let kept = without_selection(z);
+         let expected = left ? replacement ++ kept : kept ++ replacement;
+         probed(after)
+         && String.equal(text(after), expected)
+         || QCheck.Test.fail_reportf(
+              "keeps_probe: %s gave %S",
+              Action.show(a),
+              text(after),
+            );
+       },
+     );
+};
+
+let probe_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=20,
+    "keeps_probe",
+    QCheck.pair(QCheck.int_bound(88), QCheck.bool),
+    keeps_probe,
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -254,7 +303,7 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
-    ...law,
+    ...probe_law @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>

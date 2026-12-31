@@ -517,6 +517,14 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
     };
   };
 
+/* Only a single-shard tile can give its id to a replacement without
+   leaving a partner elsewhere with the same id. */
+let monotile_id = (piece: option(Piece.t)) =>
+  switch (piece) {
+  | Some(Tile(t)) when Tile.arity(t) == 1 => Some(t.id)
+  | _ => None
+  };
+
 /* Normalize a char-level selection before destruction.
  * Splits partial boundary tokens and keeps the exterior (unselected)
  * portions, setting caret appropriately. Must be called explicitly
@@ -587,7 +595,10 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
+    let remainder_id = edge =>
+      Option.value_or_thunk(monotile_id(edge(content)), ~default=Id.mk);
+    let mk_remainder_piece = tok =>
+      typed_piece(~id=remainder_id(List.hd), tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
@@ -636,7 +647,7 @@ let normalize_char_selection = (z: t, ~root): t =>
           Option.to_list(right_remainder)
           |> List.map(~f=tok =>
                typed_piece(
-                 ~id=Id.mk(),
+                 ~id=remainder_id(List.last),
                  tok,
                  {
                    ...z,
@@ -985,13 +996,7 @@ let delete = (d: Direction.t, z: t): option(t) =>
   z |> select(d) |> Option.map(~f=destroy_selection);
 
 let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
-  switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Tile({ id, _ } as t)), _) when d == Left && Tile.arity(t) == 1 =>
-    Some(id)
-  | (_, Some(Tile({ id, _ } as t))) when d == Right && Tile.arity(t) == 1 =>
-    Some(id)
-  | _ => None
-  };
+  monotile_id(Siblings.neighbor(d, z.relatives.siblings));
 
 let adjacent_monotile_or_new_id = (d, z) =>
   Option.value_or_thunk(adjacent_monotile_id(d, z), ~default=Id.mk);
