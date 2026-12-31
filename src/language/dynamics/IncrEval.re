@@ -518,7 +518,7 @@ let selections = (): selections => {
         | Rows(_)
         | Unresolved => None
         };
-      | _ => None
+      | _ => None // Only a Var or Dot can prove a direct path.
       }
     );
   };
