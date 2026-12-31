@@ -444,8 +444,12 @@ module Update = {
       |> {
         let.calc elab = elab
         and.calc streaming_outbox = streaming_outbox;
+        /* ACK precedes all observations. Walking the program to
+           collect an empty outbox delays the first real results. */
         Option.map(streaming_outbox, ~f=streaming_outbox =>
-          StreamCollector.collect_stream_state(streaming_outbox, elab)
+          IncrEval.outbox_is_empty(streaming_outbox)
+            ? EvaluatorState.empty
+            : StreamCollector.collect_stream_state(streaming_outbox, elab)
         );
       };
 

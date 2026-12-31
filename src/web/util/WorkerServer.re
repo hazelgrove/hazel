@@ -164,90 +164,18 @@ module DirectEncoding: ENCODING = {
 /* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
  * recursing. The active encoding and the #2368 fix. */
 module MarshalEncoding: ENCODING = {
-  type request =
-    | Whole(string)
-    | Refresh(string, string);
+  type request = string;
   type response = string;
-  /* A foreign write changes the store, not the slide. Reuse the encoded
-     program while both immutable inputs are identical. Every message
-     remains self-contained, including after a worker restart. */
-  module E = Stdlib.Ephemeron.K1;
-  let last = ref(None);
-  let program = (expr, info) =>
-    switch (Option.bind(last^, ~f=e => E.query(e, info))) {
-    | Some((old, bytes)) when phys_equal(old, expr) => bytes
-    | _ =>
-      let bytes = Marshal.to_string((expr, info), []);
-      last := Some(E.make(info, (expr, bytes)));
-      bytes;
-    };
   let encode_request = (req: ClientMessage.t): request =>
-    switch (req) {
-    | Evaluate({
-        request_id,
-        batch:
-          [(key, { expr, eval_info_map, prev, foreign, store_refresh })],
-      })
-        when
-          phys_equal(prev, Language.IncrEval.empty)
-          && !List.is_empty(foreign) =>
-      Refresh(
-        program(expr, eval_info_map),
-        Marshal.to_string((request_id, key, foreign, store_refresh), []),
-      )
-    | _ => Whole(Marshal.to_string(req, []))
-    };
-  /* Repeated refreshes send the same program through structured clone.
-     Compare its bytes, including annotations and probe targets. Only the
-     immutable expression and EvalInfo are shared, never evaluation state. */
-  let decoded: ref(option((string, (Language.Exp.t, Language.EvalInfo.t)))) =
-    ref(None);
-  let decode_program = bytes =>
-    switch (decoded^) {
-    | Some((last_bytes, program)) when String.equal(last_bytes, bytes) => program
-    | Some(_)
-    | None =>
-      let program = Marshal.from_string(bytes, 0);
-      decoded := Some((bytes, program));
-      program;
-    };
+    Marshal.to_string(req, []);
   let decode_request = (w: request): ClientMessage.t =>
-    switch (w) {
-    | Whole(bytes) =>
-      decoded := None;
-      Marshal.from_string(bytes, 0);
-    | Refresh(bytes, update) =>
-      let (expr, eval_info_map) = decode_program(bytes);
-      let (request_id, key, foreign, store_refresh) =
-        Marshal.from_string(update, 0);
-      Evaluate({
-        request_id,
-        batch: [
-          (
-            key,
-            {
-              expr,
-              eval_info_map,
-              prev: Language.IncrEval.empty,
-              foreign,
-              store_refresh,
-            },
-          ),
-        ],
-      });
-    };
+    Marshal.from_string(w, 0);
   let encode_response = (resp: ServerMessage.t): response =>
     Marshal.to_string(resp, []);
   let decode_response = (w: response): ServerMessage.t =>
     Marshal.from_string(w, 0);
   let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(
-      switch (w) {
-      | Whole(bytes) => String.length(bytes)
-      | Refresh(bytes, update) =>
-        String.length(bytes) + String.length(update)
-      },
-    );
+    Core.Byte_units.of_bytes_int(String.length(w));
   let size_response = (w: response) =>
     Core.Byte_units.of_bytes_int(String.length(w));
 };
@@ -279,9 +207,68 @@ let module_of_encoding = (e: encoding): (module ENCODING) =>
   | Sexp => (module SexpEncoding)
   };
 
-/* The active encoding on the boundary (WorkerClient / on_request); swap to
- * change it. */
-module Active = MarshalEncoding;
+/* Requests to a given worker arrive in order. After a successful post
+   the two endpoints agree on the latest immutable program, even when a
+   newer request cancels its evaluation. Never reuse a previous answer. */
+module Active = {
+  type program = (int, Language.Exp.t, Language.EvalInfo.t);
+  let program = (req: Request.t) =>
+    switch (req.batch) {
+    | [(_, v)] => Some((req.request_id, v.expr, v.eval_info_map))
+    | _ => None
+    };
+  type request =
+    | Full(MarshalEncoding.request)
+    | Store(string);
+  type response = MarshalEncoding.response;
+  let encode_response = MarshalEncoding.encode_response;
+  let decode_response = MarshalEncoding.decode_response;
+  let size_response = MarshalEncoding.size_response;
+  let size_request = w =>
+    switch (w) {
+    | Full(bytes) => MarshalEncoding.size_request(bytes)
+    | Store(bytes) => Core.Byte_units.of_bytes_int(String.length(bytes))
+    };
+  let encode_request = (~previous=?, msg: ClientMessage.t) =>
+    switch (previous, msg) {
+    | (
+        Some((base, expr, info)),
+        Evaluate({ request_id, batch: [(key, v)] }),
+      )
+        when
+          v.store_refresh
+          && phys_equal(v.prev, Language.IncrEval.empty)
+          && phys_equal(v.expr, expr)
+          && phys_equal(v.eval_info_map, info) =>
+      Store(Marshal.to_string((base, request_id, key, v.foreign), []))
+    | _ => Full(MarshalEncoding.encode_request(msg))
+    };
+  let decode_request = (~previous=?, w): ClientMessage.t =>
+    switch (w) {
+    | Full(bytes) => MarshalEncoding.decode_request(bytes)
+    | Store(bytes) =>
+      let (base, request_id, key, foreign) = Marshal.from_string(bytes, 0);
+      switch (previous) {
+      | Some((id, expr, eval_info_map)) when id == base =>
+        Evaluate({
+          request_id,
+          batch: [
+            (
+              key,
+              {
+                expr,
+                eval_info_map,
+                prev: Language.IncrEval.empty,
+                foreign,
+                store_refresh: true,
+              },
+            ),
+          ],
+        })
+      | _ => failwith("worker refresh without its program")
+      };
+    };
+};
 
 let error_response = exn =>
   switch (exn) {
@@ -508,12 +495,36 @@ let flush_stream_update = (model, running: running, evaluation) => {
 let post_ack = (request: Request.t) =>
   post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
-/* Dom_html.window is unavailable in a worker, so go through the global
- * object for setTimeout. */
-let schedule_async = callback =>
-  ignore(
-    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
-  );
+/* Yield to the worker event loop so a newer request can cancel this
+   evaluation. Chaining zero-delay timers adds the browser's nested timer
+   delay to every slice. A port message is a task too, without that delay.
+   commit keeps at most one slice outstanding. */
+let schedule_async = {
+  let schedule =
+    lazy(
+      Js.Unsafe.pure_js_expr(
+        {|(function () {
+      if (typeof MessageChannel !== "function")
+        return function (resume) { setTimeout(resume, 0); };
+      var channel = new MessageChannel();
+      return function (resume) {
+        channel.port1.onmessage = function () {
+          channel.port1.onmessage = null;
+          resume();
+        };
+        channel.port2.postMessage(null);
+      };
+    })()|},
+      )
+    );
+  callback =>
+    ignore(
+      Js.Unsafe.fun_call(
+        Lazy.force(schedule),
+        [|Js.Unsafe.inject(Js.wrap_callback(callback))|],
+      ): Js.Unsafe.any,
+    );
+};
 
 /* Every foreign write invalidates reuse. A cheap rerun can build a
    megabyte-scale cache of closures even when the displayed result is tiny.
@@ -687,7 +698,9 @@ let install_message_handler = () => {
   };
 
   let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(request) = Active.decode_request(req);
+    let previous = Option.bind(model^.latest_request, ~f=Active.program);
+    let ClientMessage.Evaluate(request) =
+      Active.decode_request(~previous?, req);
     post_ack(request);
     eval_total := Core.Time_ns.Span.zero;
     commit({

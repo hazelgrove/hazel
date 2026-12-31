@@ -77,7 +77,18 @@ module DirectEncoding: ENCODING;
 module MarshalEncoding: ENCODING;
 module SexpEncoding: ENCODING;
 let module_of_encoding: encoding => (module ENCODING);
-module Active = MarshalEncoding;
+module Active: {
+  type request;
+  type response = MarshalEncoding.response;
+  type program;
+  let program: Request.t => option(program);
+  let encode_request: (~previous: program=?, ClientMessage.t) => request;
+  let decode_request: (~previous: program=?, request) => ClientMessage.t;
+  let size_request: request => Core.Byte_units.t;
+  let encode_response: ServerMessage.t => response;
+  let decode_response: response => ServerMessage.t;
+  let size_response: response => Core.Byte_units.t;
+};
 let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)

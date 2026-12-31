@@ -559,25 +559,39 @@ let test_store_progress = () =>
 
 let test_decoded_refresh = () =>
   test_case(
-    "Marshal reuses the decoded program but reads each new store",
+    "A worker receives only changed stores until a restart or edit",
     `Quick,
     () => {
-      module Wire = WorkerServer.MarshalEncoding;
+      module Wire = WorkerServer.Active;
       let saved = ForeignStore.snapshot();
-      let run = (value: WorkerServer.Request.value, rpm, expected) => {
+      let posted = ref(None);
+      let received = ref(None);
+      let run =
+          (~compact=false, value: WorkerServer.Request.value, rpm, expected) => {
         let value = {
           ...value,
+          store_refresh: true,
           foreign: [("rpm", IdTagged.FreshGrammar.Exp.int(rpm))],
         };
+        let request: WorkerServer.Request.t = {
+          request_id: rpm,
+          batch: [("tree", value)],
+        };
         let bytes =
-          Wire.encode_request(
-            Evaluate({
-              request_id: rpm,
-              batch: [("tree", value)],
-            }),
-          );
-        switch (Wire.decode_request(structured_clone(bytes))) {
-        | Evaluate({ batch: [(_, input)], _ }) =>
+          Wire.encode_request(~previous=?posted^, Evaluate(request));
+        let size = x => Core.Byte_units.bytes_int_exn(Wire.size_request(x));
+        check(
+          bool,
+          "smaller than a standalone request",
+          compact,
+          size(bytes) < size(Wire.encode_request(Evaluate(request))),
+        );
+        posted := Wire.program(request);
+        let message =
+          Wire.decode_request(~previous=?received^, structured_clone(bytes));
+        switch (message) {
+        | Evaluate({ batch: [(_, input)], _ } as decoded) =>
+          received := Wire.program(decoded);
           switch (WorkerServer.evaluate_sync(input)) {
           | Ok((answer, _)) =>
             check(
@@ -591,7 +605,7 @@ let test_decoded_refresh = () =>
             );
             input;
           | Error(_) => fail("evaluation failed")
-          }
+          };
         | Evaluate(_) => fail("expected one decoded input")
         };
       };
@@ -606,7 +620,7 @@ let test_decoded_refresh = () =>
                 ),
               );
             let first = run(value, 2, 3);
-            let next = run(value, 3, 4);
+            let next = run(~compact=true, value, 3, 4);
             check(
               bool,
               "same expression",
@@ -626,6 +640,10 @@ let test_decoded_refresh = () =>
                 ),
               );
             let changed = run(edit, 4, 6);
+            ignore(run(~compact=true, edit, 5, 7));
+            posted := None;
+            received := None;
+            ignore(run(edit, 6, 8));
             check(
               bool,
               "edited expression",

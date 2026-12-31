@@ -122,10 +122,16 @@ let with_latest = (request_id, f) =>
  *
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
+let posted_program = ref(None);
 let post_evaluate = (worker, request: Request.t) => {
-  let encoded = Active.encode_request(ClientMessage.Evaluate(request));
+  let encoded =
+    Active.encode_request(
+      ~previous=?posted_program^,
+      ClientMessage.Evaluate(request),
+    );
   EvalMetrics.record_sent(~request, ~encoded);
   worker##postMessage(encoded);
+  posted_program := Active.program(request);
 };
 
 let fail_latest = latest => {
@@ -185,6 +191,8 @@ let setup_worker_message_handler = worker => {
 let init_worker
     : unit => Js.t(Worker.worker(Active.request, Active.response)) =
     () => {
+  /* A replacement worker needs the full request, including on an ACK retry. */
+  posted_program := None;
   let worker = Worker.create(name);
   setup_worker_message_handler(worker);
   worker;
