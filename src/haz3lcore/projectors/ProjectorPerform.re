@@ -237,12 +237,8 @@ let model_at =
     : option(string) =>
   if (ProjectorCore.Kind.is_refractor(kind)) {
     let* id = List.nth(refractor_list(z), idx);
-    switch (List.Assoc.find(z.refractors.manuals, ~equal=Id.equal, id)) {
-    | Some(entry) => Some(entry.model)
-    | None =>
-      Id.Map.find(z.refractors.multis.ephemerals, id)
-      |> Option.map(~f=(entry: Refractors.entry) => entry.model)
-    };
+    let* entry = Refractors.entry_at(id, z.refractors);
+    ProjectorCore.Kind.equal(entry.kind, kind) ? Some(entry.model) : None;
   } else {
     let* id = List.nth(projector_list, idx);
     let* pr = Id.Map.find(projectors, id);
@@ -277,7 +273,8 @@ let go =
   let edit_target = (kind, idx) => {
     let* id = idx_to_id(kind, idx);
     if (ProjectorCore.Kind.is_refractor(kind)) {
-      Some(id);
+      let* current = Refractors.kind_at(id, z.refractors);
+      ProjectorCore.Kind.equal(current, kind) ? Some(id) : None;
     } else {
       switch (TermData.root_piece(id, term_data)) {
       | Some(Projector(p)) when ProjectorCore.Kind.equal(p.kind, kind) =>
