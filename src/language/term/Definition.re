@@ -990,7 +990,9 @@ and as_argument = (~expanded, s, p: path) =>
         }
       | None => p
       };
-    | _ => p
+    /* Only a product head expands into per-entry argument paths. */
+    | Some(_)
+    | None => p
     }
   )
 and arguments
@@ -1024,13 +1026,15 @@ and arguments
             Option.both(project, label)
             |> Option.map(~f=((f, outer), inner) => f([outer, ...inner]));
           arguments(s, ~leaf, ~tuple, ~project=?inner_project, entries, part);
+        /* Only a product head has tuple entries to expand. */
         | _ => None
         }
-      | _ => None
+      | (None, Members(_) | Result(_) | Elements(_) | Nothing) => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(label, ~f=name => f([name]))
-    | _ => found
+    | (Some(_), _)
+    | (None, None) => found
     };
   };
   Option.all(List.mapi(entries, ~f=entry))
@@ -1252,9 +1256,11 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* Only a product head has tuple entries to expand. */
     | _ => None
     };
-  | _ => k.at
+  | (Some(_), _)
+  | (None, Members(_) | Result(_) | Elements(_) | Nothing) => k.at
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);

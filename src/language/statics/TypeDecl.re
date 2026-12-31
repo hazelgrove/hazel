@@ -223,6 +223,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Only parens and projectors wrap an argument before lifting or rewriting. */
   | _ =>
     let lift =
       switch (
@@ -234,6 +235,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* Any other argument form is inspected via its synthesized value type. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
@@ -255,7 +257,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | (None, _) => None
       };
     switch (lift) {
     | Some((name, ty)) =>
@@ -288,6 +290,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* Only products and integer literals rewrite against the parameter type. */
       | _ => x
       }
     };
