@@ -124,7 +124,16 @@ let apply =
   let model' =
     CrashHandling.Update.calculate(
       ~schedule_action,
-      ~is_edited=updated.is_edit,
+      /* A bundled sample was already checked before the first render.
+         Start still enables dynamics and arms autosave for the new slide. */
+      ~is_edited=
+        updated.is_edit
+        && (
+          switch (action) {
+          | Start => Option.is_none(ScratchSample.current())
+          | _ => true
+          }
+        ),
       ~dynamics=true,
       model,
       updated.model,
@@ -445,6 +454,11 @@ let boot = (): unit =>
          screen from the same cache; this validates it and fills a miss. */
       ConfigurationMode.apply_theme_at_startup();
       let model = CrashHandling.Model.load();
+      /* A sample arrives as a complete program. Avoid laying out its
+         provisional editor and then discarding it after the typing delay. */
+      if (Option.is_some(ScratchSample.current())) {
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+      };
       let default_model =
         CrashHandling.Update.calculate(
           ~schedule_action=_ => (),

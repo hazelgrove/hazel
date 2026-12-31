@@ -386,6 +386,7 @@ module Persist = {
 
   let load_all =
       (
+        ~hydrate=true,
         prefix: string,
         ~settings,
         ~default_names: list(string),
@@ -403,7 +404,7 @@ module Persist = {
         List.mapi(
           ~f=
             (i, name) =>
-              i == current
+              hydrate && i == current
                 ? load_scratchpad(~settings, prefix, name)
                 : Scratchpad.dormant_code(name),
           names,

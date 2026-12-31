@@ -141,7 +141,13 @@ module Store = {
 
   let load_scratch = (~settings) => {
     let (default_current, default_names) = scratch_defaults();
+    /* A linked slide becomes current immediately. Keep the previous
+       slide dormant until the user actually selects it. */
+    let linked =
+      Option.is_some(ScratchSample.current())
+      || Option.is_some(JsUtil.QueryParams.get_param("share"));
     ScratchMode.Persist.load_all(
+      ~hydrate=!linked,
       "scratch",
       ~settings,
       ~default_names,

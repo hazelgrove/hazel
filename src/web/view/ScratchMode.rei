@@ -65,6 +65,7 @@ module Persist: {
   let load_scratchpad: (~settings: 'a, string, string) => Scratchpad.t;
   let load_all:
     (
+      ~hydrate: bool=?,
       string,
       ~settings: 'a,
       ~default_names: list(string),

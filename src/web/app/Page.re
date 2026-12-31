@@ -564,6 +564,12 @@ module Update = {
               ? model.globals.settings.core
               : {
                 ...model.globals.settings.core,
+                /* The sample is checked before Start. Keep the real
+                   elaboration for the first worker request. */
+                elaborate:
+                  model.globals.settings.core.elaborate
+                  || model.globals.settings.core.dynamics
+                  && Option.is_some(ScratchSample.current()),
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,

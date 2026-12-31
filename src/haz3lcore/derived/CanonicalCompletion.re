@@ -2738,8 +2738,31 @@ let derive_insertions =
    owe (Grout.t) are not in it yet, so a hole that the completion does without
    does not give them back here, as it does when the completion is committed
    (materialize_all, materialize_one). */
-let complete_virtually = (seg: Segment.t): completion_result =>
-  complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
+/* Semantics and decoration ask for the same completion at startup.
+   Share only the proof that nothing changed. A real completion can
+   allocate fresh shard IDs and must be computed for its own caller. */
+let complete_virtually = {
+  let unchanged = ref(None);
+  (seg: Segment.t) => (
+    switch (unchanged^) {
+    | Some((previous, result)) when Poly.equal(previous, seg) => {
+        ...result,
+        completed_seg: seg,
+      }
+    | _ =>
+      let result =
+        complete_segment_deep(
+          ~sort=Sort.Exp,
+          Segment.without_owed_spaces(seg),
+        );
+      if (List.is_empty(result.shard_records)
+          && Poly.equal(seg, result.completed_seg)) {
+        unchanged := Some((seg, result));
+      };
+      result;
+    }: completion_result
+  );
+};
 
 let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
   let result = complete_virtually(seg);

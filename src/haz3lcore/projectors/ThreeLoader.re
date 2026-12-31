@@ -97,4 +97,21 @@ let install = (~on_mount, mount) => {
       };
     };
   Js.Unsafe.set(global, "hazelLoadSurface", Js.wrap_callback(request));
+  /* Only this bundled sample is known to need Three. Overlap its download
+     with parsing. A failed preload is retried by the normal mount path. */
+  if (Option.equal(
+        String.equal,
+        Util.JsUtil.QueryParams.get_param("sample"),
+        Some("tree"),
+      )
+      && Option.is_none(Util.JsUtil.QueryParams.get_param("share"))) {
+    let preload = request(text("Three"), js(1));
+    ignore(
+      Js.Unsafe.meth_call(
+        preload,
+        "catch",
+        [|js(Js.wrap_callback(_ => ()))|],
+      ): Js.Unsafe.any,
+    );
+  };
 };
