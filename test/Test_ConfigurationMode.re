@@ -721,10 +721,23 @@ let title_follows_chat = (ct, id, title, after) => {
 let only_title = (ct, id, before: CM.Model.t, after: CM.Model.t) => {
   let old = CM.Model.get_slide(ct, before).agent.chat_system;
   let now = CM.Model.get_slide(ct, after).agent.chat_system;
-  let others = map => Id.Map.remove(map, id);
+  let previous = Web.ChatSystem.Utils.find_chat(id, old);
+  let changed = Web.ChatSystem.Utils.find_chat(id, now);
   before.current == after.current
   && Id.equal(old.current, now.current)
-  && Id.Map.equal(Poly.equal, others(old.chat_map), others(now.chat_map))
+  && Poly.equal(old.ui, now.ui)
+  && Id.Map.equal(
+       Poly.equal,
+       old.chat_map,
+       Id.Map.set(
+         now.chat_map,
+         ~key=id,
+         ~data={
+           ...changed,
+           title: previous.title,
+         },
+       ),
+     )
   && List.for_all(
        before.configs,
        ~f=((kind, slide)) => {

@@ -1396,11 +1396,127 @@ let undo_config_chat =
     check(int, "undone chat stays gone", 1, count(reopened));
   });
 
+/* Both directions must give a pending hidden program a worker again. */
+let restore_pending =
+  with_clean_store(() => {
+    WorkerClient.cancel();
+    let m = ref(open_in(Scratch));
+    let asker = panel(m^);
+    let rec send = a =>
+      m :=
+        History.Update.update(
+          ~import_log=_ => (),
+          ~get_log_and=_ => (),
+          ~schedule_action=send,
+          a,
+          m^,
+        ).
+          model;
+    send(Editors(Scratch(AddSlide)));
+    let load = text => {
+      let segment =
+        Haz3lcore.Parser.to_zipper(~root=Exp, text)
+        |> Option.value_exn
+        |> Haz3lcore.Zipper.zip;
+      send(Editors(asker.action(LoadSegmentIntoEditor(segment))));
+    };
+    load("test true end");
+    load("1 + 2");
+    let finish = (step, expected) => {
+      send(step);
+      Test_ScratchAgent.finish_worker();
+      switch (List.hd_exn(scratchpads(m^).scratchpads).kind) {
+      | Code({ editor, _ }) =>
+        check(
+          option(int),
+          "restored test count",
+          Some(expected),
+          Option.map(EvalResult.Model.test_results(editor.result), ~f=r =>
+            r.total
+          ),
+        )
+      | Drv(_) => fail("expected code")
+      };
+    };
+    finish(undo, 1);
+    finish(redo, 0);
+  });
+
+let busy_undo =
+  with_clean_store(() => {
+    let initial = open_in(Scratch);
+    let config = Test_ConfigurationMode.config_model();
+    let seq = AgentFlight.fresh();
+    let config = {
+      ...config,
+      configs:
+        List.map(config.configs, ~f=((ct, s: ConfigurationMode.Model.slide)) =>
+          switch (ct) {
+          | ColorScheme => (
+              ct,
+              {
+                ...s,
+                agent: Test_AgentControlFlow.with_busy_main(~seq, s.agent),
+              },
+            )
+          | Shortcuts => (ct, s)
+          }
+        ),
+    };
+    let start = {
+      ...initial,
+      current: {
+        ...initial.current,
+        editors: Config(config),
+      },
+    };
+    let owner = panel(start);
+    let id = owner.agent.chat_system.current;
+    AgentFlight.register(seq, { abort: () => () });
+    let away = run(start, switch_mode(Scratch));
+    Exn.protect(
+      ~finally=() => AgentFlight.finish(seq),
+      ~f=
+        () => {
+          let live = run(away, undo);
+          check(
+            bool,
+            "still awaiting a live stream",
+            true,
+            Option.is_some(panel(live).agent.awaiting_response),
+          );
+        },
+    );
+    let reply = Test_AgentControlFlow.mk_reply(~content="finished", []);
+    let late =
+      Editors.Update.Configuration(
+        AgentAction(ColorScheme, HandleLLMResponse(reply, id, seq, 1)),
+      );
+    let restored = run_all(away, [Editors(late), undo]);
+    let next =
+      run(
+        restored,
+        Editors(
+          panel(restored).action(
+            SendMessage(Message.Utils.mk_user_message("next"), id),
+          ),
+        ),
+      );
+    check(
+      bool,
+      "dispatch after undo",
+      true,
+      Option.is_some(panel(next).agent.pending_dispatch_send),
+    );
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("restore pending hidden evaluation", restore_pending),
+    quick("restore a finished request", busy_undo),
     quick("undo chat before first opening a setting", undo_config_chat),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

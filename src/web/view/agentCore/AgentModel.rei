@@ -26,7 +26,7 @@ module Model: {
     compaction_llm_seq: int,
     pending_ignore_main_reply_seq: option(int),
     pending_ignore_compaction_reply_seq: option(int),
-    pending_dispatch_send: option(Haz3lcore.Id.t),
+    pending_dispatch_send: option((Haz3lcore.Id.t, Haz3lcore.Id.t)),
     pending_assistant_content: string,
     pending_assistant_reasoning: string,
   };

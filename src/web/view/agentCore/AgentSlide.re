@@ -72,3 +72,41 @@ let update =
     );
   finish(~settings, ~background, ~calculate, agent, slide, updated);
 };
+
+/* A later edit may have superseded this snapshot's request. Recalculate
+   only work that actually started, leaving unopened editors alone. */
+let restore = (~settings: Settings.t, ~calculate, slide: t) => {
+  let agent = AgentFlight.restore(slide.agent);
+  let slide =
+    phys_equal(agent, slide.agent)
+      ? slide
+      : {
+        ...slide,
+        agent,
+      };
+  let { editor, _ } = slide;
+  let result = editor.result;
+  switch (result.cached_settings) {
+  | Calculated({ dynamics: true, _ })
+      when EvalResult.Model.eval_is_pending(result) =>
+    let editor =
+      calculate(
+        ~settings=settings.core,
+        ~autoprobe_mode=settings.autoprobe_mode,
+        ~is_edited=false,
+        {
+          ...editor,
+          result: {
+            ...result,
+            cached_settings: Pending,
+          },
+        },
+      );
+    {
+      ...slide,
+      editor,
+    };
+  | Calculated(_)
+  | Pending => slide
+  };
+};

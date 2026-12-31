@@ -38,10 +38,25 @@ module Update = {
   open Updated;
 
   /* Undo and redo replace the page without Editors.Update.update. */
-  let restore = (~from: Model.state, state: Model.state): Model.state => {
+  let restore =
+      (~schedule_action, ~from: Model.state, state: Model.state): Model.state => {
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
+    let editors =
+      Editors.Update.restore(
+        ~settings=state.globals.settings,
+        ~schedule_action=a => schedule_action(Page.Update.Editors(a)),
+        state.editors,
+      );
+    Page.Model.keep_environment(
+      ~from,
+      phys_equal(editors, state.editors)
+        ? state
+        : {
+          ...state,
+          editors,
+        },
+    );
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -69,7 +84,8 @@ module Update = {
         {
           ...x,
           model: {
-            current: restore(~from=model.current, x.model.state),
+            current:
+              restore(~schedule_action, ~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack: [
               {
@@ -95,7 +111,8 @@ module Update = {
         {
           ...x,
           model: {
-            current: restore(~from=model.current, x.model.state),
+            current:
+              restore(~schedule_action, ~from=model.current, x.model.state),
             undo_stack: [
               {
                 ...x,

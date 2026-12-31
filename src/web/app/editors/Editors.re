@@ -428,6 +428,39 @@ module Update = {
     updated;
   };
 
+  let restore = (~settings, ~schedule_action, model) => {
+    /* Preserve the snapshot itself when none of its slides needed work. */
+    let scratch = (wrap, m) => {
+      let next =
+        ScratchMode.Update.restore(
+          ~settings,
+          ~schedule_action=a => schedule_action(Scratch(a)),
+          m,
+        );
+      List.equal(phys_equal, m.scratchpads, next.scratchpads)
+        ? model : wrap(next);
+    };
+    switch (model) {
+    | Model.Scratch(m) => scratch(x => Model.Scratch(x), m)
+    | Model.Documentation(m) => scratch(x => Model.Documentation(x), m)
+    | Model.Config(m) =>
+      let next =
+        ConfigurationMode.Update.restore(
+          ~settings,
+          ~schedule_action=a => schedule_action(Configuration(a)),
+          m,
+        );
+      List.equal(
+        ((_, a), (_, b)) => phys_equal(a, b),
+        m.configs,
+        next.configs,
+      )
+        ? model : Model.Config(next);
+    | Model.Tutorial(_)
+    | Model.Exercises(_) => model
+    };
+  };
+
   let calculate =
       (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
     switch (model) {

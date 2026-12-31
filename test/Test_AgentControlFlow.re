@@ -367,7 +367,7 @@ let test_send_appends_user_message_before_dispatch = () => {
     bool,
     "dispatch pending for this chat",
     true,
-    after_phase1.pending_dispatch_send == Some(chat_id),
+    fst(Option.value_exn(after_phase1.pending_dispatch_send)) == chat_id,
   );
   check(
     bool,
@@ -375,7 +375,10 @@ let test_send_appends_user_message_before_dispatch = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id, 0),
+      Agent.Update.Action.DispatchSend(
+        snd(Option.value_exn(after_phase1.pending_dispatch_send)),
+        0,
+      ),
       ~equal=Poly.equal,
     ),
   );
@@ -709,7 +712,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
 
 let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
   ...agent,
-  pending_dispatch_send: Some(agent.chat_system.current),
+  pending_dispatch_send: Some((agent.chat_system.current, Id.mk())),
 };
 
 /* A dispatch arriving while evaluation is pending re-defers and keeps the
@@ -717,21 +720,17 @@ let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
 let test_eval_gate_waits_while_pending = () => {
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
+  let (_, token) = Option.value_exn(agent.pending_dispatch_send);
   let scheduled = ref([]);
   /* init editor's result is ResultPending(AwaitingWorkerAck) */
   let agent' =
-    run_update(
-      Agent.Update.Action.DispatchSend(chat_id, 0),
-      agent,
-      scheduled,
-    );
+    run_update(Agent.Update.Action.DispatchSend(token, 0), agent, scheduled);
   Agent.Update.max_eval_wait_attempts := 0;
   check(
     bool,
     "pending flag survives the wait",
     true,
-    agent'.pending_dispatch_send == Some(chat_id),
+    agent'.pending_dispatch_send == agent.pending_dispatch_send,
   );
   check(
     bool,
@@ -739,7 +738,7 @@ let test_eval_gate_waits_while_pending = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id, 1),
+      Agent.Update.Action.DispatchSend(token, 1),
       ~equal=Poly.equal,
     ),
   );
@@ -749,14 +748,10 @@ let test_eval_gate_waits_while_pending = () => {
 let test_eval_gate_gives_up_after_budget = () => {
   /* budget 0 = give up immediately even though eval is pending */
   let agent = with_pending_dispatch(Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
+  let (_, token) = Option.value_exn(agent.pending_dispatch_send);
   let scheduled = ref([]);
   let agent' =
-    run_update(
-      Agent.Update.Action.DispatchSend(chat_id, 0),
-      agent,
-      scheduled,
-    );
+    run_update(Agent.Update.Action.DispatchSend(token, 0), agent, scheduled);
   check(
     bool,
     "pending flag consumed",
@@ -773,7 +768,7 @@ let test_eval_gate_settled_dispatches = () => {
   CodeWithStatics.StaticsDebounce.force_on_next := false;
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
+  let (_, token) = Option.value_exn(agent.pending_dispatch_send);
   let ce = cell_editor();
   let ce = {
     ...ce,
@@ -785,7 +780,7 @@ let test_eval_gate_settled_dispatches = () => {
   let scheduled = ref([]);
   let agent' =
     run_update_with_editor(
-      Agent.Update.Action.DispatchSend(chat_id, 0),
+      Agent.Update.Action.DispatchSend(token, 0),
       agent,
       ce,
       scheduled,
@@ -838,6 +833,26 @@ let independent_waits = () => {
         Agent.Update.max_eval_wait_attempts := 1;
         let (agent, retry) = wait(first);
         ignore(wait(second));
+        let stopped = run_update(StopAgenticLoop, agent, ref([]));
+        let next = ref([]);
+        let replacement =
+          run_update(
+            SendMessage(
+              Message.Utils.mk_user_message("again"),
+              stopped.chat_system.current,
+            ),
+            stopped,
+            next,
+          );
+        let stale = ref([]);
+        let untouched = run_update(retry, replacement, stale);
+        check(
+          bool,
+          "cancelled timer cannot dispatch the replacement",
+          true,
+          phys_equal(untouched, replacement) && List.is_empty(stale^),
+        );
+        ignore(wait((untouched, List.hd_exn(next^))));
         let after = run_update(retry, agent, ref([]));
         check(
           bool,
@@ -846,6 +861,41 @@ let independent_waits = () => {
           Option.is_none(after.pending_dispatch_send),
         );
       },
+  );
+};
+
+/* Undo may retain a live timer but must never resurrect one after Stop. */
+let restore_timer = () => {
+  let original = Agent.Update.defer_dispatch_send^;
+  let fire = ref(() => fail("no timer"));
+  let scheduled = ref([]);
+  let agent = Agent.Utils.init();
+  let waiting =
+    Exn.protect(
+      ~finally=() => Agent.Update.defer_dispatch_send := original,
+      ~f=
+        () => {
+          Agent.Update.defer_dispatch_send := (f => fire := f);
+          AgentSend.defer_follow_up_llm(agent, agent.chat_system.current, a =>
+            scheduled := [a, ...scheduled^]
+          );
+        },
+    );
+  check(
+    bool,
+    "live timer",
+    true,
+    Option.is_some(AgentFlight.restore(waiting).pending_dispatch_send),
+  );
+  ignore(run_update(StopAgenticLoop, waiting, scheduled));
+  let restored = AgentFlight.restore(waiting);
+  fire^();
+  check(
+    bool,
+    "cancelled timer",
+    true,
+    Option.is_none(restored.pending_dispatch_send)
+    && List.is_empty(scheduled^),
   );
 };
 
@@ -861,7 +911,8 @@ let stop_after_tool = () => {
     bool,
     "dispatch scheduled",
     true,
-    waiting.pending_dispatch_send == Some(id) && scheduled^ != [],
+    fst(Option.value_exn(waiting.pending_dispatch_send)) == id
+    && scheduled^ != [],
   );
   let stopped = run_update(StopAgenticLoop, waiting, scheduled);
   check(
@@ -959,6 +1010,7 @@ let tests = [
     "AgentControlFlow",
     [
       test_case("separate evaluation waits", `Quick, independent_waits),
+      test_case("restore a timer after Stop", `Quick, restore_timer),
       test_case("stop after a tool edit", `Quick, stop_after_tool),
       test_case("separate streams", `Quick, stream_owners(~compact=false)),
       test_case(
