@@ -2397,6 +2397,17 @@ let projected_content_test = (~name, ~input, ~projected, ~expected) =>
   );
 
 let projected_content_tests = [
+  edit_case(
+    ~name="deleted first bar follows a projected scrutinee",
+    ~acts=Test_Editing.mk("case ^^slider(1) |¦ 2 => 3 end") @ [destruct_l],
+    ~expected="case ^^slider(1) | 2 => 3 end",
+  ),
+  projected_content_test(
+    ~name="a projected next line keeps the semicolon outside the test",
+    ~input="test 1 == 1 ;\n2",
+    ~projected="2",
+    ~expected="test 1 == 1end ;\n^^slider(2)",
+  ),
   projected_content_test(
     ~name="let missing equals drops before a projected definition",
     ~input="let x 1 in 2",
