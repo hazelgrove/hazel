@@ -40,56 +40,41 @@ let run_agent_action = (code: string, a: Action.Structural.t) => {
   );
 };
 
-/** Runs a no-path insert_before / insert_after (the InsertAtProgramBoundary
-    action). Before → prepend at program start; After → append at program end. */
-let run_insert_at_program_boundary =
-    (
-      code: string,
-      direction: Action.Structural.insert_target,
-      new_code: string,
-    ) => {
-  let z = mk_zipper(code);
-  let initial_info_map = mk_statics(z);
-  let z_at_boundary =
-    switch (direction) {
-    | Before => Move.to_start(z)
-    | After => Move.to_end(z)
-    };
-  let before_pieces =
-    LocalReformat.snapshot_pieces(
-      ~enabled=CoreSettings.on.auto_reindent,
-      z_at_boundary,
-    );
+/* Tool calls offer statics and request a refresh on the next editor update.
+   Keep both effects local to the simulated editor. */
+let with_tool_state = f => {
+  let refresh = Web.CodeWithStatics.StaticsDebounce.force_on_next;
+  let old = refresh^;
+  let offered = CachedStatics.offered^;
+  Exn.protect(
+    ~f,
+    ~finally=() => {
+      refresh := old;
+      CachedStatics.offered := offered;
+    },
+  );
+};
+
+/* Exercise the same boundary, parsing and error checks as the live tool. */
+let run_insert_at_program_boundary = (code, direction, new_code) => {
+  open Web;
+  let agent = Agent.Utils.init();
+  let editor =
+    CodeWithStatics.Model.mk(Editor.Model.mk(~root=Exp, mk_zipper(code)));
   switch (
-    CompositionGo.Local.PerformUtils.introduce(
-      ~fast=true,
-      ~keep_edge_ws=true,
-      z_at_boundary,
-      "\n" ++ new_code ++ "\n",
+    with_tool_state(() =>
+      AgentToolCallHandler.update(
+        ~settings=Settings.Model.init,
+        InsertAtProgramBoundary(direction, new_code),
+        agent,
+        editor,
+        agent.chat_system.current,
+      )
     )
   ) {
-  | Error(e) => Error(e)
-  | Ok(new_z) =>
-    let new_statics = mk_statics(new_z);
-    let old_errors = ErrorPrint.all(initial_info_map);
-    let new_errors = ErrorPrint.all(new_statics);
-    if (List.length(new_errors) > List.length(old_errors)) {
-      Error(
-        Action.Failure.Composition_action_failure(
-          "Static errors: " ++ String.concat(~sep=", ", new_errors),
-        ),
-      );
-    } else {
-      /* Mirror AgentToolCallHandler: boundary inserts normalize and
-         re-indent like the dispatch path. */
-      Ok(
-        CompositionGo.Local.PerformUtils.normalize_top_level(
-          ~before=z,
-          Materialize.all(new_z, ~root=Exp),
-        )
-        |> LocalReformat.go_region(~before_pieces),
-      );
-    };
+  | Ok((_, updated)) => Ok(updated.editor.state.zipper)
+  | Error(AgentResult.Failure.Info(msg)) =>
+    Error(Action.Failure.Composition_action_failure(msg))
   };
 };
 
