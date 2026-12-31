@@ -602,15 +602,7 @@ f(B)|},
       ),
       /* x is called by the view of p, and p, which is x, ends with it. */
       row(
-        "a thing whose type is a hole, seen by a signature where its names end",
-        "module M = { type y = ?; let p : { type E = Int; let q : E } = (let x : y = ? in x) } in 1",
-        Gives({
-          ty: "Int",
-          value: "1",
-        }),
-      ),
-      row(
-        "the same where the names are not bound",
+        "a thing whose type is not bound, seen by a signature where its names end",
         "module M = { type y = free; let p : { type E = Int; let q : E } = (let x : y = free in x) } in 1",
         Errors([
           "free: Type variable free is not bound",

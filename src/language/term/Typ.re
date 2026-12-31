@@ -5687,6 +5687,9 @@ let leave_scope =
       /* A simple alias ends with its name. A call can keep its spelling
          by replacing just the names that end, including in its views. */
       let ends = x => !keep(x) && has_ended(x);
+      let spelled = name =>
+        has_arguments_or_view(name) && changes(name)
+          ? spell_path(~at=inner, ~resolve=ends, inner, name) : name;
       let ty =
         map_names(
           ~paths=true,
@@ -5694,12 +5697,7 @@ let leave_scope =
             (name, _) =>
               has_arguments_or_view(name)
               || !List.exists(free_vars(name), ~f=ends),
-          ~f=
-            name =>
-              go(
-                has_arguments_or_view(name) && changes(name)
-                  ? spell_path(~at=inner, ~resolve=ends, inner, name) : name,
-              ),
+          ~f=name => go(spelled(name)),
           ty,
         );
       let written_out = (ty, definition) =>
@@ -5716,7 +5714,12 @@ let leave_scope =
                 ~paths=true,
                 ~keep=
                   (name, _) =>
-                    !List.mem(free_vars(name), x, ~equal=TyVar.equal),
+                    !
+                      List.mem(
+                        free_vars(spelled(name)),
+                        x,
+                        ~equal=TyVar.equal,
+                      ),
                 ~f=Fn.id,
                 canonical_path(inner, ty),
               )
