@@ -3323,7 +3323,9 @@ let virtual_segment = (source, landed) =>
         ~f=
           fun
           | Piece.Secondary(w) => Hash_set.mem(original, w.id)
-          | _ => true,
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => true,
       ),
       landed,
     )
