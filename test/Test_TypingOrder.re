@@ -5398,6 +5398,17 @@ let tests = [
       paste_examples,
       joined_names,
       Alcotest.test_case(
+        "the pasted let and the loose equals have distinct IDs",
+        `Quick,
+        () =>
+          ignore(
+            paste_preserves_tiles(
+              ~observe=() => (),
+              ("?=", Over(Pasted, 0, 0, "let[")),
+            ),
+          ),
+      ),
+      Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
         `Quick,
         () => {
