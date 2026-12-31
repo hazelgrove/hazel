@@ -94,7 +94,7 @@ module Shortcut: {
   let exp_of_binding: binding => Exp.t;
   let key_mod_of_exp: Exp.t => option(key_mod);
   let binding_of_exp: Exp.t => option(binding);
-  let mods_of: Util.Key.t => list(key_mod);
+  let binding_of_key: Util.Key.t => option(binding);
   let string_of_key_mod: key_mod => string;
   let string_of_chord: (list(key_mod), string) => string;
   let string_of_binding: binding => option(string);

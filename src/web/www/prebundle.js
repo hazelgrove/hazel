@@ -76,6 +76,10 @@ hotkeys.filter = event => {
   return flag;
   };
 
+// In a hotkeys-js pattern * is a wildcard, + and , are separators and
+// whitespace is stripped. Match those keys literally in the wildcard listener.
+const patternKey = /[*+,\s]$/;
+
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
 // `data` is set, which is on every render, and never releases it (#2586).
 // Unbinding is no way out: hotkeys-js keeps an empty record for each handler it
@@ -87,10 +91,9 @@ NinjaKeys.prototype.update = function (changedProperties) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
       this._boundKeys ??= new Set();
-      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias]);
-      // hotkeys-js runs wildcard listeners before matching by keyCode.
-      // When Option has a physical name, only that name may run an action.
-      if (this.data.optionChord) keys.push('*');
+      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias])
+        .map(key => patternKey.test(key) ? '*' : key);
+      if (this.data.mac) keys.push('*');
       for (const hotkey of keys) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
         this._boundKeys.add(hotkey);
@@ -100,14 +103,18 @@ NinjaKeys.prototype.update = function (changedProperties) {
           if (this.visible || handledShortcuts.has(event)) return;
           let chord = hotkey;
           if (hotkey === '*') {
-            if (!event.altKey) return;
-            chord = this.data.optionChord?.(event);
+            const option = this.data.mac && event.altKey;
+            if (!option && !patternKey.test(event.key)) return;
+            chord = this.data.characterChord(event);
             if (!chord) return;
-            handledShortcuts.add(event);
+            // The wildcard runs first. An Option character must never
+            // fall through to an unrelated keyCode on a different layout.
+            if (option) handledShortcuts.add(event);
           }
           for (const action of this._flatData) {
-            const matches = hotkey === '*' ? action.hotkey?.toLowerCase() === chord
-              : action.hotkey === chord || action.alias === chord;
+            const matches = action.hotkey === chord || (hotkey === '*'
+              ? action.hotkey?.toLowerCase() === chord
+              : action.alias === chord);
             if (!matches || !action.accepts(event)) continue;
             handledShortcuts.add(event);
             event.preventDefault();

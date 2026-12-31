@@ -33,29 +33,15 @@ let kbd_modifier_chunk: Action.chunkiness = BySmart;
 let typed = (key: string): option(Action.t) =>
   Unicode.length(key) == 1 ? Some(Insert(key)) : None;
 
-let is_configured_option_shortcut =
-    (
-      ~overrides: list((string, option(string))),
-      ~shift: Key.held,
-      ~code: string,
-      key: string,
-    )
-    : bool => {
-  let mods =
-    switch (shift) {
-    | Down => [ShortcutAction.Alt, ShortcutAction.Shift]
-    | Up => [ShortcutAction.Alt]
-    };
-  /* Match the same physical key the recorder chose. The character may
-     belong to a different key on this layout. */
-  let name =
-    Option.value(Key.name_of_code(code), ~default=String.lowercase(key));
-  let chord = ShortcutAction.S.string_of_chord(mods, name);
-  List.exists(ShortcutAction.all, ~f=action =>
-    ShortcutAction.hotkey(~overrides, action)
-    |> Option.exists(~f=String.Caseless.equal(chord))
-  );
-};
+let is_configured_option_shortcut = (~overrides, key) =>
+  ShortcutAction.S.binding_of_key(key)
+  |> Option.bind(~f=ShortcutAction.S.string_of_binding)
+  |> Option.exists(~f=chord =>
+       List.exists(ShortcutAction.all, ~f=action =>
+         ShortcutAction.hotkey(~overrides, action)
+         |> Option.exists(~f=String.Caseless.equal(chord))
+       )
+     );
 
 /* Keys fixed in the code editor. One handled here never reaches the command
    palette's hotkeys, so an action whose key the user can rebind must not have
@@ -106,12 +92,7 @@ let handle_key_event =
     | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
     | _ =>
-      is_configured_option_shortcut(
-        ~overrides,
-        ~shift=Down,
-        ~code=k.code,
-        key,
-      )
+      is_configured_option_shortcut(~overrides, k)
         ? None : typed(key)
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
@@ -176,12 +157,7 @@ let handle_key_event =
          chord to a shortcut; Alt elsewhere is not */
       switch (sys) {
       | Mac =>
-        is_configured_option_shortcut(
-          ~overrides,
-          ~shift=Up,
-          ~code=k.code,
-          key,
-        )
+        is_configured_option_shortcut(~overrides, k)
           ? None : typed(key)
       | PC => None
       }

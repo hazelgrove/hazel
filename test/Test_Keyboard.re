@@ -288,12 +288,11 @@ let option_shortcuts_beat_typing = () => {
   );
 };
 
-/* Recording an Option shortcut in KeybindingProj on macOS must store the base
-   key name (e.g. "f", "space", "e") rather than the Option-composed character
-   ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
-let record_option =
+/* Capture a chord in the widget and read back the syntax it writes on blur. */
+let record_binding =
     (
       ~decode=A.S.string_of_binding,
+      ~alt=true,
       ~shift=false,
       ~cmd=false,
       ~ctrl=false,
@@ -394,7 +393,7 @@ let record_option =
       ("code", string(code)),
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
-      ("altKey", bool(true)),
+      ("altKey", bool(alt)),
       ("metaKey", bool(cmd)),
       ("getModifierState", no_alt_gr),
       ("stopPropagation", noop),
@@ -410,7 +409,7 @@ let record_option =
 };
 
 let keybinding_proj_records_mac_option_base_key = () => {
-  let record = record_option;
+  let record = record_binding;
   on(
     Mac,
     () => {
@@ -928,7 +927,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"Ω":90, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"Ω":90, "ƒ":70, "±":226, "*":56, "+":187, ",":188, Shift:16, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -1022,12 +1021,41 @@ let default_dispatch = () =>
     );
   });
 
+/* A literal shortcut runs exactly once on replay and never on a different key. */
+let recorded_literal_runs = (code, key) =>
+  on(
+    PC,
+    () => {
+      let binding =
+        record_binding(~ctrl=true, ~shift=true, ~alt=false, ~code, key);
+      let overrides = [(A.label(Fold), binding)];
+      let send = browser();
+      let (actions, ran) = page_actions();
+      let data = Web.NinjaKeys.data(~overrides, actions);
+      let press = press(~ctrl=true, ~shift=true);
+      List.iter(["Shift", "J"], ~f=other => {
+        dispatch(~prevented=false, ~overrides, ~event=press(other), send, data, other);
+        check(int, other ++ " runs nothing", 0, List.length(ran^));
+      });
+      reaches_action(
+        ~overrides,
+        ~event=press(~code, key),
+        send,
+        PC,
+        (actions, ran),
+        Fold,
+        Option.value_exn(binding),
+      );
+    },
+  );
+
+/* An Option character the editor yields to a recorded binding runs its command. */
 let recorded_option_runs = () =>
   on(
     Mac,
     () => {
       let try_key = (code, key) => {
-        let binding = record_option(~code, key);
+        let binding = record_binding(~code, key);
         let overrides = [(A.label(Fold), binding)];
         let event = press(~alt=true, ~code, key);
         reaches_action(
@@ -1042,6 +1070,8 @@ let recorded_option_runs = () =>
       };
       try_key("KeyF", {js|ƒ|js});
       try_key("KeyY", {js|Ω|js});
+      try_key("IntlBackslash", {js|±|js});
+      try_key("", {js|Ω|js});
     },
   );
 
@@ -1209,6 +1239,9 @@ let tests = [
         `Quick,
         recorded_option_runs,
       ),
+      test_case("literal *", `Quick, () => recorded_literal_runs("Digit8", "*")),
+      test_case("literal +", `Quick, () => recorded_literal_runs("Equal", "+")),
+      test_case("literal comma", `Quick, () => recorded_literal_runs("Comma", ",")),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),
@@ -1225,7 +1258,7 @@ let tests = [
             option(string),
             "PC Alt becomes Mac Control",
             Some("ctrl+f"),
-            record_option(
+            record_binding(
               ~decode=b => on(Mac, () => A.S.string_of_binding(b)),
               ~code="KeyF",
               "f",
