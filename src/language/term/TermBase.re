@@ -1088,21 +1088,6 @@ and TypMap: {
         ~f_any=continue,
         x,
       ) => {
-    let typ_map_term =
-      TypMap.map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat,
-        ~f_rul,
-        ~f_mod,
-        ~f_sig,
-        ~f_mpat,
-        ~f_hyp,
-        ~f_label,
-        ~f_eq,
-        ~f_any,
-      );
     let any_map_term =
       Any.map_term(
         ~f_exp,
@@ -1148,9 +1133,12 @@ and TypMap: {
         ~f_eq,
         ~f_any,
       );
+    /* The callbacks are fixed for the whole walk. Re-entering map_term
+       for each child would keep them all on the stack at every level. */
+    let rec typ_map_term = ty => f_typ(rec_call, ty)
     /* Apart, as the names of every case of a function are in its frame in JavaScript,
        and [rec_call] is on the stack once for each level of a type. */
-    let path_map_term =
+    and path_map_term =
         (term: term, path: Grammar.path_step(IdTagged.IdTag.t)): term =>
       switch (path) {
       | Select(t, kind, l) =>
@@ -1169,8 +1157,8 @@ and TypMap: {
             known: Known.map(~f=path => Some(typ_map_term(path)), known),
           }),
         )
-      };
-    let sig_map_term = (s: signature): term => {
+      }
+    and sig_map_term = (s: signature): term => {
       let item_map_term =
         Sig.map_term(
           ~f_exp,
@@ -1192,8 +1180,9 @@ and TypMap: {
         | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
         },
       );
-    };
-    let rec_call = (ty: t) => {
+    }
+    and rec_call = (ty: t) => {
+      incr(IdTagged.built);
       let node = Grammar.written(ty);
       let term = node.term;
       Grammar.typ({
@@ -1277,10 +1266,6 @@ and TypMap: {
           },
       });
     };
-    let rec_call = node => {
-      incr(IdTagged.built);
-      rec_call(node);
-    };
     /* Nothing given has anything to do here. Most maps are of expressions, and
        the types in those can be huge, with one object in many places. Even when
        a type holds an expression or signature, visit each type object once so
@@ -1320,7 +1305,7 @@ and TypMap: {
         );
       };
     } else {
-      f_typ(rec_call, x);
+      typ_map_term(x);
     };
   };
 }
@@ -2303,11 +2288,4 @@ module Typ = {
   let rep_id: t => Id.t = ty => IdTagged.rep_id(Grammar.written(ty));
 
   let fresh: term => t = term => Grammar.typ(IdTagged.fresh(term));
-  let map_written = (f, continue, ty) =>
-    Grammar.typ(
-      f(
-        node => Grammar.written(continue(Grammar.typ(node))),
-        Grammar.written(ty),
-      ),
-    );
 };

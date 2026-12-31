@@ -2689,11 +2689,12 @@ let qcheck_remembering_equality_agrees = {
         | `Paren => change(true, e => Exp.fresh(Parens(e)), continue, e)
         | _ => of_kind(`Exp, continue, e)
         };
+      let visit_typ = Grammar.map_written(of_kind(`Typ));
       let f_typ = (continue, t: Typ.t) =>
         switch (kind, Typ.written_term(t)) {
         /* One entry alone always has the plus. */
         | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
-        | _ => Typ.map_written(of_kind(`Typ), continue, t)
+        | _ => visit_typ(continue, t)
         };
       Exp.map_term(
         ~f_exp,

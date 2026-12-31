@@ -144,7 +144,7 @@ let is_in_place = (e: Exp.t): bool => {
           | _ => false,
         ),
       ~f_typ=
-        Typ.map_written(
+        Grammar.map_written(
           ask(
             fun
             | (Unknown(Hole(Invalid(text))): Typ.term) => is_no_token(text)

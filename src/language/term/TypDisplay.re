@@ -624,11 +624,12 @@ let show_vars_in_displayed =
       };
       continue(replaced);
     };
+    let visit = Grammar.map_written(f);
     let (ty, repeats) =
       map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=map_written(f),
+        ~f_typ=visit,
         ~f_tpat=f,
         ~f_rul=f,
         ~f_hyp=f,
@@ -640,7 +641,7 @@ let show_vars_in_displayed =
          of one is made of has no ids. */
       |> members_as_vars
       |> map_term(
-           ~f_typ=(go, t) => map_written(f, go, WrittenNames.projection(t)),
+           ~f_typ=(go, t) => visit(go, WrittenNames.projection(t)),
            ~f_label=f,
          )
       |> uniquify_ids;

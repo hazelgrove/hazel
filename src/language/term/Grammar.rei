@@ -289,6 +289,12 @@ and filter('a) = {
 let typ: Annotated.t(typ_term('a), 'a) => typ_t('a);
 let written: typ_t('a) => Annotated.t(typ_term('a), 'a);
 
+/* Adapt the callback once. Wrapping its continuation would cost stack
+   frames for every level of a nested type. */
+type mapper('a) = ('a => 'a, 'a) => 'a;
+let map_written:
+  mapper(Annotated.t(typ_term('a), 'a)) => mapper(typ_t('a));
+
 let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);

@@ -5767,7 +5767,7 @@ let iter_annotations =
       ~f_exp=f,
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
-      ~f_typ=TypWalk.once_in_term(Typ.map_written(f)),
+      ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,

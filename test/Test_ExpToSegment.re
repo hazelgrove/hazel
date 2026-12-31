@@ -207,7 +207,7 @@ let tests = (
         let fast =
           Exp.map_term(
             ~f_exp=copied,
-            ~f_typ=Language.Typ.map_written(copied),
+            ~f_typ=Language.Grammar.map_written(copied),
             e,
           );
         List.iter(

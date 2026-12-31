@@ -69,8 +69,10 @@ let all_ids_temp = {
   /* One object stays one object, wherever the type holds it, and whenever.
      VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
-  let f_typ = (continue, ty) =>
-    ObjectTable.find_or_add(table, ty, () => map_written(f, continue, ty));
+  let f_typ =
+    Grammar.map_written((continue, ty) =>
+      ObjectTable.find_or_add(table, ty, () => f(continue, ty))
+    );
   ty =>
     map_term(
       ~f_exp=f,
@@ -98,7 +100,7 @@ let replace_temp = {
     map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=TypWalk.once(map_written(f)),
+      ~f_typ=TypWalk.once(Grammar.map_written(f)),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
