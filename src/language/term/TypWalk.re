@@ -372,6 +372,7 @@ let free_vars_by =
     /* The root in M.T denotes a value. The arguments of a family
        and the declarations of a nested signature can depend on types. */
     | Path(Select(m, _, _)) when dependencies => of_types(path_types(m))
+    /* All other nodes delegate to the shared traversal, which determines their children. */
     | _ => of_types(types_only ? types_in(ty) : parts(ty))
     }
   and of_types = (tys: list(t)): list('x) =>
@@ -480,7 +481,8 @@ let free_vars_by =
             TyVar.of_written(label),
             name,
           ]
-        | _ => []
+        | Some(_)
+        | None => []
         }
       );
     List.fold_right(

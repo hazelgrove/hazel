@@ -532,6 +532,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
           | Path(Select(_)) when comes_back =>
             let folded = Typ.normalize(ctx, applied(called_));
             TypWalk.has_module_path(folded) ? definition : folded;
+          /* Only a selection has a receiver whose equations can replace this path. */
           | _ => definition
           };
         called(~written_out, ~definitions, scope, definition);
@@ -634,7 +635,8 @@ and closed_items =
         ~around=(scope, [name]),
         bind_type(~kind=Abstract, scope.ctx, d),
       )
-    | _ => scope
+    | (None, _)
+    | (Some({ root: ValueRoot(_), _ }), None) => scope
     };
   /* Values and equations naming an outer homonym use just the preceding
      scope. A later sibling can be printed by name only in a type equation. */
@@ -651,7 +653,13 @@ and closed_items =
               List.exists(Typ.mentioned_vars(ty), ~f=x =>
                 Ctx.TyVarMap.mem(siblings, x) && !Typ.is_bound(before.ctx, x)
               ) => inside
-        | _ => before
+        | SigType(_)
+        | SigLet(_)
+        | SigModule(_)
+        | SigHole(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => before
         };
       let shown =
         Sig.map_typ(

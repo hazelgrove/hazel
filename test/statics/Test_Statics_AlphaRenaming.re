@@ -590,6 +590,7 @@ let rec constructor_head: typ => typ =
   fun
   | TypAbs(_, t)
   | Rec(_, t) => constructor_head(t)
+  /* Stop at the first node outside the recursive and abstraction prefix. */
   | t => t;
 
 /* The constructor binders for [cs], as a sum's alias binds them. */
@@ -694,6 +695,7 @@ let definition = (~head, ~params=[], ~closed, counter, scope, fuel, rs): typ => 
     let matches = (name, ty: typ) =>
       switch (ty) {
       | Var(x) => String.equal(on(side, name), on(side, x))
+      /* Only a literal variable can repeat a binder. */
       | _ => false
       };
     switch (params, t) {
@@ -702,6 +704,7 @@ let definition = (~head, ~params=[], ~closed, counter, scope, fuel, rs): typ => 
       matches(head, fn)
       && List.length(params) == List.length(args)
       && List.for_all2_exn(params, args, ~f=matches)
+    /* Only a literal application can repeat a parameterized head. */
     | _ => false
     };
   };
@@ -944,6 +947,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
                     String.equal(x.left, b.names.left)
                   ) =>
               Arrow(t, Int)
+            /* Only a bare forward name at the head can introduce the undrawn sum here. */
             | _ => t
             };
           let cs = ctrs_of(scope_def, t);

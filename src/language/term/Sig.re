@@ -628,9 +628,10 @@ let read_in_order = (~recursive=(~busy as _, _) => None, items, ~f) => {
         | None => reading^ ? Missing : Lazy.force(m)
         }
       | ValueRoot(_) when pos >= before || reading^ => Missing
-      | _ => Lazy.force(m)
+      | TypeRoot(_)
+      | ValueRoot(_) => Lazy.force(m)
       }
-    | _ => Missing
+    | None => Missing
     };
   let each =
     List.mapi(

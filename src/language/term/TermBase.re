@@ -104,14 +104,26 @@ let module_equations = (items: list(mod_t)) =>
   List.filter_map(items, ~f=item =>
     switch (item.term) {
     | ModType(tp, def) => Some((tp, def))
-    | _ => None
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | ModVal(_) => None
     }
   );
 let signature_heads = (items: list(sig_t)) =>
   List.filter_map(items, ~f=item =>
     switch (item.term) {
     | SigType(tp, _) => Some(tp)
-    | _ => None
+    | SigLet(_)
+    | SigModule(_)
+    | SigHole(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
     }
   );
 
@@ -1555,12 +1567,19 @@ and TPat: {
   let explicit_nonrec = tp =>
     switch (unwrap_parens(tp).term) {
     | Nonrec(_) => true
-    | _ => false
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_)
+    | Parens(_) => false
     };
   let reexports = (tp, def) => {
     let names = (x, ty) =>
       switch (Typ.strip_wrappers(ty).term) {
       | Var(y) => String.equal(TyVar.written(x), TyVar.written(y))
+      /* A literal re-export requires the bare variable itself, even if another form denotes the same type. */
       | _ => false
       };
     switch (alias_head(tp), Typ.strip_wrappers(def).term) {
@@ -1569,6 +1588,7 @@ and TPat: {
       let args =
         switch (args.term) {
         | TypTuple(args) => args
+        /* Only TypTuple separates arguments. Every other type occupies one argument slot. */
         | _ => [args]
         };
       names(x, fn)
@@ -1581,6 +1601,7 @@ and TPat: {
       && List.for_all2_exn(params, args, ~f=(p, arg) =>
            Option.exists(tyvar_of_utpat(p), ~f=y => names(y, arg))
          );
+    /* With parameters only a literal application can repeat the head. */
     | _ => false
     };
   };

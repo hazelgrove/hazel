@@ -283,6 +283,7 @@ let through_sibling = t =>
       failf("splitting the binder changed %s", Typ.pretty_print(to_typ(t)));
     };
     split;
+  /* The split requires a recursive application. Reject all other inputs. */
   | _ => failwith("expected a recursive application")
   };
 

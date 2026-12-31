@@ -8650,7 +8650,13 @@ and resolved_utyp_to_info_map_once =
               | Abstract(_)
               | Missing => ctx
               }
-            | _ => Typ.bind_sig_item(ctx, item)
+            | (SigType(_), _)
+            | (
+                SigLet(_) | SigModule(_) | SigHole(_) | Invalid(_) | EmptyHole |
+                MultiHole(_),
+                _,
+              ) =>
+              Typ.bind_sig_item(ctx, item)
             }
           );
         (

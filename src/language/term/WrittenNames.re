@@ -113,7 +113,13 @@ let for_display = items => {
           ...item,
           term: SigType(TPat.temp(Nonrec(tp)), Some(ty)),
         }
-      | _ => item
+      | SigType(_)
+      | SigLet(_)
+      | SigModule(_)
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => item
       };
     },
     items,
@@ -522,7 +528,10 @@ let apart =
               term: Parens(p),
             }: TPat.t,
           );
-        | _ => (scope, scope, tp)
+        | Tuple(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => (scope, scope, tp)
         };
       head(tp);
     };

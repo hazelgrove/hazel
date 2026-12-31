@@ -26,6 +26,7 @@ let check = (source, expected) => {
       map,
       fun
       | Var("witness") => true
+      /* Only the occurrence of witness carries the type being compared. */
       | _ => false,
     );
   let ty =
@@ -113,7 +114,9 @@ let spellings = ({ order, family, grow, start, use }) => {
   let payload =
     switch (use) {
     | Wrong => "false"
-    | _ => "7"
+    | Fits
+    | Missing
+    | Redundant => "7"
     };
   let value =
     step(start, stop(second, grow ? "[" ++ payload ++ "]" : payload));
@@ -382,13 +385,7 @@ let examples = {
   let two = "{ type A = + X + Y(B); type B = + Z(A) }";
   let reversed = "{ type B = + Z(A); type A = + X + Y(B) }";
   let loop = (name, src) =>
-    single_mark_test(
-      name,
-      src,
-      fun
-      | TypEntryDependsOnItself(_) => true
-      | _ => false,
-    );
+    single_mark_test(name, src, Mark.is_typentrydependsonitself);
   [
     good(
       "The tree and the forest",
@@ -429,9 +426,7 @@ let examples = {
     single_mark_test(
       "The local T is the one Skel names (Skel.Stacks)",
       "type T = + A in {type Skel = T; type T = [Skel]; let x : T = [A]}",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     good(
       "Re-exporting a type does not rebind a constructor",
@@ -492,16 +487,12 @@ let examples = {
     single_mark_test(
       "A nonrec line cannot see a later name",
       "{type nonrec A = B; type B = Int}",
-      fun
-      | TypFreeTypeVariable("B") => true
-      | _ => false,
+      equal_mark(TypFreeTypeVariable("B")),
     ),
     single_mark_test(
       "A nonrec line cannot see itself",
       "type nonrec A = [A] in 1",
-      fun
-      | TypFreeTypeVariable("A") => true
-      | _ => false,
+      equal_mark(TypFreeTypeVariable("A")),
     ),
     loop("A return through a nonrec line", "{type A = B; type nonrec B = A}"),
     loop(
@@ -519,16 +510,12 @@ let examples = {
     single_mark_test(
       "Without a preceding type an identity is unbound",
       "{type T = T}",
-      fun
-      | TypFreeTypeVariable("T") => true
-      | _ => false,
+      equal_mark(TypFreeTypeVariable("T")),
     ),
     single_mark_test(
       "Without a preceding family an identity is unbound",
       "type T(a) = T(a) in 1",
-      fun
-      | TypFreeTypeVariable("T") => true
-      | _ => false,
+      equal_mark(TypFreeTypeVariable("T")),
     ),
     good(
       "The first binder reaches back and the last is exported",
@@ -561,9 +548,7 @@ let examples = {
     has_mark_test(
       "Permuted parameters make a recursive call",
       "type T(a,b)=Int in type T(a,b)=T(b,a) in ()",
-      fun
-      | TypOnlyItself(_) => true
-      | _ => false,
+      Mark.is_typonlyitself,
     ),
     good(
       "A folded argument still re-exports its family",
@@ -589,23 +574,17 @@ let examples = {
     single_mark_test(
       "A Boolean cannot inhabit the sibling's Int field",
       "module M={type A=B..x;type B=(x=Int,y=A);let x:A=true} in M.x+1",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     single_mark_test(
       "A sibling alias of a family needs its argument",
       "{type A=B;type B(a)=[A]}",
-      fun
-      | TypKindMismatch(_) => true
-      | _ => false,
+      Mark.is_typkindmismatch,
     ),
     single_mark_test(
       "A sibling alias accepts only the family's arity",
       "module M={type A=B;type B(a)=[A(a)];let x:A(Int,Int)=1} in if M.x then 0 else 1",
-      fun
-      | TypParamApplyArityMismatch(_) => true
-      | _ => false,
+      Mark.is_typparamapplyaritymismatch,
     ),
     test("Checking and naming choose the same first later T", () => {
       switch (
@@ -639,6 +618,7 @@ let examples = {
             check("checking", decl.peers);
           },
         );
+      /* Only a module supplies the items compared here. Any other parse must fail. */
       | _ => Alcotest.fail("expected a module")
       }
     }),
@@ -801,6 +781,7 @@ let examples = {
               QCheck_Util.show_core_exp(Exp.fresh(Module([item])))
             )
             |> List.sort(~compare=String.compare)
+          /* Only a module supplies the items compared here. Any other parse must fail. */
           | _ => Alcotest.fail("expected a module")
           };
         };
@@ -834,23 +815,17 @@ let examples = {
     single_mark_test(
       "The earlier type has its final meaning before the module",
       "{ type A = B; let x : A = false; module P = { type T = Int }; type B = P.T }",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     single_mark_test(
       "An intervening module may itself refer to an earlier type",
       "{ type A = B; let x : A = false; type C = Int; module P = {type T = C}; type B = P.T }",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     single_mark_test(
       "Forward chains through more than one earlier module",
       "{ type A = B; let x : A = false; type C = D; module P = {type T = C}; type B = P.T; module Q = {type T = Int}; type D = Q.T }",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     good(
       "A type beside a path creates no dependency on a module of its name",
@@ -871,9 +846,7 @@ let examples = {
     single_mark_test(
       "An occurrence of self beside a sibling",
       "module M = { type A = + X + Y(B); type B = + N + S(A, B) } in (Y(S(X, false)) : M.A)",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     good(
       "A chain of family aliases in a group",
@@ -882,9 +855,7 @@ let examples = {
     single_mark_test(
       "The kind of a family is known through several aliases",
       "module M = {type A = B; type B = C; type C = D; type D(a) = + End(a) + Next(A(a))} in (1 : M.A)",
-      fun
-      | TypKindMismatch(_) => true
-      | _ => false,
+      Mark.is_typkindmismatch,
     ),
     good(
       "A family alias within the group",
@@ -1032,9 +1003,7 @@ let tests = (
     Test_Statics_Modules.single_mark_test(
       "A forward alias of a hidden type is still abstract",
       "fun (m : {type A = T; type T; let x : A}) -> (m.x : Bool)",
-      fun
-      | ExpectationMismatch(_) => true
-      | _ => false,
+      Mark.is_expectationmismatch,
     ),
     Test_Statics_Modules.no_marks_test(
       "A recursive equation can refer to a later abstract type",

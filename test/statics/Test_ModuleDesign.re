@@ -3521,6 +3521,7 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             let t =
               switch (t) {
               | List(Named(x)) when String.equal(name, x) => Linked(x)
+              /* Only this self-reference needs the empty list witness. Preserve every other draw. */
               | _ => t
               };
             /* The signature's own types may name it. */

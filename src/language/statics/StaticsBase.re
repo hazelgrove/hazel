@@ -1490,7 +1490,26 @@ let module_depth = {
             )
         | Arrow(param, body) =>
           max(go(~argument=!argument, param), go(~argument, body))
-        | _ => deepest(TypWalk.parts(ty))
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Sum(_)
+        | Prod(_)
+        | Deferral
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | TypeMember(_) => deepest(TypWalk.parts(ty))
         };
       },
     );

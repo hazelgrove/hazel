@@ -1329,6 +1329,7 @@ let same_scope = declared => {
           )
         )
       )
+    /* Only a module supplies the items compared here. Any other parse must fail. */
     | _ => fail("expected a module")
     };
   let names = List.map(defs, ~f=fst);

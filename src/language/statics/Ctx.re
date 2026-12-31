@@ -885,7 +885,7 @@ let is_base_typ = (x: TyVar.t): bool =>
 let with_type_items = (ctx, names) =>
   switch (names) {
   | [] => ctx
-  | _ => {
+  | [_, ..._] => {
       ...ctx,
       type_items: names @ ctx.type_items,
     }

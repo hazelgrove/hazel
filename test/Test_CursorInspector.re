@@ -1805,6 +1805,7 @@ let tests = (
           find(infos, ~f=info =>
             switch (info) {
             | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
+            /* Only the alias use can witness the jump under test. */
             | _ => false
             }
           )
