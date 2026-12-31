@@ -26,6 +26,8 @@ let read_bindings = () => {
   let rec depth = (count, e: MenhirParser.AST.exp) =>
     switch (e) {
     | Let(_, _, body) => depth(count + 1, body)
+    /* This counts only consecutive Let nodes from the root.
+       Any other constructor ends that prefix. */
     | _ => count
     };
   check(int, "every definition", lines, depth(0, ast));
@@ -122,6 +124,7 @@ let members = () => {
   check(int, "all members check", 0, List.length(st.error_ids));
   switch (st.elaborated.term) {
   | Module(items) => check(int, "member count", lines, List.length(items))
+  /* Only a module can expose the member list being checked. */
   | _ => fail("expected a module")
   };
 };
@@ -542,6 +545,8 @@ let page = () => {
         Id.Map.mem(all_targets, Exp.rep_id(def)),
       );
       last(body);
+    /* The ancestor count below requires exactly the generated Let
+       prefix. Its first non-Let is the final probe target. */
     | _ => Exp.rep_id(e)
     };
   };
@@ -796,6 +801,8 @@ let closes_under_lets = e => {
   let expected =
     switch (close(shadow(F.Exp.int(7))).term) {
     | Fun(p, body, ty, name) => F.Exp.fn(p, in_function(body), ty, name)
+    /* Only a returned Fun has the parameter and body needed to
+       build the expected closure. */
     | _ => fail("expected a returned function")
     };
   Equality.syntactic.exp(
@@ -816,16 +823,40 @@ let preserves_type = e => {
   let same = Test_Statics_Prelude.typ_equal(expected);
   same(typ(m, e)) && same(typ(m, long));
 };
+/* Unused lets in a named function preserve the type of its application. */
+let preserves_call_type = e => {
+  let call = body =>
+    F.Exp.let_(
+      F.Pat.var("f"),
+      F.Exp.fn(F.Pat.asc(F.Pat.var("arg"), F.Typ.int()), body, None, None),
+      F.Exp.ap(Forward, F.Exp.var("f"), F.Exp.int(4)),
+    );
+  let typ = body => {
+    let program = call(body);
+    let (infos, _) = Statics.mk(CoreSettings.on, ctx, program);
+    (Statics.Map.lookup_exp(Exp.rep_id(program), infos) |> Option.value_exn).
+      elab_syn_ty;
+  };
+  Test_Statics_Prelude.typ_equal(typ(e), typ(in_function(e)));
+};
+
 let laws = (
   "Long scope",
   QuickAndSlow.law(
-    ~quick=1,
     ~count=10,
     ~parts=1,
-    "a shadowing definition sees the captured value under unused lets",
+    "unused lets inside a named function preserve the call type",
     programs,
-    closes_under_lets,
+    preserves_call_type,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=10,
+      ~parts=1,
+      "a shadowing definition sees the captured value under unused lets",
+      programs,
+      closes_under_lets,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=10,

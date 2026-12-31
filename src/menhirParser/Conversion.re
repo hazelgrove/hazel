@@ -337,7 +337,43 @@ module rec Exp: {
     | ModuleExp(_, _, body)
     | Filter(_, _, body)
     | Seq(_, body) => Some(body)
-    | _ => None
+    | ParenExp(_)
+    | Atom(_)
+    | Var(_)
+    | LivelitName(_)
+    | Constructor(_)
+    | ListExp(_)
+    | TupleExp(_)
+    | BinExp(_)
+    | UnOp(_)
+    | Fun(_)
+    | ForallExp(_)
+    | CaseExp(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | ApExp(_)
+    | PipelineExp(_)
+    | FixF(_)
+    | Asc(_)
+    | EmptyHole
+    | BinHole(_)
+    | BuiltinFun(_)
+    | Undefined
+    | Test(_)
+    | HintedTest(_)
+    | Deferral
+    | TypFun(_)
+    | Cons(_)
+    | ListConcat(_)
+    | If(_)
+    | InvalidExp(_)
+    | TypAp(_)
+    | DynamicErrorHole(_)
+    | IndicationExp(_)
+    | TupleExtension(_)
+    | Module(_) => None
     };
   let rec of_menhir_ast = (exp: AST.exp): IndicatedG.exp =>
     Language.Grammar.map_program(

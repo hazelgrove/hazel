@@ -4093,6 +4093,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     switch (e.term) {
     | Parens(body) when Option.is_some(Grammar.program_body(body)) =>
       Some(body)
+    /* Ordinary parentheses print their own contents. Only the protective
+       pair above adds a step to the body walk chosen by the grammar. */
     | _ => Grammar.program_body(e)
     };
   Grammar.map_program(~body_of, exp_to_pretty_node(~settings), exp);

@@ -795,11 +795,13 @@ let (replace_all_ids, replace_all_ids_typ) = {
         )
       ) {
       | Exp(e) => e
+      /* map_program rewrites children and ids within the supplied Exp tag. */
       | _ => assert(false)
       },
     ty =>
       switch (freshen(~f_typ=TypWalk.once(f), ~f_mod=f, ~f_sig=f, Typ(ty))) {
       | Typ(ty) => ty
+      /* map_program rewrites children and ids within the supplied Typ tag. */
       | _ => assert(false)
       },
   );
@@ -1074,7 +1076,48 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     switch (e.term) {
     | Let(p, def, _) => bind(p, def)
     | ModuleExp(mp, def, _) => bind(MPat.to_pat(mp), def)
-    | _ => None
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => None
     };
   }
   and ordinary = (bound: Binding.s, cont, e: t): t => {

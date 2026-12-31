@@ -224,6 +224,8 @@ let ids_under =
               ...e,
               term: (Module(items): Exp.term),
             });
+          /* Only Module stores separate suffix roots on its items.
+             For every other child the entry check above stops at its own id. */
           | _ => later(continue, e)
           };
         };

@@ -2736,6 +2736,7 @@ let qcheck_remembering_equality_agrees = {
           let changed = (e: Exp.t) =>
             switch (e.term) {
             | EmptyHole => IdTagged.FreshGrammar.Exp.int(~ann=e.annotation, 0)
+            /* Replacing any other constructor by EmptyHole changes its tag. */
             | _ => {
                 ...e,
                 term: EmptyHole,
@@ -2752,6 +2753,8 @@ let qcheck_remembering_equality_agrees = {
           change(true, with_other_plus(variants), continue, t)
         | (`Typ, _) when !List.mem(written, t.annotation, ~equal=phys_equal) =>
           continue(t)
+        /* Every written type has an annotation that a Typ edit can
+           change. Other edit kinds only visit the children here. */
         | _ => of_kind(`Typ, continue, t)
         };
       Exp.map_term(
@@ -2780,7 +2783,16 @@ let qcheck_remembering_equality_agrees = {
         QCheck.Test.fail_report(
           "the ascribed expression did not supply a required edit",
         )
-      | _ => None
+      | `Copy
+      | `Plus
+      | `Pat
+      | `TPat
+      | `Rul
+      | `Mod
+      | `Sig
+      | `MPat
+      | `Hyp
+      | `Label => None
       };
     };
   };
@@ -2831,6 +2843,8 @@ let qcheck_remembering_equality_agrees = {
         && (
           switch (kind) {
           | `Copy => plain.exp(e, version)
+          /* Only Copy is unchanged. Each other version is emitted only
+             when change_nth made an edit. */
           | _ => !plain.exp(e, version)
           }
         )

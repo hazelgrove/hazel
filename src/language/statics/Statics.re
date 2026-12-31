@@ -1736,6 +1736,7 @@ and uexp_to_info_map_core =
            settles. It also finds the uses free_vars does not count: a
            module's name is written as a constructor, and a derivation quotes
            names (any derivation counts, whatever it quotes). */
+        let (visit, finish) = Exp.pending_lines();
         let has_name = ref(false);
         let has_other_use = ref(false);
         let f_exp = (continue, e: Exp.t) => {
@@ -1747,7 +1748,7 @@ and uexp_to_info_map_core =
              forms there are. */
           | _ => ()
           };
-          has_other_use^ ? e : continue(e);
+          has_other_use^ ? e : visit(continue, e);
         };
         /* A path of types in the definition may start at a binder. */
         let f_typ = (continue, ty: Typ.t) => {
@@ -1777,6 +1778,7 @@ and uexp_to_info_map_core =
           continue(any);
         };
         ignore(Exp.map_term(~f_exp, ~f_typ, ~f_any, def));
+        finish();
         has_other_use^
         || has_name^
         && List.exists(Exp.free_vars(def), ~f=is_bound);
@@ -6073,7 +6075,43 @@ and uexp_to_info_map_core =
         cls: Exp(ModuleExp),
       };
       (info, expanded_elab, add_info(ids, InfoExp(info), m));
-    | _ => Trampoline.return(immediate())
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => Trampoline.return(immediate())
     };
 
   /* An expression whose type is not known, cast to ana, which then is the type
