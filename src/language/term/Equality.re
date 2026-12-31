@@ -167,10 +167,12 @@ type memory = {
 let answers_for = (answers: answers('a), a: 'a): ref(list(('a, bool))) =>
   PhysMemo.find_or_add(answers, a, ~compute=() => ref([]));
 
-let recall = (answers: ref(list(('a, bool))), b: 'a): option(bool) =>
-  List.find_map(answers^, ~f=((b', answer)) =>
-    phys_equal(b', b) ? Some(answer) : None
-  );
+let rec recall = (pairs: list(('a, bool)), b: 'a): option(bool) =>
+  switch (pairs) {
+  | [] => None
+  | [(candidate, answer), ...rest] =>
+    phys_equal(candidate, b) ? Some(answer) : recall(rest, b)
+  };
 
 let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
   answers := [(b, answer), ...answers^];
@@ -265,7 +267,7 @@ let equality_with =
       phys_equal(e1, e2)
       || {
         let answers = answers_for(exps, e1);
-        switch (recall(answers, e2)) {
+        switch (recall(answers^, e2)) {
         | Some(answer) => answer
         | None =>
           note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2))
@@ -855,7 +857,7 @@ let equality_with =
       phys_equal(t1, t2)
       || {
         let answers = answers_for(typs, t1);
-        switch (recall(answers, t2)) {
+        switch (recall(answers^, t2)) {
         | Some(answer) => answer
         | None =>
           note(

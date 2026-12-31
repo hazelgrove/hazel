@@ -52,62 +52,21 @@ let differ = (name, a, b) =>
 /* (^report(21), ^ticket(411)) Over the corpus and at random: the hash is a
    cache key for Ascriptions.consistent_by_hash, so equal hashes must mean
    types the consistency check cannot tell apart. */
-let rec hz_files = dir =>
-  Stdlib.Sys.readdir(dir)
-  |> Array.to_list
-  |> List.sort(~compare=String.compare)
-  |> List.concat_map(~f=f => {
-       let path = Filename.concat(dir, f);
-       Stdlib.Sys.is_directory(path)
-         ? hz_files(path) : Filename.check_suffix(f, ".hz") ? [path] : [];
-     });
 /* every type in every program's info map: what each expression and
    pattern has and is expected to have, and each type annotation */
 let corpus_types =
   lazy(
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        ["hazel-programs", "../../../hazel-programs"],
+    ParsedCorpus.concat_map_elaborated(~f=(_, info_map, _) =>
+      Id.Map.fold(
+        info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+        switch (info) {
+        | InfoExp(e) => [e.syn_ty, e.ana, e.elab_syn_ty, ...acc]
+        | InfoPat(p) => [p.ty, p.ana, p.syn_ty, ...acc]
+        | InfoTyp(t) => [t.user_term, ...acc]
+        | _ => acc
+        }
       )
-    ) {
-    | None => []
-    | Some(root) =>
-      hz_files(root)
-      |> List.concat_map(~f=file => {
-           let ic = Stdlib.open_in_bin(file);
-           let text =
-             Stdlib.really_input_string(ic, Stdlib.in_channel_length(ic));
-           Stdlib.close_in(ic);
-           switch (
-             Haz3lcore.PersistentZipper.parse_text(
-               ~source="t",
-               ~root=Exp,
-               text,
-             )
-           ) {
-           | None => []
-           | Some(z) =>
-             let Haz3lcore.MakeTerm.{ term, _ } =
-               Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
-             let (info_map, _) =
-               Statics.mk(
-                 CoreSettings.on,
-                 Builtins.ctx_init(Some(Int)),
-                 term,
-               );
-             Id.Map.fold(
-               info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-               switch (info) {
-               | InfoExp(e) => [e.syn_ty, e.ana, e.elab_syn_ty, ...acc]
-               | InfoPat(p) => [p.ty, p.ana, p.syn_ty, ...acc]
-               | InfoTyp(t) => [t.user_term, ...acc]
-               | _ => acc
-               }
-             );
-           };
-         })
-    }
+    )
   );
 
 /* Same hash, the same type up to ids and provenance (Typ.fast_equal). */
