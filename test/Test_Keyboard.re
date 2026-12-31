@@ -196,7 +196,8 @@ let option_shortcuts_beat_typing = () => {
       );
     let editor =
       Web.CodeEditable.View.view(
-      ~lines=false, ~shown=false,
+        ~lines=false,
+        ~shown=false,
         ~globals,
         ~signal=_ => Ui_effect.Ignore,
         ~edit_mode=
@@ -207,7 +208,9 @@ let option_shortcuts_beat_typing = () => {
             focus: Some(),
           }),
         ~dynamics=Language.Dynamics.Map.empty,
-        Web.CodeEditable.Model.mk(Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp)),
+        Web.CodeEditable.Model.mk(
+          Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+        ),
       )
       |> H.unsafe_convert_exn;
     let stopped = ref(false);
@@ -581,15 +584,18 @@ let labels = () => {
 /* Only the two PC history chords need the extra browser guard. */
 let browser_history = () =>
   on_both(sys =>
-    List.iter(["ArrowLeft", "ArrowRight"], ~f=name => {
-      let guarded = (expected, key) =>
-        check(bool, Key.show(key), expected, Key.browser_history(key));
-      guarded(Poly.equal(sys, PC), press(~alt=true, name));
-      guarded(false, press(~ctrl=true, name));
-      guarded(false, press(~alt=true, ~ctrl=true, name));
-      guarded(false, press(~alt=true, ~shift=true, name));
-      guarded(false, press(~alt=true, ~cmd=true, name));
-    })
+    List.iter(
+      ["ArrowLeft", "ArrowRight"],
+      ~f=name => {
+        let guarded = (expected, key) =>
+          check(bool, Key.show(key), expected, Key.browser_history(key));
+        guarded(Poly.equal(sys, PC), press(~alt=true, name));
+        guarded(false, press(~ctrl=true, name));
+        guarded(false, press(~alt=true, ~ctrl=true, name));
+        guarded(false, press(~alt=true, ~shift=true, name));
+        guarded(false, press(~alt=true, ~cmd=true, name));
+      },
+    )
   );
 
 let page_keys = () => {
@@ -664,7 +670,9 @@ let page_actions = () => {
 
 let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
   let (actions, ran) = page_actions();
-  List.filter(actions, ~f=(c: Web.ContextualAction.t) => Poly.equal(c.id, action))
+  List.filter(actions, ~f=(c: Web.ContextualAction.t) =>
+    Poly.equal(c.id, action)
+  )
   |> List.filter_map(~f=(c: Web.ContextualAction.t) => c.update_action)
   |> List.iter(~f=Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn);
   ran^;
@@ -814,7 +822,11 @@ let option_still_moves = () =>
     does(
       "Left",
       Move(Local(Left, ByToken)),
-      press(~alt=Poly.equal(sys,Mac), ~ctrl=Poly.equal(sys,PC), "ArrowLeft"),
+      press(
+        ~alt=Poly.equal(sys, Mac),
+        ~ctrl=Poly.equal(sys, PC),
+        "ArrowLeft",
+      ),
     );
     does(
       "Backspace",
@@ -906,39 +918,52 @@ let not_names = () => {
 };
 
 let option_space = () =>
-  on(Mac, () => {
-    let insert = (source, expected) => {
-      let model = Web.CodeEditable.Model.mk(
-        Haz3lcore.Editor.Model.mk(Test_Editing.parse_zipper(source), ~root=Exp));
-      switch (Web.CodeEditable.View.dispatch_key(model, press(~alt=true, ~code="Space", "\xc2\xa0"))) {
-      | Action(Perform(Insert(s))) => check(string, source, expected, s)
-      | _ => fail("Option+Space did not insert at " ++ source)
+  on(
+    Mac,
+    () => {
+      let insert = (source, expected) => {
+        let model =
+          Web.CodeEditable.Model.mk(
+            Haz3lcore.Editor.Model.mk(
+              Test_Editing.parse_zipper(source),
+              ~root=Exp,
+            ),
+          );
+        switch (
+          Web.CodeEditable.View.dispatch_key(
+            model,
+            press(~alt=true, ~code="Space", "\xc2\xa0"),
+          )
+        ) {
+        | Action(Perform(Insert(s))) => check(string, source, expected, s)
+        | _ => fail("Option+Space did not insert at " ++ source)
+        };
       };
-    };
-    insert("1¦", " ");
-    insert({|"a¦b"|}, "\xc2\xa0");
-  });
+      insert("1¦", " ");
+      insert({|"a¦b"|}, "\xc2\xa0");
+    },
+  );
 
 /* Run the installed hotkeys-js on a document with just the two event
    phases, loading the same binding code as the page. */
 let browser = () => {
-  open Test_BrowserCheck;
-  run_prebundle(
-    {|
+  Test_BrowserCheck.(
+    run_prebundle(
+      {|
     var window = {addEventListener() {}}, module = {}, exports = {};
     var down = [];
     var document = {addEventListener(name, fn, capture) {
       if (name === "keydown") capture ? down.unshift(fn) : down.push(fn);
     }};
     |}
-    ++ read_file(repo_path("node_modules/hotkeys-js/dist/hotkeys.js"))
-    ++ {|
+      ++ read_file(repo_path("node_modules/hotkeys-js/dist/hotkeys.js"))
+      ++ {|
     var hotkeys = module.exports, Algebrite = {};
     class Base { update() {} }
     class NinjaKeys extends Base { _flattern(data) { return data; } }
     |}
-    ++ marker
-    ++ {|
+      ++ marker
+      ++ {|
     const palette = new NinjaKeys();
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey) {
       palette.data = data;
@@ -951,6 +976,7 @@ let browser = () => {
       down.forEach(fn => fn(event));
     };
   |},
+    )
   );
 };
 
@@ -958,29 +984,48 @@ let browser = () => {
 let dispatch = (~overrides=[], send, data, hotkey) => {
   module C = Web.CodeEditable;
   module J = Js_of_ocaml.Js;
-  let model = C.Model.mk(Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp));
+  let model =
+    C.Model.mk(
+      Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+    );
   let key = press_hotkey(hotkey);
   let held = h => J.Unsafe.inject(J.bool(Poly.equal(h, Key.Down)));
-  switch (C.View.dispatch_key(~overrides, model, key), Web.Page.View.page_action(key), key.key) {
+  switch (
+    C.View.dispatch_key(~overrides, model, key),
+    Web.Page.View.page_action(key),
+    key.key,
+  ) {
   | (Ignore, None, D(name)) =>
-    let _: unit = J.Unsafe.fun_call(send, [|
-      data, J.Unsafe.inject(J.string(name)), held(key.ctrl), held(key.meta),
-      held(key.alt), held(key.shift),
-    |]);
-    ()
+    let _: unit =
+      J.Unsafe.fun_call(
+        send,
+        [|
+          data,
+          J.Unsafe.inject(J.string(name)),
+          held(key.ctrl),
+          held(key.meta),
+          held(key.alt),
+          held(key.shift),
+        |],
+      );
+    ();
   | _ => fail(hotkey ++ " intercepted before palette dispatch")
   };
 };
 
 /* Every default chord must produce exactly its command's page update. */
-let reaches_action = (~overrides=[], send, sys, (actions, ran), action, hotkey) => {
+let reaches_action =
+    (~overrides=[], send, sys, (actions, ran), action, hotkey) => {
   let data = Web.NinjaKeys.data(~overrides, actions);
   let name = sys_name(sys) ++ " " ++ hotkey ++ " runs " ++ A.label(action);
   let updates = () => List.map(ran^, ~f=Web.Page.Update.show);
   ran := [];
   List.iter(actions, ~f=(c: Web.ContextualAction.t) =>
     if (Poly.equal(c.id, action)) {
-      Option.iter(c.update_action, ~f=Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn);
+      Option.iter(
+        c.update_action,
+        ~f=Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn,
+      );
     }
   );
   let expected = updates();
@@ -996,15 +1041,29 @@ let default_dispatch = () =>
     let send = browser();
     let page = page_actions();
     List.iter(A.all, ~f=a =>
-      Option.iter(A.default_hotkey(a), ~f=reaches_action(send, sys, page, a))
+      Option.iter(
+        A.default_hotkey(a),
+        ~f=reaches_action(send, sys, page, a),
+      )
     );
   });
 
-let redo_alias = () => on(PC, () => {
-  let send = browser();
-  reaches_action(send, PC, page_actions(), Redo, "ctrl+y");
-  reaches_action(~overrides=[("Fold", Some("ctrl+y"))], send, PC, page_actions(), Fold, "ctrl+y");
-});
+let redo_alias = () =>
+  on(
+    PC,
+    () => {
+      let send = browser();
+      reaches_action(send, PC, page_actions(), Redo, "ctrl+y");
+      reaches_action(
+        ~overrides=[("Fold", Some("ctrl+y"))],
+        send,
+        PC,
+        page_actions(),
+        Fold,
+        "ctrl+y",
+      );
+    },
+  );
 
 let tests = [
   (
@@ -1041,7 +1100,11 @@ let tests = [
   (
     "Keyboard.Characters",
     [
-      test_case("Option+Space distinguishes code and strings", `Quick, option_space),
+      test_case(
+        "Option+Space distinguishes code and strings",
+        `Quick,
+        option_space,
+      ),
       test_case("Option types", `Quick, option_types),
       test_case("AltGr types", `Quick, alt_gr_types),
       test_case("what does not type", `Quick, not_typed),

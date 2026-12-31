@@ -8,7 +8,8 @@ let wrap = (page: Page.Model.t): CrashHandling.Model.t => {
   model: {
     current: {
       current: page,
-      jumps: Web.JumpHistory.empty, undo_stack: [],
+      jumps: Web.JumpHistory.empty,
+      undo_stack: [],
       redo_stack: [],
     },
     future_log: [],

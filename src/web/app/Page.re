@@ -909,16 +909,20 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* On the window and before any other handler, since a text field may stop
          its keys and the focus may be outside the page */
-      Attr.Global_listeners.keydown(~phase=Capture, ~f=evt => {
-        let key = Key.mk(
-            KeyDown,
-            Js.Unsafe.coerce(evt): Js.t(Dom_html.keyboardEvent),
-          );
-        /* The palette runs the active binding. Even if the key is unbound
-           or a field stops propagation, never leave Hazel for browser history. */
-        Key.browser_history(key) || keeps_from_printing(~overrides,key)
-          ? Effect.Prevent_default : Effect.Ignore
-      }),
+      Attr.Global_listeners.keydown(
+        ~phase=Capture,
+        ~f=evt => {
+          let key =
+            Key.mk(
+              KeyDown,
+              Js.Unsafe.coerce(evt): Js.t(Dom_html.keyboardEvent),
+            );
+          /* The palette runs the active binding. Even if the key is unbound
+             or a field stops propagation, never leave Hazel for browser history. */
+          Key.browser_history(key) || keeps_from_printing(~overrides, key)
+            ? Effect.Prevent_default : Effect.Ignore;
+        },
+      ),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       /* Focus can also leave for the command palette, which is outside #page:

@@ -445,13 +445,21 @@ let move_dispatch =
   | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(AtToken(index, caret)) =>
     let siblings = Segment.split_tokens(index, Zipper.zip(z));
-    let z = {...z, relatives: Relatives.reassemble({siblings, ancestors: []}), caret: Outer};
+    let z = {
+      ...z,
+      relatives:
+        Relatives.reassemble({
+          siblings,
+          ancestors: [],
+        }),
+      caret: Outer,
+    };
     /* The token may have become shorter since the jump. */
     switch (caret, Caret.nhbr_max_idx(Right, z)) {
     | (Inner(i), Some(last)) when i <= last => Some(Caret.set(caret, z))
     | (Inner(_), _) => by_token(Right, z)
     | (Outer, _) => Some(z)
-    }
+    };
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
     let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);

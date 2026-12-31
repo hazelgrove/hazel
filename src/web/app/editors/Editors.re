@@ -597,7 +597,7 @@ module Selection = {
     fun
     | Model.Scratch(m)
     | Model.Documentation(m) =>
-      switch (List.nth_exn(m.scratchpads,m.current).kind) {
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
       | Code(_) => Scratch(Cell(MainEditor))
       | Drv(_) => Scratch(Drv(InCell(Setup, MainEditor)))
       }
@@ -606,7 +606,7 @@ module Selection = {
     | Model.Exercises(m) =>
       switch (ExercisesMode.Model.get_current(m)) {
       | Code(_) => Exercises(Code(Cell(CodeExercise.Prelude, MainEditor)))
-      | Derivation(_) => Exercises(Derivation(InCell(Setup,MainEditor)))
+      | Derivation(_) => Exercises(Derivation(InCell(Setup, MainEditor)))
       | Theorem(_) => Exercises(TheoremExercise(Prelude(MainEditor)))
       };
 

@@ -147,7 +147,11 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (~key_label: ShortcutAction.t => option(string), info_map: Language.Statics.Map.t, ci: option(Language.Info.t))
+    (
+      ~key_label: ShortcutAction.t => option(string),
+      info_map: Language.Statics.Map.t,
+      ci: option(Language.Info.t),
+    )
     : list(Menu.item(command)) =>
   switch (Option.bind(ci, ~f=Language.Statics.Map.binding_site_of(info_map))) {
   | Some(_) => [

@@ -161,13 +161,16 @@ let meta = (a: t): action_meta =>
       label: "Go Back",
       section: Navigation,
       mdIcon: "arrow_back",
-      default_binding: Util.Os.is_mac^ ? Bound([Ctrl], "-") : Bound([Alt], "left"),
+      default_binding:
+        Util.Os.is_mac^ ? Bound([Ctrl], "-") : Bound([Alt], "left"),
     }
   | GoForward => {
       label: "Go Forward",
       section: Navigation,
       mdIcon: "arrow_forward",
-      default_binding: Util.Os.is_mac^ ? Bound([Ctrl, Shift], "-") : Bound([Alt], "right"),
+      default_binding:
+        Util.Os.is_mac^
+          ? Bound([Ctrl, Shift], "-") : Bound([Alt], "right"),
     }
   | GoToDefinition => {
       label: "Go to Definition",

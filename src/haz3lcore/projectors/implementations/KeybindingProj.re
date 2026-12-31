@@ -248,11 +248,14 @@ module M: Projector = {
      mean the same thing on another machine. In particular, Alt recorded on
      PC must not become Option on a Mac, which types characters. */
   let mods_of = (key: Key.t): list(S.key_mod) => {
-    List.map(Key.mods(key), ~f=fun
-      | Key.Meta => S.Meta
-      | Ctrl => S.Meta2
-      | Alt => Poly.equal(key.sys, PC) ? S.Meta2 : S.Alt
-      | Shift => S.Shift
+    List.map(
+      Key.mods(key),
+      ~f=
+        fun
+        | Key.Meta => S.Meta
+        | Ctrl => S.Meta2
+        | Alt => Poly.equal(key.sys, PC) ? S.Meta2 : S.Alt
+        | Shift => S.Shift,
     );
   };
 

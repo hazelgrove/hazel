@@ -54,7 +54,8 @@ module Scratchpad = {
         editor,
         agent: Agent.Utils.init(),
       }),
-    session_id: Id.mk(), dormant: false,
+    session_id: Id.mk(),
+    dormant: false,
   };
 
   let blank_code = (name: string): t =>
@@ -79,7 +80,8 @@ module Scratchpad = {
           spec,
         ),
       ),
-    session_id: Id.mk(), dormant: false,
+    session_id: Id.mk(),
+    dormant: false,
   };
 
   let blank_drv = (~settings, name: string): t =>
@@ -336,7 +338,8 @@ module Persist = {
               |> CellEditor.Model.unpersist(~settings),
             agent: Agent.Persistent.unpersist(agent),
           }),
-        session_id: Id.mk(), dormant: false,
+        session_id: Id.mk(),
+        dormant: false,
       };
     | Some(DrvPersist(p)) =>
       Scratchpad.{
@@ -350,7 +353,8 @@ module Persist = {
               DerivationExercise.blank_spec(~title=name, ~module_name=name),
             ),
           ),
-        session_id: Id.mk(), dormant: false,
+        session_id: Id.mk(),
+        dormant: false,
       }
     | None =>
       /* No persisted data for this slide. If the name matches a Drv
@@ -374,7 +378,8 @@ module Persist = {
                 |> CellEditor.Model.unpersist(~settings),
               agent,
             }),
-          session_id: Id.mk(), dormant: false,
+          session_id: Id.mk(),
+          dormant: false,
         };
       }
     };
@@ -840,7 +845,8 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
-      let* current = i |> Updated.return(~historic=false, ~jump=i != model.current);
+      let* current =
+        i |> Updated.return(~historic=false, ~jump=i != model.current);
       Persist.hydrate_current(
         ~settings=settings.core,
         key_prefix(~is_documentation),

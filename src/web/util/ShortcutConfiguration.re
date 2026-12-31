@@ -44,22 +44,27 @@ let shortcut_theme = (): Exp.t => {
 };
 
 /* The navigation defaults depend on the platform, known at startup. */
-let source = lazy({
-  open Haz3lcore;
-  let exp =
-    IdTagged.FreshGrammar.(
-      Exp.(let_(Pat.var("shortcuts"), shortcut_theme(), var("shortcuts")))
-    );
+let source =
+  lazy(
+    {
+      open Haz3lcore;
+      let exp =
+        IdTagged.FreshGrammar.(
+          Exp.(
+            let_(Pat.var("shortcuts"), shortcut_theme(), var("shortcuts"))
+          )
+        );
 
-  ExpToSegment.exp_to_segment(
-    ~ctx=ExpToSegment.in_scope_everywhere,
-    ~settings=ExpToSegment.Settings.editable(~inline=false),
-    exp,
-  )
-  |> PrettySegment.prettify
-  |> Zipper.unzip(~direction=Left)
-  |> PersistentZipper.persist;
-});
+      ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
+        ~settings=ExpToSegment.Settings.editable(~inline=false),
+        exp,
+      )
+      |> PrettySegment.prettify
+      |> Zipper.unzip(~direction=Left)
+      |> PersistentZipper.persist;
+    }
+  );
 
 /* The analyzed type, with the same shape: a labeled tuple of sections, each
    a labeled tuple of `Shortcut`. `Shortcut` and `KeyMod` live in the builtin

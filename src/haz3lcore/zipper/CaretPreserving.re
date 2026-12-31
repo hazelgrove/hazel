@@ -261,13 +261,18 @@ let transform = (z, f) =>
    delimiters, so keep the shard number too. */
 let return_goal = (~before: Relatives.t, ~caret: CaretBase.t, z: Zipper.t) => {
   let tokens = rs => Reassociate.taken_apart(Relatives.zip(rs));
-  let key = (p: Piece.t) => (Piece.id(p), switch (p) {
+  let key = (p: Piece.t) => (
+    Piece.id(p),
+    switch (p) {
     | Tile(t) => t.shards
     | _ => []
-  });
+    },
+  );
   let current = Hashtbl.Poly.create();
   let z = Zipper.unselect(Zipper.clear_buffer(z));
-  List.iteri(tokens(z.relatives), ~f=(i,p) => Hashtbl.set(current, ~key=key(p), ~data=i));
+  List.iteri(tokens(z.relatives), ~f=(i, p) =>
+    Hashtbl.set(current, ~key=key(p), ~data=i)
+  );
   let index = Relatives.tokens_before(before);
   let old = Array.of_list(tokens(before));
   let lookup = i => Hashtbl.find(current, key(old[i]));
@@ -277,11 +282,14 @@ let return_goal = (~before: Relatives.t, ~caret: CaretBase.t, z: Zipper.t) => {
     if (l < 0 && r >= Array.length(old)) {
       None;
     } else {
-      switch (r < Array.length(old) ? lookup(r) : None, l >= 0 ? lookup(l) : None) {
+      switch (
+        r < Array.length(old) ? lookup(r) : None,
+        l >= 0 ? lookup(l) : None,
+      ) {
       | (Some(i), _) => Some(Action.AtToken(i, r == index ? caret : Outer))
-      | (_, Some(i)) => Some(Action.AtToken(i+1, Outer))
-      | (None,None) => nearest(l-1,r+1)
+      | (_, Some(i)) => Some(Action.AtToken(i + 1, Outer))
+      | (None, None) => nearest(l - 1, r + 1)
       };
     };
-  nearest(index-1,index);
+  nearest(index - 1, index);
 };

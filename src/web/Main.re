@@ -145,17 +145,17 @@ let apply =
        scrolled away from it before the jump. */
     | Globals(Navigate(_)) => pending_scroll_restore := None
     | _ =>
-    let top =
-      List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
-      |> Option.value(~default=0.);
-    pending_scroll_restore :=
-      Some(
-        () => {
-          pending_scroll_restore := None;
-          JsUtil.set_main_scroll_top(top);
-        },
-      );
-    scroll_to_caret := false;
+      let top =
+        List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
+        |> Option.value(~default=0.);
+      pending_scroll_restore :=
+        Some(
+          () => {
+            pending_scroll_restore := None;
+            JsUtil.set_main_scroll_top(top);
+          },
+        );
+      scroll_to_caret := false;
     };
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
@@ -376,11 +376,11 @@ let boot = (): unit =>
       LoadTimeline.phase("applying theme");
       ConfigurationMode.apply_theme_at_startup();
       LoadTimeline.phase("loading program");
-    Os.is_mac :=
-      Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
-        Js.string("MAC"),
-      )
-      >= 0;
+      Os.is_mac :=
+        Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
+          Js.string("MAC"),
+        )
+        >= 0;
       let model = CrashHandling.Model.load();
       /* Joined with "loading program" rather than marked as type checking:
          is_edited=true makes StaticsDebounce.consume defer statics until

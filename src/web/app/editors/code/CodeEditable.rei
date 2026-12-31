@@ -152,7 +152,9 @@ module View: {
     | Paste
     | Action(Update.t)
     | Ignore;
-  let dispatch_key: (~overrides: list((string, option(string)))=?, Model.t, Util.Key.t) => key_dispatch;
+  let dispatch_key:
+    (~overrides: list((string, option(string)))=?, Model.t, Util.Key.t) =>
+    key_dispatch;
   let view:
     (
       ~globals: Globals.t,
