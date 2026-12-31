@@ -2,7 +2,7 @@
 
 (In progress. Faults are written down as they are found.)
 
-Two faults of the four grounds so far: a functor with two parameter lists (B), and time that doubles with each level of nested modules (C, but only from about 22 levels on).
+Three faults of the four grounds so far: a functor with two parameter lists (B); a module in a labeled tuple, which is another module at each use (B, D; the code does what the page says, so the fault is the page's); and time that doubles with each level of nested modules (C, but only from about 22 levels on).
 
 ## Faults of the four grounds
 
@@ -60,7 +60,48 @@ What I ran: all of these on this head, with my batch runner; the first program, 
 
 A way around for the user: write the result's signature (`module Table(K : Ord)(V : Mon) : { … } = …`), or take the parameters as a pair.
 
-### 2. (C, by the letter; not of ordinary shape) Checking takes twice as long for each module inside a module
+### 2. (D, and B) A module in a labeled tuple is another module each time it is named
+
+The code does here what the page of rules says. So this is a fault of the page, if you agree that it is one.
+
+Smallest program:
+
+```
+type S = { type T; let x : T; let f : T -> Int } in
+let g = fun (p : (a=S, b=S)) -> p.a.f(p.a.x) in 1
+```
+
+What comes out: "Expecting type it~9c2.T but got inconsistent type it~972.T", at `p.a.x`. The two names are of nothing in the program, and nothing tells the user what to do.
+
+What should: no error. `p.a` is the same module both times, as `p` cannot change. It runs and gives the right value.
+
+The law that breaks: naming a thing with `let`, or putting the definition in its place, changes what is accepted. These three are accepted:
+
+```
+let g = fun (p : (a=S, b=S)) -> let m = p.a in m.f(m.x) in 1                    the same, named
+let g = fun (a=m : S, b=n : S) -> m.f(m.x) in 1                                 taken apart by the pattern
+let g = fun (p : { module A : S; module B : S }) -> p.A.f(p.A.x) in 1           a module in place of the tuple
+```
+
+As somebody would write it, a record with a module in it (each refused in the same way; `A : S` is a module that hides its type):
+
+```
+let g(k : (m=S, n=Int)) = k.m.f(k.m.x) + k.n in g(m=A, n=0)                     an argument
+type Env = (m=S, n=Int) in let e : Env = (m=A, n=0) in e.m.f(e.m.x)             a record with its type written
+let l : [(m=S, n=Int)] = [(m=A, n=0)] in case l | [] => 0 | e :: _ => e.m.f(e.m.x) end
+let g = fun (n : Int) -> (m=(A : S), n=n) in let e = g(0) in e.m.f(e.m.x)       what a function gives
+let p = (a=(A : S), b=B) in p.a.f(p.a.x)
+```
+
+Accepted are `let p = (a=A, b=B) in p.a.f(p.a.x)`, and the last program with `let q = (A : S)` before it and `a=q`: so there too a name changes what is accepted.
+
+Why (which rule): §5 gives a member of a module a path, `(Σ@P).m : σ[P/ζ]/(P.m)`, and nothing to an entry of a tuple at `P`. So an entry whose type is a signature that was written has no path, and by "A thing without a path" (§6) each `p.a` is a `let z = p.a in z` of its own. But the reason that §5 gives for "What counts is what is known of a thing" is "else naming a path with `let` would change what is accepted", and here it does. The page would be right with a rule for entries beside the one for members, or if a name that is bound gave its entries names, as a pattern does. I have not worked out either.
+
+The place: `src/language/statics/Statics.re`, the case of `Dot` on a labeled tuple, and `Path.re`, where a thing gets a path. (By reading; I did not try a change.)
+
+What I ran: all these programs on this head. On dev no signature can hide a type, so there is nothing to compare.
+
+### 3. (C, by the letter; not of ordinary shape) Checking takes twice as long for each module inside a module
 
 Smallest program: a block in a block, 25 deep. No signature and no type is needed, so dev reads it too.
 
