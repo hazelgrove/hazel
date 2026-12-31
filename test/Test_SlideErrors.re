@@ -18,7 +18,7 @@ let meant: list(meant) = [
   {
     slide: "b2t2/errors-malformed-tables.hz",
     count: 13,
-    part: None,
+    part: Some("let swappedColumns : Schema = ["),
   },
   {
     slide: "b2t2/errors-using-tables-blackandwhite.hz",
@@ -209,6 +209,54 @@ let errors_of = (~slide, ~run, src: string): list(error) => {
   |> List.sort(~compare=(a, b) => Int.compare(a.line, b.line));
 };
 
+/* In the paired tables, only the incorrect version may have errors.
+   Brown Jellybeans first contrasts two string versions with no static errors. */
+let table_error_range = (slide, lines) =>
+  if (String.is_prefix(slide, ~prefix="b2t2/errors-using-tables-")) {
+    let last = marker =>
+      Array.foldi(lines, ~init=None, ~f=(i, found, line) =>
+        String.equal(String.strip(line), marker) ? Some(i + 1) : found
+      )
+      |> Option.value_or_thunk(~default=() =>
+           failf("%s lacks %s", slide, marker)
+         );
+    Some((last("let incorrect ="), last("let correct =")));
+  } else {
+    None;
+  };
+
+/* These demonstrations name the individual bad bindings in the prose. */
+let bad_bindings = (slide, lines, errors) => {
+  let expected =
+    switch (slide) {
+    | "reference/basic-reference.hz" => ["let non_empty_hole", "let bad_num"]
+    | "reference/probes.hz" => ["let a: Bool = ^^statics(1)"]
+    | "reference/projectors.hz" => [
+        "let (a:Int",
+        "let (a:Int",
+        "let box: Int",
+      ]
+    | _ => []
+    };
+  if (!List.is_empty(expected)) {
+    let at = prefix =>
+      Array.findi(lines, ~f=(_, line) =>
+        String.is_prefix(String.strip(line), ~prefix)
+      )
+      |> Option.value_or_thunk(~default=() =>
+           failf("%s lacks %s", slide, prefix)
+         )
+      |> fst
+      |> Int.succ;
+    check(
+      list(int),
+      slide ++ " errors on the intended bindings",
+      List.map(expected, ~f=at),
+      List.map(errors, ~f=e => e.line),
+    );
+  };
+};
+
 /* What is wrong with a slide that should be as `meant` says, if anything */
 let complaint = (~run, ~meant: meant, src: string): option(string) => {
   let lines = String.split_lines(src) |> Array.of_list;
@@ -221,9 +269,15 @@ let complaint = (~run, ~meant: meant, src: string): option(string) => {
       | None => failf("%s: no line `%s`", meant.slide, part)
       }
     );
+  let errors = errors_of(~slide=meant.slide, ~run, src);
+  bad_bindings(meant.slide, lines, errors);
+  let range = table_error_range(meant.slide, lines);
   let (outside, inside) =
-    List.partition_tf(errors_of(~slide=meant.slide, ~run, src), ~f=e =>
+    List.partition_tf(errors, ~f=e =>
       Option.exists(part_line, ~f=start => e.line < start)
+      || Option.exists(range, ~f=((start, stop)) =>
+           e.line < start || e.line >= stop
+         )
     );
   let list =
     List.map(
