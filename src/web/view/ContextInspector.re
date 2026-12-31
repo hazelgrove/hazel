@@ -73,19 +73,7 @@ let context_entry_view =
         Kind.view(~globals, ~ctx, ~typ_kind, kind),
       ]
     | Singleton(ty) =>
-      let unwrapped =
-        switch (Language.Typ.term_of(ty)) {
-        | Rec(binder, body)
-            when
-              Option.equal(
-                Language.TyVar.equal,
-                Language.TPat.tyvar_of_utpat(binder),
-                Some(tvar),
-              )
-              && Language.Id.equal(Language.TPat.rep_id(binder), id) => body
-        /* Not this alias's own `rec` wrapper: show the type as it is. */
-        | _ => ty
-        };
+      let unwrapped = Language.Naming.alias_body(~id, ~name=tvar, ty);
       switch (Language.Typ.term_of(unwrapped)) {
       | TypAbs(binder, body) => [
           div_name([
