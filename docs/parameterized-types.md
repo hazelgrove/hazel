@@ -293,6 +293,10 @@ What meets in several files:
   first use in its parameters and result. For example,
   `module Table(K : Key(k), V : Sum(v)) = …` takes
   `Table@<String, Int>(Name, Price)` when neither name is already bound.
+  In `let f : { let x : a } -> b -> a = …`, the result type makes `a`
+  a parameter of `f`. Its first use is in the signature, so `f@<Int, Bool>`
+  gives `Int` to `a` and `Bool` to `b`. If the result were `Int` instead,
+  only the line `let x : a` would quantify `a`, and `f` would take just `b`.
   A `module` annotation on the name itself, a signature's `module` line and
   a `type` do not quantify. With `type Stack(a) = { let empty : [a] }`,
   `module M : Stack(a) = …` reports that `a` is not found. Inserting a type

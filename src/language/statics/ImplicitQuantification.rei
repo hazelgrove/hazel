@@ -145,7 +145,8 @@ let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
    is one that nobody wrote: without that, and the variables that it binds. One
    whose name means something else there is told apart from that by
    Typ.show_vars_in, with primes: `a' -> a'` for `a -> a` below `type a = Int`.
-   So what is shown, read there, is the type.
+   Keep the binder when a variable would instead be bound inside a
+   signature because the displayed type uses it only there.
    [of_constructor]: the type is a constructor's own, whose `poly` is over the
    parameters of its type. Nobody wrote that one either. */
 let leave_out_poly:

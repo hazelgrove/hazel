@@ -1097,6 +1097,23 @@ let tests = (
       },
     ),
     test_case(
+      "a signature can be the first use of a function's type parameter",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let f : { let x : a } -> b -> a = fun m -> fun y -> m.x in f",
+          "module M : { let f : { let x : a } -> b -> a } = { let f = fun m -> fun y -> m.x } in M.f",
+          "module F(m : { let x : a })(y : b) : a = m.x in F",
+        ],
+        ~f=head => {
+          let src = head ++ "@<Int, Bool>({ let x = 1 })(true)";
+          no_errors(src);
+          check(string, src, "Int", typ_of(src));
+        },
+      )
+    ),
+    test_case(
       "an inner annotation refers to the outer variable",
       `Quick,
       () => {

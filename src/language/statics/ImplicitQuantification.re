@@ -1242,11 +1242,24 @@ let leave_out_poly =
     /* All others have only an inserted one to leave out. */
     | _ => split_implicit_poly(ty)
     };
-  Option.map(
+  Option.bind(
     split,
     ~f=((tp, body)) => {
       let (_, tp, body) = Typ.under_binder(ctx, tp, body);
-      (TPat.tyvars_of(tp), body);
+      let names = TPat.tyvars_of(tp);
+      /* An alias can drop the last occurrence outside a signature.
+         Hiding the binder then gives its variable to the signature line. */
+      let changes_scope =
+        Typ.knows_a_module(body)
+        && {
+          let used = Typ.free_vars(body);
+          let inferred = Typ.free_vars(~types_only=true, body);
+          List.exists(names, ~f=x =>
+            List.mem(used, x, ~equal=TyVar.equal)
+            && !List.mem(inferred, x, ~equal=TyVar.equal)
+          );
+        };
+      Option.some_if(!changes_scope, (names, body));
     },
   );
 };

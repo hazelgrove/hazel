@@ -792,6 +792,12 @@ let g : b -> a -> ? = f in g|},
               ": Int -> Int",
             ),
             (
+              "a variable left only in a signature by a local alias",
+              "f",
+              {|let f = (type K(a) = Int in let g : { let x : a } -> K(a) = fun m -> 1 in g) in f|},
+              ": poly a -> { let x : a } -> Int",
+            ),
+            (
               "variables reordered by a module's alias",
               "g",
               {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
