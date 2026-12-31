@@ -755,6 +755,17 @@ let opener_schedule =
         };
       go(at, inside, at);
     };
+    /* The frontier only grows, so a rejected tile rules out every
+       start up to that tile. Restart beyond it to visit each stretch
+       once, even when several annotations precede the closer. */
+    let earliest_start = (start, at, idx) => {
+      let rec fit = (j, span) =>
+        switch (scan_frontier(~start, span)) {
+        | None => j
+        | Some(k) => fit(j + k + 1, List.drop(span, k + 1))
+        };
+      at >= idx ? at : fit(at, List.take(List.drop(subseg, at), idx - at));
+    };
     /* Sort clamp: a convex-left opener whose interior slot is a
        clippable sort can't absorb left material that won't inhabit
        it — the head restored to `... in b = 2 in b` lands at b (Pat
@@ -764,16 +775,11 @@ let opener_schedule =
       let last = Tile.l_shard(t) - 1;
       let (head_l, _) = Mold.nibs(~index=0, Tile.mold(t));
       let (_, slot_r) = Mold.nibs(~index=last, Tile.mold(t));
-      let slice = (a, b) =>
-        ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
       switch (head_l.shape) {
       | Concave(_) => at
       | Convex =>
         if (clippable_sort(slot_r.sort)) {
-          let rec fit = j =>
-            j >= idx || span_fits_sort(slice(j, idx), slot_r.sort)
-              ? j : fit(j + 1);
-          let j = fit(at);
+          let j = earliest_start(slot_r.sort, at, idx);
           j == at ? at : skip_space(idx, j);
         } else {
           at;
@@ -805,14 +811,6 @@ let opener_schedule =
       | Secondary(_)
       | Grout({ shape: Concave, _ }) => None
       };
-    /* A type cannot wrap a later pattern ascription. Since the frontier
-       only grows, a tile it rejects also rules out every start up to
-       that tile. Restart beyond it, visiting each stretch once. */
-    let rec type_start = (j, span) =>
-      switch (scan_frontier(~start=Typ, span)) {
-      | None => j
-      | Some(k) => type_start(j + k + 1, List.drop(span, k + 1))
-      };
     /* A closer ends the sort changes inside its brackets. Restart the
        frontier at the wrapped operand's sort: in `x : Int) -> Int`,
        the arrow continues a type but cannot continue a pattern.
@@ -823,13 +821,8 @@ let opener_schedule =
       | Convex =>
         let first = skip_space(idx, at);
         let after = lazy(List.drop(subseg, idx + 1));
-        let earliest_type =
-          lazy(
-            type_start(
-              first,
-              List.take(List.drop(subseg, first), idx - first),
-            )
-          );
+        /* A type cannot wrap a later pattern ascription. */
+        let earliest_type = lazy(earliest_start(Typ, first, idx));
         let rec fit = (j, rejected) =>
           if (j >= idx) {
             at;
