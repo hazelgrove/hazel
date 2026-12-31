@@ -242,6 +242,11 @@ let modules_in_modules = (n: int): string => {
   from(0) ++ " in\n" ++ repeat(n, _ => "M.") ++ Printf.sprintf("x%d", n - 1);
 };
 
+/* { let a = { let a = ... 1000 } }
+   Without a type or a use: the name of each block ends inside of the next. */
+let blocks_in_blocks = (n: int): string =>
+  repeat(n, _ => "{ let a = ") ++ lit(0) ++ repeat(n, _ => " }");
+
 /* module M0 = { DEF = 1000 } in
    module M1 = { module A = M0; module B = M0; let y = 1001 } in ...
    M{n-1}.A.A...x
@@ -937,6 +942,14 @@ let editor_families: list(t) = [
     name: "modules in modules",
     text: modules_in_modules,
     edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "blocks in blocks",
+    text: blocks_in_blocks,
+    edit_after: _ => lit(0),
     largest: 32,
     by_typing: false,
     probed: false,

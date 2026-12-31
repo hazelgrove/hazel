@@ -4885,6 +4885,42 @@ let siblings_in_two_modules =
     )
   );
 
+/* `module m = { A = …; N = { B = m.A } }`: a member is written from the module, at
+   any depth, so that it is right for whoever has the module by another name. */
+let members_of_a_name =
+  Alcotest.test_case(
+    "A module's members are known from it",
+    `Quick,
+    () => {
+      let m = TyVar.at("m", Binder(Id.mk()));
+      let entry: Ctx.var_entry = {
+        name: m,
+        id: Id.invalid,
+        typ: Typ.temp(Unknown(Internal)),
+        custom_statics: None,
+        known: Known.nothing,
+      };
+      let scope = Ctx.extend(Ctx.empty, VarEntry(entry));
+      let a = root => Typ.project(~last=ModuleStep, Typ.temp(root), ["A"]);
+      let known = path =>
+        Known.members([
+          ("A", Known.nothing),
+          ("N", Known.members([("B", Known.at(path))])),
+        ]);
+      let paths = k => List.map(Known.paths(k), ~f=Typ.show);
+      let found = Path.bind(~ctx=scope, ~scope, [(m, known(a(Var(m))))]);
+      Alcotest.(
+        check(
+          list(string),
+          "from the module",
+          paths(known(a(Path(This)))),
+          Ctx.TyVarMap.find(found, m)
+          |> Option.value_map(~default=[], ~f=paths),
+        )
+      );
+    },
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -4901,7 +4937,7 @@ let tests = {
         short_calls,
         computed_signatures,
         signature_clients,
-        [projected_sibling, siblings_in_two_modules],
+        [projected_sibling, siblings_in_two_modules, members_of_a_name],
       ],
     ),
   );
