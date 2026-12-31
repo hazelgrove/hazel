@@ -804,12 +804,10 @@ module Transition = (EV: EV_MODE) => {
           /* Only a variable is the whole itself. Whatever else a pattern is, a
              `let` of it says what its names are, if it has any. */
           | _ =>
-            /* Taking the value apart is the evaluator's step, not a match the
-               program makes. Without the binder's ids, a probe on the binder
-               samples the binding itself, not every recursive reference. */
-            let parts =
-              Grammar.map_pat_annotation(_ => IdTagged.IdTag.temp(), unpack);
-            List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
+            /* Only the source match samples the binder. The projections
+               share a pattern with their own probe ids. */
+            let parts = Exp.freshen_pattern(unpack);
+            Pat.map_bindings(unpack, ~f=(v, _) =>
               (v, let_(parts, d, var(v)))
             );
           },
@@ -1134,8 +1132,6 @@ module Transition = (EV: EV_MODE) => {
           | IndetMatch
           | DoesNotMatch => Indet
           | Matches(added_env) =>
-            let fn_name = get_fn_name_from_expr(d1');
-            let fn_def_id = get_fn_def_id_from_expr(d1');
             let env'' =
               Environment.add_bindings(
                 Option.value(closure_env, ~default=Environment.empty),
@@ -1146,7 +1142,11 @@ module Transition = (EV: EV_MODE) => {
               Some(env''),
               d3,
               [
-                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                RecordStackFrame(
+                  get_fn_name_from_expr(d1'),
+                  Some(d2'),
+                  get_fn_def_id_from_expr(d1'),
+                ),
                 /* Use pre-req_final `d2` so dirty propagation walks the
                  * source tree's stable ids (cache entries live at those). */
                 RecordPatMatch({
