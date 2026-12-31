@@ -825,11 +825,11 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~paste_start=false, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
-    if (String.length(s) > 100) {
+    if (paste_start || String.length(s) > 100) {
       return([Edit(Paste(s))]);
     } else {
       oneof_weighted([
@@ -1103,13 +1103,13 @@ let across_forms =
         PasteClipboard,
       ]);
       List.iter(
-        [
+        QuickAndSlow.in_full_run([
           ("let x = 1 in 2", 2, 3),
           ("type t = Int in 1", 0, 1),
           ("if a then b else c", 6, 8),
           ("let x = 1 in 2", 10, 11),
           ("let x = 1 in f((?)", 8, 16),
-        ],
+        ]),
         ~f=((s, a, b)) =>
         List.iter(["(", "[", "{"], ~f=c =>
           play([
@@ -1583,8 +1583,8 @@ let tests = (
          ~quick=1,
          ~parts=20,
          ~cases=
-           histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ())
-           /* Each key evaluates and renders the page. Check a short prefix in CI. */
+           histories_of(~paste_start=true, ~max_blocks=10, ~slide=slide_slice(~max_lines=6), ())
+           /* Paste in one step so the short prefix includes edits after setup. */
            |> QCheck.Gen.map(keys => List.take(keys, 6)),
          ~slow_cases=histories_of(~slide=slide_source, ()),
          ~max_shrinks=60,
