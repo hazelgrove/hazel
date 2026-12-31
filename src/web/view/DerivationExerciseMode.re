@@ -81,8 +81,8 @@ module Model = {
       (
         ~instructor_mode,
         ~scratch_mode=false,
+        ~trees: list('a),
         pos: DerivationExercise.pos,
-        model: t,
       )
       : bool =>
     /* In the unified scratch/derivation mode, all positions are freely
@@ -94,7 +94,7 @@ module Model = {
       switch (pos) {
       | Prelude => instructor_mode
       | Setup => true
-      | Trees(i, Value) when i + 1 == List.length(model.editors.trees) => instructor_mode
+      | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
       | Trees(_) => true
       };
     };
@@ -102,7 +102,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode as _: bool): persistent => {
+  let persist = (exercise: t): persistent => {
     DerivationExercise.map(exercise.editors, editor =>
       editor.state.zipper |> PersistentZipper.persist
     );
@@ -119,6 +119,34 @@ module Model = {
     {
       ...of_spec(~settings, ~instructor_mode, saved),
       spec,
+    };
+  };
+
+  /* What a student's export holds of saved work: the cells a student can edit,
+     and all else as the exercise has it. */
+  let students_part =
+      (saved: persistent, ~spec: DerivationExercise.spec): persistent => {
+    let own = DerivationExercise.map(spec, PersistentZipper.persist);
+    let cells =
+      DerivationExercise.mapi(saved, (pos, cell) =>
+        if (is_editable(~instructor_mode=false, ~trees=saved.trees, pos)) {
+          cell;
+        } else {
+          let selection: DerivationExercise.pos =
+            switch (pos) {
+            /* the goal: a student may have added trees before it */
+            | Trees(_, path) => Trees(List.length(own.trees) - 1, path)
+            | Prelude
+            | Setup => pos
+            };
+          DerivationExercise.main_editor_of_state(~selection, own);
+        }
+      );
+    {
+      ...own,
+      prelude: cells.prelude,
+      setup: cells.setup,
+      trees: cells.trees,
     };
   };
 
@@ -169,23 +197,14 @@ module Model = {
      are in display order. */
   let get_problem_editors =
       (~scratch_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let rec postorder = (Tree.Node(v, c)) =>
       List.concat_map(~f=postorder, c) @ [v];
     let tree_editors =
       model.cells.trees
-      |> List.concat_map(~f=tree =>
-           tree
-           |> postorder
-           |> List.filter_map(~f=cell_opt =>
-                Option.map(
-                  ~f=(cell: CellEditor.Model.t) => cell.editor,
-                  cell_opt,
-                )
-              )
-         );
-    (scratch_mode ? [] : [(Some("Prelude"), [model.cells.prelude.editor])])
-    @ [(Some("Setup"), [model.cells.setup.editor])]
+      |> List.concat_map(~f=tree => tree |> postorder |> List.filter_opt);
+    (scratch_mode ? [] : [(Some("Prelude"), [model.cells.prelude])])
+    @ [(Some("Setup"), [model.cells.setup])]
     @ [(Some("Derivation"), tree_editors)];
   };
 };
@@ -291,7 +310,12 @@ module Update = {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
         let editable =
-          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model);
+          Model.is_editable(
+            pos,
+            ~instructor_mode,
+            ~scratch_mode,
+            ~trees=model.editors.trees,
+          );
         switch (cell_action) {
         | MainEditor(action) when editable =>
           let editor =
@@ -1054,6 +1078,7 @@ module View = {
           ~caption: option(string)=?,
           ~subcaption: option(string)=?,
           ~result_kind=`NoResults,
+          ~lines,
           ~scroll_code=?,
           this_pos: DerivationExercise.pos,
           cell: CellEditor.Model.t,
@@ -1076,6 +1101,7 @@ module View = {
           | Some(c) => CellCommon.caption(c, ~rest=?subcaption)
           | None => None
           },
+        ~lines,
         cell,
       );
     };
@@ -1083,7 +1109,8 @@ module View = {
     let conclusion_view = (~pos, ~editor) =>
       div(
         ~attrs=[Attr.class_("deduction-concl")],
-        [editor_view(~scroll_code=false, pos, editor)],
+        /* a judgment in the tree, not a program: no line numbers */
+        [editor_view(~lines=false, ~scroll_code=false, pos, editor)],
       );
 
     let deduction_view = (~children_node, ~pos, ~res, ~rule, ~editor) =>
@@ -1314,13 +1341,15 @@ module View = {
 
     let prelude_view =
       editor_view(
+        ~lines=true,
         Prelude,
         model.cells.prelude,
         ~subcaption=globals.settings.instructor_mode ? "" : " (Read-Only)",
         ~caption="Prelude",
       );
 
-    let setup_view = editor_view(Setup, model.cells.setup, ~caption="Setup");
+    let setup_view =
+      editor_view(~lines=true, Setup, model.cells.setup, ~caption="Setup");
 
     if (scratch_mode) {
       [rule_set_view, setup_view, derivations_view];

@@ -4,7 +4,7 @@
 #
 # Forks never reach this workflow, since a fork's pushes happen in the fork.
 # Merge-queue branches are excluded because a speculative merge commit must not
-# be published as a preview.
+# be published as a preview. Working branches (listed below) get none either.
 #
 # This job's release build is also the only thing that links src/web's `main`
 # and `worker` js_of_ocaml executables. The checks in ci.yml type-check without
@@ -16,6 +16,13 @@ on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
+      # Working branches get no preview. Keep the list in step with ci.yml's,
+      # where it also means that they get no required checks.
+      - "finish/**"
+      - "**.partial-*"
+      - "mm/suggested/**"
+      - "tyvars*"
+      - "small-merge-*"
 
 concurrency:
   # Per-branch: a global group has queue depth 1, so a third concurrent run

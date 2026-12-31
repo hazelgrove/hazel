@@ -51,7 +51,9 @@ let invert_ord_tests = {
         bool,
         "None",
         true,
-        Option.is_none(imp(IdTagged.FreshGrammar.Exp.int(0))),
+        Option.is_none(
+          imp(IdTagged.FreshGrammar.Exp.constructor("Other", None)),
+        ),
       )
     ),
   ];

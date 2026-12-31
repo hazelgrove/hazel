@@ -425,8 +425,7 @@ let view =
       ~editors: Editors.Model.t,
       ~selection: Editors.Selection.t,
       ~editor: CodeWithStatics.Model.t,
-      ~problem_editors:
-         list((option(string), list(CodeWithStatics.Model.t))),
+      ~problem_editors: list((option(string), list(CellEditor.Model.t))),
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
@@ -435,18 +434,20 @@ let view =
       ~display_warnings=globals.settings.core.display_warnings,
       List.map(
         ~f=
-          ((label, editors: list(CodeWithStatics.Model.t))) =>
+          ((label, cells: list(CellEditor.Model.t))) =>
             Haz3lcore.ProblemCollection.{
               label,
               sources:
                 List.map(
                   ~f=
-                    (e: CodeWithStatics.Model.t) =>
+                    (cell: CellEditor.Model.t) =>
                       Haz3lcore.ProblemCollection.{
-                        statics: e.statics,
-                        syntax: e.editor.syntax,
+                        statics: cell.editor.statics,
+                        runtime_errors:
+                          EvalResult.Model.runtime_errors(cell.result),
+                        syntax: cell.editor.editor.syntax,
                       },
-                  editors,
+                  cells,
                 ),
             },
         problem_editors,

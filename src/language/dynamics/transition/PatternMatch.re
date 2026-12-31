@@ -44,6 +44,8 @@ let match_pattern =
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
+  | Qualified(_)
+  | TypeParams(_) => IndetMatch
   | Ap(c, p2) =>
     switch (Pat.ctr_name(c)) {
     | Some(ctr) =>
@@ -113,8 +115,7 @@ let match_pattern =
     };
   | Parens(p)
   | Projector(_, p) => recur(p, d)
-  | Asc(p, t1) =>
-    recur(p, Ascriptions.transition_multiple(Asc(d, t1) |> DHExp.fresh))
+  | Asc(p, t1) => recur(p, Ascriptions.cast(d, t1))
   };
 
 /* Record a sample closure if this pattern is targeted and matched */

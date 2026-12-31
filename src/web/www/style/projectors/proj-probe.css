@@ -608,6 +608,19 @@ body.sample-resizing * {
   color: var(--frame-2) !important;
 } */
 
+/* An operation without a result, colored as an error whatever the place of its
+   sample is among the others. If the whole sample failed, so are the
+   parentheses that the printer adds. */
+.live-offside .sample .value.failed .token,
+.projector .code .runtime-error > .token {
+  color: var(--text-error-strong) !important;
+  text-shadow: none;
+}
+.live-offside .sample .value.failed,
+.live-offside .sample .value.failed .code {
+  background-color: var(--error-hole-fill) !important;
+}
+
 /* A bare `…` also has this class. A sample's own color overrides this one, so
    it shows only in a table, whose cells are on a light ground. */
 .live-offside .value .token.explicit-hole {
@@ -751,16 +764,17 @@ body.sample-resizing * {
   background-color: var(--live-env-bkg);
 }
 
-/* below-line drawer stripe; negative margin + padding align it flush to the cell edges */
+/* below-line drawer stripe */
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
-  /* The stripe spans the code of its box (ScrollWidth). border-box is global,
+  /* The stripe spans the code of its box (cell.css). border-box is global,
    * so min-width is the outer width (padding included) */
   min-width: var(--code-box-stripe-width, 100%);
   width: max-content;
-  margin-left: -1em;
-  padding-left: 1em;
+  /* Extend the stripe across the editor's gutter without moving its contents. */
+  margin-left: calc(-1 * var(--editor-gutter, 0px));
+  padding-left: var(--editor-gutter, 0px);
   padding-right: 1em;
   /* The probed term's hooked underline dips about a pixel below its line, so
    * the stripe starts one pixel lower: a transparent top border keeps the
@@ -897,12 +911,6 @@ body.sample-resizing * {
   font-style: italic;
 }
 
-/* The column menu nested in a <th> takes back the size the card's header
- * sets (proj-table.css). */
-.below-wrapper .rich-drawer .table th .column-menu {
-  font-size: 1rem;
-}
-
 /* Column ⋮: one step lighter than the labels, always shown. The padding
  * keeps the button's hit area and hover fill; the negative margins give
  * it the footprint of the bare glyph, 3px after its label. */
@@ -968,12 +976,6 @@ body.sample-resizing * {
 
 .below-wrapper .rich-drawer .rich-drawer-close:hover {
   color: var(--text-error);
-}
-
-/* line-numbers zero .code-editor padding-left, so keep the stripe at col 0 */
-.has-line-numbers .below-wrapper {
-  margin-left: 0;
-  padding-left: 0;
 }
 
 /* Drawer-mode overrides for .live-offside: cells can be many rows tall, so

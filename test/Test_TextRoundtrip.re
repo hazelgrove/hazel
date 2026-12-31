@@ -43,13 +43,15 @@ let parse_or_fail = text =>
 let roundtripped_text = (z: Zipper.t): string =>
   MarkerParse.to_text(z) |> parse_or_fail |> MarkerParse.to_text;
 
-let slide_roundtrip_case = ((name, z): (string, unit => Zipper.t)) =>
+/* `load` runs in the test, so that listing the tests parses no slide. */
+let slide_roundtrip_case = ((name, load): (string, unit => Zipper.t)) =>
   test_case(
     name,
     `Slow,
     () => {
-      let before = MarkerParse.to_text(z());
-      let after = roundtripped_text(z());
+      let z = load();
+      let before = MarkerParse.to_text(z);
+      let after = roundtripped_text(z);
       check(
         string,
         "marker text round-trip is fixed-point for " ++ name,
@@ -65,10 +67,9 @@ let slide_roundtrip_case = ((name, z): (string, unit => Zipper.t)) =>
    but the fast path loads them in milliseconds.) */
 let doc_slide_cases =
   Web.Init.documentation_slides
-  |> List.map(~f=((name, p: PersistentZipper.t)) => {
-       let z = lazy(PersistentZipper.unpersist(p, ~root=Exp));
-       (name, () => Lazy.force(z));
-     })
+  |> List.map(~f=((name, p: PersistentZipper.t)) =>
+       (name, () => PersistentZipper.unpersist(p, ~root=Exp))
+     )
   |> List.map(~f=slide_roundtrip_case);
 
 /* The .hzt lessons are authored as text too, so every section of each one
@@ -77,16 +78,25 @@ let doc_slide_cases =
    its own source. A hole regrout does not re-insert fails here.
    `hazel tutorial-verify --verbose` prints the diff. */
 let tutorial_lesson_cases =
-  Web.TutorialText.all
-  |> List.concat_map(~f=(spec: Web.Tutorial.spec) =>
+  List.zip_exn(Web.TutorialText.lessons, Tutorialslides.Slides.all)
+  |> List.concat_map(~f=((lesson: Web.TutorialText.lesson, (_, source))) => {
+       let spec = () => Lazy.force(lesson.spec);
        [
-         (spec.title ++ " (impl)", spec.your_impl),
-         (spec.title ++ " (tests)", spec.hidden_tests.tests),
-         ...Option.to_list(spec.solution)
-            |> List.map(~f=z => (spec.title ++ " (solution)", z)),
+         (lesson.title ++ " (impl)", () => spec().your_impl),
+         (lesson.title ++ " (tests)", () => spec().hidden_tests.tests),
        ]
-     )
-  |> List.map(~f=((name, z)) => slide_roundtrip_case((name, () => z)));
+       @ (
+         Web.TutorialText.has_solution(source)
+           ? [
+             (
+               lesson.title ++ " (solution)",
+               () => Option.value_exn(spec().solution),
+             ),
+           ]
+           : []
+       );
+     })
+  |> List.map(~f=slide_roundtrip_case);
 
 let text_fixed_point_case = (~name, text) =>
   test_case(
@@ -189,6 +199,68 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* A literal marker prints exactly like a hole. Check the shape and the
+   number of folds around each actual piece of grout, before and after a save. */
+let rec holes_in_folds = (depth, seg: Segment.t) =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Grout(g) => [(depth, g.shape)]
+      | Tile(t) => List.concat_map(t.children, ~f=holes_in_folds(depth))
+      | Projector(p) => holes_in_folds(depth + 1, [p.syntax])
+      | Secondary(_) => [],
+  );
+
+let check_folded_holes = (text, expected) => {
+  let load = text => PersistentZipper.from_backup_text(text, ~root=Exp);
+  let check_holes = z => {
+    check(string, "reprinted", text, MarkerParse.to_text(z));
+    check(
+      list(pair(int, testable(Grout.pp_shape, Grout.equal_shape))),
+      text,
+      expected,
+      holes_in_folds(0, Zipper.zip(z)),
+    );
+  };
+  check_holes(parse_or_fail(text));
+  let z = load(text);
+  check_holes(z);
+  check_holes(load(PersistentZipper.persist(z).backup_text));
+};
+
+let folded_holes = [
+  test_case("a hole in a fold", `Quick, () =>
+    check_folded_holes("x + ^^fold(¿)", [(1, Convex)])
+  ),
+  test_case("a hole before a call and one in a fold", `Quick, () =>
+    check_folded_holes("¿(x) + ^^fold(¿)", [(0, Convex), (1, Convex)])
+  ),
+];
+
+let folded_roundtrip = {
+  let bodies =
+    QCheck.oneof_list([
+      ("¿", Grout.Convex),
+      ("f(¿)", Convex),
+      ("[¿]", Convex),
+      ("1 ⧖ 2", Concave),
+    ]);
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "saving and loading keeps holes inside and outside folds",
+    QCheck.pair(QCheck.int_range(1, 3), bodies),
+    ((depth, (body, shape))) => {
+      let rec fold = (n, body) =>
+        n == 0 ? body : fold(n - 1, "^^fold(" ++ body ++ ")");
+      let text = "¿(x) + " ++ fold(depth, body);
+      check_folded_holes(text, [(0, Convex), (depth, shape)]);
+      true;
+    },
+  );
+};
+
 /* Render an arbitrary `Exp.t` to source text (same path
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
@@ -196,16 +268,19 @@ let sole_hole_cases = [
 let render_exp_as_text = (exp: Language.Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )
   |> Printer.of_segment(~holes="?", _);
 
 let arb_exp_roundtrip =
-  QCheck.Test.make(
-    ~name="TextRoundtrip: parser-canonical exp text round-trips",
+  QuickAndSlow.law(
+    ~quick=5,
     ~count=50,
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "TextRoundtrip: parser-canonical exp text round-trips",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp => {
       let text = render_exp_as_text(exp);
       MarkerParse.of_text(~root=Exp, text)
@@ -404,7 +479,8 @@ let check_fast_matches_slow = (text: string, fast: Zipper.t) =>
     )
   };
 
-let edited_grout_fast_case = (~name, ~keyword_sorts=true, typed) =>
+/* With [~fast=false] the fast parser leaves the text to the editor's. */
+let edited_grout_fast_case = (~name, ~keyword_sorts=true, ~fast=true, typed) =>
   test_case(
     name,
     `Quick,
@@ -422,7 +498,10 @@ let edited_grout_fast_case = (~name, ~keyword_sorts=true, typed) =>
           text,
         )
       ) {
-      | Error(why) => fail("persisted text bailed to the slow path: " ++ why)
+      | Error(why) when fast =>
+        fail("persisted text bailed to the slow path: " ++ why)
+      | Ok(_) when !fast => fail("no longer left to the editor")
+      | Error(_)
       | Ok(_) => ()
       };
       switch (
@@ -464,7 +543,12 @@ let edited_grout_cases = [
     ~name="exp: beside a keyword constructor",
     "let y = 1 in y Bool",
   ),
-  edited_grout_fast_case(~name="exp: after an ascription", "1 : Int y"),
+  /* What follows the hole is a type to the editor, a value to Menhir. */
+  edited_grout_fast_case(
+    ~name="exp: after an ascription",
+    ~fast=false,
+    "1 : Int y",
+  ),
   edited_grout_fast_case(~name="pat: let", "let x y = 1 in 2"),
   /* A hole typed right after a pattern's annotation is a TYPE-level
      hole, and the name after it a type variable: the reload must not
@@ -728,13 +812,11 @@ let tests = [
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.FoldedHoles", folded_holes @ folded_roundtrip),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
   ("TextRoundtrip.EditedGrout", edited_grout_cases),
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
   ("TextRoundtrip.DocSlides", doc_slide_cases),
   ("TextRoundtrip.TutorialLessons", tutorial_lesson_cases),
-  (
-    "TextRoundtrip.Property",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_exp_roundtrip)],
-  ),
+  ("TextRoundtrip.Property", arb_exp_roundtrip),
 ];

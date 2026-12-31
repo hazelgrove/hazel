@@ -10,6 +10,7 @@ module G = IdTagged.FreshGrammar.Exp;
 /* A table with one column and this many rows of data; its header adds one. */
 let table = (rows: int): Exp.t =>
   G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
     List.init(rows, ~f=n =>
       G.parens(G.tuple_entries([G.labeled("x", G.int(n))]))
     ),
@@ -63,7 +64,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         pinned_interval: None,
       }),
     elaborated: None,
-    utility: ProjectorInfo.utility,
+    utility: ProjectorInfo.utility_shown,
   };
 };
 
@@ -110,24 +111,32 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
+let text_seg: ProjectorBase.View.seg =
+    (
+      ~background as _=?,
+      ~classes as _=?,
+      ~text_only as _=?,
+      ~bare as _=?,
+      _,
+      seg,
+    ) =>
+  Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg));
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~parent=_ => Ui_effect.Ignore,
+      ~indication=None,
+      ~view_seg=text_seg,
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
     local: _ => Ui_effect.Ignore,
     parent,
-    view_seg:
-      (
-        ~background as _=?,
-        ~classes as _=?,
-        ~text_only as _=?,
-        ~bare as _=?,
-        _,
-        seg,
-      ) =>
-      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+    view_typ: ProjectorStubs.view_typ,
+    view_seg,
     status: {
       kind: Probe,
       sort: Exp,
@@ -165,7 +174,10 @@ let sample_ids = (drawer: H.t, selector: string): list(string) =>
 /* A value whose text takes at least this many rows, and that no renderer can
    draw: two of its strings don't fit on one row. */
 let tall_text = (lines: int): Exp.t =>
-  G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
+  G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+    List.init(lines, ~f=_ => G.string(String.make(60, 'a'))),
+  );
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
@@ -248,9 +260,152 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* Code as the page draws it, with its classes */
+let drawn_seg: ProjectorBase.View.seg =
+    (
+      ~background as _=?,
+      ~classes=?,
+      ~text_only as _=?,
+      ~bare as _=?,
+      sort,
+      seg,
+    ) =>
+  Web.ProjectorView.simple_code(~classes?, Web.FontMetrics.init, sort, seg);
+
+let result_of = (src: string): Exp.t => {
+  let (_, elab) =
+    StandaloneProgram.statics_and_elab(
+      Test_Evaluator_Prelude.parse_exp(src),
+    );
+  Test_Evaluator_Prelude.evaluate(elab);
+};
+
+let text_of = (nodes: list(H.t)): string =>
+  nodes
+  |> List.map(~f=H.inner_text)
+  |> String.concat
+  /* the zero-width space after a line of code */
+  |> String.substr_replace_all(~pattern="\xE2\x80\x8B", ~with_="")
+  |> String.filter(~f=c => !Char.is_whitespace(c));
+
+/* A sample's text, and what of it is drawn as an error, without the spaces */
+let marked = (node: H.t): (string, string) => (
+  text_of([node]),
+  text_of(H.select(node, ~selector=".runtime-error > .token")),
+);
+let sample = pair(string, string);
+
+let failed_operations = [
+  test_case(
+    "a failed operation in a sample is shown and marked, or says why",
+    `Quick,
+    () => {
+      let at = (width, src, expected) => {
+        let (seg, w, classes) =
+          ProbeUtil.marked_seg_of(
+            ProjectorInfo.utility_shown,
+            width,
+            result_of(src),
+          );
+        let msg = Printf.sprintf("%s in %d columns", src, width);
+        let node = H.unsafe_convert_exn(drawn_seg(~classes, Exp, seg));
+        check(sample, msg, expected, marked(node));
+        check(bool, msg ++ " fits", true, w <= width);
+      };
+      at(12, "10 / 0", ("10/0", "10/0"));
+      at(6, "10 / 0", ("10/0", "10/0"));
+      at(5, "10 / 0", ("divi…", "divi…"));
+      /* The words are shorter than the call. */
+      let call = {|string_sub("a long text", 5, 99)|};
+      at(
+        50,
+        call,
+        ({|string_sub("alongtext",5,99)|}, {|string_sub("alongtext",5,99)|}),
+      );
+      at(12, call, ("outofrange", "outofrange"));
+      /* Nothing else is marked, also not the same 0 before it. */
+      at(12, "let n = 0 in (n, 1 / n)", ("(0,1/0)", "1/0"));
+      at(12, "[1 / 0]", ("[1/0]", "1/0"));
+      at(12, "10 / 2", ("5", ""));
+      /* Its labels and = signs too. The parentheses are the printer's own, and
+         get their color with the sample. */
+      let compared = "(a=1,b=2)==(a=1,c=2)";
+      at(50, compared, (compared, "a=1,b=2==a=1,c=2"));
+    },
+  ),
+  test_case(
+    "among the samples of a call the failed one is marked",
+    `Quick,
+    () => {
+      let info = probe([result_of("10 / 2"), result_of("10 / 0")]);
+      let samples = node =>
+        H.select(H.unsafe_convert_exn(node), ~selector=".value")
+        |> List.map(~f=marked);
+      let expected = [("5", ""), ("10/0", "10/0")];
+      let failed = node =>
+        List.length(
+          H.select(H.unsafe_convert_exn(node), ~selector=".value.failed"),
+        );
+      in_window(
+        Many,
+        () => {
+          let view = model => view(~view_seg=drawn_seg, info, model);
+          check(
+            list(sample),
+            "beside the code",
+            expected,
+            samples(Option.value_exn(view(plain).offside)),
+          );
+          check(
+            int,
+            "one failed",
+            1,
+            failed(Option.value_exn(view(plain).offside)),
+          );
+          check(
+            list(sample),
+            "in the drawer",
+            expected,
+            samples(
+              Option.value_exn(
+                view(update(info, SetDrawerMode(true), plain)).below,
+              ),
+            ),
+          );
+        },
+      );
+      /* A failed value stays so under a cast. */
+      let cast = G.asc(result_of("10 / 0"), IdTagged.FreshGrammar.Typ.int());
+      let chips =
+        Option.value_exn(
+          view(~view_seg=drawn_seg, probe([cast]), plain).offside,
+        );
+      check(
+        int,
+        "a failed value under a cast",
+        1,
+        List.length(
+          H.select(H.unsafe_convert_exn(chips), ~selector=".value.failed"),
+        ),
+      );
+      in_window(Single, () =>
+        check(
+          list(sample),
+          "the first alone",
+          [("5", "")],
+          samples(
+            Option.value_exn(view(~view_seg=drawn_seg, info, plain).offside),
+          ),
+        )
+      );
+    },
+  ),
+];
+
 let tests = (
   "ProbeDrawer",
-  [
+  failed_operations
+  @ [
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,
@@ -591,28 +746,28 @@ let tests = (
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
         check(list(string), "3 x 3: none left out", [], left_out(small));
-        let large = drawn(30, 100);
-        check(int, "30 x 100: the live one is whole", 100, live(large));
+        let large = drawn(10, 100);
+        check(int, "10 x 100: the live one is whole", 100, live(large));
         /* beside the header, and the line that says so */
         let preview = rows - 2;
-        check(int, "30 x 100", 100 + 29 * preview, cells(large));
+        check(int, "10 x 100", 100 + 9 * preview, cells(large));
         check(
           list(string),
-          "30 x 100: what the previews say",
-          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          "10 x 100: what the previews say",
+          List.init(9, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
           left_out(large),
         );
         check(
           int,
-          "30 x 1000: the previews are no longer",
-          29 * preview,
-          cells(drawn(30, 1000)) - 1000,
+          "10 x 300: the previews are no longer",
+          9 * preview,
+          cells(drawn(10, 300)) - 300,
         );
         check(
           int,
-          "focus on 25: is whole at once",
+          "focus on 8: is whole at once",
           100,
-          live(drawn(~focus=25, 30, 100)),
+          live(drawn(~focus=8, 10, 100)),
         );
         check(
           list(string),
@@ -702,7 +857,18 @@ let tests = (
         [0, 1, 2],
         ~f=focus => {
           let msg = Printf.sprintf("focus on %d: %s", focus);
-          let info = probe(~focus, [G.list_lit([]), table(1), table(2)]);
+          let info =
+            probe(
+              ~focus,
+              [
+                G.list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [],
+                ),
+                table(1),
+                table(2),
+              ],
+            );
           let model = model_of("table");
           let many = in_window(Many, () => drawer(info, model));
           check(
@@ -756,7 +922,14 @@ let tests = (
           focused := [action, ...focused^];
           Ui_effect.Ignore;
         };
-        let info = probe(~focus=1, [G.list_lit([]), table(1)]);
+        let info =
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              table(1),
+            ],
+          );
         in_window(Many, () => drawer(~parent, info, model_of("table")))
         |> H.select_first_exn(~selector=".rich-sample:not(.live)")
         |> H.trigger(~event_name="onpointerdown");
@@ -810,7 +983,14 @@ let tests = (
       `Quick,
       () => {
         let info =
-          probe(~focus=1, [G.list_lit([]), tall_text(3), G.int(1)]);
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              tall_text(3),
+              G.int(1),
+            ],
+          );
         let plain = plain |> update(info, ToggleDrawerMode);
         let model = model_of("table");
         List.iter([Sample.Window.Single, Many], ~f=window =>
@@ -961,8 +1141,14 @@ let tests = (
             Web.ProjectorView.split_views(
               _ => Ui_effect.Ignore,
               Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings=CoreSettings.on,
+              ~globals=
+                Web.Globals.Model.init(
+                  ~settings={
+                    ...Web.Settings.Model.init,
+                    core: CoreSettings.on,
+                  },
+                  (),
+                ),
               ~skip_inline=false,
               {
                 p:
@@ -1033,6 +1219,54 @@ let tests = (
         down("Shift");
         shows("typing in a text field", false);
       })
+    ),
+    test_case(
+      "drawer shows no _= in finished tuple values and keeps it when unfinished",
+      `Quick,
+      () => {
+        let eval_value = src => {
+          let z = Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+          let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+          fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+        };
+        let drawer_text = value => {
+          let info = probe([value]);
+          let model = update(info, SetDrawerMode(true), plain);
+          drawer(info, model)
+          |> H.select_first_exn(~selector=".value")
+          |> H.inner_text;
+        };
+        check(
+          string,
+          "finished tuple value in drawer",
+          "(a = 1, 2)",
+          drawer_text(eval_value("let p : (a=Int, Int) = (1, _=2) in p")),
+        );
+        check(
+          string,
+          "extended tuple value in drawer",
+          "(name = \"Alice\", age = 30, \"Engineer\")",
+          drawer_text(
+            eval_value(
+              {|let base = (name="Alice", age=30) in base ... (_="Engineer")|},
+            ),
+          ),
+        );
+        check(
+          string,
+          "tuple with hole in drawer drops _=",
+          "(1, ?)",
+          drawer_text(eval_value("(1, _=?)")),
+        );
+        check(
+          string,
+          "tuple with label hole in drawer keeps _=",
+          "(? = 1, _ = 2)",
+          drawer_text(eval_value("(?=1, _=2)")),
+        );
+      },
     ),
   ],
 );

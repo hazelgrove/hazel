@@ -23,6 +23,9 @@ type t = {
   initial_step_count: int,
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
+  /* The expressions of the program at which an operation without a result was
+     tried, each with its first error. They need not reach the result. */
+  errors: Id.Map.t(InvalidOperationError.t),
   probes: Sample.Map.t,
   /* In-flight observation spans (the trace fold's bracket stack).
    * Pushed at SpanOpen, enriched by CallEnter, popped+minted into
@@ -35,10 +38,12 @@ type t = {
    * IS how `probes` gets populated. The retained list exists for
    * batch replay (ObsTrace.assemble ≡ probes, pinned by
    * Test_ObsTraceShadow) and future retention-mode queries. Transient:
-   * merged by append, cleared by clear_transient. Prepend order
+   * handed on by enter and leave, cleared by clear_transient. Prepend order
    * (newest first), like every other accumulator here. */
   obs_trace: list(ObsTrace.event),
   step_count: int,
+  /* What a finished evaluation leaves for the next one. While it runs, the
+   * evaluator keeps that apart (Evaluator's `cache`), and this is empty. */
   incr_eval,
 }
 
@@ -57,23 +62,19 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
+  | RecordError(InvalidOperationError.t)
   | RecordPrint(DHExp.t); /* Println for probes study */
 
 let empty: t = {
   initial_step_count: 0,
   tests: TestMap.empty,
+  errors: Id.Map.empty,
   probes: Sample.Map.empty,
   obs_opens: [],
   obs_trace: [],
   step_count: 0,
   theorems: [],
   incr_eval: IncrEval.empty,
-};
-
-let empty_at = (step_count: int): t => {
-  ...empty,
-  initial_step_count: step_count,
-  step_count,
 };
 
 let get_step_count = ({ step_count, _ }: t): int => step_count;
@@ -88,50 +89,54 @@ let shift_sample = (delta: int, s: Sample.t): Sample.t => {
  * don't line up (base.step_count vs ext.initial_step_count). */
 let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
+  let ext_probes =
+    delta == 0
+      ? ext.probes
+      : Id.Map.map(ext.probes, ~f=List.map(~f=shift_sample(delta)));
+  /* From the smaller side: the evaluator appends at every level of a program,
+     and `ext` holds nearly everything. */
   let probes =
-    Id.Map.fold(
-      ext.probes,
-      ~init=base.probes,
-      ~f=(~key as id, ~data as ext_samples, acc) => {
-        let samples =
-          if (delta == 0) {
-            ext_samples;
-          } else {
-            List.map(~f=shift_sample(delta), ext_samples);
-          };
-        let existing = Id.Map.find(acc, id) |> Option.value(~default=[]);
-        Id.Map.set(acc, ~key=id, ~data=samples @ existing);
-      },
+    Id.Map.merge_skewed(
+      base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
+      samples @ existing
     );
-  let tests =
-    List.fold_left(
-      ~f=
-        (acc, (id, reports)) =>
-          List.fold_left(
-            ~f=(acc, report) => TestMap.extend((id, report), acc),
-            ~init=acc,
-            reports,
-          ),
-      ~init=base.tests,
-      ext.tests,
-    );
-  let obs_trace =
-    switch (ext.obs_trace) {
-    | [] => base.obs_trace
-    | ext_events => ext_events @ base.obs_trace
-    };
   {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
-    tests,
+    tests: TestMap.append(base.tests, ext.tests),
+    /* Nearly always the same empty map, and this runs at every level. */
+    errors:
+      phys_equal(ext.errors, base.errors)
+        ? base.errors
+        : Id.Map.merge_skewed(
+            base.errors, ext.errors, ~combine=(~key as _, first, _) =>
+            first
+          ),
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
-     * carry through. */
+     * carry through. So does its trace: `ext` is a state to replay, whose
+     * own is cleared, or `leave` sees to it. */
     obs_opens: base.obs_opens,
-    obs_trace,
+    obs_trace: base.obs_trace,
   };
+};
+
+/* A state of its own for an expression inside the one that `outer` is of. It
+ * goes on with the trace of `outer`: a trace apart would have to be copied into
+ * that of the expression around it, at every level of a program. */
+let enter = (outer: t): t => {
+  ...empty,
+  initial_step_count: outer.step_count,
+  step_count: outer.step_count,
+  obs_trace: outer.obs_trace,
+};
+
+/* `outer` after that expression, whose state is now `inner`. */
+let leave = (outer: t, inner: t): t => {
+  ...append(outer, inner),
+  obs_trace: inner.obs_trace,
 };
 
 /* Restart a state's timeline at step 0, shifting its probe step bounds
@@ -170,16 +175,13 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
 
 let get_tests = ({ tests, _ }) => tests;
 
+let get_errors = ({ errors, _ }) => errors;
+
 let get_probes = ({ probes, _ }) => probes;
 
 let get_theorems = ({ theorems, _ }) => theorems;
 
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
-
-let add_incr_entry = (state: t, id: Id.t, entry: IncrEval.entry(t)): t => {
-  ...state,
-  incr_eval: IncrEval.add_entry(id, entry, state.incr_eval),
-};
 
 let update =
     (
@@ -276,6 +278,36 @@ let update =
             step_count: state.step_count + 1,
           };
           (call_stack, state);
+        | RecordError(err) =>
+          /* The code of the library is not shown. What fails in it is an error
+             of the call in the program. */
+          let in_program = id =>
+            Option.is_some(EvalInfo.find_opt(id, eval_info));
+          let here = DHExp.rep_id(init);
+          let site =
+            in_program(here)
+              ? Some(here)
+              : List.find(call_stack, ~f=(frame: CallStack.frame) =>
+                  in_program(frame.id)
+                )
+                |> Option.map(~f=(frame: CallStack.frame) => frame.id);
+          let errors =
+            switch (site) {
+            | Some(site) =>
+              Id.Map.update(
+                state.errors,
+                site,
+                ~f=Option.value(~default=err),
+              )
+            | None => state.errors
+            };
+          (
+            call_stack,
+            {
+              ...state,
+              errors,
+            },
+          );
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;
@@ -300,3 +332,35 @@ let update =
     side_effects,
   );
 };
+
+/* What the names stand for after a step with these effects. The definition or
+   scrutinee that a pattern is matched with has been evaluated by then, so
+   rhs_reused can say whether its entry was reused. */
+let update_reuse_map_after_effects =
+    (
+      ~rhs_reused: Id.t => bool,
+      ~reuse_map: IncrEval.reuse_map,
+      effects: list(effect),
+    )
+    : IncrEval.reuse_map =>
+  List.fold_left(
+    ~f=
+      (reuse_map, effect) =>
+        switch (effect) {
+        | RecordPatMatch({ pat, rhs, _ }) =>
+          let source_id = DHExp.rep_id(rhs);
+          IncrEval.update_maps_after_binding(
+            ~rhs_reused=rhs_reused(source_id),
+            ~source_id,
+            pat,
+            ~reuse_map,
+          );
+        | RecordTest(_)
+        | RecordStackFrame(_)
+        | RecordTheorem(_)
+        | RecordError(_)
+        | RecordPrint(_) => reuse_map
+        },
+    ~init=reuse_map,
+    effects,
+  );

@@ -19,13 +19,41 @@ let decimal = (k, e) => float_of_string(Printf.sprintf("%de%d", k, e));
 
 /* Any 64 bits, and beside them short decimals: random bits nearly always need
    16 or 17 digits. */
-let any_float =
+let decimal_float =
   QCheck.make(
     ~print=Printf.sprintf("%.17g"),
     QCheck.Gen.(
       oneof([
         float,
         map2(decimal, QCheck.gen(short_digits), QCheck.gen(exponent)),
+      ])
+    ),
+  );
+
+/* Random bits rarely hit either zero or either infinity. */
+let any_float =
+  QCheck.make(
+    ~print=Printf.sprintf("%.17g"),
+    QCheck.Gen.(
+      oneof_weighted([
+        (4, QCheck.gen(decimal_float)),
+        (
+          1,
+          oneof_list([
+            0.,
+            (-0.),
+            Float.nan,
+            Float.infinity,
+            Float.neg_infinity,
+            5e-324,
+            1.7976931348623157e308,
+            (-0.5),
+            0.5,
+            2147483648.,
+            (-2147483648.),
+            (-2147483649.),
+          ]),
+        ),
       ])
     ),
   );
@@ -44,6 +72,22 @@ let needs_every_digit = (f: float): bool => {
          float_of_string(Printf.sprintf("%.*e", digits - 2, f)),
          f,
        );
+};
+
+/* Print the common operand once, and format a message only on failure. */
+let check_float = (x, ys) => {
+  let a = Atom.Float(x);
+  let printed = Atom.to_literal(a);
+  List.iter(
+    ys,
+    ~f=y => {
+      let b = Atom.Float(y);
+      let same = String.equal(printed, Atom.to_literal(b));
+      if (!Bool.equal(same, Atom.equal(a, b))) {
+        failf("%.17g and %.17g: same spelling = %b", x, y, same);
+      };
+    },
+  );
 };
 
 let tests = (
@@ -93,9 +137,9 @@ let tests = (
       QCheck.Test.make(
         ~name="Any finite float prints as a decimal that reads back as it",
         ~count=1000,
-        any_float,
+        decimal_float,
         f => {
-          /* `any_float` draws any 64 bits, NaN and infinity included,
+          /* `decimal_float` draws any 64 bits, NaN and infinity included,
              and those have no decimal. */
           QCheck.assume(Float.is_finite(f));
           let text = Atom.to_literal(Float(f));
@@ -109,7 +153,7 @@ let tests = (
       QCheck.Test.make(
         ~name="No finite float prints more digits than it needs",
         ~count=1000,
-        any_float,
+        decimal_float,
         f => {
           QCheck.assume(Float.is_finite(f));
           needs_every_digit(f);
@@ -124,43 +168,38 @@ let tests = (
         Atom.to_literal(Float(5e-324)),
       )
     ),
-    /* `Quick, so that the quick tests check it too */
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name="Floats are equal exactly when they print alike",
-        ~count=1000,
-        QCheck.quad(any_float, short_digits, short_digits, exponent),
-        ((a, j, k, e)) => {
-          let sum = decimal(j, e) +. decimal(k, e);
-          List.iter(
-            [
-              (a, a),
-              (a, Stdlib.Float.succ(a)),
-              (a, Stdlib.Float.pred(a)),
-              (a, Float.neg(a)),
-              (0.0, (-0.0)),
-              (0.000017, 0.0000172),
-              (0.1 +. 0.2, 0.3),
-              (sum, float_of_string(Atom.to_literal(Float(sum)))),
-              /* the same sum, added in decimals */
-              (sum, decimal(j + k, e)),
-            ],
-            ~f=((x, y)) =>
-            if (!Float.is_inf(x) && !Float.is_inf(y)) {
-              let (a, b) = Atom.(Float(x), Float(y));
-              check(
-                bool,
-                Printf.sprintf("%.17g and %.17g", x, y),
-                String.equal(Atom.to_literal(a), Atom.to_literal(b)),
-                Atom.equal(a, b),
-              );
-            }
-          );
-          true;
-        },
-      ),
+    test_case(
+      "Float equality at signed zero and rounding boundaries", `Quick, () =>
+      List.iter(
+        [(0.0, (-0.0)), (0.000017, 0.0000172), (0.1 +. 0.2, 0.3)],
+        ~f=((x, y)) =>
+        check_float(x, [y])
+      )
     ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=500,
+      ~count=1000,
+      "Floats are equal exactly when they print alike",
+      QCheck.quad(any_float, short_digits, short_digits, exponent),
+      ((a, j, k, e)) => {
+        check_float(
+          a,
+          [a, Stdlib.Float.succ(a), Stdlib.Float.pred(a), Float.neg(a)],
+        );
+        let sum = decimal(j, e) +. decimal(k, e);
+        /* The sum read back and the same sum added in decimals. */
+        check_float(
+          sum,
+          [
+            float_of_string(Atom.to_literal(Float(sum))),
+            decimal(j + k, e),
+          ],
+        );
+        true;
+      },
+    )
+  @ [
     test_case(
       "conversions_from: Int has one entry per other class",
       `Quick,

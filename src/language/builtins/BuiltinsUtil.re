@@ -22,12 +22,18 @@ type fn = {
 };
 
 [@deriving (show({ with_path: false }), sexp)]
+type fixpoint = {
+  self: Var.t,
+  body: Exp.t,
+};
+
+[@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
   ret: Typ.term,
   str: string,
-  imp: Exp.t,
+  imp: fixpoint,
 };
 
 [@deriving (show({ with_path: false }), sexp)]
@@ -45,28 +51,36 @@ let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
 
+let fixpoint = (self: Var.t, body: Exp.t): fixpoint => {
+  self,
+  body,
+};
+
 let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
   | Const({ name, typ, _ }) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: typ |> Typ.fresh,
       id: Id.invalid,
       custom_statics: None,
+      known: Known.nothing,
     })
   | Fn({ name, arg, ret, custom_statics, _ }) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
+      known: Known.nothing,
     })
   | HazelFn({ name, arg, ret, _ }) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics: None,
+      known: Known.nothing,
     });
 
 let form_of_builtin: builtin => option((string, DHExp.t => outcome)) =
@@ -119,10 +133,22 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   );
 };
 
+let hazel_fn_term =
+    (~closure: option(Environment.t(Exp.t)), { name, imp, _ }: hazel_fn)
+    : Exp.t =>
+  with_stable_ids(
+    name,
+    Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, closure)),
+  );
+
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
-  | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  /* It is not elaborated, and nothing casts its argument or its result, as those
+     of an Fn. A call casts an argument that has not the type of the parameter;
+     what the body makes is of the declared type by itself. A cast around it
+     would say nothing of either, and take steps at every call. */
+  | HazelFn(f) => (f.name, hazel_fn_term(~closure=None, f))
   | Fn({ name, _ }) => (
       name,
       with_stable_ids(name, Fresh.Exp.builtin_fun(name)),
@@ -158,14 +184,14 @@ let (let-unbox) = ((request, v), f) =>
 
 [@warning "-8"]
 // let-unbox guarantees that the tuple will have length 2
-let binary = (f: (DHExp.t, DHExp.t) => outcome, d: DHExp.t) => {
+let binary = (f: (DHExp.t, DHExp.t) => option('a), d: DHExp.t) => {
   let-unbox [d1, d2] = (Tuple(2), d);
   f(d1, d2);
 };
 
 [@warning "-8"]
 // let-unbox guarantees that the tuple will have length 3
-let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => outcome, d: DHExp.t) => {
+let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => option('a), d: DHExp.t) => {
   let-unbox [d1, d2, d3] = (Tuple(3), d);
   f(d1, d2, d3);
 };
@@ -186,7 +212,7 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
         let-unbox x = (Atom(k1), d);
         switch (f(x)) {
         | Ok(x) => Some(Ok(Atom(Atom.repack(k2, x)) |> Exp.fresh))
-        | Error(_) => None
+        | Error(err) => Some(Error(err))
         };
       },
       custom_statics: None,
@@ -209,11 +235,23 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
             let-unbox y = (Atom(k2), y);
             switch (f(x, y)) {
             | Ok(x) => Some(Ok(Atom(Atom.repack(k3, x)) |> Exp.fresh))
-            | Error(_) => None
+            | Error(err) => Some(Error(err))
             };
           }
         ),
       custom_statics: None,
     })
   };
+};
+
+let constructor_type = ty => {
+  let variants = Typ.get_sum_constructors(Ctx.empty, ty) |> Option.value_exn;
+  name =>
+    Option.map(
+      ConstructorMap.get_entry(name, variants),
+      ~f=
+        fun
+        | None => ty
+        | Some(arg) => Fresh.Typ.arrow(arg, ty),
+    );
 };

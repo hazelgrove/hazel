@@ -89,7 +89,7 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
     custom_statics: None,
   },
   {
-    name: "abs",
+    name: "abs_int",
     arg: Atom(Int),
     ret: Atom(Int),
     imp: d => {
@@ -217,7 +217,11 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (Bigint.equal(n, Bigint.zero)) {
           Some(Error(InvalidOperationError.DivideByZero));
         } else {
-          Some(Ok(big_int(Bigint.(%)(m, n))));
+          /* Euclidean residue is independent of the divisor's sign.
+             Bigint.% requires a positive divisor. */
+          Some(
+            Ok(big_int(Bigint.(%)(m, Bigint.abs(n)))),
+          );
         };
       }),
     custom_statics: None,
@@ -364,7 +368,10 @@ let string_fns: list(BuiltinsUtil.fn) = [
     ret: Atom(String),
     imp: d => {
       let-unbox s = (Atom(String), d);
-      Some(Ok(Exp.string(Scanf.unescaped(s))));
+      try(Some(Ok(Exp.string(Scanf.unescaped(s))))) {
+      | Scanf.Scan_failure(_)
+      | End_of_file => Some(Error(InvalidOperationError.InvalidEscape))
+      };
     },
     custom_statics: None,
   },
@@ -419,7 +426,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
           Some(s);
         };
         let-unbox s1 = (Atom(String), d1);
-        let-unbox xs = (ListLit, d2);
+        let-unbox (xs, _) = (ListLit, d2);
         let* xs' = List.map(~f=string_of, xs) |> Option.all;
         Some(Ok(Exp.string(String.concat(~sep=s1, xs'))));
       }),
@@ -460,7 +467,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox sep = (Atom(String), d1);
         let-unbox s = (Atom(String), d2);
         let parts = HazelString.split(sep, s) |> List.map(~f=s => string(s));
-        Some(Ok(list_lit(parts)));
+        Some(Ok(list_lit(~ty=Typ.string(), parts)));
       }),
     custom_statics: None,
   },
@@ -472,7 +479,10 @@ let string_fns: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
-        Some(Ok(Exp.bool(HazelString.matches(regexp, str))));
+        switch (HazelString.matches(regexp, str)) {
+        | Some(found) => Some(Ok(Exp.bool(found)))
+        | None => Some(Error(InvalidOperationError.InvalidPattern))
+        };
       }),
     custom_statics: None,
   },
@@ -490,7 +500,10 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox repl = (Atom(String), d3);
-        Some(Ok(Exp.string(HazelString.replace(regexp, str, repl))));
+        switch (HazelString.replace(regexp, str, repl)) {
+        | Some(result) => Some(Ok(Exp.string(result)))
+        | None => Some(Error(InvalidOperationError.InvalidPattern))
+        };
       }),
     custom_statics: None,
   },
@@ -506,16 +519,19 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
-        Some(
-          Ok(
-            Exp.int(
-              switch (Bigint.to_int(idx)) {
-              | None => (-1)
-              | Some(idx) => HazelString.search(regexp, str, idx)
-              },
-            ),
-          ),
-        );
+        let found =
+          switch (Bigint.to_int(idx)) {
+          | None when Bigint.(idx < zero) =>
+            HazelString.search(regexp, str, 0)
+          | None =>
+            let+ _ = HazelString.matches(regexp, "");
+            (-1);
+          | Some(idx) => HazelString.search(regexp, str, idx)
+          };
+        switch (found) {
+        | Some(found) => Some(Ok(Exp.int(found)))
+        | None => Some(Error(InvalidOperationError.InvalidPattern))
+        };
       }),
     custom_statics: None,
   },

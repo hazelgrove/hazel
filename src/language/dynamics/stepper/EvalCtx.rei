@@ -1,11 +1,16 @@
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type term =
-  | Closure(Environment.t(Exp.t), t)
+  | Closure([@show.opaque] Environment.t(Exp.t), t)
   | Filter(TermBase.StepperFilterKind.t, t)
   | Seq1(t, DHExp.t)
   | Seq2(DHExp.t, t)
   | Let1(Pat.t, t, DHExp.t)
   | Let2(Pat.t, DHExp.t, t)
-  | Theorem(Pat.t, DHExp.t, t)
+  /* prefix, item whose definition is the hole, suffix */
+  | ModuleItem(list(Mod.t), Mod.t, t, list(Mod.t))
+  /* Evaluating one definition of a module value. */
+  | ModuleVal(list(Mod.t), t, (list(DHExp.t), list(DHExp.t)))
+  | Theorem(Hyp.t, DHExp.t, t)
   | Fun(Pat.t, t, option(Typ.t), option(Var.t))
   | FixF(Pat.t, t, option(Environment.t(Exp.t)))
   | TypAp(t, Typ.t)
@@ -34,12 +39,12 @@ type term =
   | Test(t)
   | HintedTest(t, DHExp.t)
   | Parens(t)
-  | ListLit(t, (list(DHExp.t), list(DHExp.t)))
+  | ListLit(t, (list(DHExp.t), list(DHExp.t)), Typ.t)
   | MultiHole(t, (list(Any.t), list(Any.t)))
-  | Cons1(t, DHExp.t)
-  | Cons2(DHExp.t, t)
-  | ListConcat1(t, DHExp.t)
-  | ListConcat2(DHExp.t, t)
+  | Cons1(t, DHExp.t, Typ.t)
+  | Cons2(DHExp.t, t, Typ.t)
+  | ListConcat1(t, DHExp.t, Typ.t)
+  | ListConcat2(DHExp.t, t, Typ.t)
   | Asc(t, Typ.t)
   | MatchScrut(t, list((Pat.t, DHExp.t)))
   | MatchRule(
@@ -48,11 +53,10 @@ type term =
       t,
       (list((Pat.t, DHExp.t)), list((Pat.t, DHExp.t))),
     )
-[@deriving (show({ with_path: false }), sexp, yojson)]
 and t =
   | Mark
   | Term({
       term,
-      ids: list(Util.Id.t),
+      ids: list(Id.t),
     });
 let compose: (t, DHExp.t) => DHExp.t;

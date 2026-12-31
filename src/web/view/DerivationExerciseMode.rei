@@ -26,13 +26,16 @@ module Model: {
     (
       ~instructor_mode: bool,
       ~scratch_mode: bool=?,
-      DerivationExercise.pos,
-      t
+      ~trees: list('a),
+      DerivationExercise.pos
     ) =>
     bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
-  let persist: (t, ~instructor_mode: bool) => persistent;
+  let persist: t => persistent;
+  /* What a student's export holds: nothing only an instructor can edit. */
+  let students_part:
+    (persistent, ~spec: DerivationExercise.spec) => persistent;
   let unpersist:
     (
       ~settings: 'a,
@@ -45,7 +48,7 @@ module Model: {
     (DerivationExercise.pos, t) => option(DrvGrading.VerifiedTree.info);
   let get_problem_editors:
     (~scratch_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
 };
 let verified_tree:
   (

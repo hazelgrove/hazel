@@ -26,14 +26,22 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 /* A drawer is drawn again for each letter typed, and in Many mode with up to
  * 30 tables. What depends only on a table's value is done once for it. */
 let parsed: PhysMemo.t(Exp.t, option(v)) = PhysMemo.create();
-type columns = {
+/* The same value can be shown under a different type name after a
+   scope edit. Both the cell text and the preview widths depend on it. */
+type table = {
   numeric: list(bool),
   widths: Lazy.t(list(int)),
+  cells: PhysMemo.t(list(Exp.t), list(Node.t)),
 };
-let columns: PhysMemo.t(list(list(Exp.t)), columns) = PhysMemo.create();
-/* By row: `parse` makes a list for each, so none is in two tables. */
-let cells: PhysMemo.t(list(Exp.t), list(Node.t)) = PhysMemo.create();
-let forget_cells = () => PhysMemo.clear(cells);
+let tables: PhysMemo.t(utility, PhysMemo.t(list(list(Exp.t)), table)) =
+  PhysMemo.create();
+/* By header list, which `parse` makes once for a table */
+let headings: PhysMemo.t(list(option(string)), list(option(Node.t))) =
+  PhysMemo.create();
+let forget_cells = () => {
+  PhysMemo.clear(tables);
+  PhysMemo.clear(headings);
+};
 
 /* Parse an expression into table structure */
 let parse = (_sort: Sort.t, exp: Exp.t) =>
@@ -345,7 +353,8 @@ let render =
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
-      ~view_seg: (Sort.t, Segment.t) => Node.t,
+      ~view_seg:
+         (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
       ~model as (): model,
       ~local as _: action => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),
@@ -355,9 +364,12 @@ let render =
     : Node.t => {
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
-  let { numeric, widths } =
-    PhysMemo.find_or_add(columns, rows, ~compute=() =>
+  let in_scope =
+    PhysMemo.find_or_add(tables, info.utility, ~compute=PhysMemo.create);
+  let { numeric, widths, cells } =
+    PhysMemo.find_or_add(in_scope, rows, ~compute=() =>
       {
+        cells: PhysMemo.create(),
         numeric: numeric_columns(rows),
         widths: lazy(column_widths(info.utility, rows)),
       }
@@ -376,19 +388,20 @@ let render =
       [Node.text("⋮")],
     );
 
+  let heading_views =
+    PhysMemo.find_or_add(headings, headers, ~compute=() =>
+      List.map(
+        ~f=Option.map(~f=heading_view(info.utility, view_seg)),
+        headers,
+      )
+    );
   let header_cells =
     List.mapi(
       ~f=
         (i, h) => {
           let (label_node, has_name) =
-            switch (h) {
-            | Some(name) => (
-                Node.span(
-                  ~attrs=[Attr.classes(["column-label"])],
-                  [Node.text(name)],
-                ),
-                true,
-              )
+            switch (List.nth_exn(heading_views, i)) {
+            | Some(view) => (view, true)
             | None => (WebUtil.empty_hole_svg(), false)
             };
           let menu_button = make_menu_button(i);

@@ -28,6 +28,73 @@ let evaluates_to = (src, expected) =>
 let term_evaluates_to = (msg, d, expected) =>
   test_case(msg, `Quick, () => evaluation_test(msg, expected, d));
 
+/* A partial primitive reports the error around the call or operation. */
+let partial_primitives = {
+  let stopped = (name, arg, err) => {
+    let call = ap(Forward, builtin_fun(name), arg);
+    term_evaluates_to(
+      name ++ " outside its domain",
+      call,
+      dynamic_error_hole(call, err),
+    );
+  };
+  let large = Bigint.(of_int(Int.max_value) + one);
+  let power = (name, kind, one, exponent) => {
+    let op = bin_op(kind, one, exponent);
+    term_evaluates_to(name, op, dynamic_error_hole(op, IntegerTooBig));
+  };
+  [
+    stopped("int_of_float", float(Float.nan), NonFiniteFloat),
+    stopped("nat_of_float", float(Float.infinity), NonFiniteFloat),
+    stopped("bool_of_string", string("a"), InvalidBoolOfString),
+    stopped("string_unescaped", string("\\q"), InvalidEscape),
+    stopped(
+      "string_match",
+      tuple([string("["), string("x")]),
+      InvalidPattern,
+    ),
+    stopped(
+      "string_replace",
+      tuple([string("("), string("x"), string("y")]),
+      InvalidPattern,
+    ),
+    stopped(
+      "string_search",
+      tuple([string("["), string("x"), int(0)]),
+      InvalidPattern,
+    ),
+    stopped(
+      "string_search",
+      tuple([string("["), string("x"), big_int(large)]),
+      InvalidPattern,
+    ),
+    evaluates_to({|string_match("{", "{")|}, bool(true)),
+    evaluates_to({|string_unescaped("\123")|}, string("{")),
+    /* The exponent fits but the result cannot. */
+    stopped(
+      "int_power",
+      tuple([int(2), int(Int.max_value)]),
+      IntegerTooBig,
+    ),
+    stopped(
+      "nat_power",
+      tuple([nat7, nat(Bigint.of_int(Int.max_value))]),
+      IntegerTooBig,
+    ),
+    power("Int result too large", Int(Power), int(2), int(Int.max_value)),
+    power(
+      "Nat result too large",
+      Nat(Power),
+      nat7,
+      nat(Bigint.of_int(Int.max_value)),
+    ),
+    stopped("int_power", tuple([int(1), big_int(large)]), IntegerTooBig),
+    stopped("nat_power", tuple([nat7, nat(large)]), IntegerTooBig),
+    power("Int exponent too large", Int(Power), int(1), big_int(large)),
+    power("Nat exponent too large", Nat(Power), nat7, nat(large)),
+  ];
+};
+
 let evaluation_tests = [
   /* the whole call, under the builtin's own name */
   evaluates_to("int_mod(7, 0)", int_mod_hole),
@@ -66,8 +133,14 @@ let evaluation_tests = [
     tuple([int_mod_hole, int_mod_hole]),
   ),
   /* evaluating the hole again (here, after projecting it out) keeps it */
-  evaluates_to("[(a = int_mod(7, 0), b = 1)].a", list_lit([int_mod_hole])),
-  evaluates_to("[(a = 7 / 0, b = 1)].a", list_lit([div_hole])),
+  evaluates_to(
+    "[(a = int_mod(7, 0), b = 1)].a",
+    list_lit(~ty=Typ.unknown(Internal), [int_mod_hole]),
+  ),
+  evaluates_to(
+    "[(a = 7 / 0, b = 1)].a",
+    list_lit(~ty=Typ.unknown(Internal), [div_hole]),
+  ),
   evaluates_to("fst((7 / 0, 1))", div_hole),
   /* in a larger context: the hole is kept and the rest is left unevaluated */
   evaluates_to("(7 / 0) + 1", bin_op(Int(Plus), div_hole, int(1))),
@@ -76,13 +149,9 @@ let evaluation_tests = [
     if_(bin_op(Int(LessThan), div_hole, int(0)), int(1), int(2)),
   ),
   evaluates_to("let f = fun x -> x in f(7 / 0)", div_hole),
-  /* through a deferred application: the hole wraps the completed call, under
-     the ascription that a partial application puts on its result */
-  evaluates_to("int_mod(7, _)(0)", asc(int_mod_hole, Typ.int())),
-  evaluates_to(
-    "let f = int_mod(_, 0) in f(7)",
-    asc(int_mod_hole, Typ.int()),
-  ),
+  /* A deferred application fails at the completed call. */
+  evaluates_to("int_mod(7, _)(0)", int_mod_hole),
+  evaluates_to("let f = int_mod(_, 0) in f(7)", int_mod_hole),
 ];
 
 /* A final hole is indeterminate: not a value, but nothing left to step. */
@@ -150,6 +219,20 @@ let piped_hole = (name, args, err) =>
 
 let pipeline_tests = [
   evaluates_to(
+    "7 |> int_mod(_,0)",
+    piped_hole("int_mod", [int(7), int(0)], DivideByZero),
+  ),
+  evaluates_to(
+    {|"a" |> (int_of_string : String -> Int)|},
+    asc(
+      dynamic_error_hole(
+        ap(Reverse, builtin_fun("int_of_string"), string("a")),
+        InvalidOfString,
+      ),
+      Typ.int(),
+    ),
+  ),
+  evaluates_to(
     "(7, 0) |> int_mod",
     piped_hole("int_mod", [int(7), int(0)], DivideByZero),
   ),
@@ -179,5 +262,9 @@ let pipeline_tests = [
 
 let tests = (
   "Evaluator.DynamicErrors",
-  evaluation_tests @ pipeline_tests @ value_checker_tests @ stepper_tests,
+  evaluation_tests
+  @ pipeline_tests
+  @ partial_primitives
+  @ value_checker_tests
+  @ stepper_tests,
 );

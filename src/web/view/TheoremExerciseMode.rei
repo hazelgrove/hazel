@@ -33,8 +33,19 @@ module Model: {
   let spec_of_t: t => TheoremExercise.spec;
   let export_module: t => string;
   let get_problem_editors:
-    t => list((option(string), list(CodeEditable.Model.t)));
+    t => list((option(string), list(CellEditor.Model.t)));
+  /* That the lemmas change what the goal means (Redefinitions.message) */
+  let redefinitions: t => option(list(Redefinitions.part));
 };
+/* The programs for the lemmas cell and the instructor's goal. */
+let stitch:
+  (
+    ~prelude: Language.Exp.t,
+    ~lemmas: Language.Exp.t,
+    ~theorem: Language.Exp.t
+  ) =>
+  (Language.Exp.t, Language.Exp.t);
+
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =

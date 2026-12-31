@@ -327,12 +327,11 @@ let select_samples =
   };
 };
 
-let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
+let marked_seg_of = ProbeUtil.marked_seg_of;
 
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
-  let seg =
-    utility.term_to_seg(~inline=false, Exp(exp |> DHExp.strip_ascriptions));
+  let seg = utility.exp_to_seg(~inline=false, exp |> DHExp.strip_ascriptions);
   PrettySegment.prettify(~width, seg);
 };
 
@@ -735,7 +734,7 @@ let value_view =
     };
   };
 
-  let (seg, length_class) =
+  let (seg, classes, length_class) =
     switch (display) {
     | Inline =>
       let length =
@@ -744,13 +743,19 @@ let value_view =
         } else {
           SampleLength.get(settings.window, sample);
         };
-      let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
-      (seg, [length_cls(length)]);
+      let (seg, length, classes) =
+        marked_seg_of(utility, length, sample.value);
+      (seg, classes, [length_cls(length)]);
     | Block =>
       let width =
         Hashtbl.find(SampleLength.lengths, sample.id)
         |> Option.value(~default=settings.drawer.width);
-      (pretty_seg_of_value(utility, ~width, sample.value), []);
+      let value = Abbreviate.own_error_ids(sample.value);
+      (
+        pretty_seg_of_value(utility, ~width, value),
+        ProbeUtil.error_classes(value),
+        [],
+      );
     };
 
   div(
@@ -764,7 +769,14 @@ let value_view =
             sample,
           )
         @ (Option.is_some(ap_id) ? ["ap"] : [])
-        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
+        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : [])
+        @ (
+          switch (List.last_exn(Exp.value_path(sample.value)).term) {
+          | DynamicErrorHole(_) => ["failed"]
+          /* An error in a part is marked there. */
+          | _ => []
+          }
+        ),
       ),
       Attr.on_double_click_js_of_ocaml(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
@@ -821,7 +833,8 @@ let value_view =
           ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
-          ~view_seg=(_, sg) => view_seg(~text_only=false, sg),
+          ~view_seg=
+            (~classes, _, sg) => view_seg(~classes, ~text_only=false, sg),
           ~local=pa => local(RendererAction(pa)),
           ~parent=ctx.parent,
           ~sort=ctx.sort,
@@ -872,7 +885,7 @@ let value_view =
         };
       switch (rich_node) {
       | Some(n) => [div(~attrs=[Attr.classes(["value-rich"])], [n])]
-      | None => [view_seg(~text_only=false, seg)]
+      | None => [view_seg(~classes, ~text_only=false, seg)]
       };
     },
   );
@@ -891,9 +904,9 @@ let env_val =
       switch (en.value) {
       | Opaque => Node.text("Opaque")
       | Val(d) =>
-        let (seg, _) =
-          abbreviated_seg_of(ctx.utility, dropdown_value_width, d);
-        view_seg(~text_only=false, seg);
+        let (seg, _, classes) =
+          marked_seg_of(ctx.utility, dropdown_value_width, d);
+        view_seg(~classes, ~text_only=false, seg);
       },
     ],
   );
@@ -1183,8 +1196,8 @@ let sample_call_display =
     let length = dropdown_value_width;
     let arg_var_info = get_arg_var_info(ctx.statics);
     let render_exp = (exp: Exp.t) => {
-      let (seg, _) = abbreviated_seg_of(ctx.utility, length, exp);
-      view_seg(~text_only=false, seg);
+      let (seg, _, classes) = marked_seg_of(ctx.utility, length, exp);
+      view_seg(~classes, ~text_only=false, seg);
     };
     switch (arg_val) {
     | Opaque => [
@@ -1835,7 +1848,8 @@ let key_handler =
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg = ctx.utility.term_to_seg(~inline=true, Exp(sample.value));
+      let seg =
+        ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
@@ -2071,8 +2085,8 @@ let sample_chip =
     data.ctx,
     ~indicated_sample_id,
     ~num_total=data.num_total,
-    (~text_only, segment) =>
-      view_seg(~background=false, ~text_only, Sort.Exp, segment),
+    (~classes, ~text_only, segment) =>
+      view_seg(~background=false, ~classes, ~text_only, Sort.Exp, segment),
     local,
   );
 
@@ -2185,9 +2199,9 @@ module SteadyValues = {
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
-  /* As Equality.syntactic_with_annotations, whose traces of all annotations
-     took ten times as long as the rest on a large table. The forms of a table
-     are gone through here; anything else is left to the traces. */
+  /* As Equality.syntactic_with_annotations, which took ten times as long
+     for the annotations as for the rest on a large table. The forms of a table
+     are gone through here; anything else is left to it. */
   let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
     let all = (same, xs, ys) =>
       switch (List.for_all2(xs, ys, ~f=same)) {
@@ -2197,33 +2211,21 @@ module SteadyValues = {
     let below =
       switch (a.term, b.term) {
       | (Atom(_), Atom(_)) => true
-      | (ListLit(xs), ListLit(ys)) => all(same_annotations, xs, ys)
+      | (ListLit((xs, _)), ListLit((ys, _))) =>
+        all(same_annotations, xs, ys)
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
-      | _ =>
-        List.equal(
-          IdTagged.IdTag.equal_annotation_entry,
-          Exp.annotation_trace(a),
-          Exp.annotation_trace(b),
-        )
+      | _ => Equality.same_annotations(Exp(a), Exp(b))
       };
-    below
-    && IdTagged.IdTag.equal_annotation_entry(
-         IdTagged.annotation_entry_of(a),
-         IdTagged.annotation_entry_of(b),
-       );
+    below && IdTagged.same_annotation_entry(a, b);
   }
   and same_entry_annotations =
       (a: TupleEntry.t(Exp.t), b: TupleEntry.t(Exp.t)): bool =>
     switch (a, b) {
     | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
     | (Labeled(_, l, x), Labeled(_, m, y)) =>
-      List.equal(
-        IdTagged.IdTag.equal_annotation_entry,
-        Equality.annotation_trace(Label(l)),
-        Equality.annotation_trace(Label(m)),
-      )
+      Equality.same_annotations(Label(l), Label(m))
       && same_annotations(x, y)
     | (Unlabeled(_), Labeled(_))
     | (Labeled(_), Unlabeled(_)) => false
@@ -2628,7 +2630,8 @@ module M: Projector = {
         info,
         ~local,
         ~parent,
-        ~view_seg=(sort, seg) => view_seg(~bare=true, sort, seg),
+        ~view_seg=
+          (~classes, sort, seg) => view_seg(~bare=true, ~classes, sort, seg),
         ~sort,
       );
     /* Many mode: every sample side by side, those the renderer can't draw as
