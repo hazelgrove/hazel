@@ -78,7 +78,10 @@ let change = (source, needle, replacement) => {
         ...tile,
         form: Tok(replacement),
       });
-    | _ => p
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => p
     };
   let after = Segment.map_deep(List.map(~f=edit), source);
   check(bool, needle, true, found^);
