@@ -43,10 +43,29 @@ let rec qualifier = function
   | IndicationPat p -> IndicationExp (qualifier p)
   | _ -> give_up ()
 
+(* Literals are path atoms only inside a call's argument, through parens,
+   commas, labels and indication wrappers (MakeTerm.re). Anywhere else
+   give up so the editor's parser decides. *)
+let rec has_path_literal = function
+  | PathLiteral _ -> true
+  | ParenTyp t | IndicationTyp t | TupLabelType (_, t) -> has_path_literal t
+  | TupleType ts | TypTuple ts -> List.exists ts ~f:has_path_literal
+  | IntType | SIntType | StringType | FloatType | BoolType | NatType
+  | VoidType | UnknownType _ | ArrayType _ | ArrowType _ | BinHoleTyp _
+  | TypVar _ | InvalidTyp _ | PathInst _ | PathAsc _ | TypParamAp _
+  | PolyType _ | TypAbsType _ | RecType _ | LabelType _
+  | ExplicitNonlabelType | ProdProjection _ | ModuleProjection _
+  | ProdExtension _ | SumTyp _ | Sig _ -> false
+
+let no_path_literal t =
+  if has_path_literal t then give_up ();
+  t
+
 (* Match MakeTerm.parse_sum_term: a name in sum position is a Variant, applied
    or not, every other typ a BadEntry. The arguments are then the entries of a
    tuple. (Header must be OCaml.) *)
 let sumterm_of_typ (t : typ) : sumterm =
+  let t = no_path_literal t in
   (* The lexer gives derivation type names the token of a constructor. *)
   let is_free name = Option.is_none (Language.BaseAtom.typ_term_of name) in
   match t with
@@ -569,7 +588,7 @@ expLabel:
     | REC { LabelName "rec" }
 
 tupTypeEntry:
-    | t = typ {t}
+    | t = typ { t }
     | l = pathLiteral { l }
     | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
@@ -581,10 +600,13 @@ tupTypeEntry:
 (* What a type function is applied to between the parentheses, as
    MakeTerm.typ_args reads it: one type (a bare `_` defers it), a labeled
    argument, which is a tuple of one label, or several of these. *)
-%inline typArgs:
+%inline pathArgs:
     | t = typ { t }
     | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
     | hd = tupTypeEntry; COMMA; ts = separated_nonempty_list(COMMA, tupTypeEntry) { TypTuple(hd :: ts) }
+
+%inline typArgs:
+    | a = pathArgs { no_path_literal a }
 
 (* A labeled one-field tuple type, `(l=t)` or `(_=t)`. Every position that
    reads a parenthesized type reads this too; a constructor's argument takes
@@ -597,9 +619,9 @@ tupTypeEntry:
    (`[Int, String]` is a list of pairs) and a labeled entry a one-field one
    (`[a=Int]`). MakeTerm reads them so, and the printer writes them so. *)
 %inline listTyp:
-    | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
-    | OPEN_SQUARE_BRACKET; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_SQUARE_BRACKET { ArrayType(TupleType(hd :: types)) }
-    | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(typ_label(l), t)])) }
+    | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(no_path_literal t) }
+    | OPEN_SQUARE_BRACKET; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_SQUARE_BRACKET { ArrayType(TupleType(List.map (hd :: types) ~f:no_path_literal)) }
+    | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(typ_label(l), no_path_literal t)])) }
 
 (* Atomic types: the same as a type, as the head of a sum with no leading plus,
    and in a fun parameter's ascription (ascTyp). *)
@@ -615,7 +637,7 @@ typAtom:
     | l = QUOTED_LABEL { LabelType(l) }
     | UNIT { TupleType([]) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
-    | OPEN_PAREN; p = typ; COLON; s = typ; CLOSE_PAREN { PathAsc(p,s) }
+    | OPEN_PAREN; p = typ; COLON; s = typ; CLOSE_PAREN { PathAsc(no_path_literal p, no_path_literal s) }
     | t = labeledSingletonTyp { ParenTyp(t) }
     | t = listTyp { t }
 
@@ -624,11 +646,11 @@ typAtom:
    (Test_Menhir's ConcaveMarker group). */
 typ:
     | t = typ_no_hole { t }
-    | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { hole_typ t1 t2 }
+    | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { hole_typ (no_path_literal t1) (no_path_literal t2) }
 
 /* ProdExtension (`...`) looser than arrow/projection/sum. */
 typ_no_hole:
-    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2) }
+    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(no_path_literal (left_typ t1), no_path_literal t2) }
     | t = typ_inner { t } %prec TYP_END
 
 (* A type with no infix operator, sum or binder at its top. *)
@@ -636,7 +658,7 @@ typ_no_hole:
     | t = typAtom { t }
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
+    | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { no_path_literal t }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
@@ -645,23 +667,23 @@ typ_no_hole:
    `A -> M.T(Int)` is `A -> ((M.T)(Int))`. *)
 typ_proj:
     | t = typ_operand { t }
-    | t1 = typ_proj; DOT; t2 = typ_operand { ModuleProjection(left_typ t1, typ_proj_rhs t2) }
-    | t1 = typ_proj; DOUBLE_DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
-    | t = typ_proj; OPEN_PAREN; arg = pathOrType; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
-    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(left_typ p, a) }
+    | t1 = typ_proj; DOT; t2 = typ_operand { ModuleProjection(no_path_literal (left_typ t1), no_path_literal (typ_proj_rhs t2)) }
+    | t1 = typ_proj; DOUBLE_DOT; t2 = typ_operand { ProdProjection(no_path_literal (left_typ t1), no_path_literal (typ_proj_rhs t2)) }
+    | t = typ_proj; OPEN_PAREN; arg = pathOrType; CLOSE_PAREN { TypParamAp(no_path_literal (left_typ t), arg) }
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(no_path_literal (left_typ p), a) }
     (* At the close of @<...> the token >. ends the instantiation and
        projects. In an expression inside the argument it still compares. *)
     | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN_FLOAT; t = typ_operand
-        { ModuleProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+        { ModuleProjection(PathInst(no_path_literal (left_typ p), a), no_path_literal (typ_proj_rhs t)) }
     (* In F@<A>..x the lexer has taken the first projection dot into >. *)
     | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; _gt = GREATER_THAN_FLOAT; _dot = DOT; t = typ_operand
         { if $endofs(_gt) <> $startofs(_dot) then give_up ();
-          ProdProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+          ProdProjection(PathInst(no_path_literal (left_typ p), a), no_path_literal (typ_proj_rhs t)) }
 
 (* A value call in a module path and a type application share parentheses.
    Only a value path can include constants and explicit signature views. *)
 %inline pathOrType:
-    | a = typArgs { a }
+    | a = pathArgs { a }
     | l = pathLiteral { l }
     | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
 
@@ -675,9 +697,9 @@ pathLiteral:
 
 (* A binder type. `body` is the type sort its body is of. *)
 %inline binderTyp(body):
-    | POLY; a = polyTpat; DASH_ARROW; t = body { PolyType(a, t) } %prec BINDER_BODY
-    | TYP_ABS; a = polyTpat; DASH_ARROW; t = body { TypAbsType(a, t) } %prec BINDER_BODY
-    | REC; c = tpat; DASH_ARROW; t = body { RecType(c, t) } %prec BINDER_BODY
+    | POLY; a = polyTpat; DASH_ARROW; t = body { PolyType(a, no_path_literal t) } %prec BINDER_BODY
+    | TYP_ABS; a = polyTpat; DASH_ARROW; t = body { TypAbsType(a, no_path_literal t) } %prec BINDER_BODY
+    | REC; c = tpat; DASH_ARROW; t = body { RecType(c, no_path_literal t) } %prec BINDER_BODY
 
 (* The entries of a no-lead sum: constructor forms, applied or not, and the
    other types MakeTerm accepts there (`? + A`, `` `a` + b ``), classified by
@@ -700,7 +722,7 @@ noLeadSumRest:
 %inline typ_core(self, outer):
     | t = typ_proj { t } %prec TYP_END
     | t = binderTyp(outer) { t }
-    | t1 = self; DASH_ARROW; t2 = self { ArrowType(left_typ t1, t2) }
+    | t1 = self; DASH_ARROW; t2 = self { ArrowType(no_path_literal (left_typ t1), no_path_literal t2) }
 
 typ_inner:
     | t = typ_core(typ_inner, typ) { t }
@@ -717,8 +739,8 @@ typ_inner:
    sum reading must not be on offer here, after `...` either. Nor with a
    leading plus: `x : + A` is `(x : ?) + A`. *)
 exp_asc_typ:
-    | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(left_typ t1, t2) }
-    | t = exp_asc_typ_inner { t } %prec TYP_END
+    | t1 = exp_asc_typ_inner; TUPLE_EXTENSION; t2 = exp_asc_typ { ProdExtension(no_path_literal (left_typ t1), no_path_literal t2) }
+    | t = exp_asc_typ_inner { no_path_literal t } %prec TYP_END
 
 (* A binder's body there takes in a following hole, as any binder's does:
    `x : rec t -> t ⧖ u` is all one type. *)
@@ -828,8 +850,8 @@ funPat:
       { TuplePat(p :: ps) }
 
 pat:
-    | p1 = pat; COLON; t1 = typ;  { AscPat(left_pat p1, t1) } %prec PAT_ASC
-    | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(left_pat p1, t1), q) }
+    | p1 = pat; COLON; t1 = typ;  { AscPat(left_pat p1, no_path_literal t1) } %prec PAT_ASC
+    | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(left_pat p1, no_path_literal t1), q) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(left_pat p1, p2) }
     | p1 = pat; CONCAVE_HOLE; p2 = pat { hole_pat p1 p2 }
@@ -860,7 +882,7 @@ case:
    top-level arrow, so the -> after the ascription always closes the fun.
    Arrow-typed ascriptions need parens: fun f : (A -> B) -> ... *)
 ascTyp:
-    | t = typ_proj { t }
+    | t = typ_proj { no_path_literal t }
     (* Binder types in ascription position: fun f : poly c -> (c -> c) -> …
        — the poly body is an ascTyp so the NEXT arrow stays the fun's. *)
     | t = binderTyp(ascTyp) { t }
@@ -931,7 +953,7 @@ exp:
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
-    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(t))) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(no_path_literal t))) }
     | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, t) }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
@@ -948,7 +970,7 @@ exp:
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(after_asc f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
-    | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
+    | USE; t = typ; IN; e = exp { Use(no_path_literal t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
     | LET; i = pat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
@@ -974,7 +996,7 @@ exp:
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, ty) }
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN_FLOAT; label = exp
         { Dot(TypAp(after_asc e, ty), label) } %prec DOT
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, no_path_literal ty, e)} %prec LET_EXP
     | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
         (* Conversion runs after the parser's fallback handler. Only pass it
            names that decode to an error. *)
@@ -1015,6 +1037,7 @@ mpat:
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
     | mp = mpat; COLON; t = typ {
+        let t = no_path_literal t in
         match mp with
         | AscMPat (_, t1) when open_for_colon t1 -> give_up ()
         | ArgumentsMPat _ | TypeParamsMPat _
@@ -1028,13 +1051,13 @@ modItem:
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, no_path_literal ty) }
     | e = exp { mod_exp e }
 
 sigItem:
     | QUESTION { SigItemHole }
     | LET; p = pat { SigItemLet p }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, no_path_literal ty) }
     | TYP; tp = tpat { SigItemTypeAbstract(tp) }
     | MODULE; mp = mpat {
         (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.

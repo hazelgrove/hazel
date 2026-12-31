@@ -553,6 +553,19 @@ let random_texts = {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   (
+    "literals outside a call's argument are left to the editor",
+    [
+      "let x : (1, Int) = ? in x",
+      "let x : [1, Int] = ? in x",
+      "let x : F@<1, Int>.T = ? in x",
+      "let x : (a=1, Int) = ? in x",
+      "let x : [a=1, Int] = ? in x",
+      "let x = f@<1, Int> in x",
+      "fun (x : (1, Int)) -> x",
+      "x : (1, Int)",
+    ],
+  ),
+  (
     "unfinished fact names",
     [
       "theorem 1 = true in 0",
@@ -841,6 +854,13 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "nested tuple literals inside a call argument",
+    [
+      "let x : F((1, A), B).T = ? in x",
+      "let x : F(a=(1, 2), b=3).T = ? in x",
+    ],
+  ),
   (
     "a floating-point comparison keeps a numeric operand",
     ["x >. 1e3", "x@<Int> >. 1.00"],
