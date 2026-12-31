@@ -90,6 +90,8 @@ let eligible ctx (loc : Location.t) =
 let comparison e = match e.pexp_desc with
   | Pexp_apply ({pexp_desc = Pexp_ident {txt = Lident
       ("=" | "<>" | "<" | ">" | "<=" | ">=" | "==" | "!="); _}; _}, [_; _]) -> true
+  (* Only direct binary applications of these names are comparisons here.
+     Other forms in Ppxlib's AST cannot satisfy that syntactic rule. *)
   | _ -> false
 """
 
