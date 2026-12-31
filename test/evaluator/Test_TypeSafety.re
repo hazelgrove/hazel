@@ -2811,6 +2811,20 @@ module A : B = {
            ignore(check_client(client))
          ),
          branch_examples,
+         [
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type P = (x=U); type W = P..x } =
+          { type U = Bool; type P = (x=U); type W = Bool } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type P = (x=U); let y : P..x } =
+          { type U = Bool; type P = (x=U); let y = true } in 1|},
+           ),
+         ],
        ]),
   ],
 );

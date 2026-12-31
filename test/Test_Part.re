@@ -51,16 +51,16 @@ let needed = () =>
     uses,
     ~f=((ty, entry, expected)) => {
       let params = List.is_empty(entry) ? 0 : List.length(expected);
+      let s = Definition.scope(Ctx.empty);
       check(
         list(use),
         ty,
         expected,
         Definition.uses_of_parameters(
-          ~casts=false,
-          Ctx.empty,
+          s,
           ~params,
           ~entry,
-          parse(ty),
+          Definition.of_typ(s, parse(ty)),
         ),
       );
     },
