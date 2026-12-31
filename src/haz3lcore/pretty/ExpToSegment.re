@@ -3472,12 +3472,11 @@ let drv_group =
   };
 };
 
-let drv_infix =
-    (~settings: Settings.t, ~sort, beside, id, operand, form, l, r) => {
+let drv_infix = (~settings: Settings.t, ~sort, beside, id, form, left, right) => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let prec = operator_precedence((Form.Compound(form), sort));
-  let+ (l, _) = operand((prec, Direction.Left), l)
-  and+ (r, last) = operand((prec, Direction.Right), r);
+  let+ (l, _) = left((prec, Direction.Left))
+  and+ (r, last) = right((prec, Direction.Right));
   let op = mk_form(~secondary=settings.secondary, ~sort, form, id, []);
   drv_group(~settings, ~sort, ~last, beside, id, infix(prec), l @ [op] @ r);
 };
@@ -3511,10 +3510,15 @@ and drv_exp_operand =
       ),
     );
   let infix_form = drv_infix(~settings, ~sort=Sort.Drv(Exp), beside, id);
-  let binary = (sort, form, l, r) => {
-    let child = (beside, e) => operand(~sort, ~beside, e);
-    wrap_group(infix_form(child, form, l, r));
-  };
+  let child = (sort, e, beside) => operand(~sort, ~beside, e);
+  let binary = (sort, form, l, r) =>
+    wrap_group(infix_form(form, child(sort, l), child(sort, r)));
+  let typing = (form, e, t) =>
+    wrap_group(
+      infix_form(form, child(Exp, e), beside =>
+        drv_typ_operand(~settings, ~beside, t)
+      ),
+    );
   let prj = (name, e) => {
     let+ e = go(~sort=Exp, ~beside=(Precedence.dot, Left), e);
     let name_id = drv_part_id(syntax, "name");
@@ -3628,18 +3632,9 @@ and drv_exp_operand =
   | Type(t) =>
     let+ t = drv_typ_to_pretty(~settings, t);
     wrap_outer([mk_form(Valid, id, [t])]);
-  | HasType(e, t) =>
-    let+ e = go(e, ~sort=Exp)
-    and+ t = drv_typ_to_pretty(~settings, t);
-    wrap_outer(e @ [mk_form(TypeAsc, id, [])] @ t);
-  | Syn(e, t) =>
-    let+ e = go(e, ~sort=Exp)
-    and+ t = drv_typ_to_pretty(~settings, t);
-    wrap_outer(e @ [mk_form(Syn, id, [])] @ t);
-  | Ana(e, t) =>
-    let+ e = go(e, ~sort=Exp)
-    and+ t = drv_typ_to_pretty(~settings, t);
-    wrap_outer(e @ [mk_form(Lte, id, [])] @ t);
+  | HasType(e, t) => typing(TypeAsc, e, t)
+  | Syn(e, t) => typing(Syn, e, t)
+  | Ana(e, t) => typing(Lte, e, t)
   | Var(x) => wrap_outer(text_to_pretty(id, Sort.Drv(sort), x))
   | NumLit(n) =>
     wrap_outer(
@@ -3793,9 +3788,17 @@ and drv_typ_operand =
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   let go = drv_typ_to_pretty(~settings);
   let id = syntax |> Drv.Typ.rep_id;
-  let operand = (beside, t) => drv_typ_operand(~settings, ~beside, t);
-  let binary =
-    drv_infix(~settings, ~sort=Sort.Drv(Typ), beside, id, operand);
+  let child = (t, beside) => drv_typ_operand(~settings, ~beside, t);
+  let binary = (form, l, r) =>
+    drv_infix(
+      ~settings,
+      ~sort=Sort.Drv(Typ),
+      beside,
+      id,
+      form,
+      child(l),
+      child(r),
+    );
   let atom = printed => (printed, None);
   let (content, right) =
     switch (syntax |> Drv.Typ.term_of) {
