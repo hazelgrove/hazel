@@ -21,7 +21,7 @@ let abort_compaction_stream_handle = (): unit =>
   | None => ()
   };
 
-/** Same [[context]] payload the main agent sees ([[mk_context_message]]), built from the
+/** Snapshot of the program (excluding the main agent’s edit notice), built from the
     live editor and [[agent_view]] — appended last to the compaction API so the summarizer
     has current program text, errors, tests, and workbench (without changing UI state). */
 let compaction_context_snapshot_message =

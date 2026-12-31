@@ -52,6 +52,7 @@ let legacy_tool_result = () => {
             ~f=
               x =>
                 switch (x) {
+                | List([Atom("program"), _])
                 | List([Atom("content_is_payload"), _]) => None
                 | _ => Some(old(x))
                 },

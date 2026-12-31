@@ -5,6 +5,12 @@ open AgentResult;
 
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type program =
+    | Unseen
+    | Known(string)
+    | UserEdited;
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type current_view =
     | Messages
     | Workbench
@@ -28,6 +34,8 @@ module Model = {
     agent_view: AgentContext.Model.t,
     agent_workbench: AgentWorkbench.Model.t, // The agent's todo lists/workbench associated with this chat
     context: option(Message.Model.t),
+    [@yojson.default Unseen] [@sexp.default Unseen]
+    program,
     created_at: float,
     current_view,
     [@yojson.default []]
@@ -126,6 +134,33 @@ module Utils = {
     };
   };
 
+  /* Compare the same lossless text as tool snapshots, keeping only its
+     digest in the saved chat. Diagnostics, folding and caret moves don't
+     change the program. */
+  let digest = text => Stdlib.Digest.(to_hex(string(text)));
+  let tool_digest = text => digest(StringUtil.strip_final_newline(text));
+  let user_edited = (chat: Model.t, current) =>
+    switch (chat.program) {
+    | Unseen => false
+    | Known(previous) => !String.equal(previous, current)
+    | UserEdited => true
+    };
+
+  /* A user can edit while a reply is in flight. Carry that observation
+     through the whole tool batch until the next context goes out. */
+  let after_message = (chat: Model.t, msg: Message.Model.t): Model.program =>
+    switch (msg.role) {
+    | ToolResult({
+        success: true,
+        before_text: Some(before),
+        after_text: Some(after),
+        _,
+      }) =>
+      user_edited(chat, tool_digest(before))
+        ? UserEdited : Known(tool_digest(after))
+    | _ => chat.program
+    };
+
   let append = (new_msg: Message.Model.t, chat: Model.t): Model.t => {
     // Inserts a new message at the current tail of the chat
 
@@ -135,7 +170,13 @@ module Utils = {
     let updated_chat = update_message(updated_tail_msg, chat);
 
     // Add the new message to the chat
-    update_message(new_msg, updated_chat);
+    update_message(
+      new_msg,
+      {
+        ...updated_chat,
+        program: after_message(chat, new_msg),
+      },
+    );
   };
 
   let overwrite_message =
@@ -172,6 +213,7 @@ module Utils = {
 
   let update_context =
       (
+        ~program=?,
         ~session_mode: AgentGlobals.Model.session_mode,
         agent_editor_view: string,
         static_errors_info: string,
@@ -181,6 +223,7 @@ module Utils = {
       : Model.t => {
     let workbench =
       Message.Utils.mk_context_message(
+        ~user_edited=Option.exists(program, ~f=user_edited(chat)),
         ~session_mode,
         agent_editor_view,
         static_errors_info,
@@ -192,6 +235,10 @@ module Utils = {
     {
       ...chat,
       context: Some(workbench),
+      program:
+        Option.value_map(program, ~default=chat.program, ~f=text =>
+          Model.Known(text)
+        ),
     };
   };
 
@@ -351,6 +398,7 @@ module Utils = {
       agent_view: AgentContext.Utils.init(),
       agent_workbench: AgentWorkbench.Utils.MainUtils.init(),
       context: None,
+      program: Unseen,
       created_at: JsUtil.timestamp(),
       current_view: Messages,
       pending_send_queue: [],

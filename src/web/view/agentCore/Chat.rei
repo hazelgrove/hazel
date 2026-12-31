@@ -1,5 +1,11 @@
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type program =
+    | Unseen
+    | Known(string)
+    | UserEdited;
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type current_view =
     | Messages
     | Workbench
@@ -17,6 +23,8 @@ module Model: {
     agent_view: Haz3lcore.AgentContext.Model.t,
     agent_workbench: Haz3lcore.AgentWorkbench.Model.t,
     context: option(Message.Model.t),
+    [@yojson.default Unseen] [@sexp.default Unseen]
+    program,
     created_at: float,
     current_view,
     pending_send_queue: list(string),
@@ -39,8 +47,10 @@ module Utils: {
   let switch_branch:
     (~fork_id: Haz3lcore.Id.t, ~new_child_id: Haz3lcore.Id.t, Model.t) =>
     Model.t;
+  let digest: string => string;
   let update_context:
     (
+      ~program: string=?,
       ~session_mode: AgentGlobals.Model.session_mode,
       string,
       string,

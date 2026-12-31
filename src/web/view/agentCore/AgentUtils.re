@@ -1,5 +1,4 @@
 open Haz3lcore;
-open AgentResult;
 open AgentModel;
 open Poly;
 
@@ -79,9 +78,11 @@ let test_results_for_context =
   };
 };
 
-/** Exact context snapshot string the API uses ([[Message.Utils.context_snapshot_body_for_llm]]),
-    from the live scratchpad and chat agent view / workbench — same as [[mk_context_message]]
-    when built from the same inputs (e.g. after [[Update.update_context]] on send). */
+let program_digest = (cws: CodeWithStatics.Model.t) =>
+  Chat.Utils.digest(PersistentZipper.to_string(cws.editor.state.zipper));
+
+/* The preview and compaction read the live snapshot. Only the main
+   request announces edits, once, when it advances the comparison. */
 let llm_context_snapshot_text =
     (
       ~session_mode: AgentGlobals.Model.session_mode,
@@ -176,29 +177,17 @@ let update_context =
       (printed, errs);
     };
   let test_results_info_string = test_results_for_context(test_results);
-  let chat_system =
-    ChatSystem.Update.update(
-      ChatSystem.Update.Action.ChatAction(
-        Chat.Update.Action.UpdateContext(
-          session_mode,
-          agent_editor_view_string,
-          static_errors_info_string,
-          test_results_info_string,
-        ),
-        chat_id,
-      ),
-      model.chat_system,
+  let chat =
+    Chat.Utils.update_context(
+      ~program=program_digest(editor),
+      ~session_mode,
+      agent_editor_view_string,
+      static_errors_info_string,
+      test_results_info_string,
+      curr_chat,
     );
-  switch (chat_system) {
-  | Ok(chat_system) => {
-      ...model,
-      chat_system,
-    }
-  | Error(error) =>
-    failwith(
-      switch (error) {
-      | Failure.Info(msg) => msg
-      },
-    )
+  {
+    ...model,
+    chat_system: ChatSystem.Utils.update_chat(chat, model.chat_system),
   };
 };

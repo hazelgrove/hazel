@@ -4,9 +4,89 @@ open Language;
 open Web;
 open Test_AgentTools;
 
+let cell = code =>
+  CellEditor.Model.mk(Editor.Model.mk(~root=Exp, mk_zipper(code)));
+
+let snapshot =
+    (label, notices, agent: Agent.Model.t, cell: CellEditor.Model.t) => {
+  let id = agent.chat_system.current;
+  let agent =
+    AgentUtils.update_context(
+      ~session_mode=Settings.Model.init.agent_globals.session_mode,
+      agent,
+      cell.editor,
+      id,
+    );
+  let messages =
+    ChatSystem.Utils.find_chat(id, agent.chat_system)
+    |> Chat.Utils.api_messages_for_openrouter;
+  let contexts =
+    List.filter_map(messages, ~f=(m: Util.OpenRouter.Message.Model.t) =>
+      String.is_prefix(m.content, ~prefix="\n<context>\n")
+        ? Some(m.content) : None
+    );
+  check(int, label ++ " context count", 1, List.length(contexts));
+  check(
+    int,
+    label,
+    notices,
+    String.substr_index_all(
+      List.hd_exn(contexts),
+      ~pattern="The user edited the program.",
+      ~may_overlap=false,
+    )
+    |> List.length,
+  );
+  agent;
+};
+
+let assistant_insert = (agent: Agent.Model.t, cell_editor) => {
+  let chat_id = agent.chat_system.current;
+  let (agent, update, msg) =
+    AgentToolExec.execute_one_tool_call(
+      ~tool_call={
+        id: "ins",
+        name: "insert_before",
+        args: `Assoc([("code", `String("let x = 1 in"))]),
+      },
+      ~model=agent,
+      ~cell_editor,
+      ~settings=Settings.Model.init,
+      ~chat_id,
+    );
+  switch (msg.role) {
+  | ToolResult({ success: true, after_text: Some(_), _ }) => ()
+  | _ => fail("insert failed: " ++ msg.content)
+  };
+  (AgentUtils.append_message(~chat_id, msg, agent), update.model);
+};
+
+/* Only user changes since the previous snapshot appear, once, even across tool calls. */
+let user_edits_once = () => {
+  let first = snapshot("initial", 0, Agent.Utils.init(), cell("1"));
+  let (unsent, _) =
+    AgentSend.do_retry_api_send(
+      first.chat_system.current, 0, first, cell("2"), Settings.Model.init, _ =>
+      ()
+    );
+  let edited =
+    snapshot("user edit after unconfigured retry", 1, unsent, cell("2"));
+  let retry = snapshot("unchanged retry", 0, edited, cell("2"));
+  let restored =
+    Agent.Persistent.(persist(retry) |> sexp_of_t |> t_of_sexp |> unpersist);
+  ignore(snapshot("edit after reload", 1, restored, cell("1")));
+  let (agent, result) = assistant_insert(retry, cell("2"));
+  ignore(snapshot("assistant only", 0, agent, result));
+  ignore(snapshot("undo assistant edit", 1, agent, cell("2")));
+  let (agent, result) = assistant_insert(retry, cell("3"));
+  let sent = snapshot("user edit before tool", 1, agent, result);
+  ignore(snapshot("unchanged after tool", 0, sent, result));
+};
+
 let tests = (
   "AgentHardening",
   [
+    test_case("report user edits once per context", `Quick, user_edits_once),
     test_case(
       "old saved tool result remains readable",
       `Quick,
@@ -331,6 +411,15 @@ let tests = (
           |> Chat.Utils.get
           |> List.map(~f=(m: Message.Model.t) => m.content)
           |> String.concat(~sep="\n");
+        check(
+          bool,
+          "diagnostics alone are not edits",
+          false,
+          String.is_substring(
+            content,
+            ~substring="The user edited the program.",
+          ),
+        );
         check(
           bool,
           "new errors appear in context",

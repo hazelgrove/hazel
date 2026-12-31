@@ -90,6 +90,7 @@ module Utils: {
   let mk_user_message: string => Model.t;
   let context_snapshot_body_for_llm:
     (
+      ~user_edited: bool=?,
       ~session_mode: AgentGlobals.Model.session_mode,
       string,
       string,
@@ -100,6 +101,7 @@ module Utils: {
   let mk_context_system_message: string => Model.t;
   let mk_context_message:
     (
+      ~user_edited: bool=?,
       ~session_mode: AgentGlobals.Model.session_mode,
       string,
       string,

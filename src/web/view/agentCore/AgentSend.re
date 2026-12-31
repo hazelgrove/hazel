@@ -234,6 +234,18 @@ let enqueue_while_busy =
   };
 };
 
+/* Refresh exactly once for each configured request, including both retry
+   paths. A cancelled request or missing API key must not consume an edit. */
+let refresh_context =
+    (session_mode, editor: CellEditor.Model.t, model, chat_id) =>
+  Utils.update_context(
+    ~session_mode,
+    ~test_results=?EvalResult.Model.test_results(editor.result),
+    model,
+    editor.editor,
+    chat_id,
+  );
+
 /** Phase 2 of a send: the message is already on the chat (appended by
     SendMessage), so this only builds the payload from the chat history and
     fires the request — no append here. */
@@ -243,6 +255,7 @@ let dispatch_send =
       ~llm_id: option(string),
       ~reasoning_effort: option(OpenRouter.Payload.Model.effort_level),
       ~session_mode: AgentGlobals.Model.session_mode,
+      editor: CellEditor.Model.t,
       chat_id: Id.t,
       model: Model.t,
       schedule_action: Action.t => unit,
@@ -266,6 +279,7 @@ let dispatch_send =
       model,
     )
   | (Some(api_key), Some(llm_id)) =>
+    let model = refresh_context(session_mode, editor, model, chat_id);
     let main_flight_seq = model.main_llm_seq + 1;
     send_llm_request(
       ~api_key,
@@ -412,20 +426,13 @@ let handle_dispatch_send =
       ...model,
       pending_dispatch_send: None,
     };
-    let model =
-      Utils.update_context(
-        ~session_mode=settings.agent_globals.session_mode,
-        ~test_results=?EvalResult.Model.test_results(editor.result),
-        model,
-        editor.editor,
-        chat_id,
-      );
     (
       dispatch_send(
         ~api_key=settings.agent_globals.api_key,
         ~llm_id=AgentGlobals.get_active_llm_id(settings.agent_globals),
         ~reasoning_effort=settings.agent_globals.reasoning_effort,
         ~session_mode=settings.agent_globals.session_mode,
+        editor,
         chat_id,
         model,
         schedule_action,
@@ -668,15 +675,7 @@ let do_retry_api_send =
       settings: Settings.t,
       schedule_action: Action.t => unit,
     )
-    : (Model.t, Updated.t(CellEditor.Model.t)) => {
-  let model =
-    Utils.update_context(
-      ~session_mode=settings.agent_globals.session_mode,
-      ~test_results=?EvalResult.Model.test_results(editor.result),
-      model,
-      editor.editor,
-      chat_id,
-    );
+    : (Model.t, Updated.t(CellEditor.Model.t)) =>
   if (Option.is_some(model.pending_ignore_main_reply_seq)) {
     (
       {
@@ -688,12 +687,18 @@ let do_retry_api_send =
     );
   } else {
     let main_flight_seq = model.main_llm_seq + 1;
-    let chat_system = model.chat_system;
     switch (
       settings.agent_globals.api_key,
       AgentGlobals.get_active_llm_id(settings.agent_globals),
     ) {
     | (Some(api_key), Some(llm_id)) =>
+      let model =
+        refresh_context(
+          settings.agent_globals.session_mode,
+          editor,
+          model,
+          chat_id,
+        );
       send_llm_request(
         ~api_key,
         ~payload=
@@ -701,7 +706,7 @@ let do_retry_api_send =
             ~model_id=llm_id,
             ~messages=
               Chat.Utils.api_messages_for_openrouter(
-                ChatSystem.Utils.find_chat(chat_id, chat_system),
+                ChatSystem.Utils.find_chat(chat_id, model.chat_system),
               ),
             ~session_id=Some(Id.to_string(chat_id)),
             ~tools=
@@ -742,7 +747,6 @@ let do_retry_api_send =
       );
     };
   };
-};
 
 let retry_empty_response =
     (
@@ -786,6 +790,13 @@ let retry_empty_response =
       AgentGlobals.get_active_llm_id(settings.agent_globals),
     ) {
     | (Some(api_key), Some(llm_id)) =>
+      let model =
+        refresh_context(
+          settings.agent_globals.session_mode,
+          editor,
+          model,
+          chat_id,
+        );
       let main_flight_seq = model.main_llm_seq + 1;
       send_llm_request(
         ~api_key,
