@@ -14,8 +14,12 @@ let empty_hole_template = (_sort, str, id): form => {
   };
 };
 
-let multi_hole_template = (sort, id): form => {
-  let explanation = "This is an invalid term.";
+let multi_hole_template = (sort, name, id): form => {
+  let explanation =
+    sprintf(
+      "These pieces do not form one %s. Check whether an operator or delimiter is missing or misplaced.",
+      name,
+    );
   {
     id,
     syntactic_form: [sort("INVALID")],

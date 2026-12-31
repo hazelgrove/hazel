@@ -951,7 +951,7 @@ let decide =
     | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
       Prose(Cls.show(cls))
     }
-  | Some(InfoExp({ user_term: term, cls, _ })) =>
+  | Some(InfoExp({ user_term: term, cls, ctx, syn_ty, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
@@ -969,7 +969,6 @@ let decide =
         message_single(
           UseExp.single(~typ_id=Typ.rep_id(t), ~body_id=Exp.rep_id(e)),
         )
-      | BuiltinFun(_) => Prose("Internal expression")
       | LivelitName(n) => get_message(TerminalExp.livelit_name_exps(n))
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
@@ -1224,7 +1223,25 @@ let decide =
           | _ => basic(TupleExp.tuples(~n))
           };
         }
-      | Var(n) => get_message(TerminalExp.var_exps(n))
+      | Var(n)
+      | BuiltinFun(n) =>
+        switch (Info.builtin_function_type(~ctx, ~syn_ty, term)) {
+        | Some(ty) =>
+          get_message(
+            ~explanation=
+              sprintf(
+                "`%s` is a built-in function of type `%s`. Hazel provides it without a definition in your program.",
+                n,
+                Typ.pretty_print(ty),
+              ),
+            TerminalExp.var_exps(n),
+          )
+        | None =>
+          switch (term) {
+          | BuiltinFun(_) => Prose("Unknown built-in function")
+          | _ => get_message(TerminalExp.var_exps(n))
+          }
+        }
       | Let(pat, def, body) =>
         let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);

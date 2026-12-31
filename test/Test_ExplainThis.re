@@ -1975,10 +1975,125 @@ let float_spelling = () =>
     },
   );
 
+/* Each primitive function has the same label, name and type before and
+   after lookup. Its written name can still be rebound locally. */
+let builtin_explanations = () => {
+  let describe = term => {
+    let info = Id.Map.find_exn(statics(term), Exp.rep_id(term));
+    (
+      Info.cls_label(info),
+      (doc_of(~docs, info) |> Option.value_exn).explanation,
+    );
+  };
+  let primitives =
+    List.filter_map(Builtins.builtins, ~f=BuiltinsUtil.form_of_builtin);
+  Alcotest.(check(bool))(
+    "string_compare covered",
+    true,
+    List.Assoc.mem(primitives, "string_compare", ~equal=String.equal),
+  );
+  List.iter(
+    primitives,
+    ~f=((name, _)) => {
+      let source = describe(Exp.fresh(Var(name)));
+      Alcotest.(check(string))(name, "Built-in Function", fst(source));
+      Alcotest.(check(pair(string, string)))(
+        name,
+        source,
+        describe(Exp.fresh(BuiltinFun(name))),
+      );
+      let entry =
+        Ctx.lookup_var(Builtins.ctx_init(None), name) |> Option.value_exn;
+      List.iter([name, Typ.pretty_print(entry.typ)], ~f=substring =>
+        Alcotest.(check(bool))(
+          substring,
+          true,
+          String.is_substring(snd(source), ~substring),
+        )
+      );
+    },
+  );
+};
+
+let reference = src =>
+  info_map_of(src)
+  |> Id.Map.data
+  |> List.find_exn(
+       ~f=
+         fun
+         | Info.InfoExp({
+             user_term: { term: Var("string_compare"), _ },
+             _,
+           }) =>
+           true
+         | _ => false,
+     );
+
+/* The name of a primitive is ordinary inside a local definition. */
+let shadowed_builtin = () => {
+  let source = reference("string_compare(\"a\", \"b\")");
+  let local = reference("let string_compare = 4 in string_compare");
+  Alcotest.(check(string))(
+    "builtin",
+    "Built-in Function",
+    Info.cls_label(source),
+  );
+  Alcotest.(check(string))(
+    "local",
+    "Variable reference",
+    Info.cls_label(local),
+  );
+  Alcotest.(check(bool))(
+    "local binding",
+    true,
+    Option.is_some(Info.get_binding_site(local)),
+  );
+  Alcotest.(check(bool))(
+    "different explanations",
+    false,
+    String.equal(
+      Option.value_exn(doc_of(~docs, local)).explanation,
+      Option.value_exn(doc_of(~docs, source)).explanation,
+    ),
+  );
+};
+
+/* A gap can have several causes, so offer checks without diagnosing one. */
+let broken_expression = () => {
+  let info =
+    info_map_of("let x = 1 2 in x")
+    |> Id.Map.data
+    |> List.find_exn(~f=i =>
+         switch (Info.cls_of(i)) {
+         | Exp(MultiHole) => true
+         | _ => false
+         }
+       );
+  let message = Option.value_exn(doc_of(~docs, info)).explanation;
+  List.iter(["expression", "operator", "delimiter"], ~f=substring =>
+    Alcotest.(check(bool))(
+      message,
+      true,
+      String.is_substring(message, ~substring),
+    )
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "broken expression guidance",
+      `Quick,
+      broken_expression,
+    ),
+    Alcotest.test_case("a shadowed string_compare", `Quick, shadowed_builtin),
+    Alcotest.test_case(
+      "primitive functions before and after lookup",
+      `Quick,
+      builtin_explanations,
+    ),
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
       `Quick,
