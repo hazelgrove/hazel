@@ -458,10 +458,14 @@ let escape_tests = {
 
 /* Compare to segmentation of the whole text, including across joins. */
 let texts = {
-  let chunks = List.map(Test_Unicode.corpus, ~f=snd) @ ["$&", "\\\"", "\x00", "\r", "\n"];
+  let chunks =
+    List.map(Test_Unicode.corpus, ~f=snd)
+    @ ["$&", "\\\"", "\x00", "\r", "\n"];
   QCheck.make(
     ~print=QCheck.Print.string,
-    QCheck.Gen.(map(String.concat, list_size(int_range(0, 5), oneof_list(chunks)))),
+    QCheck.Gen.(
+      map(String.concat, list_size(int_range(0, 5), oneof_list(chunks)))
+    ),
   );
 };
 
@@ -470,8 +474,9 @@ let multi_byte = QuickAndSlow.aim(~minimum=50, "multibyte text");
 
 /* An empty match is at the requested boundary, or absent past the last one. */
 let empty_match = (s, n, i) => {
-  let search = call("string_search", [Exp.string(""), Exp.string(s), Exp.int(i)]);
-  as_int(search) == (i > n ? -1 : max(0, i));
+  let search =
+    call("string_search", [Exp.string(""), Exp.string(s), Exp.int(i)]);
+  as_int(search) == (i > n ? (-1) : max(0, i));
 };
 
 /* Empty-separator split, length and every valid slice count the same clusters. */
@@ -483,27 +488,41 @@ let clusters_agree = (s, clusters, i, len) => {
   let slice =
     if (i < 0 || len < 0 || i + len > n) {
       let op = Exp.ap(Forward, Exp.builtin_fun("string_sub"), args);
-      check(Test_Evaluator_Prelude.dhexp_typ, "bad slice",
-        Exp.dynamic_error_hole(op, IndexOutOfBounds), Option.value_exn(result));
+      check(
+        Test_Evaluator_Prelude.dhexp_typ,
+        "bad slice",
+        Exp.dynamic_error_hole(op, IndexOutOfBounds),
+        Option.value_exn(result),
+      );
       true;
     } else {
-      String.equal(as_string(result), String.concat(List.take(List.drop(clusters, i), len)));
+      String.equal(
+        as_string(result),
+        String.concat(List.take(List.drop(clusters, i), len)),
+      );
     };
-  slice && as_int(call1("string_length", s)) == n
+  slice
+  && as_int(call1("string_length", s)) == n
   && List.equal(String.equal, as_strings(split), clusters);
 };
 
 let offsets = QCheck.int_range(-2, 12);
 let grapheme_tests =
   QuickAndSlow.law(
-    ~quick=24, ~count=300, ~aims=[past_end, multi_byte],
+    ~quick=24,
+    ~count=300,
+    ~aims=[past_end, multi_byte],
     "String slices and empty matches use whole-text grapheme boundaries",
     QCheck.triple(texts, offsets, offsets),
     ((s, i, len)) => {
       let clusters = Test_Unicode.reference_graphemes(s);
       let n = List.length(clusters);
-      if (i > n) {QuickAndSlow.reach(past_end);};
-      if (String.length(s) > n) {QuickAndSlow.reach(multi_byte);};
+      if (i > n) {
+        QuickAndSlow.reach(past_end);
+      };
+      if (String.length(s) > n) {
+        QuickAndSlow.reach(multi_byte);
+      };
       clusters_agree(s, clusters, i, len) && empty_match(s, n, i);
     },
   );
@@ -513,25 +532,50 @@ let grapheme_tests =
 let literal_dot = (s, by) => {
   let pieces = String.split(s, ~on='.');
   let args = [Exp.string("\\."), Exp.string(s)];
-  let parts = Exp.list_lit(~ty=Typ.string(), List.map(pieces, ~f=Exp.string));
-  check(list(string), "literal split", pieces,
-    as_strings(call("string_split", [Exp.string("."), Exp.string(s)])));
-  check(string, "join", String.concat(~sep=by, pieces),
-    as_string(call("string_join", [Exp.string(by), parts])));
-  check(bool, "match", String.contains(s, '.'), as_bool(call("string_match", args)));
-  check(string, "replace", String.concat(~sep=by, pieces),
-    as_string(call("string_replace", args @ [Exp.string(by)])));
+  let parts =
+    Exp.list_lit(~ty=Typ.string(), List.map(pieces, ~f=Exp.string));
+  check(
+    list(string),
+    "literal split",
+    pieces,
+    as_strings(call("string_split", [Exp.string("."), Exp.string(s)])),
+  );
+  check(
+    string,
+    "join",
+    String.concat(~sep=by, pieces),
+    as_string(call("string_join", [Exp.string(by), parts])),
+  );
+  check(
+    bool,
+    "match",
+    String.contains(s, '.'),
+    as_bool(call("string_match", args)),
+  );
+  check(
+    string,
+    "replace",
+    String.concat(~sep=by, pieces),
+    as_string(call("string_replace", args @ [Exp.string(by)])),
+  );
 };
 
 /* Escaping arbitrary mixtures of controls and Unicode is reversible. */
 let escape_roundtrip = s => {
   let escaped = as_string(call1("string_escaped", s));
-  check(string, "unescape", s, as_string(call1("string_unescaped", escaped)));
+  check(
+    string,
+    "unescape",
+    s,
+    as_string(call1("string_unescaped", escaped)),
+  );
 };
 
 let literal_tests =
   QuickAndSlow.law(
-    ~quick=20, ~count=200, "Split, join and regex replacement preserve literal fields and escapes",
+    ~quick=20,
+    ~count=200,
+    "Split, join and regex replacement preserve literal fields and escapes",
     QCheck.pair(texts, texts),
     ((s, by)) => {
       literal_dot(s, by);

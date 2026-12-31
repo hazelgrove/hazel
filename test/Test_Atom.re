@@ -37,9 +37,23 @@ let any_float =
     QCheck.Gen.(
       oneof_weighted([
         (4, QCheck.gen(decimal_float)),
-        (1, oneof_list([0., -0., Float.nan, Float.infinity, Float.neg_infinity,
-                        5e-324, 1.7976931348623157e308, -0.5, 0.5,
-                        2147483648., -2147483648., -2147483649.])),
+        (
+          1,
+          oneof_list([
+            0.,
+            (-0.),
+            Float.nan,
+            Float.infinity,
+            Float.neg_infinity,
+            5e-324,
+            1.7976931348623157e308,
+            (-0.5),
+            0.5,
+            2147483648.,
+            (-2147483648.),
+            (-2147483649.),
+          ]),
+        ),
       ])
     ),
   );
@@ -61,20 +75,20 @@ let needs_every_digit = (f: float): bool => {
 };
 
 /* Print the common operand once, and format a message only on failure. */
-let check_float = (x, ys) =>
-  {
-    let a = Atom.Float(x);
-    let printed = Atom.to_literal(a);
-    List.iter(ys, ~f=y =>
-      {
-        let b = Atom.Float(y);
-        let same = String.equal(printed, Atom.to_literal(b));
-        if (!Bool.equal(same, Atom.equal(a, b))) {
-          failf("%.17g and %.17g: same spelling = %b", x, y, same);
-        };
-      }
-    );
-  };
+let check_float = (x, ys) => {
+  let a = Atom.Float(x);
+  let printed = Atom.to_literal(a);
+  List.iter(
+    ys,
+    ~f=y => {
+      let b = Atom.Float(y);
+      let same = String.equal(printed, Atom.to_literal(b));
+      if (!Bool.equal(same, Atom.equal(a, b))) {
+        failf("%.17g and %.17g: same spelling = %b", x, y, same);
+      };
+    },
+  );
+};
 
 let tests = (
   "Atom",

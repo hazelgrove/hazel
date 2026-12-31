@@ -60,7 +60,12 @@ let partial_primitives = {
     stopped("int_power", tuple([int(2), int(Int.max_value)])),
     stopped("nat_power", tuple([nat7, nat(Bigint.of_int(Int.max_value))])),
     power("Int result too large", Int(Power), int(2), int(Int.max_value)),
-    power("Nat result too large", Nat(Power), nat7, nat(Bigint.of_int(Int.max_value))),
+    power(
+      "Nat result too large",
+      Nat(Power),
+      nat7,
+      nat(Bigint.of_int(Int.max_value)),
+    ),
     stopped("int_power", tuple([int(1), big_int(large)])),
     stopped("nat_power", tuple([nat7, nat(large)])),
     power("Int exponent too large", Int(Power), int(1), big_int(large)),

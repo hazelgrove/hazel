@@ -4,7 +4,8 @@ open IdTagged.FreshGrammar.Exp;
 
 /* Run actual applications, including the partial ones which must stop intact. */
 let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
-let expect = (name, arg, value) => evaluation_test(name, value, call(name, arg));
+let expect = (name, arg, value) =>
+  evaluation_test(name, value, call(name, arg));
 let stopped = (name, arg) => expect(name, arg, call(name, arg));
 
 let integers = {
@@ -45,7 +46,11 @@ let magnitudes = (x, y) => {
   let positive = n => Bigint.(max(n, neg(n)));
   let (a, b) = (positive(x), positive(y));
   expect("abs_int", big_int(x), big_int(a));
-  expect("monus", tuple([nat(a), nat(b)]), nat(Bigint.(max(zero, a - b))));
+  expect(
+    "monus",
+    tuple([nat(a), nat(b)]),
+    nat(Bigint.(max(zero, a - b))),
+  );
 };
 
 /* Only nonnegative integers convert to Nat, including zero. */
@@ -58,13 +63,21 @@ let natural = n =>
 
 let signed_arithmetic =
   QuickAndSlow.law(
-    ~quick=20, ~count=400, ~aims=[negative, huge, zero],
+    ~quick=20,
+    ~count=400,
+    ~aims=[negative, huge, zero],
     "Magnitude, natural conversion, monus and Euclidean residue on signed integers",
     QCheck.pair(integers, integers),
     ((x, y)) => {
-      if (Bigint.(y < zero)) {QuickAndSlow.reach(negative);};
-      if (Option.is_none(Bigint.to_int(x))) {QuickAndSlow.reach(huge);};
-      if (Bigint.equal(y, Bigint.zero)) {QuickAndSlow.reach(zero);};
+      if (Bigint.(y < zero)) {
+        QuickAndSlow.reach(negative);
+      };
+      if (Option.is_none(Bigint.to_int(x))) {
+        QuickAndSlow.reach(huge);
+      };
+      if (Bigint.equal(y, Bigint.zero)) {
+        QuickAndSlow.reach(zero);
+      };
       magnitudes(x, y);
       natural(x);
       euclidean(x, y);
@@ -75,7 +88,10 @@ let signed_arithmetic =
 /* A finite float truncates toward zero and must fit in SInt to convert. */
 let small_integer = f => {
   let truncated = Stdlib.Float.trunc(f);
-  if (Float.(truncated >= of_int(Int.min_value) && truncated <= of_int(Int.max_value))) {
+  if (Float.(
+        truncated >= of_int(Int.min_value)
+        && truncated <= of_int(Int.max_value)
+      )) {
     expect("sint_of_float", float(f), sint(int_of_float(truncated)));
   } else {
     stopped("sint_of_float", float(f));
@@ -90,7 +106,7 @@ let needs_digits = ((sign, prefix)) => {
   stopped("nat_of_string", arg);
   let one = string(sign ++ prefix ++ "1");
   let negative = String.equal(sign, "-");
-  expect("int_of_string", one, int(negative ? -1 : 1));
+  expect("int_of_string", one, int(negative ? (-1) : 1));
   if (negative) {
     stopped("nat_of_string", one);
   } else {
@@ -102,7 +118,11 @@ let needs_digits = ((sign, prefix)) => {
 /* On small whole numbers every numeric representation denotes the same
    integer. This table gives both arguments and expected results. */
 let forms = n => {
-  let signed = [("int", int(n)), ("sint", sint(n)), ("float", float(Float.of_int(n)))];
+  let signed = [
+    ("int", int(n)),
+    ("sint", sint(n)),
+    ("float", float(Float.of_int(n))),
+  ];
   n < 0 ? signed : [("nat", nat(Bigint.of_int(n))), ...signed];
 };
 
@@ -110,19 +130,26 @@ let forms = n => {
 let numeric_conversions = n => {
   let values = forms(n);
   let digits = Int.to_string(n);
-  List.iter(values, ~f=((src, arg)) => {
-    List.iter(values, ~f=((dst, expected)) =>
-      if (!String.equal(src, dst)) {
-        expect(dst ++ "_of_" ++ src, arg, expected);
-      }
-    );
-    if (n < 0) {stopped("nat_of_" ++ src, arg);};
-    expect("bool_of_" ++ src, arg, bool(n != 0));
-    let text = String.equal(src, "float") ? digits ++ ".0" : digits;
-    expect("string_of_" ++ src, arg, string(text));
-    expect(src ++ "_of_string", string(text), arg);
-  });
-  if (n < 0) {stopped("nat_of_string", string(digits));};
+  List.iter(
+    values,
+    ~f=((src, arg)) => {
+      List.iter(values, ~f=((dst, expected)) =>
+        if (!String.equal(src, dst)) {
+          expect(dst ++ "_of_" ++ src, arg, expected);
+        }
+      );
+      if (n < 0) {
+        stopped("nat_of_" ++ src, arg);
+      };
+      expect("bool_of_" ++ src, arg, bool(n != 0));
+      let text = String.equal(src, "float") ? digits ++ ".0" : digits;
+      expect("string_of_" ++ src, arg, string(text));
+      expect(src ++ "_of_string", string(text), arg);
+    },
+  );
+  if (n < 0) {
+    stopped("nat_of_string", string(digits));
+  };
 };
 
 /* A Boolean has the numeric value 0 or 1 and the literal text false or true. */
@@ -137,7 +164,8 @@ let boolean_conversions = b => {
 
 let conversions =
   QuickAndSlow.law(
-    ~quick=6, ~count=60,
+    ~quick=6,
+    ~count=60,
     "Every conversion agrees on small integers, booleans and their decimal or literal text",
     QCheck.pair(Test_Atom.short_digits, QCheck.bool),
     ((n, b)) => {
@@ -155,13 +183,17 @@ let arithmetic = (kind, make, x, y) => {
   let gives = (op, z) => expect(name(op), args, make(z));
   gives("plus", x + y);
   gives("times", x * y);
-  if (!String.equal(kind, "nat")) {gives("minus", x - y);};
+  if (!String.equal(kind, "nat")) {
+    gives("minus", x - y);
+  };
   if (y == 0) {
     stopped(name("divide"), args);
   } else {
     let q = int_of_float(Float.of_int(x) /. Float.of_int(y));
     gives("divide", q);
-    if (!String.equal(kind, "int")) {gives("mod", x - q * y);};
+    if (!String.equal(kind, "int")) {
+      gives("mod", x - q * y);
+    };
   };
   if (y < 0) {
     stopped(name("power"), args);
@@ -181,10 +213,11 @@ let order = (kind, make, x, y) => {
   gives("gte", difference >= 0);
 };
 
-let small = QCheck.int_range(-6,6);
+let small = QCheck.int_range(-6, 6);
 let small_operations =
   QuickAndSlow.law(
-    ~quick=5, ~count=80,
+    ~quick=5,
+    ~count=80,
     "Small powers, quotients, sums, differences, products and order agree with integer arithmetic",
     QCheck.pair(small, small),
     ((x, y)) => {
@@ -205,10 +238,21 @@ let tests = (
   signed_arithmetic
   @ small_operations
   @ conversions
-  @ QuickAndSlow.law(~quick=20, ~count=200,
-      "sint_of_float only converts in-range truncations", Test_Atom.any_float, small_integer)
-  @ QuickAndSlow.law(~quick=8, ~count=60,
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=200,
+      "sint_of_float only converts in-range truncations",
+      Test_Atom.any_float,
+      small_integer,
+    )
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=60,
       "Integer strings require digits",
-      QCheck.pair(QCheck.oneof_list(["", "-", "+"]), QCheck.oneof_list(["", "0x", "0o", "0b", "0X", "0O", "0B"])),
-      needs_digits),
+      QCheck.pair(
+        QCheck.oneof_list(["", "-", "+"]),
+        QCheck.oneof_list(["", "0x", "0o", "0b", "0X", "0O", "0B"]),
+      ),
+      needs_digits,
+    ),
 );

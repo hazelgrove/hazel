@@ -467,7 +467,8 @@ let text_roundtrips = f => {
   let text = converted("string_of_float", String, Float(f));
   let back = converted("float_of_string", Float, String(text));
   let displayed =
-    Float.is_inf(f) ? (Float.ieee_negative(f) ? "neg_infinity" : "infinity") : text;
+    Float.is_inf(f)
+      ? Float.ieee_negative(f) ? "neg_infinity" : "infinity" : text;
   String.equal(displayed, result_text(f)) && Util.FloatUtil.same(back, f);
 };
 
@@ -483,10 +484,16 @@ let classification = x => {
     switch (Stdlib.classify_float(x)) {
     | FP_nan => (false, false, true)
     | FP_infinite => (false, true, false)
-    | FP_normal | FP_subnormal | FP_zero => (true, false, false)
+    | FP_normal
+    | FP_subnormal
+    | FP_zero => (true, false, false)
     };
   let is = (name, expected) =>
-    Test_Evaluator_Prelude.evaluation_test(name, Exp.bool(expected), Exp.ap(Forward, Exp.builtin_fun(name), Exp.float(x)));
+    Test_Evaluator_Prelude.evaluation_test(
+      name,
+      Exp.bool(expected),
+      Exp.ap(Forward, Exp.builtin_fun(name), Exp.float(x)),
+    );
   is("is_finite", finite);
   is("is_infinite", infinite);
   is("is_nan", nan);
@@ -497,7 +504,8 @@ let classification = x => {
 let median = (x, a, b) => {
   let compare = (p, q) => {
     let c = Float.compare(p, q);
-    c == 0 ? Int64.compare(Int64.bits_of_float(p), Int64.bits_of_float(q)) : c;
+    c == 0
+      ? Int64.compare(Int64.bits_of_float(p), Int64.bits_of_float(q)) : c;
   };
   let values = [x, a, b];
   let expected =
@@ -508,9 +516,14 @@ let median = (x, a, b) => {
 
 let float_order =
   QuickAndSlow.law(
-    ~quick=30, ~count=300,
+    ~quick=30,
+    ~count=300,
     "Classification follows IEEE classes and clamping takes the median or NaN",
-    QCheck.triple(Test_Atom.any_float, Test_Atom.any_float, Test_Atom.any_float),
+    QCheck.triple(
+      Test_Atom.any_float,
+      Test_Atom.any_float,
+      Test_Atom.any_float,
+    ),
     ((x, a, b)) => {
       classification(x);
       median(x, a, b);
@@ -520,20 +533,28 @@ let float_order =
 
 let conversion_tests =
   QuickAndSlow.law(
-    ~quick=40, ~count=1000, ~aims=[nonfinite, zeros],
+    ~quick=40,
+    ~count=1000,
+    ~aims=[nonfinite, zeros],
     "Float text reads back exactly and results name the infinities",
     Test_Atom.any_float,
     f => {
-      if (!Float.is_finite(f)) {QuickAndSlow.reach(nonfinite);};
-      if (Float.equal(f, 0.)) {QuickAndSlow.reach(zeros);};
+      if (!Float.is_finite(f)) {
+        QuickAndSlow.reach(nonfinite);
+      };
+      if (Float.equal(f, 0.)) {
+        QuickAndSlow.reach(zeros);
+      };
       text_roundtrips(f);
     },
   )
   @ QuickAndSlow.law(
-    ~quick=20, ~count=200,
-    "log10 of a decimal power gives its exponent",
-    QCheck.int_range(-300, 300), log10_of_power,
-  );
+      ~quick=20,
+      ~count=200,
+      "log10 of a decimal power gives its exponent",
+      QCheck.int_range(-300, 300),
+      log10_of_power,
+    );
 
 let tests = (
   "Builtins.Float",

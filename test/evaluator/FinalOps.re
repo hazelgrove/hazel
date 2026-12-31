@@ -26,8 +26,7 @@ let arithmetic =
   | (Nat(Power), Nat(_), Nat(n)) when Bigint.(n > of_int(Int.max_value)) =>
     Some(IntegerTooBig)
   | (Int(Power), Int(x), Int(n))
-  | (Nat(Power), Nat(x), Nat(n))
-      when oversized_power(x, n) =>
+  | (Nat(Power), Nat(x), Nat(n)) when oversized_power(x, n) =>
     Some(IntegerTooBig)
   | (SInt(Power), SInt(_), SInt(n)) when n < 0 => Some(NegativeExponent)
   /* No other arithmetic operation on these literals produces an error. */
@@ -83,8 +82,10 @@ let outside_domain = (name, arg: Exp.t) =>
          parser can check these short spellings without overflow. */
       let sign = c => Char.equal(c, '+') || Char.equal(c, '-');
       String.exists(String.drop_prefix(s, 1), ~f=sign)
-      || (String.length(s) <= 3 && Option.is_none(int_of_string_opt(s)))
-      || (String.equal(name, "nat_of_string") && Bigint.(n < zero))
+      || String.length(s) <= 3
+      && Option.is_none(int_of_string_opt(s))
+      || String.equal(name, "nat_of_string")
+      && Bigint.(n < zero);
     }
   | ("sint_of_string", Atom(String(s))) =>
     Option.is_none(int_of_string_opt(s))
@@ -96,7 +97,8 @@ let outside_domain = (name, arg: Exp.t) =>
   | ("nat_of_sint", Atom(SInt(n))) => n < 0
   | ("sint_of_float", Atom(Float(n))) =>
     let z = Stdlib.Float.trunc(n);
-    !Float.is_finite(z) || Float.(z < of_int(Int.min_value) || z > of_int(Int.max_value))
+    !Float.is_finite(z)
+    || Float.(z < of_int(Int.min_value) || z > of_int(Int.max_value));
   | ("int_of_float", Atom(Float(n))) => !Float.is_finite(n)
   | ("nat_of_float", Atom(Float(n))) =>
     !Float.is_finite(n) || Float.(n < 0.)
