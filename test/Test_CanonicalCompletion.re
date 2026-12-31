@@ -836,8 +836,7 @@ let leading_tests = [
     ~input="let map : Int, Int -> Int) -> Int = 1 in map",
     ~expected="let map : (Int, Int -> Int) -> Int = 1 in map",
   ),
-  /* ...but nothing follows the closer here, so the maximal span is
-     well-formed and still wins, crossing the `:` */
+  /* The annotation ends at this closer, so the maximal span wins. */
   test(
     ~name="deleted pattern paren still wraps the annotation",
     ~input="let map : Int, Int -> Int) = 1 in map",
@@ -854,6 +853,31 @@ let leading_tests = [
     ~name="deleted annotation paren restores after the colon in case rule",
     ~input="case 1 | x : Int, Int -> Int) -> Int => 1 end",
     ~expected="case 1 | x : (Int, Int -> Int) -> Int => 1 end",
+  ),
+  test(
+    ~name="second annotated pattern",
+    ~input="let x:?,?)->?,y:?=? in x",
+    ~expected="let x:(?,?)->?,y:?=? in x",
+  ),
+  test(
+    ~name="cons pattern",
+    ~input="case [] | x:Int,Int)->Int::xs => 1 | _ => 0 end",
+    ~expected="case [] | x:(Int,Int)->Int::xs => 1 | _ => 0 end",
+  ),
+  test(
+    ~name="folded binder",
+    ~input="let ^^fold(x):A,B)->C=0 in x",
+    ~expected="let ^^fold(x):(A,B)->C=0 in x",
+  ),
+  test(
+    ~name="folded type",
+    ~input="let x:^^fold(A),B)->C=0 in x",
+    ~expected="let x:(^^fold(A),B)->C=0 in x",
+  ),
+  test(
+    ~name="implicit type hole",
+    ~input="let x:,B)->C=0 in x",
+    ~expected="let x:(?,B)->C=0 in x",
   ),
   /* negative: no inner start makes the tail well-formed, so the maximal
      placement is kept */
@@ -2157,6 +2181,83 @@ let placement_guard_tests = [
 /* Inline deleted form heads: the sort clamp lands a restored head
    at the nearest span fitting its interior slot (clippable sorts),
    while Exp-slot wrappers keep their maximal span. */
+/* Deleting the opening bracket of an arrow domain preserves both
+   annotations of a tuple pattern when the editor completes it. */
+let restores_domain = (((left, right), a, b)) => {
+  let before = "let x:";
+  let after = a ++ "," ++ b ++ right ++ "->Int,y:Int=? in x";
+  let actual =
+    edit_complete(
+      Test_Editing.mk(before ++ left ++ "¦" ++ after) @ [destruct_l],
+    );
+  String.equal(actual, before ++ left ++ after)
+  || QCheck.Test.fail_reportf("restores_domain: got %s", actual);
+};
+
+let domain_law = {
+  let atom = QCheck.oneof_list(["Int", "Bool", "?"]);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=20,
+    "restores_domain",
+    QCheck.triple(QCheck.oneof_list([("(", ")"), ("[", "]")]), atom, atom),
+    restores_domain,
+  );
+};
+
+/* A partial edit can leave adjacent pieces molded at different sorts.
+   Keep the pattern and type molds of x:A while changing one shard. */
+let placement_after_edit = (name, change, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let seg = Option.value_exn(Parser.to_segment(~root=Pat, "x:A,B)->C"));
+      let edited =
+        List.map(seg, ~f=p =>
+          switch (p) {
+          | Piece.Tile(t) => Piece.Tile(change(t))
+          | _ => p
+          }
+        );
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Pat, edited);
+      check(
+        string_testable,
+        name,
+        expected,
+        print_seg(result.completed_seg),
+      );
+    },
+  );
+
+let continuation_guards = [
+  placement_after_edit(
+    "a type comma cannot start the wrapped operand",
+    t =>
+      Tile.has_label(t, [":"])
+        ? {
+          ...t,
+          form: Compound(Comma),
+          sort: Typ,
+        }
+        : t,
+    "x,(A,B)->C",
+  ),
+  placement_after_edit(
+    "a function arrow opens a body",
+    t =>
+      Tile.is_paren_shaped(t)
+        ? {
+          ...t,
+          form: Compound(Fun),
+          sort: Exp,
+        }
+        : t,
+    "funx:A,B->?->C",
+  ),
+];
+
 let head_restoration_tests = [
   edit_case(
     ~name="inline second let head restores at its pattern",
@@ -2410,7 +2511,10 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
     "CanonicalCompletion: multi-incomplete",
     run_completion_tests(multi_incomplete_tests),
   ),
-  ("CanonicalCompletion: leading", run_completion_tests(leading_tests)),
+  (
+    "CanonicalCompletion: leading",
+    run_completion_tests(leading_tests) @ domain_law @ continuation_guards,
+  ),
   ("CanonicalCompletion: middle", run_completion_tests(middle_tests)),
   ("CanonicalCompletion: junction", run_completion_tests(junction_tests)),
   ("CanonicalCompletion: frontier", run_completion_tests(frontier_tests)),
