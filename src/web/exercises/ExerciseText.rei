@@ -15,7 +15,8 @@ let code_to_text: CodeExercise.spec => string;
 
 /* (filename, source) for "Export Exercise Module"; None if cancelled or for a derivation
    exercise, which has no text form. */
-let to_file: (~confirm: string => bool, Exercise.t) => option((string, string));
+let to_file:
+  (~confirm: string => bool, Exercise.t) => option((string, string));
 
 /* "oddly-recursive.hzt" -> "Ex_OddlyRecursive", and back. */
 let module_name_of: string => string;

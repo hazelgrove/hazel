@@ -403,15 +403,24 @@ let reloads = (e, rel, src) =>
   switch (of_text(~rel, src)) {
   | exception (Failure(_)) => false
   | loaded =>
-    List.equal((a, b) =>
-      String.equal(program(a), program(b))
-      && HztText.equal_segment(Zipper.unselect_and_zip(a), Zipper.unselect_and_zip(b)),
-      editors(e), editors(loaded))
+    List.equal(
+      (a, b) =>
+        String.equal(program(a), program(b))
+        && HztText.equal_segment(
+             Zipper.unselect_and_zip(a),
+             Zipper.unselect_and_zip(b),
+           ),
+      editors(e),
+      editors(loaded),
+    )
   };
 
 let to_file = (~confirm, e: Exercise.t): option((string, string)) => {
   let offer = (rel, src) =>
-    if (reloads(e, rel, src) || confirm("Hazel cannot restore every editor exactly from this file. Text, bracket pairing or fold state may change. Download anyway?")) {
+    if (reloads(e, rel, src)
+        || confirm(
+             "Hazel cannot restore every editor exactly from this file. Text, bracket pairing or fold state may change. Download anyway?",
+           )) {
       Some((rel, src));
     } else {
       None;

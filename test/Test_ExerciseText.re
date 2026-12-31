@@ -205,13 +205,34 @@ let loading_tests =
                  pair(string, string),
                  "current editors",
                  (rel, src),
-                 Option.value_exn(ExercisesMode.Model.export_exercise_file(~confirm=unexpected_warning, ex)),
+                 Option.value_exn(
+                   ExercisesMode.Model.export_exercise_file(
+                     ~confirm=unexpected_warning,
+                     ex,
+                   ),
+                 ),
                );
                let edited = Test_ResetExercise.edit_exercise(ex);
-               let (filename, contents) = Option.value_exn(ExercisesMode.Model.export_exercise_file(~confirm=unexpected_warning, edited));
+               let (filename, contents) =
+                 Option.value_exn(
+                   ExercisesMode.Model.export_exercise_file(
+                     ~confirm=unexpected_warning,
+                     edited,
+                   ),
+                 );
                let loaded = ExerciseText.of_text(~rel=filename, contents);
-               let current = ExercisesMode.Model.exercise_of_spec(~settings=Settings.Model.init, ~instructor_mode=true, loaded);
-               check(string, "edited export", Test_ResetExercise.exercise_text(edited), Test_ResetExercise.exercise_text(current));
+               let current =
+                 ExercisesMode.Model.exercise_of_spec(
+                   ~settings=Settings.Model.init,
+                   ~instructor_mode=true,
+                   loaded,
+                 );
+               check(
+                 string,
+                 "edited export",
+                 Test_ResetExercise.exercise_text(edited),
+                 Test_ResetExercise.exercise_text(current),
+               );
                check(
                  bool,
                  "offered",
@@ -362,8 +383,7 @@ let segments = (e: Exercise.t) =>
   |> List.map(~f=z => Zipper.unselect_and_zip(z));
 
 /* Export followed by reload preserves every field and each program segment. */
-let roundtrips = e => {
-  let (rel, src) = Option.value_exn(to_file(e));
+let preserves = (e, rel, src) => {
   let loaded = ExerciseText.of_text(~rel, src);
   String.equal(describe(e), describe(loaded))
   && List.equal(
@@ -378,6 +398,12 @@ let roundtrips = e => {
      );
 };
 
+/* Generated specs with typed programs should need no warning. */
+let roundtrips = e => {
+  let (rel, src) = Option.value_exn(to_file(e));
+  preserves(e, rel, src);
+};
+
 let laws =
   QuickAndSlow.law(
     ~quick=4,
@@ -385,6 +411,41 @@ let laws =
     "exercise text preserves fields and program structure",
     QCheck.make(~print=describe, draw_exercise),
     roundtrips,
+  );
+
+let starters = [|"[1]", "test 1 end", "f(x)", "let x = 1 in x"|];
+
+/* After in-place edits every export that needs no warning must round-trip. */
+let edited_export = edits => {
+  let (_, your_impl) =
+    Test_RoundtripFuzz.edited(
+      starters,
+      ~edit=n => [Test_RoundtripFuzz.action_of(n)],
+      edits,
+    );
+  let e =
+    Exercise.Code({
+      ...blank,
+      your_impl,
+    });
+  let warned = ref(false);
+  let cancel = _ => {
+    warned := true;
+    false;
+  };
+  switch (ExerciseText.to_file(~confirm=cancel, e)) {
+  | None => warned^
+  | Some((rel, src)) => ! warned^ && preserves(e, rel, src)
+  };
+};
+
+let edited_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "unwarned export preserves the edited program",
+    Test_RoundtripFuzz.edits_of(starters),
+    edited_export,
   );
 
 let rejection_tests = {
@@ -436,19 +497,37 @@ let rejection_tests = {
 /* Export the edited cell, including edits that text alone cannot recover. */
 let edit_tests = {
   let check_edit = (name, expected, make) =>
-    test_case(name, `Quick, () => {
-      let z = make();
-      let e = Exercise.Theorem({
-        ...TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"),
-        lemmas: z,
-      });
-      check(string, "edited text", expected, text(z));
-      let offered = ref(false);
-      let cancel = _ => {offered := true; false};
-      check(bool, "cancel stops export", true, Option.is_none(ExerciseText.to_file(~confirm=cancel, e)));
-      check(bool, "asked before download", true, offered^);
-      check(bool, "can still download", true, Option.is_some(ExerciseText.to_file(~confirm=_ => true, e)));
-    });
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let z = make();
+        let e =
+          Exercise.Theorem({
+            ...TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"),
+            lemmas: z,
+          });
+        check(string, "edited text", expected, text(z));
+        let offered = ref(false);
+        let cancel = _ => {
+          offered := true;
+          false;
+        };
+        check(
+          bool,
+          "cancel stops export",
+          true,
+          Option.is_none(ExerciseText.to_file(~confirm=cancel, e)),
+        );
+        check(bool, "asked before download", true, offered^);
+        check(
+          bool,
+          "can still download",
+          true,
+          Option.is_some(ExerciseText.to_file(~confirm=_ => true, e)),
+        );
+      },
+    );
   let edit = (src, left, action, ()) =>
     snd(Test_RoundtripFuzz.edit_program(src, ~left, [action]));
   let expanded = () => {
@@ -457,21 +536,42 @@ let edit_tests = {
     | [Projector(p)] =>
       let m = FoldProj.t_of_sexp(Sexplib.Sexp.of_string(p.model));
       check(bool, "collapsed", false, m.expanded);
-      let model = FoldProj.sexp_of_t({...m, expanded:true}) |> Sexplib.Sexp.to_string;
-      Zipper.unzip([Projector({...p, model})]);
+      let model =
+        FoldProj.sexp_of_t({
+          ...m,
+          expanded: true,
+        })
+        |> Sexplib.Sexp.to_string;
+      Zipper.unzip([
+        Projector({
+          ...p,
+          model,
+        }),
+      ]);
     | _ => fail("expected fold")
     };
   };
   [
     check_edit("insert a bracket", "[[1]", edit("[1]", 2, Insert("["))),
-    check_edit("delete a space", "test1 end", edit("test 1 end", 3, Destruct(Local(Left, ByChar)))),
+    check_edit(
+      "delete a space",
+      "test1 end",
+      edit("test 1 end", 3, Destruct(Local(Left, ByChar))),
+    ),
     check_edit("expand a fold", "^^fold(1)", expanded),
   ];
 };
 
 let format_tests = [
   test_case("UUID consumes the entire flag", `Quick, () =>
-    check(bool, "suffix", true, fails_to_load("@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885junk\n"))
+    check(
+      bool,
+      "suffix",
+      true,
+      fails_to_load(
+        "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885junk\n",
+      ),
+    )
   ),
   test_case(
     "prompt line resembling a test marker",
@@ -529,9 +629,10 @@ let format_tests = [
     `Quick,
     () => {
       let e =
-        Exercise.Theorem(
-          {...TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"), max_points: 7},
-        );
+        Exercise.Theorem({
+          ...TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"),
+          max_points: 7,
+        });
       check(
         string,
         "describe",
@@ -596,9 +697,7 @@ let format_tests = [
         bool,
         "to_file returns None for Derivation",
         true,
-        Option.is_none(
-          to_file(Ex_EvaluationDerivation.exercise),
-        ),
+        Option.is_none(to_file(Ex_EvaluationDerivation.exercise)),
       );
     },
   ),
@@ -962,7 +1061,7 @@ let format_tests = [
 
 let tests = [
   ("ExerciseText.format", format_tests @ edit_tests),
-  ("ExerciseText.law", laws),
+  ("ExerciseText.law", laws @ edited_law),
   ("ExerciseText.reject", rejection_tests),
   ("ExerciseText.bundled", loading_tests),
   ("ExerciseText.grading", grading_tests),

@@ -80,9 +80,13 @@ let exercises_keep_indentation = () => {
          indented_lines(z),
        )
      );
-    let id = Id.v("3335e34d-d211-4332-91e2-815e9e183885");
+  let id = Id.v("3335e34d-d211-4332-91e2-815e9e183885");
   let prelude =
-    switch (List.find_exn(Web.ExerciseSettings_base.exercises(), ~f=e => Id.equal(Web.Exercise.id_of(e), id))) {
+    switch (
+      List.find_exn(Web.ExerciseSettings_base.exercises(), ~f=e =>
+        Id.equal(Web.Exercise.id_of(e), id)
+      )
+    ) {
     | Code(s) => s.prelude
     | Theorem(_)
     | Derivation(_) => fail("expected Oddly Recursive to be a code exercise")

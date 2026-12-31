@@ -135,7 +135,8 @@ module Model = {
   /* (filename, contents) of "Export Exercise Module": a code or theorem
      exercise's .hzt source, for hazel-programs/exercises/ (see
      ExerciseText); a derivation exercise's OCaml module. */
-  let export_exercise_file = (~confirm, e: exercise): option((string, string)) => {
+  let export_exercise_file =
+      (~confirm, e: exercise): option((string, string)) => {
     let module_name = module_name_or_default(e);
     let to_hzt = ExerciseText.to_file(~confirm);
     switch (e) {
@@ -159,7 +160,8 @@ module Model = {
           module_name,
         }),
       )
-    | Derivation(d) => Some((
+    | Derivation(d) =>
+      Some((
         module_name ++ ".ml",
         DerivationExercise.export_module({ eds: d.editors }),
       ))
@@ -174,19 +176,24 @@ module Model = {
   let transitionary_export = (e: exercise) =>
     switch (e) {
     | Derivation(d) =>
-      Some(() => (
-        module_name_or_default(e) ++ ".ml",
-        DerivationExercise.export_transitionary_module(
-          d.spec.module_name,
-          { eds: d.editors },
-        ),
-      ))
+      Some(
+        () =>
+          (
+            module_name_or_default(e) ++ ".ml",
+            DerivationExercise.export_transitionary_module(
+              d.spec.module_name,
+              { eds: d.editors },
+            ),
+          ),
+      )
     | Code(_)
     | Theorem(_) => None
     };
 
-  let has_transitionary_export = e => Option.is_some(transitionary_export(e));
-  let export_transitionary_file = e => Option.map(transitionary_export(e), ~f=export => export());
+  let has_transitionary_export = e =>
+    Option.is_some(transitionary_export(e));
+  let export_transitionary_file = e =>
+    Option.map(transitionary_export(e), ~f=export => export());
 
   // Used for the assistant or something
   let get_editor = (model: t): CodeEditable.Model.t => {
@@ -391,11 +398,20 @@ module Update = {
     | ExportTransitionary;
   let download = file =>
     Option.iter(file, ~f=((filename, contents)) =>
-      JsUtil.download_string_file(~filename, ~content_type="text/plain", ~contents)
+      JsUtil.download_string_file(
+        ~filename,
+        ~content_type="text/plain",
+        ~contents,
+      )
     );
 
   let export_exercise_module = exercises =>
-    download(Model.export_exercise_file(~confirm=JsUtil.confirm, Model.get_current(exercises)));
+    download(
+      Model.export_exercise_file(
+        ~confirm=JsUtil.confirm,
+        Model.get_current(exercises),
+      ),
+    );
 
   let export_transitionary = exercises =>
     download(Model.export_transitionary_file(Model.get_current(exercises)));
