@@ -311,48 +311,29 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
+/* Rejection is before the first write, even when the rest of the file
+   is a valid export with different settings. */
+let reject_incompatible = () => {
+  HazelDB.kv_clear();
+  leave_out_lessons();
+  let fields = switch (Export.yojson_of_all(export())) {
+  | `Assoc(fields) => List.Assoc.remove(fields, "version", ~equal=String.equal)
+  | _ => fail("expected a JSON object")
   };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
   let edited = edited_config();
   CM.StoreConfig.save(edited);
-  import(old_export);
-  check(
-    string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
-  );
+  List.iter([fields, [("version", `Int(1)), ...fields]], ~f=fields => {
+    let data = Yojson.Safe.to_string(`Assoc(fields));
+    switch (Export.import_all(~import_log=_ => fail("imported log"), data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~tutorial_lessons=TutorialSettings.lessons)) {
+    | exception Export.Unsupported_format(message) =>
+      check(bool, "version message", true, String.is_substring(message, ~substring="version"))
+    | () => fail("accepted incompatible format")
+    };
+    check(string, "stored configuration is unchanged",
+      CM.StoreConfig.serialize(edited), CM.StoreConfig.export());
+  });
 };
 
 /* Share sets `name` only together with `share`. A derivation slide has no
@@ -526,16 +507,7 @@ let tests = (
       `Quick,
       untouched_configuration_stays_untouched,
     ),
-    test_case(
-      "exports without a configuration field still parse",
-      `Quick,
-      pre_configuration_export_imports,
-    ),
-    test_case(
-      "importing an export without configuration keeps the stored one",
-      `Quick,
-      pre_configuration_import_keeps_configuration,
-    ),
+    test_case("Reject missing and wrong versions before importing", `Quick, reject_incompatible),
     test_case(
       "Share on a derivation slide removes the share params",
       `Quick,

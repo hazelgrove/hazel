@@ -6,18 +6,10 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
-  [@default ""]
   configuration: string,
   log: string,
 };
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
-  log: string,
-};
+exception Unsupported_format(string);
 let mk_all:
   (
     ~core_settings: Language.CoreSettings.t,

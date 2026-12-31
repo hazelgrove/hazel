@@ -3,6 +3,7 @@ type t = {
   zipper: string,
   backup_text: string,
 };
+let version: int;
 let to_string: Zipper.t => string;
 let persist: Zipper.t => t;
 /* `None` if text, manual and multi probes, and projector models still match `original`. */

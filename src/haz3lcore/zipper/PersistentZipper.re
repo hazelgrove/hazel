@@ -211,7 +211,7 @@ let unpersist = (persisted: t, ~root) =>
        backup text is what there is left to load. */
     | _ =>
       prerr_endline(
-        "Warning: using backup text! Serialization may be for an older version of Hazel.",
+        "Warning: damaged zipper, using backup text.",
       );
       from_backup_text(persisted.backup_text, ~root);
     };
