@@ -26,7 +26,7 @@ let integers = {
 
 let negative = QuickAndSlow.aim(~minimum=40, "negative divisors");
 let huge = QuickAndSlow.aim(~minimum=40, "large dividends");
-let zero = QuickAndSlow.aim(~minimum=10, "zero divisors");
+let zero_divisors = QuickAndSlow.aim(~minimum=10, "zero divisors");
 
 /* Euclidean residue is truncating remainder adjusted into [0, |divisor|). */
 let euclidean = (x, y) => {
@@ -65,7 +65,7 @@ let signed_arithmetic =
   QuickAndSlow.law(
     ~quick=20,
     ~count=400,
-    ~aims=[negative, huge, zero],
+    ~aims=[negative, huge, zero_divisors],
     "Magnitude, natural conversion, monus and Euclidean residue on signed integers",
     QCheck.pair(integers, integers),
     ((x, y)) => {
@@ -76,7 +76,7 @@ let signed_arithmetic =
         QuickAndSlow.reach(huge);
       };
       if (Bigint.equal(y, Bigint.zero)) {
-        QuickAndSlow.reach(zero);
+        QuickAndSlow.reach(zero_divisors);
       };
       magnitudes(x, y);
       natural(x);
@@ -188,6 +188,12 @@ let arithmetic = (kind, make, x, y) => {
   };
   if (y == 0) {
     stopped(name("divide"), args);
+    let op = name("mod");
+    expect(
+      op,
+      args,
+      Test_Evaluator_DynamicErrors.mod_by_zero(op, make(x), make(y)),
+    );
   } else {
     let q = int_of_float(Float.of_int(x) /. Float.of_int(y));
     gives("divide", q);

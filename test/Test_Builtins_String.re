@@ -506,6 +506,30 @@ let clusters_agree = (s, clusters, i, len) => {
   && List.equal(String.equal, as_strings(split), clusters);
 };
 
+/* Starts outside machine range still distinguish the two sides of zero.
+   No such index or length can describe a valid slice. */
+let huge_offsets = s => {
+  let search = i =>
+    call(
+      "string_search",
+      [Exp.string(""), Exp.string(s), Exp.big_int(i)],
+    );
+  let huge = Bigint.(of_int(Int.max_value) + of_int(2));
+  let bad_slice = (i, len) => {
+    let arg = Exp.tuple([Exp.string(s), Exp.big_int(i), Exp.big_int(len)]);
+    let op = Exp.ap(Forward, Exp.builtin_fun("string_sub"), arg);
+    Test_Evaluator_Prelude.evaluation_test(
+      "out-of-range slice",
+      Exp.dynamic_error_hole(op, IndexOutOfBounds),
+      op,
+    );
+  };
+  check(int, "huge start", -1, as_int(search(huge)));
+  check(int, "huge negative start", 0, as_int(search(Bigint.neg(huge))));
+  bad_slice(huge, Bigint.zero);
+  bad_slice(Bigint.zero, huge);
+};
+
 let offsets = QCheck.int_range(-2, 12);
 let grapheme_tests =
   QuickAndSlow.law(
@@ -523,6 +547,7 @@ let grapheme_tests =
       if (String.length(s) > n) {
         QuickAndSlow.reach(multi_byte);
       };
+      huge_offsets(s);
       clusters_agree(s, clusters, i, len) && empty_match(s, n, i);
     },
   );
