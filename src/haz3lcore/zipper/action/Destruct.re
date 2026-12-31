@@ -69,13 +69,23 @@ let remove_neighbor = (d, z, ~root) =>
 
 let without_id = z => (z, None);
 
-/* Read the unwrapped text as source, where a trigger can touch the preceding
-   word. As with paste, the caller settles the edit in its surroundings. */
+/* Read the contents before either neighbor can take part of a trigger.
+   As with a paste, settle the resulting pieces at the deletion site. */
 let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
   let was = z;
   let* z = delete(d, z);
-  Parser.to_zipper(~root, ~loading=true, ~was, ~zipper_init=z, content);
+  /* An empty edit needs its hole at the deletion site. An open quote
+     leaves the caret inside the pair supplied by typing. An open bracket
+     can take the following operand, as in #1^^probe(#x. */
+  if (String.is_empty(content)
+      || !Parser.has_balanced_delimiters(~brackets=false, content)) {
+    Parser.to_zipper(~root, ~loading=true, ~was, ~zipper_init=z, content);
+  } else {
+    let+ read =
+      MarkerParse.of_text(~root=Relatives.sort(~root, z.relatives), content);
+    Parser.splice_read(zip(read), read.refractors.manuals, z);
+  };
 };
 
 let outer = (d: Direction.t, z: t, ~root) =>

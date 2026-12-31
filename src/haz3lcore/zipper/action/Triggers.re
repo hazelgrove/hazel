@@ -26,6 +26,9 @@ let refractor_kind_of_token = (s: string): option(ProjectorCore.Kind.t) =>
 let is_refractor_trigger = (s: string): bool =>
   Option.is_some(refractor_kind_of_token(s));
 
+let is_trigger = token =>
+  Token.is_projector_invoke(token) || is_refractor_trigger(token);
+
 /* Parse a refractor trigger name to get the kind. Partial: only valid on
    strings is_refractor_trigger accepts.
      "^^probe" / "^^probe_table" ==> Probe */

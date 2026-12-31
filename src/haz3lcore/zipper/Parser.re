@@ -100,8 +100,7 @@ let starts_trigger = (~loading, z: Zipper.t, cs) =>
       switch (List.split_while(rest, ~f=Token.is_wordish)) {
       | (body, ["(", ..._]) =>
         let token = "^^" ++ String.concat(body);
-        Token.is_projector_invoke(token)
-        || Triggers.is_refractor_trigger(token);
+        Triggers.is_trigger(token);
       | _ => false
       }
     | _ => false
@@ -796,9 +795,9 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
   );
 };
 
-/* An open quote or bracket needs typing at the caret: splicing a
+/* Paste types open quotes and brackets at the caret. Splicing a
    segment parsed in isolation leaves the caret after its closing quote. */
-let has_balanced_delimiters = (s: string): bool => {
+let has_balanced_delimiters = (~brackets=true, s: string): bool => {
   let chars = Token.to_list(s);
   let stack = ref([]);
   let ok = ref(true);
@@ -811,6 +810,7 @@ let has_balanced_delimiters = (s: string): bool => {
         | _ when quote^ == Some(c) => quote := None
         | _ when Option.is_some(quote^) => ()
         | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
+        | _ when !brackets => ()
         | "(" => stack := [")", ...stack^]
         | "[" => stack := ["]", ...stack^]
         | "{" => stack := ["}", ...stack^]
@@ -920,13 +920,16 @@ let try_segment_paste =
   };
 };
 
-let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
+let splice_read = (segment, manuals, z) =>
   /* A probe pasted on the operand that fills a probed hole replaces its own. */
   List.fold_right(
     manuals, ~init=splice(z, segment), ~f=((id, entry: Refractors.entry), z) =>
     ZipperBase.add_manual(~model=entry.model, id, entry.kind, z)
   );
+
+let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
+  splice_read(segment, manuals, z);
 };
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {

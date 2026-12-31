@@ -391,45 +391,53 @@ let probe_argument =
   QCheck.Gen.oneof_list(["2", "a + b", "a +", "f(x)", "let x in a", "a, b"]);
 
 /* A trigger touching the word before it can lose its first caret to it. */
-let touching_probe =
+let touching_trigger =
   QCheck.Gen.(
-    map2(
-      (word, arg) => word ++ "^^probe(" ++ arg ++ ")",
+    map3(
+      (word, trigger, arg) => word ++ trigger ++ "(" ++ arg ++ ")",
       oneof_list(["1", "x", "let x = 1 in"]),
+      oneof_list(["^^probe", "^^fold"]),
       probe_argument,
     )
   );
 
+/* Compare the segment and all manual targets together, so a fresh id
+   in the wrong place cannot pass as a harmless renaming. */
+let recovered = ((seg, manuals)) =>
+  Zipper.unzip(seg) |> Zipper.update_manuals(_ => manuals) |> canonical;
+
 /* As in typing order, a missing operator can stand on either side of a space. */
 let unwrapped_state = (z: Zipper.t) =>
-  canonical({
-    ...Zipper.unzip(EditingPrelude.holes_first(Zipper.unselect_and_zip(z))),
-    refractors: z.refractors,
-  });
+  recovered((
+    EditingPrelude.holes_first(Zipper.unselect_and_zip(z)),
+    z.refractors.manuals,
+  ));
 
-/* Deleting either delimiter reads the same code, holes and live probe as
-   loading the comment's contents as a file. */
-let unwrapped_reads_as_file = ((text, forward, suffix)) => {
-  let read = text =>
-    PersistentZipper.parse_text(~source="test", ~root=Exp, text)
-    |> Option.value_exn;
-  let before = read("#" ++ text ++ "#" ++ suffix);
-  let (start, side) =
-    forward
-      ? (
-        Test_TypingOrder.move_to(~side=Right, 0, before),
-        Util.Direction.Right,
-      )
-      : (
-        Test_TypingOrder.move_to(String.length(text) + 2, before),
-        Util.Direction.Left,
-      );
-  let after =
-    Test_TypingOrder.perform(start, Destruct(Local(side, ByChar)));
-  let loaded = read(text ++ suffix);
-  List.is_empty(before.refractors.manuals)
-  && Test_TypingOrder.edited_probe_is_live(loaded)
-  && Test_TypingOrder.edited_probe_is_live(after)
+let read_file = text =>
+  PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+  |> Option.value_exn;
+
+let unwrap = (quote, text, forward, suffix) => {
+  let before = read_file(quote ++ text ++ quote ++ suffix);
+  let side = forward ? Util.Direction.Right : Util.Direction.Left;
+  let at = forward ? 0 : Token.length(text) + 2;
+  let start = Test_TypingOrder.move_to(~side, at, before);
+  Alcotest.(check(bool))(
+    "no probe inside quotes",
+    true,
+    List.is_empty(before.refractors.manuals),
+  );
+  Test_Editing.perform(start, [Destruct(Local(side, ByChar))]);
+};
+
+/* Removing either quote reads the same pieces and manual targets as a file. */
+let unwrapped_reads_as_file = ((quote, text, forward, suffix)) => {
+  let after = unwrap(quote, text, forward, suffix);
+  let loaded = read_file(text ++ suffix);
+  let complete_probe =
+    String.is_substring(text, ~substring="^^probe(")
+    && String.is_suffix(text, ~suffix=")");
+  (!complete_probe || Test_TypingOrder.edited_probe_is_live(after))
   && Sexp.equal(unwrapped_state(loaded), unwrapped_state(after))
   || QCheck.Test.fail_reportf(
        "unwrapped_reads_as_file: loaded %S, edited %S (%d probes)",
@@ -606,7 +614,7 @@ let arb_tokens_with = (~often) => {
            (1, operators),
            (2, nested),
            (2, probed),
-           (1, Gen.map(text => [(text, "")], touching_probe)),
+           (1, Gen.map(text => [(text, "")], touching_trigger)),
            (4, among_expressions),
            /* With a cut before the run, to join at */
            (
@@ -815,11 +823,6 @@ let known_to_cost_more = {
      );
 };
 
-/* Compare the segment and all manual targets together, so a fresh id
-   in the wrong place cannot pass as a harmless renaming. */
-let recovered = ((seg, manuals)) =>
-  Zipper.unzip(seg) |> Zipper.update_manuals(_ => manuals) |> canonical;
-
 /* What the assistant's reader makes of a text, and the visits it had made at each
    look at its limit, last first. */
 let recovered_in_steps = text => {
@@ -1004,19 +1007,95 @@ let long = c => String.make(100, c);
 
 let tests = (
   "Parser: pieces read as the whole",
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=40,
-    "unwrapped_reads_as_file",
-    QCheck.(
-      triple(
-        make(~print=s => s, touching_probe),
-        bool,
-        make(~print=Printf.sprintf("%S"), Gen.oneof_list(["", " ", " 3"])),
-      )
+  [
+    Alcotest.test_case(
+      "a trigger name alone can join a word",
+      `Quick,
+      () => {
+        let after =
+          Test_Editing.perform(
+            Test_Editing.parse_zipper("x¦#^^probe#"),
+            [Destruct(Local(Right, ByChar))],
+          );
+        Alcotest.(check(bool))(
+          "bare name",
+          true,
+          Sexp.equal(
+            unwrapped_state(Test_Editing.parse_text("x^^probe")),
+            unwrapped_state(after),
+          ),
+        );
+      },
     ),
-    unwrapped_reads_as_file,
-  )
+    Alcotest.test_case(
+      "loading before a space stops a word at a trigger",
+      `Quick,
+      () => {
+        let load = text =>
+          Haz3lcore.Parser.to_zipper(
+            ~loading=true,
+            ~root=Exp,
+            ~zipper_init=Test_Editing.parse_zipper("¦ 3"),
+            text,
+          )
+          |> Option.value_exn;
+        Alcotest.(check(bool))(
+          "live probe",
+          true,
+          Test_TypingOrder.edited_probe_is_live(load("1^^probe(2)")),
+        );
+        Alcotest.(check(bool))(
+          "folded operand",
+          true,
+          List.exists(
+            Zipper.zip(load("1^^fold(2)")),
+            ~f=
+              fun
+              | Projector({ kind: Fold, _ }) => true
+              | _ => false,
+          ),
+        );
+      },
+    ),
+  ]
+  @ List.map(
+      [
+        ("#", "^^probe", "x"),
+        ("#", "1^^probe(2)", "x"),
+        ("#", "1^^probe(2)", "3"),
+        ("#", "1^^fold(2)", "x"),
+        ("#", "1^^probe(", ""),
+        ("#", "1^^probe(", "x"),
+        ("#", "¿", ""),
+        ("\"", "1^^probe(2)", ""),
+        ("`", "1^^fold(2)", ""),
+      ],
+      ~f=((quote, text, suffix)) =>
+      Alcotest.test_case(quote ++ text ++ quote ++ suffix, `Quick, () =>
+        Alcotest.(check(bool))(
+          "unwrapped_reads_as_file",
+          true,
+          unwrapped_reads_as_file((quote, text, true, suffix)),
+        )
+      )
+    )
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=60,
+      "unwrapped_reads_as_file",
+      QCheck.make(
+        ~print=QCheck.Print.(quad(string, string, bool, string)),
+        QCheck.Gen.(
+          quad(
+            oneof_list(["#", "\"", "`"]),
+            touching_trigger,
+            bool,
+            oneof_list(["", " ", " 3", "3", "x"]),
+          )
+        ),
+      ),
+      unwrapped_reads_as_file,
+    )
   @ after_a_cut
   @ [
     same(

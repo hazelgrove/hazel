@@ -3,6 +3,8 @@ let segment_cache: ref(option((string, Segment.t)));
    including fragments pasted at an existing comment's inner caret. */
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
+/* Check quotes and, by default, brackets when deciding whether to splice. */
+let has_balanced_delimiters: (~brackets: bool=?, string) => bool;
 let boundary_merges: (string, Zipper.t) => bool;
 /* The keys to type at once, and those after them: a pasted name before existing
    code is typed whole, as is more of a string, a comment or a quoted label.
@@ -54,5 +56,7 @@ let recover:
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;
+/* Put the pieces and their manual probes into the surrounding code. */
+let splice_read: (Segment.t, Refractors.RefractorList.t, Zipper.t) => Zipper.t;
 let splice_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_term: (string, ~root: Sort.t) => option(Language.Exp.t);
