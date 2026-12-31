@@ -1231,6 +1231,8 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 List.fold(near, ~init=not_named, ~f=Int.max),
                 tuple_argument(es, xs),
               );
+            /* Only products divide a parameter position. Any other argument
+               needs one name at that position. */
             | _ => go(~takes=Some(takes_argument(f, indices)), x)
             };
           let (near_x, x) = argument([], x);
