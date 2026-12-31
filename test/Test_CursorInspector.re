@@ -1123,10 +1123,118 @@ let warnings_switched_off = () => {
   );
 };
 
+/* Every editor has a name, but only the page owns a live region. */
+let screen_reader = (_, _, _, m) => {
+  let page = Test_EditSequence.render_page(m) |> H.unsafe_convert_exn;
+  let count = selector => H.select(page, ~selector) |> List.length;
+  let editors = count(".code-editor");
+  check(bool, "program and result", true, editors >= 2);
+  check(
+    int,
+    "all editors are named multiline textboxes",
+    editors,
+    count(".code-editor[role=textbox][aria-multiline=true][aria-label]"),
+  );
+  check(
+    int,
+    "result is read-only",
+    1,
+    count(".cell-result .code-editor[aria-readonly=true]"),
+  );
+  check(
+    int,
+    "program is editable",
+    0,
+    count(".code-scroll > .code-editor[aria-readonly=true]"),
+  );
+  check(int, "no empty names", 0, count(".code-editor[aria-label='']"));
+  check(int, "one live region", 1, count("[aria-live]"));
+  check(
+    int,
+    "polite, atomic status outside the editors",
+    1,
+    count("#page > [role=status][aria-live=polite][aria-atomic=true]"),
+  );
+};
+
+/* Count reads as well as writes. Rebuilding the same message on every
+   frame would look quiet if we only checked the final text. */
+let with_status = f => {
+  module Js = Js_of_ocaml.Js;
+  let nodes =
+    Js.Unsafe.eval_string(
+      {|(() => {
+        const page = {reads: 0, writes: 0, message: ""};
+        const bar = {get innerText(){page.reads++; return "inspector text"}};
+        const live = {
+          get textContent(){return page.message},
+          set textContent(s){page.writes++; page.message = s}
+        };
+        page.find = id => id === "cursor-status" ? live :
+          id === "cursor-inspector" ? bar : null;
+        return page;
+      })()|},
+    );
+  let observed = () => (
+    Js.Unsafe.get(nodes, "reads"),
+    Js.Unsafe.get(nodes, "writes"),
+    Js.to_string(Js.Unsafe.get(nodes, "message")),
+  );
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.get(nodes, "find"))],
+    () =>
+    f(observed)
+  );
+};
+
+/* One navigation reads the displayed inspector. Redraws and typing don't. */
+let navigation = observed => {
+  let track = Web.EditorLayout.track_cursor();
+  let draw = (~edited=false, ~pending=false, ~editor_key="scratch", code) => {
+    let cursor =
+      Test_Editing.parse_zipper(code)
+      |> Haz3lcore.Editor.Model.mk(~root=Exp)
+      |> Web.CodeWithStatics.Model.mk
+      |> Web.CodeWithStatics.Model.get_cursor_info;
+    track(~edited, ~pending, ~editor_key, cursor);
+    FakePage.layout();
+  };
+  let expect = (name, expected) =>
+    check(triple(int, int, string), name, expected, observed());
+  draw("¦1 + true");
+  draw(~pending=true, "1 + ¦true");
+  expect("wait for statics", (0, 0, ""));
+  draw("1 + ¦true");
+  expect("term and inspector", (1, 1, "true, inspector text"));
+  draw("1 + ¦true");
+  expect("redraw", (1, 1, "true, inspector text"));
+  draw("1 + t¦rue");
+  expect("same message", (2, 1, "true, inspector text"));
+  draw(~edited=true, "1 + tx¦rue");
+  draw(~pending=true, "¦1 + txrue");
+  draw(~edited=true, "1 + txy¦rue");
+  draw("1 + txy¦rue");
+  expect("typing only clears the old message", (2, 2, ""));
+  draw(~editor_key="result", "1234567¦");
+  expect("new cell at the same column", (3, 3, "1234567, inspector text"));
+};
+
 let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case("only movement reads the inspector", `Quick, () =>
+      with_status(navigation)
+    ),
+    test_case("one page status for named editors", `Quick, () =>
+      Test_EditSequence.run(
+        ~evaluate=Test_EditSequence.evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=screen_reader,
+        [Edit(Paste("1 + 2"))],
+      )
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),

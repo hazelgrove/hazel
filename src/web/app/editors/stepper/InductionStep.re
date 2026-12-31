@@ -384,6 +384,7 @@ module F =
       ) => {
     let scrut_editor =
       CodeEditable.View.view(
+        ~label="Induction expression",
         ~globals,
         ~shown=false,
         ~signal=

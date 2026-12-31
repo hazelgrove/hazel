@@ -8,6 +8,51 @@ module Readings = Haz3lcore.TypeReadings;
 let errc = "error";
 let warnc = "warning";
 let okc = "ok";
+
+/* Keep the region mounted and initially empty. Only navigation writes to
+   it, after the bottom bar for the new position has been displayed. */
+let status_id = "cursor-status";
+let status =
+  div(
+    ~attrs=[
+      Attr.id(status_id),
+      Attr.create("role", "status"),
+      Attr.create("aria-live", "polite"),
+      Attr.create("aria-atomic", "true"),
+    ],
+    [],
+  );
+
+let write_status = message => {
+  Js_of_ocaml.(
+    Option.iter(
+      Util.JsUtil.get_elem_by_id_opt(status_id),
+      ~f=el => {
+        /* Several character positions can indicate the very same term. */
+        let old = Js.Opt.get(el##.textContent, () => Js.string(""));
+        if (!String.equal(Js.to_string(old), message)) {
+          el##.textContent := Js.some(Js.string(message));
+        };
+      },
+    )
+  );
+};
+
+let clear_status = () => write_status("");
+
+/* innerText preserves the gaps between flex items and skips hidden content.
+   Read it with the other layout reads, only on navigation. */
+let announce = (piece, ()) => {
+  open Js_of_ocaml;
+  let token = Option.bind(piece, ~f=Haz3lcore.Piece.token_of);
+  let summary =
+    Util.JsUtil.get_elem_by_id_opt("cursor-inspector")
+    |> Option.map(~f=el => Js.to_string(el##.innerText));
+  let message =
+    List.filter_opt([token, summary]) |> String.concat(~sep=", ");
+  () => write_status(message);
+};
+
 let div_err = div(~attrs=[clss(["status", errc])]);
 let div_ok = div(~attrs=[clss(["status", okc])]);
 /* Unmarked, but what is written does not fit what is expected: the error is

@@ -55,6 +55,8 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
+      ~label: string=?,
+      ~read_only: bool=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)

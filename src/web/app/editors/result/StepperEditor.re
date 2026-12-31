@@ -136,6 +136,7 @@ module View = {
         model: Model.t,
       ) => {
     CodeSelectable.View.view(
+      ~label="Evaluation step",
       ~expand_selection=true,
       /* a step of an evaluation, not a program cell */
       ~lines=false,

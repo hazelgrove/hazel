@@ -576,6 +576,8 @@ module View = {
     let prelude_view =
       CellEditor.View.view(
         ~globals,
+        ~label="Prelude",
+        ~read_only=!globals.settings.instructor_mode,
         ~signal=
           fun
           | MakeActive(a) => take_focus(Prelude(a)),
@@ -595,6 +597,7 @@ module View = {
     let lemmas_view =
       CellEditor.View.view(
         ~globals,
+        ~label="Lemmas / Scratch Space",
         ~signal=
           fun
           | MakeActive(a) => take_focus(Lemmas(a)),
@@ -635,6 +638,8 @@ module View = {
     let theorem_view =
       CellEditor.View.view(
         ~globals,
+        ~label="Theorem",
+        ~read_only=!globals.settings.instructor_mode,
         ~signal=
           fun
           | MakeActive(a) => take_focus(Theorem(a)),

@@ -707,6 +707,13 @@ module View = {
         ? [
           CellEditor.View.view(
             ~globals,
+            ~label=caption,
+            ~read_only=
+              !
+                CodeExercise.is_editable(
+                  this_pos,
+                  ~instructor_mode=globals.settings.instructor_mode,
+                ),
             ~signal=
               fun
               | MakeActive(a) => signal(MakeActive(Cell(this_pos, a))),

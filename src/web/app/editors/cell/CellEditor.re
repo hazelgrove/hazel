@@ -225,6 +225,8 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
+        ~label="Hazel code",
+        ~read_only=false,
         ~result_kind=?,
         ~locked=false,
         ~lines: bool,
@@ -269,6 +271,8 @@ module View = {
     let editor =
       CodeEditable.View.view(
         ~globals,
+        ~label,
+        ~read_only,
         ~shown=false,
         ~signal=
           locked

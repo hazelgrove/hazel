@@ -26,6 +26,58 @@ let sample = in_editor(AfterLayout.scroll, ());
 let glide = in_editor(AfterLayout.once, () => ());
 let rows = in_editor(AfterLayout.once, () => ());
 
+let moved = (before: Haz3lcore.Editor.t, after: Haz3lcore.Editor.t) => {
+  let a = before.state.zipper;
+  let b = after.state.zipper;
+  !(
+    phys_equal(a.relatives, b.relatives)
+    && phys_equal(a.selection, b.selection)
+    && Haz3lcore.Zipper.equal_caret(a.caret, b.caret)
+  )
+  && !
+       Util.Point.equals(
+         Haz3lcore.Zipper.Caret.point(before.syntax.measured, a),
+         Haz3lcore.Zipper.Caret.point(after.syntax.measured, b),
+       );
+};
+
+/* An edit sets a new baseline, even if it moved the caret. During a
+   deferred statics pass the inspector still describes the old program.
+   Leave the baseline in place for a move until the refresh arrives. */
+let track_cursor = () => {
+  let schedule = in_editor(AfterLayout.once, () => ());
+  let previous = ref(None);
+  let announced = ref(false);
+  let clear = () => {
+    announced := false;
+    CursorInspector.clear_status;
+  };
+  (~edited, ~pending, ~editor_key, cursor: Cursor.cursor(_)) => {
+    let old = previous^;
+    if (edited
+        || !pending
+        || Option.is_none(old)
+        || Option.is_none(cursor.editor)) {
+      previous := Some((editor_key, cursor.editor));
+      let request =
+        switch (old, cursor.editor) {
+        | (None, _) => None
+        | (Some((key, Some(before))), Some(editor))
+            when
+              !edited
+              && String.equal(key, editor_key)
+              && !moved(before, editor) =>
+          None
+        | (_, Some(_)) when !edited =>
+          announced := true;
+          Some(CursorInspector.announce(cursor.indicated_piece));
+        | _ => announced^ ? Some(clear) : None
+        };
+      schedule(editor_key, request);
+    };
+  };
+};
+
 /* All clients register for this paint together. AfterLayout puts the
    display in place before the sample follows, and follows before menus
    and the caret glide read their destinations. */
