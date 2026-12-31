@@ -22,12 +22,9 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
-    [@sexp.default 400]
     sidebar_width: int,
     /* Until the first explicit choice, show it where there is room. */
-    [@sexp.default None]
     outline_visible: option(bool),
-    [@sexp.default 224]
     outline_width: int,
     [@sexp.default false]
     quiver_flagpole: bool,

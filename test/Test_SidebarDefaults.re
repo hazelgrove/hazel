@@ -744,17 +744,8 @@ let with_sidebar_fields =
     | Atom(_)
     | List(_) => field
     };
-  /* This store predates the outline and resizable panels too. */
-  let old_field = (f: t) =>
-    switch (f) {
-    | List([Atom("sidebar_width" | "outline_width" | "outline_visible"), _]) =>
-      false
-    | _ => true
-    };
   switch (Settings.Store.sexp_of_t(settings)) {
-  | List(fields) =>
-    List(List.map(List.filter(fields, ~f=old_field), ~f=rewrite))
-    |> to_string
+  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
   | Atom(_) => fail("settings should serialize to a record")
   };
 };
