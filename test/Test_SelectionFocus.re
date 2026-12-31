@@ -182,9 +182,113 @@ let refocus = ((s, a, b, click)) => {
   check(Left, right, left) && check(Right, left, right);
 };
 
+let resize = (style, point) =>
+  Action.Select(Resize(Point(point, Some(style))));
+
+let wide_return = () => {
+  let at = Test_EditSequence.at;
+  let z = Test_MultilineComments.parse("\"a😀b\" ");
+  let start = perform(z, [Move(Point(at(4), None))]);
+  let out = perform(start, [resize(BySmart, at(7))]);
+  let back = perform(out, [resize(BySmart, at(3))]);
+  check(string, "rounded", "\"a😀b\" ", copied_text(out));
+  check(string, "back inside the emoji", "😀", copied_text(back));
+  check(string, "endpoints", "\"a¦😀§b\" ", printer(back));
+};
+
+/* Popping the last piece can retain its direction. A bare caret has
+   no focused end and the next drag chooses its own direction. */
+let drag_result = (z: Zipper.t) =>
+  Selection.is_empty(z.selection)
+    ? observe({
+        ...z,
+        selection: {
+          ...z.selection,
+          focus: Selection.empty.focus,
+        },
+      })
+    : observe(z);
+
+/* One style throughout the drag. Intermediate mouse events cannot
+   change which range the final point selects. */
+let path_independent = (style, start, via, goal) => {
+  let drag = points => perform(start, List.map(points, ~f=resize(style)));
+  let direct = drag([goal]);
+  let detour = drag(via @ [goal]);
+  Poly.equal(drag_result(direct), drag_result(detour))
+  || QCheck.Test.fail_reportf(
+       "path_independent %s: direct %s, via %s",
+       Action.show(resize(style, goal)),
+       printer(direct),
+       printer(detour),
+     );
+};
+
+let drag_path = ((s, origin, via, goal)) => {
+  let start =
+    perform(Test_MultilineComments.parse(s), [Move(Point(origin, None))]);
+  path_independent(ByChar, start, via, goal)
+  && path_independent(BySmart, start, via, goal);
+};
+
+/* Cross the starting token, then aim inside a two-column grapheme.
+   Vary both the approach and the distance from the stored anchor. */
+let wide_paths = {
+  open QCheck.Gen;
+  let wide =
+    List.concat_map(Test_Unicode.corpus, ~f=((_, s)) =>
+      Test_Unicode.reference_graphemes(s)
+    )
+    |> List.filter(~f=c => Test_Unicode.reference_columns(c) == 2);
+  let* c = oneof_list(wide);
+  let* n = int_range(1, 6);
+  let* m = int_range(1, 6);
+  let* right = bool;
+  let* offset = int_bound(right ? m : n);
+  let prefix = "left + \"" ++ String.make(n, 'a');
+  let s = prefix ++ c ++ String.make(m, 'b') ++ "\" + right";
+  let at = Test_EditSequence.at;
+  let middle = Test_Unicode.reference_columns(prefix) + 1;
+  let origin = right ? middle + 1 + offset : middle - 1 - offset;
+  let end_col = Test_Unicode.reference_columns(s);
+  let+ via = list_size(int_bound(4), int_bound(end_col));
+  (
+    s,
+    at(origin),
+    List.map(via @ [right ? end_col : 0], ~f=at),
+    at(middle),
+  );
+};
+
+let paths = {
+  open QCheck.Gen;
+  let ordinary = {
+    let* s = Test_EditSequence.source();
+    let point = Test_EditSequence.point(s);
+    let* origin = point;
+    let* via = list_size(int_range(1, 5), point);
+    let+ goal = point;
+    (s, origin, via, goal);
+  };
+  QCheck.make(
+    ~print=
+      ((s, start, via, goal)) =>
+        Printf.sprintf(
+          "%S %s",
+          s,
+          String.concat(
+            ~sep=" -> ",
+            List.map([start, ...via @ [goal]], ~f=Point.show),
+          ),
+        ),
+    oneof_weighted([(1, wide_paths), (1, ordinary)]),
+  );
+};
+
 let tests = (
   "Selection.Focus",
   [
+    test_case("drag back inside a wide character", `Quick, wide_return),
     test_case("Left then Delete removes the minus", `Quick, delete_minus),
     test_case("typing replaces the prefix", `Quick, replace_prefix),
     test_case("a bare caret has no other end", `Quick, bare_caret),
@@ -194,12 +298,19 @@ let tests = (
       rounded_anchor,
     ),
     ...QuickAndSlow.law(
-         ~quick=2,
-         ~count=120,
-         ~aims=[inner],
-         "focus preserves text, is idempotent and acts like a drag",
-         ranges,
-         refocus,
-       ),
+         ~quick=8,
+         ~count=300,
+         "character and smart drags depend only on their endpoints",
+         paths,
+         drag_path,
+       )
+       @ QuickAndSlow.law(
+           ~quick=2,
+           ~count=120,
+           ~aims=[inner],
+           "focus preserves text, is idempotent and acts like a drag",
+           ranges,
+           refocus,
+         ),
   ],
 );

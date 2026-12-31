@@ -108,5 +108,6 @@ let do_towards_point:
     t
   ) =>
   option(t);
+let drag_anchor_point: (Measured.t, t) => Util.Point.t;
 let selection_anchor_point: (Measured.t, t) => option(Util.Point.t);
 let set_buffer: (t, ~mode: Selection.buffer, ~content: Segment.t) => t;

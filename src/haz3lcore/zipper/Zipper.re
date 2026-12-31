@@ -1392,16 +1392,11 @@ let do_towards_point =
     ? None : Some(res);
 };
 
-let selection_anchor_point = (measured, z: t): option(Point.t) => {
+let anchor_point =
+    (measured, z: t, anchor_caret: CaretBase.t): option(Point.t) => {
   switch (Selection.anchor_piece(z.selection)) {
   | None => None
   | Some(anchor_piece) =>
-    /* In smart-rounded mode, render the anchor at the outer boundary
-     * of the anchor piece regardless of anchor_caret's inner position.
-     * This lets the partial-token anchor be preserved internally (so
-     * dragging back in restores it) while the current visible
-     * selection rounds up to the whole token. */
-    let anchor_caret: CaretBase.t = visible_anchor(z.selection);
     let seg = Piece.disassemble(anchor_piece);
     switch (z.selection.focus) {
     | Right =>
@@ -1442,6 +1437,17 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
     };
   };
 };
+
+let selection_anchor_point = (measured, z: t) =>
+  anchor_point(measured, z, visible_anchor(z.selection));
+
+/* The pointer started at the stored offset, even while smart selection
+   displays the anchor at the token edge. Before the first step use the caret. */
+let drag_anchor_point = (measured, z: t) =>
+  switch (anchor_point(measured, z, z.selection.anchor_caret)) {
+  | Some(p) => p
+  | None => Caret.point(measured, z)
+  };
 
 let set_buffer = (z: t, ~mode: Selection.buffer, ~content: Segment.t): t => {
   ...z,

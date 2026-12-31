@@ -946,7 +946,7 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  let anchor = z |> toggle_focus |> Zipper.Caret.point(measured);
+  let anchor = Zipper.drag_anchor_point(measured, z);
   let step =
     switch (chunkiness) {
     | ByChar => local_by_char
