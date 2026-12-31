@@ -7188,11 +7188,11 @@ let inner_destruct_tests = [
       @ [Insert("(")],
     ~goal={|(§ab¦) ~cd|},
   ),
-  /* Splitting a string would strand its delimiters, so it wraps whole. */
+  /* A partial literal cannot form the child of a bracket tile. */
   test(
-    ~name="Wrap char-level selection inside a string wraps the whole string",
+    ~name="An opening bracket replaces just the selected string characters",
     ~acts=mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(1) @ [Insert("(")],
-    ~goal={|(§"abcd"¦)|},
+    ~goal={|"ab(¦d"|},
   ),
 ];
 

@@ -32,7 +32,7 @@ let has_char_selection: t => bool;
 let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
 let split_char_selection:
-  (t, ~root: Sort.t) => (Segment.t, Segment.t, Segment.t);
+  (t, ~root: Sort.t) => option((Segment.t, Segment.t, Segment.t));
 let normalize_char_selection: (t, ~root: Sort.t) => t;
 let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;

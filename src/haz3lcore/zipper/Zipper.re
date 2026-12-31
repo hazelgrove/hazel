@@ -455,8 +455,8 @@ let selected_pieces = (z: t) => {
   (left, content, right);
 };
 
-/* Splitting a string/comment literal would strand its delimiters, so those
- * boundary tokens are kept whole; everything else splits on the offset. */
+/* Splitting a string/comment literal would strand its delimiters, so
+ * a partial literal cannot be wrapped. Let Insert replace the range. */
 let splittable_token = (p: Piece.t): option(Token.t) =>
   switch (Piece.token_of(p)) {
   | Some(tok) when !Token.is_string_or_comment(tok) => Some(tok)
@@ -466,10 +466,11 @@ let splittable_token = (p: Piece.t): option(Token.t) =>
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
  * normalize_char_selection, which drops the selection and rejoins them.
- * Returns `([], content, [])` when nothing is partially selected. */
-let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
+ * Returns None when a boundary cuts through a literal. */
+let split_char_selection =
+    (z: t, ~root): option((Segment.t, Segment.t, Segment.t)) =>
   if (!has_char_selection(z)) {
-    ([], z.selection.content, []);
+    Some(([], z.selection.content, []));
   } else {
     let (left_offset, content, right_offset) = selected_pieces(z);
     /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
@@ -481,12 +482,12 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
     switch (content) {
-    | [] => ([], content, [])
+    | [] => None
     | [p] =>
       /* Both boundaries in one token: head and tail are separated by the
        * selection, so unlike deletion they never need rejoining. */
       switch (splittable_token(p)) {
-      | None => ([], content, [])
+      | None => None
       | Some(tok) =>
         let len = Token.length(tok);
         let lo = Option.value_map(left_offset, ~default=0, ~f=n => n + 1);
@@ -495,23 +496,25 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
         let hi = max(lo, min(hi, len));
         let (head, rest) = cut(tok, lo);
         let (mid, tail) = cut(rest, hi - lo);
-        (seg(head), seg(mid), seg(tail));
+        Some((seg(head), seg(mid), seg(tail)));
       }
     | [first, ...rest] =>
       let (middle, last) = ListUtil.split_last(rest);
-      let (left_rem, first_sel) =
+      let* (left_rem, first_sel) =
         switch (left_offset, splittable_token(first)) {
         | (Some(n), Some(tok)) =>
           let (head, sel) = cut(tok, n + 1);
-          (seg(head), seg(sel));
-        | _ => ([], [first])
+          Some((seg(head), seg(sel)));
+        | (Some(_), None) => None
+        | (None, _) => Some(([], [first]))
         };
-      let (last_sel, right_rem) =
+      let+ (last_sel, right_rem) =
         switch (right_offset, splittable_token(last)) {
         | (Some(n), Some(tok)) =>
           let (sel, tail) = cut(tok, n + 1);
-          (seg(sel), seg(tail));
-        | _ => ([last], [])
+          Some((seg(sel), seg(tail)));
+        | (Some(_), None) => None
+        | (None, _) => Some(([last], []))
         };
       (left_rem, first_sel @ middle @ last_sel, right_rem);
     };

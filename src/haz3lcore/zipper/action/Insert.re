@@ -626,14 +626,14 @@ let delimiter_label = (char: string): FormLabel.t =>
 
 /* Wrap selection in balanced delimiters. Creates the wrapping tile
  * as an ancestor with the content inside, retaining the selection. */
-let wrap_balanced = (char: string, z: t, ~root): t => {
+let wrap_balanced = (char: string, z: t, ~root): option(t) => {
   /* Sort is read before the remainders move: they are fragments of the
    * tokens already at this position, so the wrapping tile's mold is the
    * one it would get without them. */
   let sort = Relatives.sort(~root, z.relatives);
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
-  let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
+  let+ (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
   /* The offsets have been consumed by the split. The outside and
      the wrapped content are both read from a token boundary. */
   let z = Caret.set(Outer, z);
@@ -824,7 +824,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
 let try_wrap_selection =
     (~auto_indent: bool=true, char: string, z: t, ~root): option(t) =>
   if (is_opening_delimiter(char)) {
-    Some(wrap_balanced(char, z, ~root));
+    wrap_balanced(char, z, ~root);
   } else if (Token.is_string_or_comment_delim(char)) {
     wrap_quote(~auto_indent, char, z, ~root);
   } else {

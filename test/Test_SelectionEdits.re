@@ -10,6 +10,7 @@ let programs = [|
   "f(abc, \"st\")",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
+  "#abc#",
 |];
 
 let inner_caret = (z: Zipper.t): option(int) =>
@@ -330,6 +331,46 @@ let sum_probe =
     },
   );
 
+/* Typing over a range in a comment keeps both unselected ends. */
+let keeps_outside = ((n, reverse, (from, until), bracket)) => {
+  let body = "a" ++ string_of_int(10 + n);
+  let left = String.prefix(body, from);
+  let right = String.drop_prefix(body, until);
+  let (a, b) = reverse ? ("¦", "§") : ("§", "¦");
+  let start =
+    (from == 0 ? a ++ "#" : "#" ++ left ++ a)
+    ++ String.slice(body, from, until)
+    ++ b
+    ++ right
+    ++ "#";
+  let z = Test_Editing.parse_zipper(start);
+  let after = Test_Editing.perform(z, [Insert(bracket), Insert("x")]);
+  let expected = "#" ++ left ++ bracket ++ "x" ++ right ++ "#";
+  String.equal(text(after), expected)
+  || QCheck.Test.fail_reportf(
+       "keeps_outside: %S gave %S instead of %S",
+       start,
+       text(after),
+       expected,
+     );
+};
+
+let wrap_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "keeps_outside",
+    QCheck.(
+      quad(
+        int_bound(89),
+        bool,
+        oneof_list([(0, 1), (1, 2), (2, 3)]),
+        oneof_list(["(", "[", "{"]),
+      )
+    ),
+    keeps_outside,
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -340,7 +381,7 @@ let tests = (
     ),
     delete_suffix,
     sum_probe,
-    ...probe_law @ law,
+    ...probe_law @ wrap_law @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
