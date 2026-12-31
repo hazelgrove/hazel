@@ -321,21 +321,41 @@ let tests = (
       cut_keeps_tuple,
     )
   @ [
-    test_case("a probe inside or around a fold shows its sample", `Quick, () =>
-      List.iter(
-        [
-          ("^^fold(^^probe(1,2))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
-          ("^^fold(^^probe((1,2)))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
-          ("^^probe(^^fold(1))", "⟦^^fold(1)⟧     ≡ 1"),
-          ("^^fold(^^probe(1,\n2))", "^^fold(⟦(1,\n2)⟧)     ≡ (1, 2)"),
-        ],
-        ~f=((text, expected)) =>
-        switch (PersistentZipper.fast_load(~root=Exp, text)) {
-        | Error(why) => fail(why)
-        | Ok((_, z)) =>
-          check(string, text, expected, Test_Editing.shown_probes(z))
-        }
-      )
+    test_case(
+      "a probe inside or around a fold shows its sample",
+      `Quick,
+      () => {
+        let check_shown = (~projector_to_segment=?, text, expected) =>
+          switch (PersistentZipper.fast_load(~root=Exp, text)) {
+          | Error(why) => fail(why)
+          | Ok((_, z)) =>
+            check(
+              string,
+              text,
+              expected,
+              Test_Editing.shown_probes(~projector_to_segment?, z),
+            )
+          };
+        List.iter(
+          [
+            ("^^fold(^^probe(1,2))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
+            ("^^fold(^^probe((1,2)))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
+            ("^^probe(^^fold(1))", "⟦^^fold(1)⟧     ≡ 1"),
+            ("^^fold(^^probe(1,\n2))", "^^fold(⟦(1,\n2)⟧)     ≡ (1, 2)"),
+          ],
+          ~f=((text, expected)) =>
+          check_shown(text, expected)
+        );
+        let collapsed = CompositionView.Local.projector_to_segment;
+        List.iter(
+          [
+            ("^^fold(^^probe(1,2))", "⋱"),
+            ("^^probe(^^fold(1))", "⟦⋱⟧     ≡ 1"),
+          ],
+          ~f=((text, expected)) =>
+          check_shown(~projector_to_segment=collapsed, text, expected)
+        );
+      },
     ),
     test_case(
       "a bare tuple probe loads at the root and in patterns and types",
