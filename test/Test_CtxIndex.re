@@ -239,6 +239,12 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
     /* Values that may be modules and values that are not. */
     let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
+    /* A local sum can have the same written name as a builtin. */
+    let local_result =
+      map(
+        name => Typ.fresh(Var(TyVar.named_at(name, Id.mk()))),
+        gen_tyvar,
+      );
     let var = (name, typ): Ctx.var_entry => {
       name: TyVar.of_written(name),
       id: Id.mk(),
@@ -263,7 +269,11 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
       ),
       (
         3,
-        map2((c, ty) => Ctx.ConstructorEntry(var(c, ty)), gen_name, typ),
+        map2(
+          (c, ty) => Ctx.ConstructorEntry(var(c, ty)),
+          gen_name,
+          oneof([typ, local_result]),
+        ),
       ),
       (
         4,
@@ -653,22 +663,18 @@ let tests = (
         let visible = Ctx.filter_stepper_filter_variables(ctx);
         let names = (ctx: Ctx.t) => List.map(ctx.entries, ~f=entry_name);
         let hidden = ["$Meta", "$e", "$v"];
-        List.iter(hidden, ~f=name =>
-          check(
-            bool,
-            name,
-            true,
-            List.mem(names(ctx), name, ~equal=String.equal),
-          )
-        );
+        let (removed, kept) =
+          List.partition_tf(names(ctx), ~f=x =>
+            List.mem(hidden, x, ~equal=String.equal)
+          );
+        let sorted = List.sort(~compare=String.compare);
         check(
           list(string),
-          "visible builtins",
-          List.filter(names(ctx), ~f=x =>
-            !List.mem(hidden, x, ~equal=String.equal)
-          ),
-          names(visible),
+          "stepper builtins",
+          sorted(hidden),
+          sorted(removed),
         );
+        check(list(string), "visible builtins", kept, names(visible));
       },
     ),
     test_case(
