@@ -352,6 +352,14 @@ let token ~is_potential_token lexbuf =
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
   if label && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
+  (* A trigger and its opening parenthesis leave the argument in
+     the same position, including under another trigger. *)
+  let opens_trigger = match token with
+    | OPEN_PAREN -> Option.is_some (Language.Token.of_projector_invoke last)
+    | _ -> false in
+  let label = match token with
+    | PROJECTOR_INVOKE _ -> label
+    | _ -> projects token || (label && opens_trigger) in
   (* A projector stands for a pattern here. Dropping the wrapper in the
      grammar would turn a misplaced pattern into a fact name. A refractor
      such as a probe only decorates the token and leaves the name bare. *)
@@ -363,8 +371,7 @@ let token ~is_potential_token lexbuf =
         ~f:Language.ProjectorKind.of_name_opt in
       if Option.exists kind ~f:Language.ProjectorKind.is_refractor then true
       else raise (Failure "Lex error: projector in place of a theorem name")
-    | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
-    | _ -> false in
-  last_token := (text, lexeme_end lexbuf, fact_name, projects token);
+    | _ -> fact_name && opens_trigger in
+  last_token := (text, lexeme_end lexbuf, fact_name, label);
   token
 }

@@ -159,6 +159,11 @@ let term_of_lexed = ({ toks, for_menhir, _ }: lexed) =>
     |> with_hole_tokens(toks)
   };
 
+let int_matches_print = (source, printed) =>
+  Option.exists(Token.int_value(source), ~f=i =>
+    String.equal(Language.Atom.to_literal(Int(i)), printed)
+  );
+
 /* Float literals lose their source spelling through the menhir AST (the
    printer emits e.g. "400.0" for source "400.000"). Accept spellings of the
    same float, the sign of zero included — the SOURCE token is what lands, so
@@ -289,9 +294,7 @@ let weave =
     };
     let t = toks[idx^];
     if (String.equal(t.text, text)
-        || Option.exists(Token.int_value(t.text), ~f=i =>
-             String.equal(Language.Atom.to_literal(Int(i)), text)
-           )
+        || int_matches_print(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
       incr(idx);

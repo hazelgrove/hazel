@@ -342,7 +342,6 @@ let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   |> List.map(~f=(t: FastParse.tok) => t.text);
 };
 
-/* Numeric ASTs have already lost separators and leading zeroes. */
 let integer_spelling = {
   open QCheck.Gen;
   let digits = string_size(~gen=char_range('0', '9'), int_range(1, 5));
@@ -572,6 +571,10 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "negative zero in a pattern",
+    ["fun -0_->1", "case 0 | -0_0 => 1 | _ => 2 end"],
+  ),
   (
     "a suffix or a gap can rule out a negative exponent",
     ["1e-5a", "1e-5.0", "1e-x", "1e- 5", "x.1e-5"],
@@ -835,6 +838,8 @@ let found = [
     [
       "(1_000 = 1)",
       "x . 1_000",
+      "x.^^probe_table(0_)",
+      "x@<Int>.^^probe_table(007)",
       "(007 = 1)",
       "(1, 007 = 1)",
       "x . 007",
@@ -873,6 +878,7 @@ let agree = [
       "1_000",
       "007",
       "0__01_",
+      "-0_",
       "123_456_789_012_345_678_901_234_567_890",
       "case -1_000 | -1_000 => 1e5 | _ => 1.0e3 end",
       "fun -1e5 -> 1_000",
@@ -1121,6 +1127,24 @@ let tests = (
       loads_integer,
     )
   @ [
+    /* Two probes on one label print as one. Compare the grammar's
+       term directly, even where folded_entry_or_label would excuse it. */
+    Alcotest.test_case(
+      "probes keep the spelling of projection labels", `Quick, () =>
+      List.iter(
+        ["x.^^probe(0_)", "x.^^probe(^^probe_table(0_))"],
+        ~f=text => {
+          let editor = editor_zipper(text) |> Option.value_exn;
+          Alcotest.(check(bool))(
+            text,
+            true,
+            Option.for_all(menhir_term(text), ~f=term =>
+              parses_the_program(~term, ~editor)
+            ),
+          );
+        },
+      )
+    ),
     Alcotest.test_case(
       "A module keeps its type before a stray unit", `Quick, () =>
       List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
