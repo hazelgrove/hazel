@@ -354,23 +354,26 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
-    test_case("A function sees its sibling instead of the outer x", `Quick, () =>
+    test_case("Module members still see preceding definitions", `Quick, () =>
+      parse_and_evaluate_test("2","let x = 1 in module M = {let x = 2; let f = fun n -> x} in M.f(0)")
+    ),
+    test_case("A function sees the outer x", `Quick, () =>
       parse_and_evaluate_test(
-        "2",
+        "1",
         "let x = 1 in let (f, x) = (fun y -> x, 2) in f(0)",
       )
     ),
-    test_case("An eager use keeps both entries in the outer scope", `Quick, () =>
+    test_case("Both entries read the outer x", `Quick, () =>
       parse_and_evaluate_test(
         "(1, 2)",
         "let x = 1 in let (f, x) = (fun y -> x, x + 1) in (f(0), x)",
       )
     ),
-    test_case("Recursion across a nested tuple uses its value", `Quick, () =>
+    test_case("Recursion across a nested tuple uses the outer value", `Quick, () =>
       parse_and_evaluate_test(
         "5",
-        {|let ((f, x), g) =
-            ((fun n -> if n < 1 then x else 1 + g(n - 1), 3),
+        {|let x = 3 in let ((f, x), g) =
+            ((fun n -> if n < 1 then x else 1 + g(n - 1), 9),
              fun n -> f(n))
           in g(2)|},
       )
@@ -389,8 +392,8 @@ let tests = (
     test_case("The arrow follows its label past a plain value", `Quick, () =>
       parse_and_evaluate_test(
         "2",
-        {|let (a=f, b=x) : (a=Int -> Int, b=Int) =
-            (b=1, a=fun n -> if n < 1 then 0 else x + f(n - 1))
+        {|let x = 1 in let (a=f, b=x) : (a=Int -> Int, b=Int) =
+            (b=8, a=fun n -> if n < 1 then 0 else x + f(n - 1))
           in f(2)|},
       )
     ),

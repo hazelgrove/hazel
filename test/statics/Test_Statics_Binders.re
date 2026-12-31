@@ -387,7 +387,7 @@ let case = (~mixed, ~annotate=true, rs): case => {
       define((_, base) =>
         Printf.sprintf(
           "let _ = (fun () -> (%s)) in %s",
-          String.concat(~sep=", ", names),
+          String.concat(~sep=", ", List.filter(names, ~f=x => !String.equal(x,"v"))),
           base,
         )
       )
@@ -433,9 +433,54 @@ let order_at_each_annotation = () => {
   x_first("(z=2,x=1)", "waits");
 };
 
+/* Same-typed edits of a plain entry preserve every function call and mark. */
+let plain_edit = ((mixed, _, replacement)) => {
+  let before = see(mixed);
+  let after = see(replacement);
+  List.is_empty(before.errors) && List.is_empty(after.errors)
+  && same_result(before, after) && !before.stops && !after.stops
+  && !String.equal(before.result, "waits");
+};
+
+/* Each side of the tuple gives what it gives in its own scope. */
+let separate_groups = ((_, (group, separate), _)) => {
+  let expected = see(separate);
+  let actual = see(group);
+  List.is_empty(expected.errors) && List.is_empty(actual.errors)
+  && !expected.stops && !String.equal(expected.result, "waits")
+  && same_result(actual, expected);
+};
+
+/* The outer f is deliberately different. Both inner functions read outer x. */
+let groups = rs => {
+  let outer = "let x = 7 in let f = fun n -> 42 in ";
+  let step = Int.to_string(1 + below(5, rs));
+  let f = "fun n -> if n < 1 then x else " ++ step ++ " + g(n - 1)";
+  let g = "fun n -> if n < 1 then x + 1 else f(n - 1)";
+  let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
+  let other = Programs.gen_int(rs);
+  let pair = (a, b) => "(" ++ a ++ ", " ++ b ++ ")";
+  let (pattern, rhs) = switch (below(3, rs)) {
+    | 0 => ("(a=f, b=x, c=g)", v => "(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")")
+    | 1 => ("((x, f), g)", v => pair(pair(v, f), g))
+    | _ => ("(f, x, g)", v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")")
+  };
+  let calls = pair("f(2)", "g(1)");
+  let all = pair(calls, "x");
+  let mixed = (v, body) => outer ++ let_(pattern, rhs(v), body);
+  let separate = outer ++ let_("saved", plain, let_("(f, g)", pair(f,g), let_("x", "saved", all)));
+  (mixed(plain, calls), (mixed(plain, all), separate), mixed(other, calls));
+};
+
+let group_law = (name, holds) =>
+  QuickAndSlow.law(~quick=2, ~count=100, name,
+    QCheck.make(groups, ~print=((a, (b,c),d)) => String.concat(~sep="\n",[a,b,c,d])), holds);
+
 let tests = (
   "Statics.Binders",
   List.concat([
+    group_law("A plain edit preserves the functions and their marks", plain_edit),
+    group_law("Function and plain groups agree with separate scopes", separate_groups),
     law(
       "a binder's types: the elaboration has the program's type",
       elaboration_keeps_types,

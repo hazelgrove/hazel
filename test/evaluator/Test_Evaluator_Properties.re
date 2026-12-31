@@ -1047,7 +1047,7 @@ let recursive_templates =
   @ QuickAndSlow.in_full_run([
       (
         "the value beside a recursive function",
-        "let (f, k) = (fun n -> if n == 0 then k else f(n - 1) + {b}, {a}) in f({c})",
+        "let (f, k) = (fun n -> if n == 0 then 0 else f(n - 1) + {b}, {a}) in f({c}) + k",
       ),
     ]);
 
@@ -1105,7 +1105,7 @@ let literal_edit_test = (name, src, ~from) =>
 let literal_edit_tests = [
   literal_edit_test(
     "after editing the value beside a recursive function",
-    "let (f, x) = (fun n -> if n < 1 then x else f(n - 1), 17) in f(2)",
+    "let (f, x) = (fun n -> if n < 1 then 0 else f(n - 1), 17) in f(2) + x",
     ~from=17,
   ),
   /* #2457: the program gets stuck on `let true = A`. The residual keeps `x`'s

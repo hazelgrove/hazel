@@ -1548,7 +1548,7 @@ let sibling_work = () => {
     let code =
       Printf.sprintf(
         {|let slow = fun n -> if n < 1 then 0 else 1 + slow(n - 1) in
-          let (f, x) = (fun n -> if n < 1 then x else f(n - 1), %s) in f(%d)|},
+          let (f, x) = (fun n -> if n < 1 then 0 else f(n - 1), %s) in f(%d) + x|},
         sibling,
         depth,
       );

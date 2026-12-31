@@ -1836,6 +1836,12 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+/* An integer expression with its local type declarations. */
+let gen_int = st => {
+  let (scope, types) = gen_types(running, st);
+  "(" ++ written_out(types) ++ gen_exp(scope, Int, 2, st) ++ ")";
+};
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {

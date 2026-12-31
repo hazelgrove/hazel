@@ -189,3 +189,5 @@ let has_module: Exp.t => bool;
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
+
+let gen_int: QCheck.Gen.t(string);
