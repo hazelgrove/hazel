@@ -18,9 +18,12 @@ the diff. Dune uses `refmt` for Reason and the repository's
 a sibling `.rei` for each `.re` in `src/` except the modules listed in
 [check-interfaces.sh](scripts/check-interfaces.sh).
 
-**Conventions for review.** Keep the public interface small. Start with
-`make rei FILE=src/path/Module.re` for a new module, then remove private
-helpers and document what callers can rely on. Compare
+**Conventions for review.** Keep the public interface small. If the
+library's `dune` file is beside the new module, you can start with
+`make rei FILE=src/path/Module.re` and remove private helpers. In nested
+directories such as `src/web/app/editors/code/`, write the sibling `.rei`
+by hand. The generator looks for a local `dune` file, while these editors
+use [src/web/dune](src/web/dune). Document what callers can rely on. Compare
 [Tree.rei](src/util/Tree.rei) with [Tree.re](src/util/Tree.re). Use
 `UpperCamelCase` for modules and constructors and `lower_snake_case` for
 values. Name a predicate for what it checks and explain any surprising
