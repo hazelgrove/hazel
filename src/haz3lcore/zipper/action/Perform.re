@@ -340,7 +340,22 @@ let keep_keyword_space = (~before: Zipper.t, z: Zipper.t) => {
   let beside = (z, d, f) =>
     Option.exists(Zipper.generalized_neighbor(d, z), ~f);
   let keyword = (z, d) =>
-    Option.exists(Zipper.neighbor_token(d, z), ~f=Language.Token.is_keyword);
+    beside(
+      z,
+      d,
+      fun
+      | Piece.Tile(t) => {
+          /* A word delimiting a form, such as a case's end, need not be
+             reserved on its own. */
+          let tok = Tile.token(t, Tile.l_shard(t));
+          Token.is_keyword_for_sort(t.sort, tok)
+          || Tile.is_multidelimiter(t)
+          && Token.is_wordish(tok);
+        }
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
+    );
   let across = d => {
     let other = Direction.toggle(d);
     if (beside(before, d, Piece.is_whitespace)

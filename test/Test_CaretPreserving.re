@@ -107,6 +107,16 @@ let tests = [
         "let x = 1 in ¦ fun a -> a",
         "let x = 1 in y¦~ fun a -> a",
       ),
+      spaces(
+        ~name="between a case closing word and a let delimiter",
+        "let x = case a | b => b end ¦ in x",
+        "let x = case a | b => b end ¦ in x",
+      ),
+      type_after(
+        Spacing,
+        "type A = poly ¦ a -> a in 1",
+        "type A = poly y¦a -> a in 1",
+      ),
       type_after(Pretty, "let x = 1 in ¦ x", "let x = 1 in\ny¦x"),
       type_after(Spacing, "if a then ¦ b else c", "if a then y¦b else c"),
       type_after(Pretty, "if ab then 1\n¦  else 2", "if ab then 1y¦ else 2"),
