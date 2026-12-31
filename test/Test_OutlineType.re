@@ -219,6 +219,7 @@ let name_in_a_row = () => {
       ~ctx,
       ~settings,
       ~outline=Context(id),
+      ~link=_ => [Virtual_dom.Vdom.Attr.class_("binding-link")],
       t,
     )
     |> H.unsafe_convert_exn;
@@ -227,6 +228,18 @@ let name_in_a_row = () => {
   let start = draw(entry.id, ty);
   check(bool, "nothing hidden", false, present(start, ".disclosure"));
   let name = H.select_first_exn(start, ~selector=".definition-name");
+  check(
+    bool,
+    "the jump link has its own place",
+    true,
+    present(start, ".definition-jump"),
+  );
+  check(
+    bool,
+    "no link nested in the definition button",
+    false,
+    present(name, ".definition-jump"),
+  );
   let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
   H.User_actions.click_on(
     name,
