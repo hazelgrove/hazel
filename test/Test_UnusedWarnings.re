@@ -369,52 +369,36 @@ module Mentions = {
     );
 };
 
-/* A free name, a hole or both, nested under binders that can shadow the name. */
-let hole_scopes = {
-  open QCheck.Gen;
-  let gen = rs => {
-    let name = oneof_list(["$hole", "other"], rs);
-    let bind = bool(rs);
-    let hole = bool(rs);
-    let body = name ++ (hole ? " + ?" : "");
-    let inner = bind ? "let " ++ name ++ " = 2 in " ++ body : body;
-    let source = "let x = 1 in " ++ inner;
-    (source, bind ? [] : [name], hole ? [] : ["x"]);
-  };
-  QCheck.make(~print=((source, _, _)) => source, gen);
-};
-
-/* Only written free names occur in the program's references. */
-let only_written_names = (m, exp, expected) => {
+/* A hole can still use x, but only the written, unbound name is free. */
+let check_hole_scope = (name, bind, hole) => {
+  let body = name ++ (hole ? " + ?" : "");
+  let inner = bind ? "let " ++ name ++ " = 2 in " ++ body : body;
+  let source = "let x = 1 in " ++ inner;
+  let exp = AtOnce.exp(source);
+  let m = statics(exp);
   let refs = Statics.Map.refs_in(m, Exp.rep_id(exp));
-  List.equal(
-    String.equal,
+  check(
+    list(string),
+    source ++ " free names",
+    bind ? [] : [name],
     List.map(refs, ~f=(b: Binding.t) => b.name),
-    expected,
+  );
+  check(
+    list(string),
+    source ++ " unused binders",
+    hole ? [] : ["x"],
+    unused_warnings(m),
   );
 };
 
-/* Only a hole can still use the unmentioned outer binder. */
-let outer_warning = (m, expected) =>
-  List.equal(String.equal, unused_warnings(m), expected);
-
 let hole_scope_law =
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=24,
-    "Holes suppress unused warnings without adding free names",
-    hole_scopes,
-    ((source, names, unused)) => {
-      let exp = AtOnce.exp(source);
-      let m = statics(exp);
-      (
-        only_written_names(m, exp, names)
-        || QCheck.Test.fail_report("only_written_names")
+  test_case(
+    "Holes suppress unused warnings without adding free names", `Quick, () =>
+    List.iter(["$hole", "other"], ~f=name =>
+      List.iter([false, true], ~f=bind =>
+        List.iter([false, true], ~f=check_hole_scope(name, bind))
       )
-      && (
-        outer_warning(m, unused) || QCheck.Test.fail_report("outer_warning")
-      );
-    },
+    )
   );
 
 let tests = (
@@ -601,11 +585,7 @@ let tests = (
       "let x = 1 in 0 + ?",
       [],
     ),
-    check_unused(
-      "let: a free variable named $hole is not a hole",
-      "let x = 1 in $hole",
-      ["x"],
-    ),
+    hole_scope_law,
     check_unused(
       "let: a binder named $hole does not hide a hole",
       "let x = 1 in let $hole = 2 in ?",
@@ -885,6 +865,5 @@ let tests = (
     ),
   ]
   @ [Mentions.shadowed]
-  @ Mentions.law
-  @ hole_scope_law,
+  @ Mentions.law,
 );

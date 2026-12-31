@@ -290,25 +290,17 @@ let co_ctx_entry_node =
   );
 };
 
-let co_ctx_hole_marker = "(contains a hole)";
+/* Display and copy the same rows, with a hole separate from any name. */
+let co_ctx_rows = (~entry, ~marker, co_ctx: CoCtx.t) =>
+  List.map(co_ctx.uses, ~f=((name, entries)) => entry(name, entries))
+  @ (co_ctx.has_hole ? [marker("(contains a hole)")] : []);
 
 let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t => {
   let rows =
-    List.map(
-      ~f=
-        ((name, entries)) =>
-          co_ctx_entry_node(~globals, ~ctx, name, entries),
-      co_ctx.uses,
-    )
-    @ (
-      co_ctx.has_hole
-        ? [
-          div_c(
-            "debug-coctx-var debug-ctx-empty",
-            [text(co_ctx_hole_marker)],
-          ),
-        ]
-        : []
+    co_ctx_rows(
+      ~entry=co_ctx_entry_node(~globals, ~ctx),
+      ~marker=s => div_c("debug-coctx-var debug-ctx-empty", [text(s)]),
+      co_ctx,
     );
   switch (rows) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
@@ -345,24 +337,15 @@ let ctx_to_text = (ctx: Ctx.t): string =>
   };
 
 let co_ctx_to_text = (co_ctx: CoCtx.t): string => {
-  let rows =
-    List.map(
-      ~f=
-        ((name, entries)) =>
-          name
-          ++ String.concat(
-               ~sep="",
-               List.map(
-                 ~f=
-                   (e: CoCtx.entry) =>
-                     "\n  : "
-                     ++ typ_to_text(~settings=code_settings, e.expected_ty),
-                 entries,
-               ),
-             ),
-      co_ctx.uses,
-    )
-    @ (co_ctx.has_hole ? [co_ctx_hole_marker] : []);
+  let entry = (name, entries) =>
+    name
+    ++ String.concat(
+         ~sep="",
+         List.map(entries, ~f=(e: CoCtx.entry) =>
+           "\n  : " ++ typ_to_text(~settings=code_settings, e.expected_ty)
+         ),
+       );
+  let rows = co_ctx_rows(~entry, ~marker=Fn.id, co_ctx);
   switch (rows) {
   | [] => "(empty)"
   | [_, ..._] => String.concat(~sep="\n", rows)
