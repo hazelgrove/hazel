@@ -162,6 +162,10 @@ module Persist = {
     if (List.is_empty(names)) {
       failwith("Empty slide list");
     };
+    /* Even a lone name can overwrite a stored chat on the next save. */
+    if (!List.for_all(names, ~f=is_slide_name)) {
+      failwith("Reserved chat key");
+    };
     if (List.contains_dup(deck_keys(prefix, names), ~compare=String.compare)) {
       failwith("Conflicting slide keys");
     };
@@ -488,10 +492,6 @@ module Persist = {
         let (current, slides) = Model.persistent_of_sexp(sexp);
         let names = List.map(slides, ~f=(s: Scratchpad.persistent) => s.name);
         check_names(prefix, names);
-        /* Even a lone imported name can overwrite a stored chat. */
-        if (!List.for_all(names, ~f=is_slide_name)) {
-          failwith("Reserved chat key");
-        };
         () => {
           save_meta(
             prefix,

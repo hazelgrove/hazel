@@ -912,6 +912,22 @@ module Law = {
     );
 };
 
+let damaged_chat_name = () => {
+  Law.save_chat(Law.chat_only, "notes");
+  P.save_meta(
+    "scratch",
+    {
+      current: 0,
+      names: [Law.chat_only ++ ":agent"],
+    },
+  );
+  reported(P.meta_key("scratch"), () => Law.chat_recovered());
+  let data = export("scratch");
+  HazelDB.kv_clear();
+  Test_HazelDB.commit(() => P.import_all("scratch", data));
+  Law.chat_recovered();
+};
+
 let conflicting_names = () => {
   let file = Test_LivePage.small_export(Off);
   let (_, slides) =
@@ -1258,6 +1274,7 @@ let tests = (
       page_import(`Again, ["A"]),
     ),
     row("reset during import wins", page_import(`Reset, ["A"])),
+    row("a damaged roster cannot claim a chat key", damaged_chat_name),
     row("conflicting slide keys reject the entire file", conflicting_names),
     row("a rejected file makes no selection announcement", rejected_position),
     row("an empty chat map gets a usable selection", empty_chats),
