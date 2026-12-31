@@ -46,7 +46,14 @@ module Model = {
     switch(model) {
     | Scratch(m) => Scratch(slides("scratch", m))
     | Documentation(m) => Documentation(slides("doc", m))
-    | Exercises(_) | Tutorial(_) | Config(_) => model
+    | Exercises(m) =>
+      let live = switch (from) {
+      | Exercises(live) => Some(live)
+      | Scratch(_) | Documentation(_) | Tutorial(_) | Config(_) => None
+      };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Tutorial(_) | Config(_) => model
     };
   };
 

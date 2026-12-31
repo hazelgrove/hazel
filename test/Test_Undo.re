@@ -256,6 +256,111 @@ let settings_law = {
   );
 };
 
+/* `retype` sets the title, module name and prompt to what is given. */
+let title_case = (label, spec, retype, toggle_editing) =>
+  test_case(
+    label,
+    `Quick,
+    () => {
+      let texts = (m: History.Model.t) =>
+        switch (m.current.editors) {
+        | Exercises(exercises) =>
+          switch (ExercisesMode.Model.get_current(exercises)) {
+          | Code({ editors: { title, module_name, prompt, _ }, _ })
+          | Derivation({ editors: { title, module_name, prompt, _ }, _ })
+          | Theorem({ title, module_name, prompt, _ }) => (
+              title,
+              module_name,
+              prompt,
+            )
+          }
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => fail("expected exercise mode")
+        };
+      let title = m => fst3(texts(m));
+      let rename = title => List.hd_exn(retype((title, "", "")));
+      let editing = (m: History.Model.t) =>
+        switch (m.current.editors) {
+        | Exercises(exercises) =>
+          switch (ExercisesMode.Model.get_current(exercises)) {
+          | Code(ex) => ex.editing_flags.editing_title
+          | Derivation(ex) => ex.editing_flags.editing_title
+          | Theorem(ex) => ex.editing_flags.editing_title
+          }
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => fail("expected exercise mode")
+        };
+      let m = apply(mk_model(), set(InstructorMode));
+      let exercise =
+        ExercisesMode.Model.exercise_of_spec(
+          ~settings=m.current.globals.settings,
+          ~instructor_mode=true,
+          spec,
+        );
+      let m =
+        with_editors(
+          m,
+          Exercises({
+            current: 0,
+            exercises: [exercise],
+          }),
+        );
+      let renamed = apply(m, rename("New title"));
+      check(string, "renamed", "New title", title(renamed));
+      check(int, "one entry", undo_len(m) + 1, undo_len(renamed));
+      let restored = apply(renamed, undo);
+      check(string, "original title", title(m), title(restored));
+      check(
+        string,
+        "redo rename",
+        "New title",
+        title(apply(restored, redo)),
+      );
+      List.iter(
+        retype(texts(restored)),
+        ~f=same => {
+          let unchanged = apply(restored, same);
+          let what = Page.Update.show(same);
+          check(
+            int,
+            what ++ ": no entry",
+            undo_len(restored),
+            undo_len(unchanged),
+          );
+          check(int, what ++ ": redo kept", 1, redo_len(unchanged));
+        },
+      );
+      let (title_, module_name, prompt) = texts(restored);
+      List.iter(
+        retype((title_ ++ "x", module_name ++ "x", prompt ++ "x")), ~f=other =>
+        check(
+          int,
+          Page.Update.show(other) ++ ": an entry",
+          undo_len(restored) + 1,
+          undo_len(apply(restored, other)),
+        )
+      );
+      let replacement = apply(restored, rename("Other title"));
+      check(int, "new rename clears redo", 0, redo_len(replacement));
+      /* as the confirm button does: rename, then close the editor */
+      let confirmed =
+        List.fold(
+          [toggle_editing, rename("New title"), toggle_editing],
+          ~init=m,
+          ~f=apply,
+        );
+      let undone = apply(confirmed, undo);
+      check(bool, "undo leaves the editor closed", false, editing(undone));
+      check(bool, "so does redo", false, editing(apply(undone, redo)));
+      let open_ = apply(apply(confirmed, toggle_editing), undo);
+      check(bool, "an open editor stays open", true, editing(open_));
+    },
+  );
+
 /* Pins */
 
 let focus_action = (a: Haz3lcore.Action.sample_focus): Page.Update.t =>
@@ -595,7 +700,7 @@ let tests = (
           ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system).
             title;
         let m = apply(mk_model(), insert("1"));
-        let id = scratchpad_of(m).agent.chat_system.current;
+        let id = chat_id(m);
         let name = (m, title) =>
           apply(
             m,
@@ -609,6 +714,58 @@ let tests = (
         let undone = apply(name(m, "Late"), undo);
         check(string, "undo keeps the title", "Late", title(undone, id));
       },
+    ),
+    title_case(
+      "instructor code exercise renames are undoable",
+      Ex_OddlyRecursive.exercise,
+      ((title, module_name, prompt)) =>
+        List.map(
+          [
+            CodeExerciseMode.Update.UpdateTitle(title),
+            UpdateModuleName(module_name),
+            UpdatePrompt(prompt),
+          ],
+          ~f=a =>
+          Page.Update.Editors(Exercises(Exercise(Instructor(a))))
+        ),
+      Editors(Exercises(Exercise(Instructor(EditingTitle)))),
+    ),
+    title_case(
+      "instructor derivation exercise renames are undoable",
+      Ex_EvaluationDerivation.exercise,
+      ((title, module_name, prompt)) =>
+        List.map(
+          [
+            DerivationExerciseMode.Update.UpdateTitle(title),
+            UpdateModuleName(module_name),
+            UpdatePrompt(prompt),
+          ],
+          ~f=a =>
+          Page.Update.Editors(Exercises(Derivation(Instructor(a))))
+        ),
+      Editors(Exercises(Derivation(Instructor(EditingTitle)))),
+    ),
+    title_case(
+      "instructor theorem exercise renames are undoable",
+      List.find_map_exn(
+        ExerciseSettings.exercises,
+        ~f=
+          fun
+          | Theorem(_) as spec => Some(spec)
+          | Code(_)
+          | Derivation(_) => None,
+      ),
+      ((title, module_name, prompt)) =>
+        List.map(
+          [
+            TheoremExerciseMode.Update.UpdateTitle(title),
+            UpdateModuleName(module_name),
+            UpdatePrompt(prompt),
+          ],
+          ~f=a =>
+          Page.Update.Editors(Exercises(TheoremExercise(Instructor(a))))
+        ),
+      Editors(Exercises(TheoremExercise(Instructor(EditingTitle)))),
     ),
     settings_law,
     test_case(
@@ -899,7 +1056,7 @@ let tests = (
       `Quick,
       () => {
         let m = apply(apply(mk_model(), insert("1")), undo);
-        let id = scratchpad_of(m).agent.chat_system.current;
+        let id = chat_id(m);
         List.iter(
           ~f=
             ((label, a)) => {
