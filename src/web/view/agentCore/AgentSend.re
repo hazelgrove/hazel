@@ -297,6 +297,18 @@ let dispatch_send =
   };
 };
 
+/* A cancelled timer can fire after another send starts in the same chat. */
+let defer_send = (model: Model.t, chat_id, schedule_action: Action.t => unit) => {
+  let dispatch_id = Id.mk();
+  defer_dispatch_send^(() =>
+    schedule_action(Action.DispatchSend(dispatch_id, 0))
+  );
+  {
+    ...model,
+    pending_dispatch_send: Some((chat_id, dispatch_id)),
+  };
+};
+
 /** Start the next model turn after tool results are on the chat: route
     through the deferred phase-2 dispatch (DispatchSend) so the context
     refresh waits for evaluation to settle — probe values and test
@@ -306,14 +318,7 @@ let defer_follow_up_llm =
     : Model.t =>
   switch (model.compaction_in_progress) {
   | Some(_) => model
-  | None =>
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id, 0))
-    );
-    {
-      ...model,
-      pending_dispatch_send: Some(chat_id),
-    };
+  | None => defer_send(model, chat_id, schedule_action)
   };
 
 let schedule_flush_pending_if_idle_for_chat =
@@ -356,13 +361,8 @@ let send_message =
   } else {
     /* Phase 1: append only, so the message paints this frame; DispatchSend
        picks up the context refresh and payload work a macrotask later. */
-    let model = {
-      ...Utils.append_message(~chat_id, message, model),
-      pending_dispatch_send: Some(chat_id),
-    };
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id, 0))
-    );
+    let model = Utils.append_message(~chat_id, message, model);
+    let model = defer_send(model, chat_id, schedule_action);
     (model, editor |> Updated.return);
   };
 };
@@ -371,7 +371,7 @@ let send_message =
 let handle_dispatch_send =
     (
       ~attempt,
-      chat_id: Id.t,
+      dispatch_id: Id.t,
       model: Model.t,
       editor: CellEditor.Model.t,
       settings: Settings.t,
@@ -379,9 +379,9 @@ let handle_dispatch_send =
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) =>
   switch (model.pending_dispatch_send) {
-  | Some(pending_chat_id)
+  | Some((_, pending))
       when
-        pending_chat_id == chat_id
+        Id.equal(pending, dispatch_id)
         && (
           CodeWithStatics.StaticsDebounce.pending()
           || settings.core.dynamics
@@ -390,10 +390,10 @@ let handle_dispatch_send =
         && attempt < max_eval_wait_attempts^ =>
     /* keep the pending flag; look again once evaluation has had a beat */
     defer_eval_wait^(eval_wait_interval_ms, () =>
-      schedule_action(Action.DispatchSend(chat_id, attempt + 1))
+      schedule_action(Action.DispatchSend(dispatch_id, attempt + 1))
     );
     (model, editor |> Updated.return_quiet);
-  | Some(pending_chat_id) when pending_chat_id == chat_id =>
+  | Some((chat_id, pending)) when Id.equal(pending, dispatch_id) =>
     let model = {
       ...model,
       pending_dispatch_send: None,
@@ -479,7 +479,7 @@ let stop_agentic_loop =
       cancel_main_request(cancel(id, "Agent response cancelled."))
     | (None, Some(id), _) =>
       cancel_compaction(cancel(id, "Compaction cancelled."))
-    | (None, None, Some(id)) => cancel(id, "Agent response cancelled.")
+    | (None, None, Some((id, _))) => cancel(id, "Agent response cancelled.")
     | (None, None, None) => model
     };
   let e = editor |> Updated.return;

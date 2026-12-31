@@ -13,7 +13,7 @@ type t =
       Id.t,
     )
   | /** Phase 2 of a send, scheduled from SendMessage via a 0ms timeout so
-        the browser paints between the phases. The count belongs to this
+        the browser paints between the phases. The ID and poll count belong to this
         send, since several slides may be waiting for evaluation at once. */
     DispatchSend(
       Id.t,

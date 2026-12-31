@@ -347,7 +347,7 @@ let tests = (
         let chat_id = agent.chat_system.current;
         let agent = {
           ...agent,
-          pending_dispatch_send: Some(chat_id),
+          pending_dispatch_send: Some((chat_id, chat_id)),
         };
         let ce =
           CellEditor.Model.mk(
@@ -394,7 +394,7 @@ let tests = (
                     true,
                     Option.equal(
                       Id.equal,
-                      agent.pending_dispatch_send,
+                      Option.map(agent.pending_dispatch_send, ~f=fst),
                       Some(chat_id),
                     ),
                   );

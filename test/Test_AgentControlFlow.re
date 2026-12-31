@@ -367,7 +367,7 @@ let test_send_appends_user_message_before_dispatch = () => {
     bool,
     "dispatch pending for this chat",
     true,
-    after_phase1.pending_dispatch_send == Some(chat_id),
+    fst(Option.value_exn(after_phase1.pending_dispatch_send)) == chat_id,
   );
   check(
     bool,
@@ -375,7 +375,10 @@ let test_send_appends_user_message_before_dispatch = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id, 0),
+      Agent.Update.Action.DispatchSend(
+        snd(Option.value_exn(after_phase1.pending_dispatch_send)),
+        0,
+      ),
       ~equal=Poly.equal,
     ),
   );
@@ -709,7 +712,8 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
 
 let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
   ...agent,
-  pending_dispatch_send: Some(agent.chat_system.current),
+  pending_dispatch_send:
+    Some((agent.chat_system.current, agent.chat_system.current)),
 };
 
 /* A dispatch arriving while evaluation is pending re-defers and keeps the
@@ -731,7 +735,7 @@ let test_eval_gate_waits_while_pending = () => {
     bool,
     "pending flag survives the wait",
     true,
-    agent'.pending_dispatch_send == Some(chat_id),
+    agent'.pending_dispatch_send == Some((chat_id, chat_id)),
   );
   check(
     bool,
@@ -849,6 +853,19 @@ let independent_waits = () => {
   );
 };
 
+let cancelled_wait = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let scheduled = ref([]);
+  let first = AgentSend.defer_follow_up_llm(agent, id, a => scheduled := [a]);
+  let old = List.hd_exn(scheduled^);
+  let stopped = run_update(StopAgenticLoop, first, ref([]));
+  let next = AgentSend.defer_follow_up_llm(stopped, id, _ => ());
+  /* With zero polls remaining the old timer would dispatch immediately. */
+  let after = run_update(old, next, ref([]));
+  check(bool, "replacement still waiting", true, phys_equal(next, after));
+};
+
 let stop_after_tool = () => {
   let busy = with_busy_main(~seq=1, Agent.Utils.init());
   let id = busy.chat_system.current;
@@ -861,7 +878,8 @@ let stop_after_tool = () => {
     bool,
     "dispatch scheduled",
     true,
-    waiting.pending_dispatch_send == Some(id) && scheduled^ != [],
+    fst(Option.value_exn(waiting.pending_dispatch_send)) == id
+    && scheduled^ != [],
   );
   let stopped = run_update(StopAgenticLoop, waiting, scheduled);
   check(
@@ -959,6 +977,7 @@ let tests = [
     "AgentControlFlow",
     [
       test_case("separate evaluation waits", `Quick, independent_waits),
+      test_case("cancelled wait", `Quick, cancelled_wait),
       test_case("stop after a tool edit", `Quick, stop_after_tool),
       test_case("separate streams", `Quick, stream_owners(~compact=false)),
       test_case(
