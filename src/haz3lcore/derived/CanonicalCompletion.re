@@ -371,6 +371,7 @@ let clippable_sort = (s: Sort.t): bool =>
   switch (s) {
   | Pat
   | TPat
+  | Hyp
   | MPat
   | Typ => true
   | Exp
@@ -2009,8 +2010,15 @@ let declaration = (sort, t: Tile.t) =>
   if (Tile.is_definition_form(t)
       && Tile.has_end(Left, t)
       && !Tile.has_end(Right, t)) {
-    switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
-    | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
+    let item =
+      switch (sort, t.form, Tile.r_shard(t)) {
+      /* "type" alone would choose the abstract form. */
+      | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
+      | _ =>
+        Option.map(Form.Expansion.try_get(sort, Tile.token(t, 0)), ~f=fst)
+      };
+    switch (item) {
+    | Some(label) when Tile.r_shard(t) < List.length(label) =>
       let (form, sort) = Form.classify_label(sort, label);
       Some({
         ...t,
@@ -2029,47 +2037,54 @@ let declaration = (sort, t: Tile.t) =>
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t) => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => ((at_item, changed), p)
-      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
-      | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
-      | Tile(t) when at_item && Option.for_all(only_tile, ~f=Id.equal(t.id)) =>
+      seg,
+      ~init=(after_gap ? `Item : `Operand, false),
+      ~f=((place, changed), p: Piece.t) =>
+      switch (place, p) {
+      | (`Child, _)
+      | (_, Secondary(_)) => ((place, changed), p)
+      | (_, Grout(g)) => (
+          (Poly.equal(g.shape, Concave) ? `Item : `Operand, changed),
+          p,
+        )
+      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), p)
+      /* Past an unclosed form the rest belongs to its child. A
+         semicolon in `(x; let y` cannot start a signature item. */
+      | (`Item, Tile(t))
+          when
+            !Tile.has_end(Right, t)
+            && Option.for_all(only_tile, ~f=Id.equal(t.id)) =>
         switch (declaration(sort, t)) {
-        | Some(t) => ((false, true), Piece.Tile(t))
-        | None => ((false, changed), p)
+        | Some(item) => ((`Operand, true), Piece.Tile(item))
+        | None => ((`Child, changed), p)
         }
-      | Tile(_)
-      | Projector(_) => ((false, changed), p)
+      | (_, Tile(t)) when !Tile.has_end(Right, t) => ((`Child, changed), p)
+      | (_, Tile(_) | Projector(_)) => ((`Operand, changed), p)
       }
     );
-  if (after_gap) {
-    /* A line read in the preceding item's type can open forms of
-       its own. Read it as after a semicolon: in `type T = w` with
-       `rec x -> a` below, the second line no longer starts a type. */
-    fst(
-      Segment.settle_reading(~was=[], ~keep_forms=_ => false, items, sort),
-    );
-  } else {
-    changed ? Segment.remold(items, sort) : seg;
-  };
+  (changed, items);
 };
 
-/* After a missing semicolon, a type or pattern can have taken the
-   following item as its own (even the word module as a type name).
-   Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) =>
-  Segment.map_item_lines(
-    seg,
-    ~f=(gap, line) => {
-      let after_gap = after_gap || gap;
-      after_gap || Sort.equal(sort, Mod)
-        ? module_items(~only_tile, ~sort, ~after_gap, line) : line;
-    },
+/* Recognize declarations before splitting at the gaps. An opening
+   `let` that belongs to a signature has no `in` to wait for. Another
+   declaration may follow it on the same line. */
+let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) => {
+  let (changed, items) = module_items(~only_tile, ~sort, ~after_gap, seg);
+  Segment.map_item_lines(items, ~f=(gap, line) =>
+    if (after_gap || gap) {
+      /* Start as after a semicolon. A line such as `rec x -> a` may
+         otherwise have been read at the preceding item's type. */
+      fst(
+        Segment.settle_reading(~was=[], ~keep_forms=_ => false, line, sort),
+      );
+    } else {
+      changed ? Segment.remold(line, sort) : line;
+    }
   );
+};
 
 let join_items = (seg, results) => {
   let made = List.concat_map(results, ~f=r => r.completed_seg);
@@ -2321,6 +2336,7 @@ let rec complete_segment =
     | Rul
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(_) => []
@@ -2476,105 +2492,120 @@ let rec complete_segment =
           | _ => false,
         sg,
       );
-    let completed_parts =
+    let (_, completed_parts) =
       partitioned
-      |> List.mapi(~f=(pi, (subseg, incomplete, wraps)) => {
-           let content_follows =
-             List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_content(sg));
-           let chosen =
-             switch (only_tile) {
-             | Some(id) =>
-               incomplete
-               |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
-             | None =>
-               !List.is_empty(wraps)
-                 ? [] : choose(subseg, incomplete) |> Option.to_list
-             };
-           let chosen_id =
-             switch (chosen) {
-             | [t] => Some(t.id)
-             | _ => None
-             };
-           let wrap_ins =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
-                  switch (List.nth(subseg, l_idx), List.nth(subseg, r_idx)) {
-                  | (Some(lp), Some(rp)) => [
-                      {
-                        adjacent_id: Piece.id(lp),
-                        side: Direction.Left,
-                        delimiters: [
-                          {
-                            text: "case",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 0)),
-                          },
-                        ],
-                      },
-                      {
-                        adjacent_id: Piece.id(rp),
-                        side: Direction.Right,
-                        delimiters: [
-                          {
-                            text: "end",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 1)),
-                          },
-                        ],
-                      },
-                    ]
-                  | _ => []
-                  }
-                );
-           let static_ins =
-             (
+      |> List.fold_mapi(
+           ~init=false,
+           ~f=(pi, after_body, (subseg, incomplete, wraps)) => {
+             let content_follows =
+               List.filteri(~f=(qi, _) => qi > pi, partitioned)
+               |> List.exists(~f=((sg, _, _)) => has_content(sg));
+             let chosen =
+               switch (only_tile) {
+               | Some(id) =>
+                 incomplete
+                 |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
+               | None =>
+                 after_body || !List.is_empty(wraps)
+                   ? [] : choose(subseg, incomplete) |> Option.to_list
+               };
+             let chosen_id =
+               switch (chosen) {
+               | [t] => Some(t.id)
+               | _ => None
+               };
+             let wrap_ins =
+               wraps
+               |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
+                    switch (
+                      List.nth(subseg, l_idx),
+                      List.nth(subseg, r_idx),
+                    ) {
+                    | (Some(lp), Some(rp)) => [
+                        {
+                          adjacent_id: Piece.id(lp),
+                          side: Direction.Left,
+                          delimiters: [
+                            {
+                              text: "case",
+                              leading_hole: false,
+                              trailing_hole: None,
+                              typed_len: None,
+                              of_shard: Some((wrap_id, 0)),
+                            },
+                          ],
+                        },
+                        {
+                          adjacent_id: Piece.id(rp),
+                          side: Direction.Right,
+                          delimiters: [
+                            {
+                              text: "end",
+                              leading_hole: false,
+                              trailing_hole: None,
+                              typed_len: None,
+                              of_shard: Some((wrap_id, 1)),
+                            },
+                          ],
+                        },
+                      ]
+                    | _ => []
+                    }
+                  );
+             let static_ins =
+               (
+                 Option.is_none(chosen_id)
+                   ? []
+                   : leading_insertions(subseg, ~only=chosen_id, incomplete)
+               )
+               @ middle_insertions(chosen)
+               @ wrap_ins;
+             /* aggregate-append viz anchor: the partition's last piece (the
+                linebreak or its indentation for blank-line partitions) */
+             let aggregate_anchor = List.last(subseg);
+             let wrap_inserts =
+               wraps
+               |> List.concat_map(~f=((l_idx, r_idx, id)) => {
+                    let (l, r) = case_wrap_shards(id);
+                    [(l_idx, l), (r_idx + 1, r)];
+                  });
+             let subseg = splice_at_indices(subseg, wrap_inserts);
+             /* interior gaps are filled in place before shard insertion */
+             let subseg =
+               subseg
+               |> List.map(~f=(pc: Piece.t) =>
+                    switch (pc) {
+                    | Tile(t)
+                        when
+                          !Tile.is_complete(t)
+                          && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
+                      Piece.Tile(complete_middle_shards(~reserve_id, t))
+                    | pc => pc
+                    }
+                  );
+             let (subseg, opener_abs) =
                Option.is_none(chosen_id)
-                 ? []
-                 : leading_insertions(subseg, ~only=chosen_id, incomplete)
-             )
-             @ middle_insertions(chosen)
-             @ wrap_ins;
-           /* aggregate-append viz anchor: the partition's last piece (the
-              linebreak or its indentation for blank-line partitions) */
-           let aggregate_anchor = List.last(subseg);
-           let wrap_inserts =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, id)) => {
-                  let (l, r) = case_wrap_shards(id);
-                  [(l_idx, l), (r_idx + 1, r)];
-                });
-           let subseg = splice_at_indices(subseg, wrap_inserts);
-           /* interior gaps are filled in place before shard insertion */
-           let subseg =
-             subseg
-             |> List.map(~f=(pc: Piece.t) =>
-                  switch (pc) {
-                  | Tile(t)
-                      when
-                        !Tile.is_complete(t)
-                        && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(~reserve_id, t))
-                  | pc => pc
-                  }
-                );
-           let (subseg, opener_abs) =
-             Option.is_none(chosen_id)
-               ? (subseg, [])
-               : insert_openers(subseg, ~only=chosen_id, incomplete);
-           let (subseg, trail_ins, abs) =
-             place_trailing_shards(
-               ~aggregate_anchor,
-               ~content_follows,
-               subseg,
-               chosen,
+                 ? (subseg, [])
+                 : insert_openers(subseg, ~only=chosen_id, incomplete);
+             let (subseg, trail_ins, abs) =
+               place_trailing_shards(
+                 ~aggregate_anchor,
+                 ~content_follows,
+                 subseg,
+                 chosen,
+               );
+             /* The new brace may put the next line back at member level.
+                Let item_lines read it there before supplying an in. */
+             let after_body =
+               after_body
+               || (Sort.equal(sort, Mod) || Sort.equal(sort, Sig))
+               && List.exists(chosen, ~f=open_body);
+             (
+               after_body,
+               (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen),
              );
-           (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen);
-         });
+           },
+         );
     let insertions =
       List.concat_map(~f=((_, ins, _, _)) => ins, completed_parts);
     let seg_with_shards =
@@ -3235,7 +3266,7 @@ let needs_level = (~sort, p: Piece.t) =>
   && Piece.is_case_rule(p)
   || (
     switch (sort, p) {
-    | (Mod | Sig, Grout({ shape: Concave, _ })) => true
+    | (Mod | Sig, _) => Segment.item_hole(p)
     | _ => false
     }
   );

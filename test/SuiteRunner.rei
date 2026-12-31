@@ -10,3 +10,7 @@ let prepare: list((string, list(Alcotest.test_case(unit)))) => t;
 
 /* Runs what [prepare] gave, and exits with the run's status. */
 let run: t => unit;
+
+/* The monad used by Alcotest, exposed for the stack depth regression test. */
+module Steps:
+  Alcotest_engine.Monad.S with type t('a) = Language.Trampoline.t('a);

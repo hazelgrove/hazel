@@ -10,7 +10,7 @@ open Util;
    - the entry's program_term is that expression,
    - its co_ctx has at least the names that the expression reads, and those that
      the probes inside it capture, and
-   - its probe targets have at least the probes inside it.
+   - its probe targets include all the probes that evaluation can visit.
 
    A rule that breaks this gives a stale result after some edit. It must say
    what it puts there (Statics.in_program). */
@@ -63,24 +63,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     inside := List.fold(Id.Set.to_list(here), ~init=outside, ~f=Id.Set.add);
     (here, result);
   };
-  /* Whether the walk is at what evaluation runs. The expressions in a pattern
-     or a malformed label are not run. Nor are those in a type, but
-     a type can quote a variable of the program. Keep each proposition
-     for free_vars, once, even if the type is shared many times. */
-  let quotations = (_, ty) => {
-    let proofs = ref([]);
-    if (Typ.has_proof(ty)) {
-      TypWalk.each(
-        t =>
-          switch (Typ.term_of(t)) {
-          | ProofOf(_) => proofs := [t, ...proofs^]
-          | _ => ()
-          },
-        ty,
-      );
-    };
-    Typ.temp(TypTuple(proofs^));
-  };
+  /* The expressions in a pattern, a type or a malformed label do not run. */
   let run = ref(true);
   let not_run = (continue, t) => {
     let outside = run^;
@@ -89,12 +72,16 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     run := outside;
     t;
   };
-  let check_entry = (e, probes, with_captures) => {
+  /* Compare a program and every one of its suffixes the same way
+     the reevaluator does. Otherwise the law walks every shared type
+     again for each suffix, including all its names and arguments. */
+  let same = Equality.syntactic_with_annotations_remembering();
+  let check_entry = (e, probes, reads) => {
     let id = Exp.rep_id(e);
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
     | Some({ program_term, co_ctx, probe_targets }) =>
-      if (!Exp.fast_equal_with_annotations(program_term, e)) {
+      if (!same.exp(program_term, e)) {
         differs(
           id,
           e,
@@ -102,7 +89,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         );
       };
       let missing =
-        Exp.free_vars(with_captures)
+        reads
         /* These two stand for any term in the pattern of a filter. */
         |> List.filter(~f=x =>
              !List.mem(["$e", "$v"], x, ~equal=String.equal)
@@ -149,37 +136,36 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
           ~f=Id.Set.add,
         );
       if (Option.is_some(Mod.suffix_id(item))) {
-        check_entry(Mod.suffix(items), probes, Mod.suffix(captured));
+        check_entry(
+          Mod.suffix(items),
+          probes,
+          Exp.free_vars(Mod.suffix(captured)),
+        );
       };
       probes;
     | _ => Id.Set.empty
     };
-  /* Gives the expression back with a read of each name that a probe in it
-     captures, so that free_vars counts those too, but for the ones bound
-     between. */
+  /* As on the enclosing term, a suffix needs only the reads of each
+     child, including its probes. A module binds its members in order
+     over the children that remain in the suffix. */
   let f_run = (continue, e: Exp.t): Exp.t => {
     let id = Exp.rep_id(e);
-    let (probes, with_captures: Exp.t) = within(id, () => continue(e));
-    switch (e.term, with_captures.term) {
+    let (probes, child_reads: Exp.t) = within(id, () => continue(e));
+    switch (e.term, child_reads.term) {
     | (Module([_, ...items]), Module([_, ...captured])) =>
       ignore(suffixes(items, captured))
     | _ => ()
     };
-    let with_captures =
+    let free = Exp.free_vars(child_reads);
+    let reads =
       Id.Map.mem(probe_ids, id)
-        ? Exp.fresh(
-            Tuple(
-              [with_captures]
-              @ List.map(
-                  Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
-                  Exp.fresh(Var(b.name))
-                )
-              |> List.map(~f=e => Grammar.Unlabeled(e)),
-            ),
-          )
-        : with_captures;
-    check_entry(e, probes, with_captures);
-    with_captures;
+        ? free
+          @ List.map(Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
+              b.name
+            )
+        : free;
+    check_entry(e, probes, reads);
+    TempGrammar.Exp.(tuple(List.map(reads, ~f=x => var(x))));
   };
   let f_exp = (continue, e) =>
     run^ ? f_run(continue, e) : Exp.fresh(EmptyHole);
@@ -195,8 +181,12 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ~f_exp,
       ~f_pat,
       ~f_mod,
-      ~f_typ=quotations,
+      ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
       ~f_label=not_run,
+      /* A fact name is never evaluated or matched. Even a pattern kept
+         inside an unfinished name cannot sample anything. The statement
+         and body are separate children, both walked as usual. */
+      ~f_hyp=(_, name) => name,
       elab,
     ),
   );

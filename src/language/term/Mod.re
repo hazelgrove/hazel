@@ -98,7 +98,7 @@ let binder = (item: t): option(TermBase.Pat.t) =>
   switch (item.term) {
   | ModLet(p, _) => Some(SugaredLet.binder(p))
   | ModRenamed(_, p, _) => Some(p)
-  | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
+  | ModuleMod(mp, _) => Some(SugaredLet.binder(MPat.to_pat(mp)))
   | ModVal(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -173,37 +173,45 @@ let label = (item: t, name: Var.t): Var.t =>
 let labels = (item: t): list(Var.t) =>
   List.map(~f=label(item), bound_names(item));
 
-/* `label=name`, in parentheses, for each renamed binder. */
-let renamed_as_written =
-    (labels: list((Var.t, Var.t)), p: TermBase.Pat.t, e: TermBase.Exp.t)
-    : term =>
+let exported = (item: t) =>
+  switch (item.annotation.checked) {
+  | Exports(entries) => entries
+  | Unchecked
+  | Selected
+  | SelectedAt(_) => []
+  };
+
+let with_exports = (entries, item: t) =>
+  switch (entries) {
+  | [] => item
+  | _ => {
+      ...item,
+      annotation: {
+        ...item.annotation,
+        checked: Exports(entries),
+      },
+    }
+  };
+
+/* The item on its own, e.g. a piece in a hole. In a module
+   WrittenNames also maps the occurrences in the following items. */
+let renamed_as_written = (labels, p, e): term =>
   ModLet(
     Pat.map_term(
       ~f_pat=
-        (cont, p) =>
+        (go, p) =>
           switch (p.term) {
-          | Var(name) =>
-            switch (Util.ListUtil.assoc_opt_by(String.equal, name, labels)) {
-            | Some(label) =>
-              Pat.fresh(
-                Parens(Pat.fresh(Tuple([TupleEntry.labeled(label, p)]))),
-              )
-            | None => p
+          | Var(x) => {
+              ...p,
+              term:
+                Var(
+                  Option.value(
+                    List.Assoc.find(labels, x, ~equal=String.equal),
+                    ~default=x,
+                  ),
+                ),
             }
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | Wild
-          | Atom(_)
-          | ListLit(_)
-          | Constructor(_)
-          | Cons(_)
-          | Tuple(_)
-          | LabelLit(_)
-          | Parens(_)
-          | Projector(_)
-          | Ap(_)
-          | Asc(_) => cont(p)
+          | _ => go(p)
           },
       p,
     ),
@@ -429,36 +437,34 @@ let paired_bindings =
 
 /* Member [name] of a module, which may be stuck on an item: its value, if an
    evaluated item binds it and no item from the stuck one on binds it again. */
-let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
-  let (evaluated, pending) = split_pending(items);
-  let rebound =
+let member = {
+  let cache = ObjectTable.create();
+  let index = items => {
+    let (evaluated, pending) = split_pending(items);
+    let values =
+      List.fold_right(evaluated, ~init=String.Map.empty, ~f=(item: t, values) =>
+        switch (item.term) {
+        | ModVal(x, d) => Map.set(values, ~key=x, ~data=d)
+        | _ => values
+        }
+      );
     switch (pending) {
-    | None => false
+    | None => values
     | Some((item, rest)) =>
-      List.exists(
-        ~f=(item: t) => List.exists(~f=String.equal(name), labels(item)),
-        [item, ...rest],
+      List.fold([item, ...rest], ~init=values, ~f=(values, item) =>
+        List.fold(labels(item), ~init=values, ~f=Map.remove)
       )
     };
-  rebound
-    ? None
-    : List.find_map(
-        ~f=
-          (item: t) =>
-            switch (item.term) {
-            | ModVal(x, d) when String.equal(x, name) => Some(d)
-            | ModVal(_, _)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_)
-            | ModLet(_, _)
-            | ModRenamed(_, _, _)
-            | ModType(_, _)
-            | ModExp(_)
-            | ModuleMod(_, _) => None
-            },
-        evaluated,
-      );
+  };
+  items => {
+    let values =
+      switch (items) {
+      | [] => String.Map.empty
+      | [_, ..._] =>
+        ObjectTable.find_or_add(cache, items, () => index(items))
+      };
+    name => Map.find(values, name);
+  };
 };
 
 /* The same of a module that went through `?`, where a hole item can be an item
@@ -472,7 +478,29 @@ let member_through_unknown =
 
 /* Record an evaluated binding at the end, replacing any earlier binding of
    [name]. */
-let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
+let add_modval =
+    (~item=?, items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) => {
+  let checked =
+    Option.value_map(item, ~default=[], ~f=source =>
+      List.filter(exported(source), ~f=((x, _)) => String.equal(x, name))
+    );
+  /* A path in a later item still refers to this binding even though
+     the pattern has been replaced by the exported value. */
+  let site =
+    Option.bind(item, ~f=source =>
+      Option.bind(binder(source), ~f=p =>
+        Pat.map_bindings(p, ~f=(x, p) => (label(source, x), p))
+        |> List.find_map(~f=((x, p)) =>
+             String.equal(name, x) ? IdTagged.place(p) : None
+           )
+      )
+    );
+  let value =
+    switch (site) {
+    | Some(id) =>
+      IdTagged.mk_internal([Id.mk_implicit(), id], ModVal(name, d): term)
+    | None => fresh(ModVal(name, d))
+    };
   List.filter(
     ~f=
       (item: t) =>
@@ -489,7 +517,8 @@ let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
         },
     items,
   )
-  @ [fresh(ModVal(name, d))];
+  @ [with_exports(checked, value)];
+};
 
 /* The names of the evaluated bindings among [items]. */
 let run_names: list(t) => String.Set.t = {

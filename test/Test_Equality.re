@@ -16,6 +16,49 @@ let tests = (
   "Equality",
   [
     test_case(
+      "Alpha renaming uses the value namespace at both ends of a call",
+      `Quick,
+      () => {
+        /* In the type position f(m).T, the application appears
+           as TypParamAp until resolution turns it into Path(Call). */
+        let resolve =
+          Language.Exp.map_term(~f_typ=(_, t) =>
+            Language.Typ.resolve_vars(Builtins.ctx_init(None), t)
+          );
+        let compare = (expected, a, b) => {
+          let check_both = (label, read) =>
+            check(
+              bool,
+              label ++ a ++ " and " ++ b,
+              expected,
+              Equality.semantic.exp(read(a), read(b)),
+            );
+          check_both("written ", parse);
+          check_both("resolved ", text => resolve(parse(text)));
+        };
+        compare(true, "fun m -> (x:f(m).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "module F(M)= (x:f(g(M)).T) in F",
+          "module F(N)= (x:f(g(N)).T) in F",
+        );
+        compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
+        compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
+        compare(
+          true,
+          "typfun m -> (x:f@<m>(M).T)",
+          "typfun n -> (x:f@<n>(M).T)",
+        );
+        compare(false, "fun m -> (x:f@<m>(M).T)", "fun n -> (x:f@<n>(M).T)");
+        compare(
+          true,
+          "typfun a -> (x:f((M:S(a))).T)",
+          "typfun b -> (x:f((M:S(b))).T)",
+        );
+      },
+    ),
+    test_case(
       "Semantic: a pattern's `_=` field equals the bare pattern",
       `Quick,
       () => {
@@ -202,6 +245,103 @@ let tests = (
       },
     ),
     test_case(
+      "Semantic: the holes that name a fact are all equal",
+      `Quick,
+      () => {
+        let hole: Language.Hyp.term = MultiHole([Pat(Pat.var("x"))]);
+        let holes: list(Language.Hyp.term) = [
+          EmptyHole,
+          Invalid("1x"),
+          Invalid("2y"),
+          hole,
+          MultiHole([Pat(Pat.var("x")), Pat(Pat.var("y"))]),
+        ];
+        let theorem = h =>
+          Language.Exp.fresh(
+            Theorem(Language.Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
+          );
+        List.iteri(holes, ~f=(i, h1) =>
+          List.iteri(
+            holes,
+            ~f=(j, h2) => {
+              let equal = (eq, h1, h2) => eq(theorem(h1), theorem(h2));
+              check(
+                bool,
+                "semantic",
+                true,
+                equal(Equality.semantic.exp, h1, h2),
+              );
+              check(
+                bool,
+                "syntactic",
+                i == j,
+                equal(Equality.syntactic.exp, h1, h2),
+              );
+            },
+          )
+        );
+        check(
+          bool,
+          "a hole and a name",
+          false,
+          Equality.semantic.exp(theorem(EmptyHole), theorem(Var("x"))),
+        );
+      },
+    ),
+    test_case(
+      "The provenance of a module hole matters only to syntactic equality",
+      `Quick,
+      () => {
+        let pieces: list(TermBase.Any.t) = [
+          Hyp(Language.Hyp.fresh(Var("t"))),
+        ];
+        let item = (x): TermBase.Any.t => Mod(Language.Mod.fresh(x));
+        let member = (x): TermBase.Any.t => Sig(Language.Sig.fresh(x));
+        let name = (x): TermBase.Any.t => MPat(Language.MPat.fresh(x));
+        let check_holes = (full, holes) =>
+          List.iteri(
+            holes,
+            ~f=(i, a) => {
+              check(
+                bool,
+                "not a hole",
+                false,
+                Equality.semantic.any(a, full),
+              );
+              List.iteri(
+                holes,
+                ~f=(j, b) => {
+                  check(bool, "semantic", true, Equality.semantic.any(a, b));
+                  check(
+                    bool,
+                    "syntactic",
+                    i == j,
+                    Equality.syntactic.any(a, b),
+                  );
+                },
+              );
+            },
+          );
+        check_holes(
+          item(ModExp(Exp.int(1))),
+          [item(EmptyHole), item(Invalid("!")), item(MultiHole(pieces))],
+        );
+        check_holes(
+          member(SigLet(Pat.var("x"))),
+          [
+            member(EmptyHole),
+            member(Invalid("!")),
+            member(MultiHole(pieces)),
+            member(SigHole(pieces, Typ.int())),
+          ],
+        );
+        check_holes(
+          name(Var("M")),
+          [name(EmptyHole), name(Invalid("!")), name(MultiHole(pieces))],
+        );
+      },
+    ),
+    test_case(
       "A module let binder's projectors",
       `Quick,
       () => {
@@ -350,31 +490,33 @@ let tests = (
         let reuse = Equality.syntactic_with_annotations_remembering();
         let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
         let names = ["a", "b", "c"];
-        List.iter(pairs, ~f=((x, y)) =>
-          List.iter(names, ~f=p =>
-            List.iter(pairs, ~f=((z, w)) =>
-              List.iter(
-                names,
-                ~f=q => {
-                  let equal = (eq, by_type) =>
-                    eq(term(x, y, p, by_type), term(z, w, q, by_type));
-                  check(
-                    bool,
-                    "same correspondence",
-                    equal(Equality.semantic.exp, false),
-                    equal(Equality.semantic.exp, true),
-                  );
-                  check(
-                    bool,
-                    "evaluation reuse compares the written roots",
-                    String.equal(x, z)
-                    && String.equal(y, w)
-                    && String.equal(p, q),
-                    equal(reuse.exp, true),
-                  );
-                },
-              )
+        /* Parse once on each side so the two terms have independent
+           annotations, even when their spellings are identical. */
+        let examples = () =>
+          List.concat_map(pairs, ~f=((x, y)) =>
+            List.map(names, ~f=p =>
+              ((x, y, p), term(x, y, p, false), term(x, y, p, true))
             )
+          );
+        let left = examples();
+        let right = examples();
+        List.iter(left, ~f=((names, value, ty)) =>
+          List.iter(
+            right,
+            ~f=((other, value', ty')) => {
+              check(
+                bool,
+                "same correspondence",
+                Equality.semantic.exp(value, value'),
+                Equality.semantic.exp(ty, ty'),
+              );
+              check(
+                bool,
+                "evaluation reuse compares the written roots",
+                Poly.equal(names, other),
+                reuse.exp(ty, ty'),
+              );
+            },
           )
         );
       },
@@ -1132,52 +1274,17 @@ let tests = (
       },
     ),
     test_case(
-      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      "Changing a theorem name hole changes its spelling",
       `Quick,
       () => {
-        let mod_node = Mod.empty_hole();
-        let sig_node = Sig.empty_hole();
-        let mpat_node = MPat.empty_hole();
-        let hole_with_all =
-          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
-        let check_callbacks = (label: string, tp: Language.TPat.t) => {
-          let saw_mod = ref(0);
-          let saw_sig = ref(0);
-          let saw_mpat = ref(0);
-          let _ =
-            Language.TPat.map_term(
-              ~f_mod=
-                (cont, m) => {
-                  incr(saw_mod);
-                  cont(m);
-                },
-              ~f_sig=
-                (cont, s) => {
-                  incr(saw_sig);
-                  cont(s);
-                },
-              ~f_mpat=
-                (cont, mp) => {
-                  incr(saw_mpat);
-                  cont(mp);
-                },
-              tp,
-            );
-          check(int, label ++ ": f_mod called", 1, saw_mod^);
-          check(int, label ++ ": f_sig called", 1, saw_sig^);
-          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
-        };
-        check_callbacks(
-          "Param",
-          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
-        );
-        check_callbacks(
-          "Tuple",
-          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
-        );
-        check_callbacks(
-          "Parens",
-          Language.TPat.fresh(Parens(hole_with_all)),
+        let a = parse("theorem ? = true in 1");
+        let b = parse("theorem ?? = true in 1");
+        check(bool, "same terms", true, Equality.syntactic.exp(a, b));
+        check(
+          bool,
+          "different annotations",
+          false,
+          Equality.syntactic_with_annotations_remembering().exp(a, b),
         );
       },
     ),
@@ -1319,8 +1426,8 @@ let tests = (
           [
             ("typfun A B -> 1", "typfun A C -> 1"),
             (
-              "fun x : (rec A B -> Int) -> 1",
-              "fun x : (rec A C -> Int) -> 1",
+              "fun x : (poly A B -> Int) -> 1",
+              "fun x : (poly A C -> Int) -> 1",
             ),
           ],
         );

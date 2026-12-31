@@ -1345,7 +1345,6 @@ let wrong_offers = [
         Order.tokens_of(text_in(before)) @ Order.tokens_of(text_in(after)),
         ~f=word =>
         String.is_prefix(word, ~prefix="of_")
-        || String.equal(word, "proof_object")
       ),
     example: (All_at_once, typed_in_order(["of_prop (a"])),
   },
@@ -1640,20 +1639,9 @@ let before_a_signature =
     },
   );
 
-let restored_item =
-  Alcotest.test_case(
-    "retyping the opener recovers its in before offering a brace", `Quick, () => {
-    List.iter(
-      [
-        "{",
-        "{let a=1;",
-        "{#c#",
-        "{1;\n",
-        "{let a=1\n  ",
-        "{module N=1\n  ",
-        "{type A=Int\n  ",
-      ],
-      ~f=prefix =>
+let restored_item = (speed, name, prefixes) =>
+  Alcotest.test_case(name, speed, () =>
+    List.iter(prefixes, ~f=prefix =>
       List.iter(
         [
           "let x=1 in x",
@@ -1678,7 +1666,7 @@ let restored_item =
         },
       )
     )
-  });
+  );
 
 let separate_lines =
   Alcotest.test_case(
@@ -1704,6 +1692,10 @@ let separate_lines =
           holds(term_of(Order.read_whole(expected)), z),
         );
       };
+      /* A quick run types every other text, and pastes the rest. */
+      let in_turn = (entry, i, _) =>
+        !QuickAndSlow.is_quick_run
+        || Bool.equal(Poly.(entry == Order.Typed), i % 2 == 0);
       List.iter(
         [Order.Typed, Pasted],
         ~f=entry => {
@@ -1716,7 +1708,8 @@ let separate_lines =
               ("module M = {", "let x = 1", "let y = 2 in y } in M"),
               ("1:{", "let x", "let y}"),
               ("1:{", "type T=Int", "let y:T}"),
-            ],
+            ]
+            |> List.filteri(~f=in_turn(entry)),
             ~f=((prefix, first, last)) => {
               let z =
                 Order.enter(entry, Zipper.init(), first ++ "\n" ++ last);
@@ -1727,7 +1720,8 @@ let separate_lines =
             },
           );
           List.iter(
-            [("(2)", "1(2)"), ("-2", "1-2")],
+            [("(2)", "1(2)"), ("-2", "1-2")]
+            |> List.filteri(~f=in_turn(entry)),
             ~f=((suffix, body)) => {
               let z =
                 Order.enter(
@@ -1742,7 +1736,8 @@ let separate_lines =
             },
           );
           List.iter(
-            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"],
+            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"]
+            |> List.filteri(~f=in_turn(entry)),
             ~f=text => {
               let z = Order.enter(entry, Zipper.init(), text);
               let at = String.index_exn(text, ';');
@@ -1941,7 +1936,7 @@ let tab_after_gap =
   Alcotest.test_case(
     "Tab separates the closing word even across an empty hole", `Quick, () =>
     List.iter(
-      ["test", "case", "of_jdmt", "proof_object"],
+      ["test", "case", "of_jdmt", "of_alfa_exp"],
       ~f=word => {
         let typed = typed_in_order([word, "end "]);
         let history = {
@@ -2165,7 +2160,22 @@ let tests = [
       separate_lines,
       implied_brace,
       before_a_signature,
-      restored_item,
+      restored_item(
+        `Quick,
+        "retyping the opener recovers its in before offering a brace",
+        ["{", "{let a=1;"],
+      ),
+      restored_item(
+        `Slow,
+        "retyping the opener also works after a comment or a line break",
+        [
+          "{#c#",
+          "{1;\n",
+          "{let a=1\n  ",
+          "{module N=1\n  ",
+          "{type A=Int\n  ",
+        ],
+      ),
       paste_before_form,
       rule_in_definition,
       member_offered,

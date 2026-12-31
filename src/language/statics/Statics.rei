@@ -32,6 +32,9 @@ let upat_to_info_map:
     Map.t
   ) =>
   (Info.pat, Pat.t, Map.t);
+/* Coverage of the values of a type, normalized, by patterns analyzed at it. */
+let check_coverage:
+  (~ctx: Ctx.t, Typ.t, list(Info.pat)) => Coverage.CheckMatrix.t;
 let utyp_to_info_map:
   (
     ~ctx: Ctx.t,

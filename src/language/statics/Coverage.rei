@@ -14,6 +14,7 @@ module Constraint: {
   let true_: t;
   let false_: t;
   let is_irrefutable: t => bool;
+  let may_miss: t => bool;
 };
 module Ctr: {
   type t;
@@ -37,10 +38,27 @@ module type CheckMatrix = {
     exhaustiveness,
     redundant_rows,
   };
-  let check: (~on_call: unit => unit=?, list(Constraint.t), Typ.t) => t;
+  let check:
+    (
+      ~ctx: Ctx.t=?,
+      ~on_call: unit => unit=?,
+      ~concrete: bool=?,
+      list(Constraint.t),
+      Typ.t
+    ) =>
+    t;
 };
 module CheckMatrix: CheckMatrix;
 /* [on_call] counts recursive calls, including the initial matrix.
-   Used to compare work independently of machine speed. */
+   Used to compare work independently of machine speed.
+   [concrete]: the example of a missing case names a value where `_` would also
+   stand for one that a pattern names. */
 let check:
-  (~on_call: unit => unit=?, list(Constraint.t), Typ.t) => CheckMatrix.t;
+  (
+    ~ctx: Ctx.t=?,
+    ~on_call: unit => unit=?,
+    ~concrete: bool=?,
+    list(Constraint.t),
+    Typ.t
+  ) =>
+  CheckMatrix.t;

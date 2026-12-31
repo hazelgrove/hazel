@@ -655,19 +655,22 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
   };
 };
 
-/* See `select_as_parent` */
-let def_body_indicated =
-    (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
-  let* id = Indicated.index(z);
-  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
-  let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
-  switch (ci_parent) {
-  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
-    let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
-  | _ => None
+/* Escalation from the body must keep it selected. Both keyboard
+   selection and a click on a one-token body ask the same question. */
+let is_def_body = (id, parent_id, info_map) =>
+  switch (Language.Statics.Map.lookup_exp(parent_id, info_map)) {
+  | Some({
+      user_term:
+        {
+          term:
+            Let(_, _, body) | TyAlias(_, _, body) | ModuleExp(_, _, body),
+          _,
+        },
+      _,
+    }) =>
+    Id.equal(Language.IdTagged.rep_id(body), id)
+  | _ => false
   };
-};
 
 /* Rules aren't treated as terms in the syntax model, but we
  * do want to treat them as possible parents for selection */
@@ -715,19 +718,6 @@ let is_rule_tile =
   | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
-/* Check if from_id is the body of the definition at parent_id. */
-let is_def_body = (from_id, parent_id, info_map) =>
-  switch (Language.Statics.Map.lookup(parent_id, info_map)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-        _,
-      }),
-    ) =>
-    Language.IdTagged.rep_id(body) == from_id
-  | _ => false
-  };
-
 /* Select a term as a parent. In general we use
  * defs_exclude_bodies=true so definitions are treated as
  * pseudo-terms (header only). But if the indicated piece
@@ -738,7 +728,11 @@ let is_def_body = (from_id, parent_id, info_map) =>
  * or def terms. */
 let select_as_parent =
     (parent_id: Id.t, z: t, term_data: TermData.t, info_map) => {
-  let defs_exclude_bodies = Option.is_none(def_body_indicated(z, info_map));
+  let defs_exclude_bodies =
+    !
+      Option.exists(Indicated.index(z), ~f=id =>
+        is_def_body(id, parent_id, info_map)
+      );
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 

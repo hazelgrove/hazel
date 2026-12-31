@@ -193,7 +193,8 @@ let value_comparison = (): value_comparison => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {
       | Environment.Empty => env
-      | E({ id, _ }) =>
+      | E({ id, _ })
+      | Fact({ id, _ }) =>
         Exp.free_vars(body)
         |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
         |> List.map(~f=x => {
@@ -604,10 +605,10 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
 };
 
 /* Printed with function bodies and ascriptions shown. */
-let printed_with_ascriptions = (exp: Language.Exp.t): string =>
+let printed_in = (ctx, exp: Language.Exp.t): string =>
   Haz3lcore.ExpToSegment.(
     exp_to_segment(
-      ~ctx=in_scope_everywhere,
+      ~ctx,
       ~settings={
         ...
           Settings.of_core(
@@ -621,6 +622,8 @@ let printed_with_ascriptions = (exp: Language.Exp.t): string =>
     )
   )
   |> EditingPrelude.print_seg;
+let printed_with_ascriptions =
+  printed_in(Haz3lcore.ExpToSegment.in_scope_everywhere);
 let testable_core_exp =
   testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),

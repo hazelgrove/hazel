@@ -376,6 +376,7 @@ let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => false

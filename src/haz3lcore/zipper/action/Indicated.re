@@ -229,7 +229,7 @@ let ci_of =
    written yet, and what stands around a pattern where a signature needs a name
    (parentheses, projectors, annotations) presents that pattern, which has the
    error. */
-let presented =
+let presented_here =
     (info_map: Language.Statics.Map.t, ci: option(Language.Statics.Info.t))
     : option(Language.Statics.Info.t) =>
   switch (ci) {
@@ -293,6 +293,7 @@ let presented =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -310,12 +311,31 @@ let presented =
   | Some(
       InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_),
     )
   | None => ci
   };
+
+/* Inside a misplaced pattern, present the error on the enclosing theorem
+   name even when the indicated piece has its own pattern or type info. */
+let presented = (info_map, ci) => {
+  let name =
+    Option.bind(ci, ~f=info =>
+      List.find_map(Language.Info.all_ancestors_of(info), ~f=id =>
+        switch (Id.Map.find(info_map, id)) {
+        | Some(Language.Info.InfoHyp({ marks: [ExpectedTheoremName], _ })) as name => name
+        | _ => None
+        }
+      )
+    );
+  switch (name) {
+  | Some(_) => name
+  | None => presented_here(info_map, ci)
+  };
+};
 
 let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
@@ -344,7 +364,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
         Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
         Typ.sig_module_member_names(
           label.ctx,
-          Typ.resolved_items(Closed(items)),
+          Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
         )
       )
     | _ => []
@@ -352,7 +372,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
   let more = List.map(paths, ~f=name => name ++ ".");
   Info.InfoLabel({
     ...label,
-    dot_labels: label.dot_labels @ more,
+    dot_labels: lazy(Lazy.force(label.dot_labels) @ more),
   });
 };
 

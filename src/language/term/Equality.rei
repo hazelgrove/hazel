@@ -58,12 +58,7 @@ let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
-/* One table per meet. Subcomparisons see the same closed inputs. */
-type input_pairs;
-let input_pairs: unit => input_pairs;
-let same_proposition:
-  (~inputs: input_pairs, ~same_type: (Typ.t, Typ.t) => bool, Exp.t, Exp.t) =>
-  bool;
+let ignoring_ascriptions_settings: settings;
 let ignoring_ascriptions: equality;
 /* Whether two equal terms are also shown alike, by the same lexemes and the
    same names of types. */

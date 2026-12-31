@@ -98,20 +98,16 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     let subst =
       TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
     let envs = ref(Id.Map.empty);
-    let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
-      switch (env) {
-      | Empty => Empty
-      | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
-        switch (Id.Map.find(envs^, id)) {
-        | Some(env) => env
-        | None =>
-          let env' =
-            Environment.extend(~id, go_env(prev_env), (name, go(value)));
-          envs := Id.Map.set(envs^, ~key=id, ~data=env');
-          env';
-        }
-      }
-    and in_env = env => into_closures ? go_env(env) : env
+    let once = (id, rebuild) =>
+      switch (Id.Map.find(envs^, id)) {
+      | Some(env) => env
+      | None =>
+        let env = rebuild();
+        envs := Id.Map.set(envs^, ~key=id, ~data=env);
+        env;
+      };
+    let rec in_env = env =>
+      into_closures ? Environment.map(~once, go, env) : env
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => subst(typ),
@@ -159,7 +155,6 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | Seq(_)
             | Let(_)
             | Theorem(_)
-            | ProofObject(_)
             | Forall(_)
             | Ap(_)
             | BuiltinFun(_)
@@ -494,7 +489,6 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Var(_), _)
   | (Let(_), _)
   | (Theorem(_), _)
-  | (ProofObject(_), _)
   | (Forall(_), _)
   | (FixF(_), _)
   | (TyAlias(_), _)
@@ -593,18 +587,3 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (ModuleExp(_), _) => None
   };
 };
-
-let rec with_items_in_front = (items: list(Mod.t), rest: t): t =>
-  switch (rest.term) {
-  | Module(rest_items) => {
-      ...rest,
-      term: Module(Mod.in_front(items, ~rest=rest_items)),
-    }
-  /* The environment is that of the later items of a module that is stuck, and has
-     names that [items] may mention otherwise: they ran before it. */
-  | Closure(env, d) =>
-    with_items_in_front(items, Substitution.in_exp(env, d))
-  /* Transition.re gives it a module, or one in a closure, and the rules of those
-     two make nothing else of them. */
-  | _ => failwith("DHExp.with_items_in_front: not a module")
-  };

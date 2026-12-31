@@ -144,6 +144,7 @@ let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
     ana,
     syn,
     written_size: None,
+    is_undecided: false,
   });
 
 /* The marks on the types of [src] (MakeTerm), each with the type it is
@@ -733,7 +734,7 @@ let tests = (
               typ_kind: pair_to_type,
             },
           );
-        let whnf = Typ.weak_head_normalize(ctx);
+        let whnf = Typ.head(ctx);
         let f = var("F");
         let applied = (g, args) =>
           whnf(ap(whnf(ap(g, [List.hd_exn(args)])), List.tl_exn(args)));

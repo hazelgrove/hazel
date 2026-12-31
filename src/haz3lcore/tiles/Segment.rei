@@ -29,7 +29,12 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let label_fits_after: Nib.Shape.t => bool;
 /* A complete definition ending in in, or a written semicolon. */
 let ends_item: Piece.t => bool;
+/* A declaration already at signature sort starts an item, even after
+   a missing separator on the same line. */
+let starts_declaration: Piece.t => bool;
+let item_hole: Piece.t => bool;
 let is_item_gap: (array(Piece.t), int) => bool;
+let has_item_gap: t => bool;
 /* Apply f to each run between implicit item separators, flagging the runs after the first. */
 let map_item_lines: (t, ~f: (bool, t) => t) => t;
 /* Whether the next token starts another item. The pieces preceding

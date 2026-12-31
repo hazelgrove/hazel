@@ -215,6 +215,29 @@ let cases = n =>
     Printf.sprintf("type %S before %s in %S", input, target, text)
   );
 
+/* In a type, a literal can name a path only as an argument. */
+let argument = () => {
+  let before = loaded(~root=Exp, "type T=(1) in 0");
+  let at =
+    perform(
+      ~root=Exp,
+      before,
+      Move(Point(Util.Point.mk(~row=0, ~col=7), None)),
+    );
+  after_key(~root=Exp, at);
+  let apply = perform(~root=Exp, at, Insert("F"));
+  require(
+    "inserted the type function",
+    String.equal(
+      Order.print(MakeTerm.semantic_source(apply)),
+      "type T=F(1) in 0",
+    ),
+  );
+  after_key(~root=Exp, apply);
+  let back = perform(~root=Exp, apply, Destruct(Local(Left, ByChar)));
+  after_key(~root=Exp, back);
+};
+
 let tests = (
   "IncrementalLaw",
   [
@@ -255,6 +278,11 @@ let tests = (
         regroup("2+3+4", "+", "2*3+4", "10");
         regroup("2+3-4", "-", "2+3*4", "14");
       },
+    ),
+    Alcotest.test_case(
+      "making a literal a type argument changes its reading",
+      `Quick,
+      argument,
     ),
   ]
   @ QuickAndSlow.law(

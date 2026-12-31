@@ -330,7 +330,7 @@ let rec evaluate =
       | [] => next
       | [_, ..._] =>
         let.trampoline rest = next;
-        Trampoline.return(DHExp.with_items_in_front(items, rest));
+        Trampoline.return(Substitution.with_items_in_front(items, rest));
       };
     };
   };
