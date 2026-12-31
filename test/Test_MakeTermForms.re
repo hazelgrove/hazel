@@ -660,6 +660,17 @@ let preserves_grouping = (source, inspect) =>
   );
 
 let projected_syntax = [
+  preserves_grouping("let t = (x=4) in t.^^fold(^^fold(x+1))", e => {
+    let errors = e =>
+      Test_Statics_Prelude.errors(Test_Statics_Prelude.statics(e))
+      |> List.length;
+    check(
+      int,
+      "nesting folds preserves error sites",
+      errors(parse_term("let t = (x=4) in t.^^fold(x+1)")),
+      errors(e),
+    );
+  }),
   preserves_grouping("let x = (a=1) in x.^^fold(a+1)", (e: Language.Exp.t) =>
     switch (e.term) {
     | Let(_, _, { term: Dot(_, { term: MultiHole(_), _ }), _ }) =>

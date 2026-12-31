@@ -1345,12 +1345,14 @@ let rec go_s =
       | Projector({ syntax, _ }) =>
         /* Only a single token can be a label. Keep a compound guest
            inside its projector, which groups it when printed. */
-        switch (Piece.unparenthesize(syntax)) {
-        | [Tile({ form: Tok(_), _ })]
-        | [Projector(_)]
-        | [Grout(_)] => Sort.Label
-        | _ => Sort.Exp
-        }
+        let rec guest_sort = syntax =>
+          switch (Piece.unparenthesize(syntax)) {
+          | [Projector({ syntax, _ })] => guest_sort(syntax)
+          | [Tile({ form: Tok(_), _ })]
+          | [Grout(_)] => Sort.Label
+          | _ => Sort.Exp
+          };
+        guest_sort(syntax);
       | _ =>
         switch (sort_of(skel, level)) {
         | Any => Sort.Exp
