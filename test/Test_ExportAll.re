@@ -408,7 +408,7 @@ let with_query = (query, f) => {
   );
 };
 
-let follow_share = (~edit_share=Fn.id, pad: ScratchMode.Scratchpad.t, model) => {
+let with_share = (~edit_share=Fn.id, pad: ScratchMode.Scratchpad.t, f) => {
   let query =
     ScratchMode.Update.share_params(pad)
     |> List.filter_map(~f=((k, v)) =>
@@ -417,8 +417,13 @@ let follow_share = (~edit_share=Fn.id, pad: ScratchMode.Scratchpad.t, model) => 
          )
        )
     |> Js_of_ocaml.Url.encode_arguments;
-  with_query(query, () => ScratchMode.integrate_share(~settings, model));
+  with_query(query, f);
 };
+
+let follow_share = (~edit_share=?, pad, model) =>
+  with_share(~edit_share?, pad, () =>
+    ScratchMode.integrate_share(~settings, model)
+  );
 
 module Pad = ScratchMode.Scratchpad;
 module Deck = ScratchMode.Model;

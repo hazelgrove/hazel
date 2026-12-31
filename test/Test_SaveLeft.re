@@ -439,17 +439,9 @@ let untouched_instructor_cells_are_not_stored =
     };
   });
 
-/* A file of a small saved state, but no documentation. */
-let file_without_documentation = () => {
-  let file =
-    {
-      ...Test_LivePage.small_export(Off),
-      documentation: "",
-    }
-    |> Export.yojson_of_all
-    |> Yojson.Safe.to_string;
-  /* Not a color scheme, so the import applies no theme: that needs a
-     document, which Node has not. */
+/* Not a color scheme, so the import applies no theme: that needs a
+   document, which Node has not. */
+let prepare_import = () =>
   ConfigurationMode.StoreConfig.save((
     0,
     [
@@ -467,6 +459,16 @@ let file_without_documentation = () => {
       ),
     ],
   ));
+/* A file of a small saved state, but no documentation. */
+let file_without_documentation = () => {
+  let file =
+    {
+      ...Test_LivePage.small_export(Off),
+      documentation: "",
+    }
+    |> Export.yojson_of_all
+    |> Yojson.Safe.to_string;
+  prepare_import();
   file;
 };
 
@@ -1165,6 +1167,20 @@ module Law = {
 module ConversationLaw = {
   [@deriving show({ with_path: false })]
   type step =
+    | Type(string)
+    | Erase
+    | Reset
+    | Delete
+    | Toggle
+    | ImportSlide(string)
+    | NewChat
+    | DeleteChat
+    | Reload
+    | OpenLink(string, string)
+    | OwnLink
+    | BadLink
+    | Export
+    | Import
     | Say
     | Rename(string)
     | Add
@@ -1172,28 +1188,57 @@ module ConversationLaw = {
     | Undo
     | Redo;
 
-  /* Mostly renaming and undo, among a few names. */
+  /* Reuse names so links, renames and undo compete for the same keys. */
   let steps = {
     open QCheck.Gen;
+    let name =
+      oneof_list(["Mine", "Scratchpad 1", "Scratchpad 1:agent", "_meta"]);
+    let text =
+      oneof_weighted([
+        (4, int_bound(9) >|= Int.to_string),
+        (1, Test_ExportAll.programs.gen),
+      ]);
+    let link = map2((n, t) => OpenLink(n, t), name, text);
     let step =
       oneof_weighted([
-        (
-          6,
-          map(
-            name => Rename(name),
-            oneof_list(["Mine", "Scratchpad 1:agent"]),
-          ),
-        ),
+        (6, map(name => Rename(name), name)),
         (6, return(Undo)),
         (1, return(Redo)),
-        (1, return(Say)),
+        (3, return(Say)),
+        (3, map(s => Type(s), oneof_list(["a", "1"]))),
+        (1, return(Erase)),
+        (1, return(Reset)),
+        (1, return(Delete)),
+        (1, return(Toggle)),
+        (1, map(s => ImportSlide(s), text)),
+        (1, return(NewChat)),
+        (1, return(DeleteChat)),
+        (1, return(Reload)),
+        (2, link),
+        (1, return(OwnLink)),
+        (1, return(BadLink)),
+        (1, return(Export)),
+        (1, return(Import)),
         (1, return(Add)),
         (1, map(i => GoTo(i), int_bound(1))),
       ]);
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      list_size(int_range(1, 10), step),
+      {
+        let* before = list_size(int_bound(4), step);
+        let* middle =
+          oneof([
+            return([OwnLink, Say]),
+            map(l => [l, Toggle], link),
+            return([Say, Rename("Scratchpad 1:agent"), Undo]),
+            map(l => [Export, l, Import], link),
+            return([NewChat, Say, DeleteChat]),
+            list_size(int_range(1, 10), step),
+          ]);
+        let+ after = list_size(int_bound(4), step);
+        before @ middle @ after;
+      },
     );
   };
 
@@ -1220,6 +1265,159 @@ module ConversationLaw = {
     );
   };
 
+  module Share = Test_ExportAll;
+  module Persist = ScratchMode.Persist;
+
+  let current = m => Share.current(scratchpads(m));
+  let icons = (m: History.Model.t) =>
+    m.current.globals.settings.secondary_icons;
+
+  /* Compare the chats themselves. Counting replies misses a change of chat. */
+  let contents = (sp: ScratchMode.Scratchpad.t) =>
+    switch (sp.kind) {
+    | Code({ agent, _ }) => (
+        Law.slide_text(sp),
+        Agent.Persistent.sexp_of_t(Agent.Persistent.persist(agent)),
+      )
+    | Drv(_) => fail("expected a code slide")
+    };
+
+  /* A saved deck keeps the slide order, current index, programs and conversations. */
+  let same_slides =
+      (
+        ~current=true,
+        expected: ScratchMode.Model.t,
+        actual: ScratchMode.Model.t,
+      ) => {
+    let names = ScratchMode.Model.scratchpad_names;
+    check(list(string), "saved names", names(expected), names(actual));
+    if (current) {
+      check(int, "saved index", expected.current, actual.current);
+    };
+    List.iter2_exn(
+      expected.scratchpads, actual.scratchpads, ~f=(before, after) =>
+      if (!before.dormant) {
+        let after =
+          after.dormant
+            ? Persist.load_scratchpad(
+                ~settings=Share.settings,
+                "scratch",
+                after.name,
+              )
+            : after;
+        let (text, chats) = contents(before);
+        let (restored, saved) = contents(after);
+        check(string, "saved text of " ++ before.name, text, restored);
+        check(
+          bool,
+          "saved chats of " ++ before.name,
+          true,
+          Sexplib.Sexp.equal(chats, saved),
+        );
+      }
+    );
+  };
+
+  /* Saving also keeps the setting last seen on the page. */
+  let saved = m => {
+    same_slides(scratchpads(m), Share.load());
+    check(
+      bool,
+      "saved icons",
+      icons(m),
+      Settings.Store.load().secondary_icons,
+    );
+  };
+
+  let import_slide = (m, text) => {
+    let data =
+      switch (Share.selected_pad(text).kind) {
+      | Code({ editor, _ }) =>
+        CellEditor.Model.persist(editor)
+        |> CellEditor.Model.sexp_of_persistent
+        |> Sexplib.Sexp.to_string
+      | Drv(_) => fail("expected code for import")
+      };
+    let m = run(m, Editors(Scratch(FinishImportScratchpad(Some(data)))));
+    check(string, "imported text", text, Law.slide_text(current(m)));
+    m;
+  };
+
+  let chat = (m, action) =>
+    run(m, Editors(Scratch(AgentAction(ChatSystemAction(action)))));
+  let remove_slide = m =>
+    List.length(scratchpads(m).scratchpads) == 1
+      ? m
+      : FakePage.with_props(
+          FakePage.window,
+          FakePage.Js.[
+            ("confirm", Unsafe.inject(wrap_callback(_ => _true))),
+          ],
+          () =>
+          run(m, Editors(Scratch(DeleteSlide)))
+        );
+
+  let archive = (template: Export.all) => {
+    let (default_current, default_names) = Editors.Store.scratch_defaults();
+    {
+      ...template,
+      settings: Settings.Store.export(),
+      scratch:
+        Persist.export_all("scratch", ~default_current, ~default_names),
+    }
+    |> Export.yojson_of_all
+    |> Yojson.Safe.to_string;
+  };
+
+  /* A link opens the sent program without changing any slide already there. */
+  let opened = (before: ScratchMode.Model.t, pad, m) => {
+    let deck = scratchpads(m);
+    check(
+      string,
+      "linked program",
+      Law.slide_text(pad),
+      Law.slide_text(current(m)),
+    );
+    let n = List.length(before.scratchpads);
+    same_slides(
+      ~current=false,
+      before,
+      {
+        ...deck,
+        scratchpads: List.take(deck.scratchpads, n),
+      },
+    );
+  };
+
+  let open_link = (m, pad) => {
+    let loaded = Share.with_share(pad, History.Model.load);
+    opened(scratchpads(m), pad, loaded);
+    loaded;
+  };
+
+  /* Import clears history and reopens the link if it is still in the address. */
+  let restore = (m, (file, deck, setting), link) => {
+    let load = () => run(m, Globals(FinishImportAll(Some(file))));
+    let restored =
+      switch (link) {
+      | None => load()
+      | Some(pad) => Share.with_share(pad, load)
+      };
+    check(
+      bool,
+      "import clears undo and redo",
+      true,
+      List.is_empty(restored.undo_stack)
+      && List.is_empty(restored.redo_stack),
+    );
+    check(bool, "imported icons", setting, icons(restored));
+    switch (link) {
+    | None => same_slides(deck, scratchpads(restored))
+    | Some(pad) => opened(deck, pad, restored)
+    };
+    restored;
+  };
+
   let take = (m: History.Model.t, step) =>
     switch (step) {
     | Say => say(m)
@@ -1228,63 +1426,79 @@ module ConversationLaw = {
     | GoTo(i) => run(m, slide(i % List.length(scratchpads(m).scratchpads)))
     | Undo => List.is_empty(m.undo_stack) ? m : run(m, undo)
     | Redo => List.is_empty(m.redo_stack) ? m : run(m, redo)
+    | Type(s) => run(m, Test_Undo.insert(s))
+    | Erase =>
+      /* At the start of the line the editor may decline this key. */
+      Test_EditSequence.step(ref(""), m, Edit(Destruct(Line(Left))))
+    | Delete => remove_slide(m)
+    | Reset => run(m, Editors(Scratch(ResetCurrent)))
+    | Toggle => run(m, Globals(Set(SecondaryIcons)))
+    | ImportSlide(text) => import_slide(m, text)
+    | NewChat => chat(m, NewChat("", ""))
+    | DeleteChat =>
+      let chats = conversation(m).chat_system;
+      List.length(Haz3lcore.Id.Map.to_alist(chats.chat_map)) < 2
+        ? m : chat(m, DeleteChat(chats.current));
+    | Reload
+    | BadLink =>
+      let restored =
+        Poly.equal(step, BadLink)
+          ? Share.with_query("name=Bad&share=100%25", History.Model.load)
+          : History.Model.load();
+      same_slides(scratchpads(m), scratchpads(restored));
+      restored;
+    | OpenLink(_)
+    | OwnLink
+    | Export
+    | Import => fail("handled by session")
     };
 
-  let said = (agent: Agent.Persistent.t) =>
-    agent
-    |> Agent.Persistent.sexp_of_t
-    |> Sexplib.Sexp.to_string
-    |> String.substr_index_all(~pattern=mark, ~may_overlap=false)
-    |> List.length;
-
-  let check = (m: History.Model.t) =>
-    List.iter(scratchpads(m).scratchpads, ~f=sp =>
-      switch (sp.kind) {
-      | Code({ agent, _ }) when !sp.dormant =>
-        let held = said(Agent.Persistent.persist(agent));
-        let stored =
-          ScratchMode.Persist.load_agent("scratch", sp.name)
-          |> Option.value_map(~f=said, ~default=0);
-        if (held != stored) {
-          QCheck.Test.fail_reportf(
-            "%s: %d messages in the page, %d in the store",
-            sp.name,
-            held,
-            stored,
-          );
-        };
-      | Code(_)
-      | Drv(_) => ()
-      }
-    );
-
-  let save = (m: History.Model.t) => {
-    Page.Store.save(m.current);
-    m;
-  };
-
-  let holds = steps => {
-    HazelDB.kv_clear();
-    /* There is a conversation from the start. */
-    let _: History.Model.t =
-      List.fold(
-        steps,
-        ~init=save(say(open_in(Scratch))),
-        ~f=(m, step) => {
-          let m = save(take(m, step));
-          check(m);
+  let session = template => {
+    let file = ref(None);
+    let link = ref(None);
+    let follow = (m, pad) => {
+      link := Some(pad);
+      open_link(m, pad);
+    };
+    (m, step) => {
+      let m =
+        switch (step) {
+        | OpenLink(name, text) => follow(m, Share.selected_pad(~name, text))
+        | OwnLink => follow(m, current(m))
+        | Export =>
+          file := Some((archive(template), scratchpads(m), icons(m)));
           m;
-        },
-      );
-    HazelDB.kv_clear();
-    true;
+        | Import =>
+          Option.value_map(file^, ~default=m, ~f=f => restore(m, f, link^))
+        | step =>
+          link := None;
+          take(m, step);
+        };
+      Page.Store.save(m.current);
+      saved(m);
+      m;
+    };
   };
+
+  let holds = steps =>
+    TestStore.with_clean_store(
+      () => {
+        let template = Test_LivePage.small_export(Off);
+        prepare_import();
+        let start = say(open_in(Scratch));
+        Page.Store.save(start.current);
+        saved(start);
+        ignore(List.fold(steps, ~init=start, ~f=session(template)));
+        true;
+      },
+      (),
+    );
 
   let tests =
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=2,
       ~count=300,
-      "every conversation is stored",
+      "saving keeps the slides and conversations through edits, links and imports",
       steps,
       holds,
     );
