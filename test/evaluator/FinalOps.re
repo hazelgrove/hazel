@@ -297,6 +297,7 @@ let rec string_field = (~allow_hole=false, v: Exp.t) =>
   | Asc(v, _) => string_field(~allow_hole, v)
   | Atom(String(_)) => true
   | EmptyHole => allow_hole
+  /* Only string literals name fields. Only from_lvs also accepts a hole. */
   | _ => false
   };
 
