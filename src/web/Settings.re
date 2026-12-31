@@ -26,6 +26,7 @@ module Model = {
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
+    [@sexp.default AgentGlobals.init()]
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
@@ -163,10 +164,6 @@ module Store = {
     let key = Store.Settings;
     let default = () => Model.init;
   });
-
-  /* The generic store exports saved bytes verbatim. Read settings through
-     ApiKey.slot first, since earlier versions wrote the key here. */
-  let export = () => serialize(load());
 };
 
 module Update = {

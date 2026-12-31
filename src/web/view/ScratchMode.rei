@@ -17,7 +17,7 @@ module Scratchpad: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type code_persistent = {
     editor: option(CellEditor.Model.persistent),
-    agent: Agent.Persistent.t,
+    agent: option(Agent.Persistent.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type kind_persistent =

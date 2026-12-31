@@ -34,8 +34,9 @@ let fake_browser = {|
   function store(name) {
     var is_log = name === "log";
     return {
-      transaction: { set oncomplete(f) { if (f) f({}); }, set onabort(f) {} },
+      transaction: { objectStore: store, set oncomplete(f) { if (f) f({}); }, set onabort(f) {} },
       add: function (v, k) { log.push(v); return request(k); },
+      delete: function (k) { delete kv[k]; return request(null); },
       put: function (v, k) { kv[k] = v; return request(k); },
       clear: function () { if (is_log) log = []; else kv = {}; return request(null); },
       getAll: function () { reads++; return request(log.slice()); },
@@ -43,8 +44,25 @@ let fake_browser = {|
       openCursor: cursor
     };
   }
-  var db = { transaction: function () { return { objectStore: store }; } };
-  globalThis.indexedDB = { open: function () { return request(db); } };
+  var version = 2;
+  var db = {
+    createObjectStore: store,
+    deleteObjectStore: function (name) { if (name === "log") log = []; },
+    transaction: function () { return { objectStore: store }; }
+  };
+  globalThis.indexedDB = { open: function (_, next) {
+    var success;
+    return {
+      result: db,
+      set onsuccess(f) { success = f; },
+      set onerror(f) {},
+      set onupgradeneeded(f) {
+        if (version < next) f({oldVersion: version, newVersion: next});
+        version = next;
+        success({});
+      }
+    };
+  } };
   globalThis.XMLHttpRequest = function () {
     var request = { url: "", headers: [], body: "" };
     this.open = function (method, url) { request.url = url; };
@@ -62,6 +80,7 @@ let fake_browser = {|
     click() { downloads.push({name: this.download, text: this.href}); }
   });
   globalThis.__fake_browser = {
+    beforeUpgrade: function () { version = 1; return ""; },
     download: function () {
       if (downloads.length !== 1) throw new Error("Expected one download, got " + downloads.length);
       return JSON.stringify(downloads.pop());
@@ -232,126 +251,6 @@ let menu_parts = [
   "output[role=alert]",
 ];
 
-/* === Text from earlier versions === */
-
-let rec map_atoms = (~f, sexp: Sexplib.Sexp.t): Sexplib.Sexp.t =>
-  switch (sexp) {
-  | Atom(text) => Atom(f(text))
-  | List(sexps) => List(List.map(sexps, ~f=map_atoms(~f)))
-  };
-
-/* An old /key message held the key wherever it now holds the hint. */
-let old_chats = (~key=key, text: string): string =>
-  text
-  |> Sexplib.Sexp.of_string
-  |> map_atoms(~f=String.substr_replace_all(~pattern=hint, ~with_=key))
-  |> Sexplib.Sexp.to_string;
-
-let old_settings = (~key=key, ()): string =>
-  Settings.Store.serialize({
-    ...Settings.Model.init,
-    agent_globals: {
-      ...Settings.Model.init.agent_globals,
-      show_thinking: false,
-    },
-  })
-  |> String.substr_replace_first(
-       ~pattern="(api_key())",
-       ~with_="(api_key(" ++ key ++ "))",
-     );
-
-let old_log = (~key=key, ~imported=?, ()): list(string) => {
-  let atom = text => Sexplib.Sexp.to_string(Atom(text));
-  let chat_id = Haz3lcore.Id.to_string(Haz3lcore.Id.mk());
-  [
-    "(Globals(SetAgentGlobals(SetApiKey " ++ key ++ ")))",
-    "(Editors(Scratch(AgentAction(AppendSlashCommandOutput "
-    ++ chat_id
-    ++ "(KeyOutput "
-    ++ key
-    ++ ")))))",
-    "(Globals(ActiveEditor(Insert kept)))",
-  ]
-  @ Option.to_list(
-      Option.map(imported, ~f=file =>
-        "(Globals(FinishImportAll(" ++ atom(file) ++ ")))"
-      ),
-    )
-  |> List.map(~f=action => "(1700000000000 " ++ action ++ ")");
-};
-
-/* A submission exported by an earlier version */
-let old_submission = (legacy_key: string): string => {
-  let exported = Test_LivePage.small_export(Off);
-  let model = reload() |> apply(_, set_key(key)) |> ask_for_key;
-  let _ = apply(model, Save);
-  let scratch =
-    ScratchMode.Persist.export_all(
-      "scratch",
-      ~default_names=[],
-      ~default_current=0,
-    );
-  let key = legacy_key;
-  let old =
-    Export.yojson_of_all({
-      ...exported,
-      settings: old_settings(~key, ()),
-      scratch: old_chats(~key, scratch),
-      log: "(" ++ String.concat(~sep=" ", old_log(~key, ())) ++ ")",
-    })
-    |> Yojson.Safe.to_string;
-  check(
-    int,
-    "the old submission has the key in its settings, log and chat",
-    5,
-    List.length(
-      String.substr_index_all(old, ~may_overlap=false, ~pattern=key),
-    ),
-  );
-  old;
-};
-
-/* A program with every name that Keyless looks for */
-let key_words = "SetApiKey SetAPIKey KeyOutput agent_globals assistant";
-let program = "let api_key = \"" ++ key_words ++ "\" in (api_key, api_key)";
-
-/* The entries that hold it */
-let saved_programs = (): list((string, string)) =>
-  Maps.StringMap.to_alist(HazelDB.cache^)
-  |> List.filter(~f=((_, data)) =>
-       String.is_substring(data, ~substring=key_words)
-     );
-
-/* In Tutorial mode, the one a new user starts in, if there is no `mode`.
-   `setup` puts the cursor in an editor of the mode. */
-let program_survives = (~mode=?, ~setup: list(Page.Update.t)=[], name) =>
-  test_case("a program with those words is kept: " ++ name, `Quick, () =>
-    in_browser(() => {
-      if (Option.equal(EditorMode.equal, mode, Some(Config))) {
-        Test_SidebarDefaults.small_config();
-      };
-      let model = reload();
-      let model =
-        switch (mode) {
-        | Some(mode) => apply(model, Editors(SwitchMode(mode)))
-        | None => model
-        };
-      let _ = apply(model, Save);
-      let model = List.fold(setup, ~init=reload(), ~f=apply);
-      let model = apply(model, Globals(ActiveEditor(Paste(program))));
-      let _ = apply(model, Save);
-      let saved = saved_programs();
-      check(int, "saved in one entry", 1, List.length(saved));
-      let _ = apply(reload(), Save);
-      check(
-        list(string),
-        "still there once loaded and saved again",
-        List.map(saved, ~f=fst),
-        List.map(saved_programs(), ~f=fst),
-      );
-    })
-  );
-
 /* The chat export button includes the message's plain-text fallback. */
 let export_chat = (model: Logged.Model.t) => {
   let chat = current_chat(model);
@@ -418,7 +317,7 @@ let files_and_logs = model => {
   ];
 };
 
-/* A key set here and one brought in by an older file are absent from every export and log. */
+/* A key set here and one used in a second browser are absent from every export and log. */
 let no_key_in_exports = (~local, ~imported, files) =>
   List.iter(files, ~f=((what, (name, text))) =>
     List.iter([local, imported], ~f=key =>
@@ -451,7 +350,24 @@ let keys = {
 
 let private_keys = ((local, imported)) => {
   let file =
-    in_browser(() => old_submission(imported)) |> Keyless.File.of_string;
+    in_browser(() => {
+      let all = Test_LivePage.small_export(Off);
+      let sender = reload() |> apply(_, set_key(imported)) |> ask_for_key;
+      Page.Store.save(sender.current.current);
+      Export.yojson_of_all({
+        ...all,
+        settings: Settings.Store.export(),
+        scratch:
+          ScratchMode.Persist.export_all(
+            "scratch",
+            ~default_names=[],
+            ~default_current=0,
+          ),
+        log: log_text(),
+      })
+      |> Yojson.Safe.to_string;
+    })
+    |> Keyless.File.of_string;
   in_browser(() => {
     let model = reload() |> apply(_, set_key(local));
     check(
@@ -796,28 +712,6 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "legacy /key output can hold text refused today",
-      `Quick,
-      () => {
-        let value = key ++ " extra";
-        let message =
-          "((role(System(SlashCommandOutput(KeyOutput \""
-          ++ value
-          ++ "\"))))(content\"OpenRouter API key: "
-          ++ value
-          ++ "\"))";
-        check_absent(
-          "old /key message",
-          Option.value_exn(Keyless.clean(message)),
-        );
-        let prefixed = "…" ++ key;
-        check_absent(
-          "old key starting with an ellipsis",
-          ApiKey.hint_of_text(prefixed) |> ApiKey.hint_to_string,
-        );
-      },
-    ),
     test_case("reloading the models saves nothing", `Quick, () =>
       in_browser(() => {
         let model = reload() |> apply(_, set_key(key));
@@ -906,218 +800,89 @@ let tests = (
         );
       },
     ),
-    test_case("what earlier versions saved exports clean", `Quick, () =>
+    test_case("the first start drops assistant data once", `Quick, () =>
       in_browser(() => {
-        let imported = old_submission(key);
-        Log.DB.clear_and(() => ());
-        HazelDB.kv_save("SETTINGS", old_settings());
-        let agent_entries =
-          Maps.StringMap.filter_keys(
-            HazelDB.cache^,
-            ~f=String.is_suffix(~suffix=":agent"),
+        Test_HazelDB.fake_storage();
+        Settings.Store.save({
+          ...Settings.Model.init,
+          captions: false,
+          agent_globals: {
+            ...Settings.Model.init.agent_globals,
+            model_filter: key,
+          },
+        });
+        HazelDB.kv_save("scratch:A:agent", key);
+        HazelDB.kv_save(
+          "doc:B",
+          "(CodePersist((editor())(agent " ++ key ++ ")))",
+        );
+        HazelDB.kv_save("TUTORIALtest", "work");
+        HazelDB.log_add("1", key);
+        let journal =
+          String.substr_replace_first(
+            HazelDB.journal_prefix,
+            ~pattern="hazel-pending:",
+            ~with_="hazel-unsaved:",
           );
-        Maps.StringMap.iteri(agent_entries, ~f=(~key as name, ~data) =>
-          HazelDB.kv_save(name, old_chats(data))
+        let pending = name =>
+          Test_HazelDB.set_item(
+            journal ++ name,
+            HazelDB.journal_entry(~base=None, name),
+          );
+        pending("scratch:C");
+        Test_HazelDB.set_item(
+          journal ++ "doc:B:agent",
+          HazelDB.journal_entry(~base=None, key),
         );
-        let entries = old_log(~imported, ());
-        List.iter(entries, ~f=HazelDB.log_add("1700000000000"));
-        /* From 2025, when the action had another name; and cut short */
-        HazelDB.log_add(
-          "1",
-          "(1(Globals(Set(Assistant(SetAPIKey " ++ key ++ ")))))",
-        );
-        HazelDB.log_add("2", "(2(Globals(SetAgentGlobals(SetApiKey " ++ key);
-
-        let log = log_text();
-        check_absent("log export", log);
-        let read = log |> Sexplib.Sexp.of_string |> Log.Entry.s_of_sexp_opt;
+        ignore(ask_browser("beforeUpgrade"));
+        let _ = reload();
+        check_absent("no old assistant data", ask_browser("kv"));
         check(
-          list(bool),
-          "every entry this version knows still reads, and the cut one is gone",
-          List.map(entries, ~f=_ => true) @ [false],
-          List.map(read, ~f=Option.is_some),
+          bool,
+          "other preferences",
+          false,
+          Settings.Store.load().captions,
+        );
+        check(
+          option(string),
+          "exercise",
+          Some("work"),
+          HazelDB.kv_get("TUTORIALtest"),
+        );
+        check(
+          option(string),
+          "pending edit",
+          Some("scratch:C"),
+          HazelDB.kv_get("scratch:C"),
         );
         check(
           bool,
-          "other entries are kept",
+          "editor",
           true,
-          String.is_substring(log, ~substring="(Insert kept)"),
+          Option.is_some(ScratchMode.Persist.load_slide_kind("doc", "B")),
         );
-        /* Before the shared submission exporter saves over the old settings */
-        check_absent("stored settings export", Settings.Store.export());
-        check_absent("submission", snd(submission(Logged.Model.load())));
+        check(string, "old log gone", "", ask_browser("log"));
         check(
-          bool,
-          "the chat is still there",
-          true,
-          String.is_substring(
-            ScratchMode.Persist.export_all(
-              "scratch",
-              ~default_names=[],
-              ~default_current=0,
-            ),
-            ~substring="KeyOutput",
-          ),
+          option(string),
+          "journal gone",
+          None,
+          Test_HazelDB.get_item(journal ++ "doc:B:agent"),
         );
-      })
-    ),
-    test_case(
-      "a key in an imported file is ignored",
-      `Quick,
-      () => {
-        let file = in_browser(() => old_submission(key));
-        let import: Page.Update.t =
-          Globals(FinishImportAll(Some(Keyless.File.of_string(file))));
-        in_browser(() => {
-          let model = apply(reload(), import);
-          check_key("not set", None, key_of(model));
-          check(
-            bool,
-            "the other assistant settings were imported",
-            false,
-            model.current.current.globals.settings.agent_globals.show_thinking,
-          );
-          let model = apply(model, Save);
-          check_key("nor after a reload", None, key_of(reload()));
-          check_absent("stored log", ask_browser("log"));
-          check_absent("stored state", ask_browser("kv"));
-          check_absent("submission", snd(submission(model)));
-        });
-        in_browser(() => {
-          let model = reload() |> apply(_, set_key(other_key));
-          let model = apply(model, import);
-          check_key("the user's own stays", Some(other_key), key_of(model));
-        });
-      },
-    ),
-    /* Import & Reset rebuilds every lesson. */
-    test_case(
-      "replay cannot install a key",
-      `Slow,
-      () => {
-        let file = in_browser(() => old_submission(key));
-        in_browser(() => {
-          let model =
-            apply(
-              reload() |> apply(_, set_key(other_key)),
-              Globals(
-                Log(FinishImport(Some(Keyless.File.of_string(file)))),
-              ),
-            );
-          check(int, "log to replay", 3, List.length(model.future_log));
-          let model = apply(model, Globals(Log(NextLog)));
-          check(int, "replayed the entry", 2, List.length(model.future_log));
-          check_key("not set by replaying", None, key_of(model));
-        });
-      },
-    ),
-    test_case("text that only mentions a key is left alone", `Quick, () =>
-      List.iter(
-        ~f=
-          text =>
-            check(option(string), text, Some(text), Keyless.clean(text)),
-        [
-          "((role User)(content\"OpenRouter API key: api_key\"))",
-          "(Insert api_key)",
-          "((label(api_key))(shards(0)))",
-          "(content\"let api_key = 1 in KeyOutput\")",
-          "(content\"OpenRouter API key: get one, then set api_key\")",
-          "((pending_send_queue(SetApiKey hello)))",
-          "((pending_send_queue(KeyOutput hello)))",
-        ],
-      )
-    ),
-    test_case("a message like an exported file is left alone", `Quick, () =>
-      in_browser(() => {
-        let defer = Agent.Update.defer_dispatch_send^;
-        /* Nothing is sent: there is no key to send it with */
-        Agent.Update.defer_dispatch_send := (_ => ());
-        Exn.protect(
-          ~finally=() => Agent.Update.defer_dispatch_send := defer,
-          ~f=
-            () => {
-              let message = "{\"settings\":\"let api_key = 1\",\"log\":\"()\"}";
-              let model = apply(reload(), Editors(SwitchMode(Scratch)));
-              let id = current_chat(model).id;
-              let model =
-                apply(
-                  model,
-                  Editors(
-                    Scratch(
-                      AgentAction(
-                        SendMessage(
-                          Web.Message.Utils.mk_user_message(message),
-                          id,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              /* Chats of other tests were saved moments ago, under this name */
-              Hashtbl.clear(ScratchMode.Persist.last_agent_save_ts);
-              let _ = apply(model, Save);
-              check(
-                string,
-                "after a reload",
-                message,
-                Chat.Utils.current_tail(current_chat(reload())).content,
-              );
-              check(
-                bool,
-                "and in the log",
-                true,
-                String.is_substring(log_text(), ~substring="let api_key = 1"),
-              );
-            },
-        );
-      })
-    ),
-    test_case("an import in a log is cleaned", `Quick, () =>
-      in_browser(() => {
-        let file =
-          Yojson.Safe.to_string(
-            `Assoc([
-              ("settings", `String(old_settings())),
-              ("log", `String("(" ++ String.concat(old_log()) ++ ")")),
-            ]),
-          );
-        let atom = Sexplib.Sexp.to_string(Atom(file));
-        [
-          ("(Globals", "FinishImportAll", ")"),
-          ("(Globals(Log", "FinishImport", "))"),
-          ("(Editors(Scratch", "FinishImportScratchpad", "))"),
-        ]
-        |> List.iter(~f=((before, action, after)) =>
-             HazelDB.log_add(
-               "1700000000000",
-               "(1700000000000 "
-               ++ before
-               ++ "("
-               ++ action
-               ++ "("
-               ++ atom
-               ++ "))"
-               ++ after
-               ++ ")",
-             )
-           );
-        let log = log_text();
-        /* An entry that can't be read is still listed, as None */
+        HazelDB.log_add("2", "new");
+        HazelDB.kv_save("scratch:A:agent", "new");
+        let _ = reload();
+        check(string, "new log", "new", ask_browser("log"));
         check(
-          list(bool),
-          "every entry still reads",
-          [true, true, true],
-          log
-          |> Sexplib.Sexp.of_string
-          |> Log.Entry.s_of_sexp_opt
-          |> List.map(~f=Option.is_some),
+          option(string),
+          "new chat",
+          Some("new"),
+          HazelDB.kv_get("scratch:A:agent"),
         );
-        check_absent("log export", log);
       })
     ),
     test_case("counting the log does not read it", `Quick, () =>
       in_browser(() => {
-        List.iter(old_log(), ~f=HazelDB.log_add("1700000000000"));
+        List.iter(["a", "b", "c"], ~f=HazelDB.log_add("1700000000000"));
         Log.sync_count();
         check(int, "entries", 3, LogCount.get());
         check(
@@ -1125,49 +890,6 @@ let tests = (
           "reads of the whole log",
           "0",
           ask_browser("log_reads"),
-        );
-      })
-    ),
-    program_survives("Scratch", ~mode=Scratch),
-    program_survives(
-      "derivation",
-      ~mode=Scratch,
-      ~setup=[
-        Editors(Scratch(AddDrvSlide)),
-        MakeActive(Scratch(Drv(InCell(Setup, MainEditor)))),
-      ],
-    ),
-    program_survives("Documentation", ~mode=Documentation),
-    program_survives("Tutorial"),
-    program_survives(
-      "Exercises",
-      ~mode=Exercises,
-      ~setup=[MakeActive(Exercises(Code(Cell(YourImpl, MainEditor))))],
-    ),
-    program_survives(
-      "Config",
-      ~mode=Config,
-      ~setup=[MakeActive(Configuration(Cell(MainEditor)))],
-    ),
-    test_case("slides may have the name of a constructor", `Quick, () =>
-      in_browser(() => {
-        let names = ["SetApiKey", "my homework"];
-        ScratchMode.Persist.save_meta(
-          "scratch",
-          {
-            current: 1,
-            names,
-          },
-        );
-        check(
-          option(list(string)),
-          "both slides are still listed",
-          Some(names),
-          Option.map(
-            ScratchMode.Persist.load_meta("scratch"),
-            ~f=(meta: ScratchMode.Persist.slide_meta) =>
-            meta.names
-          ),
         );
       })
     ),

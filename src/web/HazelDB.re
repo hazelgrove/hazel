@@ -42,16 +42,6 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
-let with_db = (f): unit => {
-  let error = _: unit => print_endline("ERROR: HazelDB.open");
-  let upgrade = (db: db, e: db_upgrade): unit =>
-    if (e.new_version >= 1 && e.old_version == 0) {
-      ignore(IDBStore.create(db, log_table));
-      ignore(IDBStore.create(db, kv_table));
-    };
-  openDB(~upgrade, ~error, ~version=1, db_name, db => f(db));
-};
-
 /* === In-memory cache (private) === */
 
 let cache: ref(Util.Maps.StringMap.t(string)) =
@@ -114,7 +104,8 @@ let saves_suspended = ref(false);
    is the committed value, not the cached one, because the autosave just
    before a leave is the write most likely to be lost. */
 
-let journal_prefix = "hazel-unsaved:" ++ db_name ++ " ";
+let previous_prefix = "hazel-unsaved:" ++ db_name ++ " ";
+let journal_prefix = "hazel-pending:" ++ db_name ++ " ";
 let journaling = ref(false);
 /* Journaled values by key */
 let journaled: ref(Util.Maps.StringMap.t(string)) =
@@ -196,6 +187,127 @@ let kv_cleared = (): unit => {
   );
 };
 
+/* This build's journal entries, as localStorage keys. A snapshot: removing
+   items shifts localStorage indices. */
+let journal_items = (prefix, ls) =>
+  List.init(ls##.length, ~f=i => Js_of_ocaml.Js.Opt.to_option(ls##key(i)))
+  |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
+  |> List.filter(~f=String.is_prefix(~prefix));
+
+let replay = (prefix, bases, restore): unit =>
+  switch (local_storage()) {
+  | None => ()
+  | Some(ls) =>
+    let n = String.length(prefix);
+    journal_items(prefix, ls)
+    |> List.iter(~f=k => {
+         let jk = Js_of_ocaml.Js.string(k);
+         let key = String.sub(k, ~pos=n, ~len=String.length(k) - n);
+         let base = journal_base(Util.Maps.StringMap.find(bases, key));
+         Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
+           switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
+           | Some((entry_base, value)) when String.equal(entry_base, base) =>
+             restore(key, value)
+           | Some(_)
+           | None => ls##removeItem(jk)
+           }
+         );
+       });
+  };
+
+/* Discard entire fields, including chats embedded in slide records. Their
+   contents need never decode as settings, messages or actions. */
+let discard_assistant = (key, data) => {
+  open Sexplib.Sexp;
+  let omit = (name, fields) =>
+    List(
+      List.filter(
+        fields,
+        ~f=
+          fun
+          | List([Atom(field), _]) => !String.equal(field, name)
+          | _ => true,
+      ),
+    );
+  if (String.equal(key, "SETTINGS")) {
+    switch (of_string(data)) {
+    | List(fields) => Some(to_string(omit("agent_globals", fields)))
+    | Atom(_)
+    | exception _ => None
+    };
+  } else if (String.is_prefix(key, ~prefix="scratch:")
+             || String.is_prefix(key, ~prefix="doc:")) {
+    if (String.is_suffix(key, ~suffix=":agent")
+        && !String.is_prefix(data, ~prefix="(CodePersist")
+        && !String.is_prefix(data, ~prefix="(DrvPersist")) {
+      None;
+    } else {
+      switch (of_string(data)) {
+      | List([Atom("CodePersist") as tag, List(fields)]) =>
+        Some(to_string(List([tag, omit("agent", fields)])))
+      | _
+      | exception _ => Some(data)
+      };
+    };
+  } else {
+    Some(data);
+  };
+};
+
+let read_kv = (store, f) =>
+  IDBStore.fold(
+    ~error=_ => print_endline("ERROR: HazelDB.read_kv"),
+    store,
+    (key, value, acc) => [(key, value), ...acc],
+    [],
+    pairs => f(Util.Maps.StringMap.of_list(pairs)),
+  );
+
+/* Version 2 replaces the log and drops assistant data in the same upgrade
+   transaction. Include edits made on page leave before dropping the old
+   journal. Even if startup is interrupted it cannot replay into version 2. */
+let upgrade = (db: db, e: db_upgrade): unit => {
+  if (e.old_version == 0) {
+    ignore(IDBStore.create(db, kv_table));
+  } else {
+    db##deleteObjectStore(Ezjs_min.string(log_table));
+  };
+  let log = IDBStore.create(db, log_table);
+  let kv: IDBStore.store =
+    Ezjs_min.Unsafe.coerce(
+      log##.transaction##objectStore(Ezjs_min.string(kv_table)),
+    );
+  read_kv(
+    kv,
+    entries => {
+      let saved = ref(entries);
+      replay(previous_prefix, entries, (key, data) =>
+        saved := Util.Maps.StringMap.set(saved^, ~key, ~data)
+      );
+      Util.Maps.StringMap.iteri(saved^, ~f=(~key, ~data) =>
+        switch (discard_assistant(key, data)) {
+        | None => IDBStore.delete(kv, K(key))
+        | Some(value)
+            when
+              !
+                Option.equal(
+                  String.equal,
+                  Some(value),
+                  Util.Maps.StringMap.find(entries, key),
+                ) =>
+          IDBStore.put(~key, kv, value)
+        | Some(_) => ()
+        }
+      );
+    },
+  );
+};
+
+let with_db = f => {
+  let error = _ => print_endline("ERROR: HazelDB.open");
+  openDB(~upgrade, ~error, ~version=2, db_name, f);
+};
+
 /* === KV operations === */
 
 let kv_save = (key: string, value: string): unit =>
@@ -247,39 +359,19 @@ let kv_journal = (save: unit => unit): unit => {
   );
 };
 
-/* This build's journal entries, as localStorage keys. A snapshot: removing
-   items shifts localStorage indices. */
-let journal_items = ls =>
-  List.init(ls##.length, ~f=i => Js_of_ocaml.Js.Opt.to_option(ls##key(i)))
-  |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
-  |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
-
 /* Moves a previous page's journal into the cache and the database, dropping
    entries whose base the database no longer holds. A replayed entry stays in
    localStorage until its write commits (kv_committed drops it), so a reload
    during startup, before the page-leave flush is set up, doesn't lose it. */
-let recover_journal = (): unit =>
-  switch (local_storage()) {
-  | None => ()
-  | Some(ls) =>
-    let n = String.length(journal_prefix);
-    journal_items(ls)
-    |> List.iter(~f=k => {
-         let jk = Js_of_ocaml.Js.string(k);
-         let key = String.sub(k, ~pos=n, ~len=String.length(k) - n);
-         let base = journal_base(Util.Maps.StringMap.find(committed^, key));
-         Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
-           switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
-           | Some((entry_base, value)) when String.equal(entry_base, base) =>
-             kv_save(key, value);
-             /* Kept, with the same base, until the write commits */
-             journal_set(key, value);
-           | Some(_)
-           | None => ls##removeItem(jk)
-           }
-         );
-       });
-  };
+let recover_journal = () =>
+  replay(
+    journal_prefix,
+    committed^,
+    (key, value) => {
+      kv_save(key, value);
+      journal_set(key, value);
+    },
+  );
 
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
@@ -287,7 +379,7 @@ let kv_get = (key: string): option(string) =>
 let kv_clear = (~callback=() => (), ()): unit => {
   /* Any tab's pending entries would replay into the cleared store */
   Option.iter(local_storage(), ~f=ls =>
-    List.iter(journal_items(ls), ~f=k =>
+    List.iter(journal_items(journal_prefix, ls), ~f=k =>
       ls##removeItem(Js_of_ocaml.Js.string(k))
     )
   );
@@ -306,15 +398,20 @@ let kv_clear = (~callback=() => (), ()): unit => {
    once at startup. */
 let kv_load_all = (callback: unit => unit): unit =>
   with_db(db => {
-    let error = _ => print_endline("ERROR: HazelDB.kv_load_all");
-    IDBStore.fold(
-      ~error,
+    Option.iter(
+      local_storage(),
+      ~f=ls => {
+        ls##removeItem(Js_of_ocaml.Js.string("SETTINGS"));
+        List.iter(journal_items(previous_prefix, ls), ~f=k =>
+          ls##removeItem(Js_of_ocaml.Js.string(k))
+        );
+      },
+    );
+    read_kv(
       kv_store(db),
-      (key, value, acc) => [(key, value), ...acc],
-      [],
-      pairs => {
-        cache := Util.Maps.StringMap.of_list(pairs);
-        committed := cache^;
+      entries => {
+        cache := entries;
+        committed := entries;
         recover_journal();
         callback();
       },
@@ -328,11 +425,7 @@ let log_add = (key: string, value: string): unit =>
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(db =>
-    IDBStore.get_all(~error, log_store(db), entries =>
-      f(List.filter_map(entries, ~f=Keyless.clean))
-    )
-  );
+  with_db(db => IDBStore.get_all(~error, log_store(db), f));
 };
 
 /* Reads no entry: an imported file is logged whole, so entries can be

@@ -3,19 +3,23 @@
 /* Legacy localStorage read — for one-time migration of pre-existing
    data to IndexedDB. Safe to remove once all users have upgraded. */
 let legacy_get = (k: string): option(string) =>
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##getItem(Js_of_ocaml.Js.string(k))
-    |> (
-      x =>
-        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-        |> Js_of_ocaml.Js.to_string
-        |> Option.some
-    );
-  }) {
-  | _ => None
+  if (String.equal(k, "SETTINGS")) {
+    None;
+  } else {
+    try({
+      let local_store =
+        Js_of_ocaml.Dom_html.window##.localStorage
+        |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
+      local_store##getItem(Js_of_ocaml.Js.string(k))
+      |> (
+        x =>
+          Js_of_ocaml.Js.Opt.get(x, () => assert(false))
+          |> Js_of_ocaml.Js.to_string
+          |> Option.some
+      );
+    }) {
+    | _ => None
+    };
   };
 
 type key =

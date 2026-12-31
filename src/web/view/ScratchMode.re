@@ -31,7 +31,8 @@ module Scratchpad = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type code_persistent = {
     editor: option(CellEditor.Model.persistent),
-    agent: Agent.Persistent.t,
+    [@sexp.default None] [@sexp_drop_default.sexp]
+    agent: option(Agent.Persistent.t),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -165,10 +166,7 @@ module Persist = {
      falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-    /* Earlier versions kept the chats, which may show an API key, in here */
-    switch (
-      Option.bind(HazelDB.kv_get(slide_key(prefix, name)), ~f=Keyless.clean)
-    ) {
+    switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
       let sexp = Sexplib.Sexp.of_string(data);
@@ -180,7 +178,7 @@ module Persist = {
           Some(
             Scratchpad.CodePersist({
               editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
+              agent: None,
             }),
           )
         | exception _ => None
@@ -197,9 +195,7 @@ module Persist = {
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
-    switch (
-      Option.bind(HazelDB.kv_get(agent_key(prefix, name)), ~f=Keyless.clean)
-    ) {
+    switch (HazelDB.kv_get(agent_key(prefix, name))) {
     | Some(data) =>
       try(Some(data |> Sexplib.Sexp.of_string |> Agent.Persistent.t_of_sexp)) {
       | _ => None
@@ -230,7 +226,7 @@ module Persist = {
           sp.name,
           CodePersist({
             editor: Some(e),
-            agent: Agent.Persistent.persist(Agent.Utils.init()),
+            agent: None,
           }),
         )
       };
@@ -322,9 +318,13 @@ module Persist = {
 
   let load_scratchpad =
       (~settings, prefix: string, name: string): Scratchpad.t => {
+    let agent = () =>
+      switch (load_agent(prefix, name)) {
+      | Some(p) => Agent.Persistent.unpersist(p)
+      | None => Agent.Utils.init()
+      };
     switch (load_slide_kind(prefix, name)) {
-    | Some(CodePersist({ editor: e, agent })) =>
-      let agent = Option.value(load_agent(prefix, name), ~default=agent);
+    | Some(CodePersist({ editor: e, _ })) =>
       Scratchpad.{
         name,
         kind:
@@ -337,10 +337,10 @@ module Persist = {
                 }
               )
               |> CellEditor.Model.unpersist(~settings),
-            agent: Agent.Persistent.unpersist(agent),
+            agent: agent(),
           }),
         dormant: false,
-      };
+      }
     | Some(DrvPersist(p)) =>
       Scratchpad.{
         name,
@@ -363,11 +363,6 @@ module Persist = {
       switch (Init.find_documentation_drv_spec(name)) {
       | Some(spec) => Scratchpad.mk_drv(~settings, name, spec)
       | None =>
-        let agent =
-          switch (load_agent(prefix, name)) {
-          | Some(p) => Agent.Persistent.unpersist(p)
-          | None => Agent.Utils.init()
-          };
         Scratchpad.{
           name,
           kind:
@@ -375,10 +370,10 @@ module Persist = {
               editor:
                 Init.default_documentation_slide_name(name)
                 |> CellEditor.Model.unpersist(~settings),
-              agent,
+              agent: agent(),
             }),
           dormant: false,
-        };
+        }
       }
     };
   };
@@ -440,39 +435,23 @@ module Persist = {
     let scratchpads: list(Scratchpad.persistent) =
       List.map(
         ~f=
-          name =>
-            switch (load_slide_kind(prefix, name)) {
-            | Some(CodePersist({ editor, agent })) =>
-              let agent =
-                Option.value(load_agent(prefix, name), ~default=agent);
-              Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor,
-                    agent,
-                  }),
+          name => {
+            let code = editor =>
+              Scratchpad.CodePersist({
+                editor,
+                agent: load_agent(prefix, name),
+              });
+            let kind =
+              switch (load_slide_kind(prefix, name)) {
+              | Some(DrvPersist(_) as kind) => kind
+              | Some(CodePersist({ editor, _ })) => code(editor)
+              | None => code(None)
               };
-            | Some(DrvPersist(_) as k) =>
-              Scratchpad.{
-                name,
-                kind: k,
-              }
-            | None =>
-              let agent =
-                switch (load_agent(prefix, name)) {
-                | Some(a) => a
-                | None => Agent.Persistent.persist(Agent.Utils.init())
-                };
-              Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor: None,
-                    agent,
-                  }),
-              };
-            },
+            Scratchpad.{
+              name,
+              kind,
+            };
+          },
         names,
       );
     let persistent: Model.persistent = (current, scratchpads);
@@ -506,12 +485,19 @@ module Persist = {
                   sp.name,
                   CodePersist({
                     editor,
-                    agent,
+                    agent: None,
                   }),
                 )
               | None => ()
               };
-              save_agent(prefix, sp.name, agent);
+              save_agent(
+                prefix,
+                sp.name,
+                switch (agent) {
+                | Some(a) => a
+                | None => Agent.Persistent.persist(Agent.Utils.init())
+                },
+              );
             | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
             },
         scratchpads,
