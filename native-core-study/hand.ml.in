@@ -1,0 +1,46 @@
+(* Collapse each scalar to a representative of its Token character class.
+   O is any operator other than dot, X excluded, m continuation only. *)
+let classify u =
+  let k = Stdlib.Uchar.to_int u in
+  if k < 128 then match Char.of_int_exn k with
+    | 'a'..'z' | '_' -> 'a'
+    | 'A'..'Z' -> 'A'
+    | '0'..'9' -> '0'
+    | ('.' | '?' | '$' | '^' | '\'') as c -> c
+    | c when String.mem "!%&*+,-/:;<=>@\\|~" c -> 'O'
+    | _ -> 'X'
+  else match k with
+    | 0x2208 | 0x2260 | 0x226e | 0x226f | 0x2286 -> 'O'
+    | 0xbf | 0x29d6 | 0xfeff -> 'X'
+    | 0x200d | 0xe33 | 0xeb3 -> 'm'
+    | _ when k <> 0x85 && Uucp.White.is_white_space u -> 'X'
+    | _ ->
+      match Uucp.Gc.general_category u with
+      | `Lu | `Lt -> 'A'
+      | `Mn | `Mc | `Me -> 'm'
+      | _ when Uucp.Func.is_grapheme_extend u || Uucp.Emoji.is_emoji_modifier u -> 'm'
+      | _ -> 'a'
+
+let project text =
+  let b = Buffer.create (String.length text) in
+  let rec loop pos =
+    if pos < String.length text then (
+      let d = Stdlib.String.get_utf_8_uchar text pos in
+      let u = Stdlib.Uchar.utf_decode_uchar d in
+      Buffer.add_char b (if Stdlib.Uchar.to_int u = 95 then '_' else classify u);
+      loop (pos + Stdlib.Uchar.utf_decode_length d))
+  in
+  loop 0; Buffer.contents b
+
+let patterns =
+  let unqualified = "(?:[a_]|[$][a_A])[a_A0m']*" in
+  let qualified = "A[a_A0m']*[.][a_][a_A0m']*" in
+  [ "^(?:[a_A0'?$^][a_A0m'?$^]*|0[0_]*[.][a_A0m'?.]*)\\z";
+    "^[O.]+\\z"; "^[O.^]+"; "^[\\^][a_][a_A0m]*\\z";
+    "^(?:" ^ unqualified ^ "|" ^ qualified ^ ")\\z";
+    "^" ^ unqualified ^ "\\z"; "^A[a_A0m']*\\z" ]
+  |> List.map ~f:(fun pat -> Re.Pcre.regexp pat)
+
+let check s =
+  let projected = project s in
+  List.map patterns ~f:(fun pat -> Re.execp pat projected)

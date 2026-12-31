@@ -1,0 +1,17 @@
+module E = Ecma_regex
+
+let compile global src =
+  let try_flags unicode = E.compile ~flags:(E.flags ~global ~unicode ()) src in
+  match try_flags true with Ok re -> Some re | Error _ -> Result.ok (try_flags false)
+
+let units s =
+  String.fold s ~init:0 ~f:(fun n c ->
+    match Char.to_int c with
+    | k when k >= 0xf0 && k <= 0xf4 -> n + 2
+    | k when k land 0xc0 = 0x80 -> n
+    | _ -> n + 1)
+
+let offset re s start =
+  let i = E.instance re in
+  E.set_last_index i start;
+  Option.map (E.exec_instance i s) ~f:(fun r -> r.start_index)

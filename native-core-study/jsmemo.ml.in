@@ -1,0 +1,10 @@
+let run () =
+  let memo = PhysMemo.create () and calls = ref 0 in
+  let touch key =
+    ignore (PhysMemo.find_or_add memo key ~compute:(fun () -> incr calls; ref key) : int list ref)
+  in
+  let key = List.init 5 ~f:Fn.id in
+  touch key; touch key; touch (List.init 5 ~f:Fn.id); touch []; touch [];
+  let before = !calls in
+  PhysMemo.clear memo; touch key;
+  printf "identity=%d after_clear=%d ObjectTable.on_js=%b\n" before !calls ObjectTable.on_js

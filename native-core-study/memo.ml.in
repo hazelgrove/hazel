@@ -1,0 +1,25 @@
+module T = Stdlib.Ephemeron.K1.Make(struct
+  type t = int list
+  let equal = phys_equal
+  let hash = Stdlib.Hashtbl.hash
+end)
+
+let run () =
+  let tbl = T.create 100 and calls = ref 0 in
+  let touch key =
+    match T.find_opt tbl key with
+    | Some _ -> ()
+    | None ->
+        incr calls;
+        if not (List.is_empty key) then T.add tbl key (ref key)
+  in
+  let key = List.init 5 ~f:Fn.id in
+  touch key; touch key; touch (List.init 5 ~f:Fn.id); touch []; touch [];
+  let before = !calls in
+  T.clear tbl; touch key;
+  printf "identity=%d after_clear=%d stack_limit=%d\n" before !calls
+    (Stdlib.Gc.get ()).stack_limit;
+  T.clear tbl;
+  for i = 1 to 10000 do touch [i] done;
+  Stdlib.Gc.full_major (); Stdlib.Gc.full_major (); T.clean tbl;
+  printf "remaining=%d\n" (T.length tbl)
