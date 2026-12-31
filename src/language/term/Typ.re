@@ -5451,10 +5451,17 @@ let leave_scope =
     };
     switch (term_of(ty)) {
     | Path(Select(owner, TypeStep, name)) =>
-      with_(Path(Select(canonical_path(inner, owner), TypeStep, name)))
+      let owner = canonical_path(inner, owner);
+      /* `(Σ@•).T(τ̄) = ?` */
+      Known.is_a_hole(owner)
+        ? owner : with_(Path(Select(owner, TypeStep, name)));
     | ProdProjection(owner, name) =>
       with_(ProdProjection(by_first_names(owner), name))
-    | TypParamAp(fn, arg) => with_(TypParamAp(by_first_names(fn), arg))
+    | TypParamAp(fn, arg) =>
+      switch (by_first_names(fn)) {
+      | { term: Unknown(_), _ } as unknown => unknown
+      | fn => with_(TypParamAp(fn, arg))
+      }
     /* Nothing else starts with the name of a module. */
     | _ => ty
     };

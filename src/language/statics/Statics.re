@@ -7186,8 +7186,9 @@ and upat_to_info_map =
           path,
           m,
         );
+      let owner_sig = Typ.head_sig(ctx, owner.elab_syn_ty);
       let (labels, labels_to_apply, selected) =
-        switch (Typ.head_sig(ctx, owner.elab_syn_ty)) {
+        switch (owner_sig) {
         | Some(s) =>
           let exported = ConstructorStaticsHelpers.exports(ctx, s);
           let selected =
@@ -7209,6 +7210,11 @@ and upat_to_info_map =
         | Some((_, Variant(_))) => []
         | Some((_, NeedsPath)) => [Mark.TypWantPath]
         | Some((_, Field(_))) => [Mark.ExpectedConstructor]
+        /* A hole in the signature could be the type that has it. */
+        | Some((_, Missing))
+            when
+              Option.exists(owner_sig, ~f=s => Sig.holes(Sig.items(s)).types) =>
+          []
         | Some((name, Missing)) => [
             Mark.ModuleMemberNotFound({
               name,
@@ -7218,7 +7224,7 @@ and upat_to_info_map =
         | None
             when
               Option.is_some(Label.name(label))
-              && !Typ.is_unknown(owner.elab_syn_ty) => [
+              && !Typ.is_unknown(Typ.head(ctx, owner.elab_syn_ty)) => [
             Mark.ExpectedConstructor,
           ]
         | None => []
