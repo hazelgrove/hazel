@@ -243,7 +243,7 @@ let map_path_types = (f, p) =>
    printing, use the spellings of the values and types in scope. */
 let as_expression =
     (
-      ~dot=_ => (),
+      ~dot=Fn.id,
       ~view=_ => true,
       ~root=TyVar.written,
       ~in_type=Fn.id,
@@ -251,8 +251,8 @@ let as_expression =
       path,
     ) => {
   let rec go = (p: t): result(TermBase.Exp.t, t) => {
-    let wrap = (term): TermBase.Exp.t => {
-      annotation: annotation(p),
+    let wrap = (~at=p, term): TermBase.Exp.t => {
+      annotation: annotation(at),
       term,
     };
     let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
@@ -264,8 +264,8 @@ let as_expression =
     | Parens(p) => map(p, e => Parens(e))
     | Projector(d, p) => map(p, e => Projector(d, e))
     | Path(Select(m, ModuleStep, l)) =>
-      dot(p);
-      map(m, e => Dot(e, l));
+      let at = dot(p);
+      Result.map(go(m), ~f=e => wrap(~at, Dot(e, l)));
     | Path(Call(f, x)) =>
       Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
@@ -345,7 +345,7 @@ let types_in = (ty: t): list(t) =>
   | TypeMember(_) => parts(ty)
   };
 
-/* Free variables, each once. Include arguments of names, or also
+/* Free variables, each once, of a type and of what is known of a thing. Include arguments of names, or also
    their paths, on request. [types_only] follows types_in. Keep the
    result for each form that can hold a type twice. */
 let free_vars_by =
@@ -357,7 +357,7 @@ let free_vars_by =
       ~types_only=false,
       (),
     )
-    : (t => list('x)) => {
+    : (t => list('x), Known.t => list('x)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let named = ObjectTable.create();
@@ -369,7 +369,23 @@ let free_vars_by =
   let rec of_parts = (ty: t): list('x) =>
     of_types(types_only ? types_in(ty) : parts(ty))
   and of_types = (tys: list(t)): list('x) =>
-    List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
+    switch (
+      List.map(tys, ~f=free) |> List.filter(~f=xs => !List.is_empty(xs))
+    ) {
+    | [] => []
+    | [xs] => xs
+    | several =>
+      let seen = Hash_set.create((module TyVar));
+      List.concat_map(
+        several,
+        ~f=
+          List.filter(~f=x => {
+            let is_new = !Hash_set.mem(seen, var_of(x));
+            Hash_set.add(seen, var_of(x));
+            is_new;
+          }),
+      );
+    }
   and free = (ty: t): list('x) =>
     switch (IdTagged.names(ty)) {
     | Names([_, ..._])
@@ -434,16 +450,18 @@ let free_vars_by =
   and of_known = ({ at, parts }: Known.t): list('x) => {
     let of_parts = ks =>
       ObjectTable.find_or_add(in_known, parts, () =>
-        List.fold(ks, ~init=[], ~f=(xs, k) => union(xs, of_known(k)))
+        List.fold(Lazy.force(ks), ~init=[], ~f=(xs, k) =>
+          union(xs, of_known(k))
+        )
       );
     union(
       of_types(Option.to_list(at)),
       switch (parts) {
       | Nothing => []
-      | Entries(ks) => of_parts(ks)
-      | Members(ks) => of_parts(List.map(ks, ~f=snd))
+      | Entries(ks) => of_parts(lazy(ks))
+      | Members(ks) => of_parts(lazy(List.map(ks, ~f=snd)))
       | Result(k)
-      | Elements(k) => of_parts([k])
+      | Elements(k) => of_parts(lazy([k]))
       },
     );
   }
@@ -480,9 +498,9 @@ let free_vars_by =
         union(without(in_type, own), without(names, after));
       },
     );
-  free;
+  (free, of_known);
 };
-let first_uses =
+let (first_uses, _) =
   free_vars_by(
     ~found=(ty, x) => (x, ty),
     ~var_of=fst,
@@ -490,8 +508,8 @@ let first_uses =
     (),
   );
 let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
-let free_vars_in_all = names_by();
-let free_vars_in_types = names_by(~types_only=true, ());
+let (free_vars_in_all, _) = names_by();
+let (free_vars_in_types, _) = names_by(~types_only=true, ());
 let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
   List.is_empty(bound)
     ? free
@@ -506,8 +524,9 @@ let free_vars_of_ended = (entry): list(TyVar.t) =>
     term: Path(Hidden(entry)),
     annotation: IdTagged.IdTag.temp(),
   });
-let substitution_vars = names_by(~in_arguments=true, ());
-let mentioned_vars_in_all = names_by(~in_names=true, ());
+let (substitution_vars, _) = names_by(~in_arguments=true, ());
+let (mentioned_vars_in_all, mentioned_vars_in_known) =
+  names_by(~in_names=true, ());
 let mentioned_vars = (~bound=[], ty: t): list(TyVar.t) =>
   unbound(~bound, mentioned_vars_in_all(ty));
 

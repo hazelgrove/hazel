@@ -1355,23 +1355,26 @@ let nearest_that_says =
     (
       type q,
       ~look,
+      ~is_open: path => bool,
       s,
       ~says: (q, seen) => list(says(q, 'found)),
       q: q,
       v: value,
     )
     : option((list(string), 'found)) => {
-  /* A part can be under a module, and under a signature that is nobody's. Only
-     that is told of what it is under. */
-  let places = env =>
+  /* An answer is for a part under any modules of these places. All else that a type
+     of a module depends on is its signature, and that is read with the types around
+     it as parameters ([around] in [of_part]). */
+  let places =
     List.map(
-      env,
       ~f=
         fun
-        | Args(_) => None
-        | Self({ root: The(_) | Nobody, _ }) => Some(false)
-        | Self({ root: Module(_) | Ended(_) | Literal(_) | Unfinished(_), _ }) =>
-          Some(true),
+        | Args(_) => `Types
+        | Self({ root: Nobody, _ }) => `Nobody
+        | Self({ root: The(_), _ }) => `Of_the_type
+        | Self({ root: Unfinished(_), _ }) => `A_hole
+        | Self({ root: Module(_) | Ended(_) | Literal(_), in_scope, _ } as p) =>
+          `Module((in_scope, is_open(p))),
     );
   let min = Option.merge(~f=Int.min);
   let further = (n, { own, through }) => {
@@ -1416,15 +1419,15 @@ let nearest_that_says =
       found,
       (q, part.id, places(env)),
       ~default=() => {
-        /* A sibling in an anonymous signature can name a parameter. Its
-           signature must use the same numbering as the part itself. */
+        /* A sibling can name a parameter. So the signature around must use the same
+           numbering as the part itself, also that of a module with a name, or the
+           answer is for its arguments alone. */
         let self = (up, typ) =>
           switch (List.nth_exn(env, up)) {
-          | Self({ root: The(_) | Nobody, _ } as p) => {
+          | Self(p) => {
               ...p,
               typ,
             }
-          | Self(p) => p
           | Args(_) => Part.impossible("a signature without its binder")
           };
         let env = around(s, part, ~self);
@@ -1585,7 +1588,8 @@ let types_in_path = (p: path): list(value) => {
 /* Whether a type with this head has a part that [is_here] holds of, in the tree
    that one gets by going on below each constructor. [in_paths]: and in the types
    that its paths are made with. */
-let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
+let is_in_tree =
+    (~look, ~is_open, ~in_paths, ~is_here: head => bool, s, v): bool => {
   let says = ((), { head, at, _ }: seen) =>
     if (is_here(head)) {
       [Here()];
@@ -1604,7 +1608,9 @@ let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
           | In_a_hole(_) => [],
       );
     };
-  Option.is_some(nearest_that_says(~look, s, ~says, (), v));
+  Option.is_some(
+    nearest_that_says(~look, ~is_open=is_open(s), s, ~says, (), v),
+  );
 };
 
 let rec is_a_hole =
@@ -1634,7 +1640,14 @@ let rec is_a_hole =
   | Hidden(_)
   | Abs(Some(_), _, _)
   | Poly(Some(_), _, _) => false;
-let has_a_hole = is_in_tree(~look, ~in_paths=true, ~is_here=is_a_hole);
+/* This [look] does not ask whether a path is open. */
+let has_a_hole =
+  is_in_tree(
+    ~look,
+    ~is_open=(_, _) => false,
+    ~in_paths=true,
+    ~is_here=is_a_hole,
+  );
 let path_has_a_hole = (s, p) =>
   List.exists(types_in_path(p), ~f=has_a_hole(s));
 
@@ -1684,7 +1697,7 @@ let look = (s, v) => {
 };
 let head_of = (s, v) => look(s, v).head;
 let nearest_that_says = (s, ~says, q, v) =>
-  nearest_that_says(~look, s, ~says, q, v);
+  nearest_that_says(~look, ~is_open=is_open(s), s, ~says, q, v);
 
 /* RULE. A name is needed in a type if it occurs in the tree that one gets by
    going on below each constructor, in the path of an abstract type too. This is
@@ -2197,6 +2210,7 @@ let is_function = (s, v): bool => {
 let may_have_module =
   is_in_tree(
     ~look,
+    ~is_open,
     ~in_paths=false,
     ~is_here=
       fun

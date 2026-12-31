@@ -736,7 +736,8 @@ does not matter, so no such argument is in either side of a pair.
 
 Two definitions that are written alike, up to the names in them, count as one,
 so their uses are compared by the arguments that matter too. Any other two are
-unrolled.
+unrolled, also if one only has a `?` where the other has `Bool`, or writes out a
+step of its recursion.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
