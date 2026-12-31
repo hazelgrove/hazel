@@ -129,7 +129,12 @@ let rec signature_reading = (ctx, s): Sig.prefix => {
     };
   };
 }
-and read_item = (ctx, owner, lookup, item): Sig.t => {
+and read_item = (ctx, owner, lookup, item): Sig.t =>
+  Sig.map_typ(
+    map_dependencies_at(~f=read_dependency(ctx, owner, lookup)),
+    item,
+  )
+and read_dependency = (ctx, owner, lookup) => {
   let lookup =
     switch (owner) {
     | `Supplied(members) => Sig.lookup(members)
@@ -234,7 +239,7 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
       }
     };
   };
-  Sig.map_typ(map_dependencies_at(~f=read), item);
+  read;
 }
 and read_items = (~owner, ctx, s): list(Sig.t) =>
   switch (owner) {

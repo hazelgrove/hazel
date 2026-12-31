@@ -650,9 +650,9 @@ let names_left_out = {
       is_a_pair("M.y"),
     ),
     (
-      "in a part that the signature leaves open",
+      "in a part solved at the signature",
       "module M : { let y : (?, Int) } =\n{ type T = Int; let y : (T, Int) = (1, 2) } in\n(M.y : Bool)",
-      Errors(["M.y: Expecting type Bool but got inconsistent type (?, Int)"]),
+      is_a_pair("M.y"),
     ),
     (
       "where the signature is written at another module",
@@ -2239,8 +2239,13 @@ f({ module I = (m : Wider); let y = I.h })|},
     /* A type member that stays keeps its name. */
     (
       "the name of a type member, beside a member left out",
-      "module Outer : { module M : { type T = Bool; let x : ? } } = { module M = { type T = Bool; let h = 1; let x : T = true }; let y : Int = M.x } in Outer",
+      "module Outer : { module M : { type T = Bool; let x : T } } = { module M = { type T = Bool; let h = 1; let x : T = true }; let y : Int = M.x } in Outer",
       Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "solving a hole at a manifest member, beside a member left out",
+      "module Outer : { module M : { type T = Bool; let x : ? } } = { module M = { type T = Bool; let h = 1; let x : T = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type Bool"]),
     ),
     (
       "the name of a type member that is defined by one left out",
@@ -2249,8 +2254,13 @@ f({ module I = (m : Wider); let y = I.h })|},
     ),
     (
       "the name of a type member of a variable",
-      "let m = { type T = Bool; let h = 1; let x : T = true } in module Outer : { module M : { type T = Bool; let x : ? } } = { module M = m; let y : Int = M.x } in Outer",
+      "let m = { type T = Bool; let h = 1; let x : T = true } in module Outer : { module M : { type T = Bool; let x : T } } = { module M = m; let y : Int = M.x } in Outer",
       Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "solving a hole at a manifest member of a variable",
+      "let m = { type T = Bool; let h = 1; let x : T = true } in module Outer : { module M : { type T = Bool; let x : ? } } = { module M = m; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type Bool"]),
     ),
     (
       "a type that mentions one left out is written out as a whole",

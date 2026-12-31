@@ -636,6 +636,29 @@ let sibling_evidence = d => {
   };
 };
 
+/* An implementation's private abbreviation and a type family using
+   it can supply a public type. The suggestion itself must stand alone. */
+let member_scope = d => {
+  let value = List.hd_exn(d.values);
+  let pair = "(" ++ value ++ "," ++ value ++ ")";
+  let src =
+    "module M : {type Box(a) = (a,a); let x : ?} = {type H = "
+    ++ List.hd_exn(d.types)
+    ++ "; type Box(a) = (a,a); let x : Box(H) = "
+    ++ pair
+    ++ "} in M.x";
+  let (m, _, _) = observe(src);
+  let (_, _, expected) = observe(pair);
+  switch (at_use(m)) {
+  | [a] =>
+    List.is_empty(messages(m))
+    && !Typ.needs_owner(a.ty)
+    && Typ.equal_up_to_aliases(Written.ctx, a.ty, expected.elab_syn_ty)
+  /* The only inference site considered here is x's annotation. */
+  | _ => false
+  };
+};
+
 /* Omission and a written hole have the same answer, marks, elaboration and result. */
 let omission = d => {
   let (m, _, _) as left = observe(pick("", d));
@@ -844,23 +867,9 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
   (
-    "instances of a sum match constructors by name",
-    "type T = + C(Int) + D in type S = + D + C(Bool) in fun () -> let x = ? in ((x:T),(x:S))",
-    "e=+C(?)+D",
-    "",
-    "fn",
-  ),
-  (
     "instances of a signature preserve the sibling reference",
     "fun () -> let x = ? in ((x:{type T;let x:T;let y:Int}),(x:{type T;let x:T;let y:Bool}))",
     "e={typeT;letx:T;lety:?}",
-    "",
-    "fn",
-  ),
-  (
-    "instances under renamed binders",
-    "fun () -> let x = ? in ((x:poly a -> a -> Int),(x:poly b -> b -> Bool),(x:poly c -> c -> String))",
-    "e=polya->a->?",
     "",
     "fn",
   ),
@@ -1580,6 +1589,39 @@ let evidence_examples = [
   ),
 ];
 
+let definition_answer = m =>
+  Id.Map.to_alist(m)
+  |> List.concat_map(~f=((id, _)) => Inference.answers(m, id))
+  |> List.find_exn(~f=(a: Solver.answer) =>
+       Solver.equal_place(a.place, Expression)
+     );
+
+/* Constructor order and the choice of a fresh binder do not matter. */
+let common_instance = (src, expected) =>
+  test_case(
+    src,
+    `Quick,
+    () => {
+      let (m, elab, _) = observe(src);
+      check_origins(m, elab);
+      check(list(string), "no messages", [], messages(m));
+      check(string, "result", "fn", run(elab));
+      let a = definition_answer(m);
+      let ctx = Info.ctx_of(Id.Map.find_exn(m, a.site));
+      check(bool, "an open part", true, Typ.is_open(a.ty));
+      check(
+        bool,
+        expected,
+        true,
+        Typ.equal_up_to_aliases(
+          ctx,
+          Solver.runtime(a.ty),
+          expected_typ(parse_typ(expected)),
+        ),
+      );
+    },
+  );
+
 /* In the common shape, equal disagreements share one fresh part.
    Erasing the solution to gradual syntax would hide this distinction. */
 let sharing = (calls, same) =>
@@ -1588,12 +1630,7 @@ let sharing = (calls, same) =>
     `Quick,
     () => {
       let (m, _, _) = observe("fun () -> let f = ? in " ++ calls);
-      let answer =
-        Id.Map.to_alist(m)
-        |> List.concat_map(~f=((id, _)) => Inference.answers(m, id))
-        |> List.find_exn(~f=(a: Solver.answer) =>
-             Solver.equal_place(a.place, Expression)
-           );
+      let answer = definition_answer(m);
       let ctx = Info.ctx_of(Id.Map.find_exn(m, answer.site));
       let (domain, result) =
         Option.value_exn(MatchedTyp.arrow(ctx, answer.ty));
@@ -1617,6 +1654,7 @@ let tests = (
   @ law("callers", callers)
   @ law("captured callers", captured_callers)
   @ law("captured argument", captured_argument)
+  @ law(~quick=1, "member scope", member_scope)
   @ law("replacement", replacement)
   @ law(
       ~quick=1,
@@ -1634,6 +1672,14 @@ let tests = (
         ignore(ordinary(map));
         ignore(Written.result(elab));
       },
+    ),
+    common_instance(
+      "type T = + C(Int) + D in type S = + D + C(Bool) in fun () -> let x = ? in ((x:T),(x:S))",
+      "+ C(?) + D",
+    ),
+    common_instance(
+      "fun () -> let x = ? in ((x:poly a -> a -> Int),(x:poly b -> b -> Bool),(x:poly c -> c -> String))",
+      "poly r -> r -> ?",
     ),
     sharing("(f(1) + 1, !f(true))", true),
     sharing("(!f(1), f(true) + 1)", false),

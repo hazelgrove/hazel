@@ -436,7 +436,8 @@ let alternatives = (ctx, tys) => {
    path that would retain a local module is not an insertable type. */
 let export = (at_binder, inner, outer, ty) => {
   let in_scope = t =>
-    List.is_empty(TypWalk.hidden_in(t))
+    !Typ.needs_owner(t)
+    && List.is_empty(TypWalk.hidden_in(t))
     && List.for_all(Typ.free_vars(t), ~f=Typ.is_bound(outer));
   if (in_scope(ty)) {
     Some(ty);

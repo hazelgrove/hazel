@@ -104,6 +104,51 @@ let view = (ctx, ty): View.t =>
     };
   };
 
+/* Compare opens both signatures at the same hypothetical owner.
+   A demand can leave that comparison. Read its free member references
+   against their own signatures, as for a member selected on its own. */
+let rec evidence_type = (s: Definition.scope, v: Definition.value) => {
+  let named = typ_of(s, v);
+  switch (v) {
+  | Closure({ env, _ }) when needs_owner(named) =>
+    let owners =
+      List.filter_map(
+        env,
+        ~f=
+          fun
+          | Self(p) => Some(p)
+          | Args(_) => None,
+      );
+    let signature = (p: Definition.path) =>
+      Option.bind(Lazy.force(p.typ), ~f=owner =>
+        head_sig(s.ctx, evidence_type(s, owner))
+      );
+    map_dependencies_at(
+      ~f=
+        (~up, ~out, ~call, path, ty) =>
+          switch (Option.bind(List.nth(owners, out), ~f=signature)) {
+          | None => ty
+          | Some(sg) =>
+            let lookup = signature_reading(s.ctx, sg).lookup;
+            read_dependency(
+              s.ctx,
+              `Alone,
+              lookup,
+              ~up,
+              ~out=0,
+              ~call,
+              path,
+              ty,
+            );
+          },
+      named,
+    );
+  | Closure(_)
+  | Unknown_type(_)
+  | Made(_) => named
+  };
+};
+
 /* A bare member in a signature can stand for a known leaf or the
    reference itself. Read it in the comparison scope. Keep paths to
    hidden types and the names of compound families. */
@@ -120,12 +165,12 @@ let evidence = (ctx, a, b, ~on_limit, ~on_hole) =>
           /* A visible spelling such as MyInt belongs in the answer.
              A member name can also depend on the frames of a signature.
              Keep it only where it still denotes this leaf. */
-          let named = typ_of(s, v);
+          let named = evidence_type(s, v);
           let leaf = typ_of_head(s, other);
           equal_up_to_aliases(ctx, named, leaf) ? named : leaf;
         | Unknown(_) => typ_of_head(s, other)
         /* A compound head can lose its name when read back on its own. */
-        | _ => typ_of(s, v)
+        | _ => evidence_type(s, v)
         };
       on_hole(~from_left, id, path, ty);
     },
