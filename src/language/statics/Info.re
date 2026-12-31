@@ -373,11 +373,7 @@ let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
     | Some(Binder(_) | PathRoot(_))
     | None => None
     };
-  | BuiltinFun(_) =>
-    switch (syn_ty.term) {
-    | Arrow(_) => Some(syn_ty)
-    | _ => None
-    }
+  | BuiltinFun(_) => Typ.is_arrow(syn_ty) ? Some(syn_ty) : None
   | _ => None
   };
 
