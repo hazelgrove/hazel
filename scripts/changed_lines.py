@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import random
 import re
-import resource
 import subprocess
 import sys
 import tempfile
@@ -19,23 +18,14 @@ from coverage_diff import changed_hunks
 
 
 OPAM = ["opam", "exec", "--switch=hazel-js-upgrade", "--"]
-SCRIPT = Path(__file__).resolve()
 
 
 def run(*args, **kw):
     return subprocess.run(args, check=True, **kw)
 
 
-def output(*args):
-    return subprocess.check_output(args, text=True).rstrip("\n")
-
-
 def git(*args):
-    return output("git", *args)
-
-
-def steve(cpu, mem, *cmd, **kw):
-    run("steve", "build", "--cpu", str(cpu), "--mem", str(mem), "--", *cmd, **kw)
+    return subprocess.check_output(["git", *args], text=True).rstrip("\n")
 
 
 def changes(base, head, only):
@@ -193,16 +183,9 @@ let hit id =
 
 CASES = r"""
 let log = open_out (Sys.getenv "CHANGED_LOG")
-let cpu () =
-  let open Js_of_ocaml.Js in
-  let usage = Unsafe.meth_call (Unsafe.pure_js_expr "process") "cpuUsage" [||] in
-  let field name = float_of_number (Unsafe.get usage name) in
-  (field "user" +. field "system") /. 1e6
-
-let wrap suite i (name, speed, run) =
+let wrap i (name, speed, run) =
   let case () =
     Hashtbl.clear Changed_trace.hits;
-    let before = cpu () in
     let status = match run () with
       | () -> "ok"
       | exception Alcotest_engine.V1.Core.Skip -> "skip"
@@ -210,9 +193,7 @@ let wrap suite i (name, speed, run) =
         Printf.fprintf log "fail\t%d\n%!" i;
         raise exn
     in
-    let elapsed = cpu () -. before in
-    let plain = String.map (function '\t' | '\r' | '\n' -> ' ' | c -> c) in
-    Printf.fprintf log "%s\t%d\t%.6f\t%s" status i elapsed (plain suite);
+    Printf.fprintf log "%s\t%d" status i;
     Hashtbl.iter (fun id () -> Printf.fprintf log "\t%s" id) Changed_trace.hits;
     Printf.fprintf log "\n%!";
     if status = "skip" then raise Alcotest_engine.V1.Core.Skip
@@ -222,13 +203,13 @@ let select suites =
   let n = ref 0 in
   let indexed = List.map (fun (suite, cases) ->
     suite, List.map (fun case ->
-      incr n; !n, wrap suite !n case) cases) suites in
+      incr n; wrap !n case) cases) suites in
   match Sys.getenv_opt "CHANGED_PLAN" with
-  | None -> List.map (fun (title, cases) -> title, List.map snd cases) indexed
+  | None -> indexed
   | Some plan ->
     let all = Array.of_list (List.concat_map snd indexed) in
     let chosen = In_channel.with_open_text plan In_channel.input_lines in
-    ["Selected", List.map (fun s -> snd all.(int_of_string s - 1)) chosen]
+    ["Selected", List.map (fun s -> all.(int_of_string s - 1)) chosen]
 """
 
 
@@ -238,24 +219,17 @@ def hook_tests():
     (lib / "dune").write_text("""
 (library (name changed_trace) (modules Changed_trace))
 (library (name changed_cases) (modules Changed_cases)
- (libraries changed_trace js_of_ocaml alcotest))
+ (libraries changed_trace alcotest))
 """)
     (lib / "changed_trace.ml").write_text(TRACE)
     (lib / "changed_cases.ml").write_text(CASES)
     dune = Path("test/dune")
-    dune.write_text(dune.read_text().replace("(libraries", "(libraries changed_cases"))
-    runner = Path("test/haz3ltest.re")
-    text = runner.read_text()
-    for anchor in ("SuiteRunner.prepare(", "  keep_shard(", '"HazelTests",'):
-        if anchor in text:
-            text = replace(text, anchor, anchor + " Changed_cases.select(")
-            text = replace(text, "],\n  )", "]),\n  )")
-            break
-    else:
-        raise ValueError("unknown haz3ltest suite layout")
-    if not Path("test/SuiteShard.re").exists():
-        text = text.replace('"junit_tests.xml"', 'Stdlib.Sys.getenv("HAZEL_JUNIT_PATH")')
-    runner.write_text(text)
+    dune.write_text(dune.read_text().replace("(libraries", "(libraries changed_cases", 1))
+    # Number cases before SuiteShard partitions them. All runs still go through
+    # SuiteRunner's timing, failure handling and Alcotest quick filter.
+    runner = Path("test/SuiteRunner.re")
+    runner.write_text(replace(runner.read_text(), "keep_shard(suites)",
+                              "keep_shard(Changed_cases.select(suites))"))
 
 
 def build(hunks, seed):
@@ -306,13 +280,14 @@ def manifest(hunks):
 
 def invoke(tag, *, plan=None, mutant=None, timeout=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(
-        ("CHANGED_", "ALCOTEST_", "QCHECK_", "HAZEL_TEST_", "MUTAML_", "TEST_JS", "IDB_STUB"))}
+        ("CHANGED_", "ALCOTEST_", "QCHECK_", "HAZEL_TEST_", "MUTAML_", "TEST_JS", "IDB_STUB",
+        "HAZEL_FRESH", "HAZEL_LAW_REPORT", "UPDATE_"))}
     env.update(CHANGED_LOG=f"{tag}.hits", HAZEL_JUNIT_PATH=f"{tag}.xml",
                HAZEL_TEST_SHARDS="1", NODE_COMPILE_CACHE=str(Path.cwd() / "_build/node-cache"),
                QCHECK_SEED="42")
     if plan:
         env["CHANGED_PLAN"] = plan
-    elif Path("test/SuiteShard.re").exists():
+    else:
         env["HAZEL_TEST_SHARD"] = f"{tag}/2"
     if mutant:
         env["MUTAML_MUTANT"] = mutant
@@ -320,12 +295,12 @@ def invoke(tag, *, plan=None, mutant=None, timeout=None):
     log = Path(f"{tag}.log")
     with log.open("wb") as out:
         try:
-            proc = subprocess.run(["bash", "test/run_node.sh", "-q", "--bail"],
-                                  env=env, stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
+            code = subprocess.run(["bash", "test/run_node.sh", "-q", "--bail"], env=env,
+                                  stdout=out, stderr=subprocess.STDOUT, timeout=timeout).returncode
         except subprocess.TimeoutExpired:
-            return "hung", [], time.monotonic() - start
+            code = None
     elapsed = time.monotonic() - start
-    return score(tag, mutant, proc.returncode, log, Path(env["CHANGED_LOG"]), elapsed)
+    return score(tag, mutant, code, log, Path(env["CHANGED_LOG"]), elapsed)
 
 
 def score(tag, mutant, code, log, hits, elapsed):
@@ -335,6 +310,8 @@ def score(tag, mutant, code, log, hits, elapsed):
         if not active.exists() or active.read_text() != mutant:
             raise RuntimeError(f"{mutant} never activated (exit {code})\n" +
                                log.read_text(errors="replace")[-1600:])
+        if code is None:
+            return "hung", rows, elapsed
         if code == 1 and rows and rows[-1][0] == "fail":
             return "noticed", rows, elapsed
         if code == 2 and not rows:
@@ -352,9 +329,12 @@ def score(tag, mutant, code, log, hits, elapsed):
 def coverage(pool):
     cases = defaultdict(list)
     seen = set()
-    shards = (0, 1) if Path("test/SuiteShard.re").exists() else (0,)
-    for _, rows, _ in pool.map(invoke, shards):
-        for status, index, seconds, suite, *ids in rows:
+    for shard, (_, rows, _) in enumerate(pool.map(invoke, (0, 1))):
+        times = Path(f"{shard}.times").read_text().splitlines()
+        if len(times) != len(rows):
+            raise ValueError(f"incomplete test timings on shard {shard}")
+        for (status, index, *ids), timing in zip(rows, times):
+            suite, _, seconds = timing.split("\t")
             if index in seen:
                 raise ValueError(f"case {index} ran twice")
             seen.add(index)
@@ -409,50 +389,25 @@ def exercise(edits):
         list(pool.map(attempt, enumerate(edits)))
 
 
-def cpu():
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return usage.ru_utime + usage.ru_stime
-
-
-def worker(stage):
-    data = Path("review.json")
-    report = json.loads(data.read_text())
-    if stage == "build":
-        hunks = report.pop("hunks")
-        build(hunks, report["seed"])
-        edits = manifest(hunks)
-        report["generated"] = len(edits)
-        report["edits"] = sample(edits, report["cap"], report["seed"])
-    else:
-        exercise(report["edits"])
-    data.write_text(json.dumps(report))
-
-
 def review(args, clone):
     base, head = [git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
                   for ref in (args.base, args.head)]
     fork = git("merge-base", base, head)
-    start = time.monotonic()
-    before = cpu()
-    root = git("rev-parse", "--show-toplevel")
-    steve(1, 1, "git", "clone", "-q", "--shared", "--no-checkout", root, clone)
-    os.chdir(clone)
-    steve(1, 1, "git", "switch", "-q", "--detach", head)
-    hunks = changes(fork, head, args.only)
     report = dict(base=base, head=head, merge_base=fork, cap=args.cap, seed=args.seed,
                   generated=0, edits=[])
-    data = Path("review.json")
+    root = git("rev-parse", "--show-toplevel")
+    run("git", "clone", "-q", "--shared", "--no-checkout", root, clone)
+    os.chdir(clone)
+    run("git", "switch", "-q", "--detach", head)
+    hunks = changes(fork, head, args.only)
     if hunks:
-        data.write_text(json.dumps(dict(report, hunks=hunks)))
-        steve(1, 1, "npm", "ci", stdout=sys.stderr)
-        steve(4, 6, sys.executable, SCRIPT, "_build_review", stdout=sys.stderr)
-        report = json.loads(data.read_text())
-    built = cpu()
-    if report["edits"]:
-        steve(2, 6, sys.executable, SCRIPT, "_test_review", stdout=sys.stderr)
-        report = json.loads(data.read_text())
-    report.update(build_cpu=round(built - before, 3), runs_cpu=round(cpu() - built, 3),
-                  wall_minutes=round((time.monotonic() - start) / 60, 3))
+        run("steve", "build", "--mem", "1", "--cpu", "1", "--", "npm", "ci", stdout=sys.stderr)
+        build(hunks, args.seed)
+        edits = manifest(hunks)
+        report["generated"] = len(edits)
+        report["edits"] = sample(edits, args.cap, args.seed)
+        if report["edits"]:
+            exercise(report["edits"])
     return report
 
 
@@ -465,8 +420,7 @@ def summarize(report):
     report["counts"] = counts
     print(f"{report['generated']} edits")
     print("  ".join(f"{k}={v}" for k, v in counts.items()), "(noticed includes hung)")
-    print(f"CPU seconds: build {report['build_cpu']}, runs {report['runs_cpu']}. "
-          f"Wall minutes: {report['wall_minutes']}")
+    print(f"Wall minutes: {report['wall_minutes']}")
     print("Unnoticed\nfile:line\tbefore\tafter (OCaml replacement)\tsuites")
     for edit in report["edits"]:
         place = f"{edit['file']}:{edit['line']}"
@@ -492,6 +446,7 @@ def main():
     tmp = Path(os.environ["TMPDIR"]).resolve()
     os.environ.update(DUNE_CACHE="enabled", XDG_CONFIG_HOME=str(tmp / "config"),
                       npm_config_cache=str(tmp / "npm"))
+    start = time.monotonic()
     original = Path.cwd()
     clone = Path(tempfile.mkdtemp(prefix="changed-lines-", dir=tmp))
     print(f"Review clone {clone}", file=sys.stderr)
@@ -500,13 +455,11 @@ def main():
     finally:
         os.chdir(original)
         run("steve", "trash", "--client", "hazel", clone, stdout=sys.stderr)
+    report["wall_minutes"] = round((time.monotonic() - start) / 60, 3)
     summarize(report)
     if args.json:
         args.json.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in (["_build_review"], ["_test_review"]):
-        worker("build" if sys.argv[1] == "_build_review" else "test")
-    else:
-        main()
+    main()

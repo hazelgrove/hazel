@@ -4,7 +4,8 @@ From a trusted checkout with Steve, Node, npm and the `hazel-js-upgrade` switch,
 run this on a PR branch (or use the merge's first parent and merge commit).
 
 ```sh
-scripts/changed_lines.py --base origin/dev --head HEAD --cap 16 --seed 42 --json review.json
+steve build --cpu 4 --mem 6 -- scripts/changed_lines.py \
+  --base origin/dev --head HEAD --cap 16 --seed 42 --json review.json
 ```
 
 The script fetches Mutaml 0.4 and its dependencies with `opam source` in a
