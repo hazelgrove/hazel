@@ -221,7 +221,7 @@ let meet_of =
     /* What says all of the other is no join of the two. Where it says more by a hole of
        the other, it is their join if it speaks of nothing that its branch hides. */
     let says_all = (a, b) =>
-      switch (Compare.types(~casts=labels_known, More_precise, ctx, a, b)) {
+      switch (Compare.types(~casts=labels_known, Keeps_meet, ctx, a, b)) {
       | Yes(by_a_hole) =>
         phys_equal(with_a_hole(a), a) || !Lazy.force(by_a_hole)
       | No

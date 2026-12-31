@@ -382,7 +382,7 @@ let add_source = (ids, tys) =>
 
 let of_source = List.map(~f=(source: source) => source.ty);
 
-/* An explicit dynamic annotation answers a hole. More_precise in Compare
+/* An explicit dynamic annotation answers a hole. Keeps_meet in Compare
    keeps that answer when a meet reuses a whole type. */
 let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
