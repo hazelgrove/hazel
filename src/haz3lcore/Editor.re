@@ -224,6 +224,7 @@ module Update = {
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
+    let before = syntax.terms;
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
@@ -275,6 +276,9 @@ module Update = {
         );
       };
 
+    let zipper =
+      edited_here
+        ? ProbeFocus.after_edit(~before, ~after=syntax.terms, zipper) : zipper;
     Model.{
       root,
       state: {

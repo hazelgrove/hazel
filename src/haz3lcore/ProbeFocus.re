@@ -237,6 +237,30 @@ let align_to_indicated_probe =
     };
   };
 
+/* A frame from a library or another cell was never in this editor. Only
+   retire calls that this edit removed. The term map includes folded syntax
+   and is current even when statics and the worker are still catching up. */
+let after_edit = (~before, ~after, z: Zipper.t) => {
+  let removed =
+    List.exists(~f=(frame: CallStack.frame) =>
+      Id.Map.mem(before, frame.id) && !Id.Map.mem(after, frame.id)
+    );
+  let focus = z.refractors.sample_focus;
+  let lost_focus = removed(focus.call_stack);
+  let lost_pin = Option.exists(focus.pinned_stack, ~f=removed);
+  if (lost_focus || lost_pin) {
+    SampleFocusPerform.update(z, f =>
+      {
+        ...lost_focus ? Sample.Focus.init : f,
+        pinned_stack: lost_pin ? None : f.pinned_stack,
+        pinned_span: lost_pin ? None : f.pinned_span,
+      }
+    );
+  } else {
+    z;
+  };
+};
+
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
  * auto_focus. Checked against eval RESULTS, not statics: pinned stacks contain

@@ -1,3 +1,4 @@
+let after_edit: (~before: TermMap.t, ~after: TermMap.t, Zipper.t) => Zipper.t;
 let resolve_pending_probe_cursor:
   (
     ~dynamics: Language.Dynamics.Map.t,

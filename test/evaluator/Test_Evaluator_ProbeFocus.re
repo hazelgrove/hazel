@@ -436,9 +436,100 @@ let only_value_probes_select_law =
     },
   );
 
+/* Recalculate with no new samples yet, as after an edit while the worker runs. */
+let edit_focus = (z, actions) => {
+  open Haz3lcore;
+  let settings = {
+    ...CoreSettings.on,
+    assist: false,
+  };
+  let m = Editor.Model.mk(~root=Exp, z);
+  let zipper = Test_Editing.perform(z, actions);
+  let m =
+    Editor.Update.calculate(
+      ~settings,
+      ~autoprobe_mode=Off,
+      ~is_edited=true,
+      Test_Editing.statics_of(~settings, zipper),
+      Id.Map.empty,
+      {
+        ...m,
+        state: {
+          ...m.state,
+          zipper,
+        },
+        pending_edit: true,
+      },
+    );
+  m.state.zipper.refractors.sample_focus;
+};
+
+/* Replacing the program retires every focused call, even before evaluation. */
+let replacement_forgets_calls = () => {
+  List.iter(
+    Lazy.force(law_programs),
+    ~f=((_, (_, ed))) => {
+      let z = click(ed, ed.z, 1, 0);
+      let stack = z.refractors.sample_focus.call_stack;
+      check(bool, "focused before replacement", false, List.is_empty(stack));
+      let z = Haz3lcore.SampleFocusPerform.go(z, TogglePin(stack));
+      let focus =
+        edit_focus(z, [Select(All), Paste("let n = 1 + 2 in\n42")]);
+      check(
+        bool,
+        "no old focus or pin",
+        true,
+        Sample.Focus.equal(Sample.Focus.init, focus),
+      );
+    },
+  );
+};
+
 let tests = (
   "Evaluator.ProbeFocus",
   [
+    test_case("replacement forgets calls", `Quick, replacement_forgets_calls),
+    test_case(
+      "a surviving pin outlives the browsed call",
+      `Quick,
+      () => {
+        let ed = snd(loaded(calls));
+        let z = click(ed, ed.z, 2, 0);
+        let first = z.refractors.sample_focus.call_stack;
+        let z = Haz3lcore.SampleFocusPerform.go(z, TogglePin(first));
+        let z = click(ed, z, 2, 1);
+        let second = z.refractors.sample_focus.call_stack;
+        check(
+          bool,
+          "different calls",
+          false,
+          CallStack.equal(first, second),
+        );
+        let unchanged = edit_focus(z, [Move(End), Insert(" ")]);
+        check(
+          bool,
+          "still focused",
+          true,
+          CallStack.equal(second, unchanged.call_stack),
+        );
+        let at = row => Util.Point.mk(~row, ~col=0);
+        let focus =
+          edit_focus(
+            z,
+            [
+              Select(PointToPoint((at(5), Util.Point.mk(~row=5, ~col=6)))),
+              Cut,
+            ],
+          );
+        check(
+          bool,
+          "other call pinned",
+          true,
+          Option.equal(CallStack.equal, Some(first), focus.pinned_stack),
+        );
+        check(bool, "cut call gone", true, List.is_empty(focus.call_stack));
+      },
+    ),
     test_case(
       "Pin enclosing call pins the whole call, probed or not", `Quick, () => {
       /* With the calls probed, the pin's span is clamp(150)'s own sample;
