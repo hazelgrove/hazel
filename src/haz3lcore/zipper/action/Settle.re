@@ -96,6 +96,7 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
         },
       );
     switch (Piece.token_of(p)) {
+    | Some(t) when Token.is_fraction(t) => []
     | Some(t) when is_symbol(t) =>
       Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
     | Some(t) when Token.is_potential_operand(t) => [t]
@@ -323,8 +324,7 @@ let exposes_point = (~was: Zipper.t, z: Zipper.t) =>
   Selection.is_empty(was.selection)
   && Poly.equal(z.caret, Outer)
   && Option.exists(Zipper.caret_token(z), ~f=rest =>
-       String.is_prefix(rest, ~prefix=".")
-       && (String.equal(rest, ".") || Token.is_float(rest))
+       (String.equal(rest, ".") || Token.is_fraction(rest))
        && Option.exists(Zipper.caret_token(was), ~f=old =>
             String.equal(Token.rm_edge(Right, old), rest)
           )

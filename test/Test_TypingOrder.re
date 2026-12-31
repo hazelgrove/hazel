@@ -1202,21 +1202,23 @@ let mark_probed_holes = z => {
   p => [mark(p)];
 };
 
+let without_grout_ids = (~keep=_ => false, seg) =>
+  Zipper.MapPiece.of_segment(
+    fun
+    | Grout(g) when !keep(g.id) => [
+        Grout({
+          ...g,
+          id: Id.invalid,
+        }),
+      ]
+    | p => [p],
+    seg,
+  );
+
 /* A second pass on the same pieces must preserve even the sorts, the
    placement of holes among spaces and the spaces owed. Only the IDs of
    newly made holes can differ. */
 let unsettled = (~root, ~z: Zipper.t, seg) => {
-  let without_grout_ids =
-    Zipper.MapPiece.of_segment(
-      fun
-      | Grout(g) => [
-          Grout({
-            ...g,
-            id: Id.invalid,
-          }),
-        ]
-      | p => [p],
-    );
   let operands = Zipper.MapPiece.of_segment(mark_probed_holes(z), seg);
   let outside = Nib.Shape.concave();
   if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
@@ -1383,6 +1385,36 @@ let with_fold_as_operand = (~root: Sort.t=Exp, text, z) =>
     (text, Zipper.MapPiece.of_segment(mask, read), z);
   };
 
+/* An exposed point alone is a projection with missing operands.
+   A fraction is still a number, with no change even to the hole ids. */
+let with_remainder = (before, id, rest, z) => {
+  let dot = String.equal(rest, ".");
+  let expected =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile(old) when Id.equal(old.id, id) => [
+          Tile({
+            ...old,
+            form: dot ? Compound(Dot) : Tok(rest),
+          }),
+        ]
+      | p => [p],
+      before,
+    );
+  let got = Zipper.unselect_and_zip(z);
+  if (dot) {
+    let outside = Nib.Shape.concave();
+    let old = Id.Set.of_list(Segment.ids(before));
+    let mask = without_grout_ids(~keep=Id.Set.mem(old));
+    Poly.equal(
+      mask(Segment.regrout((outside, outside), expected)),
+      mask(got),
+    );
+  } else {
+    Poly.equal(expected, got);
+  };
+};
+
 /* Deleting the 1 from x!=1.2 can leave != and .2 where a fresh parse
    sees !=. and 2. In that case require the entire original segment
    with just that one digit removed, including all surviving ids. */
@@ -1399,21 +1431,7 @@ let only_digit_changed = (~start, edit, z) =>
       && List.exists(tokens, ~f=left =>
            Reading.stop(left) == i && Token.is_potential_operator(left.word)
          )
-      && {
-        let expected =
-          Zipper.MapPiece.of_segment(
-            fun
-            | Tile(old) when Id.equal(old.id, t.tile) => [
-                Tile({
-                  ...old,
-                  form: Tok(String.drop_prefix(t.word, 1)),
-                }),
-              ]
-            | p => [p],
-            before,
-          );
-        Poly.equal(expected, Zipper.unselect_and_zip(z));
-      }
+      && with_remainder(before, t.tile, String.drop_prefix(t.word, 1), z)
     );
   | _ => false
   };
@@ -4784,20 +4802,20 @@ let decimal_edit = {
       ("x", Form.bin_op_to_string(Poly(comparison)), ""),
     ]);
   let* digit = int_bound(9);
-  let* tail = int_bound(999);
+  let* tail = oneof([return(""), int_bound(999) >|= Int.to_string]);
   let+ side = oneof_list(Util.Direction.[Left, Right]);
   (
     left ++ symbol,
     symbol,
     Int.to_string(digit),
-    "." ++ Int.to_string(tail) ++ suffix,
+    "." ++ tail ++ suffix,
     side,
   );
 };
 
 /* The symbol before the cut retains its form, shards, id and probe. */
-let same_neighbor = (before: Reading.token, z) =>
-  edited_probe_is_live(z)
+let same_neighbor = (before: Reading.token, z: Zipper.t) =>
+  List.length(z.refractors.manuals) == 1
   && Zipper.has_manual(z, before.tile)
   && List.exists(reading(Zipper.zip(z)).tokens, ~f=t =>
        Id.equal(t.tile, before.tile)
@@ -4806,6 +4824,27 @@ let same_neighbor = (before: Reading.token, z) =>
        && Poly.equal(t.shards, before.shards)
      )
   || QCheck.Test.fail_reportf("same_neighbor: %s", MarkerParse.to_text(z));
+
+/* Extending the fraction after the cut must give the same code with or
+   without the probe, changing just the number in the original segment. */
+let extend_fraction = (before, neighbor, old: Reading.token, bare, cut) => {
+  let rest = String.drop_prefix(old.word, 1);
+  let check = offset => {
+    let extend = z =>
+      Test_Editing.perform(z, Test_Editing.mv_r(offset) @ [Insert("3")]);
+    let (left, right) = Token.split_nth(rest, offset);
+    let expected = with_remainder(before, old.tile, left ++ "3" ++ right);
+    let extended = extend(cut);
+    same_neighbor(neighbor, extended)
+    && expected(extended)
+    && expected(extend(bare))
+    || QCheck.Test.fail_reportf(
+         "extend_fraction: %s",
+         Test_Editing.printer(extended),
+       );
+  };
+  String.equal(rest, ".") || check(String.length(rest)) && check(1);
+};
 
 /* Putting the deleted character back at the resulting caret restores the program.
    Shortening -. can add holes beside the standalone dot, so only a
@@ -4824,6 +4863,7 @@ let decimal_roundtrip = ((prefix, symbol, digit, rest, side)) => {
   let back = perform(cut, Insert(digit));
   same_neighbor(neighbor, cut)
   && same_neighbor(neighbor, back)
+  && extend_fraction(Zipper.zip(z), neighbor, old, bare, cut)
   && (
     String.equal(digit, "-")
     || only_digit_changed(~start=z, Key(at, side), cut)
@@ -5361,6 +5401,19 @@ let tests = [
       ),
     ]
     @ decimal_edits
+    @ [
+      Alcotest.test_case("extend a shortened comparison operand", `Quick, () =>
+        ignore(decimal_roundtrip(("x!=", "!=", "1", ".2", Left)))
+      ),
+    ]
+    /* A projection already had its own dot. Deleting its receiver
+       is a different edit from exposing the point of a number. */
+    @ List.concat_map(["+1.", "+a.", "+a.b"], ~f=text =>
+        [
+          no_fault_case(~speed=`Quick, text, Key(2, Left)),
+          no_fault_case(~speed=`Quick, text, Key(1, Right)),
+        ]
+      )
     @ [
       Alcotest.test_case("shorten a minus beside a definition", `Quick, () =>
         ignore(decimal_roundtrip(("let a =", "=", "-", ". in a", Left)))

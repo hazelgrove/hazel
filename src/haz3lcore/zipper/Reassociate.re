@@ -887,6 +887,7 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
     fun
     | Piece.Tile({ shards: [i], _ } as t) =>
       !Token.is_string_or_comment(Tile.token(t, i))
+      && !Token.is_fraction(Tile.token(t, i))
       && !(Tile.has_end(Left, t) && is_probed(t.id))
     | Grout(g) => g.spaces == 0 && !is_probed(g.id)
     | Tile(_)

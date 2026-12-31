@@ -242,6 +242,13 @@ let step_over_hole = (char: string, z: t): t =>
   | (Outer | Inner(_), _) => z
   };
 
+/* An existing fraction can take another digit even though starting
+   from scratch the same text would be two tokens. */
+let extends_token = (old, next) =>
+  Form.is_potential_token(next)
+  || Token.is_fraction(old)
+  && Token.is_fraction(next);
+
 /* Prefer the left sibling unless a quote or trigger just ended it.
    The next character can still join the token on the right. */
 let sibling_appendability = (~apart, char: string, z: t): appendability =>
@@ -249,7 +256,7 @@ let sibling_appendability = (~apart, char: string, z: t): appendability =>
   | (Some(t), _)
       when
         !apart
-        && Form.is_potential_token(Token.append(t, char))
+        && extends_token(t, Token.append(t, char))
         && !parens_edge_case(char, z)
         && !symbolic_edge(Left, t, z) =>
     Some((Left, Token.append(t, char)))
@@ -391,7 +398,10 @@ let read_on = (z: t, ~root): t => {
     | [] => []
     | [first, ...rest] =>
       switch (token_alone(first)) {
-      | Some((t, token)) when !Form.is_potential_token(token) =>
+      | Some((t, token))
+          when
+            !Form.is_potential_token(token)
+            && !(z.caret != Outer && Token.is_fraction(token)) =>
         List.mapi(Form.tokens_of_run(token), ~f=(i, token) =>
           typed(i == 0 ? t.id : Id.mk(), token)
         )
@@ -766,7 +776,7 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
   let (before, after) = Token.split_nth(t, idx);
   let prefix = before ++ text;
   let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
+  if (extends_token(t, new_token)) {
     /* A leading combining mark merges into the preceding cluster. */
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
