@@ -654,9 +654,19 @@ let laws = ("Long scope",
   QuickAndSlow.law(~quick=1,~count=10,~parts=1,"closing a function commutes with unused lets", programs,closes_under_lets)
   @ QuickAndSlow.law(~quick=1,~count=10,~parts=1,"unused lets preserve the inner and outer types",programs,preserves_type)
 );
+/* Only a real orphan rule asks completion to inspect the whole
+   skeleton. Cut case and end off a match after the bindings. */
+let orphan = () => {
+  let prefix=String.concat(List.init(5000,~f=_=>"let x = 1 in "));
+  let defs=read(prefix ++ "1") |> List.drop_last_exn;
+  let rule = Test_CanonicalCompletion.orphan_rules_seg("case 1 | A => 2 end");
+  let result = CanonicalCompletion.complete_segment_deep(~sort=Exp, defs @ rule);
+  let text=Test_CanonicalCompletion.print_seg(result.completed_seg);
+  check(string,"all definitions and the rule wrapped once","case" ++ prefix ++ " 1 | A => 2end ",text);
+};
 let () =
   SuiteRunner.run(SuiteRunner.prepare([
-      tests,worker,laws,("Depth",[test_case("recover after checking and evaluation",`Slow,depth)]),
+      tests,worker,laws,("Orphan",[test_case("a case after bindings",`Slow,orphan)]),("Depth",[test_case("recover after checking and evaluation",`Slow,depth)]),
       Test_LongSegments.tests,
       ("Long prints", [Test_ExpToSegment.strip_long]),
     ]));
