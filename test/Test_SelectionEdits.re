@@ -331,44 +331,57 @@ let sum_probe =
     },
   );
 
-/* Typing over a range in a comment keeps both unselected ends. */
-let keeps_outside = ((n, reverse, (from, until), bracket)) => {
-  let body = "a" ++ string_of_int(10 + n);
-  let left = String.prefix(body, from);
-  let right = String.drop_prefix(body, until);
-  let (a, b) = reverse ? ("¦", "§") : ("§", "¦");
-  let start =
-    (from == 0 ? a ++ "#" : "#" ++ left ++ a)
-    ++ String.slice(body, from, until)
-    ++ b
-    ++ right
-    ++ "#";
-  let z = Test_Editing.parse_zipper(start);
-  let after = Test_Editing.perform(z, [Insert(bracket), Insert("x")]);
-  let expected = "#" ++ left ++ bracket ++ "x" ++ right ++ "#";
-  String.equal(text(after), expected)
-  || QCheck.Test.fail_reportf(
-       "keeps_outside: %S gave %S instead of %S",
-       start,
-       text(after),
-       expected,
-     );
+let literal_edits = {
+  open Test_EditSequence;
+  open QCheck.Gen;
+  let* comment = bool;
+  let delim = comment ? "#" : "\"";
+  let* prefix = oneof_list(["", "a", "12"]);
+  let* suffix = oneof_list(["", "d", "34"]);
+  let* middle =
+    oneof_list(["bc", "x", " ", " \t", "'", "`", comment ? "b\nc" : "23"]);
+  let* backwards = bool;
+  /* The literal's own delimiter can split it. Test that separately. */
+  let other = comment ? "\"" : "#";
+  let* key = oneof_list([other, ...Token.to_list("()[]{}'`<$x")]);
+  let+ twice = bool;
+  let left = at(1 + String.length(prefix));
+  let right =
+    switch (String.split(middle, ~on='\n')) {
+    | [_, line] => Util.Point.mk(~row=1, ~col=String.length(line))
+    | _ => at(left.col + String.length(middle))
+    };
+  let span = backwards ? (right, left) : (left, right);
+  let keys =
+    twice && !String.is_empty(String.strip(middle)) ? ["(", key] : [key];
+  Test_TextField.literal_history(
+    delim ++ prefix ++ middle ++ suffix ++ delim,
+    span,
+    keys,
+  );
 };
+
+/* Text and both selection ends agree with a text field after each edit, undo and redo. */
+let wraps_inside = keys =>
+  switch (
+    Test_EditSequence.check(
+      ~start=Test_TextField.start,
+      ~attempt=_ => (),
+      keys,
+    )
+  ) {
+  | None => true
+  | Some(((kind, key), _, details)) =>
+    QCheck.Test.fail_reportf("wraps_inside: %s at %s, %s", kind, key, details)
+  };
 
 let wrap_law =
   QuickAndSlow.law(
     ~quick=4,
-    ~count=40,
-    "keeps_outside",
-    QCheck.(
-      quad(
-        int_bound(89),
-        bool,
-        oneof_list([(0, 1), (1, 2), (2, 3)]),
-        oneof_list(["(", "[", "{"]),
-      )
-    ),
-    keeps_outside,
+    ~count=60,
+    "wraps_inside",
+    QCheck.make(~print=Test_EditSequence.show, literal_edits),
+    wraps_inside,
   );
 
 let paste_suffix = (clip, n, trigger) =>

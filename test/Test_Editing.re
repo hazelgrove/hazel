@@ -7017,13 +7017,11 @@ let inner_destruct_tests = [
     ~acts=mk({|1 + "aa"¦|}) @ mv_l(2) @ [Destruct(Local(Right, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
-  /* When the result is still a literal, the caret stays inside it,
-     just past the wrapped text. */
   test_insert_char(
-    ~name="Wrap part of a string in hashes without splitting the string",
+    ~name="A hash replaces part of a string",
     ~init={|"a§b¦c"|},
     ~insert="#",
-    ~goal={|"a#b#¦c"|},
+    ~goal={|"a#¦c"|},
   ),
   test_insert_char(
     ~name="Wrap a backwards selection inside a quoted label",
@@ -7038,23 +7036,30 @@ let inner_destruct_tests = [
       @ mv_l(2)
       @ sel_l(1)
       @ [Insert("`"), Insert("!")],
-    ~goal={|1 #a`b`!¦c#|},
+    ~goal={|1 #a`!¦`c#|},
   ),
   test_case(
     "Splitting a literal leaves each outside quote in place exactly once",
     `Quick,
     () => {
-      let wrap = (input, quote, expected) => {
-        let z = perform(mk_zipper(input), [Insert(quote)]);
-        check(
-          string,
-          input,
-          expected,
-          Printer.of_zipper(~holes="", ~concave_holes="", z),
+      let wrap = (input, quote) =>
+        Printer.of_zipper(
+          ~holes="",
+          ~concave_holes="",
+          ~caret="¦",
+          ~selection_anchor="§",
+          perform(mk_zipper(input), [Insert(quote)]),
         );
-      };
-      wrap({|"a§b¦c"|}, "\"", {|"a"b"c"|});
-      wrap({|`a¦b§c`|}, "`", {|`a`b`c`|});
+      check(
+        list(string),
+        "text and caret after splitting",
+        [{|"a"b"c"¦|}, "#a#b#c¦#", {|`a`b`c`¦|}],
+        [
+          wrap({|"a§b¦c"|}, "\""),
+          wrap("#a§b¦c#", "#"),
+          wrap({|`a¦b§c`|}, "`"),
+        ],
+      );
     },
   ),
   /* A split across tokens wraps just the selected characters and leaves
@@ -7188,11 +7193,94 @@ let inner_destruct_tests = [
       @ [Insert("(")],
     ~goal={|(§ab¦) ~cd|},
   ),
-  /* A partial literal cannot form the child of a bracket tile. */
+  test_insert_char(
+    ~name="Wrap a backwards selection inside a comment",
+    ~init={|# ab¦cd§ef #|},
+    ~insert="(",
+    ~goal={|# ab(§cd¦)ef #?|},
+  ),
+  test_insert_char(
+    ~name="Wrap selected characters inside a string",
+    ~init={|"a§bc¦d"|},
+    ~insert="[",
+    ~goal={|"a[§bc¦]d"|},
+  ),
+  test_insert_char(
+    ~name="Quotes around a range in a comment",
+    ~init={|# a§bc¦d #|},
+    ~insert="\"",
+    ~goal={|# a"§bc¦"d #?|},
+  ),
+  test_insert_char(
+    ~name="A quote replaces a single selected quote",
+    ~init={|# a§'¦d #|},
+    ~insert="\"",
+    ~goal={|# a"¦d #?|},
+  ),
+  test_insert_char(
+    ~name="A bracket replaces blanks and tabs",
+    ~init="\"a§ \t¦b\"",
+    ~insert="(",
+    ~goal={|"a(¦b"|},
+  ),
+  test_insert_char(
+    ~name="One pair across two lines of a comment",
+    ~init="# a§b\nc¦d #",
+    ~insert="{",
+    ~goal="# a{§b\nc¦}d #?",
+  ),
+  test_insert_char(
+    ~name="A closing bracket replaces the selection",
+    ~init={|"a§bc¦d"|},
+    ~insert="]",
+    ~goal={|"a]¦d"|},
+  ),
   test(
-    ~name="An opening bracket replaces just the selected string characters",
-    ~acts=mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(1) @ [Insert("(")],
-    ~goal={|"ab(¦d"|},
+    ~name="A second bracket surrounds the same characters",
+    ~acts=
+      mk({|"abcd"¦|}) @ mv_l(2) @ sel_l(2) @ [Insert("("), Insert("[")],
+    ~goal={|"a([§bc¦])d"|},
+  ),
+  test_insert_char(
+    ~name="Wrap a whole string from outside",
+    ~init={|§"abcd"¦|},
+    ~insert="(",
+    ~goal={|(§"abcd"¦)|},
+  ),
+  test_insert_char(
+    ~name="A bracket replaces a selection extending beyond a comment",
+    ~init={|#ab§c# ¦1|},
+    ~insert="(",
+    ~goal={|#ab#(¦1|},
+  ),
+  test_case(
+    "Wrapping a probed number keeps its probe",
+    `Quick,
+    () => {
+      let z = mk_zipper("§12¦");
+      let id = Piece.id(List.hd_exn(z.selection.content));
+      let after =
+        perform(z, [Probe(ToggleManual), Select(All), Insert("(")]);
+      check(
+        string,
+        "wrapped",
+        "(12)",
+        Printer.of_segment(~refractors=[], Zipper.zip(after)),
+      );
+      check(
+        bool,
+        "selected number",
+        true,
+        Id.equal(id, Piece.id(List.hd_exn(after.selection.content))),
+      );
+      check(bool, "probe", true, Zipper.has_manual(after, id));
+    },
+  ),
+  test_insert_char(
+    ~name="Replace a range reaching the opening hash",
+    ~init={|§#a¦bc#|},
+    ~insert="(",
+    ~goal={|#(¦bc#?|},
   ),
 ];
 

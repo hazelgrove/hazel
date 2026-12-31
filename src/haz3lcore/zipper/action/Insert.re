@@ -820,6 +820,43 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
+/* The two inner offsets must refer to the same literal. Its own delimiter
+ * still goes through wrap_quote, since it can split the token. */
+let literal_range = (z: t) =>
+  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
+  | ([p], (Some(l), Some(r))) when l < r =>
+    let* tok = Piece.token_of(p);
+    Token.is_string(tok) || Token.is_comment(tok)
+      ? Some((p, tok, l, r)) : None;
+  | _ => None
+  };
+
+let is_quote = s =>
+  s == "'" || Token.is_string_delim(s) || Token.is_quoted_label_delim(s);
+
+/* Insert plain characters. As in wrap_balanced, keep the original text
+ * selected with the caret at its right edge, even for a backwards drag. */
+let wrap_inside_literal = (char, z: t, (p, tok, l, r), ~root) => {
+  let (head, rest) = Token.split_nth(tok, l + 1);
+  let (middle, tail) = Token.split_nth(rest, r - l);
+  if (String.for_all(middle, ~f=c => c == ' ' || c == '\t')
+      || is_quote(char)
+      && is_quote(middle)) {
+    None;
+  } else {
+    let close =
+      is_quote(char) ? char : List.last_exn(delimiter_label(char));
+    let token = head ++ char ++ middle ++ close ++ tail;
+    let piece = Zipper.typed_piece(~id=Piece.id(p), token, z, ~root);
+    Some({
+      ...z,
+      caret: Inner(r + 1),
+      selection:
+        Selection.mk(~focus=Right, ~anchor_caret=Inner(l + 1), [piece]),
+    });
+  };
+};
+
 /* Try to wrap selection in a delimiter. Returns Some if wrapping
  * occurred, None to fall through to normal insert behavior. */
 let try_wrap_selection =
@@ -832,11 +869,22 @@ let try_wrap_selection =
     None;
   };
 
+/* Only typing a key has text-field behavior. An explicit comment command
+ * still calls try_wrap_selection directly. */
+let wrap_typed = (~auto_indent, char, z: t, ~root) =>
+  switch (literal_range(z)) {
+  | Some((_, tok, _, _) as range)
+      when !Token.closing_stringlit_or_comment(char, tok) =>
+    is_opening_delimiter(char) || is_quote(char)
+      ? wrap_inside_literal(char, z, range, ~root) : None
+  | _ => try_wrap_selection(~auto_indent, char, z, ~root)
+  };
+
 let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
-      ? try_wrap_selection(~auto_indent, char, z, ~root) : None
+      ? wrap_typed(~auto_indent, char, z, ~root) : None
   ) {
   | Some(z) => Some(z)
   | None =>

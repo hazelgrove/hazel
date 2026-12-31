@@ -43,6 +43,26 @@ module Field = {
     range(g.text, i + 1, j + 1);
   };
 
+  /* A blank range or a lone quote under a quote key is replaced. */
+  let surround = (f, key) => {
+    let text = selected(f);
+    let quote = s => List.mem(["'", "\"", "`"], s, ~equal=String.equal);
+    if (String.for_all(text, ~f=c => c == ' ' || c == '\t')
+        || quote(key)
+        && quote(text)) {
+      replace(f, key);
+    } else {
+      let close =
+        switch (key) {
+        | "(" => ")"
+        | "[" => "]"
+        | "{" => "}"
+        | _ => key
+        };
+      wrap(f, key, close);
+    };
+  };
+
   let scan = (s, d, i, pred) => {
     let rec go = i => {
       let j = d == Direction.Left ? i - 1 : i;
@@ -214,8 +234,10 @@ module Field = {
         if (g.text != f.text) {
           edit(g);
         };
-      | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
-        edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
+      | Edit(Insert(("(" | "[" | "{" | "'" | "\"" | "`") as l))
+          when f.anchor != f.focus =>
+        edit(surround(f, l))
+      | Edit(Insert("#")) when f.anchor != f.focus => edit(replace(f, "#"))
       | Edit(Insert("#")) =>
         /* The first hash supplies the pair. The second steps past it. */
         let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
@@ -296,6 +318,27 @@ let examples =
       )
     )
   });
+
+let literal_history = (s, span, keys) =>
+  [Edit(Paste(s)), Edit(Select(PointToPoint(span)))]
+  @ List.concat_map(keys, ~f=key => [Edit(Insert(key)), Undo, Redo]);
+
+let undo_wrap =
+  Alcotest.test_case(
+    "Undo a pair inside a literal in one step",
+    `Quick,
+    () => {
+      let replay = (s, a, b, keys) =>
+        run(
+          ~observe=start(),
+          ~attempt=_ => (),
+          literal_history(s, (at(a), at(b)), keys),
+        );
+      replay("# abcdef #", 6, 4, ["(", "["]);
+      replay({|"abcd"|}, 2, 4, ["["]);
+      replay("# abcd #", 3, 5, ["\""]);
+    },
+  );
 
 let at_boundary =
   Alcotest.test_case(
@@ -551,6 +594,7 @@ let tests = (
   "Text Field",
   [
     examples,
+    undo_wrap,
     at_boundary,
     empty_delete,
     ...law(

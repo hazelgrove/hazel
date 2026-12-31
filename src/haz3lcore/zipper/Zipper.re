@@ -456,7 +456,7 @@ let selected_pieces = (z: t) => {
 };
 
 /* Splitting a string/comment literal would strand its delimiters, so
- * a partial literal cannot be wrapped. Let Insert replace the range. */
+ * Insert handles brackets inside a literal as plain text. */
 let splittable_token = (p: Piece.t): option(Token.t) =>
   switch (Piece.token_of(p)) {
   | Some(tok) when !Token.is_string_or_comment(tok) => Some(tok)
