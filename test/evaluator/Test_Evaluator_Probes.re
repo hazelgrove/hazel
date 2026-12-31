@@ -340,8 +340,9 @@ in x + y|},
   probe_line_test(
     "Probes in both if branches",
     {|let x = true
-in if x then ^^probe(1) else ^^probe(2)|},
-    [(1, ["1"])],
+in if x then ^^probe(1)
+else ^^probe(2)|},
+    [(1, ["1"]), (2, [])],
   ),
   probe_line_test(
     "Outer probe on if with inner probe",
