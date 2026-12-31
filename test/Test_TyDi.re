@@ -1631,9 +1631,9 @@ let fast_typing_tests = {
     calc(~is_edited=u.is_edit, ~statics_mode, u.model);
   };
   let type_fast = (s: string, m: CodeWithStatics.Model.t) =>
-    String.to_list(s)
+    Token.to_list(s)
     |> List.fold_left(~init=m, ~f=(m, ch) =>
-         step(~statics_mode=Defer, Perform(Insert(String.of_char(ch))), m)
+         step(~statics_mode=Defer, Perform(Insert(ch)), m)
        );
   let refresh_statics = (m: CodeWithStatics.Model.t) =>
     calc(~is_edited=false, ~statics_mode=Force, m);
@@ -1706,15 +1706,17 @@ let fast_typing_tests = {
           ~at_once,
         ) => {
       let arrive = m => at_once ? refresh(m) : m;
+      let accepted = ref([]);
       /* As History does: the models before each historic action. */
       let act = ((m, past), action) =>
         switch (perform(action, m)) {
-        | m' => (
-            arrive(m'),
-            Action.is_historic(action) ? [m, ...past] : past,
-          )
+        | m' =>
+          accepted := [true, ...accepted^];
+          (arrive(m'), Action.is_historic(action) ? [m, ...past] : past);
         /* Such as a move past the end. */
-        | exception (Action.Failure.Exception(_)) => (m, past)
+        | exception (Action.Failure.Exception(_)) =>
+          accepted := [false, ...accepted^];
+          (m, past);
         };
       let (m, _) =
         List.fold(
@@ -1730,10 +1732,10 @@ let fast_typing_tests = {
             }
           | Do(actions) => List.fold(actions, ~init=(m, past), ~f=act)
         );
-      observe_model(refresh(m));
+      (observe_model(refresh(m)), accepted^);
     };
-    /* Waiting after each key and waiting only at the end give the same
-       text, caret, completion and rendered segment. */
+    /* Waiting after each key and waiting only at the end accept the same
+       actions and give the same text, caret, completion and rendered segment. */
     let timing_independent = (where, replay, case) =>
       Poly.equal(replay(case, ~at_once=true), replay(case, ~at_once=false))
       || QCheck.Test.fail_report(
@@ -1877,8 +1879,7 @@ let fast_typing_tests = {
   /* What the syntax expects does not depend on statics: the start of a
      delimiter that a form still lacks is offered its rest before they arrive
      and after. Every form with such a delimiter, and every start of it, also as
-     the name of a variable; not the forms of derivations, where hardly anything
-     is offered. */
+     the name of a variable, with derivation forms in their quotes. */
   let statics_keep_an_expected_delimiter = {
     let child: Sort.t => string =
       fun
@@ -1888,14 +1889,18 @@ let fast_typing_tests = {
       | Rul => "| x => 1"
       /* a name fits in every other sort */
       | _ => "x";
-    let before_a: Sort.t => string =
-      fun
+    let before_a = (family: Form.family, sort: Sort.t) =>
+      switch (sort) {
       | Typ => "let x : "
       | Rul => "case 1 "
       | Mod => "module M = {"
+      | Drv(Exp) =>
+        Form.equal_family(family, Rule) ? "of_jdmt case 1 " : "of_jdmt "
+      | Drv(Typ) => "of_alfa_typ "
       /* forms of the other sorts can begin a program */
-      | _ => "";
-    let starts = ((_, { label, mold, _ }): (Form.family, Form.def)) =>
+      | _ => ""
+      };
+    let starts = ((family, { label, mold, _ }): (Form.family, Form.def)) =>
       List.concat_mapi(label, ~f=(i, delimiter) =>
         List.init(
           i == 0 ? 0 : String.length(delimiter) - 1,
@@ -1906,7 +1911,8 @@ let fast_typing_tests = {
                 List.take(label, i), List.take(mold.in_, i), ~f=(d, sort) =>
                 d ++ " " ++ child(sort) ++ " "
               );
-            let program = before_a(mold.out) ++ String.concat(form) ++ start;
+            let program =
+              before_a(family, mold.out) ++ String.concat(form) ++ start;
             let rest = String.drop_prefix(delimiter, n + 1);
             [(program, rest)]
             @ (
@@ -1932,9 +1938,6 @@ let fast_typing_tests = {
         ~print=fst,
         QCheck.Gen.oneof_list(
           Form.forms
-          |> List.filter(~f=((_, { mold, _ }: Form.def)) =>
-               !List.exists([mold.out, ...mold.in_], ~f=Sort.is_drv)
-             )
           |> List.concat_map(~f=starts)
           |> List.dedup_and_sort(~compare=Poly.compare),
         ),
@@ -1942,9 +1945,58 @@ let fast_typing_tests = {
       keeps_suffix,
     );
   };
+  /* Statics know geo; then the binding is renamed and "e" typed
+     after the "g", all before statics catch up. */
+  let rename_geo = suffix => {
+    let move = (dir, m) =>
+      Fn.apply_n_times(
+        ~n=String.length(" = 1 in g"),
+        step(~statics_mode=Normal, Perform(Move(Local(dir, ByChar)))),
+        m,
+      );
+    mk_cws()
+    |> type_fast("let geo = 1 in g")
+    |> refresh_statics
+    |> move(Left)
+    |> step(~statics_mode=Defer, Perform(Destruct(Local(Left, ByChar))))
+    |> type_fast(suffix)
+    |> move(Right)
+    |> type_fast("e");
+  };
+
+  /* After a rename the next refresh replaces the stale offer by the new
+     suffix, or withdraws it if the name is complete. */
+  let rename_refreshes_offer = suffix => {
+    let before = rename_geo(suffix);
+    let after = refresh_statics(before);
+    let expected = String.is_empty(suffix) ? None : Some(suffix);
+    let text = "let ge" ++ suffix ++ " = 1 in ge";
+    String.equal(program_of(before), text)
+    && String.equal(program_of(after), text)
+    && Option.equal(String.equal, buffer_of(before), Some("o"))
+    && Option.equal(String.equal, buffer_of(after), expected);
+  };
+  let suffixes = {
+    open QCheck.Gen;
+    let+ letters =
+      list_size(0 -- 3, MenhirParser.AST.gen_ident(~minimal_idents=false));
+    String.concat(letters);
+  };
+  let rename_law =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=60,
+      "late statics replace or withdraw the old name after a rename",
+      QCheck.make(~print=s => "ge" ++ s, suffixes),
+      suffix =>
+      Fun.protect(~finally=clear_debounce_timer, () =>
+        rename_refreshes_offer(suffix)
+      )
+    );
   (
     "TyDi.FastTyping",
     when_statics_arrive_does_not_matter
+    @ rename_law
     @ statics_keep_an_expected_delimiter
     @ [
       test_case(
@@ -2088,55 +2140,6 @@ let fast_typing_tests = {
             None,
             buffer_of(m),
           );
-        },
-      ),
-      test_case(
-        "late statics replace or withdraw a suggestion made from old ones",
-        `Quick,
-        () => {
-          /* Statics know geo; then the binding is renamed and "e" typed
-             after the "g", all before statics catch up. */
-          let rename_geo = (last_char: string) => {
-            let move = (dir, m) =>
-              Fn.apply_n_times(
-                ~n=String.length(" = 1 in g"),
-                step(
-                  ~statics_mode=Normal,
-                  Perform(Move(Local(dir, ByChar))),
-                ),
-                m,
-              );
-            mk_cws()
-            |> type_fast("let geo = 1 in g")
-            |> refresh_statics
-            |> move(Left)
-            |> step(
-                 ~statics_mode=Defer,
-                 Perform(Destruct(Local(Left, ByChar))),
-               )
-            |> type_fast(last_char)
-            |> move(Right)
-            |> type_fast("e");
-          };
-          let check_refresh = (~program, ~expected, m) => {
-            check(string, "program", program, program_of(m));
-            check(
-              option(string),
-              "old statics still suggest geo",
-              Some("o"),
-              buffer_of(m),
-            );
-            check(
-              option(string),
-              "suggestion follows the new statics",
-              expected,
-              buffer_of(refresh_statics(m)),
-            );
-          };
-          rename_geo("m")
-          |> check_refresh(~program="let gem = 1 in ge", ~expected=Some("m"));
-          rename_geo("")
-          |> check_refresh(~program="let ge = 1 in ge", ~expected=None);
         },
       ),
       test_case(
