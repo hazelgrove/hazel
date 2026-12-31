@@ -295,6 +295,10 @@ let have_common_type = types =>
     ),
   );
 
+/* A hole in one stored type must not hide a function in another. */
+let comparable_types = types =>
+  !List.exists(types, ~f=Typ.has_fun) && have_common_type(types);
+
 /* A module retains type evidence, which can be observed by a cast
    after going through ?. Check it here, before comparing values. */
 let common_types = (items, others) => {
@@ -321,28 +325,32 @@ let rec comparison_term = (d: t): term =>
   switch (d.term) {
   | Parens(d)
   | Projector(_, d) => comparison_term(d)
-  /* A successful seal has already yielded a module. A remaining cast
-     has not supplied a value of its signature. */
-  | Asc(d, ty) when !Typ.is_module(Ctx.empty_post_elaboration, ty) =>
-    comparison_term(d)
+  /* A successful cast to a list or signature has already yielded a
+     value. Looking through a failed one would lose the conflict. */
+  | Asc(inner, ty) =>
+    switch (Typ.term_of(Typ.head(Ctx.empty_post_elaboration, ty))) {
+    | List(_)
+    | Sig(_) => d.term
+    | _ => comparison_term(inner)
+    }
   | term => term
   };
 
-/* The stored sum already supplies its argument types. Only a module
-   carries a signature that can be missing there. Leave ordinary values
-   to poly_equal, which can decide unequal list lengths or tags without
-   comparing the payloads. */
-let carries_signature = {
+/* A constructor argument can carry type evidence the sum leaves
+   unknown. Leave ordinary values to poly_equal, which can decide
+   unequal list lengths or tags without comparing the payloads. */
+let carries_evidence = {
   let seen = ObjectTable.create();
   let rec has = (d: t) =>
     ObjectTable.find_or_add(seen, d, () =>
       switch (comparison_term(d)) {
       | Module(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Ap(_, { term: Constructor(_), _ }, _)
       | Asc(_) => true
       | Tuple(entries) =>
         List.exists(entries, ~f=e => has(TupleEntry.value(e)))
-      | ListLit((ds, _)) => List.exists(ds, ~f=has)
-      | Ap(_, { term: Constructor(_), _ }, arg) => has(arg)
       /* Only the parts of data values can be compared. */
       | _ => false
       }
@@ -379,15 +387,17 @@ let rec comparable = (values: list(t)): bool =>
         | LabelLit(y) => String.equal(x, y)
         | _ => false,
       )
-    | ListLit((xs, _)) =>
+    | ListLit((xs, ty)) =>
       together(
         (
           fun
-          | ListLit((ys, _)) => Some(ys)
+          | ListLit((ys, other)) => Some((ys, other))
           | _ => None
         ),
-        ys =>
-        comparable(List.concat([xs, ...ys]))
+        lists => {
+          let (elements, types) = List.unzip([(xs, ty), ...lists]);
+          comparable_types(types) && comparable(List.concat(elements));
+        },
       )
     | Tuple(xs) =>
       together(
@@ -432,14 +442,11 @@ let rec comparable = (values: list(t)): bool =>
         Option.all(List.map([first, ...others], ~f=read)),
         ~f=sums => {
           let (types, args) = List.unzip(sums);
-          /* Inspect each stored type, since consistency with an unknown
-             on the other side can hide a function. */
-          !List.exists(types, ~f=Typ.has_fun)
-          && have_common_type(types)
+          comparable_types(types)
           && List.filter_map(args, ~f=Fn.id)
           |> String.Map.of_alist_multi
           |> Map.for_all(~f=ds =>
-               !List.exists(ds, ~f=carries_signature) || comparable(ds)
+               !List.exists(ds, ~f=carries_evidence) || comparable(ds)
              );
         },
       );

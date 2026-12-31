@@ -6063,6 +6063,11 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   go(first(p), first(q));
 };
 
+type meet_purpose =
+  | Common
+  | Refine_member
+  | Guard_payload;
+
 /* RULE. `σ ⊓ τ`, for types that are consistent, stands for the trees that both
    stand for. It is the one that says more, if one does, by the names it has.
    Otherwise it is made of the meets of the parts: of the arguments, if both are
@@ -6076,12 +6081,11 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    more types than there is room for. So None after [max_orders] uses of two
    definitions inside a use of the same two at other arguments.
 
-   With [keep_members], [a] is a definition in a signature and [b] what a module
+   With [Refine_member], [a] is a definition in a signature and [b] what a module
    has for it: each `?` of the first is filled from the second, and a type that
    the signature hides stays hidden. */
 let meet_of =
-    (~labels_known, ~keep_members, ~joining=?, ctx: Ctx.t, a: t, b: t)
-    : option(t) => {
+    (~labels_known, ~purpose, ~joining=?, ctx: Ctx.t, a: t, b: t): option(t) => {
   exception Too_many_orders;
   let orders = ref(0);
   /* The meets that speak of none that was being made around them, by their questions,
@@ -6121,20 +6125,24 @@ let meet_of =
       | Stopped => false
       };
     let (a, b) = (without_parens(a), without_parens(b));
-    switch (term_of(a), term_of(b)) {
-    | (Unknown(p1), Unknown(p2)) =>
+    switch (purpose, term_of(a), term_of(b)) {
+    | (_, Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(_), _) => with_a_hole(b)
-    | (_, Unknown(_)) => with_a_hole(a)
-    | _ when keep_members =>
+    | (_, Unknown(_), _) => with_a_hole(b)
+    | (_, _, Unknown(_)) => with_a_hole(a)
+    /* The payload has already been checked. Keep that meet except
+       where the requested signature itself must still guard a hole. */
+    | (Guard_payload, _, _) =>
+      has_hole_item(a) ? by_parts(~making, ~bound, ctx, a, b) : b
+    | (Refine_member, _, _) =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ctx, a, b)
-    | _ when says_all(a, b) =>
+    | (Common, _, _) when says_all(a, b) =>
       /* What an expression still has to synthesize is not forgotten. */
       has_synswitch(b) && !has_synswitch(a) && says_all(b, a) ? b : a
-    | _ when says_all(b, a) => b
-    | _ =>
+    | (Common, _, _) when says_all(b, a) => b
+    | (Common, _, _) =>
       switch (by_arguments(~making, ~bound, ctx, a, b)) {
       | Some(ty) => ty
       | None => by_parts(~making, ~bound, ctx, a, b)
@@ -6373,6 +6381,10 @@ let meet_of =
         | Stopped => a
         }
       }
+    | (Sig(s), _)
+        when
+          Poly.equal(purpose, Guard_payload)
+          && Sig.has_hole_item(Sig.items(s)) => a
     | (Sig(Closed(xs)), Sig(Closed(ys))) =>
       items(~part, ~same=is(Equal, ctx), ctx, xs, ys)
     /* No other two heads have parts, or they are no two that are consistent. A
@@ -6477,7 +6489,7 @@ let compare_and_meet =
     Compare.types(~casts=labels_known, ~of_branches?, Consistent, ctx, a, b)
   ) {
   | Yes(_) as yes =>
-    switch (meet_of(~labels_known, ~keep_members=false, ~joining?, ctx, a, b)) {
+    switch (meet_of(~labels_known, ~purpose=Common, ~joining?, ctx, a, b)) {
     | Some(_) as met => (yes, met)
     | None => (Compare.Stopped, None)
     }
@@ -6492,8 +6504,11 @@ let meet = (~labels_known=?, ~joining=?, ctx, a, b) =>
 /* [checked] is such a meet, with `?` for what the signature hides. Where there are
    too many orders, the holes of [declared] stay. */
 let refine_member = (ctx, declared, checked) =>
-  meet_of(~labels_known=true, ~keep_members=true, ctx, declared, checked)
+  meet_of(~labels_known=true, ~purpose=Refine_member, ctx, declared, checked)
   |> Option.value(~default=declared);
+
+let guarded_payload = (ctx, written, stored) =>
+  meet_of(~labels_known=true, ~purpose=Guard_payload, ctx, written, stored);
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>

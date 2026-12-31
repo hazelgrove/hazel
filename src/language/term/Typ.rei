@@ -850,6 +850,10 @@ let meet:
    instance. The definition keeps its own abstract sibling references. */
 let refine_member: (Ctx.t, t, t) => t;
 
+/* A checked payload type with the requested signature restored at
+   each signature hole. Other parts keep their refinements. */
+let guarded_payload: (Ctx.t, t, t) => option(t);
+
 /* As TypHash.hash, distinguishing signature holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
 
