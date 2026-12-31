@@ -25,20 +25,6 @@ module Model = {
 
   let equal = phys_equal;
 
-  /* Only offer the command on a slide that has the panel. */
-  let outline_of = (editors: Editors.Model.t) =>
-    switch (editors) {
-    | Scratch(m)
-    | Documentation(m) =>
-      switch (List.nth_exn(m.scratchpads, m.current).kind) {
-      | Code({ editor, outline, _ }) => Some((editor, outline))
-      | Drv(_) => None
-      }
-    | Tutorial(_)
-    | Exercises(_)
-    | Config(_) => None
-    };
-
   let tutorial_reference_of =
       (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
     switch (editors) {
@@ -743,7 +729,7 @@ module Selection = {
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
     let outline =
-      switch (Model.outline_of(model.editors)) {
+      switch (Editors.Model.code_slide(model.editors)) {
       | None => []
       | Some(_) =>
         let show = inject(Globals(Set(ShowOutline(true))));
@@ -1175,9 +1161,9 @@ module View = {
         ),
       );
     let outline =
-      switch (Model.outline_of(editors)) {
+      switch (Editors.Model.code_slide(editors)) {
       | None => Node.none
-      | Some((editor, outline)) =>
+      | Some({ editor, outline, _ }) =>
         OutlineControl.view(
           ~globals,
           ~problems=problem_collection,

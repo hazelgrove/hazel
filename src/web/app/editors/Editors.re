@@ -29,15 +29,14 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
-  /* RefractorShift and viewport culling measure the active copy's
-     container. Only the open editors can change its position on screen. */
-  let cell_stack = (model: t) =>
+  /* Only a code slide owns an outline and a stack of open panes. */
+  let code_slide = (model: t) =>
     switch (model) {
     | Scratch(m)
     | Documentation(m) =>
       Option.bind(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
-        | Code({ stack, _ }) => Some(stack)
+        | Code(code) => Some(code)
         | Drv(_) => None
         }
       )
@@ -45,8 +44,10 @@ module Model = {
     | Config(_)
     | Exercises(_) => None
     };
+  /* RefractorShift and viewport culling measure the active copy's
+     container. Only the open editors can change its position on screen. */
   let open_editors = model =>
-    Option.bind(cell_stack(model), ~f=stack =>
+    Option.bind(code_slide(model), ~f=({ stack, _ }) =>
       Option.map(
         List.find(stack.panes, ~f=((id, _)) => CellStack.active(stack, id)),
         ~f=((id, editor)) =>
@@ -70,14 +71,9 @@ module Model = {
         )
       || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
     switch (model) {
-    | Scratch(m)
-    | Documentation(m) =>
-      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
-        switch (sp.kind) {
-        | Code({ editor, _ }) => tracks(editor)
-        | Drv(_) => false
-        }
-      )
+    | Scratch(_)
+    | Documentation(_) =>
+      Option.exists(code_slide(model), ~f=c => tracks(c.editor))
     | Tutorial(m) =>
       tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
@@ -97,7 +93,7 @@ module Model = {
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
   let active_cell = model =>
-    Option.bind(cell_stack(model), ~f=s => List.hd(s.ids));
+    Option.bind(code_slide(model), ~f=c => List.hd(c.stack.ids));
   let editor_key = model => {
     let key = slide_key(model);
     /* The requested copy may still be waiting for refresh. */

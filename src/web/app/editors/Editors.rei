@@ -11,6 +11,7 @@ module Model: {
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
   let mode_string: t => string;
+  let code_slide: t => option(ScratchMode.Scratchpad.code);
   let open_editors:
     t =>
     option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
