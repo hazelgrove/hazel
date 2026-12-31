@@ -358,6 +358,7 @@ let presented = (info_map, ci) => {
         )
       | None => shown
       }
+    /* Borrowing is exclusive to unmarked patterns. Preserve every other reading and any local error. */
     | shown => shown
     }
   };

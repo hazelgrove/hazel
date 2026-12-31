@@ -12,6 +12,7 @@ let coverage_site = info =>
     | Mod(item) =>
       Option.value_map(Mod.binder(item), ~default=`Whole, ~f=binder)
     | Exp({ term: Match(_), _ }) => `Header
+    /* Only these forms identify a smaller repair site. Without one the mark belongs to its owner. */
     | _ => `Whole
     };
   | _ => `Whole
@@ -22,7 +23,9 @@ let binder_mark = (~info_map, id) =>
   Option.bind(Statics.Map.parent_ci_of(info_map, id), ~f=owner =>
     switch (coverage_site(owner)) {
     | `Binder(binder, mark) when Id.equal(id, binder) => Some(mark)
-    | _ => None
+    | `Binder(_)
+    | `Header
+    | `Whole => None
     }
   );
 
@@ -170,27 +173,25 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 type target = (Id.t, option(Measured.measurement));
 let target =
     (~coverage, ~info_map, ~measured: Measured.t, id): option(target) =>
-  Option.map(located(~info_map, ~measured, id), ~f=shown =>
-    if (coverage && Id.equal(id, shown)) {
-      switch (Option.map(Statics.Map.lookup(id, info_map), ~f=coverage_site)) {
-      | Some(`Binder(p, _))
-          when Option.is_some(Measured.find_opt_by_id(p, measured)) => (
-          p,
-          None,
-        )
-      | Some(`Header) => (
-          id,
-          Id.Map.find(measured.tiles, id)
-          |> Option.bind(~f=shards =>
-               List.Assoc.find(shards, 0, ~equal=Int.equal)
-             ),
-        )
-      | _ => (shown, None)
-      };
-    } else {
-      (shown, None);
-    }
-  );
+  switch (
+    coverage
+      ? Option.map(Statics.Map.lookup(id, info_map), ~f=coverage_site) : None
+  ) {
+  /* A shorthand definition has a generated Fun but a visible parameter. */
+  | Some(`Binder(p, _))
+      when Option.is_some(Measured.find_opt_by_id(p, measured)) =>
+    Some((p, None))
+  | Some(`Header) when Option.is_some(Measured.find_opt_by_id(id, measured)) =>
+    let keyword =
+      Id.Map.find(measured.tiles, id)
+      |> Option.bind(~f=shards =>
+           List.Assoc.find(shards, 0, ~equal=Int.equal)
+         );
+    Some((id, keyword));
+  | Some(`Binder(_) | `Header | `Whole)
+  | None =>
+    Option.map(located(~info_map, ~measured, id), ~f=shown => (shown, None))
+  };
 
 /* The terms whose syntax draws the marks on ids, each once. */
 let targets = (~coverage=true, ~info_map, ~measured, ids) =>

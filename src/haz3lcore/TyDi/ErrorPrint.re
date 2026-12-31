@@ -651,6 +651,7 @@ let module_syntax_error = token =>
 let inexhaustive = (what, example: Any.t) =>
   switch (example) {
   | Exp(_) => "No pattern matches the value "
+  /* Only runtime failures carry expressions. All other witnesses are missing patterns. */
   | _ => what ++ " is inexhaustive. An example of a missing pattern is "
   };
 

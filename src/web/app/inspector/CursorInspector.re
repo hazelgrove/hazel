@@ -1361,6 +1361,7 @@ let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
       )
       @ [text(". "), ...inexhaustive_view(~globals, "Pattern", example)],
     )
+  /* Only the singleton borrowed mark changes presentation. All local marks use the pattern diagnostics. */
   | _ =>
     pat_marks_err_view(
       ~globals,

@@ -946,6 +946,7 @@ let is_syntax_error_cases = [
           ("type 123 = Int in 1", Language.Mark.BadToken("123")),
           ("type A B = Int in 1", IsMulti),
           ("type T(1) = Int in 1", TPatNotAVar(NotAParameter)),
+          ("type T(a b) = Int in 0", TPatNotAVar(NotAParameter)),
           ("typfun 1 -> 2", TPatNotAVar(NotAParameter)),
           ("typfun a b -> 2", TPatNotAVar(NotAParameter)),
         ],
@@ -956,6 +957,7 @@ let is_syntax_error_cases = [
             List.filter(problems, ~f=(p: ProblemCollection.problem) =>
               switch (p.source) {
               | FromInfo(Language.Info.InfoTPat(_)) => true
+              /* Only type pattern info can carry the binder diagnostic. Other sources cannot carry a binder mark. */
               | _ => false
               }
             );
@@ -971,7 +973,8 @@ let is_syntax_error_cases = [
                   expected,
                   ~equal=Test_Statics_Prelude.equal_mark,
                 )
-              | _ => false
+              | Structural(_)
+              | FromProjector(_) => false
               }
             ),
           );

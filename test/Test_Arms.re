@@ -672,6 +672,7 @@ let missing_pattern = src => {
     List.map(drawn, ~f=id =>
       switch (Id.Map.find_exn(info_map, id)) {
       | InfoPat(_) as info => ErrorPrint.term_string_of(info)
+      /* No other sort can be the pattern the user should edit. */
       | _ => "not a pattern"
       }
     );
@@ -725,6 +726,7 @@ let missing_case = () => {
           Some("0 0 4 1"),
           List.Assoc.find(svg.attributes, ~equal=String.equal, "viewBox"),
         );
+      /* Any other shape lacks the unique element whose geometry we check. */
       | _ => fail("expected one case header")
       };
       check(int, "no arms", 0, count(".errors path.child-line"));
@@ -737,7 +739,13 @@ let tests = (
   [
     test_case("incomplete bindings", `Quick, () =>
       List.iter(
-        ["fun true -> 1", "let true = true in 1", "{let true = true}"],
+        [
+          "fun true -> 1",
+          "let true = true in 1",
+          "{let true = true}",
+          "let f(true) = 1 in f",
+          "{let f(true) = 1}",
+        ],
         ~f=missing_pattern,
       )
     ),

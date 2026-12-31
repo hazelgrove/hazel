@@ -70,6 +70,8 @@ class ModuleDiagnostics(unittest.TestCase):
             ('function', 'fun true -> 1', 'true', None),
             ('binding', 'let true = false in 1', 'true', None),
             ('module_binding', '{let true = false}', 'true', None),
+            ('shorthand', 'let f(true) = 1 in f', 'true', None),
+            ('module_shorthand', '{let f(true) = 1}', 'true', None),
             ('case', 'case true | true => 1 end', 'case', None),
         ]
         for name, source, token, _ in CASES + coverage:

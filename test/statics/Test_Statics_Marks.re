@@ -329,10 +329,16 @@ let token_case = {
   };
   /* The ordinary binder generator separates its parameters with commas. */
   let gap = {
-    let+ body = full;
+    let+ (alias, body) = pair(bool, full);
     let tp =
       G.TPat.multi_hole([TPat(G.TPat.var("a")), TPat(G.TPat.var("b"))]);
-    G.Exp.typ_fun(tp, body, None);
+    alias
+      ? G.Exp.ty_alias(
+          G.TPat.param(G.TPat.var("T"), [tp]),
+          G.Typ.int(),
+          body,
+        )
+      : G.Exp.typ_fun(tp, body, None);
   };
   let+ (token, e) =
     oneof_weighted([
@@ -386,19 +392,25 @@ let empty = (term: Any.t) =>
   | _ => false
   };
 
-/* Whether `mark` says that `token`, read as the invalid `term`, is none. */
+/* A parameter list and parentheses can stand between an alias name
+   and its declaration. Follow only their head, never a parameter. */
+let rec alias_name = (infos, id) =>
+  switch (Statics.Map.parent_term_of(infos, id)) {
+  | Some(
+      Exp({ term: TyAlias(_), _ }) | Mod({ term: ModType(_), _ }) |
+      Sig({ term: SigType(_), _ }),
+    ) =>
+    true
+  | Some(TPat({ term: Parens(head) | Param(head, _), _ } as tp)) =>
+    Id.equal(TPat.rep_id(head), id) && alias_name(infos, TPat.rep_id(tp))
+  /* Only a type declaration can introduce an alias. */
+  | _ => false
+  };
+
 let names_token = (infos, id, term: Any.t, token, mark: Mark.t) =>
   switch (term, mark) {
-  | (TPat(_), TPatNotAVar(NotAParameter)) =>
-    /* An alias name cannot be diagnosed as a parameter. */
-    switch (Statics.Map.parent_term_of(infos, id)) {
-    | Some(
-        Exp({ term: TyAlias(_), _ }) | Mod({ term: ModType(_), _ }) |
-        Sig({ term: SigType(_), _ }),
-      ) =>
-      false
-    | _ => true
-    }
+  | (TPat(_), _) when !alias_name(infos, id) =>
+    equal_mark(mark, TPatNotAVar(NotAParameter))
   /* Other sorts name the token. */
   | _ => equal_mark(mark, BadToken(token))
   };
@@ -422,13 +434,40 @@ let binder_gap = (parsed: Haz3lcore.MakeTerm.t, id, term: Any.t) =>
   | _ => false
   };
 
+/* Each parameter remains addressable even when the list owns its commas. */
+let parameters_keep_their_ids = (parsed: Haz3lcore.MakeTerm.t) =>
+  Id.Map.for_all(parsed.terms, ~f=term =>
+    switch (term) {
+    | TPat({ term: Param(_, params), _ }) =>
+      List.for_all(
+        params,
+        ~f=p => {
+          let id = TPat.rep_id(p);
+          Option.exists(Id.Map.find(parsed.terms, id), ~f=tm =>
+            Id.equal(id, Any.rep_id(tm))
+          )
+          || QCheck.Test.fail_report("parameters_keep_their_ids");
+        },
+      )
+    /* Only a parameter list can take over a parameter's id. */
+    | _ => true
+    }
+  );
+
 /* Each invalid name or binder gap has a syntax error of its own. */
 let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, infos) =>
   Id.Map.for_alli(parsed.terms, ~f=(~key as id, ~data as term) =>
     switch (invalid(term)) {
     | None =>
       !binder_gap(parsed, id, term)
-      || Option.exists(Id.Map.find(infos, id), ~f=Info.is_syntax_error)
+      || Option.exists(Id.Map.find(infos, id), ~f=info =>
+           Info.is_syntax_error(info)
+           && List.mem(
+                Info.marks_of(info),
+                alias_name(infos, id) ? IsMulti : TPatNotAVar(NotAParameter),
+                ~equal=equal_mark,
+              )
+         )
       || wrong_or_missing("tpat", "gap")
     | Some((sort, token)) =>
       Option.exists(Id.Map.find(infos, id), ~f=info =>
@@ -500,6 +539,7 @@ let token_marks = {
       );
       let infos = statics_unchecked(parsed.term);
       no_token_is_lost(parsed, token, replaced)
+      && parameters_keep_their_ids(parsed)
       && every_invalid_name_has_an_error(parsed, infos);
     },
   );
