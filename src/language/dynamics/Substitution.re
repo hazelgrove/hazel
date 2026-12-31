@@ -23,8 +23,10 @@ let brought_in =
   let init =
     FreeVars.Names.fold(
       (y, acc) => {
-        let z = FreeVars.root(env,y);
-        not_skipped(y) && !String.equal(y,z) ? FreeVars.Names.add(z, acc) : acc},
+        let z = FreeVars.root(env, y);
+        not_skipped(y) && !String.equal(y, z)
+          ? FreeVars.Names.add(z, acc) : acc;
+      },
       names.roots,
       init,
     );
@@ -42,69 +44,20 @@ let brought_in =
 };
 
 /* Whether `exp` contains any closure or fixpoint carrying an environment. */
-let has_closure = (exp: Exp.t): bool => {
-  let found = ref(false);
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (cont, e) =>
-          found^
-            ? e
-            : (
-              switch (e.term) {
-              | Closure(_)
-              | FixF(_, _, Some(_)) =>
-                found := true;
-                e;
-              | Var(_)
-              | Fun(_)
-              | FixF(_, _, None)
-              | Let(_)
-              | Match(_)
-              | Theorem(_)
-              | Forall(_)
-              | Invalid(_)
-              | EmptyHole
-              | MultiHole(_)
-              | DynamicErrorHole(_)
-              | Deferral(_)
-              | Atom(_)
-              | DrvQuote(_)
-              | ListLit(_)
-              | Constructor(_)
-              | TypFun(_)
-              | Tuple(_)
-              | TupleExtension(_)
-              | LabelLit(_)
-              | Dot(_)
-              | TyAlias(_)
-              | Use(_)
-              | Ap(_)
-              | TypAp(_)
-              | DeferredAp(_)
-              | If(_)
-              | Seq(_)
-              | Test(_)
-              | HintedTest(_)
-              | Filter(_)
-              | Parens(_)
-              | Projector(_)
-              | Cons(_)
-              | ListConcat(_)
-              | UnOp(_)
-              | BinOp(_)
-              | BuiltinFun(_)
-              | Asc(_)
-              | LivelitName(_)
-              | Undefined
-              | Module(_)
-              | ModuleExp(_) => cont(e)
-              }
-            ),
+let has_closure = exp =>
+  Option.is_some(
+    Exp.find_subterm(
+      ~f=
+        e =>
+          switch (e.term) {
+          | Closure(_)
+          | FixF(_, _, Some(_)) => true
+          /* No other form carries an environment. */
+          | _ => false
+          },
       exp,
-    );
-  found^;
-};
+    ),
+  );
 
 /* The derivation terms that `drv` quotes by name, put in place of the names,
  * for the evaluator (in Transition) and the stepper alike. A name that the
@@ -174,7 +127,10 @@ let with_renamer =
       ref(
         FreeVars.Names.union(
           FreeVars.all(beneath),
-          FreeVars.Names.union(inserted, FreeVars.Names.of_list(bound @ FreeVars.members(beneath))),
+          FreeVars.Names.union(
+            inserted,
+            FreeVars.Names.of_list(bound @ FreeVars.members(beneath)),
+          ),
         ),
       );
     let widened = ref(danger);
@@ -198,17 +154,11 @@ let with_renamer =
    (mirroring `Statics.re`'s `fn_vars` check, looking through casts/wrappers
    that printing can hide). When so, `p` must also avoid names free in `def`
    so printing and re-parsing cannot capture a free variable inside `def`. */
-let rec unasc = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Asc(e, _)
-  | Parens(e)
-  | Projector(_, e) => unasc(e)
-  /* Any other form is its own head for function-shape detection. */
-  | _ => e
-  };
-
 let may_recurse = (p: Pat.t, def: Exp.t): bool =>
-  switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(unasc(def))) {
+  switch (
+    Pat.get_num_of_vars(p),
+    Exp.get_num_of_functions(Exp.strip_value_wrappers(def)),
+  ) {
   | (Some(nv), Some(nf)) => nv != 0 && nv == nf
   | (Some(_), None)
   | (None, Some(_))
@@ -271,7 +221,7 @@ let rec go =
             /* Normalising each value once and caching it avoids exponential
                blowup on chains of closures. */
             let ready = normalize_value(memo, normalized, value);
-            Exp.replace_all_ids(ready)
+            Exp.replace_all_ids(ready);
           | None => e
           }
 
@@ -320,7 +270,7 @@ let rec go =
           |> rewrap;
         /* A module name scopes over the body alone. */
         | ModuleExp(mp, def, body) =>
-          let (mp, def) = SugaredLet.desugar_module(mp,def);
+          let (mp, def) = SugaredLet.desugar_module(mp, def);
           let bound = Option.to_list(MPat.name(mp));
           let ((env', mp'), danger') =
             with_renamer(
@@ -478,79 +428,81 @@ and go_mod_items =
       },
     );
   };
-  let rec walk = (env, danger, acc, items: list(Mod.t), suffixes) =>
-    switch (items, suffixes) {
-    | ([item, ...rest], [after, ...rest_suffixes]) =>
-      let (env', danger', item') =
-        switch (SugaredLet.desugar_item(item).term) {
-        | ModLet(p, e)
-        | ModRenamed(_, p, e) =>
-          binding(~may_rec=true, env, danger, item, p, e, after, (p, e) =>
-            ModLet(p, e)
-          )
-        | ModuleMod(mp, e) =>
-          let (_, mp') =
-            in_mpat(memo, normalized, ~danger, ~rename=x => x, env, mp);
-          binding(
-            ~may_rec=false,
-            env,
-            danger,
-            item,
-            MPat.to_pat(mp),
-            e,
-            after,
-            (_, e) =>
-            ModuleMod(mp', e)
-          );
-        | ModVal(x, e) => (
-            env,
-            danger,
-            {
-              ...item,
-              term: (
-                ModVal(x, go(memo, normalized, ~danger, env, e)): Mod.term
-              ),
-            },
-          )
-        | ModExp(e) => (
-            env,
-            danger,
-            {
-              ...item,
-              term: (
-                ModExp(go(memo, normalized, ~danger, env, e)): Mod.term
-              ),
-            },
-          )
-        | ModType(tp, ty) => (
-            env,
-            danger,
-            {
-              ...item,
-              term: (
-                ModType(tp, in_typ(memo, normalized, ~danger, env, ty)): Mod.term
-              ),
-            },
-          )
-        | MultiHole(_) => (
-            env,
-            danger,
-            TermBase.Mod.map_term(
-              ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env, e),
-              ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env, t),
-              ~f_rul=(_cont, r) => in_rul(memo, normalized, ~danger, env, r),
+  let (_, items) =
+    List.fold_map(
+      List.zip_exn(items, suffixes),
+      ~init=(env, danger),
+      ~f=((env, danger), (item, after)) => {
+        let (env', danger', item') =
+          switch (SugaredLet.desugar_item(item).term) {
+          | ModLet(p, e)
+          | ModRenamed(_, p, e) =>
+            binding(~may_rec=true, env, danger, item, p, e, after, (p, e) =>
+              ModLet(p, e)
+            )
+          | ModuleMod(mp, e) =>
+            let (_, mp') =
+              in_mpat(memo, normalized, ~danger, ~rename=x => x, env, mp);
+            binding(
+              ~may_rec=false,
+              env,
+              danger,
               item,
-            ),
-          )
-        | Invalid(_)
-        | EmptyHole => (env, danger, item)
-        };
-      walk(env', danger', [item', ...acc], rest, rest_suffixes);
-    | ([], [])
-    | ([_, ..._], [])
-    | ([], [_, ..._]) => List.rev(acc)
-    };
-  walk(env, danger, [], items, suffixes);
+              MPat.to_pat(mp),
+              e,
+              after,
+              (_, e) =>
+              ModuleMod(mp', e)
+            );
+          | ModVal(x, e) => (
+              env,
+              danger,
+              {
+                ...item,
+                term: (
+                  ModVal(x, go(memo, normalized, ~danger, env, e)): Mod.term
+                ),
+              },
+            )
+          | ModExp(e) => (
+              env,
+              danger,
+              {
+                ...item,
+                term: (
+                  ModExp(go(memo, normalized, ~danger, env, e)): Mod.term
+                ),
+              },
+            )
+          | ModType(tp, ty) => (
+              env,
+              danger,
+              {
+                ...item,
+                term: (
+                  ModType(tp, in_typ(memo, normalized, ~danger, env, ty)): Mod.term
+                ),
+              },
+            )
+          | MultiHole(_) => (
+              env,
+              danger,
+              TermBase.Mod.map_term(
+                ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env, e),
+                ~f_typ=
+                  (_cont, t) => in_typ(memo, normalized, ~danger, env, t),
+                ~f_rul=
+                  (_cont, r) => in_rul(memo, normalized, ~danger, env, r),
+                item,
+              ),
+            )
+          | Invalid(_)
+          | EmptyHole => (env, danger, item)
+          };
+        ((env', danger'), item');
+      },
+    );
+  items;
 }
 
 /* The environment for a scope whose free names are `beneath`, `p` with each
@@ -640,31 +592,12 @@ and in_pat_nonbinding =
       p: Pat.t,
     )
     : Pat.t =>
-  switch (p.term) {
-  | Var(_)
-  | Atom(_)
-  | Wild
-  | Invalid(_)
-  | EmptyHole
-  | Constructor(_, _)
-  | LabelLit(_) => p
-  | TypeParams(_)
-  | Qualified(_)
-  | MultiHole(_)
-  | Parens(_)
-  | Projector(_)
-  | Tuple(_)
-  | ListLit(_)
-  | Cons(_)
-  | Ap(_)
-  | Asc(_) =>
-    Pat.map_term(
-      ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env_outer, e),
-      ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env_outer, t),
-      ~f_rul=(_cont, r) => in_rul(memo, normalized, ~danger, env_outer, r),
-      p,
-    )
-  }
+  Pat.map_term(
+    ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env_outer, e),
+    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env_outer, t),
+    ~f_rul=(_cont, r) => in_rul(memo, normalized, ~danger, env_outer, r),
+    p,
+  )
 
 and in_pat =
     (
@@ -834,19 +767,27 @@ and start =
       switch (paths) {
       | [] => go(memo, normalized, ~danger, env, exp)
       | [(x, members), ...rest] =>
-        let y = FreeVars.root(env,x);
+        let y = FreeVars.root(env, x);
         if (List.mem(members, y, ~equal=String.equal)) {
-          let avoid = FreeVars.members(names) @ FreeVars.Names.elements(FreeVars.Names.union(FreeVars.all(names),danger));
-          let fresh = Var.free_name(Var.next_name(x),avoid);
-          let inner = Environment.extend(env,(x,Exp.fresh(Var(fresh))));
+          let avoid =
+            FreeVars.members(names)
+            @ FreeVars.Names.elements(
+                FreeVars.Names.union(FreeVars.all(names), danger),
+              );
+          let fresh = Var.free_name(Var.next_name(x), avoid);
+          let inner = Environment.extend(env, (x, Exp.fresh(Var(fresh))));
           IdTagged.FreshGrammar.(
-            Exp.module_exp(MPat.var(fresh),Exp.var(y),protect(inner,FreeVars.Names.add(fresh,danger),rest))
+            Exp.module_exp(
+              MPat.var(fresh),
+              Exp.var(y),
+              protect(inner, FreeVars.Names.add(fresh, danger), rest),
+            )
           );
         } else {
-          protect(env,danger,rest);
-        }
+          protect(env, danger, rest);
+        };
       };
-    protect(env,danger,names.paths);
+    protect(env, danger, names.paths);
   };
 };
 
@@ -873,7 +814,9 @@ let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
     let (mp, body) =
       if (List.mem(free, x, ~equal=String.equal)) {
         let names = FreeVars.exp(body);
-        let avoid = FreeVars.members(names) @ FreeVars.Names.elements(FreeVars.all(names));
+        let avoid =
+          FreeVars.members(names)
+          @ FreeVars.Names.elements(FreeVars.all(names));
         let renamed = Var.free_name(Var.next_name(x), free @ avoid);
         let env = Environment.of_list([(x, Exp.fresh(Var(renamed)))]);
         (

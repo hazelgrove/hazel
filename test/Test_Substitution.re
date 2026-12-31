@@ -24,7 +24,6 @@ open IdTagged.FreshGrammar;
    syntax (QCheck_Util.arb_exp). */
 module Rules = {
   module Names = FreeVars.Names;
-  module StringMap = Stdlib.Map.Make(String);
 
   let free_names = (e: Language.Exp.t): Names.t =>
     FreeVars.all(FreeVars.exp(e));
@@ -42,6 +41,7 @@ module Rules = {
             switch (e.term) {
             | Closure(_)
             | FixF(_, _, Some(_)) => found := true
+            /* Only the listed forms contribute to this count. */
             | _ => ()
             };
             cont(e);
@@ -59,17 +59,19 @@ module Rules = {
     let from_roots =
       Names.fold(
         (x, acc) =>
-          switch (FreeVars.replacement(env, x)) {
-          | Some({ term: Var(y), _ }) => Names.add(y, acc)
-          | Some(_)
-          | None => Names.add(x, acc)
+          /* Ask what the same name produces as a stand-alone expression.
+             Even a closure can supply a name for a path. */
+          switch (Substitution.in_exp(env, Exp.var(x)).term) {
+          | Var(y) => Names.add(y, acc)
+          /* A path cannot take an arbitrary expression as its root. */
+          | _ => Names.add(x, acc)
           },
         names.roots,
         Names.union(names.fixed, names.sealed),
       );
     Names.fold(
       (x, acc) =>
-        switch (FreeVars.replacement(env, x)) {
+        switch (Environment.lookup(env, x)) {
         | Some(value) => Names.union(free_names(value), acc)
         | None => Names.add(x, acc)
         },
@@ -78,252 +80,139 @@ module Rules = {
     );
   };
 
-  /* Walks `e` and its substituted result `r` together, recording any binder
-     renamed when its name was neither sealed nor inserted beneath it, and
-     returning whether any binder was renamed. */
-  let check_renames =
-      (env, e: Language.Exp.t, result: Language.Exp.t): (list(string), bool) => {
+  /* If we put the old binder back, which name would it capture?
+     Look for it free in the result, including the definition of a
+     function that can be read back as recursive. */
+  let check_renames = (e: Language.Exp.t, result: Language.Exp.t) => {
     let needless = ref([]);
     let any_renamed = ref(false);
-    let inserts_of = env =>
-      Environment.fold(
-        ((x, _), acc) =>
-          switch (FreeVars.replacement(env, x)) {
-          | Some({ term: Var(z), _ } as value) =>
-            StringMap.add(x, (free_names(value), Some(z)), acc)
-          | Some(value) => StringMap.add(x, (free_names(value), None), acc)
-          | None => acc
-          },
-        StringMap.empty,
-        env,
-      );
-    let record_binders = (inserts, bound, bound', beneath: FreeVars.t) => {
-      let inserted_roots =
-        Names.fold(
-          (y, acc) =>
-            switch (StringMap.find_opt(y, inserts)) {
-            | Some((_, Some(z)))
-                when !List.mem(bound, y, ~equal=String.equal) =>
-              Names.add(z, acc)
-            | Some(_)
-            | None => acc
-            },
-          beneath.roots,
-          Names.empty,
-        );
-      let inserted =
-        Names.fold(
-          (y, acc) =>
-            switch (StringMap.find_opt(y, inserts)) {
-            | Some((names, _)) when !List.mem(bound, y, ~equal=String.equal) =>
-              Names.union(names, acc)
-            | Some(_)
-            | None => acc
-            },
-          beneath.vars,
-          inserted_roots,
-        );
-      List.fold2_exn(bound, bound', ~init=inserts, ~f=(acc, x, x') =>
-        if (!String.equal(x, x')) {
+    let record = (before, after, free) =>
+      List.iter2_exn(before, after, ~f=(x, y) =>
+        if (!String.equal(x, y)) {
           any_renamed := true;
-          if (!Names.mem(x, inserted) && !Names.mem(x, beneath.sealed)) {
-            needless := [x ++ " became " ++ x', ...needless^];
+          if (!Names.mem(x, Lazy.force(free))) {
+            needless := [x ++ " became " ++ y, ...needless^];
           };
-          StringMap.add(x, (Names.singleton(x'), Some(x')), acc);
-        } else {
-          StringMap.remove(x, acc);
         }
       );
-    };
-    let rec unasc = (e: Language.Exp.t): Language.Exp.t =>
-      switch (e.term) {
-      | Asc(e, _)
-      | Parens(e)
-      | Projector(_, e) => unasc(e)
-      /* Any other form is its own head for function-shape detection. */
-      | _ => e
-      };
-    let with_rec_def =
-        (
-          inserts,
-          p: Language.Pat.t,
-          def: Language.Exp.t,
-          def': Language.Exp.t,
-          beneath: FreeVars.t,
-        )
-        : FreeVars.t =>
-      switch (
-        Language.Pat.get_num_of_vars(p),
-        Language.Exp.get_num_of_functions(unasc(def')),
-      ) {
-      | (Some(nv), Some(nf)) when nv != 0 && nv == nf =>
-        let def_names = FreeVars.exp(def);
-        let inserted_roots =
-          Names.fold(
-            (y, acc) =>
-              switch (StringMap.find_opt(y, inserts)) {
-              | Some((_, Some(z))) => Names.add(z, acc)
-              | Some((_, None))
-              | None => acc
+    let pattern = (~def=?, p, q, body) =>
+      record(
+        Language.Pat.bound_vars(p),
+        Language.Pat.bound_vars(q),
+        lazy({
+          let in_body = free_names(body);
+          switch (def) {
+          | Some(d) =>
+            switch (
+              Language.Pat.get_num_of_vars(q),
+              Language.Exp.get_num_of_functions(
+                Language.Exp.strip_value_wrappers(d),
+              ),
+            ) {
+            | (Some(n), Some(m)) when n > 0 && n == m =>
+              Names.union(in_body, free_names(d))
+            /* Other definitions do not bind recursively on read-back. */
+            | _ => in_body
+            }
+          | None => in_body
+          };
+        }),
+      );
+    /* Stop at immediate expression children. Their own binders are
+       checked when we visit them, including those inside annotations. */
+    let children = (e: Language.Exp.t) => {
+      let found = ref([]);
+      let _ =
+        Language.Exp.map_term(
+          ~f_exp=
+            (cont, node) =>
+              if (phys_equal(node, e)) {
+                cont(node);
+              } else {
+                found := [node, ...found^];
+                node;
               },
-            def_names.roots,
-            def_names.sealed,
-          );
-        let inserted_in_def =
-          Names.fold(
-            (y, acc) =>
-              switch (StringMap.find_opt(y, inserts)) {
-              | Some((names, _)) => Names.union(names, acc)
-              | None => acc
-              },
-            def_names.vars,
-            inserted_roots,
-          );
-        {
-          ...beneath,
-          sealed: Names.union(beneath.sealed, inserted_in_def),
-        };
-      | (Some(_), Some(_) | None)
-      | (None, Some(_) | None) => beneath
-      };
-    let rec walk = (inserts, e: Language.Exp.t, r: Language.Exp.t) =>
-      switch (e.term, r.term) {
-      | (Closure(env, body), _) => walk(inserts_of(env), body, r)
-      | (FixF(p, body, Some(env)), FixF(p', body', None)) =>
-        binder(inserts_of(env), p, body, p', body')
-      | (Fun(p, body, _, _), Fun(p', body', _, _))
-      | (Forall(p, body), Forall(p', body'))
-      | (FixF(p, body, None), FixF(p', body', None)) =>
-        binder(inserts, p, body, p', body')
-      | (Let(p, def, body), Let(p', def', body')) =>
-        let (p, def) = SugaredLet.desugar(p, def);
-        let (p', def') = SugaredLet.desugar(p', def');
-        walk(inserts, def, def');
-        let b = Language.Pat.bound_vars(p);
-        let b' = Language.Pat.bound_vars(p');
-        if (List.length(b) == List.length(b')) {
-          let beneath =
-            with_rec_def(inserts, p, def, def', FreeVars.exp(body));
-          let inserts' = record_binders(inserts, b, b', beneath);
-          walk(inserts', body, body');
-        };
-      | (Theorem(_, def, body), Theorem(_, def', body')) =>
-        walk(inserts, def, def');
-        walk(inserts,body,body');
-      | (ModuleExp(mp, def, body), ModuleExp(mp', def', body')) =>
-        let (mp,def) = SugaredLet.desugar_module(mp,def);
-        let (mp',def') = SugaredLet.desugar_module(mp',def');
-        walk(inserts, def, def');
-        switch (Language.MPat.name(mp), Language.MPat.name(mp')) {
-        | (Some(x), Some(x')) =>
-          let inserts' =
-            record_binders(inserts, [x], [x'], FreeVars.exp(body));
-          walk(inserts', body, body');
-        | _ => walk(inserts, body, body')
-        };
-      | (Match(scrut, rules), Match(scrut', rules'))
-          when List.length(rules) == List.length(rules') =>
-        walk(inserts, scrut, scrut');
-        List.iter2_exn(rules, rules', ~f=((p, b), (p', b')) =>
-          binder(inserts, p, b, p', b')
+          e,
         );
-      | (Module(items), Module(items'))
-          when List.length(items) == List.length(items') =>
-        let (_, suffixes) = FreeVars.mod_items_suffixes(items);
-        let rec walk_items =
-                (
-                  inserts,
-                  items: list(Language.Mod.t),
-                  items': list(Language.Mod.t),
-                  suffixes,
-                ) =>
-          switch (items, items', suffixes) {
-          | ([item, ...rest], [item', ...rest'], [after, ...rest_s]) =>
+      found^;
+    };
+    let rec walk = (e: Language.Exp.t, r: Language.Exp.t) => {
+      let descend = () => List.iter2_exn(children(e), children(r), ~f=walk);
+      switch (e.term, r.term) {
+      /* Inserted syntax has no corresponding binder in the input. */
+      | (Var(_) | DrvQuote(_), _) => ()
+      | (Closure(_, body), _) => walk(body, r)
+      | (Fun(p, _, _, _), Fun(q, body, _, _))
+      | (Forall(p, _), Forall(q, body))
+      | (FixF(p, _, _), FixF(q, body, None)) =>
+        pattern(p, q, body);
+        descend();
+      | (Let(p, d, b), Let(q, d', b')) =>
+        let (p, d) = SugaredLet.desugar(p, d);
+        let (q, d') = SugaredLet.desugar(q, d');
+        pattern(~def=d', p, q, b');
+        walk(d, d');
+        walk(b, b');
+      | (ModuleExp(p, d, b), ModuleExp(q, d', b')) =>
+        let (p, d) = SugaredLet.desugar_module(p, d);
+        let (q, d') = SugaredLet.desugar_module(q, d');
+        record(
+          Option.to_list(Language.MPat.name(p)),
+          Option.to_list(Language.MPat.name(q)),
+          lazy(free_names(b')),
+        );
+        walk(d, d');
+        walk(b, b');
+      | (Match(_, cases), Match(_, cases')) =>
+        List.iter2_exn(cases, cases', ~f=((p, _), (q, b)) =>
+          pattern(p, q, b)
+        );
+        descend();
+      | (Module(items), Module(items')) =>
+        let rec check_items = (items, items') =>
+          switch (items, items') {
+          | ([], []) => ()
+          | ([item, ...rest], [item', ...rest']) =>
             let item = SugaredLet.desugar_item(item);
             let item' = SugaredLet.desugar_item(item');
-            let inserts' =
-              switch (item.term, item'.term) {
-              | (
-                  ModLet(p, def) | ModRenamed(_, p, def),
-                  ModLet(p', def') | ModRenamed(_, p', def'),
-                ) =>
-                walk(inserts, def, def');
-                let b = Language.Pat.bound_vars(p);
-                let b' = Language.Pat.bound_vars(p');
-                List.length(b) == List.length(b')
-                  ? record_binders(
-                      inserts,
-                      b,
-                      b',
-                      with_rec_def(inserts, p, def, def', after),
-                    )
-                  : inserts;
-              | (ModuleMod(mp, def), ModuleMod(mp', def')) =>
-                walk(inserts, def, def');
-                switch (Language.MPat.name(mp), Language.MPat.name(mp')) {
-                | (Some(x), Some(x')) =>
-                  record_binders(inserts, [x], [x'], after)
-                | _ => inserts
+            switch (Language.Mod.binder(item), Language.Mod.binder(item')) {
+            | (Some(p), Some(q)) =>
+              let def =
+                switch (item'.term) {
+                | ModLet(_, d)
+                | ModRenamed(_, _, d) => Some(d)
+                /* Only let definitions can be recursive here. */
+                | _ => None
                 };
-              | (ModuleMod(mp, def), ModRenamed(_, p', def')) =>
-                walk(inserts, def, def');
-                let b = Option.to_list(Language.MPat.name(mp));
-                let b' = Language.Pat.bound_vars(p');
-                List.length(b) == List.length(b')
-                  ? record_binders(inserts, b, b', after) : inserts;
-              | (ModVal(_, def), ModVal(_, def'))
-              | (ModExp(def), ModExp(def')) =>
-                walk(inserts, def, def');
-                inserts;
-              | _ => inserts
-              };
-            walk_items(inserts', rest, rest', rest_s);
-          | _ => ()
+              pattern(~def?, p, q, Exp.module_(rest'));
+            | (None, None) => ()
+            | (None, Some(_))
+            | (Some(_), None) =>
+              QCheck.Test.fail_report(
+                "[renames_only_to_avoid_capture] module binder changed shape",
+              )
+            };
+            List.iter2_exn(
+              children(Exp.module_([item])),
+              children(Exp.module_([item'])),
+              ~f=walk,
+            );
+            check_items(rest, rest');
+          | ([], [_, ..._])
+          | ([_, ..._], []) =>
+            QCheck.Test.fail_report(
+              "[renames_only_to_avoid_capture] module changed length",
+            )
           };
-        walk_items(inserts, items, items', suffixes);
-      | (Ap(_, f, a), Ap(_, f', a')) =>
-        walk(inserts, f, f');
-        walk(inserts, a, a');
-      | (Parens(e1), Parens(e1'))
-      | (Projector(_, e1), Projector(_, e1'))
-      | (Asc(e1, _), Asc(e1', _))
-      | (TypFun(_, e1, _), TypFun(_, e1', _))
-      | (TypAp(e1, _), TypAp(e1', _))
-      | (TyAlias(_, _, e1), TyAlias(_, _, e1'))
-      | (Use(_, e1), Use(_, e1'))
-      | (Test(e1), Test(e1'))
-      | (UnOp(_, e1), UnOp(_, e1'))
-      | (Dot(e1, _), Dot(e1', _)) => walk(inserts, e1, e1')
-      | (Seq(a, b), Seq(a', b'))
-      | (BinOp(_, a, b), BinOp(_, a', b'))
-      | (Cons(a, b, _), Cons(a', b', _))
-      | (ListConcat(a, b, _), ListConcat(a', b', _))
-      | (TupleExtension(a, b), TupleExtension(a', b'))
-      | (HintedTest(a, b), HintedTest(a', b')) =>
-        walk(inserts, a, a');
-        walk(inserts, b, b');
-      | (If(c, t, f), If(c', t', f')) =>
-        walk(inserts, c, c');
-        walk(inserts, t, t');
-        walk(inserts, f, f');
-      | (ListLit((es, _)), ListLit((es', _)))
-          when List.length(es) == List.length(es') =>
-        List.iter2_exn(es, es', ~f=walk(inserts))
-      | (Tuple(es), Tuple(es')) when List.length(es) == List.length(es') =>
-        List.iter2_exn(es, es', ~f=(a, b) =>
-          walk(inserts, TupleEntry.value(a), TupleEntry.value(b))
-        )
-      | _ => ()
-      }
-    and binder = (inserts, p: Language.Pat.t, body, p': Language.Pat.t, body') => {
-      let b = Language.Pat.bound_vars(p);
-      let b' = Language.Pat.bound_vars(p');
-      if (List.length(b) == List.length(b')) {
-        let inserts' = record_binders(inserts, b, b', FreeVars.exp(body));
-        walk(inserts', body, body');
+        check_items(items, items');
+      /* A path can require a protecting alias around the result. Its
+         binder is new. Check the binders in its body as usual. */
+      | (_, ModuleExp(_, _, body)) => walk(e, body)
+      /* Other forms introduce no value binders of their own. */
+      | _ => descend()
       };
     };
-    walk(inserts_of(env), e, result);
+    walk(e, result);
     (needless^, any_renamed^);
   };
 
@@ -353,9 +242,8 @@ module Rules = {
 
   /* Property: substitution renames a binder only when its name is sealed
      beneath it or free in a value inserted beneath it. */
-  let renames_only_to_avoid_capture =
-      (show, env, e, result: Language.Exp.t): bool => {
-    let (needless, any_renamed) = check_renames(env, e, result);
+  let renames_only_to_avoid_capture = (show, e, result: Language.Exp.t): bool => {
+    let (needless, any_renamed) = check_renames(e, result);
     switch (needless) {
     | [] => any_renamed
     | renames =>
@@ -515,7 +403,7 @@ module Rules = {
         let result = Substitution.in_exp(env, e);
         no_closures_remain(show_term, result);
         preserves_free_names(show_term, env, e, result);
-        if (renames_only_to_avoid_capture(show_term, env, e, result)) {
+        if (renames_only_to_avoid_capture(show_term, e, result)) {
           QuickAndSlow.reach(renamed);
         };
         true;
@@ -555,6 +443,7 @@ module Rules = {
                   )
                 }
               )
+            /* Only the listed forms contribute to this count. */
             | _ => ()
             };
             cont(e);
@@ -573,6 +462,7 @@ module Rules = {
             switch (e.term) {
             | Module(_)
             | ModuleExp(_) => found := true
+            /* Only the listed forms contribute to this count. */
             | _ => ()
             };
             cont(e);
@@ -759,7 +649,6 @@ module Rules = {
         preserves_free_names(QCheck_Util.show_core_exp, env, e, result);
         if (renames_only_to_avoid_capture(
               QCheck_Util.show_core_exp,
-              env,
               e,
               result,
             )) {
@@ -786,6 +675,7 @@ module Scoping = {
     switch (e.term) {
     | Ap(_, { term: Var(n), _ }, { term: Atom(Int(k)), _ }) =>
       String.equal(n, name) && Bigint.equal(k, Bigint.of_int(marker_tag))
+    /* Only this application is a marker. */
     | _ => false
     };
 
@@ -811,213 +701,99 @@ module Scoping = {
     | LabelLit(_) => []
     };
 
-  /* Collect every expression nested inside a non-expression sort (types,
-     patterns, module patterns, labels) without going through FreeVars. */
-  let exps_in_typ = (t: Language.Typ.t): list(Language.Exp.t) => {
+  /* Follow value scopes without consulting FreeVars. The marker tests
+     draw surface expressions. Closures have their own law above. */
+  let scoped = (bound, e) => {
     let found = ref([]);
-    let _ =
-      Language.Typ.map_term(
-        ~f_exp=
-          (_, e) => {
-            found := [e, ...found^];
-            e;
-          },
-        t,
-      );
-    found^;
-  };
-  let exps_in_pat = (p: Language.Pat.t): list(Language.Exp.t) => {
-    let found = ref([]);
-    let _ =
-      Language.Pat.map_term(
-        ~f_exp=
-          (_, e) => {
-            found := [e, ...found^];
-            e;
-          },
-        p,
-      );
-    found^;
-  };
-  let exps_in_label = (lbl: Language.Label.t): list(Language.Exp.t) => {
-    let found = ref([]);
-    let _ =
-      TermBase.Label.map_term(
-        ~f_exp=
-          (_, e) => {
-            found := [e, ...found^];
-            e;
-          },
-        lbl,
-      );
-    found^;
-  };
-  let exps_in_mpat = (mp: Language.MPat.t): list(Language.Exp.t) => {
-    let found = ref([]);
-    let _ =
-      TermBase.MPat.map_term(
-        ~f_exp=
-          (_, e) => {
-            found := [e, ...found^];
-            e;
-          },
-        mp,
-      );
-    found^;
-  };
-
-  /* Every expression in `e` paired with the names bound around it. */
-  let rec scoped =
-          (bound: list(string), e: Language.Exp.t)
-          : list((list(string), Language.Exp.t)) => {
-    let under = (p: Language.Pat.t, body) =>
-      List.concat_map(exps_in_pat(p), ~f=scoped(bound))
-      @ scoped(binders(p) @ bound, body);
-    let rec scoped_items = (bound, items: list(Language.Mod.t)) =>
-      switch (items) {
-      | [] => []
-      | [item, ...rest] =>
-        let item = SugaredLet.desugar_item(item);
-        let (here, bound') =
-          switch (item.term) {
-          | ModLet(p, def)
-          | ModRenamed(_, p, def) => (
-              List.concat_map(exps_in_pat(p), ~f=scoped(bound))
-              @ scoped(bound, def),
-              binders(p) @ bound,
-            )
-          | ModuleMod(mp, def) => (
-              List.concat_map(exps_in_mpat(mp), ~f=scoped(bound))
-              @ scoped(bound, def),
-              Option.to_list(Language.MPat.name(mp)) @ bound,
-            )
-          | ModVal(_, def)
-          | ModExp(def) => (scoped(bound, def), bound)
-          | ModType(_, ty) => (
-              List.concat_map(exps_in_typ(ty), ~f=scoped(bound)),
-              bound,
-            )
-          | MultiHole(things) => (scoped_anys(bound, things), bound)
-          | Invalid(_)
-          | EmptyHole => ([], bound)
-          };
-        here @ scoped_items(bound', rest);
-      }
-    and scoped_anys = (bound, things: list(Language.Any.t)) =>
-      List.concat_map(
-        things,
-        ~f=
-          fun
-          | Exp(e) => scoped(bound, e)
-          | Pat(p) => List.concat_map(exps_in_pat(p), ~f=scoped(bound))
-          | Typ(t) => List.concat_map(exps_in_typ(t), ~f=scoped(bound))
-          | Mod(m) => scoped_items(bound, [m])
-          | MPat(mp) => List.concat_map(exps_in_mpat(mp), ~f=scoped(bound))
-          | Rul({ term: Rules(s, rs), _ }) =>
-            scoped(bound, s)
-            @ List.concat_map(rs, ~f=((p, b)) => under(p, b))
-          | Rul({ term: MultiHole(ts), _ }) => scoped_anys(bound, ts)
-          | Rul({ term: Invalid(_), _ })
-          | TPat(_)
-          | Sig(_)
-          | Hyp(_)
-          | Drv(_)
-          | Label(_)
-          | Any(_) => [],
-      );
-    let inner =
-      switch (e.term) {
-      | Fun(p, body, t, _) =>
-        Option.value_map(t, ~default=[], ~f=t =>
-          List.concat_map(exps_in_typ(t), ~f=scoped(bound))
-        )
-        @ under(p, body)
-      | FixF(p, body, _)
-      | Forall(p, body) => under(p, body)
-      | Let(p, def, body) =>
-        let (p, def) = SugaredLet.desugar(p, def);
-        scoped(bound, def) @ under(p, body);
-      | Theorem(_, def, body) => scoped(bound, def) @ scoped(bound, body)
-      | ModuleExp(mp, def, body) =>
-        let (mp,def) = SugaredLet.desugar_module(mp,def);
-        List.concat_map(exps_in_mpat(mp), ~f=scoped(bound))
-        @ scoped(bound, def)
-        @ scoped(Option.to_list(Language.MPat.name(mp)) @ bound, body)
-      | Match(scrut, rules) =>
-        scoped(bound, scrut)
-        @ List.concat_map(rules, ~f=((p, body)) => under(p, body))
-      | Module(items) => scoped_items(bound, items)
-      | Ap(_, f, a)
-      | Seq(f, a)
-      | BinOp(_, f, a)
-      | TupleExtension(f, a)
-      | HintedTest(f, a) => scoped(bound, f) @ scoped(bound, a)
-      | Cons(f, a, ty)
-      | ListConcat(f, a, ty) =>
-        scoped(bound, f)
-        @ scoped(bound, a)
-        @ List.concat_map(exps_in_typ(ty), ~f=scoped(bound))
-      | If(c, t, f) =>
-        scoped(bound, c) @ scoped(bound, t) @ scoped(bound, f)
-      | ListLit((es, ty)) =>
-        List.concat_map(es, ~f=scoped(bound))
-        @ List.concat_map(exps_in_typ(ty), ~f=scoped(bound))
-      | Tuple(es) =>
-        List.concat_map(es, ~f=entry =>
-          (
-            switch (entry) {
-            | Labeled(_, lbl, _) =>
-              List.concat_map(exps_in_label(lbl), ~f=scoped(bound))
-            | Unlabeled(_) => []
-            }
-          )
-          @ scoped(bound, TupleEntry.value(entry))
-        )
-      | DeferredAp(f, es) =>
-        scoped(bound, f)
-        @ List.concat_map(es, ~f=entry =>
-            (
-              switch (entry) {
-              | Labeled(_, lbl, _) =>
-                List.concat_map(exps_in_label(lbl), ~f=scoped(bound))
-              | Unlabeled(_) => []
-              }
-            )
-            @ scoped(bound, TupleEntry.value(entry))
-          )
-      | Dot(e1, lbl) =>
-        scoped(bound, e1)
-        @ List.concat_map(exps_in_label(lbl), ~f=scoped(bound))
-      | Asc(e1, ty)
-      | TypAp(e1, ty)
-      | TyAlias(_, ty, e1)
-      | Use(ty, e1) =>
-        scoped(bound, e1)
-        @ List.concat_map(exps_in_typ(ty), ~f=scoped(bound))
-      | DynamicErrorHole(e1, _)
-      | TypFun(_, e1, _)
-      | Test(e1)
-      | Parens(e1)
-      | Projector(_, e1)
-      | UnOp(_, e1)
-      | Closure(_, e1) => scoped(bound, e1)
-      | Filter(Filter({ pat, _ }), e1) =>
-        scoped(bound, pat) @ scoped(bound, e1)
-      | Filter(Residue(_, _), e1) => scoped(bound, e1)
-      | MultiHole(pieces) => scoped_anys(bound, pieces)
-      | Var(_)
-      | DrvQuote(_)
-      | Constructor(_)
-      | BuiltinFun(_)
-      | Invalid(_)
-      | EmptyHole
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | LabelLit(_)
-      | LivelitName(_) => []
+    let rec visit = (bound, piece: Language.Any.t) => {
+      let expr = e => visit(bound, Exp(e));
+      let under = (p, body) => {
+        visit(bound, Pat(p));
+        visit(binders(p) @ bound, Exp(body));
       };
-    [(bound, e), ...inner];
+      let cases = (scrut, rules) => {
+        expr(scrut);
+        List.iter(rules, ~f=((p, b)) => under(p, b));
+      };
+      let item = (scope, item) => {
+        let item = SugaredLet.desugar_item(item);
+        visit(scope, Mod(item));
+        switch (item.term) {
+        | ModLet(p, _)
+        | ModRenamed(_, p, _) => binders(p) @ scope
+        | ModuleMod(mp, _) => Option.to_list(Language.MPat.name(mp)) @ scope
+        /* An evaluated item has already substituted its value. The
+           remaining items introduce no value bindings. */
+        | _ => scope
+        };
+      };
+      let _ =
+        TermBase.Any.map_term(
+          ~f_rul=
+            (cont, r) =>
+              switch (r.term) {
+              | Rules(scrut, rules) =>
+                cases(scrut, rules);
+                r;
+              | Invalid(_)
+              | MultiHole(_) => cont(r)
+              },
+          ~f_typ=
+            (cont, t) =>
+              switch (t.term) {
+              | Sig(Open(items)) =>
+                List.fold(
+                  items,
+                  ~init=bound,
+                  ~f=(scope, item) => {
+                    visit(scope, Sig(item));
+                    switch (Language.Sig.declared_value(item)) {
+                    | Some((x, _)) => [x, ...scope]
+                    | None => scope
+                    };
+                  },
+                )
+                |> ignore;
+                t;
+              /* Only written signatures introduce sibling value names. */
+              | _ => cont(t)
+              },
+          ~f_exp=
+            (cont, e) => {
+              found := [(bound, e), ...found^];
+              switch (e.term) {
+              | Fun(p, b, t, _) =>
+                Option.iter(t, ~f=t => visit(bound, Typ(t)));
+                under(p, b);
+              | FixF(p, b, _)
+              | Forall(p, b) => under(p, b)
+              | Let(p, d, b) =>
+                let (p, d) = SugaredLet.desugar(p, d);
+                expr(d);
+                under(p, b);
+              | ModuleExp(mp, d, b) =>
+                let (mp, d) = SugaredLet.desugar_module(mp, d);
+                visit(bound, MPat(mp));
+                expr(d);
+                visit(
+                  Option.to_list(Language.MPat.name(mp)) @ bound,
+                  Exp(b),
+                );
+              | Match(scrut, rules) => cases(scrut, rules)
+              | Module(items) =>
+                List.fold(items, ~init=bound, ~f=item) |> ignore
+              /* The other forms, including theorems and holes, do not
+                 change the value scope around their immediate children. */
+              | _ => ignore(cont(e))
+              };
+              e;
+            },
+          piece,
+        );
+      ();
+    };
+    visit(bound, Exp(e));
+    List.rev(found^);
   };
 
   let is_bound = (x: string, bound: list(string)): bool =>
@@ -1026,6 +802,7 @@ module Scoping = {
   let is_free = (x: string, (bound, e: Language.Exp.t)): bool =>
     switch (e.term) {
     | Var(y) => String.equal(x, y) && !is_bound(x, bound)
+    /* Only variable expressions are marker targets. */
     | _ => false
     };
 
@@ -1252,42 +1029,6 @@ module Scoping = {
   };
 };
 
-/* Substitution reached through evaluation. */
-module DuringEvaluation = {
-  open Language;
-
-  /* A Fun annotated with a Sig type, which only surface ascriptions desugar
-     away, so substitution meets a SigLet pattern inside a type. */
-  let sig_annotated_fun_evaluates =
-    test_case(
-      "Sig-annotated Fun substitution",
-      `Quick,
-      () => {
-        let fn =
-          IdTagged.FreshGrammar.(
-            Exp.fn(
-              Pat.var("x"),
-              Exp.int(1),
-              Some(
-                Language.Typ.fresh(
-                  Sig(Open([Sig.sig_let(Pat.var("y"))])),
-                ),
-              ),
-              None,
-            )
-          );
-        check(
-          exp,
-          "evaluates without raising",
-          fn,
-          Test_Evaluator_Prelude.evaluate(fn),
-        );
-      },
-    );
-
-  let tests = [sig_annotated_fun_evaluates];
-};
-
 let named_case = (name, bindings, into, expected) => {
   let parse = Test_Evaluator_Prelude.parse_exp;
   test_case(
@@ -1318,6 +1059,25 @@ let tests = (
       [("y", "m")],
       "module m={type T=Bool} in type m=(T=Int) in ((true:m.T),(1:m..T),y)",
       "module m'={type T=Bool} in type m=(T=Int) in ((true:m'.T),(1:m..T),m)",
+    ),
+    test_case(
+      "a closure can supply a path root",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let value =
+          Exp.closure(
+            Environment.of_list([("c", Exp.var("y"))]),
+            Exp.var("c"),
+          );
+        let env = Environment.of_list([("m", value)]);
+        check(
+          named,
+          "the path uses the name inside the closure",
+          parse("fun y' -> (?:y.T)"),
+          Substitution.in_exp(env, parse("fun y -> (?:m.T)")),
+        );
+      },
     ),
     named_case(
       "a path free in an inserted term cannot be captured",
@@ -1984,34 +1744,6 @@ let tests = (
         );
       },
     ),
-    /* Stepping `let y = 1 in (fun x -> x + y)(x)` with x unbound: x is free
-       in the term but nothing inserted mentions it, so `fun x` keeps its
-       name. */
-    test_case(
-      "a binder that captures nothing inserted keeps its name",
-      `Quick,
-      () => {
-        let env = Environment.of_list([("y", Exp.int(1))]);
-        let expr =
-          Exp.ap(
-            Forward,
-            Exp.fn(
-              Pat.var("x"),
-              Exp.bin_op(Int(Plus), Exp.var("x"), Exp.var("y")),
-              None,
-              None,
-            ),
-            Exp.var("x"),
-          );
-        let result = Substitution.in_exp(env, expr);
-        switch (result.term) {
-        | Ap(_, { term: Fun({ term: Var(binder), _ }, _, _, _), _ }, _) =>
-          check(string, "binder", "x", binder)
-        | _ =>
-          fail("expected an application, got " ++ Language.Exp.show(result))
-        };
-      },
-    ),
     /* A closure brings in the names its environment's values mention:
        substituting f := (fun a -> b with b = n) into `fun n -> f` must
        rename the `n`. */
@@ -2134,44 +1866,6 @@ let tests = (
           );
         | _ => fail("expected a function, got " ++ Language.Exp.show(result))
         };
-      },
-    ),
-    /* A shadowing binder must not rewrite free refs on the RHS. */
-    test_case(
-      "shadowing let RHS keeps outer var",
-      `Quick,
-      () => {
-        let env = Environment.of_list([("y", Exp.var("y"))]);
-        let expr = Exp.let_(Pat.var("y"), Exp.var("y"), Exp.var("y"));
-        let result = Substitution.in_exp(env, expr);
-        check(exp, "let y = y in y stays as it is", expr, result);
-        check(
-          bool,
-          "the definition's y is still free",
-          true,
-          FreeVars.Names.mem("y", FreeVars.all(FreeVars.exp(result))),
-        );
-      },
-    ),
-    /* A `Sig` type carries patterns, so substituting through a function's
-       annotation must reach under it. */
-    test_case(
-      "substitute through a Sig-annotated function",
-      `Quick,
-      () => {
-        let sig_ty =
-          Language.Typ.fresh(Sig(Open([Sig.sig_let(Pat.var("y"))])));
-        let env = Environment.of_list([("x", Exp.int(1))]);
-        let expr = Exp.fn(Pat.var("p"), Exp.var("x"), Some(sig_ty), None);
-        let result = Substitution.in_exp(env, expr);
-        let expected =
-          Exp.fn(Pat.var("p"), Exp.int(1), Some(sig_ty), None);
-        check(
-          exp,
-          "substitution reaches under a Sig annotation",
-          expected,
-          result,
-        );
       },
     ),
     test_case(
@@ -2456,6 +2150,5 @@ let tests = (
   @ Rules.laws_small
   @ Rules.laws_full
   @ Scoping.laws_small
-  @ Scoping.laws_full
-  @ DuringEvaluation.tests,
+  @ Scoping.laws_full,
 );

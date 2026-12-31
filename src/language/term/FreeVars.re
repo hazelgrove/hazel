@@ -102,7 +102,7 @@ let root = (env, x) => {
   let rec closed = (value: Exp.t) =>
     switch (value.term) {
     | Var(y) => y
-    | Closure(inner, {term: Var(y), _}) =>
+    | Closure(inner, { term: Var(y), _ }) =>
       Option.value_map(Environment.lookup(inner, y), ~default=y, ~f=closed)
     | Closure(_, e) => closed(e)
     /* Every other value keeps its outer form. */
@@ -128,7 +128,10 @@ let remove_vars = (bound: list(Var.t), names: t): t => {
     ...names,
     vars: drop(names.vars),
     roots: drop(names.roots),
-    paths: List.filter(names.paths, ~f=((x,_)) => !List.mem(bound,x,~equal=String.equal)),
+    paths:
+      List.filter(names.paths, ~f=((x, _)) =>
+        !List.mem(bound, x, ~equal=String.equal)
+      ),
   };
 };
 
@@ -184,7 +187,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
               e;
             | ModuleExp(mp, def, body) =>
               let (mp, def) = SugaredLet.desugar_module(mp, def);
-              add(in_mpat(~memo?, mp));
+              add(inside(~memo?, MPat(mp)));
               add(exp(~memo?, def));
               add(
                 remove_vars(
@@ -254,7 +257,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
         ~init={
           vars: Names.of_list(vars^),
           roots: Names.empty,
-  paths: [],
+          paths: [],
           fixed: Names.of_list(fixed^),
           sealed: Names.empty,
         },
@@ -328,110 +331,32 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
   found^;
 }
 
-/* The names in expressions and types carried by a pattern (its ascriptions'
-   type holes and module paths, its hole pieces, and its labels' holes), which
-   its own binders don't bind. */
-and in_pat = (~memo: option(Memo.t(t))=?, p: Pat.t): t => {
+/* A pattern, a module name and an item's definition all see the
+   surrounding scope. Their binders affect only what follows. */
+and inside = (~memo: option(Memo.t(t))=?, piece: TermBase.Any.t): t => {
   let found = ref(empty);
+  let collect = (names, node) => {
+    found := union(found^, names);
+    node;
+  };
   let _ =
-    Pat.map_term(
-      ~f_rul=
-        (_, r) => {
-          found := union(found^, in_rul(~memo?, r));
-          r;
-        },
-      ~f_typ=
-        (_, t) => {
-          found := union(found^, in_typ(~memo?, t));
-          t;
-        },
-      ~f_exp=
-        (_, e) => {
-          found := union(found^, exp(~memo?, e));
-          e;
-        },
-      p,
-    );
-  found^;
-}
-
-and in_mpat = (~memo: option(Memo.t(t))=?, mp: MPat.t): t => {
-  let found = ref(empty);
-  let _ =
-    TermBase.MPat.map_term(
-      ~f_rul=
-        (_, r) => {
-          found := union(found^, in_rul(~memo?, r));
-          r;
-        },
-      ~f_typ=
-        (_, t) => {
-          found := union(found^, in_typ(~memo?, t));
-          t;
-        },
-      ~f_exp=
-        (_, e) => {
-          found := union(found^, exp(~memo?, e));
-          e;
-        },
-      mp,
+    TermBase.Any.map_term(
+      ~f_rul=(_, r) => collect(in_rul(~memo?, r), r),
+      ~f_typ=(_, t) => collect(in_typ(~memo?, t), t),
+      ~f_exp=(_, e) => collect(exp(~memo?, e), e),
+      piece,
     );
   found^;
 }
 
 and under = (~memo: option(Memo.t(t))=?, p: Pat.t, body: Exp.t): t =>
   union(
-    in_pat(~memo?, p),
+    inside(~memo?, Pat(p)),
     remove_vars(Pat.bound_vars(p), exp(~memo?, body)),
   )
 
 and mod_items_suffixes =
     (~memo: option(Memo.t(t))=?, items: list(Mod.t)): (t, list(t)) => {
-  let item_exps = (item: Mod.t): t =>
-    switch (item.term) {
-    | ModLet(p, e)
-    | ModRenamed(_, p, e) => union(in_pat(~memo?, p), exp(~memo?, e))
-    | ModuleMod(mp, e) => union(in_mpat(~memo?, mp), exp(~memo?, e))
-    | ModVal(_, e)
-    | ModExp(e) => exp(~memo?, e)
-    | ModType(_, ty) => in_typ(~memo?, ty)
-    | MultiHole(_) =>
-      let found = ref(empty);
-      let _ =
-        TermBase.Mod.map_term(
-          ~f_rul=
-            (_, r) => {
-              found := union(found^, in_rul(~memo?, r));
-              r;
-            },
-          ~f_typ=
-            (_, t) => {
-              found := union(found^, in_typ(~memo?, t));
-              t;
-            },
-          ~f_exp=
-            (_, e) => {
-              found := union(found^, exp(~memo?, e));
-              e;
-            },
-          item,
-        );
-      found^;
-    | Invalid(_)
-    | EmptyHole => empty
-    };
-  let bound_by = (item: Mod.t): list(Var.t) =>
-    switch (item.term) {
-    | ModVal(_, _) => []
-    | ModLet(_)
-    | ModRenamed(_)
-    | ModuleMod(_)
-    | ModType(_)
-    | ModExp(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => Mod.bound_names(item)
-    };
   /* Single right-to-left pass: computes both the total free names of `items`
      and the free names of the suffix strictly after each item. */
   List.fold_right(
@@ -439,8 +364,10 @@ and mod_items_suffixes =
     ~init=(empty, []),
     ~f=(item, (after, suffixes)) => {
       let item = SugaredLet.desugar_item(item);
-      let here = item_exps(item);
-      let total = union(here, remove_vars(bound_by(item), after));
+      let here = inside(~memo?, Mod(item));
+      let bound =
+        Option.value_map(Mod.binder(item), ~default=[], ~f=Pat.bound_vars);
+      let total = union(here, remove_vars(bound, after));
       (total, [after, ...suffixes]);
     },
   );
@@ -452,8 +379,7 @@ and seal =
     (~memo: option(Memo.t(t))=?, env: Environment.t(Exp.t), inner: t): t => {
   let from_roots =
     Names.fold(
-      (x, sealed) =>
-        Names.add(root(env, x), sealed),
+      (x, sealed) => Names.add(root(env, x), sealed),
       inner.roots,
       Names.union(inner.fixed, inner.sealed),
     );
