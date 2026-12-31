@@ -2106,6 +2106,80 @@ let result_in_scope = c =>
   )
   |> Test_ModuleDesign.on_one_line;
 
+type returned = {
+  local: string,
+  path: string,
+  module_result: string,
+  selected: string,
+  hidden: string,
+};
+
+/* Put the annotated function inside the module that defines its type.
+   A second copy has the same types and distinct declarations. */
+let returned_function = d => {
+  let (def, t) =
+    switch (d.head) {
+    | Simple
+    | Apply => leaf(d)
+    | Field => ("type T=+ Leaf + Node(T,T)", "T")
+    | Family
+    | Member
+    | Both => (fst(leaf(d)), "T(" ++ ground(d) ++ ")")
+    };
+  let module_ =
+    wrap(d, ~declared=false, fmt("{%s; let f=fun (x:%s) -> x}", def, t));
+  let owner = path(d, "A");
+  let prefix = fmt("module A=%s in ", module_);
+  let saved = prefix ++ fmt("let f=%s.f in ", owner);
+  let view = fmt("module B=%s in ", module_);
+  let shadow = d.shadow ? "type T=Bool in " : "";
+  {
+    local: t,
+    path: owner ++ "." ++ t,
+    module_result: prefix ++ shadow ++ owner,
+    selected: saved ++ view ++ shadow ++ "f",
+    hidden: saved ++ prefix ++ "f",
+  };
+};
+
+let identity = name => fmt("fun (x:%s):%s -> x", name, name);
+
+/* Inside the returned module its type has its local name. */
+let local_name = ({ local: t, module_result: source, _ }) => {
+  let text = result_in_scope(clean(source));
+  if (!String.is_substring(text, ~substring=identity(t))) {
+    fail(
+      source,
+      "expected the local name in " ++ identity(t) ++ " in " ++ text,
+    );
+  };
+  ignore(clean(text));
+};
+
+/* Outside the module both annotations use the path to their own declaration. */
+let declared_path = ({ path, selected: source, _ }) =>
+  expect(
+    source,
+    "the declaring path",
+    identity(path),
+    result_in_scope(clean(source)),
+  );
+
+/* Hiding the path leaves the same spelling as leaving the module's scope. */
+let hidden_path = ({ hidden: source, _ }) => {
+  let hidden = clean(source);
+  let text = result_in_scope(hidden);
+  expect(source, "the declaring path is shadowed", value(hidden), text);
+  ignore(clean(text));
+};
+
+let returned_alias = d => {
+  let cases = returned_function(d);
+  local_name(cases);
+  declared_path(cases);
+  hidden_path(cases);
+};
+
 /* A dot can mean a submodule or a constructor. Choose independently
    which sum to declare last, where the module is nested, whether its
    name is shadowed and how the path to it is copied. No declaration
@@ -2341,6 +2415,16 @@ let aliases_used = [
 
 let visible =
   [
+    law(
+      ~paths=false,
+      ~more=[
+        shadow,
+        ("nested", d => !List.is_empty(d.inside)),
+        ("recursive sums", d => Poly.(d.head == Field)),
+      ],
+      "a returned function uses its local type name or its visible path",
+      returned_alias,
+    ),
     law(
       ~paths=false,
       ~more=[shadow, ...aliases_used],

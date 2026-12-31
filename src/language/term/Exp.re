@@ -748,6 +748,17 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let fresh_mod = (continue, item: Mod.t) =>
     switch (item.term) {
     | ModVal(_) => at_place(continue, item)
+    | ModType({ term: Var(_), _ } as binder, _) =>
+      /* A type member's label stays literal. Its uses in annotations
+         still refer to the place where that label was declared. */
+      let copied = f(continue, item);
+      switch (copied.term) {
+      | ModType(_, def) => {
+          ...copied,
+          term: ModType(at_place(Fn.id, binder), def),
+        }
+      | _ => copied
+      };
     | _ => f(continue, item)
     };
   let fresh_item = (continue, item: Sig.t) =>
@@ -792,7 +803,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
-        ~f_mod=f,
+        ~f_mod=fresh_mod,
         ~f_sig=f,
         ~f_mpat=fresh_mpat,
         ~f_label=f,
