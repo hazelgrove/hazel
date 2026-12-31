@@ -7,13 +7,23 @@ open Poly;
  * Adjust this value to control when suggestions first appear. */
 let min_prefix_len = 2;
 
+/* A completion prefix must be a whole token immediately before the caret. */
+let prefix_tile = (z: Zipper.t) =>
+  switch (z.caret) {
+  | Outer => Zipper.adjacent_monotile(Left, z)
+  | Inner(_) => None
+  };
+
+let token_to_left = z =>
+  Option.map(prefix_tile(z), ~f=t => Tile.token(t, 0));
+
 /* Delimiter suggestions come from the completion engine: a witness
    insertion anchored at the token left of the caret is the engine
    recognizing that token, so ghost and quiver share one recognition
    source. Syntax-derived; needs no statics. */
 let suggest_witnesses = (z: Zipper.t): list(t) =>
-  switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
+  switch (prefix_tile(z)) {
+  | Some({ id, _ } as t) =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     let result = CanonicalCompletion.for_editor(seg);
@@ -31,7 +41,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
              }
            : None
        );
-  | _ => []
+  | None => []
   };
 
 /* Check if the expected type is unknown (no type annotation context) */
@@ -45,16 +55,6 @@ let has_unknown_expectation = (ci: Info.t): bool =>
     }
   /* Whether nothing is known: any type but ? says something. */
   | _ => false
-  };
-
-/* If there is a monotile to the left of the caret, return it. We
- * currently only make suggestions in such situations */
-let token_to_left = (z: Zipper.t): option(string) =>
-  switch (z.caret, List.last(fst(z.relatives.siblings))) {
-  | (Outer, Some(Tile(t))) when Tile.arity(t) == 1 =>
-    Some(Tile.token(t, 0))
-  | (Outer, Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) | None)
-  | (Inner(_), _) => None
   };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
@@ -274,10 +274,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     };
   let suggestions = List.filter(suggestions, ~f=starts_with_typed);
   let* top_suggestion = List.hd(suggestions);
-  /* If any suggestion is an exact match for the current token, suppress
-   * all suggestions. This check must scan the full list, not just the
-   * top suggestion, because exact-match variables and keyword suggestions
-   * come from different pipelines and may be ordered differently. */
+  /* An exact match can follow a higher-ranked suggestion from another source. */
   let has_exact_match =
     List.exists(
       ~f=

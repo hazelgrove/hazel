@@ -966,7 +966,7 @@ let type_tests = (
       ~code="let x : Opti¦",
       ~expect=Some("on("),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="A curried type function is offered with its parenthesis",
       ~code="type Curried = abs a -> abs b -> (a, b) in let x : Curr¦",
       ~expect=Some("ied("),
@@ -1052,7 +1052,7 @@ let suppression_tests = (
       ~code="module Shape = { type T = + Circle(Int) + Dot } in Shape.Ci¦",
       ~expect=Some("rcle("),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="A constructor in a pattern through a second name",
       ~code=
         "module Shape = { type T = + Circle(Int) + Dot } in module S=Shape in case S.Dot | S.Do¦ => 1 end",
@@ -1179,7 +1179,7 @@ let qualified_tests = (
         "type S={type T; let value:T} in module Mm:S={type T=Int;let value=1} in module Nn:S=Mm in let x:Mm.T=Nn¦",
       ~expect=None,
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="The representation stays hidden from completion",
       ~code=
         "module Mm : { type T; let value : T } = { type T = Int; let value = 1 } in let x : Int = Mm¦",
@@ -1664,7 +1664,7 @@ let fast_typing_tests = {
     let act = a => Do([a]);
     /* Mostly the start of a name, where there is something to complete. */
     let steps =
-      [Statics_arrive, Undo, act(Unselect)]
+      [Statics_arrive, Undo, act(Unselect), act(Buffer(Clear))]
       @ List.map(["g", "ge", " ge", " Ge", ".ea", " + ", "("], ~f=typed)
       @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
           [
@@ -1678,6 +1678,20 @@ let fast_typing_tests = {
       | Undo => "undo"
       | Do(actions) =>
         String.concat(~sep=" ", List.map(actions, ~f=Action.show));
+    /* A refresh consumes the request even if the visible offer is unchanged. */
+    let observe =
+        ({ state: { zipper, _ }, syntax, pending_edit, _ }: Editor.Model.t) => {
+      if (!Poly.equal(pending_edit, `Idle)) {
+        QCheck.Test.fail_report("Completion request survived fresh statics");
+      };
+      let text = Printer.of_segment(~holes="?", ~refractors=[]);
+      (
+        text(Zipper.unselect_and_zip(~erase_buffer=true, zipper)),
+        Zipper.Caret.point(syntax.measured, zipper),
+        TyDi.get_unparsed_buffer(zipper),
+        text(syntax.segment),
+      );
+    };
     /* In a mode that starts at [start]: [perform] does an action and [edited]
        recalculates after an edit, both without new statics; [refresh] brings
        them. */
@@ -1687,7 +1701,7 @@ let fast_typing_tests = {
           ~perform,
           ~edited,
           ~refresh,
-          ~editor_of,
+          ~observe_model,
           (program, n, steps),
           ~at_once,
         ) => {
@@ -1716,15 +1730,7 @@ let fast_typing_tests = {
             }
           | Do(actions) => List.fold(actions, ~init=(m, past), ~f=act)
         );
-      let { state: { zipper, _ }, syntax, _ }: Editor.Model.t =
-        editor_of(refresh(m));
-      let text = Printer.of_segment(~holes="?", ~refractors=[]);
-      (
-        text(Zipper.unselect_and_zip(~erase_buffer=true, zipper)),
-        Zipper.Caret.point(syntax.measured, zipper),
-        TyDi.get_unparsed_buffer(zipper),
-        text(syntax.segment),
-      );
+      observe_model(refresh(m));
     };
     /* Waiting after each key and waiting only at the end give the same
        text, caret, completion and rendered segment. */
@@ -1739,7 +1745,7 @@ let fast_typing_tests = {
         ~perform=a => step(~statics_mode=Defer, Perform(a)),
         ~edited=calc(~is_edited=true, ~statics_mode=Defer),
         ~refresh=refresh_statics,
-        ~editor_of=m => m.editor,
+        ~observe_model=m => observe(m.editor),
       );
     let in_an_exercise =
       lazy({
@@ -1782,7 +1788,12 @@ let fast_typing_tests = {
           ~perform=a => step(Editor(YourImpl, MainEditor(Perform(a)))),
           ~edited=calc(~is_edited=true),
           ~refresh=step(RefreshStatics),
-          ~editor_of=m => m.editors.your_impl,
+          ~observe_model=
+            m =>
+              (
+                observe(m.editors.your_impl),
+                observe(m.cells.user_impl.editor.editor),
+              ),
         );
       });
     let holds = case =>
