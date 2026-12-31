@@ -66,6 +66,22 @@ let families = [
     value: (n, inner) => around(n, "M(", ")", inner),
   },
 ];
+/* As Two, with one of the two arguments under a binder: each level is in two
+   scopes, and it means the same in both. */
+let under_binders =
+  List.map(
+    [("poly", "poly c -> B"), ("rec", "rec c -> + N + C(c, B)")],
+    ~f=((binder, right)) =>
+    {
+      name: "Two, one under a " ++ binder,
+      def:
+        "type P(A, B) = + L(A) + R("
+        ++ right
+        ++ ") in type Two(A, B) = + E(A) + M(Two(P(A, B), P(A, B))) in ",
+      annotation: "Two(Int, Bool)",
+      value: (n, inner) => around(n, "M(", ")", inner),
+    }
+  );
 
 let program = (~body="x", { def, annotation, value, _ }, inner, n) =>
   def
@@ -267,8 +283,8 @@ let orders =
 
 /* The nodes built, the types looked at and the characters written, at [n] levels
    and at twice as many. Place by place, 16 levels are 256 times 8. */
-let growth =
-  List.concat_map(families, ~f=family =>
+let growth = {
+  let at = (places, family) =>
     List.map(places, ~f=((place, show)) =>
       test_case(
         family.name ++ ": " ++ place,
@@ -299,8 +315,10 @@ let growth =
           );
         },
       )
-    )
-  );
+    );
+  List.concat_map(families, ~f=at(places))
+  @ List.concat_map(under_binders, ~f=at([List.hd_exn(places)]));
+};
 
 let t: Typ.term => Typ.t = Typ.fresh;
 let int_ty = () => t(Atom(Int));
