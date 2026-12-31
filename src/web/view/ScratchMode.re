@@ -212,7 +212,7 @@ module Persist = {
       switch (recover_names(prefix, default_names)) {
       | [] when List.is_empty(default_names) => (0, ["Scratchpad 1"])
       | [] => (default_current, default_names)
-      | recovered => (0, recovered @ default_names)
+      | [_, ..._] as recovered => (0, recovered @ default_names)
       }
     };
 
