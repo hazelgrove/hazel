@@ -29,6 +29,9 @@ let expected_labels_of_ana:
    be a tuple type. */
 let is_no_tuple: (Ctx.t, Typ.t) => bool;
 
+/* Does the given argument already supply the single expected field? */
+let is_only_entry_for:
+  (list(TupleEntry.t('e)), TupleEntry.t(Typ.t)) => bool;
 /* The field of a tuple type with one labeled field, and its label and type:
    what a lone value is lifted into. A recursive type is what it unrolls to. None
    for any other type, and for one that is nothing but labels, as
