@@ -706,6 +706,32 @@ let replacement = d => {
   List.is_empty(errors("None")) && List.is_empty(errors("?"));
 };
 
+/* Replacing a polymorphic definition preserves the common product
+   head even when its instances recur by different names. */
+let recursive_instances = d => {
+  let check = def => {
+    let src =
+      "type F(a) = (a,F(a)) in type T = (Int,T) in type S = (Bool,S) in type R = ("
+      ++ List.hd_exn(d.types)
+      ++ ",R) in fun () -> let x = "
+      ++ def
+      ++ " in "
+      ++ uses("x", ["T", "S", "R"]);
+    let (m, _, _) = observe(src);
+    switch (messages(m)) {
+    | [] => answers(m)
+    | errors =>
+      QCheck.Test.fail_reportf(
+        "%s\n%s",
+        src,
+        String.concat(errors, ~sep="\n"),
+      )
+    };
+  };
+  ignore(check("typfun a -> (? : F(a))"));
+  String.equal(check("?"), "e=((?),(?))");
+};
+
 let law = (~aims=[], name, holds) =>
   QuickAndSlow.law(~quick=2, ~count=100, ~aims, name, demands, holds);
 let replacements = QuickAndSlow.aim("definitions replaced");
@@ -756,6 +782,27 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 /* What a program without errors is. */
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
+  (
+    "instances of a sum match constructors by name",
+    "type T = + C(Int) + D in type S = + D + C(Bool) in fun () -> let x = ? in ((x:T),(x:S))",
+    "e=+C(?)+D",
+    "",
+    "fn",
+  ),
+  (
+    "instances of a signature preserve the sibling reference",
+    "fun () -> let x = ? in ((x:{type T;let x:T;let y:Int}),(x:{type T;let x:T;let y:Bool}))",
+    "e={typeT;letx:T;lety:?}",
+    "",
+    "fn",
+  ),
+  (
+    "instances under renamed binders",
+    "fun () -> let x = ? in ((x:poly a -> a -> Int),(x:poly b -> b -> Bool),(x:poly c -> c -> String))",
+    "e=polya->a->?",
+    "",
+    "fn",
+  ),
   (
     "cons requires a list even under a failed cast",
     "fun () -> ((1 :: ?) : Int)",
@@ -1081,7 +1128,7 @@ let extra = [
   (
     "tuple uses",
     "fun () -> let x = ? in ((x : (Int,Bool)),(x : (Bool,Int)))",
-    "e=(?,?)",
+    "e=((?),(?))",
     "",
     "fn",
   ),
@@ -1433,6 +1480,7 @@ let tests = (
   @ law("permutation", permutation)
   @ law("callers", callers)
   @ law("replacement", replacement)
+  @ law("common product of recursive instances", recursive_instances)
   @ [
     test_case(
       "growing arguments opposite the same hole",

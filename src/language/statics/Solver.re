@@ -444,15 +444,110 @@ let combine = (ctx, types) =>
     }
   };
 
+/* Align fields, constructors and members by the ordinary comparison.
+   First meet just their heads, with a hole for each child. Give each
+   child a column and compare each instance with that template. */
+let common_parts = (site, ctx, ts, ~column) => {
+  open OptUtil.Syntax;
+  let shape = ty =>
+    switch (Typ.view(ctx, ty)) {
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Sum(_)
+    | Sig(_) =>
+      Some(
+        TypWalk.map_parts(_ => gradual, MatchedTyp.head(ctx, ty))
+        |> Typ.nameless,
+      )
+    /* Rigid heads have no independent slots. Under a binder the body
+       would instead require a comparison in an extended context. */
+    | Atom(_)
+    | Label(_)
+    | DrvQuoteTy(_)
+    | Unknown(_)
+    | Variable(_)
+    | Hidden(_)
+    | Poly(_)
+    | TypAbs(_) => None
+    };
+  let* shapes = Option.all(List.map(ts, ~f=shape));
+  let* head = Typ.meet_all(~empty=gradual, ctx, shapes);
+  let next = ref(0);
+  let slot = _ => {
+    incr(next);
+    variable(Id.derive(site, ~salt="column-" ++ Int.to_string(next^)));
+  };
+  let template = TypWalk.map_parts(slot, head);
+  let row = ty => {
+    let entries = ref(Id.Map.empty);
+    let stopped = ref(false);
+    Typ.evidence(
+      ctx,
+      template,
+      ty,
+      ~on_limit=(~from_left as _, _, _) => stopped := true,
+      ~on_hole=
+        (~from_left, id, _, ty) =>
+          if (!from_left) {
+            entries := Id.Map.set(entries^, ~key=id, ~data=ty);
+          },
+    );
+    Option.some_if(! stopped^, entries^);
+  };
+  let+ rows = Option.all(List.map(ts, ~f=row));
+  /* An open sum or signature can lack a constructor or member that
+     another instance supplies. Its column has no demand at this use. */
+  Typ.replace_open(
+    (id, _) =>
+      column(
+        List.map(rows, ~f=r =>
+          Option.value(Id.Map.find(r, id), ~default=gradual)
+        ),
+      ),
+    template,
+  );
+};
+
+/* Rename previously collected bodies together, so a binder in the
+   next instance cannot capture a variable of any earlier one. */
+let common_poly = (ctx, ts, ~under) => {
+  open OptUtil.Syntax;
+  let poly = t =>
+    switch (Typ.view(ctx, t)) {
+    | Poly(p, body) => Some((p, body))
+    /* Only a polymorphic value binds types at its head. */
+    | _ => None
+    };
+  let* pairs = Option.all(List.map(ts, ~f=poly));
+  switch (pairs) {
+  | [] => None
+  | [(p, body), ...rest] =>
+    let+ (p, bodies) =
+      List.fold(
+        rest,
+        ~init=Some((p, [body])),
+        ~f=(acc, (q, body)) => {
+          let* (p, bodies) = acc;
+          let+ (p, prior, body) =
+            Typ.shared_binders(ctx, p, Typ.argument_group(bodies), q, body);
+          (p, [body, ...TypDeferral.slots(prior)]);
+        },
+      );
+    Typ.temp(Poly(p, under(Typ.bind_apart(ctx, p), List.rev(bodies))));
+  };
+};
+
 /* The most specific common instance pattern. Equal vectors of differences
    give one variable, e.g. Int -> Int and Bool -> Bool give a -> a. */
 let common = (site, ctx, types) => {
   let differences = ref([]);
-  let vary = (positions, ts) =>
+  let vary = (ctx, positions, ts) =>
     switch (
       List.Assoc.find(
-        differences^, (positions, ts), ~equal=((a, xs), (b, ys)) =>
-        List.equal(Int.equal, a, b)
+        differences^, (ctx, positions, ts), ~equal=((c, a, xs), (d, b, ys)) =>
+        phys_equal(c, d)
+        && List.equal(Int.equal, a, b)
         && List.equal(Typ.equal_up_to_aliases(ctx), xs, ys)
       )
     ) {
@@ -465,10 +560,10 @@ let common = (site, ctx, types) => {
             ~salt="difference-" ++ Int.to_string(List.length(differences^)),
           ),
         );
-      differences := [((positions, ts), v), ...differences^];
+      differences := [((ctx, positions, ts), v), ...differences^];
       v;
     };
-  let rec go = (positions, ts) => {
+  let rec go = (seen, positions, ctx, ts) => {
     let args = (owner, t) =>
       Typ.called_by_family(ctx, ~owner, t)
       |> Option.map(~f=List.concat_map(~f=TypDeferral.slots));
@@ -485,69 +580,47 @@ let common = (site, ctx, types) => {
         |> List.unzip;
       let first = List.hd_exn(ts);
       let all = f => Option.all(List.map(ts, ~f));
-      let go = go(positions);
-      let vary = vary(positions);
+      let calls =
+        List.filter_map(List.zip_exn(positions, ts), ~f=((pos, t)) =>
+          Option.map(Typ.recursive_site(ctx, t), ~f=id => (pos, id))
+        );
+      let under = go([calls, ...seen], positions);
+      let recur = under(ctx);
       let family =
-        Typ.find_family(ctx, first, ~f=owner =>
-          Option.map(all(args(owner)), ~f=rows => (owner, rows))
+        Typ.find_family(
+          ctx,
+          first,
+          ~f=owner => {
+            open OptUtil.Syntax;
+            let* rows = all(args(owner));
+            let* columns = List.transpose(rows);
+            Option.some_if(!List.is_empty(columns), (owner, columns));
+          },
         );
       switch (family) {
-      | Some((owner, [[_, ..._], ..._] as rows)) =>
-        let args = List.map(List.transpose_exn(rows), ~f=go);
+      | Some((owner, columns)) =>
+        let args = List.map(columns, ~f=recur);
         Typ.temp(TypParamAp(owner, Typ.argument_group(args)));
-      | Some(_)
+      /* A shared family decomposes into its written arguments. When
+         different recursive definitions come back in the same uses,
+         abstract the back edge instead of unfolding their bodies again. */
+      | None
+          when
+            !List.is_empty(calls) && List.mem(seen, calls, ~equal=Poly.equal) =>
+        vary(ctx, positions, ts)
       | None =>
-        switch (
-          all(MatchedTyp.arrow(ctx)),
-          all(MatchedTyp.list_strict(ctx)),
-        ) {
-        | (Some(arrows), _) =>
-          let (xs, ys) = List.unzip(arrows);
-          Typ.temp(Arrow(go(xs), go(ys)));
-        | (None, Some(elements)) => Typ.temp(List(go(elements)))
-        | (None, None) =>
-          let product = t =>
-            switch (Typ.view(ctx, t)) {
-            | Prod(es) => Some(es)
-            /* No other structural head has tuple fields. */
-            | _ => None
-            };
-          switch (all(product)) {
-          | Some([fields, ..._] as rows)
-              when
-                List.for_all(rows, ~f=row =>
-                  List.length(row) == List.length(fields)
-                ) =>
-            let columns = List.transpose_exn(rows);
-            List.for_all(columns, ~f=col =>
-              List.for_all(col, ~f=e =>
-                !
-                  Option.equal(
-                    Bool.equal,
-                    TupleEntry.labels_agree(List.hd_exn(col), e),
-                    Some(false),
-                  )
-              )
-            )
-              ? Typ.temp(
-                  Prod(
-                    List.map(columns, ~f=col =>
-                      TupleEntry.map(
-                        _ => go(List.map(col, ~f=TupleEntry.value)),
-                        List.hd_exn(col),
-                      )
-                    ),
-                  ),
-                )
-              : vary(ts);
-          | None
-          | Some(_) => vary(ts)
-          };
+        switch (common_parts(site, ctx, ts, ~column=recur)) {
+        | Some(t) => t
+        | None =>
+          switch (common_poly(ctx, ts, ~under)) {
+          | Some(t) => t
+          | None => vary(ctx, positions, ts)
+          }
         }
       };
     };
   };
-  let t = go(List.range(0, List.length(types)), types);
+  let t = go([], List.range(0, List.length(types)), ctx, types);
   Typ.is_unknown(ctx, t) ? None : Some(t);
 };
 
