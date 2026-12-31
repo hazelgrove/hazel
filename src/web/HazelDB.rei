@@ -369,7 +369,7 @@ let log_replace:
   (
     ~failed: unit => unit,
     ~committed: unit => unit,
-    list((option(string), string))
+    list((string, string))
   ) =>
   unit;
 let log_get_all: (list(string) => unit) => unit;

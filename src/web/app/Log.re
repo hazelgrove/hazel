@@ -85,22 +85,6 @@ let get_and = (f: string => unit): unit =>
 let sync_count = (): unit =>
   DB.get_all(entries => LogCount.set(List.length(entries)));
 
-/* A complete import replaces the preceding history. A broken import
-   inside a replay is itself one unreadable action. */
-let flatten_imports = (~of_data, log) => {
-  let rec inner = (log: list((option(string), Entry.t)), acc) =>
-    switch (log) {
-    | [] => acc
-    | [(_, (_t, Globals(FinishImportAll(Some(data))))), ...rest] =>
-      switch (of_data(data)) {
-      | Some(entries) => inner(List.rev(entries), acc)
-      | None => inner(rest, acc)
-      }
-    | [x, ...rest] => inner(rest, [x, ...acc])
-    };
-  inner(List.rev(log), []);
-};
-
 let report_omissions = count =>
   if (count > 0) {
     Store.report(
@@ -111,60 +95,49 @@ let report_omissions = count =>
     );
   };
 
-let entries = (~keep, text) =>
-  switch (Sexplib.Sexp.of_string(text)) {
-  | List(items) =>
-    /* Old logs begin with unlabelled actions. Keep the header even
-       when the first action in a section is unreadable. */
-    let current = ref(None);
-    List.filter_map(items, ~f=(item: Sexplib.Sexp.t) =>
-      switch (item) {
-      | List([Atom("Section"), ..._]) =>
-        current :=
-          Some(
-            section_of_sexp(item) |> sexp_of_section |> Sexplib.Sexp.to_string,
-          );
+/* Only an explicitly empty list means an empty history. A damaged
+   action can be skipped within a section, but a damaged section would
+   leave every following action assigned to the wrong work. */
+let entries = text => {
+  let current = ref(None);
+  let omitted = ref(0);
+  let row = (item: Sexplib.Sexp.t) =>
+    switch (item) {
+    | List([Atom("Section"), ..._]) =>
+      current :=
+        Some(
+          section_of_sexp(item) |> sexp_of_section |> Sexplib.Sexp.to_string,
+        );
+      None;
+    | _ =>
+      let header = Option.value_exn(current^);
+      switch (Result.try_with(() => Entry.t_of_sexp(item))) {
+      | Ok((_, Globals(FinishImportAll(_))))
+      | Error(_) =>
+        incr(omitted);
         None;
-      | _ => keep(() => (current^, Entry.t_of_sexp(item)))
-      }
-    );
+      | Ok(action) => Some((header, action))
+      };
+    };
+  switch (Sexplib.Sexp.of_string(text)) {
+  | List([]) => []
+  | List(items) =>
+    let actions = List.filter_map(items, ~f=row);
+    if (List.is_empty(actions)) {
+      failwith("No readable actions");
+    };
+    report_omissions(omitted^);
+    actions;
   | Atom(_) => failwith("Expected a list of actions")
   };
-
-/* Only a list delimits entries safely. Count omissions across the whole
-   replay, including the logs inside previous imports. */
-let read_rows = (~from_export=?, data) => {
-  let omitted = ref(0);
-  let keep = parse =>
-    switch (Result.try_with(parse)) {
-    | Ok(value) => Some(value)
-    | Error(_) =>
-      incr(omitted);
-      None;
-    };
-  let entries = entries(~keep);
-  let parse = data =>
-    switch (from_export) {
-    | None => entries(data)
-    | Some(extract) =>
-      let unpack = file => entries(extract(file));
-      flatten_imports(
-        ~of_data=file => keep(() => unpack(file)),
-        unpack(data),
-      );
-    };
-  Store.decode("the action log", parse, data)
-  |> Result.map(~f=actions => {
-       report_omissions(omitted^);
-       actions;
-     });
 };
 
-let read = (~from_export=?, data) =>
-  read_rows(~from_export?, data) |> Result.map(~f=List.map(~f=snd));
+let read = (~from_export=Fn.id, data) =>
+  Store.decode("the action log", file => entries(from_export(file)), data)
+  |> Result.map(~f=List.map(~f=snd));
 
 let import = (data: string): unit =>
-  switch (read_rows(data)) {
+  switch (Store.decode("the action log", entries, data)) {
   | Error(reason) => Store.report(reason ++ " Kept the existing log.")
   | Ok(entries) =>
     HazelDB.log_replace(

@@ -49,6 +49,7 @@ module Update: {
     | Start
     | Save;
   let equal: (t, t) => bool;
+  let schedule_editor: (t => unit, Editors.Update.t) => unit;
   let update_global:
     (
       ~import_log: string => unit,

@@ -509,19 +509,17 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
    aborted writes cannot leave a tab with a stale idea of the section. */
 let section_prefix = "section:";
 let log_entry = (st, index, previous, (header, value)) => {
-  let current = Option.map(header, ~f=h => section_prefix ++ digest(h));
+  let current = section_prefix ++ digest(header);
   let value =
-    switch (header, current) {
-    | (Some(h), Some(key))
-        when !Option.equal(String.equal, previous, current) =>
-      IDBStore.put(~key="", st, key);
-      h ++ " " ++ value;
-    | _ => value
+    if (Option.equal(String.equal, previous, Some(current))) {
+      value;
+    } else {
+      IDBStore.put(~key="", st, current);
+      header ++ " " ++ value;
     };
-  /* Sort after both the original timestamp keys and the !-prefixed
-     positions. Count includes the section key once one exists. */
+  /* Count includes the section key once one exists. */
   IDBStore.add(~key=Printf.sprintf(":%010d", index), st, value);
-  current;
+  Some(current);
 };
 
 let log_append = (~failed, ~committed, ~header, value) =>
@@ -529,8 +527,7 @@ let log_append = (~failed, ~committed, ~header, value) =>
     IDBStore.count(st, n =>
       IDBStore.get(
         st,
-        previous =>
-          ignore(log_entry(st, n, previous, (Some(header), value))),
+        previous => ignore(log_entry(st, n, previous, (header, value))),
         IDBStore.K(""),
       )
     )

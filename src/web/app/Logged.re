@@ -207,6 +207,7 @@ module Update = {
       }
     /* The file has not changed storage while the reader is running.
        Let a pending save finish even if the reader later fails. */
+    | (Reading | Saving, Globals(SetMetaDown(_)) as action)
     | (Reading, Save as action)
     | (Reading, Globals(FinishImportAll(_)) as action)
     | (Saving, ImportFinished(_) as action)
@@ -230,9 +231,31 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
-    /* Only import progress may replace the page. Scheduled editor
-       replies wait in Page.Update, so no input here can edit either
-       version while we wait for the outcome. */
+    /* A reply scheduled just before import can arrive during it. Wait
+       with the replies scheduled during import for the same page. */
+    | (
+        Reading | Saving,
+        Editors(
+          Scratch(
+            AgentAction(
+              SendMessage(_) | DispatchSend(_) | HandleLLMResponse(_) |
+              HandleCompactionLLMReply(_) |
+              HandleChatNamingResponse(_) |
+              ApiErrorResponse(_) |
+              RetryApiError(_) |
+              DoRetryApiSend(_) |
+              RetryEmptyResponse(_) |
+              FlushPendingSend(_) |
+              AppendSlashCommandOutput(_) |
+              StreamDelta(_),
+            ) |
+            CellAction(ResultAction(_)),
+          ) as reply,
+        ),
+      ) =>
+      Page.Update.schedule_editor(schedule_action, reply);
+      return_quiet(model);
+    /* Pause edits until we know which page survives. */
     | (Reading | Saving, _) => return_quiet(model)
     };
 

@@ -456,22 +456,45 @@ let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
   check(int, "committed count", List.length(expected), LogCount.get());
 };
 
+let section =
+  Sexplib.Sexp.of_string(
+    "(Section (build demo) (mode Scratch) (assignment (A)))",
+  );
+let section_b =
+  Sexplib.Sexp.of_string(
+    "(Section (build demo) (mode Scratch) (assignment (B)))",
+  );
+let tagged = items => Sexplib.Sexp.(to_string(List([section, ...items])));
+let serialize_log = entries =>
+  tagged(List.map(entries, ~f=Log.Entry.sexp_of_t));
+
 let rejected_log = () =>
-  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+  Test_HazelDB.with_transactions((~flush, ~get) => {
     let file = Test_LivePage.small_export(Off);
     save("scratch", 0, [("A", "1")]);
     Editors.StoreMode.save(Scratch);
     let page = Logged.Model.load();
     let before = HazelDB.cache^;
     let old: Log.Entry.s = [(5., Globals(Undo))];
-    Log.import(Log.Entry.sexp_of_s(old) |> Sexplib.Sexp.to_string);
+    Log.import(serialize_log(old));
     flush();
+    let key = P.slide_key("scratch", "A");
+    let saved = Option.value_exn(get(key));
     List.iter(
-      ["(", "atom", "((Section broken))"],
+      [
+        tagged([Atom("x")]),
+        tagged([]),
+        "((1 (Globals Undo)))",
+        "(",
+        "atom",
+        "((Section broken))",
+      ],
       ~f=log => {
         reported("action log", () => Log.import(log));
         stored_actions(~flush, old);
         let after = reported("action log", () => replay(file, log, page));
+        flush();
+        check(option(string), "saved A", Some(saved), get(key));
         check(bool, "page intact", true, phys_equal(page, after));
         check(bool, "no reset", true, phys_equal(before, HazelDB.cache^));
       },
@@ -482,12 +505,12 @@ let mixed_log = () => {
   let first: Log.Entry.t = (1., Globals(Undo));
   let last: Log.Entry.t = (2., Globals(Redo));
   let log =
-    Sexplib.Sexp.List([
+    tagged([
       Log.Entry.sexp_of_t(first),
+      section_b,
       Atom("unreadable"),
       Log.Entry.sexp_of_t(last),
-    ])
-    |> Sexplib.Sexp.to_string;
+    ]);
   (log, [first, last]);
 };
 
@@ -500,6 +523,14 @@ let import_mixed_log = () =>
     let ((), said) = with_alerts(() => Log.import(log));
     check(list(string), "one omission on import", one_omission, said);
     stored_actions(~flush, actions);
+    let clean =
+      String.substr_replace_all(log, ~pattern="unreadable", ~with_="");
+    check(
+      string,
+      "the next readable action belongs to B",
+      Sexplib.Sexp.(of_string(clean) |> to_string),
+      Sexplib.Sexp.(of_string(exported_log(~flush)) |> to_string),
+    );
   });
 
 let replay_mixed_log = () => {
@@ -523,33 +554,6 @@ let replay_mixed_log = () => {
   );
   check(list(string), "one omission on replay", one_omission, said);
   check_actions(actions, page.future_log);
-};
-
-let nested_log = () => {
-  let file = Test_LivePage.small_export(Off);
-  let (log, actions) = mixed_log();
-  let previous = data =>
-    Log.Entry.sexp_of_t((3., Globals(FinishImportAll(Some(data)))));
-  let last: Log.Entry.t = (4., Globals(Undo));
-  let outer =
-    Sexplib.Sexp.List([
-      previous(log_file(file, log)),
-      Atom("unreadable"),
-      previous("invalid file"),
-      Log.Entry.sexp_of_t(last),
-    ])
-    |> Sexplib.Sexp.to_string;
-  let (parsed, said) =
-    with_alerts(() =>
-      Log.read(~from_export=Export.import_just_log, log_file(file, outer))
-    );
-  check(
-    list(string),
-    "one total",
-    ["Left out 3 entries of the action log that could not be read."],
-    said,
-  );
-  check_actions(actions @ [last], Result.ok_or_failwith(parsed));
 };
 
 let stored_value = f =>
@@ -1083,8 +1087,7 @@ let conflicting_names = () => {
 
 let log_transactions = () =>
   Test_HazelDB.with_transactions((~flush, ~get as _) => {
-    let store = entries =>
-      Log.import(Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string);
+    let store = entries => Log.import(serialize_log(entries));
     let old: Log.Entry.s = [(5., Globals(Undo))];
     let actions: Log.Entry.s = [
       (2., Globals(Undo)),
@@ -1279,11 +1282,22 @@ let pending_reply = () =>
       check_queue([ImportFinished(ok)]);
       send(ImportFinished(ok));
     };
+    send(Globals(SetMetaDown(true)));
     send(Globals(start));
-    fire^();
+    send(Globals(SetMetaDown(false)));
+    send(dispatch);
     check_queue([]);
     reported("Could not save", () => flush(~fail_open=true, ()));
     finish(false);
+    check(
+      pair(bool, int),
+      "released modifier and delivered dispatch",
+      (false, 1),
+      (
+        page^.current.current.globals.live.meta_down,
+        List.length(scheduled^),
+      ),
+    );
     check_queue([dispatch]);
     send(Globals(start));
     fire^();
@@ -1365,7 +1379,7 @@ let failed_file = () =>
       autoprobe_mode: All,
     });
     let old: Log.Entry.s = [(5., Globals(Undo))];
-    Log.import(Log.Entry.sexp_of_s(old) |> Sexplib.Sexp.to_string);
+    Log.import(serialize_log(old));
     flush();
     let before = get(key);
     check(
@@ -1514,7 +1528,11 @@ let tests = (
   [
     row("tag each build and assignment run once", log_sections),
     row("clearing starts a new run on the current exercise", log_clear),
-    row("change builds on one slide, abort and retry", log_build_change),
+    row(
+      ~speed=`Slow,
+      "change builds on one slide, abort and retry",
+      log_build_change,
+    ),
     row(
       "an aborted log import keeps the old log and a new import replaces it",
       log_transactions,
@@ -1524,7 +1542,7 @@ let tests = (
       page_import(`Commit, ["empty"]),
     ),
     row("replay never deletes recovery data", replay_copies),
-    row("scheduled replies follow the surviving page", pending_reply),
+    row("import releases input and scheduled replies", pending_reply),
     row("a blocked import expires before a late open", blocked_open),
     row("a failed file write commits neither work nor log", failed_file),
     row(
@@ -1567,7 +1585,7 @@ let tests = (
     row("rejected files preserve live edits and history", invalid_file),
     row("autosave preserves each damaged original", kept_originals),
     row("the assistant opens an available chat", chat_selection),
-    row("invalid logs leave the log and page intact", rejected_log),
+    row("invalid logs leave saved work and the log intact", rejected_log),
     row(
       "#3879 importing another file changes nothing",
       import_of_another_file_changes_nothing,
@@ -1584,7 +1602,6 @@ let tests = (
       "replay keeps actions around an unreadable entry",
       replay_mixed_log,
     ),
-    row("replay counts omissions across previous imports", nested_log),
   ]
   @ Law.tests,
 );
