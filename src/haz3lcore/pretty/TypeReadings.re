@@ -59,6 +59,8 @@ let rec inferred_shape = (~pattern, ty: Typ.t) =>
       inferred_shape(~pattern, TupleEntry.value(e))
     )
   | List(item) => inferred_shape(~pattern, item)
+  /* Only list and nonempty tuple patterns can pass these markers through
+     to their parts. Any other shape carries type information of its own. */
   | _ => false
   };
 
