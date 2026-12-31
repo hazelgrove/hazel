@@ -22,10 +22,22 @@ let yojson_of_all = all =>
   };
 let all_of_yojson = json =>
   switch (json) {
-  | `Assoc(fields) when Poly.equal(List.Assoc.find(fields, "version", ~equal=String.equal), Some(`Int(version))) =>
-    all_of_yojson(`Assoc(List.Assoc.remove(fields, "version", ~equal=String.equal)))
+  | `Assoc(fields)
+      when
+        Poly.equal(
+          List.Assoc.find(fields, "version", ~equal=String.equal),
+          Some(`Int(version)),
+        ) =>
+    all_of_yojson(
+      `Assoc(List.Assoc.remove(fields, "version", ~equal=String.equal)),
+    )
   | _ =>
-    raise(Unsupported_format("Unsupported Hazel export. Expected version " ++ string_of_int(version)));
+    raise(
+      Unsupported_format(
+        "Unsupported Hazel export. Expected version "
+        ++ string_of_int(version),
+      ),
+    )
   };
 
 let mk_all = (~core_settings, ~instructor_mode, ~log) => {

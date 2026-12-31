@@ -192,7 +192,9 @@ module Model = {
       ~f=
         ((id, _)) => {
           let* p = Id.Map.find(projectors, id);
-          if (p.kind == Fold) { FoldProj.Preview.retain(id); };
+          if (p.kind == Fold) {
+            FoldProj.Preview.retain(id);
+          };
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
             /* as the shapes were computed */
@@ -287,10 +289,9 @@ let view_wrapper =
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
       Attr.classes(projector_clss(~view_error, ~id, status)),
-      /* Stopping propagation here stops the base editor's
-       * drag-select interaction from being triggered.
-       * However, we let right-clicks bubble through so the
-       * context menu can be shown. */
+      kind == Fold ? Attr.create("data-fold", Id.to_string(id)) : Attr.empty,
+      /* A fold uses the editor's drag selection and click counter.
+         Other projectors handle the press themselves. */
       Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
         | { button: Left, _ } when kind == Fold => Effect.Ignore
@@ -371,8 +372,9 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
     [v],
   );
 
-let rec simple_code =
+let simple_code =
     (
+      ~fold=?,
       ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
       ~background=false,
       ~bare=false,
@@ -391,12 +393,7 @@ let rec simple_code =
   };
   let code =
     Code.view(
-      ~fold=(p: Base.projector) => {
-        let model = FoldProj.t_of_sexp(Sexplib.Sexp.of_string(p.model));
-        FoldProj.inline(~nested=true, ~preview=() =>
-          simple_code(~core_settings, ~background=true, font_metrics, _sort, Piece.unparenthesize(p.syntax)),
-          p.id, model);
-      },
+      ~fold?,
       ~classes?,
       ~measured,
       ~settings,
@@ -449,8 +446,28 @@ let text_code = (segment): Node.t =>
     ],
   );
 
+/* Only an open fold supplies an interactive view of its nested folds.
+   The preview has no editor or shape map of its own. */
+let rec nested_fold = (~core_settings, ~font_metrics, p: Base.projector) =>
+  FoldProj.inline(
+    ~nested=true,
+    ~preview=
+      () =>
+        simple_code(
+          ~core_settings,
+          ~background=true,
+          ~fold=nested_fold(~core_settings, ~font_metrics),
+          font_metrics,
+          fst(Piece.sort(p.syntax)),
+          Piece.unparenthesize(p.syntax),
+        ),
+    p.id,
+    FoldProj.t_of_sexp(Sexplib.Sexp.of_string(p.model)),
+  );
+
 let flex_code =
     (
+      ~fold=?,
       ~core_settings: Language.CoreSettings.t,
       ~font_metrics,
       ~background=?,
@@ -463,6 +480,7 @@ let flex_code =
   text_only
     ? text_code(segment)
     : simple_code(
+        ~fold?,
         ~core_settings,
         ~background?,
         ~bare?,
@@ -529,6 +547,9 @@ let draw =
     view_seg:
       (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
       flex_code(
+        ~fold=?
+          p.kind == Fold
+            ? Some(nested_fold(~core_settings, ~font_metrics)) : None,
         ~core_settings,
         ~font_metrics,
         ~background?,

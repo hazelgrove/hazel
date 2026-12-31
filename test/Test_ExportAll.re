@@ -316,24 +316,43 @@ let untouched_configuration_stays_untouched = () => {
 let reject_incompatible = () => {
   HazelDB.kv_clear();
   leave_out_lessons();
-  let fields = switch (Export.yojson_of_all(export())) {
-  | `Assoc(fields) => List.Assoc.remove(fields, "version", ~equal=String.equal)
-  | _ => fail("expected a JSON object")
-  };
+  let fields =
+    switch (Export.yojson_of_all(export())) {
+    | `Assoc(fields) =>
+      List.Assoc.remove(fields, "version", ~equal=String.equal)
+    | _ => fail("expected a JSON object")
+    };
   let edited = edited_config();
   CM.StoreConfig.save(edited);
-  List.iter([fields, [("version", `Int(1)), ...fields]], ~f=fields => {
-    let data = Yojson.Safe.to_string(`Assoc(fields));
-    switch (Export.import_all(~import_log=_ => fail("imported log"), data,
-      ~exercise_specs=ExerciseSettings.exercises,
-      ~tutorial_lessons=TutorialSettings.lessons)) {
-    | exception Export.Unsupported_format(message) =>
-      check(bool, "version message", true, String.is_substring(message, ~substring="version"))
-    | () => fail("accepted incompatible format")
-    };
-    check(string, "stored configuration is unchanged",
-      CM.StoreConfig.serialize(edited), CM.StoreConfig.export());
-  });
+  List.iter(
+    [fields, [("version", `Int(1)), ...fields]],
+    ~f=fields => {
+      let data = Yojson.Safe.to_string(`Assoc(fields));
+      switch (
+        Export.import_all(
+          ~import_log=_ => fail("imported log"),
+          data,
+          ~exercise_specs=ExerciseSettings.exercises,
+          ~tutorial_lessons=TutorialSettings.lessons,
+        )
+      ) {
+      | exception (Export.Unsupported_format(message)) =>
+        check(
+          bool,
+          "version message",
+          true,
+          String.is_substring(message, ~substring="version"),
+        )
+      | () => fail("accepted incompatible format")
+      };
+      check(
+        string,
+        "stored configuration is unchanged",
+        CM.StoreConfig.serialize(edited),
+        CM.StoreConfig.export(),
+      );
+    },
+  );
 };
 
 /* Share sets `name` only together with `share`. A derivation slide has no
@@ -507,7 +526,11 @@ let tests = (
       `Quick,
       untouched_configuration_stays_untouched,
     ),
-    test_case("Reject missing and wrong versions before importing", `Quick, reject_incompatible),
+    test_case(
+      "Reject missing and wrong versions before importing",
+      `Quick,
+      reject_incompatible,
+    ),
     test_case(
       "Share on a derivation slide removes the share params",
       `Quick,

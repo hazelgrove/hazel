@@ -303,7 +303,8 @@ let formatted_selection =
   );
 
 module Fold = {
-  let edit = (m, action) => Test_Undo.apply(m, Globals(ActiveEditor(action)));
+  let edit = (m, action) =>
+    Test_Undo.apply(m, Globals(ActiveEditor(action)));
   let program = m => Zipper.unselect_and_zip(~erase_buffer=true, zipper(m));
   let text = m => PersistentZipper.to_string(zipper(m));
 
@@ -315,7 +316,7 @@ module Fold = {
 
   /* Each click changes which preview is visible and preserves the program,
      its printed text and both history stacks. */
-  let preview = id => before => {
+  let preview = (id, before) => {
     let was = FoldProj.Preview.is_open(id);
     let focused = edit(before, Project(Focus(0, Fold, None)));
     let after = click(~double=false, id, focused);
@@ -356,14 +357,25 @@ module Fold = {
 
   let setup = source => {
     let original = Test_Undo.mk_model(~source, ());
-    let folded = edit(edit(original, Select(All)), Project(SetIndicated(Specific(Fold))))
-      |> History.Update.calculate(~schedule_action=_ => (), ~is_edited=true, ~dynamics=false);
-    let id = switch (program(folded)) {
-    | [Projector({kind: Fold, id, _})] => id
-    | _ => QCheck.Test.fail_report("Setup did not fold the generated program")
-    };
+    let folded =
+      edit(
+        edit(original, Select(All)),
+        Project(SetIndicated(Specific(Fold))),
+      )
+      |> History.Update.calculate(
+           ~schedule_action=_ => (),
+           ~is_edited=true,
+           ~dynamics=false,
+         );
+    let id =
+      switch (program(folded)) {
+      | [Projector({ kind: Fold, id, _ })] => id
+      | _ =>
+        QCheck.Test.fail_report("Setup did not fold the generated program")
+      };
     /* Start with work in both stacks so a click clearing redo is visible. */
-    let restored = Test_Undo.apply(edit(folded, Insert(" ")), Globals(Undo));
+    let restored =
+      Test_Undo.apply(edit(folded, Insert(" ")), Globals(Undo));
     (id, original, restored);
   };
 
@@ -377,17 +389,26 @@ module Fold = {
 
   let cases = programs =>
     QCheck.make(
-      ~print=((source, clicks)) => Printf.sprintf("%d clicks on %s", clicks, source),
+      ~print=
+        ((source, clicks)) =>
+          Printf.sprintf("%d clicks on %s", clicks, source),
       QCheck.Gen.(pair(programs, int_range(2, 6))),
     );
 
-  let tests = QuickAndSlow.law(
-    ~quick=3, ~count=60,
-    ~slow_cases=cases(QCheck_Util.gen_program(~stuck=true)),
-    "Fold previews preserve code and history, undo reverses removal",
-    cases(QCheck_Util.gen_program_sized(~stuck=true, QCheck.Gen.int_range(1, 3))),
-    holds,
-  );
+  let tests =
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=60,
+      ~slow_cases=cases(QCheck_Util.gen_program(~stuck=true)),
+      "Fold previews preserve code and history, undo reverses removal",
+      cases(
+        QCheck_Util.gen_program_sized(
+          ~stuck=true,
+          QCheck.Gen.int_range(1, 3),
+        ),
+      ),
+      holds,
+    );
 };
 
 let tests = (
@@ -402,5 +423,6 @@ let tests = (
          "Undo and redo restore every editor state",
        ),
   ]
-  @ [formatted_selection] @ Fold.tests,
+  @ [formatted_selection]
+  @ Fold.tests,
 );

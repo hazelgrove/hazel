@@ -232,10 +232,11 @@ let view =
     | ProjectorCore.Kind.Fold when Id.Map.is_empty(shape_map) =>
       switch (fold) {
       | Some(view) => view(pr)
-      | None => span(
-        ~attrs=[Attr.classes(["token", "fold-projector", "mono"])],
-        [text({|⋱|})],
-      )
+      | None =>
+        span(
+          ~attrs=[Attr.classes(["token", "fold-projector", "mono"])],
+          [text({|⋱|})],
+        )
       }
     | _ =>
       let indent = measure_of(Projector(pr)).last.col;

@@ -721,4 +721,5 @@ let gen_program_sized = (~stuck: bool, size: Gen.t(int)): Gen.t(string) => {
   };
 };
 
-let gen_program = (~stuck) => gen_program_sized(~stuck, Gen.int_range(4, 12));
+let gen_program = (~stuck) =>
+  gen_program_sized(~stuck, Gen.int_range(4, 12));

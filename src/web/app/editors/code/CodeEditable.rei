@@ -67,7 +67,9 @@ module View: {
       ) =>
       unit;
   };
-  let release_fold: (~editable: bool, ~double: bool, list(Util.Id.t)) => option(Haz3lcore.Action.t);
+  let release_fold:
+    (~editable: bool, ~double: bool, list(Util.Id.t)) =>
+    option(Haz3lcore.Action.t);
   module MouseState: {
     type count = int;
     let pp_count: (Ppx_deriving_runtime.Format.formatter, count) => unit;

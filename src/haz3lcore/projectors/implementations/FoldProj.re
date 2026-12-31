@@ -4,11 +4,9 @@ open Virtual_dom.Vdom;
 open Node;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = {
-  text: string,
-};
+type t = {text: string};
 
-let default = {text: "⋱"};
+let default = { text: "⋱" };
 
 /* Only the view consults these sets. Keep an open id while the page
    still has its fold, even outside the rows drawn by the editor. */
@@ -17,7 +15,10 @@ module Preview = {
   let retained = ref(Id.Set.empty);
   let is_open = id => Id.Set.mem(opened^, id);
   let toggle = id =>
-    opened := is_open(id) ? Core.Set.Tree.remove(~comparator=Id.Key.comparator, opened^, id) : Id.Set.add(opened^, id);
+    opened :=
+      is_open(id)
+        ? Core.Set.Tree.remove(~comparator=Id.Key.comparator, opened^, id)
+        : Id.Set.add(opened^, id);
   let retain = id =>
     if (is_open(id)) {
       retained := Id.Set.add(retained^, id);
@@ -33,20 +34,32 @@ let inline = (~nested, ~preview, id, model) => {
   let sign = span(~attrs, [text(model.text)]);
   let children =
     if (Preview.is_open(id)) {
-      let position = nested ? [] : [
-        Attr.class_("floating-fixed"),
-        Attr.create("data-float-anchor-class", "projector"),
-        Attr.create("data-float-local-left", "10"),
-        Attr.create("style", "position: fixed; visibility: hidden;"),
+      let position =
+        nested
+          ? []
+          : [
+            Attr.class_("floating-fixed"),
+            Attr.create("data-float-anchor-class", "projector"),
+            Attr.create("data-float-local-left", "10"),
+            Attr.create("style", "position: fixed; visibility: hidden;"),
+          ];
+      [
+        sign,
+        div(~attrs=[Attr.class_("hover-view"), ...position], [preview()]),
       ];
-      [sign, div(~attrs=[Attr.class_("hover-view"), ...position], [preview()])];
     } else {
       [sign];
     };
-  let attrs = [Attr.create("data-fold", Id.to_string(id))];
   nested
-    ? span(~key=Id.to_string(id), ~attrs=[Attr.class_("nested-fold"), ...attrs], children)
-    : div(~attrs, children);
+    ? span(
+        ~key=Id.to_string(id),
+        ~attrs=[
+          Attr.class_("nested-fold"),
+          Attr.create("data-fold", Id.to_string(id)),
+        ],
+        children,
+      )
+    : div(children);
 };
 
 module M: Projector = {
@@ -81,8 +94,20 @@ module M: Projector = {
   let error = (_, _): option(ProjectorBase.error) => None;
 
   let view = ({ model, info, view_seg, _ }: View.args(model, action)) =>
-    View.mk(inline(~nested=false, ~preview=() => {
-      let seg = info.syntax;
-      view_seg(~background=true, Segment.sort_of(Segment.skel(seg), seg), seg);
-    }, info.id, model));
+    View.mk(
+      inline(
+        ~nested=false,
+        ~preview=
+          () => {
+            let seg = info.syntax;
+            view_seg(
+              ~background=true,
+              Segment.sort_of(Segment.skel(seg), seg),
+              seg,
+            );
+          },
+        info.id,
+        model,
+      ),
+    );
 };

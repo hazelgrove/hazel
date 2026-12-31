@@ -8,18 +8,28 @@ open Web;
 
 let mk_model = (~source=?, ()): History.Model.t => {
   let globals = Globals.Model.init();
-  let scratch = switch (source) {
-  | Some(text) => ScratchMode.add_shared(~settings=globals.settings.core, ~name="Program", ~text, {current: 0, scratchpads: []})
-  | None =>
-  let (default_current, slides) = Lazy.force(Init.startup).scratch;
-  let default_names = List.map(~f=fst, slides);
-    ScratchMode.Persist.load_all(
-      "scratch",
-      ~settings=globals.settings.core,
-      ~default_names,
-      ~default_current,
-    )
-  };
+  let scratch =
+    switch (source) {
+    | Some(text) =>
+      ScratchMode.add_shared(
+        ~settings=globals.settings.core,
+        ~name="Program",
+        ~text,
+        {
+          current: 0,
+          scratchpads: [],
+        },
+      )
+    | None =>
+      let (default_current, slides) = Lazy.force(Init.startup).scratch;
+      let default_names = List.map(~f=fst, slides);
+      ScratchMode.Persist.load_all(
+        "scratch",
+        ~settings=globals.settings.core,
+        ~default_names,
+        ~default_current,
+      );
+    };
   let editors: Editors.Model.t = Scratch(scratch);
   let page: Page.Model.t = {
     globals,

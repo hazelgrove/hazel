@@ -1195,11 +1195,12 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
-    let page = div(
-      ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
-    );
+    let page =
+      div(
+        ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
+        [FontSpecimen.view]
+        @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      );
     Haz3lcore.FoldProj.Preview.finish_frame();
     page;
   };

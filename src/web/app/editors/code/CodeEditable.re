@@ -516,14 +516,21 @@ module View = {
       switch (Js.Opt.to_option(el##closest(Js.string("[data-fold]")))) {
       | None => path
       | Some(fold) =>
-        let value = Js.Opt.get(fold##getAttribute(Js.string("data-fold")), _ => Js.string(""));
+        let value =
+          Js.Opt.get(fold##getAttribute(Js.string("data-fold")), _ =>
+            Js.string("")
+          );
         let path = [Id.v(Js.to_string(value)), ...path];
         switch (Js.Opt.to_option(fold##.parentNode)) {
         | None => path
         | Some(parent) => collect(path, Js.Unsafe.coerce(parent))
         };
       };
-    Js.Opt.case(evt##.target, () => [], t => collect([], Js.Unsafe.coerce(t)));
+    Js.Opt.case(
+      evt##.target,
+      () => [],
+      t => collect([], Js.Unsafe.coerce(t)),
+    );
   };
 
   let pressed_fold = ref([]);
@@ -532,7 +539,8 @@ module View = {
   let release_fold = (~editable, ~double, path) =>
     switch (List.last(path)) {
     | None => None
-    | Some(_) when double => editable ? Some(Action.Project(Unfold(path))) : None
+    | Some(_) when double =>
+      editable ? Some(Action.Project(Unfold(path))) : None
     | Some(id) =>
       FoldProj.Preview.toggle(id);
       None;
@@ -1170,7 +1178,9 @@ module View = {
         )
       | { button: Left, _ } =>
         let path = fold_path(evt);
-        if (path != last_fold^) { MouseState.reset(); };
+        if (path != last_fold^) {
+          MouseState.reset();
+        };
         pressed_fold := path;
         MouseState.pointerdown(loc(mouse));
         DragClass.add(mouse.current_target);
@@ -1181,11 +1191,15 @@ module View = {
         switch (path, click_count mod 3 + 1) {
         | ([outer, ..._], _) =>
           PointerCapture.set(mouse.current_target, pointer_id);
-          let index = List.findi(model.editor.syntax.projector_list, ~f=(_, id) => Id.equal(id, outer));
+          let index =
+            List.findi(model.editor.syntax.projector_list, ~f=(_, id) =>
+              Id.equal(id, outer)
+            );
           Effect.Many([
             signal(MakeActive),
             switch (index) {
-            | Some((idx, _)) => inject(Perform(Project(Focus(idx, Fold, None))))
+            | Some((idx, _)) =>
+              inject(Perform(Project(Focus(idx, Fold, None))))
             | None => Effect.Ignore
             },
           ]);
@@ -1206,19 +1220,28 @@ module View = {
     let toggle_button = (e: Pointer.Event.t, pointer_id: int) => {
       let path = pressed_fold^;
       pressed_fold := [];
-      let click = MouseState.is_button_down() && !MouseState.has_left_down_loc()
-        && loc(e) == MouseState.get_down_loc() && e.button == Left;
+      let click =
+        MouseState.is_button_down()
+        && !MouseState.has_left_down_loc()
+        && loc(e) == MouseState.get_down_loc()
+        && e.button == Left;
       last_fold := click ? path : [];
       MouseState.pointerup(loc(e));
       PointerCapture.release(e.current_target, pointer_id);
       DragClass.remove(e.current_target);
       EdgeScroll.stop();
       if (click && !List.is_empty(path)) {
-        let editable = !read_only && switch (edit_mode) {
-        | ReadOnly => false
-        | Editable(_) => true
-        };
-        switch (release_fold(~editable, ~double=MouseState.count() == 2, path)) {
+        let editable =
+          !read_only
+          && (
+            switch (edit_mode) {
+            | ReadOnly => false
+            | Editable(_) => true
+            }
+          );
+        switch (
+          release_fold(~editable, ~double=MouseState.count() == 2, path)
+        ) {
         | Some(action) => inject(Perform(action))
         | None => globals.inject_global(Redraw)
         };
@@ -1360,7 +1383,11 @@ module View = {
         ),
         Attr.on_pointerdown_js_of_ocaml(evt => {
           pressed_fold := [];
-          move_or_select(Pointer.Event.mk(evt), Pointer.Event.id_of(evt), evt)
+          move_or_select(
+            Pointer.Event.mk(evt),
+            Pointer.Event.id_of(evt),
+            evt,
+          );
         }),
         Attr.on_pointerup_js_of_ocaml(evt =>
           toggle_button(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))

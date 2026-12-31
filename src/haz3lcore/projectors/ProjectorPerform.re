@@ -109,18 +109,35 @@ let rec unfold = (~settle, path, z: Zipper.t): option(Zipper.t) => {
   let* z = Move.jump_to_side_of_id(Left, z, id);
   let* z = Zipper.select(Right, z);
   switch (z.selection.content) {
-  | [Projector({kind: Fold, _} as pr)] when Id.equal(pr.id, id) =>
+  | [Projector({ kind: Fold, _ } as pr)] when Id.equal(pr.id, id) =>
     switch (inside) {
     | [] =>
       let seg = Piece.unparenthesize(pr.syntax);
-      Some(Zipper.replace_selected(Left, seg, restore_refractor(pr, seg, z)));
+      Some(
+        Zipper.replace_selected(Left, seg, restore_refractor(pr, seg, z)),
+      );
     | _ =>
-      let was = {...Zipper.unzip([pr.syntax]), refractors: z.refractors};
+      let was = {
+        ...Zipper.unzip([pr.syntax]),
+        refractors: z.refractors,
+      };
       let* child = unfold(~settle, inside, was);
       let child = settle(~was, child, ~root=fst(Piece.sort(pr.syntax)));
       switch (Zipper.zip(child)) {
       | [syntax] =>
-        Some(replace_with(Projector({...pr, syntax}), Left, {...z, refractors: child.refractors}))
+        Some(
+          replace_with(
+            Projector({
+              ...pr,
+              syntax,
+            }),
+            Left,
+            {
+              ...z,
+              refractors: child.refractors,
+            },
+          ),
+        )
       | _ => None
       };
     }
@@ -409,7 +426,10 @@ let go =
     | [] => Error(Cant_project)
     }
   | Unfold(path) =>
-    switch (unfold(~settle, path, z)) { | Some(z) => Ok(z) | None => Error(Cant_project) }
+    switch (unfold(~settle, path, z)) {
+    | Some(z) => Ok(z)
+    | None => Error(Cant_project)
+    }
   | RemoveIndicated =>
     switch (remove_indicated(z)) {
     | Some(z) => Ok(z)

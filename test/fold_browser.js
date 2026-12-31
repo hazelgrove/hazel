@@ -1,5 +1,5 @@
-// Run like layout_browser.js with playwright-core and Chromium. Use the actual
-// import order and the shared source and result preview markup.
+// node test/fold_browser.js [URL] with playwright-core and Chromium.
+// Supply the URL of a running Hazel for live editor and result gestures.
 "use strict";
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
@@ -43,6 +43,19 @@ const load = async (page, text) => {
   await page.locator(source).first().waitFor();
 };
 
+async function moveOpenFold(page) {
+  const top = await page.locator(fold).evaluate(el => el.getBoundingClientRect().top);
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(([selector, top]) =>
+    document.querySelector(selector)?.getBoundingClientRect().top > top, [fold, top]);
+  assert.equal(await page.locator(preview).count(), 1);
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(([selector, top]) =>
+    document.querySelector(selector)?.getBoundingClientRect().top === top, [fold, top]);
+  assert.equal(await page.locator(preview).count(), 1);
+}
+
 async function gestures(page) {
   await load(page, "let twice = fun n -> n + n in\n^^fold(let answer = twice(21) in\nanswer + 1)");
   const sign = page.locator(fold);
@@ -64,6 +77,7 @@ async function gestures(page) {
     return last.contains(document.elementFromPoint(r.left + 1, r.bottom - 1))
       && r.bottom > last.closest(".code-scroll").getBoundingClientRect().bottom;
   }, preview);
+  await moveOpenFold(page);
   await page.clock.fastForward(500);
   await sign.click();
   await label.waitFor();

@@ -166,9 +166,15 @@ module Persist = {
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      try(Some(Scratchpad.kind_persistent_of_sexp(Sexplib.Sexp.of_string(data)))) {
+      try(
+        Some(
+          Scratchpad.kind_persistent_of_sexp(Sexplib.Sexp.of_string(data)),
+        )
+      ) {
       | exn =>
-        prerr_endline("Cannot load slide " ++ name ++ ": " ++ Exn.to_string(exn));
+        prerr_endline(
+          "Cannot load slide " ++ name ++ ": " ++ Exn.to_string(exn),
+        );
         None;
       }
     };
@@ -500,7 +506,8 @@ module Persist = {
         scratchpads,
       );
     }) {
-    | exn => prerr_endline("Cannot import scratchpads: " ++ Exn.to_string(exn))
+    | exn =>
+      prerr_endline("Cannot import scratchpads: " ++ Exn.to_string(exn))
     };
 };
 
@@ -983,31 +990,40 @@ module Update = {
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
-          switch (data |> Sexplib.Sexp.of_string |> CellEditor.Model.persistent_of_sexp) {
+          switch (
+            data
+            |> Sexplib.Sexp.of_string
+            |> CellEditor.Model.persistent_of_sexp
+          ) {
           | exception exn =>
-            Js_of_ocaml.Dom_html.window##alert(Js_of_ocaml.Js.string("Cannot import scratchpad: " ++ Exn.to_string(exn)));
+            Js_of_ocaml.Dom_html.window##alert(
+              Js_of_ocaml.Js.string(
+                "Cannot import scratchpad: " ++ Exn.to_string(exn),
+              ),
+            );
             model |> return_quiet;
           | saved =>
-          let new_data = CellEditor.Model.unpersist(~settings=settings.core, saved);
+            let new_data =
+              CellEditor.Model.unpersist(~settings=settings.core, saved);
 
-          let scratchpads =
-            ListUtil.put_nth(
-              model.current,
-              {
-                ...scratchpad,
-                kind:
-                  Code({
-                    editor: new_data,
-                    agent,
-                  }),
-              },
-              model.scratchpads,
-            );
-          {
-            ...model,
-            scratchpads,
-          }
-          |> Updated.return;
+            let scratchpads =
+              ListUtil.put_nth(
+                model.current,
+                {
+                  ...scratchpad,
+                  kind:
+                    Code({
+                      editor: new_data,
+                      agent,
+                    }),
+                },
+                model.scratchpads,
+              );
+            {
+              ...model,
+              scratchpads,
+            }
+            |> Updated.return;
           }
         | Drv(_) => model |> return_quiet
         };

@@ -13,18 +13,21 @@ type t = {
 type wire = (int, t);
 
 let version = 2;
+let unsupported =
+  "Unsupported Hazel program format. Expected version "
+  ++ string_of_int(version);
 let check_version = ((v, saved)) =>
   if (v == version) {
     saved;
   } else {
-    failwith("Unsupported Hazel program format. Expected version 2.");
+    failwith(unsupported);
   };
 
 let sexp_of_t = saved => sexp_of_wire((version, saved));
 let t_of_sexp = sexp =>
   switch (sexp) {
   | Sexplib.Sexp.List([Atom(_), _]) => check_version(wire_of_sexp(sexp))
-  | _ => failwith("Expected Hazel program format version 2.")
+  | _ => failwith(unsupported)
   };
 let yojson_of_t = saved => yojson_of_wire((version, saved));
 let t_of_yojson = json => check_version(wire_of_yojson(json));
@@ -210,9 +213,7 @@ let unpersist = (persisted: t, ~root) =>
     /* Exceptions are an open type, and whichever one decoding raises, the
        backup text is what there is left to load. */
     | _ =>
-      prerr_endline(
-        "Warning: damaged zipper, using backup text.",
-      );
+      prerr_endline("Warning: damaged zipper, using backup text.");
       from_backup_text(persisted.backup_text, ~root);
     };
   };

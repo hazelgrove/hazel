@@ -86,7 +86,7 @@ let resyntax_case = (name, kind, source, inner, expected) =>
         |> Option.value_exn;
       let z' =
         ProjectorPerform.go(
-      ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
+          ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
           parsed.term_data,
           SetSyntax(0, kind, seg),
           z,
@@ -133,7 +133,7 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
           |> Option.value_exn;
         let z = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
         ProjectorPerform.go(
-      ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
+          ~settle=(~was, z, ~root) => Settle.go(~was, z, ~root),
           parsed.term_data,
           SetSyntax(0, Probe, seg),
           z,
