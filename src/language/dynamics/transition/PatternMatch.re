@@ -19,6 +19,34 @@ let combine_result = (r1: match_result, r2: match_result): match_result =>
  * Collected during pattern matching when patterns are targeted. */
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
+/* A failed head settles the match. An uncertain one still needs the
+   tail, which may rule out the arm. Visit the head first for probes. */
+let match_cons = (recur, p, tail, d) => {
+  let* (x, xs) = Unboxing.unbox(Cons, d);
+  switch (recur(p, x)) {
+  | DoesNotMatch => DoesNotMatch
+  | (Matches(_) | IndetMatch) as head => combine_result(head, tail(xs))
+  };
+};
+
+/* A literal has a known length. On an open list, compare its known
+   prefix before asking how long the tail is. */
+let rec match_list_lit = (recur, ps, d) =>
+  switch (ps, DHExp.term_of(d)) {
+  | ([p, ...ps], Cons(_)) =>
+    match_cons(
+      recur,
+      p,
+      xs => match_list_lit(recur, ps, Ascriptions.transition_multiple(xs)),
+      d,
+    )
+  /* For [] or a value without an exposed cons, unbox the length once. */
+  | _ =>
+    let* vs = Unboxing.unbox(ListLitn(List.length(ps)), d);
+    List.map2_exn(ps, vs, ~f=recur)
+    |> List.fold_left(~f=combine_result, ~init=Matches([]));
+  };
+
 /* Core pattern matching logic - just a switch on pattern structure */
 let match_pattern =
     (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
@@ -32,15 +60,8 @@ let match_pattern =
     let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
     Atom.equal(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
-  | ListLit(xs) =>
-    let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
-    List.map2_exn(xs, s', ~f=recur)
-    |> List.fold_left(~f=combine_result, ~init=Matches([]));
-  | Cons(x, xs) =>
-    let* (x', xs') = Unboxing.unbox(Cons, d);
-    let* m_x = recur(x, x');
-    let* m_xs = recur(xs, xs');
-    Matches(m_x @ m_xs);
+  | ListLit(xs) => match_list_lit(recur, xs, d)
+  | Cons(x, xs) => match_cons(recur, x, recur(xs, _), d)
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
