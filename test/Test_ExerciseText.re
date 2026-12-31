@@ -95,7 +95,8 @@ later
   let spec =
     switch (ExerciseText.of_text(~rel="partial.hzt", source)) {
     | Code(s) => s
-    | _ => fail("expected a code exercise")
+    | Theorem(_)
+    | Derivation(_) => fail("expected a code exercise")
     };
   let report =
     CodeExercise.eds_of_spec(~settings=CoreSettings.on, spec)
