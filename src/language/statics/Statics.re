@@ -4865,6 +4865,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
+          /* Replacing a reference requires proof of the same exported binding.
+             Keep it intact without that proof. */
           | _ => t
           };
         };
@@ -4987,6 +4989,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
+            /* Only a distinct declaration with an owner can supply another
+               local spelling. */
             | _ => Some(resolved)
             };
           };
@@ -5350,6 +5354,8 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a single variable checked at an equivalent type can take that
+             spelling without changing its meaning. */
           | _ => b
           };
         let (f, m) =

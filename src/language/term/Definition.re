@@ -986,6 +986,8 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
+  /* Only a product has tuple entries to expand. Keep the original path for
+     every other type. */
   | _ => p
   }
 and arguments
@@ -1014,12 +1016,18 @@ and arguments
       | (None, Entries(_)) =>
         switch (head_of(s, TupleEntry.value(e))) {
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        /* Only a product supplies the field types needed to interpret entries.
+         */
         | _ => None
         }
+      /* Without a path or indexed entries there is no argument to reconstruct.
+       */
       | _ => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
+    /* A projection is a fallback only when the entry lacks a path and the tuple
+       has one. */
     | _ => found
     };
   };
@@ -1241,8 +1249,11 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* Only a product can give these indexed entries their labels. */
     | _ => None
     };
+  /* Only anonymous tuples need reconstruction. For any other value its own path
+     is authoritative. */
   | _ => k.at
   };
 

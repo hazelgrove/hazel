@@ -6,6 +6,8 @@
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
+  /* This test recognizes only the two projection judgments. Even a missing
+     judgment gives no evidence for a projection. */
   | _ => false
   };
 
