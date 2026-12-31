@@ -66,6 +66,26 @@ let families = [
     value: (n, inner) => around(n, "M(", ")", inner),
   },
 ];
+/* As Two, with one of the two arguments under a binder or in a signature: each
+   level is in two scopes, and it means the same in both. */
+let in_two_scopes =
+  List.map(
+    [
+      ("under a poly", "poly c -> B"),
+      ("under a rec", "rec c -> + N + C(c, B)"),
+      ("in a signature", "{ type U = Int; let y : (U, B) }"),
+    ],
+    ~f=((where, right)) =>
+    {
+      name: "Two, one " ++ where,
+      def:
+        "type P(A, B) = + L(A) + R("
+        ++ right
+        ++ ") in type Two(A, B) = + E(A) + M(Two(P(A, B), P(A, B))) in ",
+      annotation: "Two(Int, Bool)",
+      value: (n, inner) => around(n, "M(", ")", inner),
+    }
+  );
 
 let program = (~body="x", { def, annotation, value, _ }, inner, n) =>
   def
@@ -265,10 +285,62 @@ let orders =
     },
   );
 
+/* Each type names the one before twice, and of the two innermost each says what the
+   other leaves open. So their meet is made of the parts, down to the last. */
+let doubled_names =
+  test_case(
+    "the meet of two types that name others twice has each part once",
+    `Quick,
+    () => {
+      let objects = n => {
+        let level = i =>
+          List.map(["A", "B"], ~f=x =>
+            Printf.sprintf(
+              "type %s%d = + L(%s%d) + R(%s%d) in ",
+              x,
+              i,
+              x,
+              i - 1,
+              x,
+              i - 1,
+            )
+          );
+        let { ana, ctx, _ }: Info.exp =
+          hole_in(
+            fst(
+              statics(
+                "type A0 = + X(?) + Y(Int) in type B0 = + X(Int) + Y(?) in "
+                ++ String.concat(
+                     List.concat_map(List.init(n, ~f=Int.succ), ~f=level),
+                   )
+                ++ Printf.sprintf("let x : A%d -> B%d = ? in x", n, n),
+              ),
+            ),
+          );
+        switch (Typ.term_of(ana)) {
+        | Arrow(a, b) =>
+          let met = Typ.meet(ctx, a, b) |> Option.value_exn;
+          let count = ref(0);
+          TypWalk.each(_ => incr(count), met);
+          count^;
+        /* The program annotates a function. */
+        | _ => fail("no function")
+        };
+      };
+      let (once, twice) = (objects(6), objects(12));
+      check(
+        bool,
+        Printf.sprintf("objects: %d, then %d", once, twice),
+        true,
+        twice <= 3 * once,
+      );
+    },
+  );
+
 /* The nodes built, the types looked at and the characters written, at [n] levels
    and at twice as many. Place by place, 16 levels are 256 times 8. */
-let growth =
-  List.concat_map(families, ~f=family =>
+let growth = {
+  let at = (places, family) =>
     List.map(places, ~f=((place, show)) =>
       test_case(
         family.name ++ ": " ++ place,
@@ -299,8 +371,10 @@ let growth =
           );
         },
       )
-    )
-  );
+    );
+  List.concat_map(families, ~f=at(places))
+  @ List.concat_map(in_two_scopes, ~f=at([List.hd_exn(places)]));
+};
 
 let t: Typ.term => Typ.t = Typ.fresh;
 let int_ty = () => t(Atom(Int));
@@ -1439,7 +1513,7 @@ let messages =
 let tests = (
   "NestedTypes",
   deep
-  @ [orders]
+  @ [orders, doubled_names]
   @ growth
   @ cuts
   @ [cut_together]

@@ -203,6 +203,15 @@ let constructed = (rs): (string, string) => {
   );
 };
 
+/* Any `?` is the same, wherever it comes from. */
+let same_unknowns = (continue, ty: Typ.t) =>
+  switch (ty.term) {
+  | Unknown(_)
+  | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
+  /* Any other type is what its parts are. */
+  | _ => continue(ty)
+  };
+
 /* `e` with each function in it left out, as a cast wraps it, and any `?` the
    same. */
 let plain = (e: Exp.t): Exp.t => {
@@ -216,14 +225,7 @@ let plain = (e: Exp.t): Exp.t => {
     /* Any other form is data, or holds it. */
     | _ => continue(e)
     };
-  let f_typ = (continue, ty: Typ.t) =>
-    switch (ty.term) {
-    | Unknown(_)
-    | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
-    /* Any other type is what its parts are. */
-    | _ => continue(ty)
-    };
-  TermBase.Exp.map_term(~f_exp, ~f_typ, e);
+  TermBase.Exp.map_term(~f_exp, ~f_typ=same_unknowns, e);
 };
 
 /* A carried type describes every element or constructor argument.
@@ -601,7 +603,10 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       | _ => e
       };
     });
-  let compared = e => named_as_written(without_types(with_casts_taken(e)));
+  let compared = e =>
+    without_types(with_casts_taken(e))
+    |> named_as_written
+    |> TermBase.Exp.map_term(~f_typ=same_unknowns);
   let v = value(src);
   List.for_all(
     ["S0", "S1", "S2"],
