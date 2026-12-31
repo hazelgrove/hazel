@@ -3793,6 +3793,85 @@ let results = (~quick=2, name, property) =>
       true;
     },
   );
+/* Rebuilding every member from one module preserves its identity as an argument. */
+let module_argument = (d: Laws.draw) => {
+  let (pre, parent) = d.int_ ? (decl_a0, "A") : (decl_a1, "A1.N");
+  let use =
+    Laws.by(
+      d,
+      parent,
+      other => {
+        let x = fmt("let x=%s.x", other);
+        let read = fmt("let read=%s.read", parent);
+        let items = d.other_first ? x ++ ";" ++ read : read ++ ";" ++ x;
+        let body = fmt("{type T=%s.T;%s}", other, items);
+        let call =
+          switch (d.head) {
+          | Family =>
+            fmt(
+              "module Rebuilt:{type T=%s.T;let x:T;let read:T -> Int}=%s in F(Rebuilt).x",
+              parent,
+              body,
+            )
+          | _ when d.shadow => fmt("module Rebuilt=%s in F(Rebuilt).x", body)
+          | _ => fmt("F(%s).x", body)
+          };
+        fmt("let it=%s in it", call);
+      },
+    );
+  let source = pre ++ decl_f ++ use;
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, fmt("F(%s).T", parent));
+};
+
+/* Observing a different argument must distinguish the two calls themselves. */
+let separate_arguments = (pre, left, right) => {
+  let check = (a, b) => fmt("h(%s).read(h(%s).x)", a, b);
+  ignore(Laws.clean(pre ++ check(left, left)));
+  ignore(Laws.clean(pre ++ check(right, right)));
+  refuse(~property="different module arguments", pre ++ check(left, right));
+};
+
+/* A common type for all the projections does not imply a common source. */
+let different_module = (d: Laws.draw) => {
+  let pre =
+    "type S={let x:Int;let y:Int} in fun (p:S,q:S) -> "
+    ++ fmt("fun (h:? -> %s) -> ", sig0);
+  let other =
+    switch (d.head) {
+    | Simple => "{let x=p.x;let y=q.y}"
+    | Member => "{let x=p.y;let y=p.x}"
+    | Field => "{let x=p.x}"
+    | Family => "{let x=p.x;let y=p.y;let z=1}"
+    | Apply => "{let x=p.x;let y=p.y;type Extra=Int}"
+    | Both => "{let x=p.x;let y=p.y+1}"
+    };
+  separate_arguments(pre ++ "module N=" ++ other ++ " in ", "p", "N");
+};
+
+/* A second seal creates its own hidden type, even over the same module. */
+let sealed_again =
+  Alcotest.test_case("a fresh seal is a different argument", `Quick, () =>
+    separate_arguments(
+      decl_a0
+      ++ fmt("module B:%s=A in fun (h:%s -> %s) -> ", sig0, sig0, sig0),
+      "A",
+      "B",
+    )
+  );
+
+/* A partial view of the source cannot supply its whole identity. */
+let smaller_view =
+  Alcotest.test_case(
+    "all members of a smaller view are only some of the source", `Quick, () =>
+    separate_arguments(
+      "fun (p:{let x:Int;let y:Int}) -> module V:{let x:Int}=p in module N={let x=V.x} in "
+      ++ fmt("fun (h:? -> %s) -> ", sig0),
+      "p",
+      "N",
+    )
+  );
+
 let dependent_results =
   List.concat([
     [
@@ -3852,6 +3931,17 @@ let dependent_results =
       "a returned member names its argument at each call",
       returned_path,
     ),
+    results(
+      ~quick=1,
+      "all projections of a module give the same argument",
+      module_argument,
+    ),
+    results(
+      ~quick=1,
+      "changing a module projection changes the argument",
+      different_module,
+    ),
+    [sealed_again, smaller_view],
   ]);
 
 let tests = (

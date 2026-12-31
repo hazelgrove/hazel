@@ -43,7 +43,9 @@ let here: (Ctx.t, Known.t) => option(Typ.t);
 /* RULE (the page, §6, members). What the values of a module that is written out
    are: each is its binding `m′`, or what that is a second name of. Any of them can be
    asked for, a number too, as in `F(r.n)`. */
-let exported: list((string, Ctx.var_entry)) => list((string, Known.t));
+type export = ((string, Known.t), option(Typ.t));
+let exported:
+  (Ctx.TyVarMap.t(Known.t), list((string, Ctx.var_entry))) => list(export);
 
 /* What names are known to be that are bound together, at the parts of one
    definition that is in [ctx], by first names. [scope] has the names. */
@@ -52,6 +54,9 @@ let bind:
   Ctx.TyVarMap.t(Known.t);
 
 /* The type of a module that is written out, of whose members this is known. */
+let module_path:
+  (Ctx.t, ~holes: Sig.holes, list(export), list(Sig.t), Typ.t, Known.t) =>
+  Known.t;
 let of_members:
   (Ctx.t, ~siblings: Ctx.TyVarMap.t(Grammar.member_root), Known.t, Typ.t) =>
   Typ.t;

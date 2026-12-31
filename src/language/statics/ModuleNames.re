@@ -100,13 +100,19 @@ let note =
       ~declared: list(Var.t)=[],
       (pat: Pat.t, m_pat: StaticsBase.Map.t),
       known: Known.t,
-    )
-    : Ctx.TyVarMap.t(Known.t) =>
-  known_of_vars(m_pat, pat, known)
-  |> List.filter(~f=((x, _)) =>
-       !List.mem(declared, TyVar.written(x), ~equal=String.equal)
-     )
-  |> Path.bind(~ctx, ~scope);
+    ) => {
+  let names = known_of_vars(m_pat, pat, known);
+  let bind = Path.bind(~ctx, ~scope);
+  switch (declared) {
+  | [] => (bind(names), empty)
+  | _ =>
+    let (private_, public) =
+      List.partition_tf(names, ~f=((x, _)) =>
+        List.mem(declared, TyVar.written(x), ~equal=String.equal)
+      );
+    (bind(public), bind(private_));
+  };
+};
 
 /* A checked binding can export a value together with the owner
    of its type. The value may step to a bare 1 before the binding

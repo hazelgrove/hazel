@@ -70,6 +70,24 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "one projection of a rebuilt module",
+    s0 ++ "fun (a:S) -> fun (f:S -> S) -> ",
+    "module B={type T=a.T;let x=a.x;let read=□} in f(a).read(f(B).x)",
+    "a.read",
+  ),
+  row(
+    "one item of a rebuilt module",
+    s0 ++ "fun (a:S) -> fun (f:S -> S) -> ",
+    "f(a).read(f({type T=a.T;let x=a.x;□}).x)",
+    "let read=a.read",
+  ),
+  row(
+    "the type equation of a rebuilt module",
+    s0 ++ "fun (a:S) -> fun (f:S -> S) -> ",
+    "f(a).read(f({type T=□;let x=a.x;let read=a.read}).x)",
+    "a.T",
+  ),
+  row(
     "a module argument used in a named result",
     a0,
     "let f:(p:S) -> p.T = fun m -> m.x in A.read(f(□))",

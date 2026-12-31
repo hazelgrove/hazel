@@ -198,6 +198,7 @@ type let_binding = {
   ty_p: Typ.t,
   ctx_scope: Ctx.t,
   modules: Ctx.TyVarMap.t(Known.t),
+  private_members: Ctx.TyVarMap.t(Known.t),
   /* The scope as it is where the pattern is bound at another type. */
   ctx_scope_at: Typ.t => Ctx.t,
   is_rec: bool,
@@ -254,8 +255,8 @@ type checked_items = {
   /* A disagreement at this level or below. What the member defines
      and what the following items see. */
   disputes: list((Grammar.member_root, (Typ.t, Typ.t))),
-  /* What is known of its values, by their labels. */
-  known: list((string, Known.t)),
+  /* The public facts about a member and its source inside the module. */
+  exports: list(Path.export),
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t,
 };
@@ -1490,7 +1491,7 @@ and uexp_to_info_map_core =
       ) => {
     let check = binder_infos(~ctx, ~ancestors, ~at_binder);
     let (info, m_p) = check(~ana, p);
-    let modules =
+    let (modules, private_members) =
       ModuleNames.note(~ctx, ~scope=info.ctx, ~declared, (p, m_p), known);
     let (scope, ana) =
       if (Ctx.TyVarMap.is_empty(modules)) {
@@ -1524,7 +1525,7 @@ and uexp_to_info_map_core =
         | _ => (Ctx.note_known(modules, info.ctx), ana)
         };
       };
-    (scope, modules, ana);
+    (scope, modules, private_members, ana);
   };
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
@@ -1967,7 +1968,8 @@ and uexp_to_info_map_core =
         p,
         def.known,
       );
-    let (ctx_scope, modules, ty_p) = scope_at(~synthesized=def.syn_ty, ty_p);
+    let (ctx_scope, modules, private_members, ty_p) =
+      scope_at(~synthesized=def.syn_ty, ty_p);
     (
       {
         p,
@@ -1976,8 +1978,9 @@ and uexp_to_info_map_core =
         ty_p,
         ctx_scope,
         modules,
+        private_members,
         ctx_scope_at: ty => {
-          let (scope, _, _) = scope_at(ty);
+          let (scope, _, _, _) = scope_at(ty);
           scope;
         },
         is_rec,
@@ -4687,7 +4690,7 @@ and uexp_to_info_map_core =
         List.map(
           ps,
           ~f=p => {
-            let (scope, modules, _) =
+            let (scope, modules, _, _) =
               bound_scope(~ana=scrut.elab_syn_ty, p, scrut.known);
             (scope, modules);
           },
@@ -5576,7 +5579,7 @@ and uexp_to_info_map_core =
                 ),
             members: members @ c.members,
             checked: checked @ c.checked,
-            known: Path.exported(undisputed) @ c.known,
+            exports: Path.exported(b.private_members, undisputed) @ c.exports,
             co_ctx: f.co_ctx,
             probe_targets:
               SubexpProbeTargets.union_all([
@@ -5611,7 +5614,7 @@ and uexp_to_info_map_core =
               siblings,
               checked: [],
               disputes: [],
-              known: [],
+              exports: [],
               co_ctx: CoCtx.empty,
               probe_targets: SubexpProbeTargets.empty,
             },
@@ -6077,7 +6080,8 @@ and uexp_to_info_map_core =
       let holes = Mod.holes(items);
       let known =
         Known.members(
-          (holes.values ? [(Known.any_name, Known.hole)] : []) @ c.known,
+          (holes.values ? [(Known.any_name, Known.hole)] : [])
+          @ List.map(c.exports, ~f=fst),
         )
         |> leave.known;
       let closed =
@@ -6189,6 +6193,19 @@ and uexp_to_info_map_core =
           (sealed, missing_marks, fits_without_marked);
         };
       let elab_syn_ty = full(have_items);
+      let known =
+        switch (published, c.disputes) {
+        | (None, []) =>
+          Path.module_path(
+            ctx,
+            ~holes,
+            c.exports,
+            have_items,
+            elab_syn_ty,
+            known,
+          )
+        | _ => known
+        };
       add(
         ~elab_term=Module(checked) |> rewrap,
         ~elab_syn_ty,

@@ -283,13 +283,26 @@ let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
   };
 };
 
-let exported = (entries: list((string, Ctx.var_entry))) =>
+type export = ((string, Known.t), option(Typ.t));
+let exported =
+    (
+      private_members: Ctx.TyVarMap.t(Known.t),
+      entries: list((string, Ctx.var_entry)),
+    ) =>
   List.map(
     entries,
     ~f=((label, entry)) => {
       let known =
         Option.is_none(entry.known.at) ? of_var(entry) : entry.known;
-      (label, Typ.resolved(~this=Typ.temp(Var(entry.name)), known));
+      let source =
+        Option.value(
+          Ctx.TyVarMap.find(private_members, entry.name),
+          ~default=entry.known,
+        );
+      (
+        (label, Typ.resolved(~this=Typ.temp(Var(entry.name)), known)),
+        source.at,
+      );
     },
   );
 
@@ -327,6 +340,68 @@ let first_of = (~is: 'a => choice, ~name: 'a => Typ.t, candidates) =>
     | Open => Some(hole)
     }
   );
+
+/* The whole of a module written out can be its source. Each value
+   must be the corresponding projection. The full signatures, including
+   the type equations at that path, must fit in argument mode. */
+let module_path =
+    (ctx, ~holes: Sig.holes, exports: list(export), items, typ, k: Known.t) => {
+  let fits = parent =>
+    switch (Typ.path_value_type(ctx, parent)) {
+    | None => Is_not
+    | Some(given) =>
+      let (fit, used) =
+        Compare.fits(~seal=false, ~holes, ctx, Known.at(parent), typ, given);
+      Compare.does_fit(fit) ? Lazy.force(used) ? Open : Is : Is_not;
+    };
+  let rec check = (parent, open_, rest: list(export)) =>
+    switch (rest) {
+    | [
+        (
+          (name, _),
+          Some({
+            term: Path(Select(p, ModuleStep, { term: Label(label), _ })),
+            _,
+          }),
+        ),
+        ...rest,
+      ]
+        when
+          String.equal(name, label)
+          && !TypWalk.holds_this(p)
+          && is_bound(ctx, p) =>
+      switch (parent) {
+      | None => check(Some(by_first_name(ctx, p)), open_, rest)
+      | Some(q) =>
+        switch (choice_of(Compare.paths(ctx, p, q))) {
+        | Is_not => None
+        | Is => check(parent, open_, rest)
+        | Open => check(parent, true, rest)
+        }
+      }
+    | [(_, Some(p)), ...rest] when Known.is_a_hole(p) =>
+      check(parent, true, rest)
+    | [_, ..._] => None
+    | [] =>
+      switch (parent) {
+      | None => open_ ? Some(hole) : None
+      | Some(p) =>
+        first_of(
+          ~is=q => and_(open_ ? Open : Is, () => fits(q)),
+          ~name=Fn.id,
+          [p],
+        )
+      }
+    };
+  let at =
+    List.length(exports)
+    == List.length(Sig.value_names(Sig.members(items)))
+      ? check(None, holes.values || holes.types, exports) : None;
+  {
+    ...k,
+    at,
+  };
+};
 
 type place = Known.place;
 let compare_places = Known.compare_places;
