@@ -2204,7 +2204,7 @@ let tab_after_gap =
         Alcotest.(check(string))("after Delete", word, text_in(z));
         Alcotest.(check(string))(
           "after Tab",
-          word ++ " end",
+          word ++ "  end",
           text_in(accept(Tab, z)),
         );
       },

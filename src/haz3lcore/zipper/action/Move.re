@@ -268,7 +268,7 @@ let rec before_layout = rs =>
 
 /* The body after 'in' is a sibling. A written '?' is a tile, so it
    never appears in Segment.holes. */
-let first_operand_gap = (~was, ~before, z, delimiter: Tile.t) => {
+let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
   let* (seg, i, p) = Segment.find_ctx(Zipper.zip(z), delimiter.id);
   let* t =
     switch (p) {
@@ -294,12 +294,16 @@ let first_operand_gap = (~was, ~before, z, delimiter: Tile.t) => {
   switch (
     Option.first_some(leading(before), List.find_map(children, ~f=first))
   ) {
-  | Some(id) => Some(id)
+  | Some(id) => Some((Direction.Left, id))
   | None =>
     switch (Segment.next_content(~skip=Piece.is_secondary, seg, i + 1)) {
     | Some((_, Grout({ shape: Convex, id, _ })))
         when snd(Tile.nibs(t)).shape != Convex =>
-      Some(id)
+      Some((Left, id))
+    | _
+        when
+          Tile.is_complete(t) && Tile.r_shard(t) > Tile.r_shard(delimiter) =>
+      Some((Right, t.id))
     | _ => None
     }
   };
@@ -314,19 +318,22 @@ let after_completion = (~was, z: t) => {
     | Some((Tile(t), before)) => Some((t, before))
     | _ => None
     };
-  let move = {
-    let* (t, before) = delimiter(z.relatives);
-    let token = Tile.token(t, Tile.r_shard(t));
-    if (Token.is_empty_tuple(token)
-        || Token.is_empty_list(token)
-        || Token.is_empty_module(token)) {
-      by_char(Left, z);
-    } else {
-      let* id = first_operand_gap(~was, ~before, z, t);
-      jump_to_side_of_id(Left, z, id);
+  let* (t, before) = delimiter(z.relatives);
+  let token = Tile.token(t, Tile.r_shard(t));
+  if (Token.is_empty_tuple(token)
+      || Token.is_empty_list(token)
+      || Token.is_empty_module(token)) {
+    by_char(Left, z);
+  } else if (Tile.is_multidelimiter(t)) {
+    switch (completion_target(~was, ~before, z, t)) {
+    | Some((side, id)) => jump_to_side_of_id(side, z, id)
+    | None => Some(z)
     };
+  } else {
+    None;
+        /* A trigger may have consumed the entire call, leaving its
+           operand beside the caret. Keep the trigger's own placement. */
   };
-  Option.value(move, ~default=z);
 };
 
 let to_next_grout: (Direction.t, t) => option(t) =

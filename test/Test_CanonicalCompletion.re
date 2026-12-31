@@ -1849,6 +1849,12 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Finish after the matched closer when its operand is full",
+    ~acts=Test_Editing.mk("¦x)"),
+    ~expected="(x)¦",
+    (),
+  ),
+  tab_case(
     ~name="Tab puts then at the focus of the wrapped selection",
     ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
     ~expected="(if a then ¦?)",
@@ -1904,7 +1910,7 @@ let tab_dispatch_tests = [
   tab_case(
     ~name="coalesced end+paren: innermost only, symbolic spacing",
     ~acts=Test_Editing.mk("(case x | 1 => 2¦"),
-    ~expected="(case x | 1 => 2 end¦",
+    ~expected="(case x | 1 => 2 end ¦",
     (),
   ),
 ];

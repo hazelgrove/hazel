@@ -547,19 +547,19 @@ let padding_case = (input, preview, expected) =>
 let padding_tests =
   [
     /* The next token can be a delimiter of the enclosing form. */
-    padding_case("let x = case(0)¦in x", "end ", "let x = case(0)end ¦in x"),
+    padding_case("let x = case(0)¦in x", "end ", "let x = case(0)end ¦ in x"),
     padding_case(
       "if case[0]¦then 2 else 3",
       "end ",
-      "if case[0]end ¦then 2 else 3",
+      "if case[0]end ¦ then 2 else 3",
     ),
     padding_case(
       "if x then case(0)¦else 3",
       "end ",
-      "if x then case(0)end ¦else 3",
+      "if x then case(0)end ¦ else 3",
     ),
-    padding_case("let x = case(0)¦ in x", "end", "let x = case(0)end¦ in x"),
-    padding_case("(case(0)¦)", "end", "(case(0)end¦)"),
+    padding_case("let x = case(0)¦ in x", "end", "let x = case(0)end ¦ in x"),
+    padding_case("(case(0)¦)", "end", "(case(0)end ¦)"),
     /* End's convex right edge needs concave grout before the next
        expression; the missing scrutinee remains a convex hole. */
     padding_case(
@@ -572,7 +572,7 @@ let padding_tests =
     padding_case(
       "case 0¦\nlet y = 2 in 2",
       " end",
-      "case 0 end¦~\nlet y = 2 in 2",
+      "case 0 end ¦~\nlet y = 2 in 2",
     ),
     padding_case("case¦", " ? end", "case ¦? end"),
     padding_case("if true then¦", " ? else ", "if true then ¦? else ?"),
@@ -591,7 +591,7 @@ let padding_tests =
     padding_case(
       "let x = 1¦\nlet y = 2 in y",
       " in",
-      "let x = 1 in¦\nlet y = 2 in y",
+      "let x = 1 in ¦\nlet y = 2 in y",
     ),
     padding_case("let x =  ¦  ", "? in", "let x =  ¦? in  ?"),
     /* ¿ is an existing implicit hole; ? is an explicit hole. Both sides
@@ -600,8 +600,8 @@ let padding_tests =
     padding_case("if true then ¿ ¦\n¿", "else", "if true then ¦? else\n?"),
     padding_case("if true then ¿¦\n", " else ?", "if true then ¦? else ?\n"),
     padding_case("let x = 1¦\n¿", " in", "let x = 1 in\n¦?"),
-    padding_case("let x = 1¦\n?", " in", "let x = 1 in¦\n?"),
-    padding_case("let x = 1¦ ?", " in", "let x = 1 in¦ ?"),
+    padding_case("let x = 1¦\n?", " in", "let x = 1 in ¦\n?"),
+    padding_case("let x = 1¦ ?", " in", "let x = 1 in ¦?"),
     padding_case("if true then ¦\n?", "? else", "if true then ¦? else\n?"),
     padding_case(
       "let x = ¿ ¦\nlet y = 2 in y",

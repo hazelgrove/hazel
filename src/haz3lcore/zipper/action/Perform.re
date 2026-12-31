@@ -1091,21 +1091,28 @@ let settle =
    'if?  then'. Keep the gap's id and the user's spaces, and put the
    caret between them. Relatives.pop sees the enclosing delimiters. */
 let room_for_operand = (z: Zipper.t) => {
+  let (l, r) = z.relatives.siblings;
+  let (gap, rest) =
+    switch (r) {
+    | [Grout({ shape: Convex, _ }) as g, ...rest] => ([g], rest)
+    | _ => ([], r)
+    };
+  /* Even without an operand hole, a letter after 'end' must start a
+     new token. Inside an empty pair the brackets already separate it. */
   let needs_blank = (d, rs) =>
     switch (Relatives.pop(d, rs)) {
-    | Some((Tile(t), _)) =>
+    | Some((Tile(t), _))
+        when Tile.is_multidelimiter(t) || !List.is_empty(gap) =>
       let text = Tile.token(t, Tile.l_shard(t));
-      Token.is_wordish(text) || CompletionQuery.spaced_delimiter(text);
+      Token.is_wordish(text)
+      || !List.is_empty(gap)
+      && CompletionQuery.spaced_delimiter(text);
     | _ => false
     };
   let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
-  let (l, r) = z.relatives.siblings;
-  switch (r) {
-  | [Grout({ shape: Convex, _ }) as gap, ...rest] when z.caret == Outer =>
-    let beside = (l, r) => {
-      ...z.relatives,
-      siblings: (l, r),
-    };
+  if (z.caret != Outer) {
+    z;
+  } else {
     let (l, rest) =
       if (needs_blank(Left, z.relatives)) {
         switch (rest) {
@@ -1115,10 +1122,12 @@ let room_for_operand = (z: Zipper.t) => {
       } else {
         (l, rest);
       };
-    let rest =
-      needs_blank(Right, beside(l, rest)) ? [space(), ...rest] : rest;
-    Zipper.update_siblings(_ => (l, [gap, ...rest]), z);
-  | _ => z
+    let right = {
+      ...z.relatives,
+      siblings: (l, rest),
+    };
+    let rest = needs_blank(Right, right) ? [space(), ...rest] : rest;
+    Zipper.update_siblings(_ => (l, gap @ rest), z);
   };
 };
 
@@ -1146,7 +1155,12 @@ let go =
          /* Put_down is also used to place consecutive missing shards
             without a displayed offer. Keep its insertion point. */
          | ApplyCompletion(Next) => (
-             after => Move.after_completion(~was=z, after) |> room_for_operand
+             after =>
+               Option.value_map(
+                 Move.after_completion(~was=z, after),
+                 ~default=after,
+                 ~f=room_for_operand,
+               )
            )
          | _ => Fun.id
          }
