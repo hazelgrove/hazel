@@ -1171,7 +1171,7 @@ let jit_tests = {
     check(testable, label, next, decoded);
     (next, decoded);
   };
-  let check_trace = (src, name, actions) => {
+  let check_trace = (~encode, src, name, actions) => {
     let value = defined_value(src, name);
     let compiled = compile_definition(src, name);
     let (initial, effects) =
@@ -1193,7 +1193,7 @@ let jit_tests = {
       switch (actions) {
       | [] => true
       | [a, ...rest] =>
-        let action = an_int(a);
+        let action = encode(a);
         let (next, effects) =
           require_ok(
             UserLivelitEval.update_effects(value, expected, action),
@@ -1326,7 +1326,7 @@ let jit_tests = {
             ~expand="fun m -> case m | (n, x) => n end",
             "^^livelit(^stepper(0, 1.0))",
           );
-        check_trace(src, "stepper", [first, second]);
+        check_trace(~encode=an_int, src, "stepper", [first, second]);
       },
     )
   @ QuickAndSlow.law(
@@ -1353,10 +1353,88 @@ let jit_tests = {
           List.map(List.take(edits, 10), ~f=((push, n)) =>
             push ? n + 1 : 0
           );
-        check_trace(src, "stack", [0, first + 1, 0, ...actions]);
+        check_trace(
+          ~encode=an_int,
+          src,
+          "stack",
+          [0, first + 1, 0, ...actions],
+        );
+      },
+    )
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=60,
+      "compiled tuple actions agree with Hazel across undo, redo and branching edits",
+      QCheck.(
+        pair(int_bound(99), list_small(triple(bool, bool, int_bound(99))))
+      ),
+      ((n, edits)) => {
+        let src = {|let ^history = {
+          type Model = ([Int], Int, [Int]); type Action = (Bool, Int); type Expansion = Int;
+          let init = Pure(([], 0, []));
+          let update = fun m -> fun a -> case m | (past, now, future) =>
+            case a
+            | (true, x) => Pure((now :: past, x, []))
+            | (false, 0) => case past
+              | [] => Pure(m)
+              | x :: xs => Pure((xs, x, now :: future))
+              end
+            | (false, _) => case future
+              | [] => Pure(m)
+              | x :: xs => Pure((now :: past, x, xs))
+              end
+            end
+          end;
+          let view = fun m -> case m | (_, now, _) => Pure(Text(string_of_int(now))) end;
+          let expand = fun m -> case m | (_, now, _) => now end
+        } in ^^livelit(^history([], 0, []))|};
+        let encode = ((write, x)) =>
+          IdTagged.FreshGrammar.Exp.tuple([
+            IdTagged.FreshGrammar.Exp.bool(write),
+            an_int(x),
+          ]);
+        let undo = (false, 0);
+        let redo = (false, 1);
+        let suffix =
+          List.map(List.take(edits, 8), ~f=((write, back, x)) =>
+            write ? (true, x) : back ? undo : redo
+          );
+        /* Keep both stacks populated at once, then discard a redo on edit. */
+        check_trace(
+          ~encode,
+          src,
+          "history",
+          [
+            undo,
+            (true, n),
+            (true, n + 1),
+            undo,
+            redo,
+            undo,
+            (true, n + 2),
+            redo,
+            ...suffix,
+          ],
+        );
       },
     )
   @ [
+    test_case(
+      "compiled closures keep distinct captures across updates and shadowing",
+      `Quick,
+      () => {
+        let src =
+          "let shift = fun k -> fun n -> n + k in "
+          ++ "let move = shift(3) in let display = shift(7) in "
+          ++ def(
+               ~name="offset",
+               ~update="fun m -> fun k -> Pure(move(m) - k)",
+               ~view={|fun m -> Pure(Text(string_of_int(display(m))))|},
+               "let shift = 0 in ^^livelit(^offset(0))",
+             );
+        ignore(check_trace(~encode=an_int, src, "offset", [3, 10, 0, 1]));
+      },
+    ),
     /* Encoding the two lists independently cannot exercise diff's
        shared-tail branches. Let compiled Hazel keep the tail itself. */
     test_case(
