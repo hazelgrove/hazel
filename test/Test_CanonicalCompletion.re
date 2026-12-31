@@ -1791,6 +1791,83 @@ let definition_openers =
         );
       },
     ),
+    test_case(
+      "restore deleted opener with compound, folded, and nested operands",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("let", " = fun x -> ? in"),
+            ("let", " = fun x -> x in"),
+            ("let", " = fun x -> in"),
+            ("let", " = if a then ? else ? in"),
+            ("let", " = if ? then 1 else ? in"),
+            ("let", " = in fun x -> ?"),
+            ("let", " ?(x) = in"),
+            ("let", " = ?(1) in"),
+            ("let", " = ?@<Int> in"),
+            ("let", " = ^^fold(?; 1) in"),
+            ("let", " = ^^fold(let x = 1 in x) in"),
+            ("let", " = ^^fold(fun x -> ?) in"),
+            ("let", " = let a = 1 in ? in"),
+            ("let", " = in let a = 1 in a"),
+            ("type", " = rec t -> ? in"),
+            ("type", " = poly t -> ? in"),
+          ],
+          ~f=((keyword, rest)) =>
+          check(
+            string_testable,
+            keyword ++ rest,
+            keyword,
+            probe_ins(delete_keyword(keyword, rest)),
+          )
+        );
+        /* Enclosing prefix forms before `=` do not count as operands of
+           the deleted definition. */
+        List.iter(
+          [
+            ("fun x -> ", "let", " = in", 0),
+            ("if a then 1 else ", "let", " = in", 0),
+            ("if a then ", "let", " = in", 1),
+          ],
+          ~f=((prefix, keyword, rest, expected_ins)) => {
+            let full = prefix ++ keyword ++ rest;
+            let a = String.length(prefix);
+            let b = a + String.length(keyword);
+            let complete = acts =>
+              Test_Editing.perform(Zipper.init(), acts)
+              |> Zipper.unselect_and_zip(~erase_buffer=true)
+              |> CanonicalCompletion.for_editor;
+            let deleted =
+              complete([
+                Action.Paste(full),
+                Select(
+                  PointToPoint((
+                    Util.Point.mk(~row=0, ~col=a),
+                    Util.Point.mk(~row=0, ~col=b),
+                  )),
+                ),
+                Destruct(Local(Left, ByChar)),
+              ]);
+            let fresh =
+              complete(Test_Editing.string_to_ltr_actions(prefix ++ rest));
+            check(
+              int,
+              full ++ " insertion count",
+              expected_ins,
+              List.length(deleted.insertions),
+            );
+            let visible = seg => print_seg(EditingPrelude.holes_first(seg));
+            check(
+              string_testable,
+              full ++ " matches fresh",
+              visible(fresh.completed_seg),
+              visible(deleted.completed_seg),
+            );
+          },
+        );
+      },
+    ),
   ];
 
 let ordering_tests = [

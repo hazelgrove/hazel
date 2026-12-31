@@ -2796,29 +2796,93 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   };
 };
 
-/* The remnants of a definition need an operand of their own. Stop at
-   the next item, and look through a fold's wrapper to its contents. */
-let rec definition_operand = (seg: t) =>
+let is_hole_tile = (t: Tile.t): bool =>
+  switch (t.form) {
+  | Tok(word) =>
+    Token.is_explicit_hole(word)
+    || Token.is_llm_hole(word)
+    || Token.is_implicit_hole_marker(word)
+  | Compound(_)
+  | TokInfix(_) => false
+  };
+
+/* Whether an enclosed segment (a tile's child, a fold's contents, or the
+   value between `=` and `in`) contains a non-hole operand. */
+let rec enclosed_operand = (seg: t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Grout(_)
+      | Secondary(_) => false
+      | Projector({ syntax, _ }) =>
+        enclosed_operand(Piece.unparenthesize(syntax))
+      | Tile(t) as p =>
+        !is_hole_tile(t)
+        && (
+          Piece.is_convex(p) || List.exists(t.children, ~f=enclosed_operand)
+        ),
+  );
+
+/* Operands in the body after `in`: stop at `;` or a case rule, but a
+   nested definition in the body still counts through its children. */
+let rec body_operand = (seg: t): bool =>
   switch (seg) {
   | [] => false
-  | [p, ..._] when ends_item(p) || Piece.is_case_rule(p) => false
+  | [Tile(u) as p, ..._] when Tile.is_semi(u) || Piece.is_case_rule(p) =>
+    false
   | [p, ...rest] =>
     let operand =
       switch (p) {
       | Grout(_)
       | Secondary(_) => false
       | Projector({ syntax, _ }) =>
-        definition_operand(Piece.unparenthesize(syntax))
-      | Tile({ form: Tok(word), _ })
-          when
-            Token.is_explicit_hole(word)
-            || Token.is_llm_hole(word)
-            || Token.is_implicit_hole_marker(word) =>
-        false
-      | Tile(_) => Piece.is_convex(p)
+        enclosed_operand(Piece.unparenthesize(syntax))
+      | Tile(u) =>
+        !is_hole_tile(u)
+        && (
+          Piece.is_convex(p) || List.exists(u.children, ~f=enclosed_operand)
+        )
       };
-    operand || definition_operand(rest);
+    operand || body_operand(rest);
   };
+
+/* Operands in the pattern to the left of the freed `=`, scanning right
+   to left. Stop at item/rule boundaries, unclosed enclosing forms, or
+   prefix forms with children (e.g. `fun x ->`, `if a then 1 else`). */
+let rec lhs_operand = (seg: t): bool =>
+  switch (seg) {
+  | [] => false
+  | [p, ..._]
+      when ends_item(p) || Piece.is_case_rule(p) || !Piece.is_complete(p) =>
+    false
+  | [p, ...rest] =>
+    switch (p) {
+    | Grout(_)
+    | Secondary(_) => lhs_operand(rest)
+    | Projector({ syntax, _ }) =>
+      enclosed_operand(Piece.unparenthesize(syntax)) || lhs_operand(rest)
+    | Tile(u) when is_hole_tile(u) => lhs_operand(rest)
+    | Tile(_) when Piece.is_convex(p) => true
+    | Tile(u) when Nib.Shape.equal(snd(Tile.shapes(u)), Convex) =>
+      List.exists(u.children, ~f=enclosed_operand) || lhs_operand(rest)
+    | Tile(u) =>
+      /* A concave-right tile with children to the left of `=` is an
+         enclosing prefix form (e.g. `fun x ->`, `if a then 1 else`). */
+      List.is_empty(u.children) && lhs_operand(rest)
+    }
+  };
+
+/* Operands before `in`: everything between the freed `=` and `in` is the
+   definition's value; pieces to the left of `=` are its pattern. */
+let before_operand = (~eq_id: Id.t, before_rev: t): bool => {
+  let (rhs_rev, rest) =
+    List.split_while(before_rev, ~f=p => !Id.equal(Piece.id(p), eq_id));
+  switch (rest) {
+  | [_, ...lhs_rev] => enclosed_operand(rhs_rev) || lhs_operand(lhs_rev)
+  | [] => lhs_operand(rhs_rev)
+  };
+};
 
 /* For who completes the program: a form that lost its first token, and has a
  * later one that is nothing by itself, takes back what `set_free` took from
@@ -2860,8 +2924,12 @@ let take_back = (~sort: Sort.t, seg: t): t => {
         let before =
           lazy(List.take_while(seg, ~f=p => !Id.equal(Piece.id(p), t.id)));
         if (Tile.is_definition_form(t)
-            && !definition_operand(acc)
-            && !definition_operand(List.rev(Lazy.force(before)))) {
+            && !body_operand(acc)
+            && !
+                 before_operand(
+                   ~eq_id=freed_id(owed_by(t)),
+                   List.rev(Lazy.force(before)),
+                 )) {
           let word = Tile.token(t, Tile.l_shard(t));
           let free =
             Piece.Tile({
