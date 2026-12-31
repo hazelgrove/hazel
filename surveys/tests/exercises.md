@@ -2,25 +2,46 @@
 
 ## For the maintainer
 
-* In the CLI a saved exercise supplies its own points, hidden tests and syntax
-  rules to `unpersist`. The same work saved against yesterday's exercise can
-  receive yesterday's grade under today's title. Student export discards
-  instructor edits but batch grading never does that projection. Read.
-* With no hidden tests and no hints, implementation credit is 0 divided by 0.
-  Even a zero point weight multiplies that into the total. With one passing
-  test and two hints the code computes half credit. Both reports use the
-  length after pairing with hints. Read.
-* What counts as a test? The implementation and hidden tests run together.
-  Try `test true end` in the implementation against `test false end`. There
-  is no check of which cell supplied a result. Try also `(f)(0)` where the
-  exercise requires using f. The callee walk loses that context. Read.
-* Delete a mutant or switch exercises while its editor is selected. The
-  selection can point past the last editor. The reader backs up just one
-  place, the writer indexes directly. Read, UI reachability unconfirmed.
-* A whole lesson or slide can disappear. Both the input and the expected list
-  of several tests come from the registry. A swapped test and solution can
-  preserve every line and the text fixed point. A deliberate error can move
-  to a correct example on the same slide without changing the error count.
+1. Select the last mutant in Oddly Recursive. Delete it. Asking for the
+   cursor raises `List.nth_exn 2 called on list of length 2`. The selection
+   outlives the cell. Turn off instructor mode with Hidden Tests selected
+   and the student cursor still supplies the hidden editor to callers, in
+   both exercises and tutorials. Tried through the page and cursor APIs.
+   d75454ad26 moves off a lost cell in the existing page selection check,
+   to the last remaining mutant or to Your Implementation. It checks the
+   new role even when the editor itself survived. No browser clicks tried.
+2. A blank Recursive Fibonacci submission graded with `grade-json` gave
+   0/1 and 0/7 with two saved point distributions. Both should be 0/4.
+   This also let a saved implementation of the instructor's tests replace
+   the assigned one. 9a9a83d3ae applies the existing student export rule
+   at grading too. Ran both files before and after.
+3. Submit `test true end` as implementation. Against `test false end`
+   it earns half credit. Both test sites are in the same evaluation.
+   The reverse loses half. 4b7c925cc3 counts only the intended editor's
+   tests. This is a rule for code exercises. Nine tutorial tasks put their
+   tests directly in the editable program, with `0` in @test.
+4. An empty code exercise with no hints gets NaN. One `test true end` with
+   two hints earns half and loses its row. The instructor's Confirm handler
+   could then look for inputs that were never drawn. Tried the scores and
+   row counts. Read the handler. 6980a587cf gives no results zero credit,
+   including timeout, and attaches hints only to real results. The same
+   hint bug affected the tutorial report.
+5. `(f)(0)`, `^^fold(f)(0)` and `(f : Int -> Int)(0)` all miss VarApplied.
+   0923ab2946 looks through these wrappers. With
+   `let f(x) = if x then f(false) else test true end in f`, IsTailRecursive
+   rejects the test even though it contains no use of f. 06bfac0f80 checks
+   the operand. Tried all four, plus negative and shadowing cases.
+6. A dropped slide, switched hint sections and a wrongly graded panel
+   could survive every example about that feature. The old counts of
+   static errors still allow one error to replace a different one.
+   Neither running assertions nor reprinting a program checks every claim
+   in the prose.
+
+These faults were reproduced on 571fd233fa. They also affect origin/dev
+7b96b20cb7 by source comparison. The grading, page and cursor paths are
+identical. The older SyntaxTest.var_applied also loses the callee context
+and its tail_check also rejects every test. I did not run a second checkout
+of dev.
 
 ## Approach and counts before the probes
 
