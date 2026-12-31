@@ -578,16 +578,6 @@ let flatten_and_repair = (~root, z: t): t => {
   ascend(0);
 };
 
-/* The delimiters of the forms that have several */
-let is_owned: Token.t => bool = {
-  let tokens =
-    List.concat_map(Form.forms, ~f=((_, { label, _ }: Form.def)) =>
-      List.length(label) > 1 ? label : []
-    )
-    |> String.Set.of_list;
-  Set.mem(tokens);
-};
-
 /* A delimiter without a form, as a lone `in`. A word that is no keyword everywhere,
    as `with` or `val`, is a name where it is an operand by itself. No word is an
    operator: the `t` of `a t b` may become a `then`. */
@@ -605,13 +595,16 @@ let is_alone = (place: Form.Expansion.place, t: Tile.t): bool => {
   | Compound(_) =>
     (Sort.equal(t.sort, Any) || !Sort.equal(parent, t.sort))
     && Option.exists(Tile.single_token(t), ~f=token =>
-         hidden(token) || Sort.equal(t.sort, Any) && is_owned(token)
+         hidden(token)
+         || Sort.equal(t.sort, Any)
+         && Form.in_long_label(token)
        )
-  | Tok(token) => hidden(token) || is_owned(token) && !is_name(token)
+  | Tok(token) =>
+    hidden(token) || Form.in_long_label(token) && !is_name(token)
   | TokInfix(token) =>
     Token.is_wordish(token)
     || hidden(token)
-    || is_owned(token)
+    || Form.in_long_label(token)
     && !Form.Expansion.is_leading(token)
   };
 };
@@ -1386,7 +1379,7 @@ type edit =
 
 let edit_of = (~was: Segment.t, z: t): edit => {
   let standalone = token =>
-    !is_owned(token)
+    !Form.in_long_label(token)
     && !List.mem(["()", "[]", "{}"], token, ~equal=String.equal);
   /* Even a single operator can give its prefix to an earlier form,
      as in `let x=:y = z`. An isolated name or number has no such
@@ -1410,19 +1403,7 @@ let edit_of = (~was: Segment.t, z: t): edit => {
            String.drop_prefix(long, i + 1),
          );
     }
-    && !is_owned(a)
-    && !is_owned(b)
-    && List.exists(
-         [
-           Token.is_unqualified_var,
-           Token.is_ctr,
-           Token.is_int,
-           Token.is_float,
-         ],
-         ~f=is =>
-         is(a) && is(b)
-       )
-    && List.equal(Mold.equal, Form.base_molds([a]), Form.base_molds([b]));
+    && Form.same_word_molds(a, b);
   };
   switch (differences(was, Zipper.zip(z))) {
   | (before, ([Token(a)], [Token(b)]), after)

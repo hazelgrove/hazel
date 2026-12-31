@@ -2478,6 +2478,16 @@ let settle_reading =
       List.is_empty(receiver) ? None : Some((pre, receiver));
     | _ => split_label(pre)
     };
+  /* `level` is what stands beside `t`, up to `t` at least. */
+  let in_case_inside = (~in_case, ~level: Lazy.t(t), t: Tile.t) =>
+    lazy(
+      Tile.is_case(t)
+      || Lazy.force(in_case)
+      || List.take_while(Lazy.force(level), ~f=p =>
+           !Id.equal(Piece.id(p), t.id)
+         )
+      |> List.exists(~f=is_open_case)
+    );
   let rec go =
           (
             ~was: option((t, Sort.t)),
@@ -2491,15 +2501,7 @@ let settle_reading =
     | Some((before, sort))
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
-      settle_from(
-        ~keep,
-        ~keep_forms=_ => true,
-        ~in_case,
-        [],
-        List.filter(before, ~f=p => !is_gap(p)),
-        seg,
-        s,
-      )
+      same_sort(~keep, ~keep_forms=_ => true, ~in_case, before, seg, s)
     /* A change of sort, as from module to signature, changes what
        the same words open. A new parent can be temporary: pasting
        `rec a->` before `rec->->` first puts the old rec in the new
@@ -2534,6 +2536,75 @@ let settle_reading =
         s,
       )
     }
+  and same_mold = (~in_case, ~keep, pre, p: Piece.t, q: Piece.t) =>
+    switch (p, q) {
+    | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
+      let was = List.map(children(u), ~f=snd);
+      let level = lazy(List.rev(pre));
+      Piece.Tile({
+        ...t,
+        children:
+          List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
+            go(
+              ~was=Some(was),
+              ~keep,
+              ~in_case=in_case_inside(~in_case, ~level, t),
+              child,
+              s,
+            )
+          ),
+      });
+    | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
+    }
+  /* Leave the common prefix in the accumulator that settle_from
+     already needs. Identical gaps count too. Only if the rest also
+     agrees may one respelled name or number keep its settled sort. */
+  and same_sort = (~keep, ~keep_forms, ~in_case, before, seg, s) => {
+    let resume = (pre, before, seg) =>
+      settle_from(
+        ~keep,
+        ~keep_forms,
+        ~in_case,
+        pre,
+        List.filter(before, ~f=p => !is_gap(p)),
+        seg,
+        s,
+      );
+    let unchanged = (a, b) =>
+      phys_equal(a, b) || List.equal(phys_equal, a, b);
+    let rec skip = (pre, before: t, after: t) =>
+      switch (before, after) {
+      | _ when phys_equal(before, after) => List.rev_append(pre, after)
+      | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) =>
+        skip([q, ...pre], ps, qs)
+      | (
+          [
+            Tile({ form: Tok(a), id, sort, shards: [0], children: [] }),
+            ...ps,
+          ],
+          [
+            Tile(
+              { form: Tok(b) as form, shards: [0], children: [], _ } as now,
+            ),
+            ...qs,
+          ],
+        )
+          when
+            !Sort.equal(s, Any)
+            && Id.equal(id, now.id)
+            && !String.equal(a, b)
+            && Form.same_word_molds(a, b)
+            && unchanged(ps, qs) =>
+        List.rev_append(pre, [Tile(with_form(now, form, sort)), ...qs])
+      | ([q, ...qs], [p, ...ps])
+          when molds_alike(p, q) && unchanged(ps, qs) =>
+        let p = same_mold(~in_case, ~keep, pre, p, q);
+        List.rev_append(pre, [p, ...ps]);
+      | _ => resume(pre, before, after)
+      };
+    TypingWork.incremental()
+      ? skip([], before, seg) : resume([], before, seg);
+  }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is
      before it: `poly` after `type t =`, `|` after `case x`. So from the
@@ -2550,16 +2621,6 @@ let settle_reading =
         s: Sort.t,
       )
       : t => {
-    /* `level` is what stands beside `t`, up to `t` at least. */
-    let in_case_inside = (~level: Lazy.t(t), t: Tile.t) =>
-      lazy(
-        Tile.is_case(t)
-        || Lazy.force(in_case)
-        || List.take_while(Lazy.force(level), ~f=p =>
-             !Id.equal(Piece.id(p), t.id)
-           )
-        |> List.exists(~f=is_open_case)
-      );
     switch (seg, before) {
     | ([], []) => List.rev(pre)
     | ([], [_, ..._]) =>
@@ -2573,26 +2634,7 @@ let settle_reading =
     | ([p, ...tl], _) when is_gap(p) =>
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
-      let p =
-        switch (p, q) {
-        | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
-          let was = List.map(children(u), ~f=snd);
-          let level = lazy(List.rev(pre));
-          Piece.Tile({
-            ...t,
-            children:
-              List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
-                go(
-                  ~was=Some(was),
-                  ~keep,
-                  ~in_case=in_case_inside(~level, t),
-                  child,
-                  s,
-                )
-              ),
-          });
-        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
-        };
+      let p = same_mold(~in_case, ~keep, pre, p, q);
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s);
     | ([_, ..._], _) =>
       let level = lazy(List.rev_append(pre, seg));
@@ -2610,7 +2652,7 @@ let settle_reading =
                     go(
                       ~was=Hashtbl.find(known, key),
                       ~keep,
-                      ~in_case=in_case_inside(~level, t),
+                      ~in_case=in_case_inside(~in_case, ~level, t),
                       child,
                       s,
                     );
@@ -2747,12 +2789,11 @@ let settle_reading =
     };
   };
   let seg =
-    settle_from(
+    same_sort(
       ~keep=completing,
       ~keep_forms,
       ~in_case=lazy(false),
-      [],
-      List.filter(was, ~f=p => !is_gap(p)),
+      was,
       seg,
       s,
     );

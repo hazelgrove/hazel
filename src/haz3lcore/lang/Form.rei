@@ -67,6 +67,10 @@ let remember: (Core.Hashtbl.t(Token.t, 'a), Token.t, 'a) => 'a;
 /* Entries in the atomic and base candidate tables, respectively. */
 let remembered_tokens: unit => (int, int);
 let base_molds: FormLabel.t => list(Mold.t);
+/* A delimiter of a multi-token form, and the ordinary words that
+   reassociation and molding can recognize in its absence. */
+let in_long_label: Token.t => bool;
+let same_word_molds: (Token.t, Token.t) => bool;
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
 let is_compound: (FormLabel.t, Sort.t) => bool;
