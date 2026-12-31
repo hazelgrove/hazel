@@ -4660,7 +4660,7 @@ let probe_edit = {
 
 /* The expected number of pins remain on distinct, live targets. */
 let pins_are_live = (count, z: Zipper.t) => {
-  let ids = Segment.ids(Zipper.unselect_and_zip(z));
+  let ids = Segment.IDs.all(Zipper.unselect_and_zip(z));
   let targets = List.map(z.refractors.manuals, ~f=fst);
   List.length(targets) == count
   && !List.contains_dup(targets, ~compare=Id.compare)
@@ -5298,6 +5298,15 @@ let tests = [
             enter(Pasted, Zipper.init(), "^^probe()x"),
           );
         },
+      ),
+      Alcotest.test_case("a folded probe keeps its hole", `Quick, () =>
+        List.iter([Typed, Pasted], ~f=entry =>
+          check_saved_pins(
+            1,
+            "^^fold(^^probe(¿))",
+            enter(entry, Zipper.init(), "^^fold(^^probe())"),
+          )
+        )
       ),
       Alcotest.test_case("adjacent triggers keep both targets", `Quick, () =>
         List.iter([Typed, Pasted], ~f=entry =>
