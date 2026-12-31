@@ -12,7 +12,7 @@ globalThis.hazelInstallSurface = (ticket, respond) => {
 // Convert the adapter's data to the JIT representation of records,
 // variants and lists. No host objects cross the boundary.
 function encode(value) {
-  if (!value || typeof value !== "object") return value;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   if (Object.hasOwn(value, "c")) return {c:value.c, v:encode(value.v)};
   if (Object.hasOwn(value, "h") && Object.hasOwn(value, "t")) {
     return {h:encode(value.h), t:encode(value.t)};

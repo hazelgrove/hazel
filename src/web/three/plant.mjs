@@ -90,16 +90,19 @@ export function draw(scene, ask) {
     const points = Array.from(list(mesh.points, 256), vector);
     requireData(points.length > 1 && points[0].distanceTo(from.point) < 0.00001);
     const to = node(stroke.node, points.at(-1));
-    const [low, high] = from.depth < to.depth ? [from,to] : [to,from];
-    const edge = add({id:stroke.edge, kind:"Branch", points, up:[high], down:[low], towardBase:from});
+    const {kind,glyph,upper,lower} = mesh.link;
+    const low = graph.get(lower), high = graph.get(upper);
+    requireData((low === from && high === to) || (low === to && high === from));
+    const edge = add({id:stroke.edge, kind, glyph, points, up:[high], down:[low], towardBase:from});
     low.up.push(edge);
     high.down.push(edge);
     to.towardBase = edge;
     connections.add(edge.id, mesh.surface);
     for (const cap of list(mesh.cap, 1)) to.surface = caps.add(to.id, cap);
   }
-  const {camera:{x,y,z,target}, ring} = scene;
+  const {camera:{x,y,z,target}} = scene;
+  const ring = Array.from(list(scene.ring, 2048), vector);
   const camera = [x,y,z,target];
-  requireData([...camera,ring].every(Number.isFinite));
+  requireData(camera.every(Number.isFinite) && ring.length >= 3);
   return {graph, origin, connections:connections.finish(), caps:caps.finish(), camera, ring};
 }

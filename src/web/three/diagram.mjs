@@ -11,22 +11,26 @@ function layout(focus, up, down, ask) {
       return {h:{c:"Fan", v}, t};
     }, null);
   }
-  const depth = n => 2 * n + Number(!!focus.points);
-  const above = fan(focus, "up", depth(up));
-  const below = fan(focus, "down", depth(down));
-  const positions = ask("Arrange", {id:focus.id, above, below, up:depth(up), down:depth(down)});
+  const spec = ask("Window", {id:focus.id, base:focus.depth === 0, edge:!!focus.points,
+    up, down, above:focus.up.length, below:focus.down.length});
+  const above = fan(focus, "up", spec.above);
+  const below = fan(focus, "down", spec.below);
+  const positions = ask("Arrange", {id:focus.id, above, below, up:spec.above, down:spec.below});
   const items = [], links = [], placed = new Map();
   for (let p = positions; p; p = p.t) {
-    const {id, parent, x, y, size, span} = p.h;
+    const {id, parent, side, x, y, size, span} = p.h;
     const object = visible.get(id);
     if (!object || placed.has(id) || ![x,y,size,span].every(Number.isFinite)) throw Error("Invalid glyph");
-    const side = parent === focus.id ? (y < 0 ? "up" : "down") : "";
-    const item = {object, x, y, size, span, side};
-    if (parent) links.push([placed.get(parent), item]);
+    const item = {object, x, y, size, span, side, children:[]};
+    if (parent) {
+      const above = placed.get(parent);
+      above.children.push(item);
+      links.push([above, item]);
+    }
     placed.set(id, item);
     items.push(item);
   }
-  return {items, links};
+  return {items, links, spec};
 }
 
 function svg(tag, props, parent) {
@@ -36,35 +40,22 @@ function svg(tag, props, parent) {
   return el;
 }
 
-// Spread each shared position along the visible links. Entering and
-// departing subtrees start or finish at the nearest retained joint.
-function anchors(items, links, other) {
-  const neighbors = new Map(items.map(item => [item.object.id, []]));
-  for (const { a, b } of links) {
-    neighbors.get(a).push(b);
-    neighbors.get(b).push(a);
-  }
-  const result = new Map(), queue = [];
-  for (const id of neighbors.keys()) {
-    if (other.has(id)) {
-      result.set(id, other.get(id));
-      queue.push(id);
-    }
-  }
-  for (const id of queue) {
-    const {x, y} = result.get(id);
-    for (const next of neighbors.get(id)) {
-      if (result.has(next)) continue;
-      result.set(next, {x, y, size:0, opacity:0});
-      queue.push(next);
-    }
-  }
+const pose = ({x,y,size,opacity = 1}) => ({x,y,size,opacity});
+
+// Send the two layouts' shared positions in the same fan order as Arrange.
+function anchors(items, other, ask) {
+  const fan = entries => entries.reduceRight((t, item) => {
+    const id = item.object.id, previous = other.get(id);
+    const pin = {id, shared:!!previous, pose:pose(previous ?? item)};
+    return {h:{c:"Fan", v:{id:pin, edge:!!item.object.points, children:fan(item.children)}}, t};
+  }, null);
+  const result = new Map();
+  for (let p = ask("Align", fan([items[0]])); p; p = p.t) result.set(p.h.id, p.h.pose);
   return result;
 }
 
 function motion(canvas, ask) {
   let previous, frame;
-  const center = {x:0, y:0, size:0, opacity:0};
   return next => {
     cancelAnimationFrame(frame);
     const before = previous;
@@ -75,9 +66,9 @@ function motion(canvas, ask) {
     const animate = before && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     canvas.toggleAttribute("data-moving", !!animate);
     const motions = [], lines = [...next.lines];
-    const from = animate ? anchors(next.items, next.lines, before.positions) : targets;
+    const from = animate ? anchors(next.items, before.positions, ask) : targets;
     if (animate) {
-      const to = anchors(before.items, before.lines, targets);
+      const to = anchors(before.items, targets, ask);
       const retiring = svg("g", {"pointer-events":"none", "aria-hidden":true}, canvas);
       canvas.prepend(retiring);
       for (const item of before.items) {
@@ -89,7 +80,7 @@ function motion(canvas, ask) {
         g.removeAttribute("role");
         g.removeAttribute("aria-pressed");
         retiring.append(g);
-        motions.push({item, start:before.positions.get(id), end:to.get(id) ?? center});
+        motions.push({item, start:before.positions.get(id), end:to.get(id)});
       }
       for (const link of before.lines) {
         if (targets.has(link.a) && targets.has(link.b)) continue;
@@ -99,31 +90,31 @@ function motion(canvas, ask) {
       next.retiring = retiring;
     }
     for (const item of next.items) {
-      motions.push({item, start:from.get(item.object.id) ?? center, end:item});
+      motions.push({item, start:from.get(item.object.id), end:item});
     }
     const duration = Math.max(1, Math.min(5000, ask("Appearance").duration));
+    const tweens = motions.reduceRight((t,{start,end}) =>
+      ({h:{start:pose(start), finish:pose(end)},t}), null);
     let startTime;
     function draw(now) {
       if (!canvas.isConnected) return;
       startTime ??= now;
       const u = animate ? Math.max(0, Math.min(1, (now - startTime) / duration)) : 1;
-      const t = ask("Ease", u);
-      const mix = (a, b) => a + t * (b - a);
-      for (const {item, start, end} of motions) {
-        const x = mix(start.x,end.x), y = mix(start.y,end.y);
-        const size = mix(start.size,end.size);
-        const opacity = mix(start.opacity ?? 1, end.opacity ?? 1);
-        positions.set(item.object.id, {x,y,size,opacity});
+      let poses = ask("Animate", {time:u, tweens});
+      for (const {item} of motions) {
+        const {x,y,size,opacity} = poses.h;
+        positions.set(item.object.id, poses.h);
+        poses = poses.t;
         item.g.setAttribute("transform", `translate(${x},${y}) scale(${size/item.size})`);
         item.g.setAttribute("opacity", opacity);
       }
       for (const {a,b,stroke,hit} of lines) {
         const p = positions.get(a), q = positions.get(b);
-        const mid = (p.y + q.y)/2;
+        const {mid,width,opacity} = ask("Connect", {upper:p, lower:q});
         const d = `M${p.x},${p.y} C${p.x},${mid} ${q.x},${mid} ${q.x},${q.y}`;
         stroke.setAttribute("d", d);
-        stroke.setAttribute("stroke-width", Math.max(0.8, Math.min(p.size,q.size)*0.37));
-        stroke.setAttribute("opacity", Math.min(p.opacity,q.opacity));
+        stroke.setAttribute("stroke-width", width);
+        stroke.setAttribute("opacity", opacity);
         hit?.setAttribute("d", d);
       }
       if (next.ground) next.ground.setAttribute("transform", "translate(0," + positions.get(next.origin).y + ")");
@@ -152,19 +143,34 @@ export function diagram(root, select, preview, ask) {
     text {font-family:ui-monospace,monospace;paint-order:stroke;stroke:var(--tree-paper);stroke-width:2.5;stroke-linejoin:round}
     g[role] {cursor:pointer;outline:none} g[role]:is(:hover,:focus-visible) .glyph {stroke:var(--tree-purple);stroke-width:3}
     </style><header><b></b><span></span></header>
-    <svg viewBox="-230 -190 460 380" aria-label="Tree navigation"></svg>
-    <footer>↑ ↓ move one step · Add ← or → to choose a side</footer>`;
+    <svg></svg>
+    <footer></footer>`;
   root.append(panel);
   const canvas = panel.querySelector("svg");
   const transition = motion(canvas, ask);
   return (focus, up, down) => {
-    const { items, links } = layout(focus, up, down, ask);
+    const { items, links, spec } = layout(focus, up, down, ask);
     panel.querySelector("b").textContent = focus.kind;
-    panel.querySelector("header span").textContent = (focus.depth === 0 ? "" : focus.id + "   ·   ") + focus.up.length + " up  ·  " + focus.down.length + " down";
+    panel.querySelector("header span").textContent = spec.caption;
+    panel.querySelector("footer").textContent = spec.guide;
     preview();
     canvas.replaceChildren();
-    const base = items.find(i => i.object.depth === 0);
-    const ground = base && svg("path", { d:"M-224 0h448", stroke:"var(--tree-line)", "stroke-dasharray":"4 5" }, canvas);
+    panel.setAttribute("aria-label", spec.instructions);
+    canvas.setAttribute("aria-label", spec.title);
+    canvas.setAttribute("viewBox", [-spec.width/2, -spec.height/2, spec.width, spec.height].join(" "));
+    const base = items.find(i => i.object.depth === spec.baseline);
+    const half = spec.width/2 - spec.inset;
+    const ground = base && svg("path", { d:"M"+(-half)+" 0h"+2*half, stroke:"var(--tree-line)", "stroke-dasharray":spec.dash+" "+spec.gap }, canvas);
+    const paint = role => {
+      if (!/^[a-z]+$/.test(role)) throw Error("Invalid palette role");
+      return "var(--tree-" + role + ")";
+    };
+    for (const item of items) {
+      const {object, y, size, span} = item;
+      item.style = ask("Decorate", {id:object.id, depth:object.depth ?? 0,
+        glyph:object.glyph, selected:object === focus,
+        underground:(object.point ?? object.down[0].point).y < 0, y, radius:size, span});
+    }
     const lines = [];
     const choose = (el, object) => {
       el.addEventListener("pointerenter", e => {
@@ -179,51 +185,33 @@ export function diagram(root, select, preview, ask) {
     };
     for (const [a, b] of links) {
       const edge = a.object.points ? a.object : b.object;
-      const color = edge === focus ? "var(--tree-blue)" : edge.down[0].point.y < 0 ? "var(--tree-wood)" : "var(--tree-green)";
+      const color = paint((edge === a.object ? a : b).style.stroke);
       const stroke = svg("path", {fill:"none",stroke:color}, canvas);
-      const hit = svg("path", { fill:"none", stroke:"transparent", "stroke-width":10, cursor:"pointer" }, canvas);
+      const hit = svg("path", { fill:"none", stroke:"transparent", "stroke-width":spec.hit_width, cursor:"pointer" }, canvas);
       lines.push({a:a.object.id, b:b.object.id, stroke, hit});
       choose(hit, edge);
     }
     for (const item of items) {
-      const {object, y, size:r, span = 444, side = ""} = item;
+      const {object, style, side} = item;
       const selected = object === focus;
-      const depth = object.points ? "" : ask("DepthLabel", object.depth);
-      const label = object.id + (object.points ? "" : " " + depth);
+      const {label, outline, halo, target} = style;
       const g = svg("g", { role:"button", tabindex:-1, "data-neighbor":side,
         "aria-label":object.kind + " " + label, "aria-pressed":selected, "data-id":object.id }, canvas);
       svg("title", {}, g).textContent = object.kind + " " + label;
-      if (selected) svg("circle", { r:18, fill:"var(--tree-halo)", stroke:"var(--tree-blue)" }, g);
-      svg("circle", {r:Math.max(6,r+3), fill:"transparent"}, g);
-      const color = selected ? "var(--tree-blue)" : (object.point ?? object.down[0].point).y < 0 ? "var(--tree-wood)" : "var(--tree-green)";
-      const props = {class:"glyph", stroke:color, fill:selected || object.points ? color : "var(--tree-paper)", "stroke-width":Math.min(2,r/2)};
-      if (object.points) svg("rect", {...props, x:-r*.67,y:-r*.67,width:r*1.34,height:r*1.34,rx:r*.2,transform:"rotate(45)"},g);
-      else if (object.glyph === "oval") svg("ellipse",{...props,rx:r*.7,ry:r*1.3,transform:"rotate(35)",fill:selected?color:"var(--tree-leaf)"},g);
-      else svg("circle",{...props,r,fill:object.glyph==="dot"?color:props.fill},g);
-      if (!object.points) {
-        const end = Math.abs(y) > 157;
-        const narrow = span < 33;
-        const font = selected ? 12 : Math.min(11, span / (narrow ? 1.55 : 3.7), end ? 11 : (span-1)/(.64*object.id.length));
-        const color = selected ? "var(--tree-blue)" : "var(--tree-ink)";
-        if (selected || span >= 110) {
-          svg("text", {x:selected ? 23 : r+5, y:4, fill:color, "font-size":font,
-            "font-weight":selected ? 700 : 500}, g).textContent = label;
-        } else {
-          const direction = Math.sign(y);
-          const narrowEnd = narrow && end;
-          const size = narrowEnd ? Math.min(font, 37 / (0.63 * label.length)) : font;
-          if (narrowEnd) {
-            svg("text", {transform:"rotate(90)", x:direction * (r + 3), y:size*.32,
-              "text-anchor":direction > 0 ? "start" : "end", fill:color,
-              "font-size":size},g).textContent = label;
-          } else {
-            const dy = direction * (r + 3 + size);
-            for (const [line, value] of [object.id,depth].entries()) {
-              svg("text", {x:0, y:dy + size*(line-.18), "text-anchor":"middle", fill:color,
-                "font-size":size},g).textContent = value;
-            }
-          }
-        }
+      if (halo) svg("circle", {r:halo, fill:paint("halo"), stroke:paint(style.stroke)}, g);
+      svg("circle", {r:target, fill:"transparent"}, g);
+      const props = {class:"glyph", stroke:paint(style.stroke), fill:paint(style.fill), "stroke-width":style.width};
+      const v = outline.v;
+      switch (outline.c) {
+        case "Round": svg("circle", {...props, r:v}, g); break;
+        case "Square": svg("rect", {...props, x:-v.half, y:-v.half, width:2*v.half, height:2*v.half,
+          rx:v.corner, transform:"rotate("+v.angle+")"}, g); break;
+        case "Oval": svg("ellipse", {...props, rx:v.rx, ry:v.ry, transform:"rotate("+v.angle+")"}, g); break;
+      }
+      for (let line = style.lines; line; line = line.t) {
+        const {x,y,angle,anchor,color,size,weight,value} = line.h;
+        svg("text", {x,y,transform:"rotate("+angle+")", "text-anchor":anchor, fill:paint(color),
+          "font-size":size, "font-weight":weight},g).textContent = value;
       }
       item.g = g;
       choose(g,object);
@@ -247,20 +235,10 @@ export function navigation(root, select, ask) {
   const panel = host.parentElement;
   const area = root.querySelector("section");
   area.tabIndex = 0;
-  area.setAttribute("aria-label", "Tree cursor. Up or down to move, add left or right to choose a side.");
   const events = new AbortController();
   const options = { capture: true, signal: events.signal };
-  let vertical, horizontal, moved;
-  const reset = () => { vertical = horizontal = null; moved = false; };
-  const step = () => {
-    const side = vertical === "ArrowUp" ? "up" : "down";
-    const neighbors = area.querySelectorAll('[data-neighbor="' + side + '"]');
-    if (neighbors.length) {
-      const i = ask("Navigate", {left: horizontal === "ArrowLeft", right: horizontal === "ArrowRight", count: neighbors.length});
-      if (neighbors[i]) select(neighbors[i].dataset.id);
-    }
-    moved = true;
-  };
+  let chord;
+  const reset = () => { chord = undefined; };
   function handle(e) {
     if (!panel.contains(document.activeElement) || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) {
       reset();
@@ -269,20 +247,14 @@ export function navigation(root, select, ask) {
     if (!["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const straight = e.key === "ArrowUp" || e.key === "ArrowDown";
-    if (e.type === "keyup") {
-      if (e.key === vertical) {
-        if (!moved) step();
-        vertical = null;
-      }
-      if (e.key === horizontal) horizontal = null;
-    } else if (straight) {
-      vertical = e.key;
-      moved = false;
-      if (horizontal || e.repeat) step();
-    } else if (!e.repeat) {
-      horizontal = e.key;
-      if (vertical && !moved) step();
+    const motion = ask("ArrowKey", {chord:chord ?? ask("ReleaseKeys"), key:e.key,
+      released:e.type === "keyup", repeated:e.repeat});
+    chord = motion.chord;
+    if (!motion.side) return;
+    const neighbors = [...area.querySelectorAll("[data-neighbor]")].filter(n => n.dataset.neighbor === motion.side);
+    if (neighbors.length) {
+      const i = ask("Navigate", {bias:motion.bias, count:neighbors.length});
+      if (neighbors[i]) select(neighbors[i].dataset.id);
     }
   }
   window.addEventListener("keydown", handle, options);

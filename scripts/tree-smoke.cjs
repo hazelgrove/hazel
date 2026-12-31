@@ -4,10 +4,40 @@ const assert = require("node:assert/strict");
 
 async function smoke(browser) {
   const page = await browser.newPage({viewport: {width: 1600, height: 950}});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(90000);
   const base = process.argv[2] || "http://127.0.0.1:8919/";
   // Compare rendered pixels independently of scrolling and control overlays.
   await page.addInitScript(() => {
+    // Check the JIT's actual graph independently of the visible caption.
+    window.specimens = [];
+    Object.defineProperty(window, "hazelInstallSurface", {
+      configurable:true,
+      set(install) {
+        Object.defineProperty(window, "hazelInstallSurface", {
+          configurable:true, writable:true,
+          value:(ticket, respond) => install(ticket, event => {
+            const reply = respond(event);
+            if (event.c === "Build") {
+              const scene = reply.v;
+              let leaves = 0, roots = 0;
+              const depths = new Map([[scene.origin.id, 0]]);
+              for (let p = scene.strokes; p; p = p.t) {
+                const {node,parent} = p.h;
+                if (Math.abs(depths.get(parent) - node.depth) !== 1 || depths.has(node.id))
+                  throw Error("Invalid node " + node.id);
+                depths.set(node.id, node.depth);
+                if (node.kind === "Leaf") leaves++;
+                if (node.kind === "Root tip") roots++;
+              }
+              window.specimens.push([leaves, roots]);
+            }
+            return reply;
+          })
+        });
+      }
+    });
     const get = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function(type, options) {
       return get.call(this, type, type === "webgl2" ? {...options, preserveDrawingBuffer:true} : options);
@@ -20,6 +50,9 @@ async function smoke(browser) {
   await panel.getByText("137 leaves · 822 root tips", { exact: true }).waitFor();
   const result = text => page.locator(".cell-result .result.ok").filter({hasText:text}).waitFor({timeout:10000});
   await result(/rpm\s*=\s*2/);
+  const specimens = () => page.evaluate(() => window.specimens);
+  const initial = await specimens();
+  assert.deepEqual(initial.at(-1), [137,822]);
   const original = await canvas.elementHandle();
   const click = async name => {
     await panel.getByRole("button", { name, exact: true }).click();
@@ -172,6 +205,7 @@ async function smoke(browser) {
   await panel.locator('hazel-tree[data-rpm="2"]').waitFor();
   assert.ok(!(await frame()).equals(await frame()), "orbit did not resume");
 
+  assert.deepEqual(await specimens(), initial, "control rebuilt tree geometry");
   // Edit the first 137 (leaf_count) in Scratch, leaving the seed alone.
   await click("Pause orbit");
   const count = page.getByText("137", { exact: true }).first();
@@ -182,6 +216,8 @@ async function smoke(browser) {
   await page.keyboard.type("8");
   await panel.getByText("138 leaves · 828 root tips", { exact: true }).waitFor();
   assert.ok(await original.evaluate(node => node.isConnected), "edit remounted camera");
+  assert.deepEqual((await specimens()).at(-1), [138,828]);
+  assert.deepEqual(errors, []);
   const stats = await page.evaluate(() => globalThis.hazelJit.counts);
   assert.ok(stats["view compiled"] >= 2 && stats["update compiled"] >= 5, JSON.stringify(stats));
   assert.ok(!stats["view on the interpreter"] && !stats["update on the interpreter"], JSON.stringify(stats));

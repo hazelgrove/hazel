@@ -71,9 +71,9 @@ npx vite --host 127.0.0.1 --port 8919 --strictPort
 
 Open http://127.0.0.1:8919/part9b.html. Reload that launcher to pick up
 edits to `src/web/www/tree.hz`. Rebuild `dune build src` after changing
-the renderer. Run `node --test src/web/three/plant.test.mjs` to check geometry.
+the renderer. Run `node --test src/web/three/*.test.mjs` to check geometry and callback installation.
 
-The launcher passes the source to Scratch via its share URL. The Hazel
+The launcher passes the source to Scratch in the URL fragment so a large slide stays out of the HTTP request. The Hazel
 model is a single `ForeignRef`. Its store entry holds the orbit switch,
 speed, reset and fullscreen counters, cursor ID, path visibility and two depth limits. A control changes
 the entry and returns the same ref. The projector refreshes locally,
@@ -93,13 +93,52 @@ and blade length are also editable. Use positive counts and spread. The
 sample targets a few hundred leaves at most. Larger scenes can exceed the
 editor's JIT time limit or the renderer's geometry budget.
 
-The Hazel tests above the definition check the allocation across twelve
-branches, minimum split, speed limits and the camera state transitions.
-The recursive `fork` in the view emits a stream of drawing commands. Push
-and pop save and restore a point for branching. The browser binding batches
-the resulting tubes and blades into indexed meshes. The labels count
-rendered terminals. Editing a command stream replaces the meshes but keeps
-the camera unless the initial camera parameters themselves change.
+## Following the code in Scratch
+
+Start at `Graphics.respond`. Its `Build` case calls `Tree.build`. Follow
+`whorl` and `fork` to see how the tip budget becomes a list of strokes.
+Each stroke names its parent, branch and final node. The caption reports
+the requested counts. For each stroke, `Tessellate` calls `Geometry.mesh`.
+`Paths` computes the centerline, `Bark` sweeps rings along it and
+`Leaves` builds the blade surface. The browser combines the grids into
+indexed meshes. A change to the initial pose moves the camera. Other
+geometry edits preserve the camera.
+
+For the diagram, follow `Window`, `Arrange` and `Decorate` to see which
+neighbors appear, where they go and how to fit their labels. Try changing
+`FocusMap.distance` or the oval dimensions in `Symbols.style`. `Animation`
+interpolates position, size and opacity. `Keys.press` recognizes the arrow
+chords. `Highlight.trace` chooses the overlay on the path back to the base.
+The examples marked `test` exercise these decisions inside Hazel.
+
+`Graphics.install` uses the JS monad to register the JIT-compiled callback
+with the experimental Graphics host. A one-use ticket links it to the
+mounted element. Editing a definition installs the new callback. A speed
+change updates the existing element without regenerating the tree.
+The adapter still owns browser events, graph indexing,
+SVG and WebGL resources, raycasting and camera controls.
+
+## What still lives in JavaScript
+
+The compiled JS monad currently supports one Graphics operation,
+`install`. The host invokes a callback with a data-only `SurfaceEvent`
+and receives a `SurfaceReply`. For example, `Tessellate` returns
+the vertices of a grid. The browser has to allocate the GPU buffers.
+A callback cannot fetch an arbitrary browser global, install another
+callback or hold a WebGL resource in a Hazel value.
+
+- `part9b.js` connects the element to the compiled callback and handles
+  trusted fullscreen gestures.
+- `plant.mjs` validates and batches grids and indexes the graph by ID.
+- `tree.js` manages the renderer, camera and frame loop.
+- `pick.mjs` translates pointer coordinates and ray intersections.
+- `diagram.mjs` collects visible neighbors, matches DOM elements by ID,
+  and paints SVG frames from the layout and transition replies.
+
+To replace these adapters, the host needs operations for resource
+creation and disposal, event subscription and cancellation, and drawing.
+Each resource needs an owner and cleanup on source replacement or unmount.
+The current ticket only scopes installation to a mounted element.
 
 New instances allocate with `foreign_new`. The sample explicitly names
 its ref `part9b-tree`. Copies using that same ID share the controls in

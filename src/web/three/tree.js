@@ -14,15 +14,13 @@ export function mount(root) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const canvas = renderer.domElement;
   canvas.style.cssText = "width:50%;height:100%;display:block;cursor:grab";
-  canvas.setAttribute("aria-label", "Tree with exposed roots. Click to select. Drag to orbit, scroll to zoom, right-drag to pan.");
   root.append(canvas);
   const scene = new Scene();
   const camera = new PerspectiveCamera(34, 1, 0.1, 90);
 
   const controls = new OrbitControls(camera, canvas);
 
-  controls.minDistance = 2;
-  controls.maxDistance = 36;
+  let studio;
   controls.update();
   controls.saveState();
   // Let OrbitControls handle input before it reaches Hazel's editor.
@@ -40,7 +38,7 @@ export function mount(root) {
   const ask = (name, input) => request(name, input);
   const showDiagram = diagram(root, select, preview, ask);
   const stopNavigation = navigation(root, select, ask);
-  const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ask, ...coords);
+  const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ask, studio.tolerance, ...coords);
   onPick(canvas, targetAt, select);
   const ink = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
   const trail = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
@@ -54,9 +52,17 @@ export function mount(root) {
     }
     list.length = 0;
   }
-  function mark(object, paint, current = false) {
+  function markPath(target, preview) {
+    const path = item => item ? {h:{id:item.id, surface:!!item.surface, edge:!!item.points}, t:path(item.towardBase)} : null;
+    const materials = {cursor:ink, hover:purple, path:trail};
+    for (let p = ask("HighlightPath", {preview, path:path(target)}); p; p = p.t) {
+      const {id, shape, layer, paint} = p.h;
+      mark(drawing.graph.get(id), materials[paint], shape, layer);
+    }
+  }
+  function mark(object, paint, spec, layer) {
     let shape;
-    if (object.surface) {
+    if (spec.c === "Surface") {
       // Reuse the blade's triangles at their original world coordinates.
       const {start, count} = object.surface;
       const source = drawing.caps;
@@ -66,12 +72,12 @@ export function mount(root) {
         vertices.push(new Vector3().fromBufferAttribute(positions, source.index.getX(i)));
       }
       shape = new BufferGeometry().setFromPoints(vertices);
-    } else shape = object.points
-      ? new TubeGeometry(new CatmullRomCurve3(object.points), 32, current ? 0.066 : 0.038, 8, false)
-      : new SphereGeometry(current ? 0.135 : 0.078, 16, 12);
+    } else shape = spec.c === "Tube"
+      ? new TubeGeometry(new CatmullRomCurve3(object.points), 32, spec.v, 8, false)
+      : new SphereGeometry(spec.v, 16, 12);
     const mesh = new Mesh(shape, paint);
     if (object.point && !object.surface) mesh.position.copy(object.point);
-    mesh.renderOrder = paint === ink ? 14 : (paint === purple ? 12 : 10) + Number(!!object.point);
+    mesh.renderOrder = layer;
     (paint === purple ? previews : markers).push(mesh);
     scene.add(mesh);
   }
@@ -80,7 +86,7 @@ export function mount(root) {
     if (target === hovered) return;
     hovered = target;
     clearMarkers(previews);
-    for (let item = target; item; item = item.towardBase) mark(item, purple, item === target);
+    if (target) markPath(target, true);
     requestDraw();
   }
   function leave() {
@@ -104,23 +110,19 @@ export function mount(root) {
     if (focus === selected) return;
     selected = focus;
     clearMarkers();
-    mark(focus, ink, true);
-    for (let item = focus.towardBase; item; item = item.towardBase) mark(item, trail);
+    markPath(focus, false);
   }
-  const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.9 });
+  const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide });
 
-  const sun = new DirectionalLight(0xfff1cb, 2.25);
-  sun.position.set(-5, 9, 4);
-  const rim = new DirectionalLight(0xffdb99, 1.5);
-  rim.position.set(4, 3, -4);
-  scene.add(sun, rim, new HemisphereLight(0xfffced, 0xe2d4c1, 1.55));
-
-  const circle = Array.from({ length: 128 }, (_, i) => {
-    const a = i * Math.PI / 64;
-    return new Vector3(Math.cos(a), 0, Math.sin(a));
-  });
-  const ring = new LineLoop(new BufferGeometry().setFromPoints(circle),
-    new LineBasicMaterial({ color: 0x7c8c78, transparent: true, opacity: 0.52 }));
+  const sun = new DirectionalLight(), rim = new DirectionalLight(), ambient = new HemisphereLight();
+  scene.add(sun, rim, ambient);
+  function illuminate(light, spec) {
+    light.color.set(spec.color);
+    light.intensity = spec.power;
+    light.position.copy(spec.position);
+  }
+  const ring = new LineLoop(new BufferGeometry(),
+    new LineBasicMaterial({ transparent: true }));
   scene.add(ring);
 
   const label = document.createElement("span");
@@ -134,7 +136,7 @@ export function mount(root) {
   }
   function redraw(source) {
     try {
-      const {graph, origin, connections, caps, camera:pose, ring:radius} = geometry(source, request);
+      const {graph, origin, connections, caps, camera:pose, ring:boundary} = geometry(source, request);
       if (!drawing || pose.some((v, i) => v !== drawing.pose[i])) {
         camera.position.set(...pose.slice(0, 3));
         controls.target.set(0, pose[3], 0);
@@ -144,7 +146,9 @@ export function mount(root) {
       clearDrawing();
       drawing = { graph, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
       scene.add(...drawing.meshes);
-      ring.scale.setScalar(radius);
+      ring.geometry.dispose();
+      ring.geometry = new BufferGeometry().setFromPoints(boundary);
+      canvas.setAttribute("aria-label", source.description);
       label.textContent = source.label;
       hint.textContent = source.guide;
     } catch (error) {
@@ -177,15 +181,16 @@ export function mount(root) {
     if (controls.autoRotate) requestDraw();
   }
   controls.addEventListener("change", requestDraw);
-  const resize = new ResizeObserver(() => {
+  function resizeCanvas() {
     const { clientWidth: w, clientHeight: h } = canvas;
-    if (!w || !h) return;
+    if (!studio || !w || !h) return;
     camera.aspect = w / h;
-    camera.fov = 2 * Math.atan(Math.max(0.31, 0.23 / camera.aspect)) * 180 / Math.PI;
+    camera.fov = 2 * Math.atan(Math.max(studio.vertical, studio.horizontal / camera.aspect)) * 180 / Math.PI;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
     requestDraw();
-  });
+  }
+  const resize = new ResizeObserver(resizeCanvas);
   resize.observe(root.host);
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
@@ -197,6 +202,18 @@ export function mount(root) {
     configure(callback) {
       request = callback;
       const palette = request("Appearance");
+      studio = palette.studio;
+      illuminate(sun, studio.sun);
+      illuminate(rim, studio.rim);
+      ambient.color.set(studio.sky);
+      ambient.groundColor.set(studio.earth);
+      ambient.intensity = studio.ambient;
+      material.roughness = studio.roughness;
+      ring.material.color.set(studio.ring);
+      ring.material.opacity = studio.opacity;
+      controls.minDistance = studio.closest;
+      controls.maxDistance = studio.farthest;
+      resizeCanvas();
       ink.color.set(palette.cursor);
       trail.color.set(palette.path);
       purple.color.set(palette.hover);

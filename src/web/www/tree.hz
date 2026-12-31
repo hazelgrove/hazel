@@ -83,7 +83,7 @@ type Stroke = (parent = String, edge = String, node = Joint, path = Centerline,
   profile = Profile, ending = Ending) in
 type CameraPose = (x = Float, y = Float, z = Float, target = Float) in
 type Scene = (origin = Joint, strokes = [Stroke], seed = Int, camera = CameraPose,
-  ring = Float, label = String, guide = String) in
+  ring = [Point], label = String, guide = String, description = String) in
 type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
   pitch = Int, length = Int, is_root = Bool) in
 type Child = (id = Int, tips = Int, side = Int) in
@@ -144,19 +144,26 @@ module Tree = {
         tips = quota(tips = root_count, slot = i), azimuth = angle,
         pitch = pitch, length = 760 + noise(key = i, limit = 280), is_root = true)
       @ whorl(i + 1);
+  # Mark ground level with an open view through the roots. #
+  let boundary : Int -> [Point] = fun i ->
+    if i == 128 then [] else
+    let a = float_of_int(i) *. pi /. 64. in
+    (x = 2.9 *. cos(a), y = 0., z = 2.9 *. sin(a)) :: boundary(i + 1);
   let build = fun () ->
     ((origin = (id = node_id(0), depth = 0, kind = "Trunk base", glyph = "circle"),
-      strokes = whorl(0), seed = seed, ring = 2.9,
+      strokes = whorl(0), seed = seed, ring = boundary(0),
       camera = (x = 6., y = 2.7, z = 16.2, target = 1.05),
       label = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips",
-      guide = "Click to pick · Drag to orbit") : Scene)
+      guide = "Click to pick · Drag to orbit",
+      description = "Tree with exposed roots. Click to select. Drag to orbit, scroll to zoom, right-drag to pan.") : Scene)
 } in
 # 7. A parametric surface is a grid of vertices. A closed row wraps around a tube. #
 type Vertex = (point = Point, shade = Float) in
 type Paint = + RGB(Int) + HSL((hue = Float, saturation = Float, lightness = Float)) in
 type Grid = (paint = Paint, wrap = Bool, rows = [[Vertex]]) in
 type MeshRequest = (stroke = Stroke, origin = Point, seed = Int) in
-type MeshReply = (points = [Point], surface = Grid, cap = [Grid], seed = Int) in
+type Connection = (kind = String, glyph = String, upper = String, lower = String) in
+type MeshReply = (link = Connection, points = [Point], surface = Grid, cap = [Grid], seed = Int) in
 module Vec = {
   let up : Point = (x = 0., y = 1., z = 0.);
   let east : Point = (x = 1., y = 0., z = 0.);
@@ -171,17 +178,18 @@ module Vec = {
 } in
 type Series(a) = (values = [a], seed = Int) in
 type Samples(a) = (count = Int, seed = Int, sample = Int -> a) in
+type Sequence = (seed = Int, count = Int) in
 module Random = {
   let next = fun s : Int -> int_mod(s * 16807, 2147483647);
   let value = fun s : Int -> float_of_int(s) /. 2147483647.;
-  let skip : (Int, Int) -> Int = fun (s, n) -> if n == 0 then s else skip(next(s), n - 1);
+  let skip : Sequence -> Int = fun r -> if r.count == 0 then r.seed else skip(seed = next(r.seed), count = r.count - 1);
   let many : poly a -> Samples(a) -> Series(a) =
     typfun a -> fun spec : Samples(a) ->
-      let loop : (Int, Int) -> Series(a) = fun (s, n) ->
+      let loop : Sequence -> Series(a) = fun (seed = s, count = n) ->
         if n == 0 then (values = [], seed = s) else
-        let r = next(s) in let tail = loop(r, n - 1) in
+        let r = next(s) in let tail = loop(seed = r, count = n - 1) in
         (values = spec.sample(r) :: tail.values, seed = tail.seed)
-      in loop(spec.seed, spec.count)
+      in loop(seed = spec.seed, count = spec.count)
 } in
 type Line = (points = [Point], heading = Point, seed = Int) in
 type Track = (index = Int, seed = Int) in
@@ -279,6 +287,12 @@ module Leaves = {
       wrap = false, rows = row(0)) : Grid)
 } in
 module Geometry = {
+  # The direction toward the base stays independent of up and down. #
+  let connection = fun s : Stroke ->
+    let root = s.node.depth < 0 in
+    ((kind = "Branch", glyph = "diamond",
+      upper = if root then s.parent else s.node.id,
+      lower = if root then s.node.id else s.parent) : Connection);
   let mesh = fun input : MeshRequest ->
     let s = input.stroke in
     let line : Line = case s.path
@@ -291,21 +305,23 @@ module Geometry = {
           float_of_int(leaf.hue) /. 360.)(bark)(line.heading)]
       | Bare => []
     end in
+    # Reserve one light sample, 18 ridges and 25 rows of 18 vertices once per trunk. #
+    let stem_samples = 1 + 18 + 25 * 18 in
     let next = case s.path
-      | Stem(range) => if range.first == 0 then Random.skip(input.seed, 469) else input.seed
-      | Curve(_) => case cap | [] => bark.seed | _ => Random.skip(bark.seed, 3) end
+      | Stem(range) => if range.first == 0 then Random.skip(seed = input.seed, count = stem_samples) else input.seed
+      | Curve(_) => case cap | [] => bark.seed | _ => Random.skip(seed = bark.seed, count = 3) end
     end in
-    ((points = line.points, surface = (paint = RGB(s.profile.color), wrap = true, rows = bark.rows),
+    ((link = connection(s), points = line.points, surface = (paint = RGB(s.profile.color), wrap = true, rows = bark.rows),
       cap = cap, seed = next) : MeshReply)
 } in
 # The browser supplies visible neighbors. A fan can hold any kind of ID. #
 type Fan(a) = + Fan((id = a, edge = Bool, children = [Fan(a)])) in
-type Region = (parent = String, x = Float, y = Float, left = Float, width = Float,
-  level = Int, limit = Int, sign = Float) in
-type Row = (region = Region, children = [Fan(String)]) in
-type Glyph = (id = String, parent = String, x = Float, y = Float, size = Float, span = Float) in
-type Neighbors = (id = String, above = [Fan(String)], below = [Fan(String)], up = Int, down = Int) in
 module FocusMap = {
+  type Region = (parent = String, x = Float, y = Float, left = Float, width = Float,
+    level = Int, limit = Int, sign = Float);
+  type Row = (region = Region, children = [Fan(String)]);
+  type Glyph = (id = String, parent = String, side = String, x = Float, y = Float, size = Float, span = Float);
+  type Neighbors = (id = String, above = [Fan(String)], below = [Fan(String)], up = Int, down = Int);
   # Divide each row by the number of visible ends under each child. #
   let weight : [Fan(String)] -> Int = fun xs -> case xs
     | [] => 0
@@ -324,19 +340,22 @@ module FocusMap = {
       let y = r.sign *. 158. *. distance(r.level) /. distance(r.limit) in
       let scale = 9. *. 0.84 **. float_of_int(r.level - 1) in
       let size = float_min(scale, float_min(width *. 0.29, abs_float(y -. r.y) *. 0.38)) in
-      let here : Glyph = (id = f.id, parent = r.parent, x = x, y = y, size = size, span = width) in
+      let here : Glyph = (id = f.id, parent = r.parent,
+        side = if r.level > 1 then "" else if y <. 0. then "up" else "down", x = x, y = y, size = size, span = width) in
       let child : Region = (parent = f.id, x = x, y = y, left = r.left, width = width,
         level = r.level + 1, limit = r.limit, sign = r.sign) in
       let sibling : Region = (parent = r.parent, x = r.x, y = r.y, left = r.left +. width,
         width = r.width -. width, level = r.level, limit = r.limit, sign = r.sign) in
       [here] @ place(region = child, children = f.children) @ place(region = sibling, children = rest)
   end;
+  type Half = (sign = Float, limit = Int, children = [Fan(String)]);
   let layout = fun g : Neighbors ->
-    let side = fun (sign, limit, children) ->
+    let side = fun h : Half ->
       place(region = (parent = g.id, x = 0., y = 0., left = 0. -. 222., width = 444.,
-        level = 1, limit = limit, sign = sign), children = children) in
-    [(id = g.id, parent = "", x = 0., y = 0., size = 11., span = 444.)]
-      @ side(0. -. 1., g.up, g.above) @ side(1., g.down, g.below);
+        level = 1, limit = h.limit, sign = h.sign), children = h.children) in
+    [(id = g.id, parent = "", side = "", x = 0., y = 0., size = 11., span = 444.)]
+      @ side(sign = 0. -. 1., limit = g.up, children = g.above)
+      @ side(sign = 1., limit = g.down, children = g.below);
   let ease = fun t : Float -> t *. t *. (3. -. 2. *. t);
   let depth_label = fun d : Int -> (if d > 0 then "+" else "") ++ string_of_int(d)
 } in
@@ -344,29 +363,220 @@ test FocusMap.ease(0.5) == 0.5 end;
 test FocusMap.depth_label(3) == "+3" end;
 test FocusMap.depth_label(0) == "0" end;
 
+# Choose a shape and fit ID and depth to the space between neighboring nodes. #
+module Symbols = {
+  type SymbolInput = (id = String, depth = Int, glyph = String, selected = Bool,
+    underground = Bool, y = Float, radius = Float, span = Float);
+  type Lettering = (value = String, x = Float, y = Float, angle = Int, anchor = String,
+    size = Float, weight = Int, color = String);
+  type Outline = + Round(Float) + Oval((rx = Float, ry = Float, angle = Int))
+    + Square((half = Float, corner = Float, angle = Int));
+  type SymbolStyle = (label = String, outline = Outline, stroke = String, fill = String,
+    width = Float, halo = Float, target = Float, lines = [Lettering]);
+  let ink = fun s : SymbolInput ->
+    if s.selected then "blue" else if s.underground then "wood" else "green";
+  type LabelLine = (value = String, x = Float, y = Float, angle = Int, anchor = String, size = Float);
+  let lettering = fun s : SymbolInput -> fun label : String -> fun depth : String ->
+    let outer = abs_float(s.y) >. 157. in
+    let narrow = s.span <. 33. in
+    let fit = fun text -> 0.64 *. float_of_int(string_length(text)) in
+    let font = float_min(11., float_min(s.span /. (if narrow then 1.55 else 3.7),
+      if outer then 11. else (s.span -. 1.) /. fit(s.id))) in
+    let line = fun l : LabelLine ->
+      ((value = l.value, x = l.x, y = l.y, angle = l.angle, anchor = l.anchor, size = l.size,
+        weight = if s.selected then 700 else 500,
+        color = if s.selected then "blue" else "ink") : Lettering) in
+    let dy = if s.y >. 0. then 1. else 0. -. 1. in
+    if s.glyph == "diamond" then []
+    else if s.selected then [line(value = label, x = 23., y = 4.,
+        angle = 0, anchor = "start", size = 12.)]
+    else if s.span >=. 110. then [line(value = label, x = s.radius +. 5., y = 4.,
+        angle = 0, anchor = "start", size = font)]
+    else if narrow && outer then
+      let size = float_min(font, 37. /. fit(label)) in
+      [line(value = label, x = dy *. (s.radius +. 3.), y = size *. 0.32,
+        angle = 90, anchor = if dy >. 0. then "start" else "end", size = size)]
+    else
+      let y = dy *. (s.radius +. 3. +. font) in
+      [line(value = s.id, x = 0., y = y -. font *. 0.18,
+        angle = 0, anchor = "middle", size = font),
+       line(value = depth, x = 0., y = y +. font *. 0.82,
+        angle = 0, anchor = "middle", size = font)];
+  let style = fun s : SymbolInput ->
+    let r = s.radius in
+    let depth = FocusMap.depth_label(s.depth) in
+    let label = if s.glyph == "diamond" then s.id else s.id ++ " " ++ depth in
+    let outline : Outline = if s.glyph == "diamond" then Square(half = r *. 0.67, corner = r *. 0.2, angle = 45)
+      else if s.glyph == "oval" then Oval(rx = r *. 0.7, ry = r *. 1.3, angle = 35)
+      else Round(r) in
+    let fill = if s.selected then ink(s) else if s.glyph == "oval" then "leaf"
+      else if s.glyph == "circle" then "paper" else ink(s) in
+    ((label = label, outline = outline, stroke = ink(s), fill = fill, width = float_min(2., r /. 2.),
+      halo = if s.selected then 18. else 0., target = float_max(6., r +. 3.),
+      lines = lettering(s)(label)(depth)) : SymbolStyle)
+} in
+test FocusMap.layout(id = "N", above = [], below = [], up = 2, down = 2)
+  == [(id = "N", parent = "", side = "", x = 0., y = 0., size = 11., span = 444.)] end;
+let example_symbol = Symbols.style(id = "N1", depth = 1, glyph = "oval", selected = true,
+  underground = false, y = 0., radius = 11., span = 444.) in
+test example_symbol.label == "N1 +1" end;
+test example_symbol.fill == "blue" end;
+
+# Each path runs from the pointed object back to the base. Keep leaf triangles
+  intact, even where the cursor would normally draw a sphere. #
+type MarkerShape = + Surface + Tube(Float) + Ball(Float) in
+module Highlight = {
+  type Target = (id = String, surface = Bool, edge = Bool);
+  type PathRequest = (preview = Bool, path = [Target]);
+  type Marker = (id = String, shape = MarkerShape, layer = Int, paint = String);
+  let trace : (PathRequest, Bool) -> [Marker] = fun (request, first) ->
+    case request.path
+      | [] => []
+      | target :: rest =>
+        let shape : MarkerShape = if target.surface then Surface
+          else if target.edge then Tube(if first then 0.066 else 0.038)
+          else Ball(if first then 0.135 else 0.078) in
+        let paint = if request.preview then "hover" else if first then "cursor" else "path" in
+        let layer = if request.preview then 12 else if first then 14 else 10 in
+        let marker : Marker = (id = target.id, shape = shape, paint = paint,
+          layer = if target.edge then layer else layer + 1) in
+        marker :: trace((preview = request.preview, path = rest), false)
+    end
+} in
+test Highlight.trace((preview = false, path = [(id = "tip", surface = true, edge = false)]), true)
+  == [(id = "tip", shape = Surface, layer = 15, paint = "cursor")] end;
+
+type Lamp = (color = String, power = Float, position = Point) in
+type Studio = (sun = Lamp, rim = Lamp, sky = String, earth = String, ambient = Float,
+  roughness = Float, ring = String, opacity = Float, closest = Float, farthest = Float,
+  vertical = Float, horizontal = Float, tolerance = Float) in
+let studio : Studio = (
+  sun = (color = "#fff1cb", power = 2.25, position = (x = 0. -. 5., y = 9., z = 4.)),
+  rim = (color = "#ffdb99", power = 1.5, position = (x = 4., y = 3., z = 0. -. 4.)),
+  sky = "#fffced", earth = "#e2d4c1", ambient = 1.55, roughness = 0.9,
+  ring = "#7c8c78", opacity = 0.52, closest = 2., farthest = 36.,
+  vertical = 0.31, horizontal = 0.23, tolerance = 5.) in
+
+# Accept a chord in either order. A lone vertical arrow moves on release. #
+module Keys = {
+  type Chord = (vertical = String, horizontal = String, moved = Bool);
+  type Arrow = (chord = Chord, key = String, released = Bool, repeated = Bool);
+  type Motion = (chord = Chord, side = String, bias = Int);
+  let clear : Chord = (vertical = "", horizontal = "", moved = false);
+  let press = fun e : Arrow ->
+    let c = e.chord in
+    let vertical = e.key == "ArrowUp" || e.key == "ArrowDown" in
+    let v = if vertical && (e.released == false) then e.key else c.vertical in
+    let h = if vertical || e.released || e.repeated then c.horizontal else e.key in
+    let move = if e.released then e.key == v && (c.moved == false)
+      else if vertical then h != "" || e.repeated
+      else (e.repeated == false) && v != "" && (c.moved == false) in
+    let chord : Chord = (vertical = if e.released && e.key == v then "" else v,
+      horizontal = if e.released && e.key == h then "" else h,
+      moved = if vertical then move else c.moved || move) in
+    ((chord = chord, side = if move then (if v == "ArrowUp" then "up" else "down") else "",
+      bias = if h == "ArrowLeft" then 0 else if h == "ArrowRight" then 2 else 1) : Motion);
+  let choose = fun (bias = bias, count = count) -> (count - 1) * bias / 2
+} in
+let held = Keys.press(chord = Keys.clear, key = "ArrowDown", released = false, repeated = false) in
+test held.side == "" end;
+test Keys.press(chord = held.chord, key = "ArrowRight", released = false, repeated = false).side == "down" end;
+test Keys.choose(bias = 2, count = 12) == 11 end;
+
+# Animate shared nodes from their current position. New and retiring nodes
+  grow out of, or shrink into, their nearest visible connection. #
+module Animation = {
+  type Pose = (x = Float, y = Float, size = Float, opacity = Float);
+  type Tween = (start = Pose, finish = Pose);
+  type Frame = (time = Float, tweens = [Tween]);
+  type Link = (upper = Pose, lower = Pose);
+  type CurveStyle = (mid = Float, width = Float, opacity = Float);
+  type Pin = (id = String, shared = Bool, pose = Pose);
+  type Candidate = (steps = Int, pose = Pose);
+  type Placement = (id = String, pose = Pose);
+  let center : Pose = (x = 0., y = 0., size = 0., opacity = 0.);
+  let absent : Candidate = (steps = 100000, pose = center);
+  let nearer = fun (a : Candidate, b : Candidate) -> if a.steps <= b.steps then a else b;
+  let further = fun c : Candidate ->
+    ((steps = c.steps + 1, pose = (x = c.pose.x, y = c.pose.y, size = 0., opacity = 0.)) : Candidate);
+  # Find the closest shared position below each fork, then compare it
+    with the position inherited from the other direction. #
+  let nearest : [Fan(Pin)] -> Candidate = fun xs -> case xs
+    | [] => absent
+    | Fan(f) :: rest =>
+      if f.id.shared then (steps = 0, pose = f.id.pose)
+      else nearer(further(nearest(f.children)), nearest(rest))
+  end;
+  let anchors : Candidate -> [Fan(Pin)] -> [Placement] = fun inherited -> fun xs -> case xs
+    | [] => []
+    | Fan(f) :: rest =>
+      let here = nearer(inherited, nearest([Fan(f)])) in
+      [(id = f.id.id, pose = here.pose)] @ anchors(further(here))(f.children) @ anchors(inherited)(rest)
+  end;
+  let frame = fun f : Frame ->
+    let t = FocusMap.ease(f.time) in
+    let mix = fun (a, b) -> a +. t *. (b -. a) in
+    let draw : [Tween] -> [Pose] = fun xs -> case xs
+      | [] => []
+      | item :: rest =>
+        let a = item.start in let b = item.finish in
+        (x = mix(a.x, b.x), y = mix(a.y, b.y), size = mix(a.size, b.size),
+          opacity = mix(a.opacity, b.opacity)) :: draw(rest)
+    end in draw(f.tweens);
+  let link = fun l : Link ->
+    let p = l.upper in let q = l.lower in
+    ((mid = (p.y +. q.y) /. 2., width = float_max(0.8, float_min(p.size, q.size) *. 0.37),
+      opacity = float_min(p.opacity, q.opacity)) : CurveStyle)
+} in
+type WindowRequest = (id = String, base = Bool, edge = Bool, up = Int, down = Int,
+  above = Int, below = Int) in
+type WindowSpec = (above = Int, below = Int, caption = String, guide = String,
+  title = String, instructions = String, width = Int, height = Int,
+  baseline = Int, inset = Int, dash = Int, gap = Int, hit_width = Int) in
+let viewport = fun w : WindowRequest ->
+  let limit = fun n -> 2 * n + (if w.edge then 1 else 0) in
+  let label = if w.base then "" else w.id ++ "   ·   " in
+  ((above = limit(w.up), below = limit(w.down),
+    caption = label ++ string_of_int(w.above) ++ " up  ·  " ++ string_of_int(w.below) ++ " down",
+    title = "Tree navigation", instructions = "Tree cursor. Up or down to move, add left or right to choose a side.",
+    width = 460, height = 380, baseline = 0, inset = 6, dash = 4, gap = 5, hit_width = 10,
+    guide = "↑ ↓ move one step · Add ← or → to choose a side") : WindowSpec) in
+
 # The graphics host calls this function on mount and on each interaction. #
-type Hit = (span = Float, upper = Float, lower = Float) in
-type SurfaceEvent = + Arrange(Neighbors) + Ease(Float) + DepthLabel(Int) + Pick(Hit)
-  + Build + Tessellate(MeshRequest) + Appearance + Navigate((left = Bool, right = Bool, count = Int)) in
-type AppearanceSettings = (duration = Int, cursor = String, path = String, hover = String) in
-type SurfaceReply = + Positions([Glyph]) + Fraction(Float) + Caption(String)
-  + Drawing(Scene) + Mesh(MeshReply) + Palette(AppearanceSettings) + Index(Int) in
+type Hit = (span = Float, upper = Float, lower = Float, a = String, b = String, edge = String) in
+type SurfaceEvent =
+  + Build + Tessellate(MeshRequest) + Appearance
+  + Pick(Hit) + HighlightPath(Highlight.PathRequest)
+  + Window(WindowRequest) + Arrange(FocusMap.Neighbors) + Decorate(Symbols.SymbolInput)
+  + Align([Fan(Animation.Pin)]) + Animate(Animation.Frame) + Connect(Animation.Link)
+  + ArrowKey(Keys.Arrow) + ReleaseKeys + Navigate((bias = Int, count = Int)) in
+type AppearanceSettings = (studio = Studio, duration = Int, cursor = String, path = String, hover = String) in
+type SurfaceReply =
+  + Drawing(Scene) + Mesh(MeshReply) + Palette(AppearanceSettings)
+  + TargetId(String) + Markers([Highlight.Marker])
+  + Viewport(WindowSpec) + Positions([FocusMap.Glyph]) + Symbol(Symbols.SymbolStyle)
+  + Anchors([Animation.Placement]) + Poses([Animation.Pose]) + LinkStyle(Animation.CurveStyle)
+  + Move(Keys.Motion) + ResetKeys(Keys.Chord) + Index(Int) in
 module Graphics = {
-  let choose = fun (left = left, right = right, count = count) ->
-    if left then 0 else if right then count - 1 else (count - 1) / 2;
   let respond = fun event : SurfaceEvent ->
     let answer : SurfaceReply = case event
       # Start here. Build draws the trunk and calls whorl, which calls fork. #
       | Build => Drawing(Tree.build(()))
       | Tessellate(input) => Mesh(Geometry.mesh(input))
-      | Appearance => Palette(duration = 360, cursor = "#0055ff", path = "#70989c", hover = "#b329ff")
+      | HighlightPath(path) => Markers(Highlight.trace(path, true))
+      | Appearance => Palette(studio = studio, duration = 360, cursor = "#0055ff", path = "#70989c", hover = "#b329ff")
       | Arrange(g) => Positions(FocusMap.layout(g))
-      | Ease(t) => Fraction(FocusMap.ease(t))
-      | DepthLabel(d) => Caption(FocusMap.depth_label(d))
+      | Align(xs) => Anchors(Animation.anchors(Animation.absent)(xs))
+      | Animate(f) => Poses(Animation.frame(f))
+      | Connect(l) => LinkStyle(Animation.link(l))
+      | Window(w) => Viewport(viewport(w))
+      | Decorate(s) => Symbol(Symbols.style(s))
       | Pick(hit) =>
         let radius = float_min(7., hit.span *. 0.27) in
-        Index(if hit.upper <=. radius then 1 else if hit.lower <=. radius then 2 else 0)
-      | Navigate(keys) => Index(choose(keys))
+        TargetId(if hit.upper <=. radius then hit.a else if hit.lower <=. radius then hit.b else hit.edge)
+      | ArrowKey(e) => Move(Keys.press(e))
+      | ReleaseKeys => ResetKeys(Keys.clear)
+      | Navigate(keys) => Index(Keys.choose(keys))
     end in (pure(answer) : JS(SurfaceReply));
   let install = fun (ticket : String, ref : ForeignRef) ->
     bind(host("Graphics"), fun surface ->
@@ -376,7 +586,7 @@ let ^tree = {
   type Model = ForeignRef;
   type Action = TreeAction;
   type Expansion = Model;
-  # 7. Keep the control state behind a stable reference. The view reads it on each update. #
+  # 8. Keep the control state behind a stable reference. The view reads it on each update. #
   let init = foreign_new(initial);
   let update = fun ref : Model -> fun a : Action ->
     case a
@@ -418,7 +628,7 @@ let ^tree = {
     ]))));
   let expand = fun m : Model -> m
 } in
-# 8. The record in the reference is the starting state. Read the live state below. #
+# 9. The record in the reference is the starting state. Read the live state below. #
 module Live = {
   type Projection(a, b) = (ref = ForeignRef, project = a -> b, seconds = Float);
   let read : poly a -> poly b -> Projection(a, b) -> b =

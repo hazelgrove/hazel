@@ -6,7 +6,7 @@ const list = xs => xs.reduceRight((t,h) => ({h,t}), null);
 function sample(attachment, change = s => s) {
   const node = (id,depth,kind="Node") => ({id,depth,kind});
   const scene = {
-    camera:{x:6,y:2,z:16,target:1}, ring:3, seed:1,
+    camera:{x:6,y:2,z:16,target:1}, ring:list([0,1,2].map(x => ({x,y:0,z:x%2}))), seed:1,
     origin:node("base",0,"Trunk base"),
     strokes:list([
       {edge:"B1", parent:"base", node:node("N1",1)},
@@ -21,7 +21,9 @@ function sample(attachment, change = s => s) {
     const row = p => list([0,1,2].map(x => ({point:{...p,x},shade:1})));
     const surface = {paint:{c:"RGB",v:0x625342}, wrap:true, rows:list([row(origin),row(end)])};
     const cap = stroke.node.kind === "Leaf" ? list([{...surface, wrap:false}]) : null;
-    return {surface, points:list([origin,end]), cap, seed:seed+1};
+    const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
+    const link = {kind:"Branch", glyph:"diamond", upper, lower};
+    return {link, surface, points:list([origin,end]), cap, seed:seed+1};
   });
 }
 
