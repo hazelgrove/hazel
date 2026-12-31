@@ -6,7 +6,7 @@ set -euo pipefail
 find _build/default/src \( -name '*.cmt' -o -name '*.cmti' \) |
   _build/default/scripts/check_typ.exe |
   awk '
-    NR == FNR {
+    FILENAME == ARGV[1] {
       if (NF < 3) { print "Missing reason:", $0; bad = 1 }
       n = split($2, kinds, ",")
       for (i = 1; i <= n; i++) allowed[$1, kinds[i]] = 1

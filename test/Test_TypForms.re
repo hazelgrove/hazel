@@ -298,13 +298,58 @@ let classification_tests = [
 ];
 
 let law_tests = [
-  test_case("a lone deferral has the empty hole as its head", `Quick, () => {
-    let ty = deferred();
-    let hole = t(Unknown(Hole(EmptyHole)));
-    check(bool, "head", true, Poly.equal(Typ.written_term(hole), Typ.written_term(Typ.head(Ctx.empty, ty))));
-    check(bool, "matched head", true, Poly.equal(Typ.written_term(hole), Typ.written_term(MatchedTyp.head(Ctx.empty, ty))));
-    check(bool, "view", true, Poly.equal(Typ.view(Ctx.empty, ty), Typ.view(Ctx.empty, hole)));
-  }),
+  test_case("an unbound name remains a variable", `Quick, () =>
+    switch (Typ.view(Ctx.empty, var("free"))) {
+    | Variable(x, []) =>
+      check(string, "free name", "free", TyVar.written(x))
+    | _ => fail("expected the free variable without arguments")
+    }
+  ),
+  test_case(
+    "a variable keeps each argument group in application order",
+    `Quick,
+    () => {
+      let (ctx, h, _) =
+        Typ.bind_tvar(
+          Ctx.empty,
+          ~name=name("H"),
+          ~typ_kind=Arrow([Type, Type], Arrow([Type], Type)),
+          tvar("H"),
+          Abstract,
+        );
+      let fn = t(TypParamAp(t(Var(h)), pair()));
+      switch (Typ.view(ctx, t(TypParamAp(fn, bool_())))) {
+      | Variable(x, [first, second]) =>
+        check(bool, "callee", true, TyVar.equal(h, x));
+        same("first group", pair(), first);
+        same("second group", bool_(), second);
+      | _ => fail("expected H(Int, Bool)(Bool) with two argument groups")
+      };
+    },
+  ),
+  test_case(
+    "a lone deferral has the empty hole as its head",
+    `Quick,
+    () => {
+      let ty = deferred();
+      let hole = t(Unknown(Hole(EmptyHole)));
+      let empty = head =>
+        Poly.equal(Typ.written_term(hole), Typ.written_term(head));
+      check(bool, "head", true, empty(Typ.head(Ctx.empty, ty)));
+      check(
+        bool,
+        "matched head",
+        true,
+        empty(MatchedTyp.head(Ctx.empty, ty)),
+      );
+      check(
+        bool,
+        "view",
+        true,
+        Poly.equal(Typ.view(Ctx.empty, ty), Typ.view(Ctx.empty, hole)),
+      );
+    },
+  ),
   test_case(
     "each form equals, meets and differs from itself not at all", `Quick, () =>
     each((n, ty) => {
