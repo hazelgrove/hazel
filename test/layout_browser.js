@@ -622,6 +622,78 @@ async function undoDrawer({page, check}) {
   }
 }
 
+// The editor opens the fixed menu at the bottom corner of the clicked caret.
+async function menuAtPointer(page) {
+  await page.setViewportSize({width: 1050, height: 720});
+  await scratch(page, "42", "42");
+  // Older browsers also apply layout containment to size query containers.
+  await page.locator("#main").evaluate(pane => {
+    if (getComputedStyle(pane).containerType.includes("size")) pane.style.contain = "layout";
+  });
+  const caret = await page.locator(".code-editor.selected #caret").boundingBox();
+  const x = Math.round(caret.x);
+  const y = Math.floor(caret.y + caret.height);
+  await page.mouse.click(x, y, {button: "right"});
+  const menu = page.locator("#main #editor-context-menu");
+  await menu.waitFor();
+  await settle(page);
+  const box = await menu.boundingBox();
+  near(box.x, x, "menu at pointer horizontally");
+  near(box.y, y, "menu at pointer vertically");
+  await page.keyboard.press("Escape");
+  await settle(page);
+}
+
+// Results stay flush with the code and supply any space they already occupy.
+async function resultSpace(page, main) {
+  const result = main.locator(".cell-result").first();
+  await result.evaluate(el => { el.style.minHeight = "400px"; });
+  await settle(page);
+  const bounds = await main.evaluate(m => {
+    const code = m.querySelector(".code-scroll").getBoundingClientRect();
+    const result = m.querySelector(".cell-result").getBoundingClientRect();
+    return {gap: result.top - code.bottom, height: m.scrollHeight,
+      content: code.height + result.height};
+  });
+  near(bounds.gap, 0, "result follows the code");
+  near(bounds.height, bounds.content, "tall result supplies the scroll range");
+  await result.click({position: {x: 8, y: 8}});
+  await result.evaluate(el => el.style.removeProperty("min-height"));
+}
+
+// Programs whose last line already fits above the middle need no extra scroll.
+async function pageEnd(page) {
+  // firstFit can leave the sample bar open. Start with the normal Scratch height.
+  const bar = page.locator("#sample-focus-bar");
+  await bar.evaluate(el => { el.style.height = "0px"; });
+  await settle(page);
+  const main = page.locator("#main");
+  for (const [height, source, token] of [[170, "1", "1"], [400, "1+\n".repeat(5) + "42", "42"]]) {
+    await page.setViewportSize({width: 820, height});
+    await scratch(page, source, token);
+    assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0, "fits at " + height);
+  }
+  await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
+  for (const height of [600, 400]) {
+    await page.setViewportSize({width: 820, height});
+    if (height === 400) await bar.evaluate(el => { el.style.height = "100px"; });
+    await settle(page);
+    await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+    await settle(page);
+    const {middle, caret, target} = await main.evaluate(m => {
+      const row = m.querySelector(".code-editor.selected #caret").getBoundingClientRect();
+      const box = m.getBoundingClientRect();
+      return {middle: box.top + m.clientHeight / 2, caret: row.top + row.height / 2,
+        target: document.elementFromPoint(box.left + 8, box.bottom - 8).id};
+    });
+    near(caret, middle, "last caret at maximum scroll");
+    assert((await position(page)).visible);
+    assert.equal(target, "main", "empty space lets pointer events through");
+  }
+  await bar.evaluate(el => el.style.removeProperty("height"));
+  await resultSpace(page, main);
+}
+
 /* Left and Right on one line never alternate which edge is clipped.
    If the row fits without padding, it must be fully visible. */
 async function tinyPane({page, scrolls}) {
@@ -671,6 +743,8 @@ async function run(url, check) {
     if (check) {
       await breadcrumbs(h.page);
       await firstFit(h, true);
+      await pageEnd(h.page);
+      await menuAtPointer(h.page);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
