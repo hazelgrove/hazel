@@ -211,8 +211,10 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
 /* A leading `+` after the colon gives every `+` in this type to the sum.
    Otherwise the first `+` returns to the expression, as in `1 : Int + 2`.
    Commas and expression operators such as `-` still end either type. */
-let starts_sum = (seg: t) =>
-  switch (List.drop_while(seg, ~f=skip_secondary_and_grout)) {
+let rec starts_sum = (seg: t) =>
+  switch (seg) {
+  | [Grout({ written: true, shape: Convex, _ }), ..._] => false
+  | [p, ...tl] when skip_secondary_and_grout(p) => starts_sum(tl)
   | [Tile(t), ..._] => Tile.has_label_of(t, Plus)
   | _ => false
   };
@@ -1576,6 +1578,7 @@ module Trim = {
             {
               ...g,
               shape: Grout.shape_fitting(l),
+              written: g.written && Grout.fits_shape(g, l),
             },
             ...rest,
           ],
@@ -2371,14 +2374,7 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
+  let is_gap = skip_secondary_and_grout;
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>

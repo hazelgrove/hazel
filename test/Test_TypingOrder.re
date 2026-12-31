@@ -3861,14 +3861,30 @@ let reads_as_typed = text => {
 let annotated_child = {
   open QCheck.Gen;
   let* term = oneof_list(["1", "A", "a", "f()", string_over_lines]);
+  let* literal =
+    oneof_list(
+      List.filter(leaves(E), ~f=s =>
+        Token.is_int(s)
+        || Token.is_float(s)
+        || Token.is_string(s)
+        || Token.is_bool(s)
+      ),
+    );
+  let payload = "A(" ++ literal ++ ")";
   let* (annotation, rest) =
     oneof_list([
       ("A", " + B"),
       ("Int", " + 2"),
       ("A ... b", ""),
       ("+ A", ""),
+      ("+ " ++ payload, ""),
+      (payload, ""),
       ("+A + B", ""),
       ("+ A(Int) + B + C", ""),
+      ("+A + B", " :: []"),
+      ("+ A", " - 2"),
+      ("+ A(Int) + B", " == a"),
+      ("+ A + B", " : ?"),
       ("Int", ""),
       ("(A + B)", ""),
     ]);
@@ -4027,6 +4043,11 @@ let touching_symbols = [
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
   ("type T=+A+B in (A:T)", "A"),
+  ("A:+A::[]", "[A]"),
+  ("A:+A==A:+A", "true"),
+  ("+1", "? + 1"),
+  ("1:?+2", "3"),
+  ("1:Int+2", "3"),
   ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
   ("let (x,y):(Int,+A)=(1,A) in x", "1"),
@@ -4053,6 +4074,42 @@ let value_of = z => {
       MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
     );
   QCheck_Util.show_core_exp(Test_Evaluator_Prelude.evaluate(elaborated));
+};
+
+let saved_addition = {
+  open QCheck.Gen;
+  let* x = int_bound(9);
+  let* y = int_bound(9);
+  let* space = oneof_list(["", " "]);
+  let+ nested = bool;
+  let text =
+    Int.to_string(x) ++ space ++ ":" ++ space ++ "¿+" ++ Int.to_string(y);
+  let text = nested ? "(" ++ text ++ ")" : text;
+  (text, nested ? 1 : 0, Int.to_string(x + y));
+};
+
+/* Retyping the first digit preserves the saved type hole and the addition. */
+let saved_addition_survives_retyping = ((text, i, value)) => {
+  let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+  let check = z => {
+    let fail =
+      QCheck.Test.fail_reportf(
+        "saved_addition_survives_retyping: %s, %s",
+        text,
+      );
+    switch (settlement_fault(~root=Exp, z, Zipper.zip(z))) {
+    | Some(fault) => fail(show_fault(fault))
+    | None =>
+      let saved = MarkerParse.to_text(z);
+      let result = value_of(z);
+      String.equal(saved, text)
+      && String.equal(result, value)
+      || fail("saved " ++ saved ++ ", evaluated to " ++ result);
+    };
+  };
+  check(z)
+  && check(retype(Left, text, i, z))
+  && check(retype(Right, text, i, z));
 };
 
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
@@ -5734,6 +5791,7 @@ let tests = [
       /* Changing the first plus also changes the sort of the second. */
       edit_case(`Quick, ("A : A + B", Type(4, "+"))),
       edit_case(`Quick, ("A : +A + B", Key(4, Right))),
+      edit_case(`Quick, ("x:++A", Key(2, Right))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
@@ -5944,6 +6002,13 @@ let tests = [
       ),
       wrapped_blank,
     ]
+    @ QuickAndSlow.law(
+        ~quick=2,
+        ~count=20,
+        "a saved type hole and addition survive retyping the first digit",
+        QCheck.make(~print=((text, _, _)) => text, saved_addition),
+        saved_addition_survives_retyping,
+      )
     @ digit_edits
     @ [
       Alcotest.test_case(
@@ -6031,24 +6096,24 @@ let tests = [
     )
     @ List.map(
         [
-          ("+1", false),
-          ("(1 : + ?)", true),
-          ("let x = A : +A + B in x", true),
-          ("A : #sum# + A(Int) + B({let y : Int})", true),
-          ("(1 : A + B)", true),
-          ("(a:A ... b)", true),
-          ("f(1 : A + B)", true),
-          ("let x = (1 : A + B) in x", true),
-          ({|(`a\b` = 1)|}, true),
+          "x:+A(1)",
+          "(1 : + ?)",
+          "let x = A : +A + B in x",
+          "A : #sum# + A(Int) + B({let y : Int})",
+          "(1 : A + B)",
+          "(a:A ... b)",
+          "f(1 : A + B)",
+          "let x = (1 : A + B) in x",
+          {|(`a\b` = 1)|},
         ],
-        ~f=((text, fast)) =>
+        ~f=text =>
         Alcotest.test_case(
           text,
           `Quick,
           () => {
             Alcotest.(check(bool))(
               "fast reader",
-              fast,
+              true,
               fast_reader_accepts(text),
             );
             Alcotest.(check(bool))(

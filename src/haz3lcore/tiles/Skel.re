@@ -121,11 +121,23 @@ module Stacks = {
           (~sort: Sort.t, ~prec: option(Precedence.t)=?, stacks: t): t => {
     switch (stacks.shunted) {
     | [] => stacks
-    | [(_, last), ..._] =>
-      /* The top piece is the last of its chain, so it alone says whether to
-         stop. Popping first would walk a list's whole chain of commas again
-         for each comma. */
-      let (_, r) = shapes(~sort, last);
+    | [(_, last), ...before] =>
+      /* A leading sum in an expression annotation ends where the colon
+         would end it. In `A : +A + B :: []`, only `+A + B` is the type.
+         Inspect the stack before popping to avoid walking a whole chain
+         of commas again for each comma. */
+      let (_, r) =
+        switch (last, before) {
+        | (
+            Tile({ form: Compound(SumSingle), _ }),
+            [
+              (_, Tile({ form: Compound(TypeAsc), sort: Exp, _ } as colon)),
+              ..._,
+            ],
+          ) =>
+          Tile.shapes(colon)
+        | _ => shapes(~sort, last)
+        };
       if (stops_at(~prec, r)) {
         stacks;
       } else {

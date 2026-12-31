@@ -223,6 +223,12 @@ let rec exp_end = function
 (* An expression left of an infix operator: as left_pat. *)
 let left_exp e =
   match exp_end e with
+  (* The leading plus of an expression annotation ends with the colon.
+     A loose binder in its last entry can still take the operator. *)
+  | Ascription (SumTyp entries) -> (
+      match List.last entries with
+      | Some (BadEntry t) when open_for_colon t -> give_up ()
+      | Some _ | None -> e)
   | Ascription t when open_for_colon t -> give_up ()
   | Ascription _ | BodyAfterIn | OtherExp -> e
 
