@@ -350,5 +350,6 @@ let is_open: (scope, path) => bool;
 
 /* RULE. `Σ..l` is an error if its type needs the ζ of Σ, which has nothing to stand
    for it: the abstract type of Σ that it needs, by its name in Σ. [through]: a
-   module `Σ..m` on the way to one of its types, which can need less. */
-let hidden_by: (~through: bool=?, scope, Typ.t) => option(string);
+   module `Σ..m` on the way to one of its types, which can need less. Given Σ, it is
+   looked at once for all that are asked of it. */
+let hidden_by: (~through: bool=?, scope, Typ.t, string) => option(string);
