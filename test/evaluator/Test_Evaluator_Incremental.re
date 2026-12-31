@@ -4814,6 +4814,7 @@ let closure_edits = {
                     inner,
                   ),
               }
+            /* Only a projector pattern owns the model being edited. */
             | _ => continue(p)
             },
         exp,
