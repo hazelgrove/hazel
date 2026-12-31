@@ -542,7 +542,9 @@ let edits = (e: Exp.t) => {
      stands. Nothing defines it, and an uppercase name that nothing defines is an error
      where `?` is expected, too;
    - a type variable that is quantified where it is used, and is among what is gone. */
-let removed_names = (gone: list(Any.t)) => {
+/* TermBase maps a sum entry's name as Var. Its original expectation
+   distinguishes a constructor from a reference to a type of the same name. */
+let removed_names = (before, gone: list(Any.t)) => {
   let constructors = ref([]);
   let variables = ref([]);
   List.iter(gone, ~f=part =>
@@ -551,16 +553,14 @@ let removed_names = (gone: list(Any.t)) => {
         ~f_typ=
           (continue, ty) => {
             switch (ty.term) {
-            | Sum(variants) =>
-              List.iter(
-                variants,
-                ~f=
-                  fun
-                  | ConstructorMap.Variant(c, _, _) =>
-                    constructors := [c, ...constructors^]
-                  | BadEntry(_) => (),
-              )
-            | Var(x) => variables := [TyVar.written(x), ...variables^]
+            | Var(x) =>
+              let names =
+                switch (Id.Map.find(before, Typ.rep_id(ty))) {
+                | Some(Info.InfoTyp(t))
+                    when Info.typ_is_constructor_expected(t) => constructors
+                | _ => variables
+                };
+              names := [TyVar.written(x), ...names^];
             /* No other type has a name that it could bind. */
             | _ => ()
             };
@@ -611,7 +611,7 @@ let is_of_what_went = (before, gone) => {
     /* Any other type is one, and has it or not. */
     | _ => false
     };
-  let (constructors, variables) = removed_names(gone);
+  let (constructors, variables) = removed_names(before, gone);
   let lost = name => List.mem(constructors, name, ~equal=String.equal);
   (info: Info.t) => {
     let allowed = (mark: Mark.t) =>
@@ -922,22 +922,27 @@ let check_names = () => {
     StandaloneProgram.statics_and_elab(
       read("module M = { let x = 1 } in M.Aa"),
     );
-  let lost = name =>
-    is_of_what_went(
-      Id.Map.empty,
-      [Exp(read("type T = + " ++ name ++ " in 1"))],
-    );
+  let lost = program => {
+    let e = read(program);
+    let (before, _) = StandaloneProgram.statics_and_elab(e);
+    is_of_what_went(before, [Exp(e)]);
+  };
   let marked = Id.Map.filter(infos, ~f=Info.is_error);
   Alcotest.(check(int))("missing Aa", 1, Id.Map.length(marked));
   Alcotest.(check(bool))(
     "lost Aa",
     true,
-    Id.Map.for_all(marked, ~f=lost("Aa")),
+    Id.Map.for_all(marked, ~f=lost("type T = + Aa in 1")),
   );
   Alcotest.(check(bool))(
     "lost A",
     false,
-    Id.Map.exists(marked, ~f=lost("A")),
+    Id.Map.exists(marked, ~f=lost("type T = + A in 1")),
+  );
+  Alcotest.(check(bool))(
+    "Aa is a type alias",
+    false,
+    Id.Map.exists(marked, ~f=lost("type Aa = Int in (1 : Aa)")),
   );
 };
 
