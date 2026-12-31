@@ -99,6 +99,7 @@ let graph = ty => {
           ),
         ),
       )
+    | Named(name, ts) => put(Shape("named " ++ name, List.map(ts, ~f=sub)))
     | ProdProjection(t, l) =>
       put(Shape("projection of " ++ labelled(l), [sub(t)]))
     | ProdExtension(a, b) => put(Shape("extension", [sub(a), sub(b)]))

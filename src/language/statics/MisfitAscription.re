@@ -257,6 +257,11 @@ let rec misfits =
           }
         )
       | (List(ann), List(ana)) => go(ann, ana)
+      | (Named(ann_name, anns), Named(ana_name, anas))
+          when
+            String.equal(ann_name, ana_name)
+            && List.length(anns) == List.length(anas) =>
+        within_parts(List.map2_exn(anns, anas, ~f=go))
       | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
         within_parts([go(ann_in, ana_in), go(ann_out, ana_out)])
       | (Prod(anns), Prod(anas)) when Typ.may_line_up_all(anns, anas) =>
@@ -285,7 +290,8 @@ let rec misfits =
          whole. A TypTuple is only ever the arguments of an application, and
          a Deferral one of them. */
       | (
-          List(_) | Arrow(_) | Sum(_) | Rec(_) | Poly(_) | Unknown(_) | Atom(_) |
+          List(_) | Named(_) | Arrow(_) | Sum(_) | Rec(_) | Poly(_) | Unknown(_) |
+          Atom(_) |
           DrvQuoteTy(_) |
           Var(_) |
           TypAbs(_) |

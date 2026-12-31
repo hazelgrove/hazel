@@ -1459,6 +1459,42 @@ let splice_store_tests = {
   };
   [
     test_case(
+      "rejecting a duplicate splice during init rolls back earlier writes",
+      `Quick,
+      () => {
+        let value =
+          defined_value(
+            {|let ^dup = { type Model = (SpliceRef, SpliceRef); type Action = Int; type Expansion = Int; let init = Bind((foreign_set((ForeignRef(("f-dup", 0)), 7)), fun u -> Bind((new_splice((IntT, Some("1"))), fun r -> Pure((r, r)))))); let update = fun m -> fun x -> Pure(m); let view = fun m -> Pure(Text("dup")); let expand = fun m -> 0 } in ^^livelit(^dup(?, ?))|},
+            "dup",
+          );
+        let finish = ((model, effects)) =>
+          SpliceStore.write_model(
+            ~ctx=Lazy.force(ctx),
+            ~model_t=pair("SpliceRef"),
+            ~parse=SpliceCode.parse,
+            ~effects,
+            ~existing=[],
+            model,
+          );
+        switch (UserLivelitEval.init_with(~finish, value)) {
+        | Error(err) =>
+          check(
+            bool,
+            err,
+            true,
+            String.is_substring(err, ~substring="twice"),
+          )
+        | Ok(_) => fail("duplicate accepted")
+        };
+        check(
+          bool,
+          "no foreign write",
+          true,
+          Option.is_none(ForeignStore.find("f-dup")),
+        );
+      },
+    ),
+    test_case(
       "only the labeled SpliceRef field owns an editor",
       `Quick,
       () => {
@@ -1875,6 +1911,268 @@ let jit_tests = {
   ];
 };
 
+/* The statics' errors in a program written as text. */
+let error_count = (code: string): int =>
+  switch (Parser.to_zipper(~root=Exp, code)) {
+  | None => fail("parse failed: " ++ code)
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let (info_map, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        term,
+      );
+    List.length(Statics.Map.error_ids(info_map));
+  };
+
+/* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
+let action_tests = [
+  test_case(
+    "either side of a mixed conditional runs before the next read",
+    `Quick,
+    () => {
+      let before = ForeignStore.snapshot();
+      List.iter(
+        [("true", 7, 0), ("false", 0, 9)],
+        ~f=((condition, n, written)) => {
+          let value =
+            defined_value(
+              {|let ^mixed = { type Model = Int; type Action = Int; type Expansion = Int; let init = pure(0); let update = fun m -> fun x -> let a = ints32(1) in let r = ForeignRef(("f-mixed", 0)) in let w = if |}
+              ++ condition
+              ++ {| then set(cell(a, 0), 7) else foreign_set(r, 9) in (w; get(cell(a, 0))); let view = fun m -> Pure(Text("mixed")); let expand = fun m -> m } in ^^livelit(^mixed(0))|},
+              "mixed",
+            );
+          let num = IdTagged.FreshGrammar.Exp.int;
+          switch (UserLivelitEval.update_effects(value, num(0), num(0))) {
+          | Error(err) => fail(err)
+          | Ok((v, _)) =>
+            check(Test_Evaluator_Prelude.dhexp_typ, "array", num(n), v)
+          };
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "store",
+            num(written),
+            ForeignStore.get("f-mixed", ~init=num(0)),
+          );
+          ForeignStore.replace_all(before);
+        },
+      );
+    },
+  ),
+  test_case(
+    "command casts check the result of a bind",
+    `Quick,
+    () => {
+      let run = (~model="Int", ~initial="0", target, body) => {
+        let value =
+          defined_value(
+            {|let ^counter = { type Model = |}
+            ++ model
+            ++ {|; type Action = Int; type Expansion = Int; let init = pure(|}
+            ++ initial
+            ++ {|); let update = fun m -> fun x -> let hidden : ? = |}
+            ++ body
+            ++ " in let result : "
+            ++ target
+            ++ {| = hidden in result; let view = fun m -> Pure(Text("counter")); let expand = fun m -> 0 } in ^^livelit(^counter(|}
+            ++ initial
+            ++ {|))|},
+            "counter",
+          );
+        let zero = IdTagged.FreshGrammar.Exp.int(0);
+        UserLivelitEval.update_effects(value, zero, zero);
+      };
+      List.iter(
+        [
+          ("JS(Floats32 -> Bool)", "Pure(size)"),
+          ("UpdateCmd(Floats32 -> Bool)", "pure(size)"),
+        ],
+        ~f=((target, body)) =>
+        switch (
+          run(
+            ~model="Floats32 -> Bool",
+            ~initial="fun a -> true",
+            target,
+            body,
+          )
+        ) {
+        | Error(err) => fail(err)
+        | Ok((fn, _)) =>
+          check(
+            bool,
+            "retain the callable cast",
+            true,
+            Option.is_some(Ascriptions.cast_function(fn)),
+          );
+          let (_, array) = BuiltinsAct.adopt(F32, [|0.|]);
+          let answer =
+            Test_Evaluator_Prelude.evaluate(
+              IdTagged.FreshGrammar.Exp.ap(Operators.Forward, fn, array),
+            );
+          check(
+            bool,
+            "size returns an integer, so its Bool result cast must fail",
+            false,
+            Ascriptions.is_finished(answer),
+          );
+        }
+      );
+      List.iter(
+        [("JS", "Pure"), ("UpdateCmd", "pure")], ~f=((target, pure)) =>
+        List.iter(
+          [
+            ("(Int, Int)", "(1, 2)", "(1, true)"),
+            ("(Int, Floats32 -> Int)", "(1, size)", "(true, size)"),
+            ("[Int]", "[1, 2]", "[1, true]"),
+          ],
+          ~f=((typ, good, bad)) => {
+            let attempt = arg =>
+              run(
+                ~model=typ,
+                ~initial=good,
+                target ++ "(" ++ typ ++ ")",
+                pure ++ "(" ++ arg ++ ")",
+              );
+            check(
+              bool,
+              target ++ " accepts " ++ good,
+              true,
+              Result.is_ok(attempt(good)),
+            );
+            check(
+              bool,
+              target ++ " rejects " ++ bad,
+              true,
+              Result.is_error(attempt(bad)),
+            );
+          },
+        )
+      );
+      List.iter(
+        [
+          ("JS(Int)", "Pure(", ")"),
+          ("UpdateCmd(Int)", "pure(", ")"),
+          ("JS(Int)", "Bind((Pure(0), fun u -> Pure(", ")))"),
+          ("UpdateCmd(Int)", "bind(pure(0), fun u -> pure(", "))"),
+        ],
+        ~f=((target, before, after)) => {
+          switch (run(target, before ++ "7" ++ after)) {
+          | Error(err) => fail(err)
+          | Ok((v, _)) =>
+            check(
+              Test_Evaluator_Prelude.dhexp_typ,
+              target,
+              IdTagged.FreshGrammar.Exp.int(7),
+              v,
+            )
+          };
+          check(
+            bool,
+            target,
+            true,
+            Result.is_error(run(target, before ++ "true" ++ after)),
+          );
+        },
+      );
+    },
+  ),
+  test_case(
+    "reusing a mixed bind runs its writes",
+    `Quick,
+    () => {
+      let value =
+        defined_value(
+          {|let ^counter = { type Model = Int; type Action = Int; type Expansion = Int; let init = pure(0); let update = fun m -> fun x -> let a = ints32(1) in let w = (set(cell(a, 0), 7); foreign_new(1)) in (w; get(cell(a, 0))); let view = fun m -> Pure(Text("counter")); let expand = fun m -> m } in ^^livelit(^counter(0))|},
+          "counter",
+        );
+      let zero = IdTagged.FreshGrammar.Exp.int(0);
+      switch (UserLivelitEval.update_effects(value, zero, zero)) {
+      | Error(err) => fail(err)
+      | Ok((v, _)) =>
+        check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "written value",
+          IdTagged.FreshGrammar.Exp.int(7),
+          v,
+        )
+      };
+    },
+  ),
+  test_case(
+    "a refused final model rolls back the array write",
+    `Quick,
+    () => {
+      let value =
+        defined_value(
+          {|let ^counter = { type Model = Int; type Action = Ints32; type Expansion = Int; let init = pure(0); let update = fun m -> fun a -> bind(set(cell(a, 0), 9), fun _ -> pure(m)); let view = fun m -> Pure(Text("counter")); let expand = fun m -> m } in ^^livelit(^counter(0))|},
+          "counter",
+        );
+      let xs = [|2.|];
+      let (_, action) = BuiltinsAct.adopt(I32, xs);
+      let update = finish =>
+        UserLivelitEval.update_with(
+          ~finish,
+          value,
+          IdTagged.FreshGrammar.Exp.int(0),
+          action,
+        );
+      let refused =
+        update(_ => {
+          check(int, "write reached conversion", 9, Float.to_int(xs[0]));
+          Error("rejected model");
+        });
+      check(
+        result(unit, string),
+        "refusal",
+        Error("rejected model"),
+        refused,
+      );
+      check(int, "rolled back", 2, Float.to_int(xs[0]));
+      check(result(unit, string), "accepted", Ok(), update(_ => Ok()));
+      check(int, "committed", 9, Float.to_int(xs[0]));
+    },
+  ),
+  test_case("a splice command may follow a JS action", `Quick, () =>
+    check(
+      int,
+      "errors",
+      0,
+      error_count(
+        {|let first = pure(()) in first; new_splice((IntT, Some("1")))|},
+      ),
+    )
+  ),
+  test_case("scoped sequencing requires the same scope", `Quick, () =>
+    List.iter(
+      [
+        "typfun s -> pure_in@<s>@<Int>(1); 2",
+        "typfun s -> typfun t -> pure_in@<s>@<Int>(1); pure_in@<t>@<Int>(2)",
+      ],
+      ~f=src =>
+      check(bool, src, true, error_count(src) > 0)
+    )
+  ),
+  test_case("the casts know UpdateCmd's arms", `Quick, () =>
+    check(
+      list(string),
+      "the constructors",
+      List.sort(BuiltinsADT.update_command_names, ~compare=String.compare),
+      List.sort(Typ.update_cmd_constructors, ~compare=String.compare),
+    )
+  ),
+  test_case("an action then an action is no error", `Quick, () =>
+    check(int, "errors", 0, error_count("let m = pure(1) in m; pure(2)"))
+  ),
+  test_case("an action then a value is an error", `Quick, () =>
+    check(
+      bool,
+      "an error",
+      true,
+      error_count("let m = pure(1) in (m; 42) + 1") > 0,
+    )
+  ),
+];
 /* A refusal is an action on the box. Redraw the same use after the click
    to check both the editor messages and what the student sees. */
 let write_tests = {
@@ -2158,5 +2456,6 @@ let tests = (
   @ foreign_tests
   @ splice_ref_type_tests
   @ splice_store_tests
-  @ jit_tests,
+  @ jit_tests
+  @ action_tests,
 );

@@ -896,6 +896,16 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    /* Cell(T), JS(T): a parameterized builtin type applied is the Named type
+       (Language.Typ.parameterized), as MakeTerm reads it */
+    | TypParamAp(TypVar(name), t2)
+        when Option.is_some(Language.Typ.parameterized_arity(name)) =>
+      let ts =
+        switch (t2) {
+        | TypTuple(ts) => ts
+        | t => [t]
+        };
+      named(name, List.map(~f=of_menhir_ast, ts));
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
@@ -1116,6 +1126,10 @@ and Typ: {
       SumTyp(sumterms);
     /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
+    /* Cell(T), JS(T) */
+    | Named(name, [t]) => TypParamAp(TypVar(name), of_core(t))
+    | Named(name, ts) =>
+      TypParamAp(TypVar(name), TypTuple(List.map(~f=of_core, ts)))
     | Splice(t)
     | Projector(_, t) => of_core(t)
     | Sig(Open(items)) => Sig(List.map(~f=SigItem.of_core, items))

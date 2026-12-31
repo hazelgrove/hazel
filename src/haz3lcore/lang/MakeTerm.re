@@ -653,6 +653,46 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         },
       }),
     )
+  /* a constructor named as a parameterized builtin type (Cell, JS)
+     applied, parsed as Named outside the sum: back to a variant, its ids as above (typ gives the Named node
+     the ap tile's id first, then the name's, and the name's leading secondary with the ap's trailing) */
+  | {
+      term: Named(ctr, [u]),
+      annotation: { ids: [id_ap, ...ids_ctr], secondary, _ },
+    } =>
+    Variant(
+      ctr,
+      {
+        ids: ids_ctr @ [id_ap],
+        secondary: to_variant_secondary(secondary),
+      },
+      Some(u),
+    )
+  /* (#2873's review, bug 5) a constructor named as a builtin type of n > 1
+     parameters (ST, CellIn), applied to a tuple of n: typ made it
+     Named(ctr, ts), its ids the ap tile's, the name's, then the tuple's.
+     Back to a variant whose payload is that tuple, as on dev */
+  | {
+      term: Named(ctr, [_, _, ..._] as ts),
+      annotation: { ids: [id_ap, id_ctr, ...ids_tuple], secondary, _ },
+    } =>
+    Variant(
+      ctr,
+      {
+        ids: [id_ctr, id_ap],
+        secondary: to_variant_secondary(secondary),
+      },
+      Some(
+        switch (ids_tuple) {
+        | [] => Typ.fresh(Prod(List.map(ts, ~f=t => Grammar.Unlabeled(t))))
+        | _ =>
+          IdTagged.mk_internal(
+            ids_tuple,
+            Prod(List.map(ts, ~f=t => Grammar.Unlabeled(t))): Typ.term,
+          )
+        },
+      ),
+    )
   /* Only a name or its application declares a constructor. Keep any
      other entry intact for the diagnostic and for printing. */
   | t => BadEntry(t);
@@ -978,6 +1018,20 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
     };
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
+
+/* l := r: set(cell(a, i), r) when l is a[i], the cell taking a[i]'s ids so that its tile still names a
+   term; else set(l, r) */
+let assign_term = (l: Exp.t, r: Exp.t): Exp.term =>
+  switch (ActSugar.cell_of_index(l)) {
+  | Some(c) =>
+    let c: Exp.t = {
+      ...c,
+      annotation: l.annotation,
+    };
+    map := TermMap.set_all(IdTagged.ids(c), Exp(c), map^);
+    ActSugar.assign(c, r);
+  | None => ActSugar.assign(l, r)
+  };
 
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
@@ -1451,6 +1505,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(TypFun)), [TPat(tpat)]) =>
           TypFun(binder_of_tpat(tpat), r, None)
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
+        /* let p <- m in e: bind(m, fun p -> e) */
+        | (F(Compound(LetBind)), [Pat(pat), Exp(def)]) =>
+          ActSugar.let_bind(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
         | (F(Compound(Theorem)), [Pat(pat), Exp(thm)]) =>
@@ -1547,6 +1604,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         };
       | (F(Compound(ApExpTyp)), [Typ(ty)]) =>
         ret(TypAp(l, typ_args(ty)))
+      /* a[i]: get(cell(a, i)) */
+      | (F(Compound(Index)), [Exp(i)]) => ret(ActSugar.index(l, i))
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -1609,7 +1668,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(LogicalAnd)) => BinOp(Bool(And), l, r)
           | F(Compound(LogicalOr)) => BinOp(Bool(Or), l, r)
           | F(Compound(Cons)) => Cons(l, r, Typ.unsettled)
-          | F(Compound(CellJoin)) => Seq(l, r)
+          /* m; e with m an action by its form: bind(m, fun _ -> e), not Seq, which drops m */
+          | F(Compound(CellJoin)) =>
+            ActSugar.is_action(l) ? ActSugar.seq_bind(l, r) : Seq(l, r)
+          | F(Compound(Assign)) => assign_term(l, r)
           | F(Compound(StringConcat)) => BinOp(String(Concat), l, r)
           | F(Compound(TupleExtension)) => TupleExtension(l, r)
           | F(Compound(Pipeline)) => Ap(Reverse, r, l)
@@ -1818,6 +1880,24 @@ and typ = unsorted => {
   let lexeme = take_lexeme();
   let ids = ids(unsorted) @ inner_ids;
   let t = return(ty => Typ(ty), ~lexeme, ids, term);
+  /* Name(T): the name's token leads, so its leading secondary is the node's, with the
+     ap tile's trailing secondary (the name's token is no node of its own) */
+  let t =
+    switch (term, inner_ids) {
+    | (Named(_), [name_id, ..._]) =>
+      let (before, _) = get_secondary([name_id]);
+      let (_, after) = t.annotation.secondary;
+      let t = {
+        ...t,
+        annotation: {
+          ...t.annotation,
+          secondary: (before, after),
+        },
+      };
+      map := TermMap.set_all(ids, Typ(t), map^);
+      t;
+    | _ => t
+    };
   switch (term) {
   | Prod(entries) => own_eq_tiles(entries, Typ(t))
   /* The `=`s belong to the entries of a tuple type, and only that has
@@ -1899,6 +1979,47 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     }
   | Post(l, tiles) as tm =>
     switch (tiles) {
+    /* a parameterized builtin type applied, Cell(Float) or JS(()):
+       Named, with the name's ids (typ puts them after the ap tile's). In a sum, parse_sum_term reads it
+       back as a variant. A name taking n > 1 parameters reads them from a tuple of n. */
+    | ([(_id, (F(Compound(Parens | Ap)), [Typ(arg)]))], [])
+        when
+          switch (l) {
+          | Typ({ term: Var(name), _ }) =>
+            Option.is_some(Typ.parameterized_arity(TyVar.written(name)))
+          | _ => false
+          } =>
+      switch (l, arg.term) {
+      | (
+          Typ({ term: Var(name), annotation: { ids: name_ids, _ } }),
+          Prod(entries),
+        )
+          when
+            List.for_all(
+              entries,
+              ~f=
+                fun
+                | Grammar.Unlabeled(_) => true
+                | Labeled(_) => false,
+            )
+            && Option.value(
+                 ~default=1,
+                 Typ.parameterized_arity(TyVar.written(name)),
+               )
+            > 1
+            && List.length(entries)
+            == Option.value(
+                 ~default=1,
+                 Typ.parameterized_arity(TyVar.written(name)),
+               ) =>
+        let ts = List.map(entries, ~f=TupleEntry.value);
+        adopted_ids := name_ids @ IdTagged.ids(arg) @ adopted_ids^;
+        (Named(TyVar.written(name), ts), name_ids @ IdTagged.ids(arg));
+      | (Typ({ term: Var(name), annotation: { ids: name_ids, _ } }), _) =>
+        adopted_ids := name_ids @ adopted_ids^;
+        (Named(TyVar.written(name), [arg]), name_ids);
+      | _ => ret(hole(tm))
+      }
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
        `parse_sum_term` reads a constructor-headed application back as
        a variant with a payload. */

@@ -77,6 +77,9 @@ let ends_with_end = (t: t): bool =>
 let is_definition_form = (t: t): bool =>
   switch (label(t)) {
   | [_, "=", "in"] => true
+  /* (Cyrus's review of #2873, bug 4: hazel format printed a let <- ... in
+     as "inlet"; it is a definition form as let = ... in is) */
+  | [_, "<-", "in"] => true
   | _ => false
   };
 

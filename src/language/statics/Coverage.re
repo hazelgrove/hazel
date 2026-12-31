@@ -205,6 +205,7 @@ module Ctr = {
     | Sig(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | Named(_)
     | TypeMember(_)
     | Var(_) => Infinite
     | Parens(_)
@@ -443,6 +444,7 @@ module UnseenPatternList: UnseenPatternList = {
       | TypTuple(_)
       | ProofOf(_)
       | DrvQuoteTy(_)
+      | Named(_)
       | Deferral
       | Sig(_)
       | TypeMember(_)
@@ -571,6 +573,7 @@ module UnseenPatternList: UnseenPatternList = {
     | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
+    | Named(_)
     | Deferral
     | Sig(_)
     | TypeMember(_)
@@ -613,6 +616,7 @@ module UnseenPatternList: UnseenPatternList = {
     | Atom(Bool) => cons_new_ctr(Ctr.false_ctr, col_type, all_ctrs, rest)
     | Prod(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | List(_)
+    | Named(_)
     | Unknown(_)
     | Atom(Int | Nat | SInt | Float | String)
     | Rec(_)

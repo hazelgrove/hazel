@@ -9,6 +9,8 @@ type report = {
 };
 
 let evaluate_term = (term: Exp.t): option(Exp.t) => {
+  /* each graded run from an empty store, as the worker's are */
+  BuiltinsAct.reset();
   let evaluated =
     term
     |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)

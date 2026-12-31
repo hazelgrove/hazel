@@ -1,4 +1,5 @@
 open Alcotest;
+open Language;
 
 /* Livelits defined in the program, `let ^name = { ... }` (UserLivelit): a
    definition is checked against the Livelit signature at its own types, a
@@ -241,7 +242,141 @@ let evaluation_cases = [
   ),
 ];
 
-let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
+/* (Matthew and Cyrus, 12-24) The JS monad. A JS(T) runs only in a
+   livelit's init and update, which the livelit runner performs
+   (UserLivelitEval.walk_js): it walks a JS computation as it walks
+   UpdateCmd's commands, and a JS bind's first part may be one of those
+   commands. JS(T) and UpdateCmd(T) are consistent. */
+let js_statics_cases = [
+  (
+    "init and update answering JS(Model)",
+    def(
+      ~init="let init = pure(1);",
+      ~update=
+        "let update = fun m -> fun a -> let r : JS(Model) = bind(foreign_new(a), fun _ -> pure(m + a)) in r;",
+      "^dbl(3)",
+    ),
+    [],
+  ),
+  (
+    "an UpdateCmd command as JS bind's first part",
+    "let m : JS(ForeignRef) = bind(foreign_new(1), fun r -> pure(r)) in m",
+    [],
+  ),
+];
+
+/* init, given as a labeled tuple's member, run by the livelit runner */
+let runs_to = (init: string): (Exp.t, list(UserLivelitEval.splice_effect)) =>
+  switch (
+    UserLivelitEval.init_effects(
+      Test_Evaluator_Prelude.parse_and_evaluate("(init=" ++ init ++ ")"),
+    )
+  ) {
+  | Error(e) => fail(init ++ " did not run: " ++ e)
+  | Ok(r) => r
+  };
+
+let ref_of = (model: Exp.t): string =>
+  switch (UserLivelitEval.of_foreign_ref(model)) {
+  | Some((id, _)) => id
+  | None => fail("the model is not a ForeignRef")
+  };
+
+let runner_runs_js = () => {
+  let (v, effects) =
+    runs_to(
+      "let a = floats32(1) in bind(set(cell(a, 0), 2.), fun _ -> bind(get(cell(a, 0)), fun x -> pure(x +. 1.)))",
+    );
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "the computation's answer",
+    Test_Evaluator_Prelude.parse_and_evaluate("3."),
+    v,
+  );
+  check(int, "no splice effects", 0, List.length(effects));
+  let (v, _) =
+    runs_to(
+      "let a = floats32(3) in bind(each(0, 3, fun i -> set(cell(a, i), 2.)), fun _ -> get(cell(a, 2)))",
+    );
+  check(
+    Test_Evaluator_Prelude.dhexp_typ,
+    "each, walked by the runner",
+    Test_Evaluator_Prelude.parse_and_evaluate("2."),
+    v,
+  );
+};
+
+let js_bind_over_commands = () => {
+  let (model, _) =
+    runs_to(
+      "bind(foreign_new(1), fun r -> bind(foreign_set(r, 5), fun _ -> pure(r)))",
+    );
+  check(
+    option(Test_Evaluator_Prelude.dhexp_typ),
+    "foreign_set in a JS bind wrote the store",
+    Some(Test_Evaluator_Prelude.parse_and_evaluate("5")),
+    ForeignStore.find(ref_of(model)),
+  );
+  let (_, effects) =
+    runs_to("bind(new_splice((IntT, Some(\"3\"))), fun r -> pure(r))");
+  check(
+    int,
+    "new_splice in a JS bind made one splice",
+    1,
+    List.length(
+      List.filter(
+        effects,
+        ~f=
+          fun
+          | UserLivelitEval.NewSplice(_) => true
+          | SetSplice(_) => false,
+      ),
+    ),
+  );
+  let (model, _) =
+    runs_to(
+      "Bind((foreign_new(1), fun r -> bind(foreign_set(r, 7), fun _ -> pure(r))))",
+    );
+  check(
+    option(Test_Evaluator_Prelude.dhexp_typ),
+    "a command's continuation answering a JS computation",
+    Some(Test_Evaluator_Prelude.parse_and_evaluate("7")),
+    ForeignStore.find(ref_of(model)),
+  );
+};
+
+/* a failed run leaves the store's arrays and the foreign data as they were */
+let failed_run_writes_nothing = () => {
+  let (model, _) = runs_to("bind(foreign_new(1), fun r -> pure(r))");
+  let id = ref_of(model);
+  let value =
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      "(init=bind(foreign_set(ForeignRef((\""
+      ++ id
+      ++ "\", 1)), 9), fun _ -> bind(get(cell(floats32(1), 5)), fun x -> pure(x))))",
+    );
+  check(
+    bool,
+    "the run fails",
+    true,
+    Result.is_error(UserLivelitEval.init_effects(value)),
+  );
+  check(
+    option(Test_Evaluator_Prelude.dhexp_typ),
+    "the foreign write was not applied",
+    Some(Test_Evaluator_Prelude.parse_and_evaluate("1")),
+    ForeignStore.find(id),
+  );
+};
+
+let js_run_cases = [
+  ("the livelit runner runs a JS computation", runner_runs_js),
+  ("a JS bind runs UpdateCmd's commands", js_bind_over_commands),
+  ("a failed JS run writes nothing", failed_run_writes_nothing),
+];
+
+let all_statics_cases =
+  statics_cases @ not_module @ misplaced_binders @ js_statics_cases;
 
 /* The small example below binds one livelit and uses it as its body. */
 let fixture = () => {
@@ -767,5 +902,6 @@ let tests = (
       test_case(name, `Quick, () =>
         Test_Evaluator_Prelude.parse_and_evaluate_test(expected, program)
       )
-    ),
+    )
+  @ List.map(js_run_cases, ~f=((name, run)) => test_case(name, `Quick, run)),
 );

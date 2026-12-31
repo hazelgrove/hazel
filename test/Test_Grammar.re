@@ -391,6 +391,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Atom(Nat) => nat()
       | DrvQuoteTy => drv_typ(DrvSort.Jdmt)
       | List => list(unknown(Hole(EmptyHole)))
+      | Named => named("Cell", [unknown(Hole(EmptyHole))])
       | Arrow => arrow(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | TypAbs => typ_abs(TPat.var("x"), unknown(Hole(EmptyHole)))
       | TypParamAp => typ_param_ap(var("F"), unknown(Hole(EmptyHole)))

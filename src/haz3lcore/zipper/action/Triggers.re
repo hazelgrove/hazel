@@ -244,22 +244,18 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
       | Defined(Some(def)) =>
+        let finish = ((model, effects)) =>
+          SpliceStore.prepare_model(
+            ~ctx,
+            ~model_t=ll.model_t,
+            ~parse=SpliceCode.parse,
+            ~effects,
+            ~existing=[],
+            model,
+          );
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
-        |> Result.bind(~f=Language.UserLivelitEval.init_effects)
-        |> Result.bind(~f=((model, effects)) =>
-             SpliceStore.write_model(
-               ~ctx,
-               ~model_t=ll.model_t,
-               ~parse=SpliceCode.parse,
-               ~effects,
-               ~existing=[],
-               model,
-             )
-           )
-        |> Result.ok
-        |> Option.filter(
-             ~f=Language.UserLivelit.closed_model(~ctx, ~model_t=ll.model_t),
-           )
+        |> Result.bind(~f=Language.UserLivelitEval.init_with(~finish))
+        |> Result.ok;
       /* Not a module expression: no init to run. */
       | Defined(None) => None
       };

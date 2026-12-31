@@ -1071,6 +1071,10 @@ let equality_with =
     | (Deferral, _) => false
     | (List(ty1), List(ty2)) => typ'(ty1, ty2)
     | (List(_), _) => false
+    | (Named(n1, tys1), Named(n2, tys2))
+        when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+      List.equal(typ', tys1, tys2)
+    | (Named(_), _) => false
     | (TypParamAp(t11, t12), TypParamAp(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
     /* Two applications are paired just above, and types of unlike forms are

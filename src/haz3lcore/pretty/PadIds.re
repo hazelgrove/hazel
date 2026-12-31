@@ -72,6 +72,8 @@ let necessary_ids: Typ.t => int = ty =>
   | Sum(tys) => max(1, List.length(tys))
   /* rep_id for the braces, then one id per `;` between items */
   | Sig(s) => max(1, List.length(Sig.items(s)))
+  /* the ap tile, the name's token, one id per comma */
+  | Named(_, tys) => 1 + List.length(tys)
   /* one grout id between entries */
   | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
   /* every other form prints from rep_id alone */

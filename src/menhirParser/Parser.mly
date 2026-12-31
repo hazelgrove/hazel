@@ -295,6 +295,18 @@ let mod_exp e =
   | ListConcat (_, _) | If (_, _, _) | InvalidExp _ | TypAp (_, _)
   | DynamicErrorHole (_, _) | Use (_, _) | IndicationExp _
   | TupleExtension (_, _) | Module _ -> ModItemExp e
+(* the action syntax, as calls of the action builtins named by BuiltinFun, the
+   terms MakeTerm builds from the same tiles (Language.ActSugar): let p <- m in e is bind(m, fun p -> e), a[i] is
+   get(cell(a, i)), a[i] := v is set(cell(a, i), v) and c := v set(c, v). (m; e stays Seq here: MakeTerm reads the
+   woven tile, and FastParse needs only the tokens.) *)
+let act_bind p m e = ApExp (BuiltinFun "bind", TupleExp [m; Fun (p, e, None)])
+let act_index a i = ApExp (BuiltinFun "get", ApExp (BuiltinFun "cell", TupleExp [a; i]))
+let act_assign c v =
+  match c with
+  | ApExp (BuiltinFun "get", (ApExp (BuiltinFun "cell", TupleExp [_; _]) as cell)) ->
+    ApExp (BuiltinFun "set", TupleExp [cell; v])
+  | _ -> ApExp (BuiltinFun "set", TupleExp [c; v])
+
 %}
 
 
@@ -421,6 +433,8 @@ let mod_exp e =
 %token ELSE
 
 %token SEMI_COLON
+%token COLON_EQUAL
+%token LEFT_ARROW
 
 
 
@@ -467,7 +481,7 @@ let mod_exp e =
    TUPLE_EXTENSION also carries exp-level PLUS precedence. */
 %right DASH_ARROW
 
-%right L_OR
+%right L_OR COLON_EQUAL
 %right L_AND
 
 
@@ -484,7 +498,7 @@ let mod_exp e =
 %nonassoc UMINUS   /* Unary minus (prefix) */
 %nonassoc TYP_AP_SYMBOL
 
-%left OPEN_PAREN UNIT
+%left OPEN_PAREN UNIT OPEN_SQUARE_BRACKET
 %left DOT
 
 %token SLASH_TILDE
@@ -949,6 +963,10 @@ exp:
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(before_arg f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
+    (* the action syntax (act_bind, act_index, act_assign above) *)
+    | LET; i = pat; LEFT_ARROW; e1 = exp; IN; e2 = exp { act_bind i e1 e2 } %prec LET_EXP
+    | a = exp; OPEN_SQUARE_BRACKET; i = exp; CLOSE_SQUARE_BRACKET { act_index a i }
+    | c = exp; COLON_EQUAL; v = exp { act_assign c v }
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP

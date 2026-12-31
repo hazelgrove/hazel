@@ -157,7 +157,8 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
-  | TypTuple(tys) => tys
+  | TypTuple(tys)
+  | Named(_, tys) => tys
   | Prod(entries) =>
     List.map(
       entries,
@@ -255,6 +256,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | ProdExtension(_)
     | Arrow(_)
     | TypTuple(_)
+    | Named(_)
     | Sum(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Prod(entries) =>
       ObjectTable.find_or_add(table, ty, () =>
@@ -1079,6 +1081,7 @@ and Typ: {
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
+        | Named(name, ts) => Named(name, List.map(~f=typ_map_term, ts))
         | Unknown(Hole(MultiHole(things))) =>
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) =>

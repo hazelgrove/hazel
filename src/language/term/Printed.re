@@ -318,6 +318,7 @@ let form = (any: Any.t): Any.t => {
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | TypAbs(_)
     | TypParamAp(_)

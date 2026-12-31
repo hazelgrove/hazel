@@ -17,6 +17,7 @@ type cls =
   | Label
   | Sum
   | List
+  | Named
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   /* `_` in a type application's argument slot, `T(String, _)` */
@@ -65,6 +66,16 @@ let path_root: t => option(path_root);
 let is_path_root: (Ctx.t, Ctx.entry) => bool;
 
 let rep_id: t => Id.t;
+
+/* The builtin type constructors that take parameters (Cell(T), JS(T), ...), with how many: the
+   type Named. */
+let parameterized: list((string, int));
+let parameterized_arity: string => option(int);
+/* the answer type of a livelit's UpdateCmd(T) (a Rec bound by `$UpdateCmd`),
+   which JS(T) is consistent with */
+/* The constructors of a livelit's UpdateCmd, by name */
+let update_cmd_constructors: list(string);
+let update_cmd_payload: t => option(t);
 
 let fresh: term => t;
 

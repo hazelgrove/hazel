@@ -113,6 +113,9 @@ type family =
   | Impl
   | If
   | Let
+  | LetBind
+  | Index
+  | Assign
   | Theorem
   | TypeAlias
   | ModBody

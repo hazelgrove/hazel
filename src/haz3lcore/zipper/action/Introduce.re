@@ -16,6 +16,7 @@ let can_introduce_exp_type = (ty: Typ.t): bool =>
   | Arrow(_, _)
   | Prod(_)
   | List(_)
+  | Named(_)
   | Poly(_, _)
   | Atom(String) => true
   | Sum([_]) => true /* Single-variant sum only */
@@ -111,6 +112,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
           | DrvQuoteTy(_)
           | Var(_)
           | List(_)
+          | Named(_)
           | Arrow(_)
           | TypAbs(_)
           | TypParamAp(_)
@@ -251,6 +253,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | TypAbs(_)
         | TypParamAp(_)
         | TypTuple(_)
+        | Named(_)
         | Deferral
         | Label(_)
         | Parens(_)

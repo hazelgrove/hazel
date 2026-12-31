@@ -993,6 +993,17 @@ module Transition = (EV: EV_MODE) => {
           is_value: true,
           at: None,
         });
+      /* a builtin function of a polymorphic type (BuiltinsAct.poly_vars: run_in
+         and the actions with a scope) applied to a type: the builtin itself,
+         the type erased, as a compiler erases it */
+      | (None, BuiltinFun(_)) =>
+        Step({
+          expr: d',
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+          at: None,
+        })
       /* Only a polymorphic constructor is specialized in place; anything else
          must be a type function, which the unboxing below checks. */
       | (None, _) =>

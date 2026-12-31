@@ -1021,6 +1021,30 @@ let rec has_failed = (d: DHExp.t): bool =>
   | _ => false
   };
 
+/* (#2873's review, bug 6) Whether a value the action builtins made, by its
+   internal constructor (BuiltinsAct), is one of the Named type [name]: a
+   cell is a Cell or a CellIn, an action a JS or an ST, an object's handle
+   an Obj, an array's a Floats32In. Any other pairing is a failed cast, as
+   for any other value under the wrong type. */
+let internal_fits = (c: string, name: string): bool =>
+  switch (name) {
+  | "Cell"
+  | "CellIn" => String.equal(c, "%Cell")
+  | "JS"
+  | "ST" =>
+    List.mem(
+      ["%Pure", "%Bind", "%Get", "%Set", "%Each", "%Fields", "%New"],
+      c,
+      ~equal=String.equal,
+    )
+  | "Obj" => String.is_prefix(c, ~prefix="%obj:")
+  | "Floats32In" => String.is_prefix(c, ~prefix="%arr:")
+  /* No other Named type holds a value the action builtins make: the cast
+     fails, as for any value under the wrong type. A new Named type whose
+     values are internal constructors (BuiltinsAct) is added above. */
+  | _ => false
+  };
+
 /* What `d`, stuck under casts, was before it was cast on from `t`. */
 let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
   switch (DHExp.term_of(d)) {
@@ -1065,6 +1089,22 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   /* Not plain. */
   | _ => false
   };
+
+/* The payload of a command is available only after its last continuation.
+   Bind the cast to that answer, leaving any intermediate types alone. */
+let check_answer = (command, answer) => {
+  module F = IdTagged.FreshGrammar;
+  let x = "%answer";
+  let checked = F.Exp.asc(F.Exp.var(x), answer);
+  let done_ =
+    F.Exp.ap(Forward, F.Exp.constructor("%Checked", None), checked);
+  let k = F.Exp.fn(F.Pat.var(x), done_, None, None);
+  F.Exp.ap(
+    Forward,
+    F.Exp.constructor("%Bind", None),
+    F.Exp.tuple([command, k]),
+  );
+};
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
@@ -1155,6 +1195,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Closure(ce, d), _) =>
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
+    /* Crossing the JS / UpdateCmd boundary checks the answer, even
+       when the action constructs it indirectly through a bind. */
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), _)
+        when
+          internal_fits(c, "JS")
+          && Option.is_some(Typ.update_cmd_payload(t_unrolled)) =>
+      let* answer = Typ.update_cmd_payload(t_unrolled);
+      Some(check_answer(e, answer));
+    | (
+        Ap(Forward, { term: Constructor(c, _), _ }, _),
+        Named("JS", [answer]),
+      )
+        when List.mem(Typ.update_cmd_constructors, c, ~equal=String.equal) =>
+      Some(check_answer(e, answer))
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       let p' = add_cast_pat(p, t1);
       let body' = add_cast_exp(body, t2);
@@ -1214,6 +1268,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ? e
           : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
       );
+    /* a cell or an action the builtins made (an internal constructor,
+       %Cell, %Get, %Bind, ...) under Cell(T) or JS(T): the parameter is erased here, so it passes a cast
+       between consistent ones as it is, but only under its own kind of
+       Named type (internal_fits): a cell under JS(T) is stuck, a cast error */
+    | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named(name, _))
+    | (Constructor(c, _), Named(name, _))
+        when String.is_prefix(c, ~prefix="%") =>
+      internal_fits(c, name) ? Some(e) : None
     | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
     | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     /* A list's elements have been cast to the type it carries. Without

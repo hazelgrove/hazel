@@ -179,3 +179,8 @@ module type ExpressionStatics = {
     ) =>
     (Info.exp, Exp.t, Map.t);
 };
+/* Elaboration, result type adjustment and marks share one classification. */
+let sequence:
+  (Ctx.t, Typ.t, Typ.t, Exp.t, Exp.t) =>
+  (Exp.term, Typ.t => Typ.t, list(Mark.t));
+let as_js: (Ctx.t, Typ.t) => Typ.t;

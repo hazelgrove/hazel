@@ -216,6 +216,7 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Deferral
@@ -316,6 +317,10 @@ let bound_types =
     ~f=
       fun
       | Ctx.TVarEntry({ kind: Called(_), _ }) => None
+      /* A builtin abstract type (BuiltinsAct's Floats32, Bytes, Ints32) is
+         typed, not offered: Ints32 would come before the keyword Int. */
+      | TVarEntry({ kind: Abstract, id, _ }) when Id.equal(id, Id.invalid) =>
+        None
       | TVarEntry({ typ_kind, name, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
@@ -455,6 +460,7 @@ let suggest_lookahead_variable =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Named(_)
     | Deferral
     | Sum(_)
     | Label(_)
@@ -493,6 +499,7 @@ let suggest_lookahead_variable =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Named(_)
     | Deferral
     | Sum(_)
     | Label(_)

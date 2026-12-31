@@ -7,7 +7,25 @@ let syn_marks_match =
       SynTy.meet_of(Id, SynTy.unknown_internal()),
       [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
     )
-  | Some(ty) => (ty, [])
+  | Some(ty) =>
+    /* The meet keeps the command's structure for casts. A branch that
+       may run JS must still be sequenced as JS by its caller. */
+    let joined =
+      switch (Typ.update_cmd_payload(ty)) {
+      | Some(_)
+          when
+            List.exists(tys, ~f=t =>
+              switch (Typ.weak_head_normalize(ctx, t).term) {
+              | Named("JS", [_]) => true
+              /* Other branches alone do not introduce JS. */
+              | _ => false
+              }
+            ) =>
+        StaticsBase.as_js(ctx, ty)
+      | Some(_)
+      | None => ty
+      };
+    (joined, []);
   };
 
 let ctr_ana_typ =
@@ -26,6 +44,7 @@ let ctr_ana_typ =
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Sum(_)
     | Prod(_)
     | Deferral
@@ -176,6 +195,7 @@ let rec unfold_to_owner =
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | TypAbs(_)
         | TypParamAp(_)
@@ -221,6 +241,7 @@ let rec unfold_to_owner =
     | Unknown(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | TypAbs(_)
     | TypTuple(_)
@@ -247,6 +268,7 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
@@ -285,6 +307,7 @@ let rec result_of_arrow_to_owner =
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
@@ -312,6 +335,7 @@ let is_poly = (ty: Typ.t): bool =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)

@@ -361,6 +361,36 @@ let of_splice_ref = (r: Exp.t): option((string, Exp.t)) =>
   | None => None
   };
 
+/* (Matthew and Cyrus, 12-24) A node of a JS(T) computation: one of the
+   internal constructors the action builtins make (BuiltinsAct: %Pure, %Bind,
+   %Get, %Set, %Each, ...), its name and its argument. */
+let js_node = (d: Exp.t): option((string, Exp.t)) =>
+  switch (unwrap(d).term) {
+  | Ap(Forward, { term: Constructor(c, _), _ }, arg)
+      when String.is_prefix(c, ~prefix="%") =>
+    Some((c, arg))
+  | Constructor(c, _) when String.is_prefix(c, ~prefix="%") =>
+    Some((c, F.Exp.tuple([])))
+  /* Any other value is no JS node: a program can't write a % name, so only
+     the builtins' internal constructors are ones. */
+  | _ => None
+  };
+
+/* A run of JS(T) that could not take its next step (at a hole): the
+   evaluator leaves it as the builtin's call. */
+let rec stopped = (v: Exp.t): bool =>
+  switch (v.term) {
+  | Asc(inner, _)
+  | Closure(_, inner)
+  | Parens(inner) => stopped(inner)
+  | Ap(Forward, { term: BuiltinFun(name), _ }, _) =>
+    String.equal(name, BuiltinsAct.run_js_name)
+  /* Any other value is what the run answered. */
+  | _ => false
+  };
+
+let int_of = d => BuiltinsAct.int_of(unwrap(d));
+
 /* The command names other than Pure and Bind, which [step] answers: read
    from the command types' arms, so a new arm is walked here, and a step
    that does not know it says so. */
@@ -402,9 +432,15 @@ let wrong_monad = (~member: string, name: string): string => {
    than Pure and Bind, each with its answer and its effects, or None for one
    this monad doesn't have. [waiting] are the continuations waiting on cmd's
    answer, innermost first. Prepend each batch to [rev_effects] in reverse
-   and restore command order once at the end. This keeps the tail-recursive
-   walk linear in the number of effects. Each continuation costs at least a step of
-   [budget], so a command that never ends stops when the budget does. */
+   and restore command order once at the end. Each continuation costs at least
+   a step of [budget], so a command that never ends stops when the budget does.
+
+   (Matthew and Cyrus, 12-24) In init and update, the command may be a JS(T)
+   computation too, which runs only here. It generalizes the commands: a JS
+   bind's first part may be one of them (new_splice, foreign_set, ...), and a
+   command's continuation may answer a JS computation, so the tree is walked
+   as one, each node by what it is. A view is no mutation context: a JS
+   computation there is an error. */
 let rec walk =
         (
           ~member: string,
@@ -419,6 +455,78 @@ let rec walk =
         : result((Exp.t, list(splice_effect)), string) => {
   let malformed = name =>
     Error(member ++ "'s " ++ name ++ " is not a command and a continuation");
+  /* each(i, j, f) from turn i on, walked here (not by the builtin) so that
+     f's turns may be commands too; on the same budget. The effects so far
+     are kept newest first, so a long loop adds each turn's in its length. */
+  let rec each = (effects_rev, i: int, j: int, f: Exp.t) =>
+    if (i >= j) {
+      Ok(List.rev(effects_rev));
+    } else {
+      switch (
+        evaluate_within(
+          ~budget,
+          F.Exp.ap(Operators.Forward, f, F.Exp.int(i)),
+        )
+      ) {
+      | Error(e) => Error(e)
+      | Ok(turn) =>
+        switch (
+          walk(~member, ~step, ~budget, ~waiting=[], ~rev_effects=[], turn)
+        ) {
+        | Error(e) => Error(e)
+        | Ok((_, did)) =>
+          each(List.rev_append(did, effects_rev), i + 1, j, f)
+        }
+      };
+    };
+  /* A node of a JS computation: %Pure and %Bind as Pure and Bind, %Each
+     by each, and any other action (a cell's read or write, an object's
+     fields, a new array) by the builtin that runs JS(T). */
+  let js_next = (cmd: Exp.t): result(next, string) =>
+    switch (js_node(cmd)) {
+    | None => Error("Expected " ++ member ++ " to answer a command")
+    /* Check the evaluated payload before unwrapping. A callable may
+       retain its cast until application. */
+    | Some(("%Checked", v)) when !Ascriptions.is_finished(v) =>
+      Error("The action returned a value of the wrong type.")
+    | Some(("%Checked", v)) => Ok(Answer(v, [], waiting))
+    | Some(("%Pure", v)) => Ok(Answer(unwrap(v), [], waiting))
+    | Some(("%Bind", body)) =>
+      switch (pair(body)) {
+      | Some((m, k)) => Ok(Descend(m, [k, ...waiting]))
+      | None => Error("malformed bind: expected an action and a continuation")
+      }
+    | Some(("%Each", body)) =>
+      switch (Unboxing.unbox(Tuple(3), body)) {
+      | Matches([i, j, f]) =>
+        switch (int_of(i), int_of(j)) {
+        | (Some(i), Some(j)) =>
+          Result.map(each([], i, j, unwrap(f)), ~f=effects =>
+            Answer(F.Exp.tuple([]), effects, waiting)
+          )
+        | _ => Error("each: expected two Ints")
+        }
+      | Matches(_)
+      | IndetMatch
+      | DoesNotMatch =>
+        Error("malformed each: expected (Int, Int, a function)")
+      }
+    | Some((name, _)) =>
+      switch (
+        evaluate_within(
+          ~budget,
+          F.Exp.ap(
+            Operators.Forward,
+            F.Exp.builtin_fun(BuiltinsAct.run_js_name),
+            cmd,
+          ),
+        )
+      ) {
+      | Error(e) => Error("an action: " ++ e)
+      | Ok(v) when stopped(v) => Error("an action stopped: " ++ name)
+      | Ok(v) => Ok(Answer(v, [], waiting))
+      }
+    };
   let next: result(next, string) =
     switch (arm("Pure", cmd)) {
     | Some(x) => Ok(Answer(x, [], waiting))
@@ -429,6 +537,10 @@ let rec walk =
         | Some((c, k)) => Ok(Descend(c, [k, ...waiting]))
         | None => malformed("Bind")
         }
+      | None
+          when String.equal(member, "view") && Option.is_some(js_node(cmd)) =>
+        Error("A JS computation runs only in a livelit's init and update")
+      | None when Option.is_some(js_node(cmd)) => js_next(cmd)
       | None =>
         switch (
           List.find_map(step_names, ~f=name =>
@@ -629,35 +741,47 @@ let model_source = result =>
 
 /* An init or update run, its foreign writes noted while it runs and
    written to ForeignStore when it reaches its model. */
-let run_update =
-    (~member: string, value: Exp.t, args: list(Exp.t))
-    : result((Exp.t, list(splice_effect)), string) => {
+let run_update = (~member: string, ~finish, value: Exp.t, args: list(Exp.t)) => {
   Stdlib.Hashtbl.reset(foreign_now);
   let r =
-    switch (
-      run(~budget=update_budget(), ~member, ~step=update_step, value, args)
-      |> model_source
-    ) {
-    | Ok(_) as ok =>
-      Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
-      ok;
-    | Error(_) as e => e
-    | exception exn =>
-      Stdlib.Hashtbl.reset(foreign_now);
-      raise(exn);
-    };
+    /* a transaction (BuiltinsAct): a JS computation's writes to arrays and
+       objects are undone if the run fails halfway, as its splice and
+       foreign effects are never applied */
+    BuiltinsAct.transaction(() =>
+      switch (
+        run(~budget=update_budget(), ~member, ~step=update_step, value, args)
+        |> model_source
+        |> Result.bind(~f=finish)
+      ) {
+      | Ok(_) as ok =>
+        Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
+        ok;
+      | Error(_) as e =>
+        BuiltinsAct.note_stop();
+        e;
+      | exception exn =>
+        Stdlib.Hashtbl.reset(foreign_now);
+        BuiltinsAct.note_stop();
+        raise(exn);
+      }
+    );
   Stdlib.Hashtbl.reset(foreign_now);
   r;
 };
 
+let init_with = (~finish, value) =>
+  run_update(~member="init", ~finish, value, []);
 let init_effects =
     (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
-  run_update(~member="init", value, []);
+  init_with(~finish=x => Ok(x), value);
+
+let update_with = (~finish, value, model, action) =>
+  run_update(~member="update", ~finish, value, [model, action]);
 
 let update_effects =
     (value: Exp.t, model: Exp.t, action: Exp.t)
     : result((Exp.t, list(splice_effect)), string) =>
-  run_update(~member="update", value, [model, action]);
+  update_with(~finish=x => Ok(x), value, model, action);
 
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a

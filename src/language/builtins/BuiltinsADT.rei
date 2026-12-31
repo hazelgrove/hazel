@@ -95,6 +95,8 @@ let builtins: list(BuiltinsUtil.hazel_fn);
 let foreign_value_name: string;
 /* foreign_query's name for a query's read, which no program can shadow */
 let foreign_query_name: string;
+/* UpdateCmd's constructors, Pure and Bind among them, by name */
+let update_command_names: list(string);
 /* The commands the editor answers, other than Pure and Bind, by name */
 let livelit_command_names: list(string);
 let foreign_value: BuiltinsUtil.fn;

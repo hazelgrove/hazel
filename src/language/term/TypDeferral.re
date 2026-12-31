@@ -24,6 +24,7 @@ let rec is_deferral = (slot: Typ.t): bool =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -52,6 +53,7 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
   | Deferral
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -191,6 +193,7 @@ let expand_ap = (ty: Typ.t): option(Typ.t) =>
   | Deferral
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypTuple(_)

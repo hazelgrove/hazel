@@ -15,6 +15,7 @@ type cls =
   | Label
   | Sum
   | List
+  | Named
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   /* `_` in a type application's argument slot, `T(String, _)` */
@@ -155,6 +156,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | TypAbs(_)
@@ -194,6 +196,119 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
+/* the builtin type constructors that take parameters, by name and
+   number of parameters: Name(T) in type position, outside a sum, is
+   Named(Name, [T]) (MakeTerm). Add a name here to give it the
+   parameterized form. */
+let parameterized: list((string, int)) = [
+  ("Cell", 1),
+  ("JS", 1),
+  /* a record that can be written, Obj(T), T its record type; an action with a scope s,
+     ST(s, T); an array made in a scope, Floats32In(s), and a cell of one, CellIn(s, T) */
+  ("Obj", 1),
+  ("ST", 2),
+  ("Floats32In", 1),
+  ("CellIn", 2),
+];
+let parameterized_arity = (name: string): option(int) =>
+  List.Assoc.find(parameterized, name, ~equal=String.equal);
+
+/* (Matthew and Cyrus, 12-24) The answer type T of a livelit's UpdateCmd(T),
+   a parameterized alias (BuiltinsADT.LivelitCmd): written, the builtin
+   UpdateCmd applied to T; expanded, the sum of its commands, whose Pure arm
+   carries T. A sum is UpdateCmd's when it has the update's own commands,
+   NewSplice and SetSplice, beside Pure. JS(T) generalizes that monad, so the
+   two are consistent where their answers are (meet, below). */
+/* The constructors of a livelit's UpdateCmd, as BuiltinsADT.LivelitCmd's
+   update_body has them (a test holds the two to each other): here, below
+   the builtins, so the casts (Ascriptions) and update_cmd_payload read one
+   list. */
+let update_cmd_constructors = [
+  "Pure",
+  "Bind",
+  "NewSplice",
+  "SetSplice",
+  "NewForeign",
+  "SetForeign",
+  "GetForeign",
+];
+
+let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
+  switch (ty.term) {
+  /* UpdateCmd by name only where the name is the builtin's (Builtins name it
+     by the builtin site, as they name SpliceRef): a program's own type of
+     that name is its own. */
+  | TypParamAp({ term: Var(x), _ }, arg)
+      when
+        String.equal(TyVar.written(x), "UpdateCmd")
+        && (
+          switch (TyVar.site(x)) {
+          | Some(Builtin) => true
+          | Some(Binder(_) | PathRoot(_))
+          | None => false
+          }
+        ) =>
+    Some(arg)
+  | Sum(variants) =>
+    let named = c =>
+      List.exists(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+        switch (v) {
+        | Variant(c', _, _) => String.equal(c', c)
+        | BadEntry(_) => false
+        }
+      );
+    /* UpdateCmd expanded: its sum has the update's own commands, and no arm
+       UpdateCmd lacks. A program's own sum of just these constructors reads
+       as one, as it would to a program that matches on them. */
+    let only_commands =
+      List.for_all(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+        switch (v) {
+        | Variant(c, _, _) =>
+          List.mem(update_cmd_constructors, c, ~equal=String.equal)
+        | BadEntry(_) => false
+        }
+      );
+    named("NewSplice") && named("SetSplice") && only_commands
+      ? List.find_map(
+          variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+          switch (v) {
+          | Variant("Pure", _, Some(payload)) => Some(payload)
+          | Variant(_)
+          | BadEntry(_) => None
+          }
+        )
+      : None;
+  /* Any other form is neither UpdateCmd applied nor its expansion. */
+  | _ => None
+  };
+
+/* ty, an UpdateCmd type by update_cmd_payload, with its answer type p:
+   applied, UpdateCmd(p); expanded, its Pure arm carrying p. */
+let with_update_cmd_payload =
+    (ty: TermBase.Typ.t, p: TermBase.Typ.t): TermBase.Typ.t =>
+  switch (ty.term) {
+  | TypParamAp(f, _) => {
+      ...ty,
+      term: TypParamAp(f, p),
+    }
+  | Sum(variants) => {
+      ...ty,
+      term:
+        Sum(
+          List.map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+            switch (v) {
+            | Variant("Pure", ann, Some(_)) =>
+              ConstructorMap.Variant("Pure", ann, Some(p))
+            | Variant(_)
+            | BadEntry(_) => v
+            }
+          ),
+        ),
+    }
+  /* update_cmd_payload answers only for the two forms above. */
+  | _ => ty
+  };
+
 let rec cls_of_term: type a. Grammar.typ_term(a) => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
@@ -204,6 +319,7 @@ let rec cls_of_term: type a. Grammar.typ_term(a) => cls =
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
+  | Named(_) => Named
   | Arrow(_) => Arrow
   | Var(_) => Var
   | Prod(_) => Prod
@@ -241,6 +357,7 @@ let show_cls: cls => string =
   | ModuleProjection => "Module projection"
   | ModuleMember => "Module member"
   | List => "List type"
+  | Named => "Builtin type"
   | Arrow => "Function type"
   | Prod => "Tuple type"
   | Label => "Label"
@@ -269,6 +386,7 @@ let rec is_arrow = (~under_polys=false, typ: t) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Deferral
   | Label(_)
   | Prod(_)
@@ -294,6 +412,7 @@ let is_sig = (typ: t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Deferral
   | Label(_)
   | Prod(_)
@@ -381,6 +500,7 @@ let rec strip_wrappers = (ty: t): t =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -429,6 +549,7 @@ let rec path_root = (left: t): option(path_root) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -500,6 +621,7 @@ let tuple_type = (ty: t): tuple_type =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Label(_)
@@ -576,6 +698,7 @@ let info_ids = (ty: t): list(Id.t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
@@ -796,6 +919,7 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
                   | Projector(_)
                   | Splice(_)
                   | List(_)
+                  | Named(_)
                   | Arrow(_)
                   | Sum(_)
                   | Prod(_)
@@ -876,6 +1000,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
+      | Named(name, tys) => Named(name, List.map(~f=go, tys)) |> rewrap
       | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
       | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
       | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
@@ -1047,6 +1172,7 @@ let to_member_refs =
                 | Label(_)
                 | Parens(_)
                 | List(_)
+                | Named(_)
                 | Projector(_)
                 | Splice(_)
                 | Arrow(_)
@@ -1084,6 +1210,7 @@ let rec members_seen = (ty: t): members_seen =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -1236,6 +1363,7 @@ let forget_tokens = (ty: t): t =>
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
+        | Named(_)
         | List(_)
         | Arrow(_)
         | Sum(_)
@@ -1815,6 +1943,7 @@ let rec is_syn = (ty: t): bool =>
   | TypTuple(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | Sum(_)
@@ -2077,6 +2206,7 @@ let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Deferral
@@ -2181,6 +2311,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
         /* A multihole may hold types. */
         | Unknown(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -2428,6 +2559,7 @@ let members_as_vars =
                   | Projector(_)
                   | Splice(_)
                   | List(_)
+                  | Named(_)
                   | Arrow(_)
                   | Sum(_)
                   | Prod(_)
@@ -2563,7 +2695,8 @@ let show_vars_in_applied =
       List.concat_map(tys, ~f=entry =>
         occurrences(ctx, TupleEntry.value(entry))
       )
-    | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
+    | TypTuple(tys)
+    | Named(_, tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
       /* Each item is read below those before it (resolve_vars_in_items). */
       List.folding_map(
@@ -2808,6 +2941,7 @@ let var_of = (ty: t): option(TyVar.t) =>
   | TypTuple(_)
   | Parens(_)
   | Projector(_)
+  | Named(_)
   | Splice(_)
   | List(_)
   | ProdProjection(_)
@@ -2860,6 +2994,7 @@ let rec past_ctrs =
       | TypTuple(_)
       | Parens(_)
       | Projector(_)
+      | Named(_)
       | Splice(_)
       | List(_)
       | ProdProjection(_)
@@ -2983,6 +3118,7 @@ let written_apart_by =
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
+    | Named(_)
     | Splice(_)
     | List(_)
     | ProdProjection(_)
@@ -3170,6 +3306,7 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypTuple(_)
   | Sum(_)
@@ -3199,6 +3336,7 @@ let rec headed_by_abs = (ty: t): bool =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypTuple(_)
   | Sum(_)
@@ -3260,6 +3398,7 @@ let rec apply_written_abs = (ty: t): t =>
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Deferral
@@ -3304,6 +3443,7 @@ let is_arg_bundle = (ty: t): bool =>
   | Projector(_)
   | Splice(_)
   | List(_)
+  | Named(_)
   | ProdProjection(_)
   | Rec(_)
   | Poly(_)
@@ -3463,6 +3603,7 @@ let head_and_args = (ty: t): (t, list(t)) => {
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -3657,6 +3798,7 @@ let may_project: t => bool =
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -3787,6 +3929,7 @@ let rec weak_head_normalize =
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | TypAbs(_)
       | TypParamAp(_)
@@ -3876,6 +4019,7 @@ let rec weak_head_normalize =
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Deferral
@@ -4142,6 +4286,7 @@ and normalize =
   | Arrow(_)
   | TypParamAp(_)
   | TypTuple(_)
+  | Named(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Rec(_)
@@ -4215,6 +4360,7 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypParamAp(_)
   | TypTuple(_)
@@ -4336,6 +4482,8 @@ and normalize_term =
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | TypTuple(ts) => TypTuple(List.map(~f=normalize(ctx), ts)) |> rewrap
+  | Named(name, ts) =>
+    Named(name, List.map(~f=normalize(ctx), ts)) |> rewrap
   | Prod(ts) =>
     let ts = List.map(~f=map_entry(normalize(ctx)), ts);
     let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
@@ -4481,6 +4629,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
           | DrvQuoteTy(_)
           | Var(_)
           | List(_)
+          | Named(_)
           | Arrow(_)
           | Sum(_)
           | Prod(_)
@@ -4548,6 +4697,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -4720,6 +4870,7 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | Deferral
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | ProdExtension(_)
@@ -4798,6 +4949,7 @@ let leave_scope =
               | DrvQuoteTy(_)
               | Var(_)
               | List(_)
+              | Named(_)
               | Arrow(_)
               | Sum(_)
               | Prod(_)
@@ -4924,7 +5076,9 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     | List(t) => visit(t)
     | Arrow(_)
     | Poly(_)
-    | ProofOf(_) =>
+    | ProofOf(_)
+    /* an action is a function; a cell is held as not comparable either */
+    | Named(_) =>
       Some({
         members: [],
         ty,
@@ -4987,6 +5141,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Sum(_)
       | Prod(_)
@@ -5140,6 +5295,10 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
              mx,
            );
       | (List(x), List(y)) => go(ctx, x, y)
+      | (Named(n1, xs), Named(n2, ys)) =>
+        String.equal(n1, n2)
+        && List.length(xs) == List.length(ys)
+        && List.for_all2_exn(xs, ys, ~f=go(ctx))
       | (Arrow(x1, y1), Arrow(x2, y2)) =>
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
@@ -5455,6 +5614,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -5479,7 +5639,8 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | Arrow(t1, t2) => all([t1, t2])
     | Prod(_) =>
       written_entries(ty) |> Option.value_map(~default=none, ~f=all_entries)
-    | TypTuple(tys) => all(tys)
+    | TypTuple(tys)
+    | Named(_, tys) => all(tys)
     | Sum(sm) =>
       all(
         List.filter_map(
@@ -5676,6 +5837,7 @@ let with_unknown =
     | Deferral
     | Label(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -5957,13 +6119,15 @@ let rec meet_within =
   | (Var(x1), Var(x2)) when TyVar.equal(x1, x2) => Some(is_first(ty1))
   | (
       Unknown(_),
-      Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
+      Atom(_) | Var(_) | List(_) | Named(_) | Arrow(_) | Prod(_) | Sum(_) |
+      TypParamAp(_) |
       Rec(_) |
       Poly(_),
     ) =>
     Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
   | (
-      Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
+      Atom(_) | Var(_) | List(_) | Named(_) | Arrow(_) | Prod(_) | Sum(_) |
+      TypParamAp(_) |
       Rec(_) |
       Poly(_),
       Unknown(_),
@@ -6608,6 +6772,7 @@ and meet_terms =
     | Deferral
     | Label(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     /* Its entries are gone through as they are reduced. */
@@ -6836,6 +7001,27 @@ and meet_terms =
     /* A stuck application meets only an application of the same shape. Whatever
        another type's form is, the two are different heads that will never
        reduce, so nothing equals both. */
+    /* (Matthew and Cyrus, 12-24) JS(T) and a livelit's UpdateCmd(U) meet where
+       T and U do: init and update may answer a JS computation, and a command
+       may be the first part of a JS bind. Their meet is the UpdateCmd type,
+       the one with the commands' structure. Only UpdateCmd: a view is no
+       mutation context (ViewCmd stays an open question). */
+    | (Named("JS", [t]), _) when Option.is_some(update_cmd_payload(ty2)) =>
+      let* u = update_cmd_payload(ty2);
+      let+ p = part(t, u);
+      whole(with_update_cmd_payload(ty2, p));
+    | (_, Named("JS", [t])) when Option.is_some(update_cmd_payload(ty1)) =>
+      let* u = update_cmd_payload(ty1);
+      let+ p = part(u, t);
+      whole(with_update_cmd_payload(ty1, p));
+    /* invariant in each parameter, as List */
+    | (Named(n1, tys1), Named(n2, tys2))
+        when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+      let* tys = ListUtil.map2_opt(part, tys1, tys2);
+      let+ tys = Option.all(tys);
+      whole(Named(n1, tys) |> temp);
+    | (Named(_), _)
+    | (_, Named(_)) => None
     | (TypParamAp(f1, a1), TypParamAp(f2, a2)) =>
       let* f = part(f1, f2);
       let+ a = part(a1, a2);
@@ -7097,6 +7283,10 @@ and match_within = (~filled, t1, t2) => {
   /* Without a tuple of the same width there are no matching parts to fill
      synswitches from. */
   | (TypTuple(_), _) => t1
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    Named(n1, List.map2_exn(tys1, tys2, ~f=match_synswitch)) |> rewrap1
+  | (Named(_), _) => t1
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
@@ -7194,6 +7384,7 @@ let is_own_head = (ty: t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Deferral
@@ -7246,6 +7437,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Prod(_)
     | Deferral
@@ -7284,6 +7476,7 @@ let is_syn_switch = (ty: t): bool =>
   | Poly(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -7316,6 +7509,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | TypParamAp(_)
   | TypTuple(_)
   | List(_)
+  | Named(_)
   | Prod(_)
   | Sum(_)
   | ProdProjection(_)
@@ -7336,6 +7530,7 @@ let rec is_arrow_like = (ty: t): bool =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
@@ -7363,6 +7558,7 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -7411,6 +7607,7 @@ let rec needs_parens = (ty: t): bool =>
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
+  | Named(_) /* its parameters are wrapped in () */
   | ProofOf(_)
   | Var(_)
   | TypeMember(_) => false
@@ -7470,6 +7667,11 @@ let rec print_written = (ty: t): string =>
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
   | TypeMember(member) => print_written(member_as_written(member))
   | List(t) => "[" ++ print_written(t) ++ "]"
+  | Named(name, ts) =>
+    name
+    ++ "("
+    ++ String.concat(~sep=", ", List.map(~f=print_written, ts))
+    ++ ")"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
   | Sum(sm) =>
     switch (sm) {
@@ -7566,6 +7768,7 @@ and print_head = (ty: t): string =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Deferral
@@ -7701,6 +7904,7 @@ let rec diff =
     | ProofOf(_)
     | Sig(_) => false
     | List(_)
+    | Named(_)
     | Arrow(_)
     | TypAbs(_)
     | TypParamAp(_)
@@ -7808,6 +8012,10 @@ let rec diff =
     List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
   /* A type of another form, or a tuple of another width, differs as a whole. */
   | (TypTuple(_), _) => get_ids()
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
+  | (Named(_), _) => get_ids()
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.syntactic.exp(e1, e2) ? [] : get_ids()
   | (ProofOf(_), _) => get_ids()

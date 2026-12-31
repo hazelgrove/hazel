@@ -43,6 +43,7 @@ let map_parts = (f: t => t, ty: t): t => {
     | ProdExtension(t1, t2) => ProdExtension(f(t1), f(t2))
     | Arrow(t1, t2) => Arrow(f(t1), f(t2))
     | TypTuple(tys) => TypTuple(List.map(tys, ~f))
+    | Named(name, tys) => Named(name, List.map(tys, ~f))
     | Prod(entries) => Prod(List.map(entries, ~f=TupleEntry.map_type(f)))
     | Sum(sm) =>
       Sum(
@@ -83,6 +84,7 @@ let rec is_name = (ty: t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -113,6 +115,7 @@ let types_in = (ty: t): list(t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -168,6 +171,7 @@ let free_vars_by =
     | Arrow(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Named(_)
     | Sig(Closed(_))
     | ProdExtension(_) =>
       ObjectTable.find_or_add(table, ty, () => of_parts(ty))

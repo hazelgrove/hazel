@@ -232,7 +232,10 @@ rule raw_token =
     | "**" {POWER}
     | "<" { LESS_THAN}
     | "<<" { ERROR_HOLE }
+    (* the action syntax: c := v, one token, as the editor lexes it (and `<-` below, for let x <- m in e) *)
+    | ":=" { COLON_EQUAL }
     | "<=" { LESS_THAN_EQUAL }
+    | "<-" { LEFT_ARROW }
     | ">" { GREATER_THAN }
     | ">=" { GREATER_THAN_EQUAL }
     (* Float ops *)

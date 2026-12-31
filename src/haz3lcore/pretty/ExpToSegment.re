@@ -428,6 +428,18 @@ let rec sides = (piece: Any.t): sides => {
         ...postfix(Precedence.ap),
         last_token: () => ClosingAngle,
       }
+    /* the action syntax, as it is printed (ActSugar) */
+    | Ap(_) when Option.is_some(ActSugar.view(e)) =>
+      switch (ActSugar.view(e)) {
+      | Some(ActSugar.LetBind(_, _, r)) =>
+        ending(Exp(r), prefix(Precedence.let_))
+      | Some(ActSugar.SeqBind(_, r)) =>
+        ending(Exp(r), infix(Precedence.semi))
+      | Some(ActSugar.AssignIndex(_, _, _, r) | ActSugar.Assign(_, r)) =>
+        ending(Exp(r), infix(Precedence.assign))
+      | Some(ActSugar.Index(_))
+      | None => postfix(Precedence.ap)
+      }
     | Ap(Forward, _, _)
     | DeferredAp(_) => postfix(Precedence.ap)
 
@@ -510,6 +522,8 @@ let rec sides = (piece: Any.t): sides => {
     | TypTuple([]) => closed
     | TypTuple(_) => infix(Precedence.comma)
     | TypParamAp(_) => postfix(Precedence.type_sum_ap)
+    /* Cell(T), as an application */
+    | Named(_) => postfix(Precedence.type_sum_ap)
     | Rec(_)
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
@@ -750,6 +764,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   /* What is in brackets is a type's. */
   | Parens(_)
   | TypTuple(_)
+  | Named(_)
   | Projector(_)
   | Splice(_)
   | ProofOf(_)
@@ -1219,6 +1234,25 @@ let rec parenthesize =
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
+  /* the action syntax: its parts parenthesized where it prints them */
+  | Ap(_) when Option.is_some(ActSugar.view(exp)) =>
+    ActSugar.map_parts(
+      ~pat=p => parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      ~exp=
+        (place: ActSugar.place, e) =>
+          switch (place) {
+          | LetDef => parenthesize(e) |> paren_at(Precedence.min)
+          | LetBody => parenthesize(e) |> paren_assoc_at(Precedence.let_)
+          | SeqLeft => parenthesize(e) |> paren_at(Precedence.semi)
+          | SeqRight => parenthesize(e) |> paren_assoc_at(Precedence.semi)
+          | IndexArray => parenthesize(e) |> paren_assoc_at(Precedence.ap)
+          | IndexIndex => parenthesize(e) |> paren_at(Precedence.min)
+          | AssignLeft => parenthesize(e) |> paren_at(Precedence.assign)
+          | AssignRight =>
+            parenthesize(e) |> paren_assoc_at(Precedence.assign)
+          },
+      exp,
+    )
   | Ap(Forward, e1, e2) =>
     let e2 =
       parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min);
@@ -1704,6 +1738,7 @@ and parenthesize_pat =
       | Atom(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Prod([])
       | Unknown(Hole(EmptyHole)) => t
       | Unknown(_)
@@ -1808,6 +1843,18 @@ and parenthesize_typ =
      types. */
   | List(t) =>
     List(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
+  | Named(name, [t]) =>
+    Named(name, [parenthesize_typ(t) |> paren_typ_at(Precedence.min)])
+    |> rewrap
+  | Named(name, ts) =>
+    Named(
+      name,
+      List.map(
+        ~f=t => parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+        ts,
+      ),
+    )
+    |> rewrap
   | Prod([]) => typ
   | Prod([Unlabeled(t)]) =>
     // Single-element tuples are printed as (_ = t)
@@ -3822,6 +3869,37 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Use, id, [t])] @ e);
+  /* the action syntax (ActSugar): the calls it builds, printed back as written */
+  | Ap(_) when Option.is_some(ActSugar.view(exp)) =>
+    let id = exp |> Exp.rep_id;
+    let index = (cell: Exp.t, a: Exp.t, i: Exp.t) => {
+      let+ a = go(a)
+      and+ i = go(i);
+      wrap(cell, a @ [mk_form(Index, cell |> Exp.rep_id, [i])]);
+    };
+    switch (ActSugar.view(exp)) {
+    | Some(ActSugar.LetBind(p, m, e)) =>
+      let+ p = pat_to_pretty(~settings: Settings.t, p)
+      and+ m = go(m)
+      and+ e = go(e);
+      let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
+      wrap(exp, [mk_form(LetBind, id, [p, m])] @ e);
+    | Some(ActSugar.SeqBind(m, e)) =>
+      let+ m = go(m)
+      and+ e = go(e);
+      let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
+      wrap(exp, m @ [mk_form(CellJoin, id, [])] @ e);
+    | Some(ActSugar.Index(a, i)) => index(exp, a, i)
+    | Some(ActSugar.AssignIndex(c, a, i, v)) =>
+      let+ l = index(c, a, i)
+      and+ v = go(v);
+      wrap(exp, l @ [mk_form(Assign, id, [])] @ v);
+    | Some(ActSugar.Assign(c, v)) =>
+      let+ c = go(c)
+      and+ v = go(v);
+      wrap(exp, c @ [mk_form(Assign, id, [])] @ v);
+    | None => failwith("ExpToSegment: not the action syntax")
+    };
   | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* f() — the flag id marks the empty argument tuple as coming from
@@ -4482,6 +4560,28 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let id = typ |> Typ.rep_id;
     let+ t = go(t);
     wrap(typ, [mk_form(ListLit, id, [t])]);
+  | Named(name, ts) =>
+    /* MakeTerm gives the ids: the ap tile's, the name's token, then any commas' */
+    let ids =
+      IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
+    let+ ts = ts |> List.map(~f=go) |> all;
+    switch (ids, ts) {
+    | ([ap_id, name_id, ...comma_ids], [t, ...ts]) =>
+      let arg =
+        t
+        @ List.concat(
+            List.map2_exn(
+              PadIds.pad_ids(List.length(ts), comma_ids), ts, ~f=(id, t) =>
+              [mk_form(Comma, id, [])] @ t
+            ),
+          );
+      wrap(
+        typ,
+        text_to_pretty(name_id, Sort.Typ, name)
+        @ [mk_form(Ap, ap_id, [arg])],
+      );
+    | _ => wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, name))
+    };
   | Prod([]) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_tuple))
   | Prod([t, ...ts]) =>

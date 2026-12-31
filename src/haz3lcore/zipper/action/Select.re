@@ -567,7 +567,7 @@ let term_of_piece =
     )
     : option(t) =>
   switch (p) {
-  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
+  | Tile({ form: Form.Compound(Let | LetBind | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     tile(Piece.id(p), z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>

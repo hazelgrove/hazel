@@ -756,7 +756,12 @@ let call_update =
             );
           patch(v.types, ty, model, diff(before, get(cmd, "v")));
         } else {
-          unsupported("an update command other than Pure");
+          /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
+             update then runs on the interpreter, whose runner walks them
+             (UserLivelitEval.walk) */
+          unsupported(
+            "an update command other than Pure",
+          );
         };
       }
     ) {

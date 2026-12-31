@@ -97,6 +97,7 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)

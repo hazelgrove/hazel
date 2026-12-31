@@ -44,4 +44,6 @@ let tests =
     Test_Evaluator_IncrCorpus.tests,
     Test_Evaluator_IncrTypes.tests,
     Test_Evaluator_ProgramEntries.tests,
+    Test_Evaluator_Act.tests,
+    Test_Evaluator_ActHoles.tests,
   ];

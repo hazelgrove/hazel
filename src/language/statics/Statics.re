@@ -2773,6 +2773,7 @@ and uexp_to_info_map_core =
             | DrvQuoteTy(_)
             | Var(_)
             | List(_)
+            | Named(_)
             | Arrow(_)
             | Sum(_)
             | TypAbs(_)
@@ -2808,6 +2809,7 @@ and uexp_to_info_map_core =
           | TypAbs(_)
           | TypParamAp(_)
           | TypTuple(_)
+          | Named(_)
           | Deferral
           | Label(_)
           | Rec(_)
@@ -2940,11 +2942,13 @@ and uexp_to_info_map_core =
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
       let (e2, e2_elab, m) = go(~ana, e2, m);
+      let (term, result_type, marks) =
+        sequence(ctx, e1.elab_syn_ty, e2.elab_syn_ty, e1_elab, e2_elab);
       add(
-        ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
-        ~elab_syn_ty=e2.elab_syn_ty,
-        ~syn_ty=e2.syn_ty,
-        ~marks=[],
+        ~elab_term=term |> rewrap,
+        ~elab_syn_ty=result_type(e2.elab_syn_ty),
+        ~syn_ty=result_type(e2.syn_ty),
+        ~marks,
         ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
         ~probe_targets=
           SubexpProbeTargets.union_all([e1.probe_targets, e2.probe_targets]),
@@ -4083,6 +4087,7 @@ and uexp_to_info_map_core =
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | TypAbs(_)
         | TypParamAp(_)
@@ -6152,6 +6157,7 @@ and resolved_utyp_to_info_map_once =
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Sum(_)
       | Prod(_)
@@ -6371,6 +6377,7 @@ and resolved_utyp_to_info_map_once =
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -6789,6 +6796,15 @@ and resolved_utyp_to_info_map_once =
     add(
       ~co_ctx=CoCtx.union(List.map(ts, ~f=(t: Info.typ) => t.co_ctx)),
       ~ty=TypTuple(List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
+      m,
+    );
+  /* Cell(T), JS(T): the parameters are types; MakeTerm made this only for a name in
+     Typ.parameterized */
+  | Named(name, ts) =>
+    let (ts, m) = map_m(t => go(t), ts, m);
+    add(
+      ~co_ctx=CoCtx.union(List.map(ts, ~f=(t: Info.typ) => t.co_ctx)),
+      ~ty=Named(name, List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
       m,
     );
   | Prod(ts) =>

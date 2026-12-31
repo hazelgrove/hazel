@@ -222,6 +222,8 @@ let error_response = exn =>
 let evaluate_sync = (req_value: Request.value): Response.value => {
   let Request.{ expr, eval_info_map, prev, foreign } = req_value;
   Language.ForeignStore.replace_all(foreign);
+  /* (#2873 bug 7) each evaluation of the program its own store */
+  Language.BuiltinsAct.reset();
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -318,6 +320,8 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
   let Request.{ expr, eval_info_map, prev, foreign } = req_value;
   /* the worker's store becomes the editor's copy, before the run */
   Language.ForeignStore.replace_all(foreign);
+  /* (#2873 bug 7) each evaluation of the program its own store */
+  Language.BuiltinsAct.reset();
   switch (
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,

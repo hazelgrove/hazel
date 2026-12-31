@@ -1643,6 +1643,7 @@ let bind_tvar_tests = {
           | Rec(_)
           | Parens(_)
           | Projector(_)
+          | Named(_)
           | Splice(_)
           | List(_)
           | ProdProjection(_)
@@ -1896,6 +1897,7 @@ let references = (ty: Typ.t): list(reference) => {
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
+    | Named(_)
     | Splice(_)
     | List(_)
     | ProdProjection(_)
@@ -4604,6 +4606,7 @@ let binder_property_tests = {
     | ProdProjection(body, _) => [body]
     | Arrow(a, b) => [a, b]
     | Prod(entries) => List.map(~f=TupleEntry.value, entries)
+    | Named(_, tys) => tys
     | Sig(s) =>
       List.filter_map(Sig.items(s), ~f=item =>
         switch (Sig.member_of_item(item)) {
@@ -4716,6 +4719,7 @@ let binder_property_tests = {
       | ProdProjection(_)
       | ProdExtension(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Prod(_)
       | TypAbs(_)
@@ -4826,6 +4830,7 @@ let binder_property_tests = {
       | TypParamAp(_)
       | TypTuple(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Prod(_) => List.concat_map(children(ty), ~f=go(bound, members))
       };

@@ -177,6 +177,9 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
+  | Named(name, ts) =>
+    let+ hs = Option.all(List.map(ts, ~f=hash));
+    combine(38, [of_string(name), ...hs]);
   | TypeMember({ up, root, path }) =>
     let (kind, name) =
       switch (root) {

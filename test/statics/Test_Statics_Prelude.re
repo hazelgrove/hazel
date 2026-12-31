@@ -278,6 +278,7 @@ let has_names: Typ.t => bool =
     | Projector(_)
     | Splice(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -760,6 +761,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | DrvQuoteTy(_)
             | Var(_)
             | List(_)
+            | Named(_)
             | Arrow(_)
             | Prod(_)
             | Deferral

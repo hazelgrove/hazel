@@ -177,6 +177,10 @@ and typ_term('a) =
   | DrvQuoteTy(DrvSort.t)
   | Var(TyVar.t)
   | List(typ_t('a))
+  /* a builtin type constructor applied to its parameters, as
+     Cell(Float) or JS(()): one constructor for every name in Typ.parameterized (MakeTerm reads
+     Name(T) in type position as this only for those names) */
+  | Named(string, list(typ_t('a)))
   | Arrow(typ_t('a), typ_t('a))
   | TypAbs(tpat_t('a), typ_t('a))
   | TypParamAp(typ_t('a), typ_t('a))
@@ -482,6 +486,8 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | DrvQuoteTy(s) => DrvQuoteTy(s)
       | Var(s) => Var(s)
       | List(t) => List(map_typ_annotation(f, t))
+      | Named(name, ts) =>
+        Named(name, List.map(~f=x => map_typ_annotation(f, x), ts))
       | Arrow(t1, t2) =>
         Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
       | TypAbs(tp, t) =>
@@ -1123,6 +1129,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let list = (~ann=?, t): typ_t(DefaultAnnotation.t) => {
       term: List(t),
+      annotation: default_annotation(ann),
+    };
+    let named = (~ann=?, name, ts): typ_t(DefaultAnnotation.t) => {
+      term: Named(name, ts),
       annotation: default_annotation(ann),
     };
     let arrow = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {

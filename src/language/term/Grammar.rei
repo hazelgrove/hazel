@@ -129,6 +129,9 @@ and typ_term('a) =
   | DrvQuoteTy(DrvSort.t)
   | Var(TyVar.t)
   | List(typ_t('a))
+  /* a builtin type constructor applied to its parameters, as
+     Cell(Float) or JS(()) (Typ.parameterized) */
+  | Named(string, list(typ_t('a)))
   | Arrow(typ_t('a), typ_t('a))
   | TypAbs(tpat_t('a), typ_t('a))
   | TypParamAp(typ_t('a), typ_t('a))
@@ -714,6 +717,13 @@ module Factory:
       let list:
         (~ann: DefaultAnnotation.t=?, typ_t(DefaultAnnotation.t)) =>
         typ_t(DefaultAnnotation.t);
+      let named:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          string,
+          list(typ_t(DefaultAnnotation.t))
+        ) =>
+        typ_t(DefaultAnnotation.t);
       let arrow:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -1136,6 +1146,7 @@ module UnitGrammar: {
     let drv_typ: (~ann: unit=?, DrvSort.t) => typ_t(unit);
     let var: (~ann: unit=?, string) => typ_t(unit);
     let list: (~ann: unit=?, typ_t(unit)) => typ_t(unit);
+    let named: (~ann: unit=?, string, list(typ_t(unit))) => typ_t(unit);
     let arrow: (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
     let typ_abs: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => typ_t(unit);
     let typ_param_ap:

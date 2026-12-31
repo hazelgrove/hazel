@@ -832,6 +832,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
           | (
               Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
               List(_) |
+              Named(_) |
               Sum(_) |
               Deferral |
               Label(_) |
@@ -1100,7 +1101,9 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   /* Two forms that differ conflict as a whole. */
   | (
       Tuple(_) | ListLit(_) | Cons(_),
-      Prod(_) | List(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | Sum(_) |
+      Prod(_) | List(_) | Named(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
+      Var(_) |
+      Sum(_) |
       Deferral |
       Label(_) |
       Parens(_) |
@@ -1901,4 +1904,44 @@ module type ExpressionStatics = {
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);
+};
+
+/* A JS computation can end in an editor command. Preserve its outer
+   JS type when sequencing or joining branches, so later uses still run it. */
+let as_js = (ctx, ty) =>
+  switch (Typ.update_cmd_payload(Typ.weak_head_normalize(ctx, ty))) {
+  | Some(answer) => Typ.temp(Named("JS", [answer]))
+  | None => ty
+  };
+
+let sequence = (ctx, left, right, m, e) => {
+  let unknown = Typ.temp(Unknown(Internal));
+  let expected = ty => [
+    Mark.ExpectationMismatch({
+      ana: ty,
+      syn: right,
+      written_size: None,
+    }),
+  ];
+  switch (Typ.weak_head_normalize(ctx, left).term) {
+  | Named("JS", [_]) =>
+    let js = Typ.temp(Named("JS", [unknown]));
+    let marks =
+      Option.is_some(Typ.meet(ctx, js, right)) ? [] : expected(js);
+    (ActSugar.seq_bind(m, e), as_js(ctx), marks);
+  | Named("ST", [scope, _]) =>
+    let norm = Typ.weak_head_normalize(ctx);
+    let marks =
+      switch (norm(right).term) {
+      | Unknown(_) => []
+      | Named("ST", [other, _])
+          when Typ.fast_equal(norm(scope), norm(other)) =>
+        []
+      /* A scoped continuation must stay in the original scope. */
+      | _ => expected(Typ.temp(Named("ST", [scope, unknown])))
+      };
+    (ActSugar.seq_bind(m, e), Fn.id, marks);
+  /* A plain sequence discards the value on its left. */
+  | _ => (Seq(m, e): Exp.term, Fn.id, [])
+  };
 };

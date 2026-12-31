@@ -2030,8 +2030,11 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
-           `module M`, whose bare `module` is an identifier's token too. */
-        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
+           `module M`, whose bare `module` is an identifier's token too.
+           90 -> 92 labels, Exp 68 -> 70: the action syntax's
+           let <- in and := , Exp-only; the other
+           frontiers unchanged, so clippable_sort stands. */
+        "Exp 70/92 | Pat 10/92 | Typ 17/92 | TPat 6/92 | Rul 1/92",
         table,
       )
     ),

@@ -143,6 +143,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Sum(_)
     | Prod(_)
     | Label(_)

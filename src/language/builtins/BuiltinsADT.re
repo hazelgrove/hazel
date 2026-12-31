@@ -553,24 +553,29 @@ module LivelitCmd = {
   let view_t: Typ.t = TypAbs(List.hd_exn(params), view_body) |> Typ.fresh;
 };
 
-/* The commands the editor answers, other than Pure and Bind, by their
-   constructors' names: read from UpdateCmd's and ViewCmd's arms, so the
-   editor's walk (UserLivelitEval) knows every command the types have. */
-let livelit_command_names: list(string) =
-  List.concat_map([LivelitCmd.update_body, LivelitCmd.view_body], ~f=t =>
-    switch (Typ.term_of(t)) {
-    | Sum(variants) =>
-      List.filter_map(variants, ~f=variant =>
-        switch (variant) {
-        | ConstructorMap.Variant("Pure" | "Bind", _, _) => None
-        | ConstructorMap.Variant(name, _, _) => Some(name)
-        | ConstructorMap.BadEntry(_) => None
-        }
-      )
-    /* sum_type makes a sum */
-    | _ => []
-    }
-  )
+/* Constructor names from the two command sums, including Pure and Bind. */
+let command_names = body =>
+  switch (Typ.term_of(body)) {
+  | Sum(variants) =>
+    List.filter_map(variants, ~f=variant =>
+      switch (variant) {
+      | ConstructorMap.Variant(name, _, _) => Some(name)
+      | ConstructorMap.BadEntry(_) => None
+      }
+    )
+  /* sum_type makes a sum */
+  | _ => []
+  };
+
+let update_command_names = command_names(LivelitCmd.update_body);
+
+/* The walk handles Pure and Bind itself. */
+let livelit_command_names =
+  update_command_names
+  @ command_names(LivelitCmd.view_body)
+  |> List.filter(~f=name =>
+       !String.equal(name, "Pure") && !String.equal(name, "Bind")
+     )
   |> List.dedup_and_sort(~compare=String.compare);
 
 /* Query(T): a live read of foreign data from outside its livelit, the ref,
