@@ -139,26 +139,25 @@ let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile(arg), Tile(nt), ...rest]
       when
-        (Tile.is_paren_shaped(arg) || Tile.is_empty_tuple_shaped(arg))
-        && (
-          is_refractor_invoke(nt)
-          || is_invoke_tile(Token.is_projector_invoke, nt)
-        ) =>
+        is_refractor_invoke(nt)
+        || is_invoke_tile(Token.is_projector_invoke, nt) =>
     /* Empty parentheses stand for a hole, whether the trigger pins
        a refractor to the argument or replaces it with a projector. */
     let* syntax =
       switch (arg.children) {
-      | [syntax] => Some(syntax)
+      | [syntax] when Tile.is_paren_shaped(arg) => Some(syntax)
       | [] when Tile.is_empty_tuple_shaped(arg) =>
         Some([Piece.mk_grout(Convex)])
       | _ => None
       };
     let trigger = Tile.token(nt, 0);
-    let replace = pieces =>
+    let replace = pieces => {
+      let pieces = Zipper.restore_pinned_hole(z, nt.id, pieces);
       Zipper.update_siblings(
         ((_, r)) => (List.rev_append(rest, pieces), r),
         z,
       );
+    };
     switch (refractor_of_invoke_token(trigger)) {
     | Some((kind, model)) =>
       Some(

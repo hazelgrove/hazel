@@ -4658,13 +4658,14 @@ let probe_edit = {
   ]);
 };
 
-/* Exactly one probe remains, and it is live. */
-let edited_probe_is_live = (z: Zipper.t) =>
-  switch (z.refractors.manuals) {
-  | [(id, _)] =>
-    List.mem(Segment.ids(Zipper.unselect_and_zip(z)), id, ~equal=Id.equal)
-  | _ => false
-  };
+/* The expected number of pins remain on distinct, live targets. */
+let pins_are_live = (count, z: Zipper.t) => {
+  let ids = Segment.ids(Zipper.unselect_and_zip(z));
+  let targets = List.map(z.refractors.manuals, ~f=fst);
+  List.length(targets) == count
+  && !List.contains_dup(targets, ~compare=Id.compare)
+  && List.for_all(targets, ~f=id => List.mem(ids, id, ~equal=Id.equal));
+};
 
 /* The probe is on all that stands where the operand was, or still on the
    operand itself, if what was typed stands beside it. */
@@ -4722,9 +4723,9 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
       },
     );
   (
-    edited_probe_is_live(final)
+    pins_are_live(1, final)
     || QCheck.Test.fail_reportf(
-         "edited_probe_is_live: after %s",
+         "pins_are_live: after %s",
          Test_RoundtripFuzz.show_actions(actions),
        )
   )
@@ -5070,16 +5071,15 @@ let refractor_names =
   |> List.map(~f=Token.mk_projector_invoke)
   |> List.append(_, ["^^probe_table"]);
 
-/* An empty trigger pins its hole, with the same renderer after a reload. */
-let pins_the_hole = (name, z) => {
+/* Each written pin must name a distinct surviving piece, also after reload. */
+let check_saved_pins = (count, expected, z) => {
   open Alcotest;
-  let expected = name ++ "(¿)";
-  let check_pin = (z: Zipper.t) => {
-    check(int, "one manual pin", 1, List.length(z.refractors.manuals));
-    check(string, "hole and renderer", expected, MarkerParse.to_text(z));
+  let check_pins = (z: Zipper.t) => {
+    check(bool, "pins_are_live", true, pins_are_live(count, z));
+    check(string, "written targets", expected, MarkerParse.to_text(z));
   };
-  check_pin(z);
-  check_pin(
+  check_pins(z);
+  check_pins(
     PersistentZipper.from_backup_text(MarkerParse.to_text(z), ~root=Exp),
   );
 };
@@ -5091,7 +5091,7 @@ let outer_pin_wins = (prefix, outer, inner) => {
   let text = bind(outer ++ "(" ++ inner ++ "(t))");
   let expected = bind(outer ++ "(t)");
   let check_pin = (how, z: Zipper.t) => {
-    check(int, "one manual pin", 1, List.length(z.refractors.manuals));
+    check(bool, "pins_are_live", true, pins_are_live(1, z));
     check(string, how ++ text, expected, MarkerParse.to_text(z));
   };
   check_pin(
@@ -5283,19 +5283,63 @@ let tests = [
   (
     "Typing Order: Triggers",
     [
-      Alcotest.test_case("empty refractors pin the hole they print", `Quick, () =>
+      Alcotest.test_case(
+        "paste keeps a pinned hole beside a name",
+        `Quick,
+        () => {
+          check_saved_pins(
+            1,
+            "^^probe(x)",
+            enter(Typed, Zipper.init(), "^^probe()x"),
+          );
+          check_saved_pins(
+            1,
+            "^^probe(¿)⧖x",
+            enter(Pasted, Zipper.init(), "^^probe()x"),
+          );
+        },
+      ),
+      Alcotest.test_case("adjacent triggers keep both targets", `Quick, () =>
+        List.iter([Typed, Pasted], ~f=entry =>
+          List.iter(refractor_names, ~f=next =>
+            check_saved_pins(
+              2,
+              "^^probe(¿)⧖" ++ next ++ "(¿)",
+              enter(entry, Zipper.init(), "^^probe()" ++ next ++ "()"),
+            )
+          )
+        )
+      ),
+      Alcotest.test_case(
+        "an empty fold after other code still expands",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "1 + ^^fold()");
+          Alcotest.(check(string))(
+            "folded hole",
+            "1 + ^^fold(¿)",
+            MarkerParse.to_text(z),
+          );
+          switch (List.last(Zipper.zip(z))) {
+          | Some(Projector({ kind: Fold, _ })) => ()
+          | _ => Alcotest.fail("expected a fold")
+          };
+        },
+      ),
+      Alcotest.test_case(
+        "empty refractors pin the hole they print", `Quick, () =>
         List.iter(
           refractor_names,
           ~f=name => {
             let text = name ++ "()";
-            pins_the_hole(
-              name,
+            let check = check_saved_pins(1, name ++ "(¿)");
+            check(
               Test_Editing.perform(
                 Test_Editing.parse_zipper("¦#" ++ text ++ "#"),
                 [Destruct(Local(Right, ByChar))],
               ),
             );
-            pins_the_hole(name, enter(Typed, Zipper.init(), text));
+            check(enter(Typed, Zipper.init(), text));
           },
         )
       ),
