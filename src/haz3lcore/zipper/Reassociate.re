@@ -1361,7 +1361,10 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
               };
             at_edge && !has_incomplete_multi_deep(Zipper.zip(z));
           }
-        | _ => false,
+        | Secondary({ content: Whitespace(_), _ })
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false,
     );
   };
   let target =
