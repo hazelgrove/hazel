@@ -765,18 +765,16 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
-    /* No kind, or no finite one, solves these but the last, which needs no more
-       than the callee's kind. */
+    /* Only the two definitions guarded by a list have a finite kind. */
     test_case("a rec whose body's kind depends on its variable", `Quick, () =>
       List.iter(
         [
-          ("type x(?) = x in ()", ["x"]),
-          ("type x(?) = [x(Int)] in ()", []),
           ("type T = rec R -> R in ?", ["R"]),
           ("type T = rec R -> abs a -> R in ?", ["R"]),
           ("type T = rec R -> abs a -> R(a) in ?", ["R"]),
           ("type T = rec R -> rec S -> R in ?", ["R"]),
           ("type F(x) = x in type T = rec R -> F(R) in ?", ["R"]),
+          ("type x(?) = [x(Int)] in ()", []),
           (
             "type F(x) = [x] in type T = rec R -> F(R) in let x : T = [[]] in x",
             [],

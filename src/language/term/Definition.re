@@ -1860,8 +1860,8 @@ let at_new =
     | []
     | [_, ..._] =>
       switch (head) {
-      /* An unknown arity stops argument counting. Contractivity must
-         still look under the binder, which binds no name (Part.count). */
+      /* A parameter hole stops arity inference. For contractiveness we
+         still look under its binder, which introduces no names. */
       | Abs(None, _, _) when !through_holes => (n, head)
       | Abs(_, { id, _ }, _) when List.mem(opened, id, ~equal=Int.equal) =>
         on_endless();
@@ -1875,7 +1875,7 @@ let at_new =
           then_,
           look(s, value(s, body, [Args(args), ...env])),
         );
-      /* Only an abstraction takes another group of parameters. */
+      /* Only a type abstraction introduces further parameters. */
       | _ => (n, head)
       }
     };
