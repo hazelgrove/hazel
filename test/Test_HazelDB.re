@@ -49,6 +49,7 @@ let fake_storage = () =>
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
 let fresh = () => {
   fake_storage();
+  HazelDB.status := Ready;
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
@@ -551,7 +552,68 @@ let journal_tests = [
   ),
 ];
 
+/* A refused open still hands the page its recoverable work, once. */
+let open_failed = () => {
+  fresh();
+  let key = "offline";
+  set_item(
+    HazelDB.journal_prefix ++ key,
+    HazelDB.journal_entry(~base=None, "edit"),
+  );
+  let unreconciled = HazelDB.journal_entry(~base=Some("old"), "pending");
+  set_item(HazelDB.journal_prefix ++ "other", unreconciled);
+  let calls = ref(0);
+  let js = code => ignore(Js_of_ocaml.Js.Unsafe.eval_string(code));
+  js(
+    {|globalThis.originalOpen = indexedDB.open;
+       indexedDB.open = () => (globalThis.request = {})|},
+  );
+  Exn.protect(
+    ~finally=
+      () => {
+        js(
+          {|indexedDB.open = originalOpen; delete globalThis.originalOpen; delete globalThis.request|},
+        );
+        fresh();
+      },
+    ~f=
+      () => {
+        HazelDB.kv_load_all(_ => incr(calls));
+        js("request.onerror({target:request})");
+        check(
+          bool,
+          "warning",
+          true,
+          Poly.equal(HazelDB.status^, LoadFailed),
+        );
+        check(int, "mounted once", 1, calls^);
+        check(
+          option(string),
+          "recovered",
+          Some("edit"),
+          HazelDB.kv_get(key),
+        );
+        HazelDB.kv_save(key, "newer");
+        check(
+          option(string),
+          "limited save",
+          Some(HazelDB.journal_entry(~base=None, "newer")),
+          get_item(HazelDB.journal_prefix ++ key),
+        );
+        HazelDB.kv_save("other", "default");
+        HazelDB.kv_journal(() => HazelDB.kv_save("other", "default"));
+        check(
+          option(string),
+          "unknown base kept",
+          Some(unreconciled),
+          get_item(HazelDB.journal_prefix ++ "other"),
+        );
+      },
+  );
+};
+
 let tests = [
+  ("HazelDB.open", [test_case("opening fails", `Quick, open_failed)]),
   ("HazelDB.db_name_for_branch", name_tests),
   ("HazelDB.journal", journal_tests),
 ];

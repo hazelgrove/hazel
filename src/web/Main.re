@@ -254,6 +254,8 @@ let start = default_model => {
     };
     JsUtil.watch_font(JsUtil.get_elem_by_id("font-specimen"), font_metrics);
     // Sync log count from database
+    HazelDB.on_failure :=
+      (() => schedule_action(Page.Update.Globals(Redraw)));
     Log.sync_count();
   };
   let%sub () =

@@ -318,6 +318,12 @@ module IDBStore: {
     );
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
+type status =
+  | Ready
+  | LoadFailed
+  | WriteFailed;
+let status: ref(status);
+let on_failure: ref(unit => unit);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);

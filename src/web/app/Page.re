@@ -1069,7 +1069,26 @@ module View = {
             ),
           ],
         ),
-        build_info_view,
+        switch (HazelDB.status^) {
+        | Ready => build_info_view
+        | LoadFailed
+        | WriteFailed =>
+          let reason =
+            HazelDB.status^ == LoadFailed
+              ? "Hazel could not load saved work."
+              : "Hazel could not save all changes.";
+          div(
+            ~attrs=[
+              Attr.id("save-warning"),
+              Attr.create("role", "alert"),
+              Attr.title(
+                reason
+                ++ " Browser storage may be blocked or full. Local recovery is limited. Export before leaving.",
+              ),
+            ],
+            [text("Autosave failed. Use File → Export to keep your work.")],
+          );
+        },
       ],
     );
 

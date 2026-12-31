@@ -1,3 +1,15 @@
+#top-bar #save-warning {
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 0.75em;
+  font-size: 0.8em;
+  font-weight: bold;
+  color: var(--text-inverse);
+  background-color: var(--surface-error-strong);
+}
+
 #top-bar #title {
   height: 100%;
   display: flex;
@@ -38,7 +50,7 @@
 }
 /* In Exercises mode the score badge (test-panel.css) occupies the top bar's
    right corner; keep the build info clear of it. */
-#page:has(#main > .test-percent) #top-bar #build-info {
+#page:has(#main > .test-percent) #top-bar :is(#build-info, #save-warning) {
   padding-right: calc(var(--corner-score-width) + 2 * var(--corner-score-margin));
 }
 /* padding lives on the label (not the flex container) so the whole visual
