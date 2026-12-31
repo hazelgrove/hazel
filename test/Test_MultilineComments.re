@@ -506,6 +506,16 @@ let tests = (
         |> perform(_, [Destruct(Line(Left))]);
       check(string, "caret after closing #", "# first\n#", printed(z));
     }),
+    run(
+      "Cmd+Backspace after an empty final comment row keeps the deletion", () => {
+      let z =
+        perform(
+          parse("# first\n# + 2"),
+          [Move(End), Destruct(Line(Left))],
+        );
+      check(string, "only the comment remains", "# first\n#", printed(z));
+      check_point(1, 1, z);
+    }),
     run("Cmd+Backspace on a continuation row stops at the row start", () => {
       let z =
         at("# first\n  second third # 1", 1, 10)
@@ -560,8 +570,8 @@ let tests = (
     }),
     run("lexer tracks line and column after multiline comments", () => {
       let lexbuf = Lexing.from_string("# first\r\nsecond\nlast # 1");
-      MenhirParser.Lexer.reset_delims();
-      let _ = MenhirParser.Lexer.token(lexbuf);
+      MenhirParser.Lexer.reset();
+      let _ = FastParse.token(lexbuf);
       let p = Lexing.lexeme_start_p(lexbuf);
       check(
         pair(int, int),

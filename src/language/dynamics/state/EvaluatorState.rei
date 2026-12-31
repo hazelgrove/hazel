@@ -27,7 +27,7 @@ let enter: t => t;
 let leave: (t, t) => t;
 let rebase: t => t;
 let clear_transient: t => t;
-let record_event: (~record_trace: bool=?, t, ObsTrace.event) => t;
+let record_event: (t, ObsTrace.event) => t;
 let get_tests: t => TestMap.t;
 let get_probes: t => Sample.Map.t;
 let get_theorems:
@@ -35,9 +35,6 @@ let get_theorems:
 let get_incr_eval: t => incr_eval;
 let update:
   (
-    ~record_trace: bool=?,
-    ~allow_call_enter: Util.Id.t => bool=?,
-    ~take_sample_slot: Util.Id.t => bool=?,
     EvalInfo.t,
     t,
     CallStack.t,

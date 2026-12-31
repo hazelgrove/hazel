@@ -7,7 +7,7 @@ type model'('stepper) = {
   last_exp: Util.Calc.saved(Language.Exp.t),
   inner_ctx: Util.Calc.saved(Language.SemanticCtx.t),
   hypotheses: Util.Calc.saved(list((Language.Binding.t, Language.Exp.t))),
-  constraint_: Util.Calc.saved(option(Language.Coverage.Constraint.t)),
+  pattern_info: Util.Calc.saved(option(Language.Info.pat)),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
@@ -32,6 +32,7 @@ module F:
     let init: model'(Stepper.model);
     let persist: model => persistent'(Stepper.persistent);
     let unpersist: persistent => model'(Stepper.model);
+    let drop_caches: model => model'(Stepper.model);
     let update:
       (~settings: Settings.t, action, model) =>
       Updated.t(model'(Stepper.model));
@@ -49,7 +50,7 @@ module F:
       ) =>
       (
         model'(Stepper.model),
-        Util.Calc.t(option(Language.Coverage.Constraint.t)),
+        Util.Calc.t(option(Language.Info.pat)),
         Util.Calc.t(option(bool)),
       );
     let get_cursor_info:

@@ -22,21 +22,6 @@ module Model = {
     },
     result: EvalResult.Model.init,
   };
-
-  /* Drop derived caches (statics, syntax, dynamics, eval result) while keeping
-     the zipper, root, and col_target intact (for older undo/redo entries). */
-  let compact = (model: t): t => {
-    editor: {
-      editor: {
-        ...model.editor.editor,
-        syntax: CachedSyntax.empty_old,
-      },
-      statics: CachedStatics.empty,
-      dynamics: Language.Dynamics.Map.empty,
-      context_menu: None,
-    },
-    result: EvalResult.Model.init,
-  };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -61,6 +46,19 @@ module Model = {
   };
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
+
+  let map_editor = (f: Editor.t => Editor.t, model: t): t => {
+    let ed = f(model.editor.editor);
+    phys_equal(ed, model.editor.editor)
+      ? model
+      : {
+        ...model,
+        editor: {
+          ...model.editor,
+          editor: ed,
+        },
+      };
+  };
 };
 
 module Update = {
@@ -301,6 +299,7 @@ module View = {
               }),
         ~overlays=overlays(model.editor.editor),
         ~lines,
+        ~gutter=true,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),

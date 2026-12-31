@@ -68,7 +68,7 @@ let make_problem_context =
   let pos = id =>
     switch (
       Option.bind(resolve_nearest(id), ~f=anc =>
-        Measured.find_opt_by_id(anc, measured)
+        Measured.find_by_id(anc, measured)
       )
     ) {
     | Some(m) => m.origin

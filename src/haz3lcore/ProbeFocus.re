@@ -8,26 +8,15 @@ let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =
   switch (z.refractors.sample_focus.pending_focus) {
   | None => z
   | Some({ probe_id, target_stack }) =>
-    if (!Refractors.chooses_focus(probe_id, z.refractors)) {
-      /* Probe was deleted or removed before dynamics resolved; clear it so
-         CellEditor doesn't run its second calculate pass on every action. */
-      SampleFocusPerform.update(z, sf =>
-        {
-          ...sf,
-          pending_focus: None,
-        }
-      );
-    } else {
-      switch (Dynamics.Map.lookup(probe_id, dynamics)) {
-      | None => z
-      | Some(samples) =>
-        let z' =
-          SampleFocusPerform.resolve_pending_focus(z, samples, target_stack);
-        if (Option.is_none(z'.refractors.sample_focus.pending_focus)) {
-          FocusEffect.schedule(probe_id);
-        };
-        z';
+    switch (Dynamics.Map.lookup(probe_id, dynamics)) {
+    | None => z
+    | Some(samples) =>
+      let z' =
+        SampleFocusPerform.resolve_pending_focus(z, samples, target_stack);
+      if (Option.is_none(z'.refractors.sample_focus.pending_focus)) {
+        FocusEffect.schedule(probe_id);
       };
+      z';
     }
   };
 
@@ -286,7 +275,6 @@ let editor_effects =
     : Zipper.t =>
   z
   |> ProbePerform.move_probes_to_values(~info_map)
-  |> ProbePerform.remove_orphaned_probes(~syntax)
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> drop_dead_pin(~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)

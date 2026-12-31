@@ -19,6 +19,7 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    pending_edit: bool,
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -29,6 +30,7 @@ module Model = {
       zipper,
       col_target: None,
     },
+    pending_edit: false,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -159,12 +161,13 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root }: Model.t,
+        { state, syntax, root, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
-    let had_buffer = Selection.is_buffer(state.zipper.selection);
+    open Result.Syntax;
 
     /* 1. Clear the autocomplete buffer when relevant */
+    let before = state.zipper;
     let (state, syntax) =
       clear_buffer(
         ~settings,
@@ -180,31 +183,28 @@ module Update = {
     let state = update_col_target(~measured=syntax.measured, a, state);
 
     /* 3. Update the zipper */
-    switch (
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root)
-    ) {
-    | Ok(zipper) =>
-      Ok(
-        Model.{
-          root,
-          state: {
-            ...state,
-            zipper,
-          },
-          syntax,
-        },
-      )
-    | Error(Cant_move)
-        when had_buffer && !Selection.is_buffer(state.zipper.selection) =>
-      /* Moving past start/end of document still dismisses an open completion buffer. */
-      Ok(
-        Model.{
-          root,
-          state,
-          syntax,
-        },
-      )
-    | Error(_) as err => err
+    let+ zipper =
+      switch (
+        Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root)
+      ) {
+      /* At the edge the caret stays put, but the move still dismissed
+         the inline suggestion. Returning the error would undo that too. */
+      | Error(Cant_move)
+          when
+            before.selection.mode == Buffer(Unparsed)
+            && !Selection.is_buffer(state.zipper.selection) =>
+        Ok(state.zipper)
+      | result => result
+      };
+
+    Model.{
+      root,
+      state: {
+        ...state,
+        zipper,
+      },
+      syntax,
+      pending_edit: Action.is_edit(a),
     };
   };
 
@@ -215,16 +215,15 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root }: Model.t,
+        { syntax, state, root, pending_edit }: Model.t,
       )
       : Model.t => {
-    /* 1. Recalculate the autocomplete buffer if necessary.
-     * Uses ci_for_completion (which prefers the left-neighbor tile,
-     * falling back to ci_of) so that the automatic post-edit buffer
-     * recompute is consistent with Perform.go's explicit
-     * Buffer(Set(TyDi)) path. */
+    /* Recalculating the page on undo or redo also sets is_edited.
+       Only a fresh edit in this editor should request a suggestion or
+       move the probe cursor to the indicated term. */
+    let edited_here = pending_edit && is_edited;
     let zipper =
-      if (settings.assist && settings.statics && is_edited) {
+      if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
@@ -253,7 +252,7 @@ module Update = {
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
+        ~is_edited=edited_here,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
@@ -288,26 +287,6 @@ module Update = {
         );
       };
 
-    /* 5. If steps 3-4 changed manuals or ephemerals (e.g. toggling Autoprobe),
-     *    refresh refractor_rows / measured in the same frame so probe drawers
-     *    stay in sync. Unchanged frames pay only two phys_equal checks. */
-    let syntax =
-      !phys_equal(zipper.refractors.manuals, syntax.cached_manuals)
-      || !
-           phys_equal(
-             zipper.refractors.multis.ephemerals,
-             syntax.cached_ephemerals,
-           )
-        ? CachedSyntax.calculate(
-            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
-            zipper,
-            statics.info_map,
-            new_dynamics,
-            ~elaborated=Some(statics.elaborated),
-            syntax,
-          )
-        : syntax;
-
     Model.{
       root,
       state: {
@@ -315,6 +294,7 @@ module Update = {
         zipper,
       },
       syntax,
+      pending_edit: false,
     };
   };
 };

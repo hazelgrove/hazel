@@ -66,6 +66,18 @@ let stops_at_the_cast = {
         "((f : Int -> Int), g) : ?",
         two,
       ),
+      (
+        "of two names in a module, inside a `?`",
+        "module M = { let ((f : Int -> Int), g) : ? = "
+        ++ two
+        ++ " } in M.f(1)",
+      ),
+      (
+        "of two names in a module checked at a signature",
+        "module M : { let f : Int -> Int } = { let ((f : Int -> Int), g) : ? = "
+        ++ two
+        ++ " } in M.f(1)",
+      ),
       recursive("of one name, inside a `?`", "(f : Int -> Int) : ?", f),
       recursive("inside one that says less", "(f : Int -> Int) : ? -> ?", f),
       recursive("inside a fold", "^^fold((f : Int -> Int)) : ?", f),

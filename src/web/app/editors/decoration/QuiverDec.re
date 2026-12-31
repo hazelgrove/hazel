@@ -93,7 +93,7 @@ let rest_position =
           ? Segment.prev_content(~skip=is_free, sg, i)
             |> Option.map(~f=snd)
             |> Option.map(~f=q =>
-                 Measured.find_opt_by_id(Piece.id(q), measured)
+                 Measured.find_by_id(Piece.id(q), measured)
                )
             |> Option.join
             |> Option.map(~f=(qm: Measured.measurement) =>

@@ -36,9 +36,6 @@ let mk:
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
-/* Shared empty placeholder with old=true, for compacted undo entries whose
-   derived syntax cache was dropped and will rebuild on restore. */
-let empty_old: t;
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:

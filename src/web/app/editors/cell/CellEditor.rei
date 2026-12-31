@@ -5,9 +5,6 @@ module Model: {
     result: EvalResult.Model.t,
   };
   let mk: Haz3lcore.Editor.t => t;
-  /* Drop derived caches (statics, syntax, dynamics, eval result) while keeping
-     the zipper, root, and col_target intact (for older undo/redo entries). */
-  let compact: t => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     editor: CodeEditable.Model.persistent,
@@ -18,6 +15,7 @@ module Model: {
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
   let to_string: t => string;
+  let map_editor: (Haz3lcore.Editor.t => Haz3lcore.Editor.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

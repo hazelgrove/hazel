@@ -156,6 +156,7 @@ type offside_data = {
 /* What is kept for a value goes by its identity, and an evaluation makes all
    values anew. */
 module SteadyValues: {
+  let size: unit => int;
   /* The samples of a probe, with the values this gave them before where those
      are equal and written the same. Their ids are then the old ones. */
   let of_samples:

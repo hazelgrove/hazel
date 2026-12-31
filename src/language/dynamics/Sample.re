@@ -7,10 +7,6 @@ type capture_spec = {refs: Binding.s};
 
 let empty_capture_spec: capture_spec = { refs: [] };
 
-/* Per-probe sample cap within a single evaluation. Keeps diverging recursive
-   functions with probes bounded in memory and Marshal size until timeout. */
-let max_samples_per_probe = 2000;
-
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
 type targets = Id.Map.t(capture_spec);

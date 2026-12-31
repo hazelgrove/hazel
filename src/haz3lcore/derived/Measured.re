@@ -51,11 +51,6 @@ module Rows = {
     rs
     |> List.map(~f=r => find(r, map).content_start)
     |> List.fold_left(~f=min, ~init=Int.max_value);
-
-  let max_content_end = (rs: list(row), map: t) =>
-    rs
-    |> List.map(~f=r => find(r, map).content_end)
-    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
@@ -576,22 +571,27 @@ let of_segment_inner =
    its partial application on the segment (and, unbounded, kept every
    segment it saw alive), so every call measured again. */
 
-/* Generous bound for small callers: a probe-heavy program can render
-   dozens of distinct sample values and snippets on screen at once, so
-   a 16-entry cache thrashes every render. 256 keeps typical screens
-   warm while routing whole-program segments (from Printer, Perform,
-   Insert, etc.) to a tiny 8-entry tier so they don't pin 256 full
-   Measured.t maps across a long editing session. */
+/* Keep a screen of snippets and probe values warm without retaining
+   hundreds of whole programs measured by the printer and editor. */
 let small_cache_bound = 256;
-let large_cache_bound = 8;
+
+/* Give each component its own hash budget so shape or refractor changes on
+   the same segment still separate. */
+let measurement_hash = ((seg, shape_map, refractor_rows)) =>
+  Stdlib.Hashtbl.(
+    hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+  );
+
+let measure = ((seg, shape_map, refractor_rows)) =>
+  of_segment_inner(seg, shape_map, refractor_rows);
 
 let of_segment_memo =
-  MemoUtil.by_size(
-    ~small_bound=small_cache_bound,
-    ~large_bound=large_cache_bound,
+  BoundedMemo.by_size(
+    ~hash=measurement_hash,
+    ~small=small_cache_bound,
+    ~large=8,
     ~is_large=((seg, _, _), _) => Segment.has_more_pieces(~than=500, seg),
-    ((seg, shape_map, refractor_rows)) =>
-      of_segment_inner(seg, shape_map, refractor_rows),
+    measure,
   );
 
 /* Dedicated small bound for whole-program measurements (CachedSyntax):
@@ -601,11 +601,10 @@ let of_segment_memo =
 let program_cache_bound = 16;
 
 let of_program_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=program_cache_bound,
-    ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+  BoundedMemo.general(
+    ~hash=measurement_hash,
+    ~bound=program_cache_bound,
+    measure,
   );
 
 let of_segment =

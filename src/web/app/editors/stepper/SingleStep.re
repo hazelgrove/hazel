@@ -27,6 +27,43 @@ type action'('step) =
 type focus'('step) =
   |;
 
+/* A step's label. The names it binds are code. If they are too long for the
+   line, they pop up over the steps below, on hover or keyboard focus. */
+let justification_view = (kind: Transition.step_kind) => {
+  let Transition.{ label, names, names_fit, heading } =
+    Transition.stepper_justification(kind);
+  let text = WebUtil.Node.text;
+  switch (names) {
+  | [] => text(label)
+  | [_, ..._] when names_fit =>
+    WebUtil.Node.div([
+      text(label),
+      ...names
+         |> List.map(~f=x => WebUtil.span_c("substituted-var", [text(x)]))
+         |> List.intersperse(~sep=text(", ")),
+    ])
+  | [_, ..._] =>
+    WebUtil.(
+      Node.div(
+        ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
+        [
+          span_c("substitutions-hint", [text(label ++ "...")]),
+          div_c(
+            "substitutions-popup",
+            [
+              div_c("substitutions-label", [text(heading)]),
+              ...List.map(
+                   ~f=x => div_c("substituted-var", [text(x)]),
+                   names,
+                 ),
+            ],
+          ),
+        ],
+      )
+    )
+  };
+};
+
 /* The methods in this file, like the other step files, are
    parameterized by a Stepper module that implements the
    stepper interface. This allows us to use steppers inside
@@ -61,6 +98,12 @@ module F =
       evalobj: Calc.Pending,
       next_exp: Calc.Pending,
     };
+  };
+
+  let drop_caches = (model: model): model => {
+    persistent_evalobj: model.persistent_evalobj,
+    evalobj: Calc.Pending,
+    next_exp: Calc.Pending,
   };
 
   let update = (~settings as _: Settings.t, action: action, _model: model) =>
@@ -144,12 +187,10 @@ module F =
         ~is_toplevel as _: bool,
         m: model,
       ) =>
-    WebUtil.Node.text(
-      m.evalobj
-      |> Calc.get_saved_exc(~print="EvaluatorStep not calculated")
-      |> EvaluatorStep.get_step_kind
-      |> Transition.stepper_justification,
-    );
+    m.evalobj
+    |> Calc.get_saved_exc(~print="EvaluatorStep not calculated")
+    |> EvaluatorStep.get_step_kind
+    |> justification_view;
 
   let view_content =
       (

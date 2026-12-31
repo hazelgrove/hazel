@@ -1,9 +1,6 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type capture_spec = {refs: Binding.s};
 let empty_capture_spec: capture_spec;
-/* Per-probe sample cap within a single evaluation, preventing diverging
-   recursive functions with probes from exhausting V8 memory before timeout. */
-let max_samples_per_probe: int;
 type targets = Util.Id.Map.t(capture_spec);
 let no_targets: targets;
 let pp_targets: (Format.formatter, targets) => unit;

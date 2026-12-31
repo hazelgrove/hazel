@@ -34,7 +34,19 @@ module Model: {
   let export_module: t => string;
   let get_problem_editors:
     t => list((option(string), list(CodeEditable.Model.t)));
+  let map_editors: (~cell: CellEditor.Model.t => CellEditor.Model.t, t) => t;
+  /* That the lemmas change what the goal means (Redefinitions.message) */
+  let redefinitions: t => option(list(Redefinitions.part));
 };
+/* The programs for the lemmas cell and the instructor's goal. */
+let stitch:
+  (
+    ~prelude: Language.Exp.t,
+    ~lemmas: Language.Exp.t,
+    ~theorem: Language.Exp.t
+  ) =>
+  (Language.Exp.t, Language.Exp.t);
+
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =

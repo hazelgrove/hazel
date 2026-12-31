@@ -2,11 +2,10 @@ let offside_offset: int;
 module ViewCache: {
   /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
-  /* Number of distinct (statics, dynamics, elaborated) snapshots currently cached. */
-  let snapshot_count: unit => int;
   let hits: ref(int);
   let misses: ref(int);
-  let log_frame: unit => unit;
+  /* The page is drawn again: views that the last frame did not draw go. */
+  let new_frame: unit => unit;
 };
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;

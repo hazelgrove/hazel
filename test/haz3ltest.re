@@ -14,7 +14,11 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_UndoLaw.tests,
       Test_EditSequence.tests,
+      Test_HistoryLaw.tests,
+      Test_TextField.tests,
+      Test_CompletionLaw.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
@@ -40,36 +44,48 @@ let suites =
       Test_Builtins_Float.tests,
       Test_CsvUtil.tests,
       Test_Grammar.tests,
+      Test_MapTerm.tests,
       Test_FormId.tests,
+      Test_Form.tests,
+      Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
+      Test_ParserAgreement.tests,
       Test_LongSegments.tests,
       Test_Memo.tests,
-      Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,
+      Test_SuiteRunner.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
       Test_HazelJson_JsonADT.tests,
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_Calc.tests,
       Test_Programs.tests,
       Test_Substitution.tests,
+      Test_Environment.tests,
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
+      Test_DeepTypes.tests,
+      Test_Part.tests,
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
+      Test_CaretReveal.tests,
+      Test_AfterLayout.tests,
     ]
+    @ Test_Menhir.tests
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
@@ -78,9 +94,17 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_ModulePrinting.tests]
+    @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
+    @ [Test_PrintReadsBack.tests]
+    @ Test_ReadBack.tests
+    @ Test_ShownReadsBack.tests
+    @ [Test_ModuleDisplay.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests
+    @ Test_Mod.tests
+    @ Test_Sig.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests
@@ -102,6 +126,7 @@ let suites =
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
+    @ Test_FormatReading.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
@@ -110,6 +135,7 @@ let suites =
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
+    @ [Test_HazelDOM.tests]
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
@@ -118,7 +144,7 @@ let suites =
     @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ [Test_ProofHacks.tests]
+    @ [Test_ProofHacks.tests, Test_ProofCtx.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,

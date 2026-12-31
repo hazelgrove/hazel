@@ -938,44 +938,6 @@ run(0, [1, 2, 3])|};
         true,
         z'.refractors.sample_focus.pinned_stack == None,
       );
-      check(
-        bool,
-        "pinned_span is also cleared when dead pin is dropped",
-        true,
-        z'.refractors.sample_focus.pinned_span == None,
-      );
-      /* Dead pending_focus pointing at a removed probe must clear even while
-         another live probe remains (so maybe_reset_cursor does not fire). */
-      let dead_probe_id = Haz3lcore.Id.mk();
-      let z_live =
-        Haz3lcore.Parser.to_zipper(~root=Sort.Exp, "let x = 1 in ^^probe(x)")
-        |> Option.value_exn;
-      let syntax_live = Haz3lcore.CachedSyntax.init(z_live);
-      let z_pending =
-        Haz3lcore.SampleFocusPerform.update(z_live, sf =>
-          {
-            ...sf,
-            pending_focus:
-              Some({
-                probe_id: dead_probe_id,
-                target_stack: dead_stack,
-              }),
-          }
-        );
-      let z_pending' =
-        Haz3lcore.ProbeFocus.editor_effects(
-          ~is_edited=false,
-          ~syntax=syntax_live,
-          ~info_map=Id.Map.empty,
-          ~dynamics,
-          z_pending,
-        );
-      check(
-        bool,
-        "pending_focus cleared when probe is no longer live",
-        true,
-        z_pending'.refractors.sample_focus.pending_focus == None,
-      );
       /* With no results at all, a pin is left alone (restored sessions). */
       let z =
         Haz3lcore.SampleFocusPerform.toggle_pin_call(

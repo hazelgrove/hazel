@@ -4,31 +4,36 @@ open Language;
 /* `Statics.mk` memoizes on polymorphic compare, which takes 0.0 and -0.0 as
    equal, so its key also carries the bits of every float literal: in the
    expression, the expected type and the ctx. Each test runs statics twice on
-   the same expression (same ids), changing only a signed zero in a proof type
+   the same expression (same ids), changing only a signed zero in a type hole
    (same ids too), and checks the second run's info shows the new zero rather
    than the cached first run's. */
 
 let bits_testable = testable(Fmt.int64, Int64.equal);
 
-/* `ProofOf(x)`, with the same ids for every `x`. */
-let proof_of: float => Typ.t = {
+/* `type_hole(x)`, with the same ids for every `x`. */
+let type_hole: float => Typ.t = {
   let typ_tag = IdTagged.IdTag.fresh();
   let exp_tag = IdTagged.IdTag.fresh();
   x =>
     IdTagged.FreshGrammar.(
-      Typ.proof_of(~ann=typ_tag, Exp.float(~ann=exp_tag, x))
+      Typ.unknown(
+        ~ann=typ_tag,
+        Hole(MultiHole([Exp(Exp.float(~ann=exp_tag, x))])),
+      )
     );
 };
 
-/* The bits of the literal in `proof_of(x)`. */
-let proof_bits = (t: Typ.t): int64 =>
+/* The bits of the literal in `type_hole(x)`. */
+let hole_bits = (t: Typ.t): int64 =>
   switch (t.term) {
-  | ProofOf({ term: Atom(Float(x)), _ }) => Util.FloatUtil.bits(x)
+  | Unknown(Hole(MultiHole([Exp({ term: Atom(Float(x)), _ })]))) =>
+    Util.FloatUtil.bits(x)
   /* Intentionally fails on any other shape: every type handed in here is
-     the `proof_of(x)` this fixture built (or its copy in the statics info),
+     the `type_hole(x)` this fixture built (or its copy in the statics info),
      so any other shape means statics rewrote it, which is itself a bug the
      test should report rather than read past. */
-  | _ => fail("expected a ProofOf a float literal, got " ++ Typ.show(t))
+  | _ =>
+    fail("expected a type hole holding a float literal, got " ++ Typ.show(t))
   };
 
 let root_info = ((m, _): (Statics.Map.t, Exp.t), e: Exp.t): Info.exp =>
@@ -41,13 +46,13 @@ let ctx_init = () => Builtins.ctx_init(Some(Int));
 
 let ana_signed_zero = (~from, ~to_) =>
   test_case(
-    Printf.sprintf("expected type ProofOf(%h) -> ProofOf(%h)", from, to_),
+    Printf.sprintf("expected type type_hole(%h) -> type_hole(%h)", from, to_),
     `Quick,
     () => {
       let e = IdTagged.FreshGrammar.Exp.empty_hole();
       let run = x =>
         root_info(
-          Statics.mk(~ana=proof_of(x), CoreSettings.on, ctx_init(), e),
+          Statics.mk(~ana=type_hole(x), CoreSettings.on, ctx_init(), e),
           e,
         ).
           ana;
@@ -55,20 +60,24 @@ let ana_signed_zero = (~from, ~to_) =>
         bits_testable,
         "first run",
         Util.FloatUtil.bits(from),
-        proof_bits(run(from)),
+        hole_bits(run(from)),
       );
       check(
         bits_testable,
         "second run",
         Util.FloatUtil.bits(to_),
-        proof_bits(run(to_)),
+        hole_bits(run(to_)),
       );
     },
   );
 
 let ctx_signed_zero = (~from, ~to_) =>
   test_case(
-    Printf.sprintf("ctx binding y : ProofOf(%h) -> ProofOf(%h)", from, to_),
+    Printf.sprintf(
+      "ctx binding y : type_hole(%h) -> type_hole(%h)",
+      from,
+      to_,
+    ),
     `Quick,
     () => {
       let e = IdTagged.FreshGrammar.Exp.var("y");
@@ -77,16 +86,17 @@ let ctx_signed_zero = (~from, ~to_) =>
         Ctx.extend(
           ctx_init(),
           VarEntry({
-            name: "y",
+            name: TyVar.of_written("y"),
             id,
-            typ: proof_of(x),
+            typ: type_hole(x),
             custom_statics: None,
+            known: Known.nothing,
           }),
         );
       let run = x => {
         let info = root_info(Statics.mk(CoreSettings.on, ctx(x), e), e);
         switch (Ctx.lookup_var(info.ctx, "y")) {
-        | Some({ typ, _ }) => proof_bits(typ)
+        | Some({ typ, _ }) => hole_bits(typ)
         | None => fail("y is unbound in the root's ctx")
         };
       };
@@ -153,7 +163,7 @@ let signed_zero_in_binders =
       module E = IdTagged.FreshGrammar.Exp;
       let ty = (term: Typ.term) => Typ.fresh(term);
       let tp = (term: TPat.term) => TPat.fresh(term);
-      let zero = ty(ProofOf(E.float(-0.0)));
+      let zero = type_hole(-0.0);
       let int_ = ty(Atom(Int));
       let a = tp(Var(TyVar.of_written("a")));
       let zero_tp = tp(MultiHole([Typ(zero)]));
@@ -249,20 +259,22 @@ let closure_chain_signed_zero =
     },
   );
 
-/* Sharing is by physical identity, not by env id: `Environment.map` keeps
-   ids, so a mapped copy with a different float is still walked. */
+/* FloatLitBits uses physical sharing. Give the copies the same
+   id deliberately, as in the reuse-index test below. */
 let same_id_copy_walked =
   test_case(
     "an env copy reusing ids is still walked",
     `Quick,
     () => {
-      let env =
+      let id = Id.mk();
+      let node = x =>
         Environment.extend(
+          ~id,
           Environment.empty,
-          ("x", IdTagged.FreshGrammar.Exp.float(0.0)),
+          ("x", IdTagged.FreshGrammar.Exp.float(x)),
         );
-      let copy =
-        Environment.map(_ => IdTagged.FreshGrammar.Exp.float(-0.0), env);
+      let env = node(0.0);
+      let copy = node(-0.0);
       let { FloatLitBits.bits, envs: _ } =
         key_bits(
           IdTagged.FreshGrammar.Exp.(
@@ -391,60 +403,57 @@ let reuse_index_through_mk =
     },
   );
 
-/* Build a large expression (>500 info_map entries) distinguishable by [tag]. */
-let large_exp = (tag: int): Exp.t => {
-  module E = IdTagged.FreshGrammar.Exp;
-  let rec chain = (n, acc) =>
-    n <= 0 ? acc : chain(n - 1, E.bin_op(Int(Plus), E.int(n), acc));
-  chain(260, E.int(tag));
-};
-
-let large_tier_evicts =
+let path_argument =
   test_case(
-    "Statics.mk bounds large whole-program entries to 8 and isolates small ones",
+    "the key keeps a signed zero inside a value path",
     `Quick,
     () => {
-      let ctx = ctx_init();
-      let first = large_exp(0);
-      let (m0, _) = Statics.mk(CoreSettings.on, ctx, first);
-      check(
-        bool,
-        "large program exceeds large-tier threshold",
-        true,
-        Id.Map.length(m0) > 500,
-      );
-      /* Repeat hits physically reuse the cached map. */
-      let (m0_hit, _) = Statics.mk(CoreSettings.on, ctx, first);
-      check(bool, "cached large hit", true, phys_equal(m0, m0_hit));
-      /* Small-program churn must not evict the cached large program. */
-      for (i in 1 to 40) {
-        let small = IdTagged.FreshGrammar.Exp.int(i);
-        ignore(Statics.mk(CoreSettings.on, ctx, small));
+      let bits = x => {
+        let fn = Typ.temp(Var(TyVar.of_written("f")));
+        let arg = Typ.temp(Path(Literal(Float(x))));
+        let ana = Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+        FloatLitBits.of_key(~ana, ~ctx=Ctx.empty, Exp.fresh(EmptyHole)).bits;
       };
-      let (m0_after_small, _) = Statics.mk(CoreSettings.on, ctx, first);
-      check(
-        bool,
-        "small entries do not evict large tier",
-        true,
-        phys_equal(m0, m0_after_small),
-      );
-      /* 8 newer distinct large programs evict the oldest large entry. */
-      for (i in 1 to 8) {
-        ignore(Statics.mk(CoreSettings.on, ctx, large_exp(i)));
-      };
-      let (m0_recomputed, _) = Statics.mk(CoreSettings.on, ctx, first);
-      check(
-        bool,
-        "oldest large entry evicted after 8 newer large programs",
-        false,
-        phys_equal(m0, m0_recomputed),
+      List.iter([0.0, (-0.0)], ~f=x =>
+        check(
+          list(bits_testable),
+          "argument bits",
+          [float_bits(x)],
+          bits(x),
+        )
       );
     },
   );
 
+let run_statics = () => {
+  let ctx = ctx_init();
+  e => fst(Statics.mk(CoreSettings.on, ctx, e));
+};
+
+let atom = () => IdTagged.FreshGrammar.Exp.int(1);
+
 let tests = (
   "Statics.MemoKey",
   [
+    test_case(
+      "Eight large programs are remembered separately",
+      `Slow,
+      () => {
+        /* Just over the 500 infos that Statics.by_key takes for large. */
+        let fresh = () =>
+          IdTagged.FreshGrammar.Exp.(tuple(List.init(501, ~f=n => int(n))));
+        Test_Memo.check_capacity(
+          ~bound=8,
+          ~other=atom(),
+          ~fresh,
+          run_statics(),
+        );
+      },
+    ),
+    test_case("128 small programs are remembered", `Quick, () =>
+      Test_Memo.check_capacity(~bound=128, ~fresh=atom, run_statics())
+    ),
+    path_argument,
     closure_chain_linear(20),
     closure_chain_linear(2000),
     closure_chain_signed_zero,
@@ -454,7 +463,6 @@ let tests = (
     sharing_recorded,
     reuse_index_distinguished,
     reuse_index_through_mk,
-    large_tier_evicts,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
     ctx_signed_zero(~from=0.0, ~to_=-0.0),

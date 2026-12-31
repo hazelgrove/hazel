@@ -15,7 +15,6 @@ let rm_multi:
 let rm_manual: (list(Language.Id.t), Zipper.t) => Zipper.t;
 let move_probes_to_values:
   (~info_map: Language.Statics.Map.t, Zipper.t) => Zipper.t;
-let remove_orphaned_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
 let remove_colliding_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
 let add_manual:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>

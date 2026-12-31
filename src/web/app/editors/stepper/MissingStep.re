@@ -17,16 +17,12 @@ module Model = {
     | NoneOpen;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type assumptions = list(AssumptionBox.Model.t);
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     next_steps: Calc.saved(EvaluatorStep.status),
     refls: Calc.saved(list(Exp.t)),
     selected_id: Calc.saved(option(Id.t)),
     selected_exp: Calc.saved(option(Exp.t)),
     full_exp: Calc.saved(Exp.t),
-    assumptions: Calc.saved(option(assumptions)),
     open_box,
     cached_env: Calc.saved(Environment.t(Exp.t)) // TODO[Matt]: remove this later, just to get env into view for now.
   };
@@ -37,7 +33,6 @@ module Model = {
     selected_id: Calc.Pending,
     selected_exp: Calc.Pending,
     full_exp: Calc.Pending,
-    assumptions: Calc.Pending,
     open_box: NoneOpen,
     cached_env: Calc.Pending,
   };
@@ -47,6 +42,25 @@ module Model = {
   let persist = (_: t): persistent => ();
 
   let unpersist = (_: persistent): t => init;
+
+  let drop_caches = (model: t): t => {
+    ...init,
+    open_box:
+      switch (model.open_box) {
+      | AxiomsOpen(m) =>
+        AxiomsOpen({
+          ...AxiomsBox.Model.init,
+          filter: Calc.make_new(m.filter),
+        })
+      | RewritesOpen({ editor, cached_exp: _, cached_result: _ }) =>
+        RewritesOpen({
+          editor: CodeEditable.Model.drop_caches(editor),
+          cached_exp: Calc.Pending,
+          cached_result: None,
+        })
+      | NoneOpen => NoneOpen
+      },
+  };
 };
 
 module Update = {
@@ -136,7 +150,6 @@ module Update = {
         {
           next_steps: _,
           refls,
-          assumptions,
           selected_exp,
           full_exp: _,
           selected_id,
@@ -176,30 +189,6 @@ module Update = {
         let* id = selected_id;
         let* exp' = ProofHacks.find_exp_id(id, exp);
         Some(exp');
-      };
-    let assumptions =
-      assumptions
-      |> {
-        let.calc _exp = selected_exp
-        and.calc ctx = ctx;
-        let proof_ctx =
-          ctx
-          |> SemanticCtx.get_env
-          |> Environment.to_list
-          |> List.filter_map(~f=((name, exp)) =>
-               switch (Exp.term_of(exp)) {
-               | Grammar.ProofObject(e) => Some((name, e))
-               | _ => None
-               }
-             )
-          |> List.fold_left(
-               ~f=(acc, (name, exp)) => ProofCtx.add_exp(name, exp, acc),
-               ~init=Axioms.v,
-             )
-          |> List.map(~f=ctx_entry =>
-               AssumptionBox.Model.{ ctx_entry: ctx_entry }
-             );
-        Some(proof_ctx);
       };
     let refls =
       refls
@@ -272,7 +261,6 @@ module Update = {
     {
       next_steps: new_next_steps |> Calc.save,
       refls: refls |> Calc.save,
-      assumptions: assumptions |> Calc.save,
       full_exp: exp |> Calc.save,
       selected_exp: selected_exp |> Calc.save,
       selected_id: selected_id |> Calc.save,
@@ -399,10 +387,8 @@ module View = {
       };
 
       let show_step_button =
-        switch (
-          model.selected_exp |> Calc.get_saved_exc(~print="Selected Exp")
-        ) {
-        | Some(selected_exp) =>
+        switch (model.selected_id |> Calc.get_saved_exc(~print="Selected Id")) {
+        | Some(selected_id) =>
           List.findi(
             model.next_steps
             |> Calc.get_saved_exc(~print="next_steps")
@@ -413,7 +399,7 @@ module View = {
             )
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id),
             ~f=(_, x) =>
-            x == (selected_exp |> Exp.rep_id)
+            Id.equal(selected_id, x)
           )
           |> Option.map(~f=fst)
         | None => None

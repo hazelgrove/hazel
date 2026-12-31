@@ -165,6 +165,21 @@ let bare_expression_tests = [
  * in AutoProbePerform.toplevel_def_body_id. */
 let function_sugar_tests = [
   auto(
+    ~name="a module member probes its definition",
+    ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
+    ~probed="x + 1",
+  ),
+  auto(
+    ~name="the continuation probes the call",
+    ~input="module M = { let f(x) = x + 1 } in ¦M.f(2)",
+    ~probed="M.f(2)",
+  ),
+  auto(
+    ~name="a type member has no probe",
+    ~input="{ type T = ¦Int; let x = 1 }",
+    ~probed="<none>",
+  ),
+  auto(
     ~name="sugar: cursor in let body probes let body (not the function body)",
     ~input="let f(x: Int): Int = x + 1 in ¦f(5)",
     ~probed="f(5)",
@@ -207,6 +222,41 @@ let tyalias_tests = [
 /* fn-def sugar anchors the param pattern separately
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
+  param(
+    ~name="only value parameters of a mixed header have probe anchors",
+    ~input="let f(x : Int)@<a>(y : a) = ¦x in f(1)@<Bool>(true)",
+    ~param="x : Int | y : a",
+  ),
+  param(
+    ~name="a module header anchors a module parameter in its definition",
+    ~input="module F@<a>(X : { let v : a }) = ¦X.v in F@<Int>({ let v = 1 })",
+    ~param="X : { let v : a }",
+  ),
+  param(
+    ~name="an inner module header anchors its parameters",
+    ~input="{ module F@<a>(X : { let v : a })(x : a) = ¦X.v }",
+    ~param="X : { let v : a } | x : a",
+  ),
+  param(
+    ~name="a module function anchors its parameter",
+    ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
+    ~param="x",
+  ),
+  param(
+    ~name="a parenthesized module bound with let anchors its parameter",
+    ~input="let m = ({ let f(x) = ¦x + 1 }) in m.f(2)",
+    ~param="x",
+  ),
+  param(
+    ~name="a nested module function anchors each argument group",
+    ~input="{ module M = { let f(x: Int)(y: Int): Int = ¦x + y } }",
+    ~param="x: Int | y: Int",
+  ),
+  param(
+    ~name="a call in the continuation of a module has no parameter anchor",
+    ~input="module M = { let f(x) = x + 1 } in ¦M.f(2)",
+    ~param="<none>",
+  ),
   param(
     ~name="sugar one-line: param anchor is the param tuple",
     ~input="let f(x: Int, y: Int): Int = ¦x + y in f(1, 2)",
@@ -311,6 +361,20 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
 
 let step_into_tests = [
   step_into(
+    ~name="a module call resolves the definition through a short header",
+    ~fn="f",
+    ~program="module f(x: Int) = x + 1 in f(2)",
+    ~body="x + 1",
+    ~param="x: Int",
+  ),
+  step_into(
+    ~name="a call in a module resolves the definition and parameter",
+    ~fn="f",
+    ~program="{ let f(x) = x + 1; let y = f(2) }",
+    ~body="x + 1",
+    ~param="x",
+  ),
+  step_into(
     ~name="sugar: resolves body + params",
     ~fn="f",
     ~program="let f(x: Int, y: Int): Int = x + y in f(1, 2)",
@@ -370,6 +434,7 @@ let called_definitions = (program: string): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoDrv(_)
       | Secondary(_) => None
@@ -515,16 +580,9 @@ let probe_all_settings = probe_all => {
 };
 
 let calculate_cell =
-    (
-      ~probe_all=true,
-      ~autoprobe_mode=AutoProbe.Off,
-      ~is_edited,
-      ~statics_mode=Web.StaticsMode.Normal,
-      cell,
-    ) =>
+    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
   Web.CellEditor.Update.calculate(
     ~settings=probe_all_settings(probe_all).core,
-    ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
     ~queue_worker=None,
@@ -763,244 +821,8 @@ let probe_all_tests = [
   ),
 ];
 
-/* Turning Autoprobe on then off in a cell must clear every autoprobe-owned
-   ephemeral probe and sync the syntax cache on the very same calculate frame. */
-let autoprobe_off_clears_ephemerals = (~mode: AutoProbe.t, program: string) => {
-  let loaded =
-    cell_of(program) |> calculate_cell(~probe_all=false, ~is_edited=true);
-  let on =
-    calculate_cell(
-      ~probe_all=false,
-      ~autoprobe_mode=mode,
-      ~is_edited=false,
-      loaded,
-    );
-  let on_ephs = on.editor.editor.state.zipper.refractors.multis.ephemerals;
-  check(
-    bool,
-    "autoprobe populated ephemerals",
-    true,
-    !Id.Map.is_empty(on_ephs),
-  );
-  let off =
-    calculate_cell(
-      ~probe_all=false,
-      ~autoprobe_mode=Off,
-      ~is_edited=false,
-      on,
-    );
-  let z_off = off.editor.editor.state.zipper;
-  check(
-    int,
-    "autoprobe_target cleared",
-    0,
-    List.length(z_off.refractors.autoprobe_target),
-  );
-  check(
-    int,
-    "multis.ids cleared",
-    0,
-    Id.Map.length(z_off.refractors.multis.ids),
-  );
-  check(
-    int,
-    "multis.ephemerals cleared on the same frame",
-    0,
-    Id.Map.length(z_off.refractors.multis.ephemerals),
-  );
-  check(
-    int,
-    "syntax.cached_ephemerals synced on the same frame",
-    0,
-    Id.Map.length(off.editor.editor.syntax.cached_ephemerals),
-  );
-};
-
-let clear_autoprobe_tests = [
-  test_case(
-    "Autoprobe All -> Off clears all ephemerals on the same frame", `Quick, () =>
-    autoprobe_off_clears_ephemerals(
-      ~mode=All,
-      "let x = 1 + 2 in\nlet y = x * 3 in\n¦x + y",
-    )
-  ),
-  test_case(
-    "Autoprobe Caret -> Off clears all ephemerals on the same frame",
-    `Quick,
-    () =>
-    autoprobe_off_clears_ephemerals(
-      ~mode=Caret,
-      "let x = 1 + 2 in\nlet y = x * 3 in\n¦x + y",
-    )
-  ),
-  test_case(
-    "Autoprobe All -> Off preserves manual probes while clearing autoprobe ephemerals",
-    `Quick,
-    () => {
-      let base =
-        cell_of("let x = ¦1 + 2 in\nlet y = x * 3 in\nx + y")
-        |> calculate_cell(~probe_all=false, ~is_edited=true)
-        |> perform_cell(~probe_all=false, Probe(ToggleManual))
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "one manual probe placed",
-        1,
-        List.length(base.editor.editor.state.zipper.refractors.manuals),
-      );
-      let on =
-        calculate_cell(
-          ~probe_all=false,
-          ~autoprobe_mode=All,
-          ~is_edited=false,
-          base,
-        );
-      check(
-        bool,
-        "autoprobe added extra ephemerals",
-        true,
-        !
-          Id.Map.is_empty(
-            on.editor.editor.state.zipper.refractors.multis.ephemerals,
-          ),
-      );
-      let off =
-        calculate_cell(
-          ~probe_all=false,
-          ~autoprobe_mode=Off,
-          ~is_edited=false,
-          on,
-        );
-      let z_off = off.editor.editor.state.zipper;
-      check(
-        int,
-        "manual probe preserved",
-        1,
-        List.length(z_off.refractors.manuals),
-      );
-      check(
-        int,
-        "autoprobe ephemerals cleared",
-        0,
-        Id.Map.length(z_off.refractors.multis.ephemerals),
-      );
-    },
-  ),
-];
-
-/* Manual/multi refractors must never point to dead ids absent from both
-   syntax.term_data and Segment.IDs.all (which recurses into Fold projectors). */
-let orphan_probe_tests = [
-  test_case(
-    "deleting a probed expression prunes its manual probe",
-    `Quick,
-    () => {
-      let probed =
-        cell_of("let x = 1 + ¦2 in x")
-        |> calculate_cell(~probe_all=false, ~is_edited=true)
-        |> perform_cell(~probe_all=false, Probe(ToggleManual))
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "manual probe placed",
-        1,
-        List.length(probed.editor.editor.state.zipper.refractors.manuals),
-      );
-      let deleted =
-        probed
-        |> perform_cell(~probe_all=false, Select(All))
-        |> perform_cell(~probe_all=false, Destruct(Local(Left, ByChar)))
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "manual probe pruned after deletion",
-        0,
-        List.length(deleted.editor.editor.state.zipper.refractors.manuals),
-      );
-    },
-  ),
-  test_case(
-    "commenting out a probed line prunes its manual probe",
-    `Quick,
-    () => {
-      let probed =
-        cell_of("let x = ¦1 in\nx")
-        |> calculate_cell(~probe_all=false, ~is_edited=true)
-        |> perform_cell(~probe_all=false, Probe(ToggleManual))
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "manual probe placed",
-        1,
-        List.length(probed.editor.editor.state.zipper.refractors.manuals),
-      );
-      let commented =
-        probed
-        |> perform_cell(~probe_all=false, ToggleLineComment)
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "manual probe pruned after commenting line",
-        0,
-        List.length(commented.editor.editor.state.zipper.refractors.manuals),
-      );
-    },
-  ),
-  test_case(
-    "toggling a probe on an incomplete let does not add a synthetic orphan",
-    `Quick,
-    () => {
-      let toggled =
-        cell_of("¦let x = ")
-        |> calculate_cell(~probe_all=false, ~is_edited=true)
-        |> perform_cell(~probe_all=false, Probe(ToggleManual))
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      let z = toggled.editor.editor.state.zipper;
-      let syntax = toggled.editor.editor.syntax;
-      let seg_ids = Segment.IDs.all(syntax.segment) |> Id.Set.of_list;
-      let orphans =
-        List.filter(z.refractors.manuals, ~f=((id, _)) =>
-          !Id.Map.mem(syntax.term_data, id) && !Id.Set.mem(seg_ids, id)
-        );
-      check(int, "zero orphaned manual probes", 0, List.length(orphans));
-    },
-  ),
-  test_case(
-    "folding a probed expression preserves its manual probe until unfolded",
-    `Quick,
-    () => {
-      let probed =
-        cell_of("let x = ¦1 in x")
-        |> calculate_cell(~probe_all=false, ~is_edited=true)
-        |> perform_cell(~probe_all=false, Probe(ToggleManual))
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "manual probe placed",
-        1,
-        List.length(probed.editor.editor.state.zipper.refractors.manuals),
-      );
-      let folded =
-        probed
-        |> perform_cell(
-             ~probe_all=false,
-             Project(SetIndicated(Specific(Fold))),
-           )
-        |> calculate_cell(~probe_all=false, ~is_edited=true);
-      check(
-        int,
-        "manual probe preserved inside fold projector",
-        1,
-        List.length(folded.editor.editor.state.zipper.refractors.manuals),
-      );
-    },
-  ),
-];
-
 let tests = [
   ("Autoprobe.All", all_mode_tests),
-  ("Autoprobe.Clear", clear_autoprobe_tests),
-  ("Autoprobe.Orphans", orphan_probe_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),

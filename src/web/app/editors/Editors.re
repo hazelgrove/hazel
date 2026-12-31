@@ -91,120 +91,32 @@ module Model = {
     };
   };
 
-  /* Drop derived caches (statics, syntax, dynamics, eval results) while keeping
-     zippers and UI state intact, so older undo/redo snapshots don't retain
-     5-10 MB of derived caches per keystroke. */
-  let compact = (model: t): t => {
-    let compact_editor = (ed: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
-      ...ed,
-      syntax: Haz3lcore.CachedSyntax.empty_old,
-    };
-    let compact_drv =
-        (dm: DerivationExerciseMode.Model.t): DerivationExerciseMode.Model.t => {
-      ...dm,
-      editors: DerivationExercise.map(dm.editors, compact_editor),
-      cells:
-        DerivationExercise.map_stitched(
-          (_, c) => CellEditor.Model.compact(c),
-          dm.cells,
-        ),
-    };
-    let compact_scratch = (sm: ScratchMode.Model.t): ScratchMode.Model.t => {
-      ...sm,
-      scratchpads:
-        List.map(sm.scratchpads, ~f=(sp: ScratchMode.Scratchpad.t) =>
-          if (sp.dormant) {
-            sp;
-          } else {
-            switch (sp.kind) {
-            | Code({ editor, agent }) => {
-                ...sp,
-                kind:
-                  Code({
-                    editor: CellEditor.Model.compact(editor),
-                    agent,
-                  }),
-              }
-            | Drv(dm) => {
-                ...sp,
-                kind: Drv(compact_drv(dm)),
-              }
-            };
-          }
-        ),
-    };
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
     switch (model) {
-    | Scratch(sm) => Scratch(compact_scratch(sm))
-    | Documentation(sm) => Documentation(compact_scratch(sm))
-    | Config(cm) =>
-      Config({
-        ...cm,
-        configs:
-          List.map(cm.configs, ~f=((ct, c)) =>
-            (ct, CellEditor.Model.compact(c))
-          ),
-      })
-    | Tutorial(tm) =>
-      Tutorial({
-        ...tm,
-        exercises:
-          List.map(tm.exercises, ~f=(e: TutorialsMode.Exercise.t) =>
-            if (!Lazy.is_val(e.model)) {
-              e;
-            } else {
-              let m = Lazy.force(e.model);
-              let compacted: TutorialMode.Model.t = {
-                ...m,
-                editors:
-                  Tutorial.map(m.editors, compact_editor, compact_editor),
-                cells:
-                  Tutorial.map_stitched(
-                    (_, c) => CellEditor.Model.compact(c),
-                    m.cells,
-                  ),
-              };
-              {
-                ...e,
-                model: Lazy.from_val(compacted),
-              };
-            }
-          ),
-      })
-    | Exercises(em) =>
-      Exercises({
-        ...em,
-        exercises:
-          List.map(
-            em.exercises,
-            ~f=
-              fun
-              | ExercisesMode.Model.Code(e) =>
-                ExercisesMode.Model.Code({
-                  ...e,
-                  editors:
-                    CodeExercise.map(
-                      e.editors,
-                      compact_editor,
-                      compact_editor,
-                    ),
-                  cells:
-                    CodeExercise.map_stitched(
-                      (_, c) => CellEditor.Model.compact(c),
-                      e.cells,
-                    ),
-                })
-              | Derivation(dm) => Derivation(compact_drv(dm))
-              | Theorem(tm) =>
-                Theorem({
-                  ...tm,
-                  cells: {
-                    prelude: CellEditor.Model.compact(tm.cells.prelude),
-                    lemmas: CellEditor.Model.compact(tm.cells.lemmas),
-                    theorem: CellEditor.Model.compact(tm.cells.theorem),
-                  },
-                }),
-          ),
-      })
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
     };
   };
 };
@@ -515,6 +427,7 @@ module Update = {
 
   let update =
       (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+    let evaluating = Option.is_some(WorkerClient.latest_request^);
     let updated =
       update_model(
         ~globals,
@@ -524,7 +437,21 @@ module Update = {
         model,
       );
     Store.save_left(~from=model, updated.model);
-    updated;
+    /* Slide switches cancel the worker during update, before calculate
+       queues the next batch. Even choosing the same slide can cancel it.
+       Any pending cells kept in this mode must ask again when shown. */
+    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
+      let retry = (cell: CellEditor.Model.t) => {
+        ...cell,
+        result: EvalResult.Model.ask_again(cell.result),
+      };
+      {
+        ...updated,
+        model: Model.map_editors(~cell=retry, updated.model),
+      };
+    } else {
+      updated;
+    };
   };
 
   let calculate =

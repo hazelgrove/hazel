@@ -142,10 +142,8 @@ let clear_transient = (state: t): t => {
 /* Record an observation event AND advance the trace fold: this is the
  * minting path — SpanClose/Minted events land samples in `probes` via
  * ObsTrace.fold_step (shared with the batch `assemble`, pinned equal by
- * Test_ObsTraceShadow). Retaining `obs_trace` is opt-in (~record_trace=true):
- * SpanClose events pin un-elided environments, which otherwise grow without
- * bound during long or diverging evaluations and are discarded on completion. */
-let record_event = (~record_trace=false, state: t, ev: ObsTrace.event): t => {
+ * Test_ObsTraceShadow). */
+let record_event = (state: t, ev: ObsTrace.event): t => {
   let folded =
     ObsTrace.fold_step(
       {
@@ -156,7 +154,7 @@ let record_event = (~record_trace=false, state: t, ev: ObsTrace.event): t => {
     );
   {
     ...state,
-    obs_trace: record_trace ? [ev, ...state.obs_trace] : state.obs_trace,
+    obs_trace: [ev, ...state.obs_trace],
     probes: folded.probes,
     obs_opens: folded.opens,
   };
@@ -172,9 +170,6 @@ let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let update =
     (
-      ~record_trace=false,
-      ~allow_call_enter=_ => true,
-      ~take_sample_slot=_ => true,
       eval_info: EvalInfo.t,
       state: t,
       call_stack: CallStack.t,
@@ -225,13 +220,8 @@ let update =
            * for programs with many calls but no probes on them. */
           let state =
             switch (arg_opt) {
-            | Some(arg)
-                when
-                  Id.Map.mem(eval_info.targets, app_id)
-                  && !List.is_empty(state.obs_opens)
-                  && allow_call_enter(app_id) =>
+            | Some(arg) when Id.Map.mem(eval_info.targets, app_id) =>
               record_event(
-                ~record_trace,
                 state,
                 ObsTrace.CallEnter({
                   frame,
@@ -259,16 +249,11 @@ let update =
                 (
                   state: t,
                   sample_closure: (CallStack.t, int, int) => Sample.t,
-                ) => {
-                  let sample = sample_closure(call_stack, step, step);
-                  take_sample_slot(sample.syntax_id)
-                    ? record_event(
-                        ~record_trace,
-                        state,
-                        ObsTrace.Minted(sample),
-                      )
-                    : state;
-                },
+                ) =>
+                  record_event(
+                    state,
+                    ObsTrace.Minted(sample_closure(call_stack, step, step)),
+                  ),
               ~init=state,
               sample_closures,
             );
@@ -281,26 +266,18 @@ let update =
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;
-          let syntax_id = DHExp.rep_id(init);
-          if (take_sample_slot(syntax_id)) {
-            let sample =
-              Sample.mk(
-                ~origin=Sample.Print,
-                ~step_start=step,
-                ~step_end=step,
-                syntax_id,
-                value,
-                env,
-                call_stack,
-                Sample.empty_capture_spec,
-              );
-            (
+          let sample =
+            Sample.mk(
+              ~origin=Sample.Print,
+              ~step_start=step,
+              ~step_end=step,
+              DHExp.rep_id(init),
+              value,
+              env,
               call_stack,
-              record_event(~record_trace, state, ObsTrace.Minted(sample)),
+              Sample.empty_capture_spec,
             );
-          } else {
-            (call_stack, state);
-          };
+          (call_stack, record_event(state, ObsTrace.Minted(sample)));
         | RecordTheorem(id, name, env, goal) => (
             call_stack,
             add_theorem(state, id, name, env, goal),

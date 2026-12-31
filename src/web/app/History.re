@@ -2,10 +2,49 @@ open Util;
 
 let capped_undo_stack_size = 250;
 
-/* Keep the most recent undo/redo entries warm (full derived caches, preserving
-   instant zero-recompute undo and phys_equal); compact older entries to keep
-   only their zippers (~20x smaller) and recompute on restore. */
-let warm_undo_entries = 8;
+/* An undo entry is a whole page model (its state) plus the focus to
+   restore. Restoring one rebuilds the state's syntax (marked stale) and
+   statics (missing), so entries drop them. The newest few keep their
+   evaluation results, so undoing recent edits doesn't re-evaluate; older
+   entries drop those too. */
+let entries_with_results = 8;
+
+let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
+  ...e,
+  syntax: Lazy.force(CodeWithStatics.Model.stale_syntax),
+};
+
+/* Dropping results keeps what is shown without being calculated again: test
+   results (EvalResult.Model.drop_results) and proof selections
+   (StepperBase.Stepper.drop_caches). */
+let slim_cell =
+    (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
+  editor: {
+    ...c.editor,
+    statics: Haz3lcore.CachedStatics.empty,
+    dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
+  },
+  result:
+    drop_results
+      ? EvalResult.Model.drop_results(c.result)
+      : EvalResult.Model.ask_again(c.result),
+};
+
+/* Slim every editor and cell in the page through one mode-agnostic pass.
+   Restoring an entry runs calculate on the active slide/exercise, which
+   rebuilds stale syntax and empty statics from the zippers; non-current
+   slides/exercises keep the placeholder until switched to, when their
+   switch action triggers calculate (and, for dormant scratchpads,
+   Persist.hydrate_current). */
+let slim = (~drop_results=false, m: Page.Model.t): Page.Model.t => {
+  ...m,
+  editors:
+    Editors.Model.map_editors(
+      ~editor=slim_editor,
+      ~cell=slim_cell(~drop_results),
+      m.editors,
+    ),
+};
 
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -39,66 +78,35 @@ module Model = {
   };
 };
 
+/* Push an entry onto an undo or redo stack. Pushing shifts every older entry
+   down one place, so the one that lands at index entries_with_results drops
+   its results; entries further down already have. The stack is then capped. */
+let push_entry =
+    (entry: Updated.t(Model.entry), stack: list(Updated.t(Model.entry)))
+    : list(Updated.t(Model.entry)) =>
+  [entry, ...stack]
+  |> List.filteri(~f=(i, _) => i < capped_undo_stack_size)
+  |> List.mapi(~f=(i, e: Updated.t(Model.entry)) =>
+       i == entries_with_results
+         ? {
+           ...e,
+           model: {
+             ...e.model,
+             state: slim(~drop_results=true, e.model.state),
+           },
+         }
+         : e
+     );
+
 module Update = {
   open Updated;
 
-  /* Clear any transient completion buffer captured on the undo/redo stack so
-     restoring a snapshot never resurrects a dismissed LLM suggestion or a
-     stale TyDi ghost. Leaves [state] physically unchanged when no buffer is
-     open so immediate undo preserves phys_equal. */
-  let clear_restored_buffer = (state: Model.state): Model.state =>
-    if (Haz3lcore.Selection.is_buffer(
-          Page.Update.get_editor(state).editor.state.zipper.selection,
-        )) {
-      switch (
-        Page.Update.update(
-          ~import_log=_ => (),
-          ~get_log_and=_ => (),
-          ~schedule_action=_ => (),
-          Globals(ActiveEditor(Buffer(Clear))),
-          state,
-        )
-      ) {
-      | exception (
-                    Haz3lcore.Action.Failure.Exception(_) |
-                    Updated.InvalidAction
-                  ) => state
-      | u => u.model
-      };
-    } else {
-      state;
-    };
-
-  let compact_entry = (x: Updated.t(Model.entry)): Updated.t(Model.entry) => {
-    ...x,
-    model: {
-      ...x.model,
-      state: {
-        ...x.model.state,
-        editors: Editors.Model.compact(x.model.state.editors),
-      },
-    },
-  };
-
-  /* Compact the entry crossing the warm window boundary in O(warm_undo_entries):
-     entries beyond that boundary were already compacted on earlier pushes. */
-  let compact_older =
-      (stack: list(Updated.t(Model.entry))): list(Updated.t(Model.entry)) => {
-    let rec go = (i, xs) =>
-      switch (xs) {
-      | [] => []
-      | [hd, ...tl] when i == warm_undo_entries => [
-          compact_entry(hd),
-          ...tl,
-        ]
-      | [hd, ...tl] => [hd, ...go(i + 1, tl)]
-      };
-    go(0, stack);
-  };
-
-  /* Undo and redo replace the page without Editors.Update.update. */
+  /* Undo and redo replace the page without Editors.Update.update. What the
+     worker still evaluates is of the page left, and would be shown on this
+     one. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
-    let state = clear_restored_buffer(state);
+    WorkerClient.cancel();
+    SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };
@@ -131,17 +139,17 @@ module Update = {
             current: restore(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack:
-              compact_older([
+              push_entry(
                 {
                   ...x,
                   model:
                     Model.{
-                      state: model.current,
+                      state: slim(model.current),
                       focus,
                     },
                 },
-                ...model.redo_stack,
-              ]),
+                model.redo_stack,
+              ),
           },
         };
       }
@@ -157,17 +165,17 @@ module Update = {
           model: {
             current: restore(~from=model.current, x.model.state),
             undo_stack:
-              compact_older([
+              push_entry(
                 {
                   ...x,
                   model:
                     Model.{
-                      state: model.current,
+                      state: slim(model.current),
                       focus,
                     },
                 },
-                ...model.undo_stack,
-              ]),
+                model.undo_stack,
+              ),
             redo_stack: rest,
           },
         };
@@ -203,24 +211,18 @@ module Update = {
           model.current,
         );
       if (current.historic) {
-        let new_stack =
-          compact_older([
+        let undo_stack =
+          push_entry(
             {
               ...current,
               model:
                 Model.{
-                  state: model.current,
+                  state: slim(model.current),
                   focus,
                 },
             },
-            ...model.undo_stack,
-          ]);
-        let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
+            model.undo_stack,
+          );
         {
           ...current,
           model: {

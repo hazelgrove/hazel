@@ -176,8 +176,8 @@ module Settings = {
       }
     };
 
-  let offset: MemoUtil.Lru.t(Id.t, int) =
-    MemoUtil.Lru.create(~bound=512, (module Id.Key));
+  let offset: BoundedMemo.Lru.t(Id.t, int) =
+    BoundedMemo.Lru.create(~bound=512, (module Id.Key));
 
   let s = ref(init);
   let version = ref(0);
@@ -197,7 +197,7 @@ module Settings = {
   };
 
   let reset_mode = () => {
-    MemoUtil.Lru.clear(offset);
+    BoundedMemo.Lru.clear(offset);
     s := init;
     sticky := false;
     version := version^ + 1;
@@ -240,7 +240,7 @@ type probe_ctx = {
 
 module WindowState = {
   let get_offset = (k: Id.t): int =>
-    switch (MemoUtil.Lru.find(offset, k)) {
+    switch (BoundedMemo.Lru.find(offset, k)) {
     | Some(v) => v
     | None => 0
     };
@@ -249,12 +249,12 @@ module WindowState = {
    * probe ever rendered. */
   let set_offset = (k: Id.t, v: int) =>
     if (v == 0) {
-      MemoUtil.Lru.remove(offset, k);
+      BoundedMemo.Lru.remove(offset, k);
     } else {
-      MemoUtil.Lru.set(offset, ~key=k, ~data=v);
+      BoundedMemo.Lru.set(offset, ~key=k, ~data=v);
     };
 
-  let size = () => MemoUtil.Lru.length(offset);
+  let size = () => BoundedMemo.Lru.length(offset);
 
   let reform =
       (
@@ -278,26 +278,29 @@ module WindowState = {
 };
 
 module SampleLength = {
-  let lengths: MemoUtil.Lru.t(int, int) =
-    MemoUtil.Lru.create(~bound=1024, (module Int));
+  let lengths: BoundedMemo.Lru.t(int, int) =
+    BoundedMemo.Lru.create(~bound=1024, (module Int));
 
   let reset = () => {
-    MemoUtil.Lru.clear(lengths);
+    BoundedMemo.Lru.clear(lengths);
   };
 
-  let size = () => MemoUtil.Lru.length(lengths);
+  let size = () => BoundedMemo.Lru.length(lengths);
 
-  let find_opt = (id: int): option(int) => MemoUtil.Lru.find(lengths, id);
+  let find_opt = (id: int): option(int) =>
+    BoundedMemo.Lru.find(lengths, id);
 
   let is_explicit = (sample: Sample.t): bool =>
-    MemoUtil.Lru.mem(lengths, sample.id);
+    BoundedMemo.Lru.mem(lengths, sample.id);
 
   let get = (window: Sample.Window.mode, sample: Sample.t): int =>
-    MemoUtil.Lru.find(lengths, sample.id)
-    |> Option.value(~default=window == Single ? 150 : 12);
+    find_opt(sample.id) |> Option.value(~default=window == Single ? 150 : 12);
+
+  let drawer_width = (settings: settings, sample: Sample.t): int =>
+    find_opt(sample.id) |> Option.value(~default=settings.drawer.width);
 
   let set = (id: int, length: int): unit =>
-    MemoUtil.Lru.set(lengths, ~key=id, ~data=length);
+    BoundedMemo.Lru.set(lengths, ~key=id, ~data=length);
 };
 
 let select_samples =
@@ -371,9 +374,7 @@ module DrawerHeight = {
     |> Measured.total_rows;
 
   let sample_rows = (utility: utility, sample: Sample.t): int => {
-    let width =
-      SampleLength.find_opt(sample.id)
-      |> Option.value(~default=Settings.s^.drawer.width);
+    let width = SampleLength.drawer_width(Settings.s^, sample);
     row_count(pretty_seg_of_value(utility, ~width, sample.value));
   };
 
@@ -761,9 +762,7 @@ let value_view =
       let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
       (seg, [length_cls(length)]);
     | Block =>
-      let width =
-        SampleLength.find_opt(sample.id)
-        |> Option.value(~default=settings.drawer.width);
+      let width = SampleLength.drawer_width(settings, sample);
       (pretty_seg_of_value(utility, ~width, sample.value), []);
     };
 
@@ -2196,13 +2195,15 @@ let get_current = (~settings, info: info) => {
 module SteadyValues = {
   /* By probe, the values it had, the latest first: two sets, as two cells of
      an exercise may draw one probe, with values of their own. */
-  let last: MemoUtil.Lru.t(Id.t, list(list((int, Exp.t)))) =
-    MemoUtil.Lru.create(~bound=512, (module Id.Key));
+  let last: BoundedMemo.Lru.t(Id.t, list(list((int, Exp.t)))) =
+    BoundedMemo.Lru.create(~bound=512, (module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
-  /* As Equality.syntactic_with_annotations, whose traces of all annotations
-     took ten times as long as the rest on a large table. The forms of a table
-     are gone through here; anything else is left to the traces. */
+  let size = () => BoundedMemo.Lru.length(last);
+
+  /* As Equality.syntactic_with_annotations, which took ten times as long
+     for the annotations as for the rest on a large table. The forms of a table
+     are gone through here; anything else is left to it. */
   let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
     let all = (same, xs, ys) =>
       switch (List.for_all2(xs, ys, ~f=same)) {
@@ -2217,11 +2218,7 @@ module SteadyValues = {
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
-      | _ =>
-        IdTagged.equal_annotation_trace(
-          Exp.annotation_trace(a),
-          Exp.annotation_trace(b),
-        )
+      | _ => Equality.same_annotations(Exp(a), Exp(b))
       };
     below && IdTagged.same_annotation_entry(a, b);
   }
@@ -2230,10 +2227,7 @@ module SteadyValues = {
     switch (a, b) {
     | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
     | (Labeled(_, l, x), Labeled(_, m, y)) =>
-      IdTagged.equal_annotation_trace(
-        Equality.annotation_trace(Label(l)),
-        Equality.annotation_trace(Label(m)),
-      )
+      Equality.same_annotations(Label(l), Label(m))
       && same_annotations(x, y)
     | (Unlabeled(_), Labeled(_))
     | (Labeled(_), Unlabeled(_)) => false
@@ -2242,7 +2236,8 @@ module SteadyValues = {
     Equality.syntactic.exp(a, b) && same_annotations(a, b);
 
   let of_samples = (probe: Id.t, samples: list(Sample.t)): list(Sample.t) => {
-    let before = MemoUtil.Lru.find(last, probe) |> Option.value(~default=[]);
+    let before =
+      BoundedMemo.Lru.find(last, probe) |> Option.value(~default=[]);
     let samples =
       List.map(samples, ~f=(sample: Sample.t) =>
         {
@@ -2264,7 +2259,7 @@ module SteadyValues = {
         Int.equal(id, other_id) && phys_equal(value, other)
       );
     let others = List.filter(before, ~f=other => !same(values, other));
-    MemoUtil.Lru.set(
+    BoundedMemo.Lru.set(
       last,
       ~key=probe,
       ~data=[values, ...List.take(others, 1)],
