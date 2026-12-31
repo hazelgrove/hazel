@@ -9,12 +9,12 @@ let to_string = show;
 
 let join: (t, t) => t = (a, b) =>
   switch (a, b) {
-  | (Fail, _)
-  | (_, Fail) => Fail
-  | (Timeout, _)
-  | (_, Timeout) => Timeout
-  | (Indet, _)
-  | (_, Indet) => Indet
+  | (Fail, Pass | Indet | Timeout | Fail)
+  | (Pass | Indet | Timeout, Fail) => Fail
+  | (Timeout, Pass | Indet | Timeout)
+  | (Pass | Indet, Timeout) => Timeout
+  | (Indet, Pass | Indet)
+  | (Pass, Indet) => Indet
   | (Pass, Pass) => Pass
   };
 
