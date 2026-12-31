@@ -111,12 +111,77 @@ let partial_call = (fn, args, decision: ET.decision, links) => {
   };
 };
 
+/* A colored placeholder belongs to this template and names a linked term. */
+let template_links = (d: ET.doc, links) => {
+  let pieces = Segment.ids(d.form.syntactic_form);
+  List.for_all(d.colorings, ~f=((piece, target)) =>
+    List.mem(pieces, piece, ~equal=Id.equal) && Id.Map.mem(links, target)
+  );
+};
+
+/* Each multi-form group offers all of its forms from general to specific. */
+let menu_order = (d: ET.doc) =>
+  switch (d.group.forms) {
+  | [] => false
+  | [_] => List.is_empty(d.options)
+  | forms =>
+    List.equal(
+      Poly.equal,
+      List.rev_map(forms, ~f=(form: Web.ExplainThisForm.form) => form.id),
+      List.map(d.options, ~f=fst),
+    )
+    && List.for_all(d.options, ~f=((_, seg)) => !List.is_empty(seg))
+  };
+
+let choose_form = (group, selected) =>
+  Web.ExplainThisUpdate.set_update(
+    docs,
+    UpdateGroupSelection(group, selected),
+  ).
+    model;
+
+/* Each saved alternative explains the same term using the selected form. */
+let saved_form = (id, info, group, selected) => {
+  let docs = choose_form(group, selected);
+  let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
+  switch (decision) {
+  | Doc(d) =>
+    let links = fst(ET.color_map_of(~globals, decision));
+    Poly.equal(selected, d.form.id)
+    && has_answer(decision)
+    && actual_targets(Info.any_of(info), links)
+    && template_links(d, links);
+  | _ => false
+  };
+};
+
 let explained = QuickAndSlow.aim(~minimum=1000, "map entries");
 let equals = QuickAndSlow.aim(~minimum=1, "entry equals signs");
 let folds = QuickAndSlow.aim(~minimum=1, "folded types");
 let partial = QuickAndSlow.aim(~minimum=1, "partial calls");
+let choices = QuickAndSlow.aim(~minimum=1, "saved choices");
 let menus = QuickAndSlow.aim(~minimum=1, "specificity menus");
 let booleans = QuickAndSlow.aim(~minimum=1, "Boolean literals");
+
+let check_forms = (require, id, info, decision: ET.decision, links) => {
+  switch (decision) {
+  | Doc(d) =>
+    if (!List.is_empty(d.options)) {
+      QuickAndSlow.reach(menus);
+    };
+    require("default_form", default_form(d));
+    require("template_links", template_links(d, links));
+    require("menu_order", menu_order(d));
+    List.iter(
+      d.options,
+      ~f=((selected, _)) => {
+        QuickAndSlow.reach(choices);
+        require("saved_form", saved_form(id, info, d.group.id, selected));
+      },
+    );
+  | _ => ()
+  };
+};
 
 let at_tile = (~key as id, ~data as info) => {
   QuickAndSlow.reach(explained);
@@ -150,21 +215,14 @@ let at_tile = (~key as id, ~data as info) => {
     }
   | None => ()
   };
-  switch (decision) {
-  | Doc(d) =>
-    if (!List.is_empty(d.options)) {
-      QuickAndSlow.reach(menus);
-    };
-    require("default_form", default_form(d));
-  | _ => ()
-  };
+  check_forms(require, id, info, decision, links);
 };
 
 let explanations =
   QuickAndSlow.law(
     ~quick=8,
     ~count=1000,
-    ~aims=[explained, equals, partial, folds, menus, booleans],
+    ~aims=[explained, equals, partial, folds, menus, choices, booleans],
     "ExplainThis answers at each tile and links to the indicated term",
     QCheck_Util.(
       arb_exp(~minimal_idents=true, 12)
@@ -277,15 +335,7 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
   | Some(d) =>
     d.group.forms
     |> List.filter_map(~f=(form: Web.ExplainThisForm.form) => {
-         let docs': Web.ExplainThisModel.t = {
-           ...Web.ExplainThisModel.init,
-           groups: [
-             {
-               group: d.group.id,
-               selected: form.id,
-             },
-           ],
-         };
+         let docs' = choose_form(d.group.id, form.id);
          doc_of(~docs=docs', info);
        })
   };
