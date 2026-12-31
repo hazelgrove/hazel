@@ -209,6 +209,301 @@ let recovery = () => {
   check(bool, "remove discards tail", true, Option.is_none(update(RemoveStep, opened).next_step));
 };
 
+/* Arithmetic for the property tests, with operands that fail for some values
+   of the variables (division, `f`) and one that never has a value (`loop`). */
+module Arith = {
+  type arith =
+    | Var(string)
+    | Lit(int)
+    | Neg(arith)
+    | Add(arith, arith)
+    | Sub(arith, arith)
+    | Mul(arith, arith)
+    | Square(arith)
+    | Div(arith, arith)
+    | F(arith)
+    | Loop(arith);
+
+  let vars = ["a", "b", "i"];
+
+  let rec show =
+    fun
+    | Var(x) => x
+    | Lit(n) => string_of_int(n)
+    | Neg(e) => "(-" ++ show(e) ++ ")"
+    | Add(l, r) => binary(l, "+", r)
+    | Sub(l, r) => binary(l, "-", r)
+    | Mul(l, r) => binary(l, "*", r)
+    | Square(e) => "(" ++ show(e) ++ " ** 2)"
+    | Div(l, r) => binary(l, "/", r)
+    | F(e) => "f(" ++ show(e) ++ ")"
+    | Loop(e) => "loop(" ++ show(e) ++ ")"
+  and binary = (l, op, r) => "(" ++ show(l) ++ op ++ show(r) ++ ")";
+
+  open QCheck.Gen;
+
+  let leaf =
+    oneof([
+      map(x => Var(x), oneof_list(vars)),
+      map(n => Lit(n), int_range(0, 3)),
+    ]);
+
+  let rec gen = (~nat, size) =>
+    if (size <= 1) {
+      leaf;
+    } else {
+      let sub = gen(~nat, size / 2);
+      let signed = nat ? [] : [
+        (1, map(e => Neg(e), sub)),
+        (2, map2((l, r) => Sub(l, r), sub, sub)),
+      ];
+      oneof_weighted(signed @ [
+        (3, map2((l, r) => Add(l, r), sub, sub)),
+
+        (3, map2((l, r) => Mul(l, r), sub, sub)),
+        (1, map(e => Square(e), sub)),
+        (2, map2((l, r) => Div(l, r), sub, sub)),
+        (1, map(e => F(e), sub)),
+        (1, map(e => Loop(e), leaf)),
+      ]);
+    };
+
+  /* The laws of a commutative ring that keep every operand, so that they
+     hold also where an operand has no value. */
+  let sound = (e: arith): list(arith) =>
+    [
+      Add(e, Lit(0)),
+      Mul(Lit(1), e),
+      Neg(Neg(e)),
+      Add(e, Mul(Lit(0), Var("a"))),
+    ]
+    @ (
+      switch (e) {
+      | Add(l, r) => [Add(r, l), Sub(l, Neg(r)), Sub(r, Neg(l))]
+      | Sub(l, r) => [Add(l, Neg(r)), Neg(Sub(r, l))]
+      | Mul(Add(x, y), r) => [
+          Mul(r, Add(x, y)),
+          Add(Mul(x, r), Mul(y, r)),
+        ]
+      | Mul(l, r) => [Mul(r, l), Neg(Mul(Neg(l), r))]
+      | Square(Add(x, y)) => [
+          Add(Square(x), Add(Mul(Lit(2), Mul(x, y)), Square(y))),
+        ]
+      | Square(x) => [Mul(x, x)]
+      | Neg(Add(x, y)) => [Sub(Neg(x), y)]
+      | Neg(x) => [Mul(x, Neg(Lit(1))), Sub(Lit(0), x)]
+      | Var(_)
+      | Lit(_)
+      | Div(_)
+      | F(_)
+      | Loop(_) => []
+      }
+    );
+
+  /* Laws of the real or complex numbers, or that forget an operand. Some of
+     what they give is right all the same. */
+  let tempting = (e: arith): list(arith) =>
+    [
+      Add(e, Sub(F(e), F(e))),
+      Add(e, Mul(Lit(0), Div(Lit(1), e))),
+      Div(e, Lit(1)),
+    ]
+    @ (
+      switch (e) {
+      | Mul(Div(x, y), z) => [Div(Mul(x, z), y), x]
+      | Mul(Var("i"), Var("i")) => [Neg(Lit(1))]
+      | Mul(l, _) => [Mul(l, Lit(0)), Lit(0)]
+      | Div(Mul(x, _), _) => [x]
+      | Div(l, r) => [Mul(Div(l, r), Div(r, r)), Lit(1), Div(r, l)]
+      | F(Add(x, y)) => [Add(F(x), F(y))]
+      | Sub(_) => [Lit(0)]
+      | F(x)
+      | Loop(x)
+      | Neg(x) => [x]
+      | Square(_) => [Neg(Lit(1)), Lit(0)]
+      | Add(l, _) => [l]
+      | Var(_)
+      | Lit(_) => []
+      }
+    );
+
+  /* `e` with laws applied at random places. The arguments of an opaque
+     operand are left alone, as it is equal only to itself. */
+  let rec rewrite = (~laws, e: arith): QCheck.Gen.t(arith) => {
+    let go = rewrite(~laws);
+    let* e =
+      switch (e) {
+      | Neg(x) => map(x => Neg(x), go(x))
+      | Square(x) => map(x => Square(x), go(x))
+      | Add(l, r) => map2((l, r) => Add(l, r), go(l), go(r))
+      | Sub(l, r) => map2((l, r) => Sub(l, r), go(l), go(r))
+      | Mul(l, r) => map2((l, r) => Mul(l, r), go(l), go(r))
+      | Var(_)
+      | Lit(_)
+      | Div(_)
+      | F(_)
+      | Loop(_) => return(e)
+      };
+    switch (laws(e)) {
+    | [] => return(e)
+    | rewritten =>
+      oneof_weighted([(2, return(e)), (1, oneof_list(rewritten))])
+    };
+  };
+
+
+  /* Try cancellation itself often, including across a small divisor and
+     across a product by zero. Random trees rarely line up this closely. */
+
+  let candidate = e => {
+    let x = Var("a");
+    let y = Var("b");
+    oneof_weighted([
+      (5, map(r => (e, r), rewrite(~laws=p => sound(p) @ tempting(p), e))),
+      (2, map(r => (e, r), rewrite(~laws=sound, e))),
+      (1, return((Mul(Div(x, y), y), x))),
+      (1, return((x, Add(x, Mul(Lit(0), Div(Lit(1), y)))))),
+      (1, return((Mul(Var("i"), Var("i")), Neg(Lit(1))))),
+    ]);
+  };
+
+  let pairs = (~nat, make_pair) =>
+    QCheck.make(
+      ~print=((l, r)) => show(l) ++ " to " ++ show(r),
+      {
+        let* size = int_range(2, 12);
+        let* e = gen(~nat, size);
+        make_pair(e);
+      },
+    );
+};
+
+/* The context of theorems about three variables of the given type, with the
+   operands of Arith defined. Made once, as making it evaluates a program. */
+let arith_ctx = (typ: string): Lazy.t(SemanticCtx.t) =>
+  lazy({
+    let program =
+      "use Int in "
+      ++ defs
+      ++ "theorem t = "
+      ++ (
+        List.map(Arith.vars, ~f=x => "forall " ++ x ++ " : Int -> ")
+        |> String.concat
+      )
+      ++ "a == a in t";
+    theorem_of(
+      String.substr_replace_all(program, ~pattern="Int", ~with_=typ),
+    ).
+      ctx;
+  });
+
+/* Whether `lhs` may be replaced by `rhs`, and the two sides. */
+let check_arith = (ctx, (lhs, rhs)) => {
+  let ctx = Lazy.force(ctx);
+  let (from_, to_) = (
+    typed_in(ctx, Arith.show(lhs)),
+    typed_in(ctx, Arith.show(rhs)),
+  );
+  let goal = Exp.fresh(BinOp(Poly(Equals), from_, to_));
+  let is_accepted =
+    switch (Web.RewriteChecker.check_rewrite(~ctx, ~goal, ~from_, ~to_)) {
+    | Valid => true
+    | Refused(_) => false
+    };
+  (is_accepted, from_, to_);
+};
+
+
+[@deriving show({with_path:false})]
+type outcome =
+  | Number(Atom.t)
+  | Stuck
+  | StepLimit;
+
+let equal_outcome = (l,r) => switch (l,r) {
+| (Number(x), Number(y)) => Atom.equal(x,y)
+| (Stuck, Stuck) | (StepLimit, StepLimit) => true
+| (Number(_) | Stuck | StepLimit, _) => false
+};
+
+/* The evaluator used by hazel run. A loop reaching the limit is distinct
+   from a completed expression with no number (for example, 1 / 0). */
+let outcome = (env, e) =>
+  switch (Evaluator.evaluate_and_limit(~env, ~step_limit=1000, e)) {
+  | StepLimitExceeded => StepLimit
+  | LimitedCompleted((result, _)) =>
+    switch (Exp.term_of(Exp.strip_wrappers(result))) {
+    | Atom(a) => Number(a)
+    /* A numeric result in any other form is stuck. */
+    | _ => Stuck
+    }
+  };
+
+let assignments = {
+  open QCheck.Gen;
+  let number = oneof_weighted([
+    (4, int_range(-3, 3)),
+    (1, oneof_list([Int.min_value, Int.max_value, 46341])),
+    (1, int),
+  ]);
+  QCheck.make(~print=QCheck.Print.(list(list(int))), list_size(return(9),
+    list_size(return(List.length(Arith.vars)), number)));
+};
+
+let environments = (atom, samples) =>
+  [[3,2,0], [-3,0,-1], [Int.max_value,-2,Int.min_value], ...samples]
+  |> List.map(~f=ns =>
+       Environment.add_bindings(Builtins.env_init,
+         List.map2_exn(Arith.vars, ns, ~f=(x, n) => (x, Exp.fresh(Atom(atom(n))))))
+     );
+
+/* An accepted rewrite has the same numeric result, or fails alike, for
+   every assignment to its free variables. */
+let accepted_is_equal = (accepted, l, r, envs) =>
+  !accepted || List.for_all(envs, ~f=env => {
+    let a = outcome(env, l);
+    let b = outcome(env, r);
+    equal_outcome(a,b) || QCheck.Test.fail_reportf("accepted_is_equal: %s vs %s", show_outcome(a), show_outcome(b));
+  });
+
+let soundness = (mode, atom: int => Atom.t) => {
+  let ctx = arith_ctx(mode);
+  let accepted = QuickAndSlow.aim(~minimum=30, "accepted");
+  let changed = QuickAndSlow.aim(~minimum=5, "accepted changes");
+  let refused = QuickAndSlow.aim(~minimum=30, "refused");
+  QuickAndSlow.law(
+    ~quick=8, ~count=150, ~parts=2, ~aims=[accepted, changed, refused],
+    mode ++ " algebra preserves evaluation",
+    QCheck.pair(Arith.pairs(~nat=String.equal(mode,"Nat"), Arith.candidate), assignments),
+    ((pair, samples)) => {
+      let (ok, l, r) = check_arith(ctx, pair);
+      QuickAndSlow.reach(ok ? accepted : refused);
+      if (ok && !Exp.fast_equal(l,r)) {QuickAndSlow.reach(changed)};
+      accepted_is_equal(ok, l, r, environments(atom, samples));
+    },
+  );
+};
+
+/* Rearranging a polynomial without dropping a partial operand is accepted. */
+let rearranged_is_accepted = (ctx, pair) => {
+  let (accepted, _, _) = check_arith(ctx, pair);
+  accepted;
+};
+
+let rearrangements = QuickAndSlow.law(
+  ~quick=5, ~parts=3,
+  ~count=150,
+  "Int algebra accepts rearranged polynomials",
+  Arith.pairs(~nat=false, e => QCheck.Gen.map(r => (e,r), Arith.rewrite(~laws=Arith.sound, e))),
+  rearranged_is_accepted(arith_ctx("Int")),
+);
+
+let laws =
+  rearrangements
+  @ soundness("Int", n => Int(Bigint.of_int(n)))
+  @ soundness("SInt", n => SInt(n))
+  @ soundness("Nat", n => Nat(Bigint.abs(Bigint.of_int(n))));
+
 let tests = (
   "AlgebraCheck",
   [
@@ -444,5 +739,5 @@ let tests = (
         check_reason("a + a", "3 * a", Refused(NotEqual));
       },
     ),
-  ],
+  ] @ laws,
 );
