@@ -25,8 +25,7 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
-let run_agent_action = (code: string, a: Action.Structural.t) => {
-  let z = mk_zipper(code);
+let run_agent_action_on = (z: Zipper.t, a: Action.Structural.t) => {
   Perform.go(
     ~settings=CoreSettings.on,
     ~statics=CachedStatics.empty,
@@ -39,6 +38,8 @@ let run_agent_action = (code: string, a: Action.Structural.t) => {
     },
   );
 };
+
+let run_agent_action = code => run_agent_action_on(mk_zipper(code));
 
 /** Runs a no-path insert_before / insert_after (the InsertAtProgramBoundary
     action). Before → prepend at program start; After → append at program end. */
@@ -6107,7 +6108,288 @@ let module_member_tests = (
   ],
 );
 
+module RenameLaw = {
+  type edit = {
+    id: Id.t,
+    path: string,
+    name: string,
+    pattern: string,
+    by: string,
+    replacement: string,
+    fresh: bool,
+  };
+
+  let nodes = z =>
+    HighLevelNodeMap.build(z, mk_statics(z))
+    |> Option.value(~default=Id.Map.empty);
+
+  /* Number repeated paths using the order seen by the tool. */
+  let path_to = (nodes, id) => {
+    let node = HighLevelNodeMap.find(nodes, id);
+    let base =
+      List.map(node.path, ~f=HighLevelNodeMap.id_to_name(nodes))
+      |> String.concat(~sep="/");
+    let rec numbered = n => {
+      let path = base ++ "#" ++ Int.to_string(n);
+      switch (HighLevelNodeMap.path_to_id_opt(nodes, path)) {
+      | Some(other) when !Id.equal(other, id) => numbered(n + 1)
+      | Some(_) => path
+      | None => QCheck.Test.fail_report("no path to " ++ path)
+      };
+    };
+    numbered(1);
+  };
+
+  /* Programs.gen_tuple_pattern can put the annotation after both
+     names. Swap the names when they are written together. */
+  let swap = name =>
+    switch (
+      String.split_on_chars(name, ~on=['(', ')', ',', ' '])
+      |> List.filter(~f=s => !String.is_empty(s))
+    ) {
+    | [x, y]
+        when
+          Token.is_var(x)
+          && Token.is_var(y)
+          && String.equal(name, "(" ++ x ++ ", " ++ y ++ ")") =>
+      Some("(" ++ y ++ ", " ++ x ++ ")")
+    | _ => None
+    };
+
+  /* Change a leading name without changing its parameters or annotation.
+     For exports only draw fresh names so the inverse is unambiguous. */
+  let proposal = (nodes, collide, (id, node)) => {
+    let name = HighLevelNodeMap.id_to_name(nodes, id);
+    let member = CompositionGo.Local.Utils.is_module_member(node);
+    if (Token.is_var(name) || Token.is_ctr(name)) {
+      let upper = Char.is_uppercase(name.[0]);
+      let quoted = String.is_prefix(name, ~prefix="$");
+      let fresh = !collide || member || quoted;
+      let by =
+        if (quoted) {
+          "$renamed";
+        } else if (upper) {
+          fresh ? "Renamed" : "M";
+        } else {
+          fresh ? "renamed" : "x";
+        };
+      Some((name, by, fresh));
+    } else if (collide && !member) {
+      Option.map(swap(name), ~f=by => (name, by, false));
+    } else {
+      None;
+    };
+  };
+
+  let choose = (z, index, collide) => {
+    let ns = nodes(z);
+    let available =
+      Id.Map.to_alist(ns)
+      |> List.filter_map(~f=((id, node) as candidate) =>
+           Option.map(proposal(ns, collide, candidate), ~f=names =>
+             (id, node, names)
+           )
+         );
+    if (List.is_empty(available)) {
+      QCheck.assume_fail();
+    };
+    let (id, node, (name, by, fresh)) =
+      List.nth_exn(available, index mod List.length(available));
+    QCheck.assume(!String.equal(name, by));
+    let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
+    let seg =
+      CompositionGo.Local.segment_of_term(
+        z,
+        Some(pat),
+        CachedSyntax.init(z),
+      )
+      |> Option.value_exn;
+    let pattern = Printer.of_segment(~holes="?", seg);
+    let rest =
+      String.chop_prefix(pattern, ~prefix=name)
+      |> Option.value_or_thunk(~default=QCheck.assume_fail);
+    {
+      id,
+      path: path_to(ns, id),
+      name,
+      pattern,
+      by,
+      replacement: by ++ rest,
+      fresh,
+    };
+  };
+
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+
+  let observe = z => {
+    let exp = term(z);
+    let (map, elab) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        exp,
+      );
+    let ty =
+      (Statics.Map.lookup_exp(Exp.rep_id(exp), map) |> Option.value_exn).
+        syn_ty;
+    let result =
+      switch (
+        Evaluator.evaluate_and_limit(
+          ~step_limit=20000,
+          ~env=Builtins.env_init,
+          elab,
+        )
+      ) {
+      | StepLimitExceeded =>
+        QCheck.Test.fail_report("evaluation exceeded the step limit")
+      | LimitedCompleted((value, _)) => value
+      };
+    (result, ty, ErrorPrint.all(map));
+  };
+
+  let same = (property, a, b) =>
+    String.equal(a, b)
+    || QCheck.Test.fail_reportf("%s\nbefore: %s\nafter: %s", property, a, b);
+
+  /* The evaluator returns the same value, up to a renamed export. */
+  let value_preserved = (undo, a, b) =>
+    Equality.semantic.exp(a, b)
+    || same(
+         "value",
+         QCheck_Util.show_core_exp(a),
+         undo(QCheck_Util.show_core_exp(b)),
+       );
+
+  /* The result type keeps its structure and names other than this one. */
+  let type_preserved = (undo, a, b) =>
+    Equality.semantic.typ(a, b)
+    || same(
+         "type",
+         QCheck_Util.show_core_typ(a),
+         undo(QCheck_Util.show_core_typ(b)),
+       );
+
+  /* Errors stay the same after restoring the fresh spelling. */
+  let errors_preserved = (undo, a, b) => {
+    let sorted = xs =>
+      List.sort(xs, ~compare=String.compare) |> String.concat(~sep="\n");
+    same("errors", sorted(a), sorted(List.map(b, ~f=undo)));
+  };
+
+  /* The chosen declaration has its new name. A fresh edit is reversible. */
+  let renamed = (edit, z, after, undo) => {
+    let ns = nodes(after);
+    let name = HighLevelNodeMap.id_to_name(ns, edit.id);
+    same("name", edit.by, name)
+    && (
+      !edit.fresh
+      || same(
+           "text",
+           QCheck_Util.show_core_exp(term(z)),
+           undo(QCheck_Util.show_core_exp(term(after))),
+         )
+      && (
+        switch (
+          run_agent_action_on(
+            after,
+            Update(Pattern, path_to(ns, edit.id), edit.pattern),
+          )
+        ) {
+        | Ok(back) =>
+          Equality.syntactic.exp(term(z), term(back))
+          || QCheck.Test.fail_report("rename back: " ++ render_zipper(back))
+        | Error(e) =>
+          QCheck.Test.fail_report("rename back: " ++ Action.Failure.show(e))
+        }
+      )
+    );
+  };
+
+  /* A fresh name can only be refused for a member of a module. */
+  let refused = (edit, e) =>
+    switch (e) {
+    | Action.Failure.Composition_action_failure(why)
+        when
+          String.is_prefix(why, ~prefix="Not ")
+          && (!edit.fresh || String.is_substring(why, ~substring="member")) =>
+      true
+    | _ =>
+      QCheck.Test.fail_report(
+        edit.path ++ " refused: " ++ Action.Failure.show(e),
+      )
+    };
+
+  let cases = options =>
+    QCheck.make(
+      ~print=
+        ((code, i, c)) =>
+          Printf.sprintf("%s\nchoice %d, try collision %b", code, i, c),
+      QCheck.Gen.triple(
+        Programs.gen(~one_result=true, options),
+        QCheck.Gen.int_range(0, 999),
+        QCheck.Gen.bool,
+      ),
+    );
+
+  /* Renaming a declaration preserves the program or explains the refusal. */
+  let keeps_meaning = ((code, index, collide)) => {
+    let z =
+      switch (
+        FastParse.of_text(
+          ~materialize=Triggers.invoked_projector,
+          ~root=Exp,
+          code,
+        )
+      ) {
+      | Some(seg) => Zipper.unzip(seg)
+      | None => mk_zipper(code)
+      };
+    let edit = choose(z, index, collide);
+    let undo =
+      edit.fresh
+        ? String.substr_replace_all(~pattern=edit.by, ~with_=edit.name)
+        : Fn.id;
+    switch (
+      run_agent_action_on(z, Update(Pattern, edit.path, edit.replacement))
+    ) {
+    | Error(e) => refused(edit, e)
+    | Ok(after) =>
+      let (v, t, errors) = observe(z);
+      let (v2, t2, errors2) = observe(after);
+      renamed(edit, z, after, undo)
+      && value_preserved(undo, v, v2)
+      && type_preserved(undo, t, t2)
+      && errors_preserved(undo, errors, errors2);
+    };
+  };
+
+  let tests = (
+    "AgentTools.RenameLaw",
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      ~parts=10,
+      ~slow_cases=
+        cases({
+          ...Programs.running,
+          shadows: true,
+          size: 2,
+        }),
+      "a rename keeps the value, type and errors or explains its refusal",
+      cases({
+        ...Programs.running,
+        shadows: true,
+        size: 1,
+        quantifiers: false,
+        quotations: false,
+      }),
+      keeps_meaning,
+    ),
+  );
+};
+
 let tests = [
+  RenameLaw.tests,
   whitespace_normalization_tests,
   paste_funnel_tests,
   edit_action_tests,
