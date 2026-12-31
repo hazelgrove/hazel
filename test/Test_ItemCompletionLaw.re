@@ -133,8 +133,7 @@ let same_parse = (~root, z) => {
   );
 };
 
-let after_key = (~root, z) => {
-  same_parse(~root, z);
+let completion_after_key = (~root, z) => {
   let source = MakeTerm.semantic_source(z);
   at_sort(~sort=root, source);
   /* Both callers ask for an expression preview even at other roots
@@ -147,6 +146,11 @@ let after_key = (~root, z) => {
   if (!Poly.equal(shown, source)) {
     at_sort(~sort=Exp, shown);
   };
+};
+
+let after_key = (~root, z) => {
+  same_parse(~root, z);
+  completion_after_key(~root, z);
 };
 
 let loaded = (~root, text) =>

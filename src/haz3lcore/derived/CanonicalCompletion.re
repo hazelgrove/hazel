@@ -3352,7 +3352,7 @@ let open_level = (~reserve_id, ~complete, ~sort, seg) => {
   };
 };
 
-let make_completer = (~on_read=() => (), ()) => {
+let make_completer = (~on_read=_ => (), ()) => {
   let cached = memoize();
   (~sort, seg) => {
     let reserve = reserve_ids(seg);
@@ -3369,7 +3369,7 @@ let make_completer = (~on_read=() => (), ()) => {
           ~last,
           item,
           ~read=() => {
-            on_read();
+            on_read(item);
             f(item);
           },
         );

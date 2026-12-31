@@ -60,9 +60,9 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 /* The virtual reading. Only committing a completion redeems owed spaces.
-   Each reader starts empty. [on_read] counts item cache misses in tests. */
+   Each reader starts empty. [on_read] sees each item read on a cache miss. */
 let make_completer:
-  (~on_read: unit => unit=?, unit, ~sort: Sort.t, Segment.t) =>
+  (~on_read: Segment.t => unit=?, unit, ~sort: Sort.t, Segment.t) =>
   completion_result;
 let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
 let derive_insertions:

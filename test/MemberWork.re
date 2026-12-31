@@ -20,7 +20,15 @@ let program = (shape, lines) => {
     "let f = fun z -> let table = [\n"
     ++ rows(",\n", (i, v) => "  (" ++ i ++ ", " ++ v ++ ")")
     ++ "\n] in table in f(1)"
-  | _ => failwith("expected members or table")
+  | "case" =>
+    "case x\n"
+    ++ rows("\n", (n, v) => "| " ++ n ++ " => (" ++ v ++ ", x)")
+    ++ "\nend"
+  | "local" =>
+    "let f=fun x ->\n"
+    ++ rows("\n", (n, v) => "let y" ++ n ++ "=(" ++ v ++ ",x) in")
+    ++ "\ny0 in f(2)"
+  | _ => failwith("expected members, table, case or local")
   };
 };
 

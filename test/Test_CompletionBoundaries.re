@@ -4,21 +4,38 @@ open Test_ItemCompletionLaw;
 
 /* A targeted edit must land. Compare every state, including the ones
    between the first and last characters of a deleted keyword. */
-let press = (~root, z, action) => {
+let press =
+    (
+      ~settings=Test_Editing.default_settings,
+      ~observe=after_key,
+      ~root,
+      z,
+      action,
+    ) => {
   let next =
     switch (
-      Test_Editing.perform_one(~root, ~statics=CachedStatics.empty, action, z)
+      Test_Editing.perform_one(
+        ~settings,
+        ~root,
+        ~statics=CachedStatics.empty,
+        action,
+        z,
+      )
     ) {
     | Ok(z) => z
-    | Error(Cant_move) => z
+    | Error(Cant_move) =>
+      switch (action) {
+      | Move(_) => z
+      | _ => fail("No change on " ++ Action.show(action))
+      }
     | Error(e) => fail(Action.Failure.show(e))
     };
-  after_key(~root, next);
+  observe(~root, next);
   next;
 };
 
-let move = (~root, z, point) => {
-  let at = press(~root, z, Move(Point(point, None)));
+let move = (~observe=after_key, ~root, z, point) => {
+  let at = press(~observe, ~root, z, Move(Point(point, None)));
   let actual = Zipper.Caret.point(CachedSyntax.init(at).measured, at);
   check(
     testable(Fmt.using(Util.Point.show, Fmt.string), Util.Point.equals),
@@ -136,9 +153,9 @@ let restored = marked =>
     },
   );
 
-let edited = (root, marked, keys) =>
+let edited = (~what="", root, marked, keys) =>
   test_case(
-    name(marked),
+    what ++ name(marked),
     `Quick,
     () => {
       let (z, point) = Test_TabDispatch.marked_point(~root, marked);
