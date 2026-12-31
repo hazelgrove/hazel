@@ -19,7 +19,7 @@ let labeled_example_2: example = {
   message: "Labels will be rearranged and inserted on tuple literals based on the type expectation.",
 };
 
-let lab = typ("x");
+let lab = label("x");
 let p = typ("p");
 
 let labeled_typs_coloring_ids =

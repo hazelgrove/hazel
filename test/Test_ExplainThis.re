@@ -2536,6 +2536,43 @@ let check_binder = (group: Web.ExplainThisForm.group) => {
   };
 };
 
+let label_placeholders = () => {
+  let id = Id.mk();
+  let form = (g: Web.ExplainThisForm.group) => List.hd_exn(g.forms);
+  let check = (position, seg) => {
+    let tile = List.nth_exn(Segment.tiles(seg), position);
+    Alcotest.(check(string))(
+      "label placeholder",
+      Sort.show(Label),
+      Sort.show(Tile.mold(tile).out),
+    );
+  };
+  List.iter(
+    [
+      Web.TupLabelExp.labeled_exps(~label_id=id, ~exp_id=id),
+      Web.TupLabelPat.labeled_pats(~label_id=id, ~pat_id=id),
+      Web.TupLabelTyp.labeled_typs(~label_id=id, ~typ_id=id),
+    ],
+    ~f=g =>
+    check(0, form(g).syntactic_form)
+  );
+  List.iter([Web.DotTyp.dot, Web.DotTyp.module_dot], ~f=g =>
+    check(2, form(g).syntactic_form)
+  );
+  let fn =
+    form(
+      Web.FunctionExp.functions_tuplabel(
+        ~label_id=id,
+        ~label_pat_id=id,
+        ~pat_id=id,
+        ~body_id=id,
+      ),
+    );
+  let binder = List.hd_exn(Segment.tiles(fn.syntactic_form));
+  check(0, snd(List.hd_exn(Tile.sorted_children(binder))));
+  check(0, snd(Option.value_exn(fn.expandable_id)));
+};
+
 let binder_sorts = () => {
   let id = Id.mk();
   check_binder(Web.ForallExp.forall(~pat_id=id, ~body_id=id));
@@ -2772,6 +2809,11 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    Alcotest.test_case(
+      "Label placeholders have label sort",
+      `Quick,
+      label_placeholders,
+    ),
     ...literal_laws
        @ form_integrity_cases
        @ [

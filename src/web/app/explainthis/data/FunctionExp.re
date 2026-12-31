@@ -448,7 +448,7 @@ let function_var_exp = (~pat_id: Id.t, ~body_id: Id.t, ~name: string): form => {
 
 let lp' = labeled_pat();
 let exp' = exp("e");
-let label = pat("x");
+let label = Example.label("x");
 let pat' = pat("y");
 let function_labeled_exp_coloring_ids =
     (~label_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): list((Id.t, Id.t)) => {
@@ -470,8 +470,7 @@ let function_labeled_exp =
   id: function_labeled_exp_id,
   syntactic_form: function_labeled_exp_form,
   colorings: function_labeled_exp_coloring_ids(~label_id, ~pat_id, ~body_id),
-  expandable_id:
-    Some((Piece.id(lp'), [pat("x"), labeled_pat(), pat("y")])),
+  expandable_id: Some((Piece.id(lp'), [label, lp', pat'])),
   explanation:
     sprintf(
       "A function with one *labeled argument*. Hazel can infer the [*label*](%s) when it is omitted. The field value must match the [*argument pattern*](%s). The [*body*](%s) can use the variables bound by that pattern.",
