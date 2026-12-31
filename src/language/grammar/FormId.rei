@@ -61,6 +61,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle
@@ -115,6 +116,7 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod

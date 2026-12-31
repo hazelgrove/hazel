@@ -5,9 +5,9 @@
    binding of the same written name is ever read for it, whatever is written
    above or around it.
 
-   A binder inside a type (`poly`, `rec`, `abs`) keeps the name it was written
-   with. Substituting under one, or reading it where that name is already
-   bound, renames it, as does a second copy of one binder inside the first. */
+   A binder inside a type (`poly`, `rec`, `abs`) can keep its written name
+   unless it shadows another binder. Capture-avoiding substitution and
+   reading inside an earlier copy of a binder can also rename it. */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;
@@ -22,10 +22,13 @@ let hash: t => int;
 let of_written: string => t;
 
 /* Where a binding is made: at a binder in the program, by its id, or in the
-   builtins. */
+   builtins. A PathRoot is a member of a module that has run, by its item's id:
+   the types of the items after it still have paths that start at it (`P.T`), but
+   it is no variable of their expressions, which have its value. */
 type site =
   | Builtin
-  | Binder(Id.t);
+  | Binder(Id.t)
+  | PathRoot(Id.t);
 
 /* The binding written as [x] at the site: a different variable from any made
    at another. */

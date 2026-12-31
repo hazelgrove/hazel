@@ -21,7 +21,7 @@ let single: Simple.t = {
     {
       sub_id: ModType1,
       term: mk_example("let m = {\ntype T = Int;\nlet x : T = 5\n} in m.x"),
-      message: "A module with a type alias T for Int, used to annotate the field x.",
+      message: "A module with a type alias T for Int, used to annotate the member x.",
     },
   ],
 };

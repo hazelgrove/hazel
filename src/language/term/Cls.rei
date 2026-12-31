@@ -1,4 +1,4 @@
-[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type t =
   | Drv(Drv.Any.cls)
   | Exp(Exp.cls)

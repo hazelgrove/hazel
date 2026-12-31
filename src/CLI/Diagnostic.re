@@ -43,9 +43,6 @@ let suffix_from_column = (line: string, start_col: int): string =>
 let warning_string = (item: Language.Warning.list_item): string =>
   switch (item) {
   | Pat(UnusedVar(name)) => "unused variable: " ++ name
-  | TPat(NonContractive(name)) => "type " ++ name ++ " is defined as itself"
-  | Typ(NonContractive(name)) =>
-    "recursive type rec " ++ name ++ " is defined as itself"
   };
 
 let location = (~path: string, { row, col }: Util.Point.t): string =>
