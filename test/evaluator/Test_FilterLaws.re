@@ -267,7 +267,47 @@ let places = (e: Exp.t): list(Exp.t) => {
     | Ap(_, { term: LivelitName(_), _ }, _) =>
       found := [e, ...found^];
       e;
-    | _ =>
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Asc(_)
+    | TypFun(_)
+    | Fun(_)
+    | Dot(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Undefined
+    | Atom(_)
+    | LabelLit(_)
+    | ListLit(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | Constructor(_)
+    | Module(_)
+    | ModuleExp(_)
+    | FilterAction(_)
+    | Wildcard(_) =>
       found := [e, ...found^];
       continue(e);
     };
