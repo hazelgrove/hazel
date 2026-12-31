@@ -14,7 +14,7 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_exercise =
     | PCode(CodeExerciseMode.Model.persistent)
-    | PDerivation(DerivationExerciseMode.Model.persistent)
+    | PDerivation(DerivationExerciseMode.Model.persistent_exercise)
     | PTheorem(TheoremExerciseMode.Model.persistent);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {

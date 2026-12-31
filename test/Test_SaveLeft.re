@@ -335,8 +335,9 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
+let spec_of = kind => List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  spec_of(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -412,36 +413,6 @@ let instructor_edits_survive_student_mode =
     )
   );
 
-/* Cells left as the exercise has them are left to the exercise. */
-let untouched_instructor_cells_are_not_stored =
-  with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
-    switch (
-      ExercisesMode.Model.exercise_of_spec(
-        ~settings=Language.CoreSettings.on,
-        ~instructor_mode=true,
-        spec,
-      )
-      |> ExercisesMode.Model.persist_exercise
-    ) {
-    | PCode({ editors, _ }) =>
-      check(
-        bool,
-        "only the cells a student can edit",
-        true,
-        List.for_all(editors, ~f=((pos, _)) =>
-          CodeExercise.is_editable(pos, ~instructor_mode=false)
-        ),
-      )
-    | PDerivation(_)
-    | PTheorem(_) => fail("not a code exercise")
-    };
-  });
-
-let spec_of = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
-
 /* The entry of an exercise that was opened and left, and after `edit`. */
 let entry_after = (~edit=[], kind): ExercisesMode.Model.persistent_exercise => {
   HazelDB.kv_clear();
@@ -458,6 +429,54 @@ let entry_after = (~edit=[], kind): ExercisesMode.Model.persistent_exercise => {
     ~instructor_mode=true,
   );
 };
+
+let entry =
+  testable(
+    ExercisesMode.Model.pp_persistent_exercise,
+    Poly.equal:
+                (
+                  ExercisesMode.Model.persistent_exercise,
+                  ExercisesMode.Model.persistent_exercise
+                ) =>
+                bool,
+  );
+
+/* What only an instructor can edit is in the entry only if it was edited. */
+let entries_hold_only_changes =
+  with_clean_store(() => {
+    let students = (e: ExercisesMode.Model.persistent_exercise) =>
+      switch (e) {
+      | PCode(e) => ExercisesMode.Model.PCode(CodeExercise.students_part(e))
+      | PDerivation(e) => PDerivation(DerivationExercise.students_part(e))
+      | PTheorem(_) => e
+      };
+    let untouched = entry_after(`Code);
+    check(entry, "opened and left", students(untouched), untouched);
+    switch (
+      entry_after(
+        `Code,
+        ~edit=[
+          Editors(Exercises(Exercise(Instructor(UpdatePrompt(mark))))),
+        ],
+      )
+    ) {
+    | PCode(e) as edited =>
+      check(option(string), "the prompt", Some(mark), e.prompt);
+      check(
+        entry,
+        "and just that",
+        students(edited),
+        PCode({
+          ...e,
+          prompt: None,
+        }),
+      );
+    | PDerivation(_)
+    | PTheorem(_) => fail("not a code exercise")
+    };
+    let untouched = entry_after(`Derivation);
+    check(entry, "a derivation", students(untouched), untouched);
+  });
 
 /* The student answers, then the course staff correct every instructor field.
    Give the whole corrected records so adding a field requires a case here.
@@ -1061,13 +1080,11 @@ module Law = {
     };
   let lesson_text = (m: TutorialMode.Model.t) =>
     Haz3lcore.PersistentZipper.to_string(m.editors.your_impl.state.zipper);
-  let exercise_text = (e: ExercisesMode.Model.persistent_exercise) =>
+  let exercise_text = (e: ExercisesMode.Model.exercise) =>
     switch (e) {
-    | PCode({ editors, _ }) =>
-      List.Assoc.find_exn(editors, CodeExercise.YourImpl, ~equal=Poly.equal).
-        backup_text
-    | PDerivation({ setup, _ }) => setup.backup_text
-    | PTheorem({ lemmas, _ }) => lemmas.editor.zipper.backup_text
+    | Code(m) => Haz3lcore.Editor.Model.to_string(m.editors.your_impl)
+    | Derivation(m) => Haz3lcore.Editor.Model.to_string(m.editors.setup)
+    | Theorem(m) => CellEditor.Model.to_string(m.cells.lemmas)
     };
 
   let load = place =>
@@ -1093,6 +1110,7 @@ module Law = {
         spec,
         ~instructor_mode=false,
       )
+      |> ExercisesMode.Model.unpersist_exercise(~settings, ~instructor_mode=false, spec)
       |> exercise_text;
     };
 
@@ -1121,7 +1139,7 @@ module Law = {
       )
     | Exercises(m) => (
         Exercise(m.current),
-        ExercisesMode.Model.(get_current(m) |> persist_exercise)
+        ExercisesMode.Model.get_current(m)
         |> exercise_text,
       )
     | Config(_) => fail("the law does not go to Configuration")
@@ -1609,8 +1627,8 @@ let tests = (
       instructor_edits_survive_student_mode,
     ),
     quick(
-      "untouched instructor cells are not stored",
-      untouched_instructor_cells_are_not_stored,
+      "entries hold only changes",
+      entries_hold_only_changes,
     ),
     quick(
       "Import All ends the undo history",

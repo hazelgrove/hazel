@@ -70,13 +70,17 @@ let changed = (~text, ~models, z) => {
   || !Poly.equal(current_models, Lazy.force(models));
 };
 
-/* Leave untouched instructor cells to the exercise so later changes to
-   the exercise are seen. Ignore caret, selection and transient probes. */
-let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
+let if_changed = (~equal, ~original, x) =>
+  equal(x, original) ? None : Some(x);
+
+let same_content = (original, zipper) => {
   let (text, models) = text_and_models(original);
-  changed(~text, ~models=lazy(models), zipper)
-    ? Some(persist(zipper)) : None;
+  !changed(~text, ~models=lazy(models), zipper);
 };
+
+/* Ignore caret, selection and transient probes. */
+let persist_changed = (~original, zipper) =>
+  if_changed(~equal=same_content, ~original, zipper) |> Option.map(~f=persist);
 
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as

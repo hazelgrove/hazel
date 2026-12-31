@@ -37,12 +37,17 @@ let score_of_percent_zero = () => {
   );
 };
 
+/* The submission of an exercise left as it is */
+let untouched = (spec: Web.DerivationExercise.spec) =>
+  Web.DerivationExercise.(
+    mapi(spec, pos => Editor.Model.mk(~root=root_of_pos(pos)))
+    |> persist(~spec)
+  );
+
 let drv_blank_grading = () => {
   let spec =
     Web.DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  let persistent: Web.DerivationExercise.persistent_state =
-    Web.DerivationExercise.map(spec, z => PersistentZipper.persist(z));
-  let report = Web.GradeExercise.grade_derivation(spec, persistent);
+  let report = Web.GradeExercise.grade_derivation(spec, untouched(spec));
   let (earned, max) = report.overall;
   check(
     float(0.01),
@@ -76,11 +81,28 @@ let drv_all_or_nothing = () => {
    slide's content drifts from being a valid proof, these tests will fail. */
 let check_drv_slide_full_credit =
     (~name: string, spec: Web.DerivationExercise.spec, ()) => {
-  let persistent: Web.DerivationExercise.persistent_state =
-    Web.DerivationExercise.map(spec, z => PersistentZipper.persist(z));
-  let report = Web.GradeExercise.grade_derivation(spec, persistent);
+  let report = Web.GradeExercise.grade_derivation(spec, untouched(spec));
   let max = float_of_int(spec.max_points);
   check(score, name ++ " gets full credit", (max, max), report.overall);
+};
+
+let instructor_rules = () => {
+  open Web.DerivationExercise;
+  let spec = blank_spec(~title="D", ~module_name="D");
+  let saved = mapi({...spec, rule_set: AL}, pos => Editor.Model.mk(~root=root_of_pos(pos))) |> persist(~spec);
+  let rules = testable(Language.RuleImage.pp_rule_set, Poly.equal);
+  check(rules, "local rule set", AL, unpersist(saved, ~spec).rule_set);
+  check(rules, "submission rule set", spec.rule_set, unpersist(students_part(saved), ~spec).rule_set);
+};
+
+/* A correct proof for a different goal cannot earn full credit. */
+let submitted_goal = () => {
+  open Web.DerivationExercise;
+  let proof = Web.Ex_Conjunction_Commutativity.exercise;
+  let spec = {...proof, trees: blank_spec(~title="D", ~module_name="D").trees};
+  let saved = mapi(proof, pos => Editor.Model.mk(~root=root_of_pos(pos))) |> persist(~spec);
+  let (earned, _) = Web.GradeExercise.grade_derivation(spec, saved).overall;
+  check(float(0.01), "the exercise sets the goal", 0., earned);
 };
 
 let documentation_drv_slide_full_credit_cases =
@@ -276,6 +298,8 @@ let tests = (
       `Quick,
       grading_boxes_have_distinct_ids,
     ),
+    test_case("keep local instructor rules", `Quick, instructor_rules),
+    test_case("ignore a submitted goal", `Quick, submitted_goal),
     test_case("score_of_percent full", `Quick, score_of_percent_full),
     test_case("score_of_percent half", `Quick, score_of_percent_half),
     test_case("score_of_percent zero", `Quick, score_of_percent_zero),

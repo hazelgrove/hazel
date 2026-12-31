@@ -51,13 +51,9 @@ let score_of_verified_tree =
 };
 
 let grade_derivation =
-    (
-      spec: DerivationExercise.spec,
-      persistent_state: DerivationExercise.persistent_state,
-    )
-    : report => {
+    (spec: DerivationExercise.spec, saved: DerivationExercise.Saved.t): report => {
   let zipper_spec: DerivationExercise.spec =
-    DerivationExercise.of_persistent(persistent_state);
+    DerivationExercise.unpersist(saved, ~spec);
   let editors: DerivationExercise.eds =
     DerivationExercise.mapi(zipper_spec, pos =>
       Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))

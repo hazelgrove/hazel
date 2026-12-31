@@ -5,6 +5,8 @@ type t = {
 };
 let to_string: Zipper.t => string;
 let persist: Zipper.t => t;
+let if_changed: (~equal: ('a, 'a) => bool, ~original: 'a, 'a) => option('a);
+let same_content: (Zipper.t, Zipper.t) => bool;
 /* `None` if text, manual and multi probes, and projector models still match `original`. */
 let persist_changed: (~original: Zipper.t, Zipper.t) => option(t);
 let of_text: string => t;
