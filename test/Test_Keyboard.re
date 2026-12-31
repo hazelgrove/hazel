@@ -120,6 +120,7 @@ let lines = [
 ];
 
 let erase_line = [
+  example("a¦bc", [key(~ctrl=true, PC, "Delete")], "a¦"),
   example("a¦bc", [key(~cmd=true, Mac, "Backspace")], "¦bc"),
   example("x+a¦bc", [key(~cmd=true, Mac, "Backspace")], "¦bc"),
   example("abc+\na¦bc", [key(~cmd=true, Mac, "Backspace")], "abc+\n¦bc"),
