@@ -1883,6 +1883,12 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         Errors(["W.Q.v: Expecting type Int but got inconsistent type L~.T"]),
       ),
       row(
+        "in a tuple that is a member, at the end of the module",
+        two
+        ++ "module W = { let p = ((module L : Counter = { type T = Int; let start = 1; let next(k) = k; let read(k) = k } in { module I = L; let v = L.start }), 1) } in (W.p : Bool)",
+        Errors(["W.p: ??"]),
+      ),
+      row(
         "no member is the first",
         two
         ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { let y = m.start } in 1",
