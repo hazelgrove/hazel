@@ -703,6 +703,7 @@ let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       Variant(
         name,
         {
+          ...ann,
           ids: ids @ ann.ids,
           secondary: to_variant_secondary(secondary),
         },
@@ -713,10 +714,7 @@ let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
     Variant(
       TyVar.written(ctr),
-      {
-        ids,
-        secondary: to_variant_secondary(secondary),
-      },
+      ConstructorMap.mk_variant_ann(~ids, ~secondary, ()),
       None,
     )
   | {
@@ -724,7 +722,8 @@ let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         TypParamAp(
           {
             term: Var(ctr),
-            annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
+            annotation:
+              { ids: ids_ctr, secondary: (inner_before, after_name), _ },
           },
           u,
         ),
@@ -776,6 +775,7 @@ let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         TyVar.written(ctr),
         {
           ids: ids_ctr @ ids_ap,
+          after_name,
           secondary: (inner_before, outer_after),
         },
         Some(closed_later(payload, incomplete)),
@@ -794,7 +794,7 @@ let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
               Typ({
                 term: Var(ctr),
                 annotation:
-                  { ids: ids_ctr, secondary: (inner_before, _), _ },
+                  { ids: ids_ctr, secondary: (inner_before, after_name), _ },
               }),
               Typ({
                 term: Parens(u),
@@ -814,6 +814,7 @@ let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       TyVar.written(ctr),
       {
         ids: ids_ctr @ [ap_id],
+        after_name,
         secondary: (inner_before, outer_after),
       },
       Some(closed_later(u, incomplete)),

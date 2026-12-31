@@ -5008,9 +5008,15 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
             Sort.Typ,
             c,
           );
+        let after_name =
+          switch (settings.secondary) {
+          | PreserveExact => secondary_to_segment(ann.after_name)
+          | AutoFormat => []
+          };
         wrap_variant_secondary(
           ann,
           constructor
+          @ after_name
           @ [
             mk_form(
               Ap,

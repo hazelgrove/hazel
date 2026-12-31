@@ -505,6 +505,17 @@ let sum_entries = (e: Language.Exp.t): list(string) =>
    constructor (it used to become a BadEntry, so statics reported
    VariantExpected and the constructor was unbound). */
 let folded_ctor_tests = [
+  test_case(
+    "comments before a constructor payload survive folding", `Quick, () =>
+    List.iter(["^^fold(A #note# (Int))", "^^fold(A) #note# (Int)"], ~f=entry =>
+      check(
+        string,
+        entry,
+        "type T = A #note# (Int) + B in ?",
+        reprint("type T = " ++ entry ++ " + B in ?"),
+      )
+    )
+  ),
   test_case("folded nullary ctor is a variant", `Quick, () =>
     check(
       list(string),
