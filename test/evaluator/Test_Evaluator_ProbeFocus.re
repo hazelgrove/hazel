@@ -197,19 +197,22 @@ let later = QuickAndSlow.aim(~minimum=15, "clicks beyond the first sample");
 
 /* The focus records the exact invocation clicked, even for equal values. */
 let clicked_sample = (sample: Sample.t, focus: Sample.Focus.t) => {
-  switch (focus.anchor) {
-  | Some({ probe_id, stack, opened })
-      when
-        Id.equal(probe_id, sample.syntax_id)
-        && CallStack.equal(stack, sample.call_stack)
-        && Poly.equal(opened, Some(sample.step_start))
-        && Poly.equal(
-             focus.step_range,
-             Some((sample.step_start, sample.step_end)),
-           ) =>
-    ()
-  | _ => fail("clicked_sample: the focus lost the clicked invocation")
-  };
+  check(
+    bool,
+    "clicked_sample: the anchor identifies the clicked invocation",
+    true,
+    Option.equal(
+      Sample.equal_span_ref,
+      Some(Sample.ref_of_sample(sample)),
+      focus.anchor,
+    ),
+  );
+  check(
+    option(pair(int, int)),
+    "clicked_sample: the range covers the clicked invocation",
+    Some((sample.step_start, sample.step_end)),
+    focus.step_range,
+  );
 };
 
 /* Take the steps, and check after each that only value probes choose the
@@ -611,6 +614,18 @@ let step_into_body = (ed, k, args) =>
 let repeated =
   QuickAndSlow.aim(~minimum=15, "programs with repeated arguments");
 
+/* The written calls determine what each probe must show, even after entry. */
+let nested_call = ((k, args) as input) => {
+  if (List.contains_dup(args, ~compare=Int.compare)) {
+    QuickAndSlow.reach(repeated);
+  };
+  let ed = load(~probe_all=true, call_program(input));
+  call_values(ed, k, args);
+  body_bindings(ed, k, args);
+  step_into_body(ed, k, args);
+  true;
+};
+
 let nested_call_law =
   QuickAndSlow.law(
     ~quick=3,
@@ -618,16 +633,7 @@ let nested_call_law =
     ~aims=[repeated],
     "each call shows its argument, result and bindings through Step Into",
     nested_calls,
-    ((k, args) as input) => {
-      if (List.contains_dup(args, ~compare=Int.compare)) {
-        QuickAndSlow.reach(repeated);
-      };
-      let ed = load(~probe_all=true, call_program(input));
-      call_values(ed, k, args);
-      body_bindings(ed, k, args);
-      step_into_body(ed, k, args);
-      true;
-    },
+    nested_call,
   );
 
 /* Pin f(2), then remove that probe while keeping x. */
@@ -713,7 +719,7 @@ let body_info = (ed, sample_focus, id) => {
    The body must keep showing the pinned invocation in both drawers. */
 let pinned_table =
   test_case(
-    "A pinned body shows the same call as text and as a table",
+    "A pinned body shows the same call as text and as a table (#3934)",
     `Quick,
     () => {
       open Haz3lcore;

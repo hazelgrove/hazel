@@ -10,15 +10,18 @@ let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
 
 let update_pinned_call =
     (z: Zipper.t, f: option(CallStack.t) => option(CallStack.t)) =>
-  update(z, sample_focus => {
-    let pinned_stack = f(sample_focus.pinned_stack);
-    {
-      ...sample_focus,
-      pinned_stack,
-      pinned_span:
-        Option.is_some(pinned_stack) ? sample_focus.pinned_span : None,
-    };
-  });
+  update(
+    z,
+    sample_focus => {
+      let pinned_stack = f(sample_focus.pinned_stack);
+      {
+        ...sample_focus,
+        pinned_stack,
+        pinned_span:
+          Option.is_some(pinned_stack) ? sample_focus.pinned_span : None,
+      };
+    },
+  );
 
 /* Sightline write side: updates the sightline on click/navigation.
  *
