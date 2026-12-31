@@ -3780,6 +3780,20 @@ let found_parse = [
             Var("x"),
             IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
           ),
+          Dot(
+            Var("x"),
+            DynamicErrorHole(
+              IndicationExp(TupleExp([EmptyHole])),
+              "DivideByZero",
+            ),
+          ),
+          Dot(
+            Var("x"),
+            DynamicErrorHole(
+              IndicationExp(Constructor("Y", None)),
+              "DivideByZero",
+            ),
+          ),
           TypAp(
             Var("x"),
             ProdProjection(TypVar("A"), IndicationTyp(TypVar("b"))),
