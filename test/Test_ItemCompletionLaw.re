@@ -116,6 +116,25 @@ let completed_term = (~root, z) => {
   MakeTerm.go_impl(~masks, seg).term;
 };
 
+/* The root and every record used by statics or the view agree,
+   including the ids and positions of children. */
+let check_records = (check, kept: MakeTerm.t, fresh: MakeTerm.t) => {
+  check("term", Poly.equal(kept.term, fresh.term));
+  check("terms by id", Id.Map.equal(Poly.equal, kept.terms, fresh.terms));
+  check(
+    "term positions and pieces",
+    Id.Map.equal(Poly.equal, kept.term_data, fresh.term_data),
+  );
+  check(
+    "projectors by id",
+    Id.Map.equal(Poly.equal, kept.projectors, fresh.projectors),
+  );
+  check(
+    "projector order",
+    Poly.equal(kept.projector_list, fresh.projector_list),
+  );
+};
+
 /* Reparse exactly the completed pieces that supplied the editor's
    hole ids. The complete pass above checks how they were obtained. */
 let same_parse = (~root, z) => {
@@ -137,20 +156,7 @@ let same_parse = (~root, z) => {
     "completed pieces",
     same_pieces(snapshot.source, result.completed_seg, snapshot.completed),
   );
-  check("term", Poly.equal(kept.term, fresh.term));
-  check("terms by id", Id.Map.equal(Poly.equal, kept.terms, fresh.terms));
-  check(
-    "term positions and pieces",
-    Id.Map.equal(Poly.equal, kept.term_data, fresh.term_data),
-  );
-  check(
-    "projectors by id",
-    Id.Map.equal(Poly.equal, kept.projectors, fresh.projectors),
-  );
-  check(
-    "projector order",
-    Poly.equal(kept.projector_list, fresh.projector_list),
-  );
+  check_records(check, kept, fresh);
 };
 
 let completion_after_key = (~root, z) => {

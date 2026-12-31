@@ -108,8 +108,23 @@ let same_picture =
     "current selection",
     List.equal(Id.equal, selection_ids, s.selection_ids),
   );
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go_impl(segment);
+  require(
+    "current missing shards",
+    Poly.equal(Segment.global_missing_shards(segment), s.missing_shards),
+  );
+  let fresh = MakeTerm.go_impl(segment);
+  Edit.check_records(
+    (field, same) => require("display " ++ field, same),
+    {
+      term: MakeTerm.go(segment).term,
+      terms: s.terms,
+      projectors: s.projectors,
+      projector_list: s.projector_list,
+      term_data: s.term_data,
+    },
+    fresh,
+  );
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = fresh;
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
@@ -145,27 +160,41 @@ let observe = (~root, z, prior, s: CachedSyntax.t) => {
   s;
 };
 
+/* Read the displayed pieces and the semantic source independently.
+   An unparsed buffer can occur in just the former. */
+let refresh = (~root, previous, z) => {
+  Edit.after_key(~root, z);
+  let (prior, fresh) =
+    switch (previous) {
+    | None => ([], CachedSyntax.init(z))
+    | Some(s: CachedSyntax.t) => (
+        Segment.ids(s.segment),
+        CachedSyntax.calculate(
+          ~show_implicit_quantifiers=false,
+          z,
+          Id.Map.empty,
+          Id.Map.empty,
+          CachedSyntax.mark_old(s),
+        ),
+      )
+    };
+  observe(~root, z, prior, fresh);
+};
+
+let follow = (~root, z, actions) =>
+  List.fold(
+    actions,
+    ~init=(z, refresh(~root, None, z)),
+    ~f=((z, syntax), a) => {
+      let next = Order.perform_at(~root, ~syntax, z, a);
+      (next, refresh(~root, Some(syntax), next));
+    },
+  );
+
 /* A key can leave an unfinished or unchanged program. Compare every prefix. */
 let sequence = ((root, text, actions)) => {
   let z = String.is_empty(text) ? Zipper.init() : Edit.loaded(~root, text);
-  ignore(
-    List.fold(
-      actions,
-      ~init=(z, observe(~root, z, [], CachedSyntax.init(z))),
-      ~f=((z, syntax), a) => {
-        let next = Order.perform_at(~root, ~syntax, z, a);
-        let fresh =
-          CachedSyntax.calculate(
-            ~show_implicit_quantifiers=false,
-            next,
-            Id.Map.empty,
-            Id.Map.empty,
-            CachedSyntax.mark_old(syntax),
-          );
-        (next, observe(~root, next, Segment.ids(syntax.segment), fresh));
-      },
-    ),
-  );
+  ignore(follow(~root, z, actions));
   true;
 };
 
@@ -771,6 +800,206 @@ let wrapped_delimiters =
     wrap,
   );
 
+/* Reuse the actual pieces on either side of a change of context,
+   including when that earlier context comes back. */
+let back_and_forth = (~root, first, next) => {
+  let read = (old, z) => Some(refresh(~root, old, z));
+  ignore(List.fold([first, next, first], ~init=None, ~f=read));
+};
+
+let pieces = (root, text) =>
+  Order.typed_zipper(~root, text)
+  |> Option.value_exn
+  |> MakeTerm.semantic_source;
+
+let first_member = () => {
+  let both = pieces(Mod, "let a = 1; let b = 2)");
+  let (_, tail) = List.split_while(both, ~f=p => !Piece.is_semi(p));
+  let last = List.tl_exn(tail);
+  require(
+    "one member left",
+    String.equal(String.strip(Order.print(last)), "let b = 2)"),
+  );
+  back_and_forth(~root=Mod, Zipper.unzip(both), Zipper.unzip(last));
+};
+
+let broken_body = () => {
+  let seg = pieces(Mod, "module M = { : }");
+  let prefix =
+    pieces(Mod, "let x = 1; 2")
+    |> List.group(~break=(p, _) => Segment.ends_item(p))
+    |> List.hd_exn;
+  let more =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ form: Compound(ModBody), children: [body], _ } as t) => [
+          Tile({
+            ...t,
+            children: [prefix @ body],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  require(
+    "new sibling in the body",
+    String.is_substring(Order.print(more), ~substring="let x = 1;"),
+  );
+  back_and_forth(~root=Mod, Zipper.unzip(seg), Zipper.unzip(more));
+};
+
+/* An unchanged last line becomes an internal line. Check the
+   trailing empty row and the text node that keeps it visible. */
+let last_row = () => {
+  let z = AtOnce.zipper_at(~root=Mod, "let a = 1;\nlet b = 2");
+  let s = CachedSyntax.init(z);
+  let (prefix, rest) =
+    List.split_while(s.segment, ~f=p => !Piece.is_linebreak(p));
+  let first = prefix @ [List.hd_exn(rest)];
+  /* A displayed fragment ending in a semicolon has no operand hole.
+     Only the editor loader would add it. Keep the fragment as is. */
+  let show = (previous, segment) => {
+    let draw =
+      draw_code({
+        ...s,
+        segment,
+      });
+    let m =
+      Measured.of_program_segment(
+        ~previous,
+        segment,
+        s.shape_map,
+        s.refractor_rows,
+      );
+    let cold = Measured.of_segment(segment, s.shape_map, s.refractor_rows);
+    check(Segment.ids(s.segment), segment, s.shape_map, s.refractor_rows, m);
+    let actual = flatten(draw(m));
+    require("last row", Poly.equal(actual, flatten(draw(cold))));
+    require(
+      "terminal line box",
+      Poly.equal(List.last(actual), Some(H.Text("\xe2\x80\x8b"))),
+    );
+    m;
+  };
+  ignore(List.fold([first, s.segment, first], ~init=s.measured, ~f=show));
+  back_and_forth(~root=Mod, Edit.loaded(~root=Mod, "let a = 1;\n"), z);
+};
+
+let source = () => {
+  let z = AtOnce.zipper("1");
+  let hint = [Piece.mk_secondary(Id.mk(), "#x#")];
+  let unparsed = {
+    ...z,
+    selection: Selection.mk_buffer(Unparsed, hint),
+  };
+  let selected = {
+    ...z,
+    selection: Selection.mk(hint),
+  };
+  require(
+    "the unparsed suggestion stays out of the reading",
+    Poly.equal(
+      MakeTerm.semantic_source(unparsed),
+      MakeTerm.semantic_source(z),
+    ),
+  );
+  require(
+    "the selection belongs to the reading",
+    !
+      Poly.equal(
+        MakeTerm.semantic_source(selected),
+        MakeTerm.semantic_source(z),
+      ),
+  );
+  back_and_forth(~root=Exp, unparsed, selected);
+  back_and_forth(~root=Exp, z, AtOnce.zipper("2"));
+};
+
+let member_projectors = () => {
+  let pair = "^^slider(1); ^^fold(2)";
+  List.iter(
+    [
+      (Sort.Mod, pair, 2),
+      (Exp, "module M = { " ++ pair ++ " } in M", 2),
+      (Mod, pair ++ "; ^^slider(3); ^^slider(4)", 4),
+    ],
+    ~f=((root, text, n)) => {
+      let s = refresh(~root, None, AtOnce.zipper_at(~root, text));
+      Alcotest.(
+        check(int, "several projectors", n, List.length(s.projector_list))
+      );
+    },
+  );
+};
+
+let member_lines = () =>
+  List.iter(
+    [Sort.Exp, Mod],
+    ~f=root => {
+      let close = Sort.equal(root, Mod) ? "};\nM.a" : "} in\nM.a";
+      let text =
+        "module M = {\n  let a = 1;\n  #note#\n\n  let d = 4 in\n  a + d\n"
+        ++ close;
+      ignore(refresh(~root, None, AtOnce.zipper_at(~root, text)));
+    },
+  );
+
+let different_root = () => {
+  List.iter(
+    ["1; 2", "x", "f(1\nlet y=2"],
+    ~f=text => {
+      let z = AtOnce.zipper(text);
+      let read = (old, root) => Some(refresh(~root, old, z));
+      ignore(List.fold([Sort.Exp, Mod, Exp], ~init=None, ~f=read));
+    },
+  );
+};
+
+/* Wrapping just the equals puts the shards of one let on different
+   levels. Check both readings and the drawing at every selection. */
+let wrapped_middle = () => {
+  let z = AtOnce.zipper("let x = 1 in 2");
+  let (after, _) =
+    follow(
+      ~root=Exp,
+      z,
+      [
+        Move(Point(Util.Point.mk(~row=0, ~col=9), None)),
+        Select(Resize(Line(Left))),
+        Select(Resize(Local(Right, ByToken))),
+        Insert("["),
+      ],
+    );
+  Alcotest.(
+    check(
+      string,
+      "wrapped equals",
+      "let[ x = 1] in 2",
+      Order.print(MakeTerm.semantic_source(after)),
+    )
+  );
+};
+
+let changes_of_context = {
+  open Alcotest;
+  let broken = (root, text) =>
+    test_case("a broken item in " ++ text, `Quick, () =>
+      ignore(refresh(~root, None, Zipper.unzip(pieces(root, text))))
+    );
+  [
+    test_case("a member becomes first", `Quick, first_member),
+    test_case("a module body absorbs a lone colon", `Quick, broken_body),
+    test_case("an unchanged last line", `Quick, last_row),
+    test_case("the zipper for the semantic source", `Quick, source),
+    test_case("projectors in different members", `Quick, member_projectors),
+    test_case("a comment above a member's let chain", `Quick, member_lines),
+    test_case("new root, same pieces", `Quick, different_root),
+    test_case("a wrapped equals inside a let", `Quick, wrapped_middle),
+    broken(Exp, "1; x = 2"),
+    broken(Mod, "let a 1"),
+  ];
+};
+
 let tests = (
   "DrawingLaw",
   [
@@ -804,6 +1033,7 @@ let tests = (
       reshaped,
     ),
   ]
+  @ changes_of_context
   @ law
   @ pages
   @ wrapped_delimiters,
