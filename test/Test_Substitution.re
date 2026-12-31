@@ -1242,7 +1242,8 @@ module Scoping = {
         "put a name into the function that it names",
       );
     QuickAndSlow.law(
-      ~quick=200,
+      ~quick=120,
+      ~parts=2,
       ~count=2000,
       ~aims=[needed_rename, recursive],
       "Substitution captures no name it inserts and leaves none behind",

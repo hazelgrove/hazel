@@ -320,7 +320,7 @@ let stepper_laws = {
       ...Programs.running,
       shadows: true,
       stuck: true,
-      size: 2,
+      size: QuickAndSlow.is_quick_run ? 1 : 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
   let expressions = QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ());

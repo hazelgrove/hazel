@@ -916,7 +916,8 @@ let statics_laws = {
       signatures_are_closed,
     )
   @ QuickAndSlow.law(
-      ~quick=40,
+      ~quick=25,
+      ~parts=3,
       ~count=500,
       "Statics leaves no open signature inside a sum or a recursive type",
       signature_inside_type,

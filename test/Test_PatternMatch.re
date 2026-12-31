@@ -951,7 +951,8 @@ let tests = (
     ),
   ]
   @ QuickAndSlow.law(
-      ~quick=10,
+      ~quick=4,
+      ~parts=6,
       ~aims=BindingLaw.[qualified, multiple, reordered],
       ~count=300,
       "match_binds_what_it_should",

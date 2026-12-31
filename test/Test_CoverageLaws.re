@@ -858,9 +858,10 @@ let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
   );
 };
 
-let law = (aims, name, holds) =>
+let law = (~quick=60, aims, name, holds) =>
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick,
+    ~parts=10,
     ~count=3000,
     ~aims,
     name,
@@ -2186,7 +2187,7 @@ module Said = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=22,
+      ~quick=6,
       ~parts=8,
       ~count=1200,
       ~aims=[contradictory, agreeing, incomplete, complete, conflicting],
@@ -2241,7 +2242,8 @@ module Said = {
      complete, `_` stands for what is of none of the types. */
   let example_law =
     QuickAndSlow.law(
-      ~quick=30,
+      ~quick=8,
+      ~parts=8,
       ~count=1200,
       ~aims=[first, later, none, conflicting, no_conflict, no_example],
       "an_example_beside_a_contradiction_is_matched_by_no_arm",
@@ -2478,6 +2480,7 @@ let tests = (
       example_can_miss_all_arms,
     ),
     law(
+      ~quick=10,
       [examples, empty_example],
       "every_value_of_a_concrete_example_misses_all_arms",
       every_value_of_a_concrete_example_misses_all_arms,
