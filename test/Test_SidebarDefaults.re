@@ -592,6 +592,92 @@ let resize_keys = () => {
   );
 };
 
+/* The browser owns pointer capture and supplies the panel's actual
+   width, which a narrow grid can constrain below its saved width. */
+let with_handle = (side: PanelResize.side, save, run) =>
+  Test_HazelDOM.with_page(() => {
+    open Js_of_ocaml;
+    let handle =
+      PanelResize.view(~side, ~minimum=300, ~maximum=500, ~save, 400)
+      |> Virtual_dom.Vdom.Node.to_dom_js_of_ocaml;
+    let capture =
+      Js.Unsafe.pure_js_expr(
+        {|(function (el) {
+      let captured;
+      el.getAttribute = k => el[k] ?? null;
+      el.setPointerCapture = id => { captured = id; };
+      el.hasPointerCapture = id => captured === id;
+      el.releasePointerCapture = id => { if (id === captured) captured = undefined; };
+    })|},
+      );
+    let _: unit = Js.Unsafe.fun_call(capture, [|Js.Unsafe.inject(handle)|]);
+    let style = Js.Unsafe.obj([||]);
+    let panel =
+      Js.Unsafe.obj([|
+        ("style", style),
+        ("offsetWidth", Js.Unsafe.inject(380)),
+      |]);
+    let id =
+      switch (side) {
+      | Left => "outline-sidebar"
+      | Right => "side-bar"
+      };
+    let get = name =>
+      String.equal(Js.to_string(name), id)
+        ? panel : Js.Unsafe.inject(Js.null);
+    FakePage.with_props(
+      FakePage.document(),
+      [("getElementById", Js.Unsafe.inject(Js.wrap_callback(get)))],
+      () =>
+      run(handle, () => Js.to_string(Js.Unsafe.get(style, "width")))
+    );
+  });
+
+let pointer = (handle, ~id=7, phase, x) => {
+  open Js_of_ocaml;
+  let js = Js.Unsafe.inject;
+  FakePage.dispatch(
+    handle,
+    "pointer" ++ phase,
+    [
+      ("pointerId", js(id)),
+      ("button", js(0)),
+      ("buttons", js(1)),
+      ("clientX", js(x)),
+      ("clientY", js(10)),
+    ],
+  );
+};
+
+/* Cancel restores the saved width. Release saves the final position
+   once, measured from the width on screen at pointer down. */
+let resize_drag = (side, sign, ()) => {
+  let saved = ref([]);
+  let save = w => Ui_effect.of_thunk(() => saved := [w, ...saved^]);
+  with_handle(
+    side,
+    save,
+    (handle, width) => {
+      let send = pointer(handle);
+      send("down", 700);
+      send("move", 700 + sign * 45);
+      check(string, "live width", "425px", width());
+      send(~id=8, "up", 700);
+      check(list(int), "no save during drag", [], saved^);
+      send("cancel", 700 + sign * 45);
+      check(string, "restored width", "400px", width());
+      send("up", 700);
+      check(list(int), "cancel releases without saving", [], saved^);
+      send("down", 700);
+      send("move", 700 - sign * 30);
+      send("up", 700 + sign * 66);
+      send("move", 700);
+      check(string, "final width", "446px", width());
+      check(list(int), "only release saves", [446], List.rev(saved^));
+    },
+  );
+};
+
 /* Persistence */
 
 let settings_key = Store.key_to_string(Store.Settings);
@@ -1221,6 +1307,16 @@ let tests = (
       "panel edges mirror one another and respect both limits",
       `Quick,
       resize_keys,
+    ),
+    test_case(
+      "cancel or release the outline edge",
+      `Quick,
+      resize_drag(Left, 1),
+    ),
+    test_case(
+      "cancel or release the sidebar edge",
+      `Quick,
+      resize_drag(Right, -1),
     ),
     test_case(
       "Settings.Model.init has per-mode defaults",
