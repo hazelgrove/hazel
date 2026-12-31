@@ -506,7 +506,8 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
 /* One row per action. The first action of a section carries its header.
    The empty key sorts first and holds just the latest header's digest.
    Read it inside the append transaction so writes from other tabs and
-   aborted writes cannot leave a tab with a stale idea of the section. */
+   aborted writes cannot leave a tab with a stale idea of the section.
+   Reading from ":" skips both the digest key and any pre-section rows. */
 let section_prefix = "section:";
 let log_entry = (st, index, previous, (header, value)) => {
   let current = section_prefix ++ digest(header);
@@ -550,12 +551,11 @@ let log_replace = (~failed, ~committed, entries) =>
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
   with_db(db =>
-    IDBStore.get_all(~error, log_store(db), rows =>
-      switch (rows) {
-      | [first, ...rest] when String.is_prefix(first, ~prefix=section_prefix) =>
-        f(rest)
-      | _ => f(rows)
-      }
+    IDBStore.get_all(
+      ~error,
+      ~key=IDBStore.range(~lower=":", ()),
+      log_store(db),
+      f,
     )
   );
 };
