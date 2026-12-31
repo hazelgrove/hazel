@@ -136,6 +136,9 @@ module Stacks = {
             ],
           ) =>
           Tile.shapes(colon)
+        /* Only a leading plus directly above its expression colon shares
+           that boundary. Every other operator owns its right operand, so
+           its own shape decides when to pop it. */
         | _ => shapes(~sort, last)
         };
       if (stops_at(~prec, r)) {
