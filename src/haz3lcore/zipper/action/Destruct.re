@@ -191,7 +191,8 @@ let delete_to_line_start = (z: t, ~root) => {
         Option.is_some(in_multiline_comment)
           ? Zipper.Caret.set(Outer, z) : z;
       z.caret == Outer && row_start(Zipper.generalized_neighbors(z))
-        ? Some(z) : Zipper.do_until(Select.local(ByToken, Left), row_start, z);
+        ? Some(z)
+        : Zipper.do_until(Select.local(ByToken, Left), row_start, z);
     };
   let removed = delete_selection(z, ~root);
   let z = Option.value_map(removed, ~default=z, ~f=fst);

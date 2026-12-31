@@ -796,7 +796,8 @@ let focus_on = (d: Direction.t, z: t): t =>
    the right end put its last shard on the right before reassembling.
    That shard may become an enclosing delimiter, with no right sibling. */
 let directional_unselect = (d: Direction.t, z: t): t => {
-  let caret = d == z.selection.focus ? z.caret : Selection.shown_anchor(z.selection);
+  let caret =
+    d == z.selection.focus ? z.caret : Selection.shown_anchor(z.selection);
   let (selection, relatives) =
     switch (d, caret) {
     | (Right, Inner(_)) =>

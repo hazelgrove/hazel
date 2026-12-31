@@ -10,14 +10,17 @@ let start_inside = (step: step, d, z: t) => {
   let anchor_caret = z.caret;
   let z = Zipper.Caret.set(Outer, z);
   let* z = d == Direction.Left ? Zipper.move(Right, z) : Some(z);
-  step(d, {
-    ...z,
-    selection: {
-      ...z.selection,
-      focus: d,
-      anchor_caret,
+  step(
+    d,
+    {
+      ...z,
+      selection: {
+        ...z.selection,
+        focus: d,
+        anchor_caret,
+      },
     },
-  });
+  );
 };
 
 let by_token = (step: step, d: Direction.t, z: t): option(t) =>

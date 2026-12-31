@@ -334,6 +334,32 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
   |> LocalReformat.follow_comments(~before=z);
 };
 
+/* When formatting replaces the whitespace separating the caret from a
+   keyword, keep the next letter on the other side of the remaining blank. */
+let keep_keyword_space = (~before: Zipper.t, z: Zipper.t) => {
+  let beside = (z, d, f) =>
+    Option.exists(Zipper.generalized_neighbor(d, z), ~f);
+  let across = d => {
+    let other = Direction.toggle(d);
+    beside(before, d, Piece.is_whitespace)
+    && Option.exists(
+         Zipper.neighbor_token(d, z),
+         ~f=Language.Token.is_keyword,
+       )
+    && beside(z, other, Piece.is_space)
+      ? Zipper.move(other, z) : None;
+  };
+  if (before.caret == Outer
+      && z.caret == Outer
+      && Selection.is_empty(before.selection)
+      && Selection.is_empty(z.selection)) {
+    List.find_map([Direction.Left, Right], ~f=across)
+    |> Option.value(~default=z);
+  } else {
+    z;
+  };
+};
+
 /* The action that `a` stands for where the caret is, and what it acts on */
 let resolve =
     (~settings: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
@@ -498,6 +524,7 @@ let act =
       };
     };
     PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
+    |> Option.map(~f=keep_keyword_space(~before=z))
     |> return(CantFormat);
   | Format(Pretty) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
@@ -508,6 +535,7 @@ let act =
       seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
     |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> Option.map(~f=keep_keyword_space(~before=z))
     |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
@@ -573,7 +601,8 @@ let act =
      put the user's own code in the part that Clear discards. */
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
     ok(z)
-  | Select(Resize(Local(d, size))) => Select.local(size, d, z) |> return(Cant_select)
+  | Select(Resize(Local(d, size))) =>
+    Select.local(size, d, z) |> return(Cant_select)
   | Select(Resize(Vertical(d, chunkiness))) =>
     Select.vertical(
       ~col_target=Option.value(col_target, ~default=0),

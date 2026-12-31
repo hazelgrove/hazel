@@ -9364,8 +9364,7 @@ let extending_keeps_start = {
     | [] => true
     | [step, ...steps] =>
       let z' = Selecting.step(z, step);
-      Point.equals(start(z), start(z'))
-      && holds(z', steps);
+      Point.equals(start(z), start(z')) && holds(z', steps);
     };
   Selecting.law(
     "Extending a selection never moves its starting point",
@@ -9662,10 +9661,7 @@ let tests = [
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
   ("Editing.SelectionForm", selection_form_tests),
-  (
-    "Editing.SelectionLaws",
-    List.concat(selection_laws),
-  ),
+  ("Editing.SelectionLaws", List.concat(selection_laws)),
   ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),
   ("Editing.MultiDelimBackpackBugs", multi_delim_backpack_tests),
