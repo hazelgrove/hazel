@@ -123,7 +123,8 @@ let agrees_with_arity = (((name, pat, shape), n) as case) => {
          unbox(Variant, expr),
          variant,
        )
-    && Bool.equal(Ascriptions.is_finished(expr), finished);
+    && Bool.equal(Ascriptions.is_finished(expr), finished)
+    && Bool.equal(ValueChecker.is_value(expr), finished);
   switch (shape) {
   | `Nullary =>
     expect(

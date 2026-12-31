@@ -952,10 +952,28 @@ let tests = (
       ~expect="1",
       {|type R = R in (((1 : R) : ? : Int) : ? : R)|},
     ),
-    cast_case(
-      "a partial application under an arrow cast casts its argument",
-      ~expect={|1 + "hi":Int|},
-      {|let f : ? = (fun (x : Int, y : Int) -> x + y)(1, _) in (f : String -> Int)("hi")|},
+    test_case(
+      "a partial application casts the argument that fills its slot",
+      `Quick,
+      () => {
+        /* Neither the body nor elaboration of the call can insert this cast. */
+        let fn =
+          parse_and_evaluate(
+            {|let f : ? = (fun (_, y) -> y)(1, _) in (f : String -> ?)|},
+          );
+        let call =
+          IdTagged.FreshGrammar.Exp.ap(
+            Forward,
+            fn,
+            IdTagged.FreshGrammar.Exp.int(99),
+          );
+        check(
+          string,
+          "slot",
+          "99:String",
+          printed_with_ascriptions(evaluate(call)),
+        );
+      },
     ),
     cast_case(
       "a type function with an unnamed binder avoids capturing a later binder",

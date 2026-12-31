@@ -596,14 +596,14 @@ let misfit_case = {
     let both = (kind, put) => wrap(kind, put, put);
     let bind = (kind, put) => {
       let x = f("a%d", depth);
-      let y = bool(rs) ? f("b%d", depth) : x;
+      let y = int_bound(3, rs) > 0 ? f("b%d", depth) : x;
       let (a, b, _) = shape([(x, y), ...scope], depth - 1, rs);
       (put(x, a), put(y, b), kind);
     };
     if (depth == 0) {
       (fst(oneof_list([("Int", "Bool"), ...scope], rs)), "Bool", "leaf");
     } else {
-      switch (int_bound(7, rs)) {
+      switch (int_bound(8, rs)) {
       | 0 => both("list", f("[%s]"))
       | 1 =>
         let arrow =
@@ -635,7 +635,8 @@ let misfit_case = {
         let put = (s, t) =>
           String.substr_replace_all(s, ~pattern="%s", ~with_=t);
         wrap("phantom", put(left), put(right));
-      /* The eighth choice puts parentheses around the disagreement. */
+      | 7 => both("application", f("Box(%s)"))
+      /* The final choice puts parentheses around the disagreement. */
       | _ => both("parens", f("(%s)"))
       };
     };
@@ -644,7 +645,7 @@ let misfit_case = {
     let (ana, ann, kind) = shape([], int_range(1, 3, rs), rs);
     let pattern = bool(rs);
     let source =
-      "type Ign(a, b) = b in type First(a, b) = a in type Curried(a) = abs b -> b in "
+      "type Box(t) = (v=t) in type Ign(a, b) = b in type First(a, b) = a in type Curried(a) = abs b -> b in "
       ++ (
         pattern
           ? f("let (p : %s) : %s = ? in p", ann, ana)
@@ -698,12 +699,13 @@ let misfit_ascription_marks = {
       "poly",
       "rec",
       "phantom",
+      "application",
       "parens",
       "expression",
       "pattern",
     ]);
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=35,
     ~count=1000,
     ~aims,
     "only the changed leaf of an annotation has a mismatch",

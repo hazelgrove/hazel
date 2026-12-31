@@ -902,6 +902,8 @@ let two_with_closed_holes = (rs): case => {
     List.init(List.last_exn(defs).arity, ~f=_ =>
       typ(~params=0, ~arities=[], 1, rs)
     );
+  /* Vary the actual arguments too. Holes alone can only remove a
+     difference, so the reference would never get to reject a pair. */
   let at = () =>
     List.map(args, ~f=ty =>
       below(5, rs) == 0
@@ -972,6 +974,7 @@ let two_with_holes = (rs): case => {
       | 0 => Hole
       | 1 => with_holes(ty, rs)
       | 2 => closed(List.take(defs, shared), rs)
+      /* Keep the shared argument in the other two draws. */
       | _ => ty
       }
     );
@@ -1097,7 +1100,7 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 };
 
 /* The quick and slow comparisons look to different depths. */
-let comparison = (~speed_level, ~count, name, cases, holds) =>
+let comparison = (~aims=[], ~speed_level, ~count, name, cases, holds) =>
   switch (speed_level) {
   | `Quick => [
       QCheck_alcotest.to_alcotest(
@@ -1105,17 +1108,28 @@ let comparison = (~speed_level, ~count, name, cases, holds) =>
         QCheck.Test.make(~name, ~count, cases, holds),
       ),
     ]
-  | `Slow => QuickAndSlow.law(~count, name, cases, holds)
+  | `Slow => QuickAndSlow.law(~count, ~aims, name, cases, holds)
   };
 
 /* [always]: the types are of one family, where statics needs no limit, so that
    it finds what the reference does even where that gave up. [exactly]: the
    two are one type, which statics is to know. */
 let agrees =
-    (~speed_level=`Quick, ~count=8, ~always=false, ~exactly=false, name, gen) => {
+    (
+      ~speed_level=`Quick,
+      ~count=8,
+      ~always=false,
+      ~exactly=false,
+      ~negative=false,
+      name,
+      gen,
+    ) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
+  let exhausted = QuickAndSlow.aim("reference search exhausted");
+  let differ = QuickAndSlow.aim(~minimum=negative ? 1 : 0, "disagreements");
   comparison(
+    ~aims=[exhausted, differ],
     ~speed_level,
     ~count,
     name,
@@ -1139,6 +1153,11 @@ let agrees =
           );
         };
         let same = reference(case);
+        switch (same) {
+        | Not_found => QuickAndSlow.reach(exhausted)
+        | Differ => QuickAndSlow.reach(differ)
+        | Same => ()
+        };
         /* The first says as much as the second if it is their meet. Statics can
            miss that where the two are so at these arguments only. */
         let precise = (l, r) => {
@@ -1171,6 +1190,8 @@ let agrees =
                Typ.pretty_print(there),
                Typ.pretty_print(back),
              )
+        /* A rejection agrees with Differ. With a bounded reference
+           search only symmetry can be required after exhaustion. */
         | (_, None, _)
         | (_, _, None) => true
         };
@@ -1300,8 +1321,11 @@ let two_and_one_hole = (rs): (case, case) => {
 /* To know less of a type never makes it another: with `?` for a part, two types
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=12, name) =>
+let still_meets = (~speed_level=`Quick, ~count=12, name) => {
+  let separate = QuickAndSlow.aim("no initial meet");
+  let exhausted = QuickAndSlow.aim("reference search exhausted");
   comparison(
+    ~aims=[separate, exhausted],
     ~speed_level,
     ~count,
     name,
@@ -1313,17 +1337,26 @@ let still_meets = (~speed_level=`Quick, ~count=12, name) =>
         let (ctx, left, right) = pair_of(source(case));
         Typ.is_consistent(ctx, left, right);
       };
-      !meets(case)
-      || meets(less)
-      || (
-        switch (reference(less)) {
-        | Not_found => true
-        | Same
-        | Differ => false
-        }
-      );
+      if (!meets(case)) {
+        /* No original agreement for the hole to preserve. */
+        QuickAndSlow.reach(separate);
+        true;
+      } else {
+        meets(less)
+        || (
+          switch (reference(less)) {
+          /* Neither bounded search can decide this growing pair. */
+          | Not_found =>
+            QuickAndSlow.reach(exhausted);
+            true;
+          | Same
+          | Differ => false
+          }
+        );
+      };
     },
   );
+};
 
 let compared = (name, defs, left, right, expected) =>
   test_case(
@@ -2483,6 +2516,7 @@ let tests = {
     agrees(
       ~speed_level=`Slow,
       ~count=2000,
+      ~negative=true,
       "two definitions with holes, more",
       two_with_holes,
     ),
@@ -2498,6 +2532,7 @@ let tests = {
       ~speed_level=`Slow,
       ~count=1000,
       ~always=true,
+      ~negative=true,
       "two definitions with holes in closed parts, more",
       two_with_closed_holes,
     ),
