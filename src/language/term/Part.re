@@ -19,7 +19,7 @@ and form =
   | Own(int, string)
   | Outside(int, Grammar.member_root)
   | List(t)
-  | Arrow(t, t)
+  | Arrow(t, option(TyVar.t), t)
   | Prod(tuple(t))
   | Sum(ConstructorMap.ordered(t))
   | Abs(option(int), t)
@@ -83,6 +83,7 @@ and named_around = {
   this: option(int),
 }
 and named =
+  | A_value
   | A_param(int)
   | A_definition(definition);
 
@@ -234,10 +235,32 @@ and form = (scope, ty: Typ.t): form => {
     switch (Ctx.TyVarMap.find(scope.names, x)) {
     | Some((depth, A_param(i))) => Param(scope.depth - depth - 1, i)
     | Some((depth, A_definition(d))) => Again(scope.depth - depth, d)
+    | Some((_, A_value))
     | None => Name(x)
     }
   | List(ty) => List(here(ty))
-  | Arrow(a, b) => Arrow(here(a), here(b))
+  | Arrow(a, b) =>
+    switch (TypWalk.parameter(a)) {
+    | None => Arrow(here(a), None, here(b))
+    | Some((x, _, input)) =>
+      let domain = here(input);
+      /* One path binder, like the self of a signature, but no sibling
+         references count it when they count enclosing signatures. */
+      let inside = {
+        ...scope,
+        depth: scope.depth + 1,
+        binders: [Members(Lazy.from_val(domain)), ...scope.binders],
+        names:
+          Ctx.TyVarMap.set(
+            scope.names,
+            ~key=x,
+            ~data=(scope.depth, A_value),
+          ),
+        read: ObjectTable.create(),
+        paths: ObjectTable.create(),
+      };
+      Arrow(domain, Some(x), read(inside, b));
+    }
   | Prod(entries) =>
     List.map(TupleEntry.without_repeated_labels(entries), ~f=entry =>
       {
@@ -407,7 +430,11 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   switch (ty.term) {
   | Parens(ty)
   | Projector(_, ty) => here(ty)
-  | Var(x) => Some(Root(x))
+  | Var(x) =>
+    switch (Ctx.TyVarMap.find(scope.names, x)) {
+    | Some((depth, A_value)) => Some(This(Some(scope.depth - depth - 1)))
+    | _ => Some(Root(x))
+    }
   | TypeMember({ up, root: ValueRoot(name) }) =>
     Some(
       switch (List.nth(scope.signatures, up)) {

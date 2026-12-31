@@ -40,7 +40,7 @@ and form =
   /* One of a signature that is not in the type. */
   | Outside(int, Grammar.member_root)
   | List(t)
-  | Arrow(t, t)
+  | Arrow(t, option(TyVar.t), t)
   | Prod(tuple(t))
   | Sum(ConstructorMap.ordered(t))
   /* `abs`, `poly` and an application take their binders and arguments
@@ -133,6 +133,7 @@ and named_around = {
   this: option(int),
 }
 and named =
+  | A_value
   | A_param(int)
   | A_definition(definition);
 

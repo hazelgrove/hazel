@@ -44,7 +44,7 @@ and head =
   | Label(string)
   | Variable(variable)
   | List(value)
-  | Arrow(value, value)
+  | Arrow(value, result_body)
   | Prod(Part.tuple(value))
   | Sum(ConstructorMap.ordered(value))
   | Abs(option(int), Part.t, env)
@@ -52,6 +52,10 @@ and head =
   | Sig(Part.signature, env)
   | Hidden(path, string)
   | Applied(head, list(value))
+/* The result is closed over a path just as a signature member is. */
+and result_body =
+  | Independent(value)
+  | At_argument(Part.t, env)
 and variable =
   | Named(TyVar.t)
   | Unknown_var(unknown)
@@ -335,6 +339,11 @@ let value = (s, part: Part.t, env: env): value =>
   };
 
 let of_typ = (s, ty: Typ.t) => value(s, Part.of_typ(ty), []);
+let result_at = (s, body, argument) =>
+  switch (body) {
+  | Independent(v) => v
+  | At_argument(part, env) => value(s, part, [Self(argument), ...env])
+  };
 
 let at_root = (~in_scope=true, root, typ) => {
   root,
@@ -708,7 +717,13 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
   | DrvQuoteTy(q) => is(DrvQuoteTy(q))
   | Label(l) => is(Label(l))
   | List(ty) => is(List(here(ty)))
-  | Arrow(a, b) => is(Arrow(here(a), here(b)))
+  | Arrow(a, binder, b) =>
+    let result =
+      switch (binder) {
+      | None => Independent(here(b))
+      | Some(_) => At_argument(b, env)
+      };
+    is(Arrow(here(a), result));
   | Prod(entries) => is(Prod(Part.map_tuple(entries, ~f=here)))
   | Sum(ctrs) => is(Sum(ConstructorMap.map_preserving(here, ctrs)))
   | Abs(n, body) => is(Abs(n, body, env))
@@ -1074,21 +1089,17 @@ and path = (s, p: Part.path, env: env): path => {
     | Tuple(es) => tuple_argument(List.map(es, ~f=TupleEntry.map(argument)))
     | Call(f, x) =>
       let f = read(f);
+      let arg = argument(x);
       let typ =
         lazy(
           switch (type_at(s, f)) {
-          | Some(Arrow(_, result)) => Some(result)
+          | Some(Arrow(_, result)) => Some(result_at(s, result, arg))
           | Some(Unknown(_) as head) => Some(Made(head))
           | Some(_)
           | None => None
           }
         );
-      step_into(
-        f,
-        Argument(argument(x)),
-        ~about=Known.result_of(f.about),
-        typ,
-      )
+      step_into(f, Argument(arg), ~about=Known.result_of(f.about), typ)
       |> by_first_name(s, typ);
     | Instantiate(p, args) =>
       let p = read(p);
@@ -1393,7 +1404,13 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
       ],
     )
   | List(v) => ("[]", [Value(v)])
-  | Arrow(a, b) => ("->", [Value(a), Value(b)])
+  | Arrow(a, b) =>
+    let result =
+      switch (b) {
+      | Independent(v) => Value(v)
+      | At_argument(body, env) => Under(body, env)
+      };
+    ("->", [Value(a), result]);
   | Prod({ entries, _ }) =>
     let entries = Lazy.force(entries);
     let text = ({ value, closed }: Part.entry(value)) =>
@@ -1686,14 +1703,15 @@ let inside_of = (at, env) => [
 ];
 /* What the types are made of that the head of [at] has, under its binder, at new types
    or in the signature that it is. */
-let under = (s, ~at, body: Part.t, env) => {
+let under = (s, ~at as _, body: Part.t, env) => {
   let env =
     switch (body.around) {
     | [Params(xs), ..._] => [
         Args(Array.init(List.length(xs), ~f=i => Unknown_type(New(i)))),
         ...env,
       ]
-    | [Members(_), ..._] => inside_of(at, env)
+    | [Members(signature), ..._] =>
+      inside_of(value(s, Lazy.force(signature), env), env)
     | [] => env
     };
   value(s, body, env);
@@ -2243,7 +2261,9 @@ let obstacle = s => {
     switch (head) {
     | Arrow(_)
     | Poly(_) when !Poly.equal(asked, `Equation) => [Here(A_function(at))]
-    | Arrow(a, b) => all([a, b])
+    | Arrow(a, Independent(b)) => all([a, b])
+    | Arrow(a, At_argument(body, env)) =>
+      all([a, under(s, ~at, body, env)])
     | Poly(_, body, env)
     | Abs(_, body, env) => all([under(s, ~at, body, env)])
     | List(v) => all([v])

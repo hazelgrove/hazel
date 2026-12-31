@@ -3017,6 +3017,18 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
           fmt("%s.read(%s)", which(), v),
           fmt("let y : %s = %s in %s.read(y)", ty, v, which()),
           fmt("(fun (p : %s) -> p.read(p.x))(N)", view),
+          fmt(
+            "let f : (p:%s) -> p.%s = fun q -> q.x in N.read(f(%s))",
+            view,
+            use,
+            which(),
+          ),
+          fmt(
+            "let f = fun (p:%s) -> { type U=p.%s;let y:U=p.x } in N.read(f(%s).y)",
+            view,
+            use,
+            which(),
+          ),
           fmt("module C : %s = N in C.read(C.x)", view),
         ],
         st,

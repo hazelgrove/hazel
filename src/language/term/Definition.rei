@@ -72,7 +72,7 @@ and head =
   | Label(string)
   | Variable(variable)
   | List(value)
-  | Arrow(value, value)
+  | Arrow(value, result_body)
   | Prod(Part.tuple(value))
   | Sum(ConstructorMap.ordered(value))
   | Abs(option(int), Part.t, env)
@@ -82,6 +82,10 @@ and head =
   | Hidden(path, string)
   /* An abstract type function, or one that a variable stands for. */
   | Applied(head, list(value))
+/* The result is closed over a path just as a signature member is. */
+and result_body =
+  | Independent(value)
+  | At_argument(Part.t, env)
 and variable =
   | Named(TyVar.t)
   | Unknown_var(unknown)
@@ -216,6 +220,7 @@ let search: search;
 let scope: (~casts: bool=?, Ctx.t) => scope;
 
 let of_typ: (scope, Typ.t) => value;
+let result_at: (scope, result_body, path) => value;
 /* [part], with the binders around it standing for these. */
 let value: (scope, Part.t, env) => value;
 /* The same with nothing known of them. */

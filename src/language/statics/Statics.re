@@ -1310,13 +1310,21 @@ and uexp_to_info_map_core =
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
-  let leaving_binder = (~inner: Ctx.t, ~pat, written, body: Info.exp, m) => {
+  let leaving_binder =
+      (~inner: Ctx.t, ~result_scope=ctx, ~pat, written, body: Info.exp, m) => {
     let (parameter, lost) = outside_pattern(~inner, written);
     let of_parameter = x =>
       Option.is_some(Ctx.lookup_var_named(inner, x))
       && Option.is_none(Ctx.lookup_var_named(ctx, x));
     let (body, marked) =
-      leaving_many(~inner, ~ana, ~parameter=of_parameter, body, m);
+      leaving_many(
+        ~ctx=result_scope,
+        ~inner,
+        ~ana,
+        ~parameter=of_parameter,
+        body,
+        m,
+      );
     let m =
       switch (lost) {
       | None => marked
@@ -3882,9 +3890,32 @@ and uexp_to_info_map_core =
             arg,
           )
         | None =>
-          let (ty_in, ty_out) =
-            MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+          let (binder, ty_in, ty_out) =
+            MatchedTyp.function_parts(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, ~gives=ty_out, arg, m);
+          let (ty_out, marks) =
+            switch (binder) {
+            | None => (ty_out, [])
+            | Some((x, node)) =>
+              switch (Definition.argument(ctx, arg.elab_syn_ty, arg.known)) {
+              | Some(path) => (Typ.result_at(ctx, fn.elab_syn_ty, path), [])
+              | None =>
+                let inner = Typ.under_argument(ctx, x, node, ty_in);
+                let ty = Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty_out);
+                let (ty, lost) =
+                  Path.result(
+                    ~ctx,
+                    ~ana,
+                    ~expected=ana,
+                    ~typ=ty,
+                    Known.nothing,
+                  ).
+                    typ(
+                    ty,
+                  );
+                (ty, Option.is_some(lost) ? [Mark.TypWantPath] : []);
+              }
+            };
           let (arg_elab, m) =
             cast_in_program(
               ascribe_argument_of(ctx, ~fn=fn_elab, ty_in),
@@ -3913,7 +3944,7 @@ and uexp_to_info_map_core =
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
                 ~known=Path.call(ctx, fn.known, arg.elab_syn_ty, arg.known),
-                ~marks=[],
+                ~marks,
                 ~co_ctx=co_ap,
                 ~probe_targets=probe_targets_ap,
                 m,
@@ -4240,12 +4271,21 @@ and uexp_to_info_map_core =
         };
       (info, elab, m);
     | Fun(p, e, typ, n) =>
-      let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);
+      let (binder, mode_pat, mode_body) =
+        MatchedTyp.function_parts(ctx, ana);
       /* The type elaboration recorded, whose names are read where the function
          now stands: a step can put it under a binder of the same name. */
       let mode_pat =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
       let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
+      let parameter = Option.bind(Pat.is_var(p), ~f=Ctx.lookup_var(p'.ctx));
+      let mode_body =
+        switch (binder, parameter) {
+        | (None, _) => mode_body
+        | (Some(_), Some({ name, _ })) =>
+          Typ.result_at(p'.ctx, ana, Typ.temp(Var(name)))
+        | (Some(_), None) => syn
+        };
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
          what the first pass knew of the argument, as a `let`, a `case` and a
@@ -4260,9 +4300,27 @@ and uexp_to_info_map_core =
           p,
           m,
         );
+      let bound =
+        Option.filter(parameter, ~f=({ name, _ }: Ctx.var_entry) =>
+          List.mem(Typ.free_vars(e.elab_syn_ty), name, ~equal=TyVar.equal)
+          || List.mem(Typ.free_vars(e.syn_ty), name, ~equal=TyVar.equal)
+        );
+      let result_scope = Option.is_some(bound) ? p.ctx : ctx;
       let (p_ty, returned, m) =
-        leaving_binder(~inner=p.ctx, ~pat=p.user_term, p.ty, e, m);
-      let elab_syn_ty_fun = Arrow(p_ty, returned.elab_syn_ty) |> Typ.temp;
+        leaving_binder(
+          ~result_scope,
+          ~inner=p.ctx,
+          ~pat=p.user_term,
+          p.ty,
+          e,
+          m,
+        );
+      let domain =
+        switch (bound) {
+        | None => p_ty
+        | Some({ name, _ }) => Typ.domain(Typ.temp(Var(name)), p_ty)
+        };
+      let elab_syn_ty_fun = Arrow(domain, returned.elab_syn_ty) |> Typ.temp;
       /* Once, for the coverage check and the elaboration: it can be large. */
       let param_ty = embedded_typ(ctx, p_ty);
       /* Irrefutable patterns exhaust any type: skip the coverage check. */
@@ -4286,7 +4344,7 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
-        ~syn_ty=Arrow(p_ty, returned.syn_ty) |> Typ.temp,
+        ~syn_ty=Arrow(domain, returned.syn_ty) |> Typ.temp,
         ~known=Known.result(returned.known),
         ~marks=marks_fun,
         ~co_ctx=CoCtx.union([p.typ_co_ctx, CoCtx.mk(ctx, p.ctx, e.co_ctx)]),
@@ -8836,6 +8894,27 @@ and resolved_utyp_to_info_map_once =
   | Projector(d, t) =>
     let (t, m) = go(~expects=expects_inside, t, m);
     wrapping(t, t => Projector(d, t), m);
+  | Arrow(left, body) when Option.is_some(TypWalk.parameter(left)) =>
+    let (x, node, input) = Option.value_exn(TypWalk.parameter(left));
+    let (input, m) = go(input, m);
+    let inner = Typ.under_argument(ctx, x, node, input.ty);
+    let (_, m) =
+      add_with_status(
+        ~utyp=node,
+        ~ids=Typ.info_ids(node),
+        ~expects=ProjectionExpected,
+        ~ty=input.ty,
+        ~co_ctx=CoCtx.empty,
+        ~marks=[],
+        ~message=None,
+        m,
+      );
+    let (body, m) = go(~ctx=inner, ~seen=under_names([x], seen), body, m);
+    add(
+      ~co_ctx=CoCtx.union([input.co_ctx, CoCtx.mk(ctx, inner, body.co_ctx)]),
+      ~ty=Arrow(Typ.domain(node, input.ty), body.ty) |> rewrap,
+      m,
+    );
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
     let (t2, m) = go(t2, m);

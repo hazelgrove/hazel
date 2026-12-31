@@ -213,7 +213,17 @@ let rec parts =
   | (Variable(Unknown_var(x)), Variable(Unknown_var(y))) =>
     when_(equal_unknown(x, y), [])
   | (List(x), List(y)) => Some([ask(x, y)])
-  | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
+  | (Arrow(x1, Independent(y1)), Arrow(x2, Independent(y2))) =>
+    Some([ask(x1, x2), ask(y1, y2)])
+  | (Arrow(x1, y1), Arrow(x2, y2)) =>
+    let self = new_(1, 0);
+    let open_result = (
+      fun
+      | Independent(y) => y
+      | At_argument(body, env) =>
+        Question.opened(s, body, env, ~by=_ => self, ~self)
+    );
+    Some([ask(x1, x2), ask(open_result(y1), open_result(y2))]);
   | (Prod(xs), Prod(ys)) =>
     entries(s, judgment, Lazy.force(xs.entries), Lazy.force(ys.entries))
   | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)

@@ -6,6 +6,15 @@ type t = Typ.t;
 
 let parts = TermBase.typ_parts;
 
+let rec parameter = (domain: t) =>
+  switch (domain.term) {
+  | Parens(t)
+  | Projector(_, t) => parameter(t)
+  | Path(Narrow({ term: Var(x), _ } as node, input)) =>
+    Some((x, node, input))
+  | _ => None
+  };
+
 let map_parts = (~made=?, f: t => t, ty: t): t => {
   let changed = ref(false);
   let f = ty => {
@@ -423,9 +432,16 @@ let free_vars_by =
       ObjectTable.find_or_add(table, ty, () =>
         without(TPat.tyvars_of(tp), of_parts(ty))
       )
+    | Arrow(domain, result) =>
+      ObjectTable.find_or_add(table, ty, () =>
+        switch (parameter(domain)) {
+        | None => of_parts(ty)
+        | Some((x, _, input)) =>
+          union(free(input), without([x], free(result)))
+        }
+      )
     | Prod(_)
     | Sum(_)
-    | Arrow(_)
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(Closed(_))

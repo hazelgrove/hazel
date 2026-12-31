@@ -169,7 +169,20 @@ and judge_form = (scope, ctx, ty) => {
     };
   | Projector(_, t) => part(t)
   | List(t) => proper(() => List(proper_part(t)))
-  | Arrow(t1, t2) => proper(() => Arrow(proper_part(t1), proper_part(t2)))
+  | Arrow(t1, t2) =>
+    proper(() =>
+      switch (TypWalk.parameter(t1)) {
+      | None => Arrow(proper_part(t1), proper_part(t2))
+      | Some((x, node, input)) =>
+        let input = proper_part(input);
+        let ctx = Typ.under_argument(ctx, x, node, input);
+        let scope = under([x], scope);
+        Arrow(
+          Typ.domain(node, input),
+          as_proper(scope, ctx, judge(scope, ctx, t2)),
+        );
+      }
+    )
   | Prod(ts) => proper(() => Prod(TupleEntry.map_types(proper_part, ts)))
   | Sum(variants) =>
     proper(() => Sum(ConstructorMap.map_preserving(proper_part, variants)))

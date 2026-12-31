@@ -36,7 +36,7 @@
    names have ended.
 
       Left out (not faults): functor application at a module literal in place of
-   a path, results that name the parameter (#3838), and programs with holes. */
+   a path, and programs with holes. */
 
 open Language;
 module Laws = Test_ModuleNameLaws;
@@ -1022,7 +1022,14 @@ let gen_typ_pair: Gen.t(typ_pair) = rs => {
   let a1 = gen_arg(rs);
   let base2 = oneof_list(["Int", "Bool", "String"], rs);
   let base3 = oneof_list(["Bool", "String", "Float"], rs);
-  switch (int_bound(27, rs)) {
+  switch (int_bound(28, rs)) {
+  | 28 => {
+      kind: "arrow renaming",
+      pre: a1.pre,
+      s: fmt("((p:%s) -> (p.T,%s))", sig0, a1.ty),
+      t: fmt("((q:%s) -> (q.T,%s))", sig0, a1.ty),
+      u: fmt("((r:%s) -> (r.T,%s))", sig0, a1.ty),
+    }
   | 0 =>
     /* Alias and chain of aliases (including inside a module) */
     {
@@ -3506,9 +3513,114 @@ let a_scope_in_a_tuple =
     },
   );
 
+/* A returned member still has its argument's type, even beside the module. */
+let returned_member =
+  Alcotest.test_case("a module returned beside its member", `Quick, () =>
+    List.iter(
+      [
+        "type S = { type T; let x : T; let read : T -> Int } in module A : S = { type T = Int; let x = 1; let read = fun n -> n } in let f = fun (m : S) -> { module M = m; let v = m.x } in let k = f(A) in A.read(k.v)",
+        "type S = { type T; let x : T; let read : T -> Int } in module A : S = { type T = Int; let x = 1; let read = fun n -> n } in let f = fun (m : S) -> { module M = ?; let v = m.x } in let k = f(A) in A.read(k.v)",
+      ],
+      ~f=source =>
+      ignore(Laws.clean(source))
+    )
+  );
+
+/* The result at A or any second name for A has the type of the body at A. */
+let call_is_body = (d: Laws.draw) => {
+  let body = x =>
+    switch (d.head) {
+    | Simple => x ++ ".x"
+    | Apply => "[" ++ x ++ ".x]"
+    | Field => fmt("(%s.x, %s.read)", x, x)
+    | Family => fmt("fun (_:Int) -> %s.x", x)
+    | Member => fmt("{type T=%s.T; let get:T=%s.x}", x, x)
+    | Both => fmt("{module N={let v=%s.x}}", x)
+    };
+  let pre = decl_a0 ++ fmt("let f=fun (m:%s) -> %s in ", sig0, body("m"));
+  let source =
+    pre
+    ++ Laws.by(d, "A", a =>
+         fmt(
+           "let actual=f(%s) in let want=%s in (actual,want)",
+           a,
+           body("A"),
+         )
+       );
+  let c = Laws.clean(source);
+  let (_, actual, _) = var_type(c, "actual");
+  let (ctx, want, _) = var_type(c, "want");
+  if (!Typ.equal_up_to_aliases(ctx, actual, want)) {
+    fail_prop(
+      "call is body",
+      source,
+      Typ.pretty_print(actual) ++ " vs " ++ Typ.pretty_print(want),
+    );
+  };
+};
+
+/* Reading the displayed type binds exactly the occurrences that the function binds. */
+let named_result_reads = (d: Laws.draw) => {
+  let source =
+    decl_a0
+    ++ fmt(
+         "let m=A in let it=fun (m:%s) -> %s in it",
+         sig0,
+         d.shadow ? "(m.x,A.x)" : "{type T=m.T;let v:T=m.x}",
+       );
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, Laws.inspect(ctx, ty));
+};
+
+/* Renaming the argument leaves its projections bound, and an unused name is optional. */
+let rename_argument = (d: Laws.draw) => {
+  let ty = x =>
+    fmt("(%s:%s) -> (%s.T,%s)", x, sig0, x, d.shadow ? "A.T" : x ++ ".T");
+  prop_symmetric_assignment({
+    kind: "result",
+    pre: decl_a0,
+    s: ty("m"),
+    t: ty("p"),
+    u: ty("q"),
+  });
+  ignore(
+    Laws.clean(assign("", fmt("(m:%s) -> Int", sig0), sig0 ++ " -> Int")),
+  );
+  refuse(
+    ~property="different parameters",
+    "type S="
+    ++ sig0
+    ++ " in "
+    ++ assign("", "(m:S) -> (n:S) -> m.T", "(x:S) -> (y:S) -> y.T"),
+  );
+};
+
+let results = (name, property) =>
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=36,
+    name,
+    QCheck.make(~print=Laws.print, ~shrink=Laws.shrink, Laws.gen),
+    d => {
+      property(d);
+      true;
+    },
+  );
+let dependent_results =
+  List.concat([
+    [returned_member],
+    results(
+      "a call has the type of its body at any equal path",
+      call_is_body,
+    ),
+    results("renaming the parameter preserves the arrow", rename_argument),
+    results("a named result reads back under shadowing", named_result_reads),
+  ]);
+
 let tests = (
   "Module equality laws",
   List.concat([
+    dependent_results,
     [a_scope_in_a_tuple],
     law_equivalence,
     law_module_strengthening,
