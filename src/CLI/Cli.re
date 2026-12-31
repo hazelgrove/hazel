@@ -321,7 +321,6 @@ let rec written_tests = (term: Language.Exp.t): list(Util.Id.t) => {
           | Var(_)
           | Let(_)
           | Theorem(_)
-          | ProofObject(_)
           | Forall(_)
           | FixF(_)
           | TyAlias(_)
