@@ -109,3 +109,4 @@ let blank_spec: (~title: string, ~module_name: string) => spec;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(Haz3lcore.PersistentZipper.t);
 let of_persistent: persistent_state => spec;
+let transition: transitionary_spec => spec;
