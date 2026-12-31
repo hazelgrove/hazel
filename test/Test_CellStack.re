@@ -27,6 +27,8 @@ let code = (m: History.Model.t) =>
   switch (m.current.editors) {
   | Scratch({ scratchpads: [{ kind: Code(c), _ }], _ })
   | Documentation({ scratchpads: [{ kind: Code(c), _ }], _ }) => c
+  /* This fixture installs exactly one code slide in Scratch or Documentation.
+     Any other page would compare against a different program. */
   | _ => fail("expected one program")
   };
 let stack = m => code(m).stack;
