@@ -7,8 +7,8 @@ let rec length = function [] -> 0 | _ :: rest -> 1 + length rest
 
 let rec bounced n =
   if n = 0 then Trampoline.Done 0
-  else Trampoline.bind (Trampoline.Next (fun () -> bounced (n-1)))
-         (fun n -> Trampoline.Done (n+1))
+  else Trampoline.Bind (Trampoline.Next (fun () -> bounced (n-1)),
+         (fun n -> Trampoline.Done (n+1)))
 
 let run task n =
   let open Stdlib in

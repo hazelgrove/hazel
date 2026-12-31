@@ -13,7 +13,7 @@ open Haz3lcore;
    To recount, vary the depth of nested [list] around 0 under this filler
    in fresh node --stack-size=8192 runs of len = l => l ? 1 + len(l[0]) : 0. */
 let n = 17_000;
-let on_limited_stack: (unit => unit) => unit =
+let filler: Js_of_ocaml.Js.Unsafe.any =
   Js_of_ocaml.Js.Unsafe.js_expr(
     {|(function (f) {
         const args = new Array(32500).fill(0);
@@ -24,6 +24,11 @@ let on_limited_stack: (unit => unit) => unit =
         return go(28);
       })|},
   );
+
+let on_limited_stack = (f: unit => unit): unit => {
+  open Js_of_ocaml.Js;
+  Unsafe.fun_call(filler, [|Unsafe.inject(wrap_callback(f))|]);
+};
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);

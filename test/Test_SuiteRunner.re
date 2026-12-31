@@ -1,6 +1,6 @@
 module Steps = Alcotest_engine.Monad.Extend(SuiteRunner.Steps);
 
-let depth: unit => int =
+let stack_depth: Js_of_ocaml.Js.Unsafe.any =
   Js_of_ocaml.Js.Unsafe.js_expr(
     {|(function () {
         const saved = Error.stackTraceLimit;
@@ -12,6 +12,8 @@ let depth: unit => int =
         }
       })|},
   );
+
+let depth = (): int => Js_of_ocaml.Js.Unsafe.fun_call(stack_depth, [||]);
 
 /* The last case enters at the same call depth as the first. */
 let constant_depth = () => {
