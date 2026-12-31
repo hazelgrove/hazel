@@ -247,14 +247,17 @@ let scoped = [
       };
       let pair = (a, b) => F.tuple([a, b]);
       let step = call("%run_scoped");
-      let continuation_state = (e: Exp.t) =>
+      let continuation = (e: Exp.t) =>
         switch (e.term) {
-        | Grammar.Ap(_, _, { term: Tuple([_, state]), _ }) =>
-          TupleEntry.value(state)
+        | Grammar.Ap(_, _, { term: Tuple([action, state]), _ }) => (
+            TupleEntry.value(action),
+            TupleEntry.value(state),
+          )
         /* Every suspended action is %run_scoped((next, state)).
            A terminal answer cannot supply the next step's state. */
         | _ => fail("expected a scoped continuation")
         };
+      let continuation_state = e => snd(continuation(e));
       let initial = continuation_state(call("run_in", F.int(0)));
       let before = BuiltinsAct.suspended_scopes();
       let cells =
@@ -274,6 +277,44 @@ let scoped = [
             pair(bind(pair(set(pair(c, F.int(n))), F.int(0))), state),
           ),
         );
+      /* Replay the exact bound read, including the token from before
+         the write. Its argument to the continuation must not change. */
+      let replay = (cell, state, old) => {
+        let input = pair(bind(pair(get(cell), F.int(0))), state);
+        let read = () => {
+          let (action, token) = continuation(step(input));
+          switch (action.term) {
+          | Grammar.Ap(_, _, arg) =>
+            check(dhexp_typ, "saved read", F.int(old), arg)
+          /* Bind must apply its continuation to the value just read. */
+          | _ => fail("expected an application to the value read")
+          };
+          token;
+        };
+        let next = write(read(), cell, 42);
+        ignore(read());
+        check(
+          dhexp_typ,
+          "later read",
+          F.int(42),
+          step(pair(get(cell), next)),
+        );
+        ignore(read());
+      };
+      let cell = List.hd_exn(cells);
+      replay(cell, initial, 0);
+      replay(cell, write(initial, cell, 7), 7);
+      let obj =
+        call(
+          "obj",
+          F.tuple_entries([
+            F.labeled("x", F.int(3)),
+            F.labeled("y", F.int(4)),
+          ]),
+        );
+      let field = call("field", pair(obj, F.string("x")));
+      replay(field, initial, 3);
+      replay(field, write(initial, field, 8), 8);
       let saved =
         List.foldi(cells, ~init=initial, ~f=(i, state, c) =>
           write(state, c, i + 1)
