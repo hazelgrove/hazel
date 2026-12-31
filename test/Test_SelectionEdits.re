@@ -976,6 +976,12 @@ let tests = (
           trailing_slash ++ accent,
           {|"a|} ++ trailing_slash ++ accent ++ {|b"|},
         );
+        let keycap = {|" ++ #️⃣ ++ "|};
+        paste(
+          {|"a§z¦b"|},
+          keycap ++ accent,
+          {|"a|} ++ keycap ++ accent ++ {|b"|},
+        );
         let quoted_comment = {|" ++ # " # "|};
         paste(
           {|"a§z¦b"|},

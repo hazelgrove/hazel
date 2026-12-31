@@ -194,12 +194,16 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 
 /* Indentation and NFC normalization must agree on which text belongs
    to a literal. Only its own delimiter closes it, even across lines. */
-let quote_after = (quote, c) =>
-  switch (quote) {
-  | Some(q) => Char.equal(c, q) ? None : quote
-  | None =>
-    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
-      ? Some(c) : None
+let quote_after = (quote, s, i, c) =>
+  if ((Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`'))
+      /* As in Settle.type_text, the hash of a keycap is part of the emoji. */
+      && !Unicode.Width.is_vs16_at(s, i + 1)) {
+    switch (quote) {
+    | Some(q) => Char.equal(c, q) ? None : quote
+    | None => Some(c)
+    };
+  } else {
+    quote;
   };
 
 /* A clipboard can start inside a token. String contents keep their
@@ -223,7 +227,7 @@ let nfc_outside_strings = (~inside=?, s) =>
     String.iteri(
       s,
       ~f=(i, c) => {
-        let next = quote_after(quote^, c);
+        let next = quote_after(quote^, s, i, c);
         if (Char.equal(c, '"') && !Option.equal(Char.equal, next, quote^)) {
           flush(i);
         };
@@ -249,9 +253,9 @@ let trim_leading_code_whitespace = (s: string): string => {
      comment started on */
   let line_cut = ref(0);
   let comment_cut = ref(0);
-  String.iter(
+  String.iteri(
     ~f=
-      c =>
+      (i, c) =>
         if (Char.equal(c, '\n')) {
           Buffer.add_char(result, c);
           line_start := true;
@@ -269,7 +273,7 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          let next = quote_after(quote^, c);
+          let next = quote_after(quote^, s, i, c);
           if (Option.is_none(quote^) && Option.is_some(next)) {
             comment_cut := line_cut^;
           };
