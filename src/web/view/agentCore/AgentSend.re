@@ -33,7 +33,6 @@ let defer_dispatch_send: ref((unit => unit) => unit) =
    ResultFail(Timeout), so the budget only needs to cover honest work. */
 let eval_wait_interval_ms = 150.0;
 let max_eval_wait_attempts: ref(int) = ref(67);
-let eval_wait_attempts: ref(int) = ref(0);
 /* Tests override to run the thunk synchronously. */
 let defer_eval_wait: ref((float, unit => unit) => unit) =
   ref((ms, thunk) => JsUtil.delay(ms, thunk));
@@ -308,9 +307,8 @@ let defer_follow_up_llm =
   switch (model.compaction_in_progress) {
   | Some(_) => model
   | None =>
-    eval_wait_attempts := 0;
     defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
+      schedule_action(Action.DispatchSend(chat_id, 0))
     );
     {
       ...model,
@@ -362,9 +360,8 @@ let send_message =
       ...Utils.append_message(~chat_id, message, model),
       pending_dispatch_send: Some(chat_id),
     };
-    eval_wait_attempts := 0;
     defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
+      schedule_action(Action.DispatchSend(chat_id, 0))
     );
     (model, editor |> Updated.return);
   };
@@ -373,6 +370,7 @@ let send_message =
 /** Phase 2 of a send (DispatchSend): context refresh + payload + request. */
 let handle_dispatch_send =
     (
+      ~attempt,
       chat_id: Id.t,
       model: Model.t,
       editor: CellEditor.Model.t,
@@ -389,15 +387,13 @@ let handle_dispatch_send =
           || settings.core.dynamics
           && !eval_settled(editor.result)
         )
-        && eval_wait_attempts^ < max_eval_wait_attempts^ =>
+        && attempt < max_eval_wait_attempts^ =>
     /* keep the pending flag; look again once evaluation has had a beat */
-    incr(eval_wait_attempts);
     defer_eval_wait^(eval_wait_interval_ms, () =>
-      schedule_action(Action.DispatchSend(chat_id))
+      schedule_action(Action.DispatchSend(chat_id, attempt + 1))
     );
     (model, editor |> Updated.return_quiet);
   | Some(pending_chat_id) when pending_chat_id == chat_id =>
-    eval_wait_attempts := 0;
     let model = {
       ...model,
       pending_dispatch_send: None,
