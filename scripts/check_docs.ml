@@ -312,87 +312,40 @@ let normalize_path base_dir rel =
   in
   step [] raw_parts
 
-(* Strip [label](url) to label, remove backticks and HTML tags, then turn into
-   GitHub's heading anchor slug. *)
+(* Slug the visible text. Markup contributes its contents, but punctuation
+   and symbols such as the arrow in the deriver guide do not count. *)
 let github_slug heading =
-  let n = String.length heading in
-  (* Strip trailing closing ATX hashes. *)
-  let rec trim_right i =
-    if i > 0 && (heading.[i - 1] = ' ' || heading.[i - 1] = '\t') then
-      trim_right (i - 1)
-    else i
+  let buf = Buffer.create 64 in
+  let add u =
+    match Uucp.Gc.general_category u with
+    | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Mn | `Nd | `Nl | `Pc -> (
+        match Uucp.Case.Map.to_lower u with
+        | `Self -> Buffer.add_utf_8_uchar buf u
+        | `Uchars us -> List.iter (Buffer.add_utf_8_uchar buf) us)
+    | `Pd | `Zs ->
+        if
+          Uchar.equal u (Uchar.of_char ' ') || Uchar.equal u (Uchar.of_char '-')
+        then Buffer.add_char buf '-'
+    | `Cc | `Cf | `Cn | `Co | `Cs | `Me | `No | `Pe | `Pf | `Pi | `Po | `Ps
+    | `Sc | `Sk | `Sm | `So | `Zl | `Zp ->
+        ()
   in
-  let e = trim_right n in
-  let rec strip_hashes i =
-    if i > 0 && heading.[i - 1] = '#' then strip_hashes (i - 1) else i
+  let rec inline = function
+    | Omd.Text (_, text) | Omd.Code (_, text) ->
+        let rec loop i =
+          if i < String.length text then (
+            let d = String.get_utf_8_uchar text i in
+            add (Uchar.utf_decode_uchar d);
+            loop (i + Uchar.utf_decode_length d))
+        in
+        loop 0
+    | Omd.Concat (_, items) -> List.iter inline items
+    | Omd.Link (_, link) -> inline link.label
+    | Omd.Emph (_, body) | Omd.Strong (_, body) -> inline body
+    | Omd.Hard_break _ | Omd.Soft_break _ -> Buffer.add_char buf '-'
+    | Omd.Image _ | Omd.Html _ -> ()
   in
-  let e =
-    let k = strip_hashes e in
-    if k < e && (k = 0 || heading.[k - 1] = ' ' || heading.[k - 1] = '\t') then
-      trim_right k
-    else e
-  in
-  let text = String.sub heading 0 e in
-  (* Unwrap [label](url) -> label. *)
-  let unwrap_links s =
-    let len = String.length s in
-    let buf = Buffer.create len in
-    let rec loop i =
-      if i < len then
-        if s.[i] = '[' then (
-          match String.index_from_opt s (i + 1) ']' with
-          | Some close_br when close_br + 1 < len && s.[close_br + 1] = '(' -> (
-              match String.index_from_opt s (close_br + 2) ')' with
-              | Some close_p ->
-                  Buffer.add_substring buf s (i + 1) (close_br - i - 1);
-                  loop (close_p + 1)
-              | None ->
-                  Buffer.add_char buf '[';
-                  loop (i + 1))
-          | Some _ | None ->
-              Buffer.add_char buf '[';
-              loop (i + 1))
-        else (
-          Buffer.add_char buf s.[i];
-          loop (i + 1))
-    in
-    loop 0;
-    Buffer.contents buf
-  in
-  let plain = unwrap_links text |> String.trim in
-  let len = String.length plain in
-  let buf = Buffer.create len in
-  let rec loop i =
-    if i < len then
-      match plain.[i] with
-      | '<' -> (
-          match String.index_from_opt plain (i + 1) '>' with
-          | Some close -> loop (close + 1)
-          | None -> loop (i + 1))
-      | 'A' .. 'Z' as c ->
-          Buffer.add_char buf (Char.lowercase_ascii c);
-          loop (i + 1)
-      | ('a' .. 'z' | '0' .. '9' | '-' | '_') as c ->
-          Buffer.add_char buf c;
-          loop (i + 1)
-      | ' ' ->
-          Buffer.add_char buf '-';
-          loop (i + 1)
-      | c when Char.code c >= 128 ->
-          (* Drop UTF-8 punctuation dashes (en/em dash: E2 80 93 / 94); keep
-             other multibyte characters. *)
-          if
-            i + 2 < len
-            && Char.code plain.[i] = 0xe2
-            && Char.code plain.[i + 1] = 0x80
-            && (Char.code plain.[i + 2] = 0x93 || Char.code plain.[i + 2] = 0x94)
-          then loop (i + 3)
-          else (
-            Buffer.add_char buf c;
-            loop (i + 1))
-      | _ (* ASCII punctuation *) -> loop (i + 1)
-  in
-  loop 0;
+  inline heading;
   Buffer.contents buf
 
 let extract_html_ids line =
@@ -429,6 +382,15 @@ let extract_anchors root rel =
   let lines = read_lines root rel in
   let anchors = ref StringSet.empty in
   let headings = ref StringSet.empty in
+  Omd.headers (Omd.of_string (String.concat "\n" lines))
+  |> List.iter (fun (_, _, heading) ->
+      let base = github_slug heading in
+      (* A literal "Repeat-1" can occupy the next suffix. *)
+      let rec unique i =
+        let slug = if i = 0 then base else Printf.sprintf "%s-%d" base i in
+        if StringSet.mem slug !headings then unique (i + 1) else slug
+      in
+      headings := StringSet.add (unique 0) !headings);
   let fence = ref None in
   List.iter
     (fun line ->
@@ -438,24 +400,6 @@ let extract_anchors root rel =
           match detect_fence line with
           | Some (f, _) -> fence := Some f
           | None ->
-              let n = String.length line in
-              let rec count_h i =
-                if i < n && line.[i] = '#' then count_h (i + 1) else i
-              in
-              let h = count_h 0 in
-              (if
-                 h >= 1 && h <= 6 && h < n && (line.[h] = ' ' || line.[h] = '\t')
-               then
-                 let text = String.sub line (h + 1) (n - h - 1) in
-                 let base = github_slug text in
-                 (* A literal "Repeat-1" can occupy the next suffix. *)
-                 let rec unique i =
-                   let slug =
-                     if i = 0 then base else Printf.sprintf "%s-%d" base i
-                   in
-                   if StringSet.mem slug !headings then unique (i + 1) else slug
-                 in
-                 headings := StringSet.add (unique 0) !headings);
               if String.contains line '<' then
                 List.iter
                   (fun id -> anchors := StringSet.add id !anchors)
@@ -1047,6 +991,7 @@ let check_repo root =
                   match anchor_opt with
                   | Some anchor
                     when anchor <> ""
+                         && ends_with ~suffix:".md" resolved
                          && not
                               (Sys.is_directory (Filename.concat root resolved))
                     ->

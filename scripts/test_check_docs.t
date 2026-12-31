@@ -62,6 +62,10 @@ Build a small valid repository fixture and verify check_docs passes on it.
   > ## Repeat
   > ## Repeat-1
   > ## Repeat
+  > Other
+  > -----
+  > ## MakeTerm (concrete → abstract)
+  > ## **École** `foo_bar`
   > EOF
 
   $ cat > CONTRIBUTING.md <<'EOF'
@@ -69,6 +73,10 @@ Build a small valid repository fixture and verify check_docs passes on it.
   > See [the overview](docs/overview.md) and
   > [topic details](docs/topic.md#details-foo) and
   > [second repeat](docs/topic.md#repeat%2D2).
+  > [line](src/util/Id.re#L1)
+  > [underlined](docs/topic.md#other)
+  > [arrow](docs/topic.md#maketerm-concrete--abstract)
+  > [accent](docs/topic.md#%C3%A9cole-foo_bar)
   > Inline code `[broken](missing.md)` and fenced blocks are ignored:
   > ```md
   > [also broken](does-not-exist.md)
