@@ -193,7 +193,7 @@ module MarshalEncoding: ENCODING = {
         program(expr, eval_info_map),
         Marshal.to_string((request_id, key, foreign), []),
       )
-    | _ => Whole(Marshal.to_string(req, []))
+    | Evaluate(_) => Whole(Marshal.to_string(req, []))
     };
   let decode_request = (w: request): ClientMessage.t =>
     switch (w) {
