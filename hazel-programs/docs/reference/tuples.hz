@@ -15,21 +15,18 @@ let mixed_labels : (Int, a=String, Float, flag=Bool) = (1, a="String Value", 2.5
 
 type Person = (String, age=Int, favorite_color=String) in
 
-# In a tuple that is written out, labels that are left out are filled in from the type expectation #
+# A tuple written without labels takes them from its expected type #
 let alice : Person = ("Alice", 22, "Blue") in
 test alice.age == 22 end;
 
-# Where a tuple with a single label is expected, a value without that label is put into one #
+# A named value already has its type. Write the field around it #
 let origin = (x=0, y=0) in
-let start : (point=(x=Int, y=Int)) = origin in
+let start : (point=(x=Int, y=Int)) = (point=origin) in
 test start.point.x == 0 end;
 
-# But a tuple written there with labels of its own must have the expected label: #
-# (x=0, y=0) in place of origin is an error, as the label point is missing #
-let end_point : (point=(x=Int, y=Int)) = (point=(x=3, y=4)) in
-# So labels are inferred for tuples as they are written, where a type is expected. #
-# Giving such a tuple a name can change whether it is accepted. #
-# The same is true of the constructors of a sum type. #
+# Writing (x=0, y=0) in place of (point=origin) would also omit point #
+# Writing (3, 4) here lets the type supply point and then x and y #
+let end_point : (point=(x=Int, y=Int)) = (3, 4) in
 
 # Explicitly Labeled elements are automatically reordered #
 let bob : Person = (age=25, favorite_color="Red", "Bob") in
@@ -43,7 +40,7 @@ let consistent_variable_arg = (name="Valid", age=1) in
 let more_people : [Person] = [
   make_person("Bob", 25),                # Labels Elided #
   make_person(name="Alice", age=22),     # Labels Present #
-  make_person(age=23, "Mallory"),        # Labels Rearranging #
+  make_person(age=23, name="Mallory"),        # Labels Rearranging #
   make_person(consistent_variable_arg)   # Variables with labels #
 ] in
 
