@@ -523,6 +523,104 @@ let refuses_each = (model, slide, file) => {
   );
 };
 
+/* The outer file may be complete even when one serialized field isn't. */
+let refuses_components = (model, all: Export.all) => {
+  let cut = s => String.drop_suffix(s, 1);
+  let config = ConfigurationMode.StoreConfig.export();
+  List.iter(
+    [
+      (
+        "settings",
+        {
+          ...all,
+          settings: cut(all.settings),
+        },
+      ),
+      (
+        "explanation",
+        {
+          ...all,
+          explainThisModel: cut(all.explainThisModel),
+        },
+      ),
+      (
+        "scratch",
+        {
+          ...all,
+          scratch: cut(all.scratch),
+        },
+      ),
+      (
+        "documentation",
+        {
+          ...all,
+          documentation: cut(all.documentation),
+        },
+      ),
+      (
+        "configuration",
+        {
+          ...all,
+          configuration: cut(config),
+        },
+      ),
+      (
+        "tutorial",
+        {
+          ...all,
+          tutorial: cut(all.tutorial),
+        },
+      ),
+      (
+        "exercise",
+        {
+          ...all,
+          exercise: cut(all.exercise),
+        },
+      ),
+      (
+        "log",
+        {
+          ...all,
+          log: cut(all.log),
+        },
+      ),
+    ],
+    ~f=((field, damaged)) => {
+      let data = Export.to_json(damaged) |> Yojson.Safe.to_string;
+      refuses(model, field, Globals(FinishImportAll(Some(data))));
+    },
+  );
+};
+
+/* Replay starts with the imported history, followed by later edits. */
+let nested_replay = (model, all: Export.all, file) => {
+  let text = entries =>
+    entries |> Log.Entry.sexp_of_s |> Sexplib.Sexp.to_string;
+  let after = (3., insert("3"));
+  let outer = inner => {
+    let log =
+      text([
+        (1., insert("1")),
+        (2., Globals(FinishImportAll(Some(inner)))),
+        after,
+      ]);
+    Export.to_json({
+      ...all,
+      log,
+    })
+    |> Yojson.Safe.to_string;
+  };
+  log_round_trip(text(Log.read(file) @ [after]), outer(file));
+  List.iter(damaged(file), ~f=((fault, bad)) =>
+    refuses(
+      model,
+      "nested " ++ fault,
+      Globals(Log(FinishImport(Some(outer(bad))))),
+    )
+  );
+};
+
 /* A slide without a chat replaces any previous chat under that name. */
 let empty_chat_round_trip = scratch => {
   open ScratchMode.Persist;
@@ -586,17 +684,8 @@ let files_round_trip = n =>
     log_round_trip(all.log, file);
     slide_round_trip(model, slide);
     refuses_each(undone, slide, file);
-    let cut = {
-      ...all,
-      exercise: String.drop_suffix(all.exercise, 1),
-    };
-    refuses(
-      undone,
-      "incomplete exercise",
-      Globals(
-        FinishImportAll(Some(Export.to_json(cut) |> Yojson.Safe.to_string)),
-      ),
-    );
+    refuses_components(undone, all);
+    nested_replay(undone, all, file);
     empty_chat_round_trip(all.scratch);
     exercise_round_trip(exercise, file);
     true;
