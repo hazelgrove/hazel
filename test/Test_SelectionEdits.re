@@ -1,8 +1,11 @@
 open Haz3lcore;
 
-/* Each input carries the view that must accept it. The same operands are
-   used for random neighboring edits and for projection followed by removal. */
-let projector_inputs = (n: int): list((Language.ProjectorKind.t, string)) => {
+/* Each syntax projector kind carries an operand it must accept. Driven from
+   ProjectorKind.all so new syntax projector kinds cannot be skipped. The same
+   operands are used for random neighboring edits and for projection followed
+   by removal. */
+let projector_input =
+    (n: int, kind: Language.ProjectorKind.t): option(string) => {
   let number = Int.to_string(n);
   let deck = List.concat(CardView.Chooser.grid(Exp));
   let (suit, rank) = List.nth_exn(deck, n mod List.length(deck));
@@ -12,17 +15,32 @@ let projector_inputs = (n: int): list((Language.ProjectorKind.t, string)) => {
     ++ ", "
     ++ CardTypes.show_rank(rank)
     ++ ")";
-  [
-    (Fold, number ++ " + ?"),
-    (Slider, number),
-    (SliderF, number ++ ".5"),
-    (Checkbox, Bool.to_string(n mod 2 == 0)),
-    (TextArea, "\"中\\n" ++ number ++ "\""),
-    (Table, "[(a=" ++ number ++ ", b=?), (a=101, b=2)]"),
-    (Card, "[" ++ card ++ ", (Clubs, Ace)]"),
-    (Livelit, "^slider(" ++ number ++ ")"),
-  ];
+  switch (kind) {
+  | Probe
+  | Statics => None
+  | Fold => Some(number ++ " + ?")
+  | Slider => Some(number)
+  | SliderF => Some(number ++ ".5")
+  | Checkbox => Some(Bool.to_string(n mod 2 == 0))
+  | TextArea => Some("\"中\\n" ++ number ++ "\"")
+  | Table => Some("[(a=" ++ number ++ ", b=?), (a=101, b=2)]")
+  | Card => Some("[" ++ card ++ ", (Clubs, Ace)]")
+  | Livelit => Some("^slider(" ++ number ++ ")")
+  | Csv => Some("[]")
+  | Keybinding => Some(n mod 2 == 0 ? "Unbound" : "Bound([Meta], \"z\")")
+  | Color =>
+    Some(
+      n mod 2 == 0
+        ? "Rgb(" ++ number ++ ", 64, 32)"
+        : "Oklch(0.5, 0.1, " ++ number ++ ".0)",
+    )
+  };
 };
+
+let projector_inputs = (n: int): list((Language.ProjectorKind.t, string)) =>
+  List.filter_map(Language.ProjectorKind.all, ~f=kind =>
+    Option.map(projector_input(n, kind), ~f=source => (kind, source))
+  );
 
 let programs =
   Array.append(
