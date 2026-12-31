@@ -1141,9 +1141,63 @@ let tutorial_highlighting_follows_the_lessons_reference = () =>
     })
   );
 
+/* Only a caret in an editor can be on whitespace, in both views. */
+let whitespace_at_caret = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let cell =
+    CellEditor.Model.from_persistent_zipper(
+      ~root=Exp,
+      Haz3lcore.PersistentZipper.of_slide_text("# comment #"),
+    )
+    |> CellEditor.Model.unpersist;
+  let settings =
+    with_state(
+      Config,
+      state(LanguageDocumentation, true),
+      Settings.Model.init,
+    );
+  let page: Page.Model.t = {
+    globals: Globals.Model.init(~settings, ()),
+    editors:
+      Config({
+        current: 0,
+        configs: [(ColorScheme, cell)],
+      }),
+    explain_this: ExplainThisModel.init,
+    selection: Configuration(TextBox),
+  };
+  let page = calculate(page);
+  let inject = _ => Ui_effect.Ignore;
+  let labels = selection => {
+    let cursor = Page.Selection.get_cursor_info(~inject, ~selection, page);
+    Page.View.main_view(
+      ~log_model=Test_EditSequence.empty_log_model,
+      ~get_log_and=_ => (),
+      ~inject,
+      ~cursor,
+      {
+        ...page,
+        selection,
+      },
+    )
+    |> List.count(~f=node =>
+         H.inner_text(H.unsafe_convert_exn(node))
+         |> String.is_substring(~substring="Whitespace or Comment")
+       );
+  };
+  check(int, "Configuration prompt", 0, labels(page.selection));
+  check(
+    int,
+    "caret at a comment",
+    2,
+    labels(Configuration(Cell(MainEditor))),
+  );
+};
+
 let tests = (
   "SidebarDefaults",
   [
+    test_case("Whitespace at the caret", `Quick, whitespace_at_caret),
     test_case(
       "Settings.Model.init has per-mode defaults",
       `Quick,

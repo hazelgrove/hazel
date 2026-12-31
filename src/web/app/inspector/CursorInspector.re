@@ -2023,8 +2023,10 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+  let no_info_bar = children =>
+    Cursor.has_caret(cursor) ? bar_view(children) : div_empty;
   let err_view = err =>
-    bar_view([
+    no_info_bar([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
         [div_c("icon", [Icons.magnify]), text(err)],

@@ -201,7 +201,10 @@
 
 /* Dropdown content (hidden by default) */
 .dropdown {
-  display: none;
+  display: flex;
+  visibility: hidden;
+  /* Allow a brief slip off the menu before it closes. */
+  transition: visibility 0s 300ms;
   flex-direction: column;
   position: absolute;
   left: 0;
@@ -258,13 +261,9 @@
   color: var(--test-fail);
 }
 
-/* Show the dropdown menu on hover */
-/* .deduction-label-wrapper:hover {
-  filter: drop-shadow(0px 0px 4px var(--frame-4));
-} */
-
 .deduction-label-wrapper:hover .dropdown {
-  display: flex;
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .dropdown:hover::before {
