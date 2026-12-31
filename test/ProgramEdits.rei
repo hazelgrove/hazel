@@ -8,6 +8,10 @@ open Language;
    could be at are numbered: the int says which one, modulo how many there are,
    so that an edit can be drawn before the program is known. */
 
+/* Delete and type again one application on the way to the pinned call. */
+let retype_pinned:
+  (~index: int, ~pinned: option(list(Id.t)), Exp.t) => option(Exp.t);
+
 type change =
   /* another type written in its place */
   | Write(string)

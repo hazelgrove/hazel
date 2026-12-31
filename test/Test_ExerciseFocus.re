@@ -108,16 +108,14 @@ let open_page =
 /* Every cell of an exercise has this code: a call for each of two samples, and
    a value that the next cell's code can follow. */
 let code = (~name="f", ()): Haz3lcore.Zipper.t =>
-  Haz3lcore.Parser.to_zipper(
-    ~root=Exp,
+  AtOnce.zipper(
     Printf.sprintf(
-      "let %s = fun x -> ^^probe(x * 10) in %s(1) + %s(2)",
+      "let %s = fun x -> ^^probe(x) in %s(1) + %s(2)",
       name,
       name,
       name,
     ),
-  )
-  |> Option.value_exn;
+  );
 
 let code_exercise = (~at_first=[], ~instructor_mode, pos): page => {
   let blank =

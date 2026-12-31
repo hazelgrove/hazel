@@ -909,7 +909,7 @@ let check_incremental_runs =
       ~may_diverge=false,
       /* Adjacent programs, the elaboration and state actually compared. */
       ~on_compared=(_, _, _, _) => (),
-      runs: list((probes, Exp.t)),
+      runs: list((probes, option(list(Id.t)), Exp.t)),
     )
     : unit => {
   let no_comparison = no_comparison(~require_comparison);
@@ -926,19 +926,19 @@ let check_incremental_runs =
       None
     };
   /* Not around the check of the entries, whose failure is one. */
-  let try_statics = (probes, exp) =>
+  let try_statics = (probes, pinned, exp) =>
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
       ProgramEntries.check_in_full_run(exp);
-      Some((eval_info_with_probes(probes, exp, info_map), elab));
+      Some((eval_info_with_probes(~pinned, probes, exp, info_map), elab));
     };
   /* The previous program and its cache, if there was a previous run. */
   let rec go = (~prev, runs) =>
     switch (runs) {
     | [] => ()
-    | [(probes, exp), ...rest] =>
-      switch (try_statics(probes, exp), prev) {
+    | [(probes, pinned, exp), ...rest] =>
+      switch (try_statics(probes, pinned, exp), prev) {
       | (None, _) => no_comparison("the program did not pass statics")
       | (Some((eval_info, elab)), None) =>
         switch (try_eval(eval_info, elab)) {
@@ -1009,7 +1009,7 @@ let check_incremental_against_fresh =
     ~same?,
     ~msg,
     ~require_comparison,
-    [(probes_before, exp), (probes_after, edited)],
+    [(probes_before, None, exp), (probes_after, None, edited)],
   );
 
 /* Recursive lets, where incremental reuse needs the most care: a recursive definition's own name
@@ -1087,7 +1087,7 @@ let incremental_recursive_lets_tests =
 type pin_step =
   | Pin(int)
   | Unpin
-  | Bump_literal(int)
+  | Edit_number(int)
   /* One of the pinned calls typed anew, which is another one. Not where all is
      probed: a result kept from before has its samples in the call as it was. */
   | Retype_call(int);
@@ -1110,134 +1110,64 @@ let pin_templates =
     ),
   ];
 
-let retype = (id: Id.t, exp: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
-    continue(Id.equal(Exp.rep_id(e), id) ? Exp.fresh(e.term) : e);
-  TermBase.Exp.map_term(~f_exp, exp);
+/* Only a path of stable application ids can name a call in a later run. */
+let calls_made = (exp: Exp.t) => {
+  let probes = {
+    ...no_probes,
+    all: true,
+  };
+  let (info, elab) = statics_with_probes(~check_entries=false, probes, exp);
+  let eval_info = eval_info_with_probes(probes, exp, info);
+  switch (eval_limited(~eval_info, ~step_limit=10000, elab)) {
+  | StepLimitExceeded => []
+  | LimitedCompleted((_, state)) =>
+    let written = written_ids(exp);
+    let elaborated = written_ids(elab);
+    let stable = id =>
+      Id.Set.mem(written, id) || !Id.Set.mem(elaborated, id);
+    Id.Map.data(EvaluatorState.get_probes(state))
+    |> List.concat
+    |> List.filter_map(~f=Sample.call_of)
+    |> List.map(~f=CallStack.ids_of_stack)
+    |> List.filter(~f=List.for_all(~f=stable));
+  };
 };
 
-let collect_int_lits = (exp: Exp.t): list((Id.t, Bigint.t)) => {
-  let acc = ref([]);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    switch (e.term) {
-    | Atom(Int(n)) => acc := [(Exp.rep_id(e), n), ...acc^]
-    | _ => ()
+let after_pin_step = ((exp, pinned), step) => {
+  let next =
+    switch (step) {
+    | Pin(n) =>
+      let calls = calls_made(exp);
+      (exp, List.nth(calls, n mod max(1, List.length(calls))));
+    | Unpin => (exp, None)
+    | Edit_number(n) => (ProgramEdits.apply(Number(n, false), exp), pinned)
+    | Retype_call(index) => (
+        Option.value(
+          ProgramEdits.retype_pinned(~index, ~pinned, exp),
+          ~default=exp,
+        ),
+        pinned,
+      )
     };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
-  acc^;
+  (next, next);
 };
 
-/* Replace the Atom(Int _) payload at the given id with `to_`, preserving
- * the id on the edited node (and on every other node). */
-let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
-    if (Id.equal(Exp.rep_id(e), target)) {
-      switch (e.term) {
-      | Atom(Int(_)) => {
-          ...e,
-          term: Atom(Int(to_)),
-        }
-      | _ => continue(e)
-      };
-    } else {
-      continue(e);
-    };
-  TermBase.Exp.map_term(~f_exp, exp);
-};
-let check_runs_with_pins =
-    (~probe_all: bool, exp: Exp.t, steps: list(pin_step)): unit => {
-  let run = (~prev=?, ~probe_all, ~pinned, exp, (info_map, elab)) => {
-    let eval_info =
-      eval_info_with_probes(
-        ~pinned,
-        {
-          all: probe_all,
-          own: [],
-        },
-        exp,
-        info_map,
-      );
-    switch (eval_limited(~prev?, ~eval_info, ~step_limit=10000, elab)) {
-    | LimitedCompleted((_, state)) => Some(state)
-    | StepLimitExceeded => None
-    };
+/* Each edit or change of pin preserves agreement on the result, reports and samples. */
+let agreement_under_pins = (~probe_all, exp, steps) => {
+  let probes = {
+    ...no_probes,
+    all: probe_all,
   };
-  let calls_of = (exp, program) =>
-    run(~probe_all=true, ~pinned=None, exp, program)
-    |> Option.value_map(~default=[], ~f=state =>
-         Id.Map.data(EvaluatorState.get_probes(state))
-         |> List.concat
-         |> List.filter_map(~f=Sample.call_of)
-         |> List.map(~f=CallStack.ids_of_stack)
-       );
-  let samples = state =>
-    EvaluatorState.get_probes(state)
-    |> Id.Map.to_alist
-    |> List.map(~f=((id, samples)) =>
-         (
-           Id.show(id),
-           List.map(samples, ~f=(s: Sample.t) =>
-             Printf.sprintf(
-               "%s %s in %s",
-               Sample.show_origin(s.origin),
-               QCheck_Util.show_core_exp(s.value),
-               List.map(CallStack.ids_of_stack(s.call_stack), ~f=Id.show)
-               |> String.concat(~sep=" "),
-             )
-           ),
-         )
-       );
-  let nth = (l, n) => List.nth(l, n mod max(1, List.length(l)));
-  let rec go = (~prev=?, ~pinned, exp, steps) =>
-    switch (steps) {
-    | [] => ()
-    | [step, ...steps] =>
-      let (exp, pinned) =
-        switch (step) {
-        | Pin(n) => (
-            exp,
-            nth(
-              calls_of(
-                exp,
-                statics_with_probes(~check_entries=false, no_probes, exp),
-              ),
-              n,
-            ),
-          )
-        | Unpin => (exp, None)
-        | Bump_literal(n) =>
-          let (target, value) =
-            Option.value_exn(nth(collect_int_lits(exp), n));
-          let to_ = Bigint.(value + of_int(1));
-          (replace_int_lit_by_id(~target, ~to_, exp), pinned);
-        | Retype_call(n) =>
-          let call = nth(Option.value(pinned, ~default=[]), n);
-          (
-            Option.fold(call, ~init=exp, ~f=(exp, id) => retype(id, exp)),
-            pinned,
-          );
-        };
-      let program = statics_with_probes(~check_entries=false, no_probes, exp);
-      switch (
-        run(~probe_all, ~pinned, exp, program),
-        run(~prev?, ~probe_all, ~pinned, exp, program),
-      ) {
-      | (Some(fresh), Some(incremental)) =>
-        check(
-          list(pair(string, list(string))),
-          "the samples of a run from scratch",
-          samples(fresh),
-          samples(incremental),
-        );
-        go(~prev=incremental.incr_eval, ~pinned, exp, steps);
-      /* an edit can make a recursion endless */
-      | (None, _)
-      | (_, None) => ()
-      };
-    };
-  go(~pinned=None, exp, steps);
+  let runs =
+    List.folding_map(steps, ~init=(exp, None), ~f=after_pin_step)
+    |> List.map(~f=((e, pin)) => (probes, pin, e));
+  check_incremental_runs(
+    ~msg="agreement under pins",
+    ~require_comparison=true,
+    ~may_diverge=true,
+    runs,
+  );
+  true;
 };
 
 let incremental_matches_fresh_under_a_pin = {
@@ -1248,25 +1178,34 @@ let incremental_matches_fresh_under_a_pin = {
     oneof([
       pin,
       return(Unpin),
-      map(n => Bump_literal(n), index),
-      map(n => probe_all ? Bump_literal(n) : Retype_call(n), index),
+      map(n => Edit_number(n), index),
+      map(n => probe_all ? Edit_number(n) : Retype_call(n), index),
     ]);
   let literal = int_range(1, 3);
-  let program =
+  let template =
     map(
       (((_, template), (a, b, c))) => fill(template, a, b, c),
       pair(oneof_list(pin_templates), triple(literal, literal, literal)),
     );
+  /* Mix known recursive calls with the same module and implicit types
+     that the other incremental laws edit. */
+  let program =
+    oneof([
+      template,
+      template,
+      Programs.gen({
+        ...Programs.running,
+        size: 2,
+        module_types: true,
+      }),
+    ]);
   let show_step =
     fun
     | Pin(n) => Printf.sprintf("pin call %d", n)
     | Unpin => "unpin"
-    | Bump_literal(n) => Printf.sprintf("bump literal %d", n)
+    | Edit_number(n) => Printf.sprintf("change literal %d", n)
     | Retype_call(n) => Printf.sprintf("type pinned call %d anew", n);
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=500,
-    "Incremental eval has the samples of fresh eval, whatever is pinned",
+  let cases = program =>
     QCheck.make(
       ~print=
         ((src, probe_all, steps)) =>
@@ -1287,11 +1226,15 @@ let incremental_matches_fresh_under_a_pin = {
           ),
         )
       ),
-    ),
-    ((src, probe_all, steps)) => {
-      check_runs_with_pins(~probe_all, parse_exp(src), steps);
-      true;
-    },
+    );
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=500,
+    ~slow_cases=cases(program),
+    "Incremental eval has the samples of fresh eval, whatever is pinned",
+    cases(template),
+    ((src, probe_all, steps)) =>
+    agreement_under_pins(~probe_all, Programs.parse(src), steps)
   );
 };
 

@@ -2065,7 +2065,7 @@ let step = (s: session) => {
   };
 };
 
-let session = (~seed, ~steps, code) => {
+let session = (~seed, ~steps, ~extended=true, code) => {
   let { cell, _ }: Live.t = Live.load(~probe_all=seed mod 4 == 0, code);
   let s = {
     now: {
@@ -2111,7 +2111,7 @@ let session = (~seed, ~steps, code) => {
       refresh(s);
       answer(s, `Finish);
       /* after the steps, so that a seed's are the same as without */
-      for (_ in 1 to 3) {
+      for (_ in 1 to extended ? 3 : 0) {
         pin_and_look_elsewhere(s);
         for (_ in 1 to 4) {
           step(s);
@@ -2341,21 +2341,29 @@ let print_drawn = ((n, seed)) => {
 
 /* New sessions, by QCHECK_SEED; the nightly run has many more of them. */
 let drawn =
-  QCheck.Test.make(
-    ~name="sessions with new seeds",
+  QuickAndSlow.law(
+    ~quick=1,
     ~count=10,
+    "sessions with new seeds",
     QCheck.make(
       ~print=print_drawn,
       QCheck.Gen.(
         pair(
-          int_bound(List.length(programs) - 1),
+          int_bound(
+            QuickAndSlow.is_quick_run ? 3 : List.length(programs) - 1,
+          ),
           int_bound(1_000_000_000),
         )
       ),
     ),
     ((n, seed)) => {
       let (_, code, _) = List.nth_exn(programs, n);
-      session(~seed, ~steps=40, code);
+      session(
+        ~seed,
+        ~steps=QuickAndSlow.is_quick_run ? 3 : 40,
+        ~extended=!QuickAndSlow.is_quick_run,
+        code,
+      );
       true;
     },
   );
@@ -2366,7 +2374,7 @@ let tests = (
   List.map(programs, ~f=((name, code, seeds)) =>
     test_case(
       name,
-      `Quick,
+      `Slow,
       () => {
         let seeds =
           switch (env_int("HAZEL_FOCUS_SEED")) {
@@ -2381,7 +2389,7 @@ let tests = (
       },
     )
   )
-  @ [QCheck_alcotest.to_alcotest(drawn)]
+  @ drawn
   @ List.map(more_seeds, ~f=((name, code, seeds)) =>
       test_case(name, `Slow, () =>
         List.iter(seeds, ~f=seed => session(~seed, ~steps=40, code))

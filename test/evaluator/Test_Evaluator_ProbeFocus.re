@@ -53,11 +53,7 @@ let ephemeral_on_row =
 
 /* ~unprobed_rows: lines whose probe is suppressed before evaluating. */
 let load = (~unprobed_rows: list(int)=[], code: string): editor => {
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ code)
-    };
+  let z = AtOnce.zipper(code);
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -562,11 +558,7 @@ module Live = {
     /* another test may have left them: no timer fires while tests run */
     Web.CodeWithStatics.StaticsDebounce.timer_id := None;
     refresh_waits := false;
-    let z =
-      switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
-      | Some(z) => z
-      | None => fail("Failed to parse: " ++ code)
-      };
+    let z = AtOnce.zipper(code);
     calculate(
       ~autoprobe_mode?,
       ~is_edited=true,
@@ -585,14 +577,22 @@ module Live = {
   };
 
   /* Select columns of a row, delete them, then type. */
-  let retype = (~row, ~from, ~until, text, t) => {
+  /* Both paths replace the selection with fresh syntax. The full run
+     also checks the focus across the intermediate keystrokes. */
+  let replace =
+      (~act: (Haz3lcore.Action.t, t) => t, ~row, ~from, ~until, text, t) => {
     let t =
-      t
-      |> act(Select(PointToPoint((point(row, from), point(row, until)))))
-      |> act(Destruct(Local(Left, ByChar)));
-    String.to_list(text)
-    |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
+      act(Select(PointToPoint((point(row, from), point(row, until)))), t);
+    let t = act(Destruct(Local(Left, ByChar)), t);
+    if (QuickAndSlow.is_quick_run && String.length(text) > 1) {
+      act(Paste(text), t);
+    } else {
+      String.to_list(text)
+      |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
+    };
   };
+
+  let retype = replace(~act=(a, t) => act(a, t));
 
   let caret_to = (row, col) => act(Move(Point(point(row, col), None)));
 
@@ -729,15 +729,7 @@ module At_caret = {
   let in_f = (~row=1, code) => Live.load(code) |> move(row, 5) |> finish;
   /* or unpin */
   let pin = call => act(Project(SampleFocus(TogglePin(call))));
-  let retype = (~row, ~from, ~until, text, t) => {
-    let point = Live.point;
-    let t =
-      t
-      |> act(Select(PointToPoint((point(row, from), point(row, until)))))
-      |> act(Destruct(Local(Left, ByChar)));
-    String.to_list(text)
-    |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
-  };
+  let retype = Live.replace(~act);
   let has_pin = (msg, call, t) =>
     check(
       option(list(testable(Id.pp, Id.equal))),
@@ -2336,11 +2328,11 @@ let tests = (
               Option.is_some(Live.request(waiting)),
             );
             /* and with nothing done by hand, it is met */
-            Live.shows(Live.finish(request(before)), [(0, "-45")]);
+            Live.shows(Live.finish(At_caret.from(waiting)), [(0, "-45")]);
             List.iter(
               by_hand,
               ~f=((name, act)) => {
-                let t = act(request(before));
+                let t = act(At_caret.from(waiting));
                 let name = kind ++ ", " ++ name;
                 check(
                   bool,
@@ -2881,7 +2873,7 @@ let tests = (
     ),
     test_case(
       "Deep recursion: judging a path of 400 calls takes one pass",
-      `Quick,
+      `Slow,
       () => {
         let deep = {|let f(n: Int): Int =
   if n == 0
@@ -3568,7 +3560,7 @@ classify(5)|},
     ),
     test_case(
       "Pin checking does not grow quadratically with recursion depth",
-      `Quick,
+      `Slow,
       () => {
         let code = "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(2000) in\nlet s = g(1) in\nr + s";
         let t = At_caret.in_f(~row=1, code);
@@ -3590,6 +3582,8 @@ classify(5)|},
         };
         /* In turn, and the fastest of each: in a process that has run many
          * tests, one garbage collection takes longer than an evaluation. */
+        ignore(time_eval(no_pin_info));
+        ignore(time_eval(req.eval_info_map));
         let times =
           List.init(7, ~f=_ =>
             (time_eval(no_pin_info), time_eval(req.eval_info_map))
@@ -3700,7 +3694,7 @@ classify(5)|},
     ),
     test_case(
       "What a run settles, in every combination of pin, focus, request and caret",
-      `Quick,
+      `Slow,
       () => {
         /* THE LIFE OF ... and WHEN A RUN ENDS, for a run without clamp(150).
            The three calls are on rows 7 to 9; each reaches these rows: */
@@ -4316,12 +4310,12 @@ fact(3)|};
             ),
           );
         List.iter(
-          [0, 1],
+          QuickAndSlow.is_quick_run ? [1] : [0, 1],
           ~f=k => {
             let t = Live.pin_call(4, k, loaded);
             /* the pinned call's own sample, then the others */
             List.iter(
-              [k, 0, 1, 2],
+              QuickAndSlow.is_quick_run ? [k, 2] : [k, 0, 1, 2],
               ~f=k' => {
                 let msg = sprintf("fact(%d) pinned, fact(%d) clicked", k, k');
                 let t = click(List.nth_exn(at(t).samples, k'), t);
