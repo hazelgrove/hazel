@@ -118,16 +118,36 @@ rename to src/New.re
             with self.assertRaisesRegex(RuntimeError, "invalid run"):
                 status(1, "ok\t7\tm\n")
 
+    # An abort belongs to the edit only when its activation was recorded.
+    def test_aborted_edit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hits = Path(folder) / "edit.hits"
+            log = Path(folder) / "edit.log"
+            log.write_text("Fatal error: exception Exit\n")
+            active = hits.with_suffix(".hits.active")
+            for code, rows in [(134, ""), (-6, ""), (2, "ok\t7\tm\n")]:
+                with self.subTest(code=code):
+                    hits.write_text(rows)
+                    active.write_text("other")
+                    with self.assertRaisesRegex(RuntimeError, "never activated"):
+                        review.score("edit", "m", code, log, hits, 1)
+                    with self.assertRaisesRegex(RuntimeError, "invalid run"):
+                        review.score("control", None, code, log, hits, 1)
+                    active.write_text("m")
+                    status, exit_code, _ = review.score("edit", "m", code, log, hits, 1)
+                    self.assertEqual((status, exit_code), ("aborted", code))
+
     # Only a failing quick case earns a catch, even if other edits stop the process.
     def test_only_quick_failures_count(self):
         edits = [dict(id=s, status=s, file="f", line=1, cases=[], before="x", after="y")
-                 for s in ("noticed", "startup", "hung", "not_reached")]
-        report = dict(edits=edits, generated=5, wall_minutes=1, skipped_files={})
+                 for s in ("noticed", "startup", "hung", "aborted", "not_reached")]
+        report = dict(edits=edits, generated=6, wall_minutes=1, skipped_files={})
         with patch("sys.stdout", new_callable=io.StringIO):
             review.summarize(report)
         self.assertEqual(report["counts"]["noticed"], 1)
         self.assertEqual(report["counts"]["left_out"], 1)
-        self.assertEqual(report["counts"]["tried"], 3)
+        self.assertEqual(report["counts"]["aborted"], 1)
+        self.assertEqual(report["counts"]["tried"], 4)
 
 
 if __name__ == "__main__":

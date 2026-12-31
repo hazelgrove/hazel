@@ -356,8 +356,12 @@ def score(tag, mutant, code, log, hits, elapsed):
             fatal = re.search(r"^(?:Fatal error: exception|Uncaught exception:)\s+(.+)",
                               log.read_text(errors="replace"), re.M)
             if fatal:
-                return "startup", [[fatal[1][:300]]], elapsed
-    if code or not rows or any(row[0] not in ("ok", "skip") for row in rows):
+                return "startup", fatal[1][:300], elapsed
+        # SuiteRunner reserves 1 for a test failure, which needs a fail row.
+        # A signal or another abnormal exit can leave a partial case log.
+        if code not in (0, 1):
+            return "aborted", code, elapsed
+    if code != 0 or not rows or any(row[0] not in ("ok", "skip") for row in rows):
         raise RuntimeError(f"{tag}: invalid run, exit {code}\n" +
                            log.read_text(errors="replace")[-2400:])
     return "unnoticed", rows, elapsed
@@ -421,15 +425,17 @@ def exercise(edits):
             if not edit["cases"]:
                 return
             plan, seconds = controls[tuple(edit["cases"])]
-            status, rows, elapsed = invoke(f"edit{index}", plan=plan, mutant=edit["id"],
-                                           timeout=10 * seconds)
+            status, result, elapsed = invoke(f"edit{index}", plan=plan, mutant=edit["id"],
+                                             timeout=10 * seconds)
             if status in ("noticed", "unnoticed"):
-                check_plan(edit["cases"], rows, edit["id"])
+                check_plan(edit["cases"], result, edit["id"])
             edit.update(status=status, control_seconds=seconds, wall_seconds=elapsed)
             if status == "noticed":
-                edit["failed_case"] = int(rows[-1][1])
+                edit["failed_case"] = int(result[-1][1])
             if status == "startup":
-                edit["startup_exception"] = rows[0][0]
+                edit["startup_exception"] = result
+            if status == "aborted":
+                edit["exit_code"] = result
             print(edit["id"], status, file=sys.stderr, flush=True)
 
         list(pool.map(attempt, enumerate(edits)))
@@ -460,7 +466,7 @@ def review(args, clone):
 def summarize(report):
     statuses = [edit["status"] for edit in report["edits"]]
     counts = {key: statuses.count(key) for key in
-              ("noticed", "unnoticed", "hung", "startup", "not_reached")}
+              ("noticed", "unnoticed", "hung", "startup", "aborted", "not_reached")}
     counts["tried"] = len(statuses) - counts["not_reached"]
     counts["left_out"] = report["generated"] - len(statuses)
     report["counts"] = counts
@@ -468,7 +474,8 @@ def summarize(report):
     print("  ".join(f"{k}={v}" for k, v in counts.items()))
     for path, reason in report["skipped_files"].items():
         print(f"Not tried  {path} ({reason})")
-    for status, label in [("unnoticed", "Survived"), ("not_reached", "No quick case reached")]:
+    for status, label in [("unnoticed", "Survived"), ("not_reached", "No quick case reached"),
+                          ("aborted", "Process aborted")]:
         for edit in report["edits"]:
             if edit["status"] != status:
                 continue

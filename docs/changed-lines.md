@@ -16,8 +16,10 @@ to narrow the review. Each edit runs against the passing quick
 cases that reached it, after those cases pass again without the edit.
 
 Read survivors as prompts for tests. The report separates untried edits
-(including startup-only code), startup failures and timeouts (10× control
-time). Slow tests are excluded. Replacements use OCaml syntax. The JSON
+(including startup-only code), startup failures, timeouts (10× control
+time) and abnormal exits after activation (`aborted`, with `exit_code` in JSON).
+Only a failed quick case counts as `noticed`.
+Slow tests are excluded. Replacements use OCaml syntax. The JSON
 includes the full list of covering suites and case numbers.
 
 Files without a usable PPX list or mutation manifest appear under
