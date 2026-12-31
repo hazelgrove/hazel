@@ -597,10 +597,7 @@ module View = {
                 |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
                      List.hd(i.delimiters)
                    )
-                |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
-                     d.typed_len == None
-                       ? Some(CompletionQuery.padding(z, d)) : None
-                   ),
+                |> Option.map(~f=CompletionQuery.padding(z)),
               ~measured=syntax.measured,
               ~font_metrics=globals.live.font_metrics,
               ~caret_pos={

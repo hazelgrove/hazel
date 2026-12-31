@@ -503,7 +503,7 @@ let join_member = ((left, extra)) => {
 };
 
 /* Tab realizes the offered completion. The next declaration is still a
-   member, and the cursor is ready for the body of the inner definition. */
+   member, and the body filled at the caret survives text recovery. */
 let tab_before_member = (((left, filled_body), white, right)) => {
   let tail = white ++ right ++ "}";
   let start = Test_TabDispatch.padding_zipper("{" ++ left ++ "¦" ++ tail);
@@ -519,29 +519,43 @@ let tab_before_member = (((left, filled_body), white, right)) => {
     };
   let accepted = key(start, tab);
   let filled = key(accepted, Insert("0"));
-  let reads = (z, term) => {
-    Printed.equal.exp(MakeTerm.from_zip_for_sem(z, ~root=Exp).term, term)
+  let reads = (step, z, term) => {
+    let actual = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    Printed.equal.exp(actual, term)
     || QCheck.Test.fail_reportf(
-         "tab_before_member %S gave %S, expected %S",
+         "tab_before_member %S after %s gave %S (%s), expected %s",
          Test_Editing.printer(start),
+         step,
          Test_Editing.printer(z),
+         Test_ModulePrinting.printed(actual),
          Test_ModulePrinting.printed(term),
        );
   };
-  reads(accepted, preview)
-  && reads(filled, AtOnce.exp("{" ++ filled_body ++ ";" ++ tail));
+  let expected = AtOnce.exp("{" ++ filled_body ++ ";" ++ tail);
+  let backup = PersistentZipper.persist(filled).backup_text;
+  reads("Tab", accepted, preview)
+  && reads("filling the body", filled, expected)
+  && reads(
+       "text recovery",
+       PersistentZipper.from_backup_text(backup, ~root=Exp),
+       expected,
+     );
 };
 
-let inner_definitions = [
-  ("let a=let x=", "let a=let x=? in 0"),
-  ("let a=let x=1 i", "let a=let x=1 in 0"),
-  ("let a=let x=let y=1", "let a=let x=let y=1 in 0 in ?"),
-  ("let a=theorem x=1", "let a=theorem x=1 in 0"),
-  ...List.filter_map(unfinished, ~f=((header, complete)) =>
-       String.equal(complete, header ++ " in ?")
-         ? Some((header, header ++ " in 0")) : None
-     ),
-];
+let inner_definitions = {
+  let with_in = header => {
+    let filled = header ++ " in 0";
+    [(header, filled), (header ++ " i", filled)];
+  };
+  [
+    ("let a=let x=", "let a=let x=? in 0"),
+    ("let a=let x=let y=1", "let a=let x=let y=1 in 0 in ?"),
+  ]
+  @ with_in("let a=theorem x=1")
+  @ List.concat_map(unfinished, ~f=((header, complete)) =>
+      String.equal(complete, header ++ " in ?") ? with_in(header) : []
+    );
+};
 
 /* With the editor's statics Cmd+D grows through a member to the
    enclosing module. The term of a separator is its member list. */
@@ -703,6 +717,15 @@ let tests = (
       ignore(
         tab_before_member((
           ("let a=let x=1", "let a=let x=1 in 0"),
+          "\n",
+          "let b=2",
+        )),
+      )
+    ),
+    Alcotest.test_case("Tab after i keeps the body on reload", `Quick, () =>
+      ignore(
+        tab_before_member((
+          ("let a=let x=1 i", "let a=let x=1 in 0"),
           "\n",
           "let b=2",
         )),

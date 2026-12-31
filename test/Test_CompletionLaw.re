@@ -239,9 +239,10 @@ let check_accept = (model, key, after) => {
         let offered =
           switch (d.typed_len) {
           | Some(n) => String.drop_prefix(d.text, n)
-          | None => d.text ++ snd(CompletionQuery.padding(z, d))
+          | None => d.text
           };
-        insert("chip", offered ++ boundary);
+        let (_, after) = CompletionQuery.padding(z, d);
+        insert("chip", offered ++ after ++ boundary);
       | None
       | Some({ delimiters: [], _ }) =>
         if (Zipper.can_put_down(z)) {

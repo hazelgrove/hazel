@@ -336,7 +336,9 @@ let padding =
       }
     | None => word ? " " : ""
     };
-  (before ++ hole, after);
+  /* A prefix already has its left boundary. Completing the word still
+     needs its right boundary before the user can fill the next hole. */
+  (Option.is_some(d.typed_len) ? "" : before ++ hole, after);
 };
 
 let next_delimiters = (~seg=?, z) =>
@@ -364,15 +366,15 @@ let next_input = z => {
   let (protect_right, separator) =
     plain && List.is_empty(rest)
       ? (false, None) : after_delimiter(seg, d, rest);
-  let input =
+  let (before, after) = padding(z, d);
+  let text =
     switch (d.typed_len) {
-    | Some(n) => `Plain(String.drop_prefix(d.text, n))
-    | None =>
-      let (before, after) = padding(z, d);
-      let text = before ++ d.text;
-      plain
-        ? `Plain(text ++ after) : `ProtectHoles((text, after, protect_right));
+    | Some(n) => String.drop_prefix(d.text, n)
+    | None => before ++ d.text
     };
+  let input =
+    plain
+      ? `Plain(text ++ after) : `ProtectHoles((text, after, protect_right));
   (z, input, separator);
 };
 
