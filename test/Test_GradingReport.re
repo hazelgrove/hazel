@@ -89,18 +89,37 @@ let check_drv_slide_full_credit =
 let instructor_rules = () => {
   open Web.DerivationExercise;
   let spec = blank_spec(~title="D", ~module_name="D");
-  let saved = mapi({...spec, rule_set: AL}, pos => Editor.Model.mk(~root=root_of_pos(pos))) |> persist(~spec);
+  let saved =
+    mapi(
+      {
+        ...spec,
+        rule_set: AL,
+      },
+      pos =>
+      Editor.Model.mk(~root=root_of_pos(pos))
+    )
+    |> persist(~spec);
   let rules = testable(Language.RuleImage.pp_rule_set, Poly.equal);
   check(rules, "local rule set", AL, unpersist(saved, ~spec).rule_set);
-  check(rules, "submission rule set", spec.rule_set, unpersist(students_part(saved), ~spec).rule_set);
+  check(
+    rules,
+    "submission rule set",
+    spec.rule_set,
+    unpersist(students_part(saved), ~spec).rule_set,
+  );
 };
 
 /* A correct proof for a different goal cannot earn full credit. */
 let submitted_goal = () => {
   open Web.DerivationExercise;
   let proof = Web.Ex_Conjunction_Commutativity.exercise;
-  let spec = {...proof, trees: blank_spec(~title="D", ~module_name="D").trees};
-  let saved = mapi(proof, pos => Editor.Model.mk(~root=root_of_pos(pos))) |> persist(~spec);
+  let spec = {
+    ...proof,
+    trees: blank_spec(~title="D", ~module_name="D").trees,
+  };
+  let saved =
+    mapi(proof, pos => Editor.Model.mk(~root=root_of_pos(pos)))
+    |> persist(~spec);
   let (earned, _) = Web.GradeExercise.grade_derivation(spec, saved).overall;
   check(float(0.01), "the exercise sets the goal", 0., earned);
 };

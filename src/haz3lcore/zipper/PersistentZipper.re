@@ -78,15 +78,12 @@ let same_content = (original, zipper) => {
   !changed(~text, ~models=lazy(models), zipper);
 };
 
-/* Ignore caret, selection and transient probes. */
-let persist_changed = (~original, zipper) =>
-  if_changed(~equal=same_content, ~original, zipper) |> Option.map(~f=persist);
-
 /* A student answer follows corrections whenever the written text matches,
-   including after editing it back. Display state alone is not an answer. */
-let persist_answer = (~original, zipper) => {
+   including after editing it back. Instructor cells also keep display edits. */
+let persist_changed = (~text_only=false, ~original, zipper) => {
   let same_text = (a, b) => String.equal(to_string(a), to_string(b));
-  if_changed(~equal=same_text, ~original, zipper) |> Option.map(~f=persist);
+  let equal = text_only ? same_text : same_content;
+  if_changed(~equal, ~original, zipper) |> Option.map(~f=persist);
 };
 
 /* A text-backed slide: the program text (a committed .hz file) is the

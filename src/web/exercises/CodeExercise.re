@@ -719,15 +719,23 @@ let persist = (state: state, ~spec: spec) => {
     positioned_editors(state.eds)
     |> List.filter_map(~f=((pos, editor: Editor.t)) => {
          let zipper = editor.state.zipper;
-         (switch (pos) {
-          /* Validation and testing display the same tests editor. */
-          | YourTestsTesting
-          | HiddenBugs(_) => None
-          | Prelude | CorrectImpl | HiddenTests | YourTestsValidation | YourImpl =>
-            let save = is_editable(pos, ~instructor_mode=false)
-              ? PersistentZipper.persist_answer : PersistentZipper.persist_changed;
-            save(~original=main_editor_of_state(~selection=pos, spec), zipper)
-          })
+         (
+           switch (pos) {
+           /* Validation and testing display the same tests editor. */
+           | YourTestsTesting
+           | HiddenBugs(_) => None
+           | Prelude
+           | CorrectImpl
+           | HiddenTests
+           | YourTestsValidation
+           | YourImpl =>
+             PersistentZipper.persist_changed(
+               ~text_only=is_editable(pos, ~instructor_mode=false),
+               ~original=main_editor_of_state(~selection=pos, spec),
+               zipper,
+             )
+           }
+         )
          |> Option.map(~f=persisted => (pos, persisted));
        });
   let zipper_of = (editor: Editor.t) => editor.state.zipper;

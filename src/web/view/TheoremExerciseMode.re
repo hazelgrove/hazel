@@ -47,8 +47,12 @@ module Model = {
   };
 
   let persist = (model: t): persistent => {
-    lemmas: PersistentZipper.persist_answer(~original=model.original_lemmas,
-      model.cells.lemmas.editor.editor.state.zipper),
+    lemmas:
+      PersistentZipper.persist_changed(
+        ~text_only=true,
+        ~original=model.original_lemmas,
+        model.cells.lemmas.editor.editor.state.zipper,
+      ),
     lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
     theorem: model.cells.theorem.result |> EvalResult.Model.persist,
   };
@@ -72,17 +76,32 @@ module Model = {
     };
   };
 
-  let unpersist = (~settings as _, spec: TheoremExercise.spec, persistent: persistent): t => {
-    let lemmas = Option.value_map(persistent.lemmas, ~default=spec.lemmas,
-      ~f=PersistentZipper.unpersist(~root=Exp));
-    let model = of_spec({...spec, lemmas});
+  let unpersist =
+      (~settings as _, spec: TheoremExercise.spec, persistent: persistent): t => {
+    let lemmas =
+      Option.value_map(
+        persistent.lemmas,
+        ~default=spec.lemmas,
+        ~f=PersistentZipper.unpersist(~root=Exp),
+      );
+    let model =
+      of_spec({
+        ...spec,
+        lemmas,
+      });
     {
       ...model,
       original_lemmas: spec.lemmas,
       cells: {
         ...model.cells,
-        lemmas: {...model.cells.lemmas, result: EvalResult.Model.unpersist(persistent.lemmas_result)},
-        theorem: {...model.cells.theorem, result: EvalResult.Model.unpersist(persistent.theorem)},
+        lemmas: {
+          ...model.cells.lemmas,
+          result: EvalResult.Model.unpersist(persistent.lemmas_result),
+        },
+        theorem: {
+          ...model.cells.theorem,
+          result: EvalResult.Model.unpersist(persistent.theorem),
+        },
       },
     };
   };

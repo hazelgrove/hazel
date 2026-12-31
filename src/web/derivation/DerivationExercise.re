@@ -645,12 +645,18 @@ let own_cell = (spec: spec, ~trees, pos: pos) =>
   | Setup => Some(spec.setup)
   | Trees(i, path) =>
     let last = List.length(spec.trees) - 1;
-    let index = i == List.length(trees) - 1 ? last : i < last ? i : -1;
-    index < 0 ? None :
-      List.nth(spec.trees, index)
-      |> Option.bind(~f=tree => Tree.nth_opt(tree, path))
-      |> Option.bind(~f=Abbr.get_just_opt)
-      |> Option.map(~f=d => d.jdmt);
+    let tree =
+      if (i == List.length(trees) - 1) {
+        List.last(spec.trees);
+      } else if (i < last) {
+        List.nth(spec.trees, i);
+      } else {
+        None;
+      };
+    tree
+    |> Option.bind(~f=tree => Tree.nth_opt(tree, path))
+    |> Option.bind(~f=Abbr.get_just_opt)
+    |> Option.map(~f=d => d.jdmt);
   };
 
 let persist = (eds: eds, ~spec: spec): Saved.t => {
@@ -661,9 +667,11 @@ let persist = (eds: eds, ~spec: spec): Saved.t => {
     switch (own_cell(spec, ~trees=eds.trees, pos)) {
     | None => Some(PersistentZipper.persist(zipper))
     | Some(original) =>
-      let save = is_editable(~instructor_mode=false, ~trees=eds.trees, pos)
-        ? PersistentZipper.persist_answer : PersistentZipper.persist_changed;
-      save(~original, zipper)
+      PersistentZipper.persist_changed(
+        ~text_only=is_editable(~instructor_mode=false, ~trees=eds.trees, pos),
+        ~original,
+        zipper,
+      )
     };
   };
   {
@@ -672,7 +680,12 @@ let persist = (eds: eds, ~spec: spec): Saved.t => {
     prompt: changed(eds => eds.prompt, spec.prompt),
     prelude: cell(Prelude, eds.prelude),
     setup: cell(Setup, eds.setup),
-    rule_set: PersistentZipper.if_changed(~equal=Poly.equal, ~original=spec.rule_set, eds.rule_set),
+    rule_set:
+      PersistentZipper.if_changed(
+        ~equal=Poly.equal,
+        ~original=spec.rule_set,
+        eds.rule_set,
+      ),
     trees:
       map_deductions(eds.trees, (pos, { jdmt, rule }: deduction(Editor.t)) =>
         Saved.{
