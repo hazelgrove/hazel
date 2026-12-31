@@ -371,6 +371,27 @@ let resolve =
   | Structural(_) => (a, z)
   };
 
+/* A walk across a module takes its tiles apart and puts them back
+   together. Keep the parser's original pieces on the new
+   caret path. Piece.equal ignores ids, so compare the entire piece. */
+let keep_crossed = (terms, d: Action.move, z) =>
+  switch (d) {
+  | Point(_)
+  | Start
+  | End
+  | Goal(Hole(_)) =>
+    let keep = p =>
+      switch (TermData.root_piece(Piece.id(p), terms)) {
+      | Some(old) when phys_equal(old, p) || Poly.equal(old, p) => old
+      | _ => p
+      };
+    Zipper.map_segments(ListUtil.map_keep(keep), z);
+  | Goal(TileId(_) | NextProblem(_) | BindingSiteOfIndicatedVar)
+  | Local(_)
+  | Vertical(_)
+  | Line(_) => z
+  };
+
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
@@ -545,6 +566,7 @@ let act =
              }
            )
        )
+    |> Option.map(~f=keep_crossed(syntax.term_data, d))
     |> return(Cant_move)
   | Unselect => ok(Move.unselect_at_focus(z))
   /* A suggestion can shrink as it is accepted, but growing it would

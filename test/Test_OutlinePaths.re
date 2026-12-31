@@ -261,6 +261,100 @@ let interrupted = () => {
   );
 };
 
+/* The line break next to the edit may be rewrapped. Its contents
+   and every other item should still be the records the editor measured. */
+let digits = (cache, others, z) => {
+  let step = (z, key) => {
+    let before = Outline.built(cache);
+    let next = Test_Editing.perform(z, [key]);
+    let source = MakeTerm.semantic_source(next);
+    let rows = Outline.build(cache, source);
+    let unchanged = others(MakeTerm.semantic_source(z));
+    check(
+      bool,
+      "other items",
+      true,
+      phys_equal(unchanged, Segment.shared(unchanged, others(source))),
+    );
+    check(int, Action.show(key), 1, Outline.built(cache) - before);
+    check(
+      bool,
+      "fresh rows",
+      true,
+      Poly.equal(rows, Outline.build(Outline.create(), source)),
+    );
+    next;
+  };
+  ignore(
+    List.fold(
+      [Action.Insert("7"), Destruct(Local(Left, ByChar)), Insert("8")],
+      ~init=z,
+      ~f=step,
+    ),
+  );
+};
+
+let typed = () => {
+  let source =
+    seg(
+      "let x = 11114 in\nmodule M = {\n  let a = 2;\n  let b = 3\n} in\n33334",
+    );
+  let start = Test_Editing.perform(Zipper.unzip(source), [Move(Start)]);
+  let last = Test_Editing.perform(start, [Move(End)]);
+  List.iter([start, last], ~f=z =>
+    check(
+      bool,
+      "same pieces at either end",
+      true,
+      Segment.ptr_eq(source, MakeTerm.semantic_source(z)),
+    )
+  );
+  let cache = Outline.create();
+  let rows = Outline.build(cache, source);
+  let count = Outline.built(cache);
+  let copy = Segment.t_of_sexp(Segment.sexp_of_t(source));
+  let z = Option.value_exn(Move.by_char(Left, Zipper.unzip(copy)));
+  let copied = Outline.build(cache, MakeTerm.semantic_source(z));
+  check(int, "restored", count, Outline.built(cache));
+  check(bool, "same owners", true, List.equal(phys_equal, rows, copied));
+  digits(cache, List.drop_last_exn, z);
+  let z =
+    Test_Editing.perform(
+      Zipper.unzip(source),
+      [Move(Point(Util.Point.mk(~row=0, ~col=10), None))],
+    );
+  let clicked = MakeTerm.semantic_source(z);
+  check(
+    bool,
+    "same module after click",
+    true,
+    Segment.ptr_eq(List.tl_exn(source), List.tl_exn(clicked)),
+  );
+  ignore(Outline.build(cache, clicked));
+  digits(cache, List.tl_exn, z);
+};
+
+let next_hole = () => {
+  let source = seg("let x =  in\nmodule M = {\n  let a = 2\n} in\n3");
+  let z =
+    Test_Editing.perform(Zipper.unzip(source), [Move(Goal(Hole(Left)))]);
+  check(
+    bool,
+    "entered the let",
+    false,
+    List.is_empty(z.relatives.ancestors),
+  );
+  check(
+    bool,
+    "same module",
+    true,
+    Segment.ptr_eq(
+      List.tl_exn(source),
+      List.tl_exn(MakeTerm.semantic_source(z)),
+    ),
+  );
+};
+
 let tests = (
   "Outline",
   edits(~root=Exp)
@@ -272,6 +366,8 @@ let tests = (
       param_comma,
     ),
     test_case("a let in a type parameter", `Quick, hosted),
+    test_case("typing a digit leaves other items alone", `Quick, typed),
+    test_case("going to a hole keeps the modules passed", `Quick, next_hole),
     test_case("an unmatched let in a pattern", `Quick, stranded),
     test_case("unfinished member", `Quick, interrupted),
     test_case(
