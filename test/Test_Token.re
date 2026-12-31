@@ -19,6 +19,7 @@ let tests = (
     label_quoting("Foo", "Foo"),
     label_quoting("Foo.bar", "`Foo.bar`"),
     label_quoting("in", "`in`"),
+    label_quoting("end", "`end`"),
     label_quoting("a b", "`a b`"),
     label_quoting("theorem", "`theorem`"),
     label_quoting("forall", "`forall`"),
@@ -71,22 +72,102 @@ let tests = (
             };
           (tuple_label, dot_label);
         };
-        let reads_as = (written, name) =>
-          switch (labels_read_back(written)) {
-          | (Some(Label(n1)), Some(Label(n2))) =>
-            String.equal(n1, name)
-            && String.equal(n2, name)
-            && (
-              switch (annotated(written)) {
-              | Some((Label(n3), Label(n4))) =>
-                String.equal(n3, name) && String.equal(n4, name)
-              /* Anything but two names is not the label written. */
-              | _ => false
-              }
+        /* the label inside an enclosing test and case: a closing word like
+           `end` closes the outer form if left unquoted */
+        let in_test = written =>
+          switch (
+            Haz3lcore.Parser.to_term(
+              Printf.sprintf("test (%s=true).%s end", written, written),
+              ~root=Exp,
             )
+          ) {
+          | Some({
+              term:
+                Test({
+                  term:
+                    Dot(
+                      {
+                        term:
+                          Parens({ term: Tuple([Labeled(_, l1, _)]), _ }),
+                        _,
+                      },
+                      l2,
+                    ),
+                  _,
+                }),
+              _,
+            }) =>
+            Some((l1.term, l2.term))
+          /* The word closed the test or broke the label. */
+          | _ => None
+          };
+        let in_case = written =>
+          switch (
+            Haz3lcore.Parser.to_term(
+              Printf.sprintf(
+                "case (%s=1) | (%s=y) => y end",
+                written,
+                written,
+              ),
+              ~root=Exp,
+            )
+          ) {
+          | Some({
+              term:
+                Match(
+                  {
+                    term: Parens({ term: Tuple([Labeled(_, l1, _)]), _ }),
+                    _,
+                  },
+                  [
+                    (
+                      {
+                        term:
+                          Parens({ term: Tuple([Labeled(_, l2, _)]), _ }),
+                        _,
+                      },
+                      _,
+                    ),
+                  ],
+                ),
+              _,
+            }) =>
+            Some((l1.term, l2.term))
+          /* The word closed the case or broke the label. */
+          | _ => None
+          };
+        let reads_as = (written, name) =>
+          switch (
+            labels_read_back(written),
+            annotated(written),
+            in_test(written),
+            in_case(written),
+          ) {
+          | (
+              (Some(Label(n1)), Some(Label(n2))),
+              Some((Label(n3), Label(n4))),
+              Some((Label(n5), Label(n6))),
+              Some((Label(n7), Label(n8))),
+            ) =>
+            List.for_all(
+              [n1, n2, n3, n4, n5, n6, n7, n8],
+              ~f=String.equal(name),
+            )
+          /* Anything other than eight labels is not the label written. */
           | _ => false
           };
         let words = List.filter(FormId.delims, ~f=Token.is_unqualified_var);
+        /* Each word is typed in four positions. Always include a word
+           that needs quotes and one that is bare only in label position. */
+        let words =
+          QuickAndSlow.is_quick_run
+            ? List.filteri(words, ~f=(i, w) =>
+                i
+                mod 4 == 0
+                || String.equal(w, "in")
+                || String.equal(w, "val")
+              )
+            : words;
         check(
           list(string),
           "form words whose printed label does not read back",
@@ -100,8 +181,8 @@ let tests = (
           "form words quoted though they read back bare",
           [],
           List.filter(words, ~f=w =>
-            reads_as(w, w)
-            && !String.equal(Token.quote_label_when_necessary(w), w)
+            !String.equal(Token.quote_label_when_necessary(w), w)
+            && reads_as(w, w)
           ),
         );
       },

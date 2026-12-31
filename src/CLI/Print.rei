@@ -1,1 +1,1 @@
-let print: Language.Exp.t => string;
+let print: (~ctx: Language.Ctx.t, Language.Exp.t) => string;

@@ -3,12 +3,11 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
-/* Up to the names of type variables: an expected result is elaborated from a
-   program of its own, whose binders are at other places. */
+/* Expectations are written in plain names, and statics names each type
+   binding by its site, so results are compared as written. */
 let testable_exp =
-    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
+    (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) => {
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -23,8 +22,11 @@ let testable_exp =
         ignore_list_types: true,
       })
     ).
-      exp,
+      exp;
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 let evaluate = unevaluated => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
   result;
@@ -128,9 +130,8 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
-   new one, at each run, to what it puts into the tuple of one labeled entry, and
-   a reused result has the one of the run before. */
+/* The ids of the expressions and patterns in `term`. Inserted terms
+   have ids of their own, which may differ between runs. */
 let written_ids = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
   let _ =
@@ -192,7 +193,8 @@ let value_comparison = (): value_comparison => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {
       | Environment.Empty => env
-      | E({ id, _ }) =>
+      | E({ id, _ })
+      | Fact({ id, _ }) =>
         Exp.free_vars(body)
         |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
         |> List.map(~f=x => {
@@ -458,11 +460,30 @@ let known_fault = (name: string, is_repaired: unit => bool) =>
     }
   );
 
+let regression = (name, holds) =>
+  test_case(name, `Quick, () => check(bool, name, true, holds()));
+
 let step_limited =
   testable(
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
+/* A reproducible path through the steps offered by the editor.
+   Count how often it takes an alternative to the first step. */
+let choose_step = (seed, others) => {
+  let state = Stdlib.Random.State.make([|seed|]);
+  steps =>
+    if (List.is_empty(steps)) {
+      None;
+    } else {
+      let n = Stdlib.Random.State.int(state, List.length(steps));
+      if (n > 0) {
+        incr(others);
+      };
+      List.nth(steps, n);
+    };
+};
+
 /* `choose` takes one of the steps that are offered. */
 let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =
@@ -583,6 +604,26 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
   };
 };
 
+/* Printed with function bodies and ascriptions shown. */
+let printed_in = (ctx, exp: Language.Exp.t): string =>
+  Haz3lcore.ExpToSegment.(
+    exp_to_segment(
+      ~ctx,
+      ~settings={
+        ...
+          Settings.of_core(
+            ~inline=true,
+            ~fold_fn_bodies=`NoFold,
+            Language.CoreSettings.off,
+          ),
+        show_ascriptions: true,
+      },
+      exp,
+    )
+  )
+  |> EditingPrelude.print_seg;
+let printed_with_ascriptions =
+  printed_in(Haz3lcore.ExpToSegment.in_scope_everywhere);
 let testable_core_exp =
   testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),

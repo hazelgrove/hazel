@@ -18,9 +18,7 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings, _);
-
-/* What a program printed can be put into another. */
-let print = exp =>
-  Printer.of_segment(~holes="?", CutTypes.to_copy(segmentize(exp)));
+let print = (~ctx, exp) =>
+  ExpToSegment.exp_to_segment(~ctx, ~settings=exp_to_segment_settings, exp)
+  |> CutTypes.to_copy
+  |> Printer.of_segment(~holes="?");
