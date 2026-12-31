@@ -97,7 +97,12 @@ let mode_class = (mode: mode) =>
   };
 
 let projector_attrs = (mode: mode, sort: Sort.t) =>
-  Attr.classes(["projector", "card", Sort.show(sort), mode_class(mode)]);
+  Attr.classes([
+    "projector",
+    "card",
+    Sort.class_of(sort),
+    mode_class(mode),
+  ]);
 
 module Singleton = {
   let view =
@@ -171,7 +176,7 @@ module Hand = {
       [
         Node.div(
           ~attrs=[
-            Attr.classes(["hand", Sort.show(sort)]),
+            Attr.classes(["hand", Sort.class_of(sort)]),
             Attr.create(
               "style",
               Printf.sprintf(

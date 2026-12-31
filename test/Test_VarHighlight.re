@@ -610,6 +610,137 @@ let test_ctr_at_result_type = (name, program) =>
     },
   );
 
+let read_repo = (rel: string): string =>
+  In_channel.read_all(Test_BrowserCheck.repo_path(rel));
+
+/* The classes sorts.css binds all of its roles for, each to a color the theme
+   defines: read from the two stylesheets themselves. */
+let sort_classes_bound: Lazy.t(list(string)) =
+  lazy({
+    let theme = read_repo("src/web/www/style/theme-generated.css");
+    let defined = (value: string) =>
+      switch (
+        Option.bind(
+          String.chop_prefix(value, ~prefix="var("),
+          ~f=String.chop_suffix(~suffix=")"),
+        )
+      ) {
+      | Some(name) =>
+        String.is_substring(theme, ~substring=" " ++ name ++ ": ")
+      | None => false
+      };
+    let binds_every_role = (body: string) => {
+      let props =
+        String.split(body, ~on=';')
+        |> List.filter_map(~f=String.lsplit2(~on=':'))
+        |> List.map(~f=((name, value)) =>
+             (String.strip(name), String.strip(value))
+           );
+      List.for_all(["--sort-token", "--sort-shard", "--sort-line"], ~f=role =>
+        List.Assoc.find(props, role, ~equal=String.equal)
+        |> Option.exists(~f=defined)
+      );
+    };
+    read_repo("src/web/www/style/sorts.css")
+    |> Str.global_replace(
+         Str.regexp("/\\*\\([^*]\\|\\*+[^*/]\\)*\\*+/"),
+         "",
+       )
+    |> String.split(~on='}')
+    |> List.filter_map(~f=String.lsplit2(~on='{'))
+    |> List.concat_map(~f=((selector, body)) =>
+         binds_every_role(body)
+           ? String.split(selector, ~on=',')
+             |> List.filter_map(~f=s =>
+                  String.chop_prefix(String.strip(s), ~prefix=".")
+                )
+           : []
+       );
+  });
+
+let is_bound = (cls: string): bool =>
+  List.mem(Lazy.force(sort_classes_bound), cls, ~equal=String.equal);
+
+let test_every_sort_is_bound =
+  test_case("sorts.css binds every role of every sort", `Quick, () =>
+    check(
+      list(string),
+      "classes without all their colors",
+      [],
+      List.map(Sort.all, ~f=Sort.class_of)
+      |> List.filter(~f=cls => !is_bound(cls)),
+    )
+  );
+
+/* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
+let secondary_of_sort = (sort: Sort.t): Info.t =>
+  Secondary({
+    id: Id.mk(),
+    cls: Secondary(Comment),
+    sort,
+    ctx: Ctx.empty,
+  });
+
+/* Regression: the highlight's class came from Sort.to_string, which names Drv
+   sorts ALFAExp, DrvPat, ..., classes sorts.css doesn't bind. Info.class_of,
+   for its part, used Sort.show on a comment's borrowed Drv sort (Drv(Exp)). */
+let test_sort_class_is_bound =
+  test_case("Highlight's sort class is one sorts.css binds", `Quick, () =>
+    List.iter(
+      ~f=
+        sort => {
+          check(
+            bool,
+            "highlight of " ++ Sort.show(sort) ++ " has a bound sort class",
+            true,
+            List.exists(
+              ~f=String.equal(Sort.class_of(sort)),
+              Web.VarHighlight.sort_classes(Some(secondary_of_sort(sort))),
+            ),
+          )
+        },
+      Sort.all,
+    )
+  );
+
+/* Regression: a projector wrapper's sort class came from Sort.show, which
+   names Drv sorts Drv(Exp), ..., classes no stylesheet can match. */
+let test_projector_sort_class_is_bound =
+  test_case("Projector's sort class is one sorts.css binds", `Quick, () =>
+    List.iter(
+      ~f=
+        sort => {
+          let classes =
+            Web.ProjectorView.projector_clss(
+              ~id=Id.mk(),
+              {
+                kind: Fold,
+                sort,
+                indication: None,
+                selected: false,
+                error: false,
+                warning: false,
+                editor_active: false,
+              },
+            );
+          check(
+            bool,
+            "projector of " ++ Sort.show(sort) ++ " has a bound sort class",
+            true,
+            List.exists(~f=String.equal(Sort.class_of(sort)), classes),
+          );
+        },
+      Sort.all,
+    )
+  );
+
+/* Regression: an id statics doesn't know was classed Any, which sorts.css
+   colors as an error. It should get no sort color. */
+let test_unknown_id_has_no_sort_class =
+  test_case("Highlight of an unknown id has no sort class", `Quick, () =>
+    check(list(string), "no class", [], Web.VarHighlight.sort_classes(None))
+  );
+
 let test_ctr_def_named_like_its_type =
   test_case(
     "Constructor: definition sharing its type's name is not a type reference",
@@ -1370,6 +1501,10 @@ let recursive_label =
 let tests = (
   "VarHighlight",
   [
+    test_every_sort_is_bound,
+    test_sort_class_is_bound,
+    test_projector_sort_class_is_bound,
+    test_unknown_id_has_no_sort_class,
     test_sig_module_highlight,
     test_value_member_highlight,
     test_let_ref_to_binding,
