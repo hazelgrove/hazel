@@ -10,3 +10,6 @@ let read: (~root: Sort.t, Segment.t) => option(Segment.t);
    text is finished, that is what typing the text makes. `join` is whether tokens
    that touch become one. */
 let go: (~was: Segment.t, ~join: bool, ~root: Sort.t, t) => t;
+
+/* Tokens in the order Relatives.tokens_before counts them. */
+let taken_apart: Segment.t => Segment.t;

@@ -8,7 +8,8 @@ type goal =
   | Hole(Util.Direction.t)
   | NextProblem(Util.Direction.t)
   | TileId(Util.Id.t)
-  | BindingSiteOfIndicatedVar;
+  | BindingSiteOfIndicatedVar
+  | AtToken(int, CaretBase.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type vertical =
   | Up
