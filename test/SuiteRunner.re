@@ -1,4 +1,22 @@
-open Junit_alcotest;
+/* Alcotest's fold_map_s calls the next case inside bind, even for a skip.
+   On JavaScript that keeps the previous case on the stack. Always build
+   a Bind, even for Done, so Trampoline.run takes the next step. */
+module Steps = {
+  open Language.Trampoline;
+  type t('a) = Language.Trampoline.t('a);
+  let return = Language.Trampoline.return;
+  let bind = (step, next) => Bind(step, next);
+
+  /* Run just the protected computation inside the handler's scope.
+     Exceptions are an open type. Alcotest classifies them all, including
+     skips, so pass each one to its handler unchanged. */
+  let catch = (f, on_error) =>
+    try(return(run(f()))) {
+    | exn => on_error(exn)
+    };
+};
+
+module Runner = Alcotest_engine.V1.Cli.Make(Alcotest.Unix_platform, Steps);
 
 /* Set by run_node.sh when it splits the suite between processes. */
 let shard =
@@ -66,20 +84,24 @@ let note_failure = (title, (index, (name, speed, run))) => (
     | QuickAndSlow.Missed_aim(command, message) =>
       reruns := [command, ...reruns^];
       Alcotest.fail(message);
-    /* Any other exception is a failure, whatever its type: note how to rerun
-       the case and re-raise it unchanged for Alcotest to report. */
     | exn =>
-      reruns :=
-        [
-          SuiteShard.rerun_command(
-            ~getenv=Stdlib.Sys.getenv_opt,
-            ~title,
-            ~index,
-          )
-          ++ (QuickAndSlow.is_quick_run ? " -q" : ""),
-          ...reruns^,
-        ];
-      raise(exn);
+      let command =
+        SuiteShard.rerun_command(
+          ~getenv=Stdlib.Sys.getenv_opt,
+          ~title,
+          ~index,
+        )
+        ++ (QuickAndSlow.is_quick_run ? " -q" : "");
+      /* Alcotest normally shows just the first failing case. Keep
+         each law's replay with its command, outside the captured log. */
+      switch (exn) {
+      | QuickAndSlow.Counterexample(replay, message) =>
+        reruns := [command ++ "\n" ++ replay, ...reruns^];
+        Alcotest.fail(message);
+      | _ =>
+        reruns := [command, ...reruns^];
+        raise(exn);
+      };
     };
   },
 );
@@ -108,13 +130,54 @@ let prepare = suites =>
        )
      );
 
+/* Junit_alcotest.run_and_report fixes the runner to Alcotest.run.
+   Its wrap_test records the same results with our runner. */
+let run_and_report = suites => {
+  let suite = Junit.Testsuite.make(~name, ());
+  let results = ref([]);
+  let record = result => results := [result, ...results^];
+  let tests =
+    List.map(
+      suites,
+      ~f=((title, cases)) => {
+        let classname = name ++ "." ++ title;
+        let wrap = case => {
+          let (label, tags, run) =
+            Junit_alcotest.wrap_test(~classname, record, case);
+          (label, tags, () => Steps.return(run()));
+        };
+        (title, List.map(cases, ~f=wrap));
+      },
+    );
+  /* Alcotest closes its Actions group as soon as it constructs the steps.
+     Keep CI error reporting, but group the execution of those steps here. */
+  let actions =
+    List.for_all(["CI", "GITHUB_ACTIONS"], ~f=key =>
+      Option.exists(Stdlib.Sys.getenv_opt(key), ~f=value =>
+        String.equal(value, "true") || String.equal(value, "True")
+      )
+    );
+  let ci = Option.some_if(actions, `Unknown);
+  if (actions) {
+    Alcotest_engine.Formatters.pr("::group::{%s}\n", name);
+  };
+  let status =
+    switch (
+      Runner.run(~ci?, ~and_exit=false, ~argv=Stdlib.Sys.argv, name, tests)
+      |> Language.Trampoline.run
+    ) {
+    | () => 0
+    | exception Runner.Test_error => 1
+    };
+  if (actions) {
+    Alcotest_engine.Formatters.pr("::endgroup::\n");
+  };
+  (Junit.Testsuite.add_testcases(results^, suite), status);
+};
+
 let run = suites => {
   let run_suites = () => {
-    /* run_and_report always runs Alcotest with and_exit=false so it can produce a
-       report, and hands the exit back as a function. ~and_exit=true makes that
-       function exit with the test status rather than raise Test_error. */
-    let (suite, exit_with_test_status) =
-      run_and_report(~and_exit=true, ~argv=Stdlib.Sys.argv, name, suites);
+    let (suite, status) = run_and_report(suites);
     let report =
       /* Empty counts as unset, as in run_node.sh. */
       switch (Stdlib.Sys.getenv_opt("HAZEL_JUNIT_PATH")) {
@@ -147,7 +210,7 @@ let run = suites => {
 
     /* Must be last: it exits with the status of the run reported above. If this
        function returned instead, Alcotest would run the suite a second time. */
-    exit_with_test_status();
+    Stdlib.exit(status);
   };
 
   /* With and_exit=false Alcotest returns alike from a run, a list, help and

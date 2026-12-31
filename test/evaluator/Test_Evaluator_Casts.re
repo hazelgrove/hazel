@@ -515,10 +515,7 @@ let rec same_value = (v1: value, v2: value): bool =>
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
-  switch (
-    e.term,
-    Option.map(Typ.unfold_recursive(Ctx.empty, ty), ~f=Typ.term_of),
-  ) {
+  switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept)
   | (
@@ -530,7 +527,7 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
         },
         e,
       ),
-      Some(Sum(entries)),
+      Sum(entries),
     ) =>
     precise(kept)
     && (
@@ -540,9 +537,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       | None => ConstructorMap.has_bad_entry(entries)
       }
     )
-  | (ListLit((es, _)), Some(List(ty))) =>
-    List.for_all(es, ~f=keeps_type(_, ty))
-  | (Tuple(es), Some(Prod(tys))) =>
+  | (ListLit((es, _)), List(ty)) => List.for_all(es, ~f=keeps_type(_, ty))
+  | (Tuple(es), Prod(tys)) =>
     List.length(es) == List.length(tys)
     && List.for_all2_exn(es, tys, ~f=(e, ty) =>
          keeps_type(TupleEntry.value(e), TupleEntry.value(ty))
@@ -585,7 +581,7 @@ let holds = (p: program): bool => {
       );
     keeps_type(result, Typ.normalize(ctx, ty));
   };
-  let shown = () => Test_Evaluator_TypAp.printed_with_ascriptions(result);
+  let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
   let two_types =
     List.exists(

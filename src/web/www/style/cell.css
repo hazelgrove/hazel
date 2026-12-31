@@ -2,18 +2,25 @@
  * ~ everything below the main panel, but above the code
  * display in the hierarchy */
 
+/* Each editor sets its own gutter. A rewrite box sits inside a proof
+ * line and shouldn't inherit that line's space. */
+.code-editor {
+  --editor-gutter: 0px;
+}
+
+.code-editor.with-gutter {
+  --editor-gutter: 1em;
+}
+
 #main .code-editor {
   /* Only code in primary editor is selectable atm */
   cursor: text;
   flex-direction: row;
-  padding-left: 1em;
+  /* Override the padding on children of .cell and .code-scroll below. */
+  padding-left: var(--editor-gutter);
   /* Suppress browser focus outline — editors use tabindex for keyboard
    * focus but have their own visual selection indicators */
   outline: none;
-}
-
-#main .code-editor.has-line-numbers{
-  padding-left: 0;
 }
 
 
@@ -135,6 +142,17 @@
   /* Clipped here, vertical overflow adds no scrollable height to the box,
    * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
   overflow-y: clip;
+}
+
+/* A drawer spans both editor paddings. Line numbers replace the
+ * left padding. Follow the width after this layout's display
+ * reservations, even when the code is shorter than the scroll box. */
+.cell > .code-scroll > .code-editor > .code-container {
+  flex-grow: 1;
+}
+.cell > .code-scroll > .code-editor > .code-container > .refractors {
+  container-type: inline-size;
+  --code-box-stripe-width: calc(100cqw + var(--editor-gutter) + 1em);
 }
 
 .cell-item {
@@ -409,6 +427,11 @@
 
 .cell-caption strong {
   text-transform: uppercase;
+}
+
+.cell-error {
+  color: var(--ci-status-error-text);
+  font-size: 0.8em;
 }
 
 .cell.unlocked {

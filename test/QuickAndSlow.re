@@ -18,19 +18,38 @@ let is_quick_run =
       )
     }
   );
+/* What only a full run looks at, beside the examples that a quick one has too. */
+let in_full_run = (more: list('a)): list('a) => is_quick_run ? [] : more;
+
+/* The ways in which one case is looked at: all of them in a full run, and [quick] of
+   them in a quick one, where [key], the text of the case, says which. So the cases
+   of a law take turns, and one case takes the same ways each time. */
+let share = (~quick, ~key: string, ways: list('a)): list('a) => {
+  let n = List.length(ways);
+  if (!is_quick_run || n <= quick) {
+    ways;
+  } else {
+    let from = String.hash(key) % n;
+    List.filteri(ways, ~f=(i, _) => (i - from + n) % n < quick);
+  };
+};
+
 /* How many of a law's cases reached what the law is about: a law may well hold
    because nearly none did. */
 [@deriving yojson_of]
 type aim = {
   what: string,
   minimum: int,
+  maximum: option(int),
   mutable reached: int,
 };
-/* A minimum is for [count] cases. Some counts, such as how often evaluation
-   ran out of steps, are only for information. */
-let aim = (~minimum=0, what) => {
+/* A minimum is for [count] cases, and so is a maximum, which keeps what a law
+   excuses from growing unnoticed. Some counts, such as how often evaluation ran
+   out of steps, are only for information. */
+let aim = (~minimum=0, ~maximum=?, what) => {
   what,
   minimum,
+  maximum,
   reached: 0,
 };
 let reach = aim => aim.reached = aim.reached + 1;
@@ -54,6 +73,8 @@ type totals = {
    A counterexample belongs to one case. A missed aim belongs to them all. */
 let here = ref(("", 0));
 exception Missed_aim(string, string);
+/* Short replay for the terminal, full diagnostics for the case log. */
+exception Counterexample(string, string);
 
 let start = (~name, ~case_name, ~count, ~parts, ~aims, i) => {
   let (title, index) = here^;
@@ -98,22 +119,35 @@ let check = ({ count, parts, ran, tried, failed, aims, rerun, _ }) =>
   if (ran == parts && !failed) {
     /* Products of two counts can exceed a js_of_ocaml int. */
     let product = (a, b) => Float.(of_int(a) *. of_int(b));
-    List.iter(aims, ~f=({ what, reached, minimum }) =>
-      if (Float.(product(reached, count) < product(minimum, tried))) {
-        raise(
-          Missed_aim(
-            rerun,
-            Printf.sprintf(
-              "%d of %d %s, expected at least %d in %d",
-              reached,
-              tried,
-              what,
-              minimum,
-              count,
-            ),
+    let missed = ({ what, reached, _ }, expected, bound) =>
+      raise(
+        Missed_aim(
+          rerun,
+          Printf.sprintf(
+            "%d of %d %s, expected at %s %d in %d",
+            reached,
+            tried,
+            what,
+            expected,
+            bound,
+            count,
           ),
-        );
-      }
+        ),
+      );
+    List.iter(
+      aims,
+      ~f=({ reached, minimum, maximum, _ } as aim) => {
+        if (Float.(product(reached, count) < product(minimum, tried))) {
+          missed(aim, "least", minimum);
+        };
+        switch (maximum) {
+        | Some(maximum)
+            when Float.(product(reached, count) > product(maximum, tried)) =>
+          missed(aim, "most", maximum)
+        | Some(_)
+        | None => ()
+        };
+      },
     );
   };
 
@@ -150,10 +184,32 @@ let seed =
   Option.bind(Stdlib.Sys.getenv_opt("QCHECK_SEED"), ~f=Int.of_string_opt)
   |> Option.value(~default=42);
 
+/* Not promised: a law that is [fixed] is held at one seed, a green one, and at
+   its own count also in long mode. So nothing it draws gets worse unnoticed, and
+   no run turns red by chance. A fresh one: HAZEL_FRESH=1 QCHECK_SEED=<int>. */
+let fixed_seed = 42;
+let is_fresh =
+  switch (Stdlib.Sys.getenv_opt("HAZEL_FRESH")) {
+  | Some("1" | "true") => true
+  | Some(_)
+  | None => false
+  };
+
 /* A line for each slow law that was run, latest first, which SuiteRunner prints
    at the end: Alcotest keeps what a test prints to itself. */
 let reports: ref(list(totals)) = ref([]);
 
+/* For laws where a draw may have no applicable comparison, count only
+   draws that had one. Still run all checks on the other draws and let
+   any failure through. The aim's minimum guards against exhaustion. */
+let count_applicable = (holds, checked: aim, draw) => {
+  let before = checked.reached;
+  let ok = holds(checked, draw);
+  if (ok) {
+    QCheck.assume(checked.reached > before);
+  };
+  ok;
+};
 /* HAZEL_LAW_PART=i/n, with 0 <= i < n: a slow law draws every case, but checks
    only each n-th one from the i-th, so n processes check exactly what one would,
    in a fraction of the time. For laws that assume no case away. */
@@ -168,7 +224,22 @@ let part =
    cases that a law assumes away it lets nine in ten go by. The slow one says how
    many it tried, and how many reached each of [aims]. */
 let law =
-    (~quick=0, ~count, ~parts=?, ~slow_cases=?, ~aims=[], name, cases, holds) => {
+    (
+      ~fixed=false,
+      ~quick=0,
+      ~count,
+      ~parts=?,
+      ~slow_cases=?,
+      ~aims=[],
+      name,
+      cases,
+      holds,
+    ) => {
+  let fixed = fixed && !is_fresh;
+  let seed = fixed ? fixed_seed : seed;
+  /* A state of its own for each case, as they can run in different processes */
+  let first = () => fixed ? Some(Stdlib.Random.State.make([|seed|])) : None;
+  let long = fixed ? Some(false) : None;
   /* Aim for a few seconds of work. The quick count estimates how many
      draws fit in half a second. Without it, use QCheck's usual 100.
      A law with much larger slow cases can specify its number of parts. */
@@ -179,9 +250,10 @@ let law =
     invalid_arg("QuickAndSlow.law: each part needs at least one case");
   };
   let total = ref(None);
-  let on = (~rand=?, speed_level, name, count, cases, holds) =>
+  let on = (~rand, speed_level, name, count, cases, holds) =>
     QCheck_alcotest.to_alcotest(
       ~rand?,
+      ~long?,
       ~speed_level,
       QCheck.Test.make(~name, ~count, ~max_gen=count * 10, cases, holds),
     );
@@ -218,9 +290,10 @@ let law =
         reports := [r, ...reports^];
         r;
       };
-    let rand = i == 0 ? None : Some(Stdlib.Random.State.make([|seed, i|]));
+    let rand =
+      i == 0 ? first() : Some(Stdlib.Random.State.make([|seed, i|]));
     let (_, _, run) =
-      on(~rand?, `Slow, slow_name, share, slow_cases, counted);
+      on(~rand, `Slow, slow_name, share, slow_cases, counted);
     let passed = ref(false);
     Exn.protect(
       ~f=
@@ -250,5 +323,6 @@ let law =
     (slow_name, `Slow, reported(i, slow_name, share));
   };
   let slow = List.init(parts, ~f=part);
-  quick == 0 ? slow : [on(`Quick, name, quick, cases, holds), ...slow];
+  quick == 0
+    ? slow : [on(~rand=first(), `Quick, name, quick, cases, holds), ...slow];
 };
