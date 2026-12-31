@@ -1820,10 +1820,7 @@ let jit_tests = {
           HazelJitValue.with_budget(() =>
             HazelJitValue.call_update(v, an_int(3), an_int(1))
           );
-        switch (Exp.term_of(require_ok(result))) {
-        | Atom(Int(n)) => check(string, "model", "4", Bigint.to_string(n))
-        | _ => fail("expected Int")
-        };
+        check(P.dhexp_typ, "model", an_int(4), require_ok(result));
       },
     ),
     test_case(
