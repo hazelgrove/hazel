@@ -12,8 +12,8 @@ publish the definition with `type T = Int` or keep it private with `type T`.
 Writing `type T = ?` leaves the definition unknown.
 
 Signatures and labeled tuple types are distinct. For example, `{ let x : Int }`
-and `(x=Int)` are inconsistent. The slides `modules.hz`, `module-signatures.hz`
-and `hidden-types.hz` in `hazel-programs/docs/reference/` give examples.
+and `(x=Int)` are inconsistent. The slides `modules.hz` and `module-signatures.hz`
+in `hazel-programs/docs/reference/` give examples.
 
 ## Modules
 
