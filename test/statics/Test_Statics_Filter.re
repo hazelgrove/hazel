@@ -123,6 +123,18 @@ let tests = (
       "folded filter ids",
       "debug ^^fold(^^fold(hide)($e)) in 1+2",
     ),
+    test_case(
+      "only the wildcard name is marked in a function header", `Quick, () =>
+      check(
+        int,
+        "one diagnostic",
+        1,
+        parse_exp("let $v(x) = x in 0")
+        |> statics
+        |> Statics.Map.error_ids
+        |> List.length,
+      )
+    ),
     test_case("wildcard spellings cannot bind variables", `Quick, () =>
       List.iter(["let $e = 1 in 0", "fun $v -> 0"], ~f=src =>
         check(
