@@ -12,7 +12,7 @@ type checked = {
   editor: option(Haz3lcore.Editor.Model.t),
 };
 
-/* What is shown where nobody has written a message */
+/* A message has content beyond a fallback. */
 let is_message = text =>
   !String.is_empty(String.strip(text))
   && !
@@ -57,12 +57,14 @@ let is_explained_in_print = (_, info) =>
     Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info)),
   );
 
-/* The cursor inspector has a message of its own for it. */
+let statuses =
+  Test_CursorInspector.statuses(~inject_global=_ => Ui_effect.Ignore);
+
+/* The inspector shows an error at the cursor, with a message of its own. */
 let is_explained_at_the_cursor = (_, info) =>
-  Test_CursorInspector.statuses(~inject_global=_ => Ui_effect.Ignore, info)
-  |> List.map(~f=H.inner_text)
-  |> String.concat(~sep=" ")
-  |> is_message;
+  List.exists(statuses(info), ~f=node =>
+    H.has_class(node, ~cls="error") && is_message(H.inner_text(node))
+  );
 
 /* Parentheses and projectors do not say again what is wrong inside. But two broken
    terms are two errors: in `? : { (2 3) }`, `(2 3)` is no item of a signature, and
@@ -100,6 +102,20 @@ let has_no_warning_twice = (_, info) =>
       ~compare=String.compare,
     );
 
+/* The inspector names the unused variable unless an error takes precedence. */
+let names_the_unused_variable = (_, info) =>
+  Info.is_error(info)
+  || List.exists(statuses(info), ~f=node =>
+       H.has_class(node, ~cls="warning")
+       && List.for_all(
+            Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
+            String.equal(
+              String.strip(H.inner_text(node)),
+              name ++ " is unused",
+            )
+          )
+     );
+
 /* --- Exceptions: faults that dev has, too --- */
 
 type fault = {
@@ -132,8 +148,10 @@ let type_in_parentheses = {
   program: "? : (T)",
   is_of: (_, info) =>
     switch (info) {
+    | InfoTyp({ user_term: { term: Parens(_), _ }, _ })
+    | InfoTPat({ user_term: { term: Parens(_), _ }, _ }) => true
     | InfoTyp(_)
-    | InfoTPat(_) => Option.is_some(wrapped(info))
+    | InfoTPat(_)
     | InfoExp(_)
     | InfoPat(_)
     | InfoDrv(_)
@@ -184,6 +202,7 @@ let of_an_error = [
 let of_a_warning = [
   property("is in the program", is_in_the_program),
   property("has no warning twice", has_no_warning_twice),
+  property("names the unused variable", names_the_unused_variable),
 ];
 
 let has = (checked, info, { says, holds, but }) =>
@@ -202,7 +221,8 @@ let has = (checked, info, { says, holds, but }) =>
         Cls.show(Info.cls_of(info)),
         String.concat(
           ~sep=" and ",
-          List.map(Info.marks_of(info), ~f=Mark.Variants.to_name),
+          List.map(Info.marks_of(info), ~f=Mark.Variants.to_name)
+          @ List.map(Info.warnings_of(info), ~f=Warning.show_list_item),
         ),
       )
     }
@@ -254,6 +274,7 @@ let kinds = [
   ("BuiltinError", {|group_by_label(_)|}),
   ("BuiltinError", {|to_lvs(1, 2)|}),
   ("Free", "x"),
+  ("Free", "let y = 1 in ^^fold(x)"),
   ("IsBadPartialAp", "(fun (x : Int, y : Int) -> x)(_, 1, 2)"),
   ("InexhaustiveMatch", "case 1 | 0 => 1 end"),
   ("InexhaustiveMatch", {|case 1 | 0 => 1 | 1 => "a" end|}),
