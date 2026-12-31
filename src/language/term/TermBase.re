@@ -2276,7 +2276,7 @@ and StepperFilterKind: {
         Filter({
           pat: exp_map_term(pat),
           act,
-          ids,
+          ids: f_eq(ids),
         })
       | Residue(a, i) => Residue(a, i):
         t => t

@@ -53,8 +53,8 @@ let expected = (~wrapped, sexp) => {
       }
     | List([Atom("MultiHole"), List(pieces)]) =>
       List.iter(pieces, ~f=wrapper)
-    /* A tag that annotates no term. Only a labeled entry has one, its `=`: any
-       other that a form gets is wanted here, and so has to be visited. */
+    /* A tag that annotates no term. These include a labeled entry’s
+       `=` and the action of a resolved filter. */
     | List([Atom("tag"), _]) as tag => add(Equals(tag))
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */

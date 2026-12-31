@@ -1245,7 +1245,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
   };
   /* A sum's constructors are walked as types of their own tags. */
   let f_typ = TypWalk.once(f);
-  /* The `=` of a labeled entry, which is no node. */
+  /* Tags without a node of their own, on `=` and resolved filter actions. */
   let f_eq = tag => {
     note(tag);
     tag;
