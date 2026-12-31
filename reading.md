@@ -2,7 +2,7 @@
 
 (In progress. Faults are written down as they are found.)
 
-One fault of the four grounds so far: a functor with two parameter lists.
+Two faults of the four grounds so far: a functor with two parameter lists (B), and time that doubles with each level of nested modules (C, but only from about 22 levels on).
 
 ## Faults of the four grounds
 
@@ -59,6 +59,29 @@ Also refused, I believe for the same cause:
 What I ran: all of these on this head, with my batch runner; the first program, the pair and `Table` with the real command line too.
 
 A way around for the user: write the result's signature (`module Table(K : Ord)(V : Mon) : { … } = …`), or take the parameters as a pair.
+
+### 2. (C, by the letter; not of ordinary shape) Checking takes twice as long for each module inside a module
+
+Smallest program: a block in a block, 25 deep. No signature and no type is needed, so dev reads it too.
+
+```
+{ let a = { let a = { let a = … 1 … } } }
+```
+
+What comes out (real command line, `analyze`, the same stack for both, seconds in all, about 0.8 of them for the start):
+
+| levels | 17 | 19 | 20 | 21 | 25 | 40 |
+|---|---|---|---|---|---|---|
+| this head | 1.0–1.5 | 2.6–2.9 | 2.4–3.2 | 7.8 | stopped after 25 | stopped after 25 |
+| dev | 0.8–0.9 | 0.8 | 0.8 | 0.8 | 0.9 | 0.9 |
+
+The row puts together four spellings that behave alike: the block alone, `let m = { … }`, `module M = { module A = … }`, and the last one with `M.A.A….x` at the end. What should come out: no error, in about dev's time.
+
+How ordinary it is: up to 14 levels I saw no difference that counts, and 60 definitions in the innermost block cost nothing more (1 to 9 levels: 1.0 to 1.2 s on both). Functions, tuples, types with `module A : { … }` in them, and a chain of names (`module M2 = { module A = M1 }`, 30 long) are not slow. So no course or library program meets it; I report it because dev has no such hang and reads the program.
+
+The same is reached with fewer levels when each module holds the one before twice, `module M2 = { module A = M1; module B = M1 }`: 14 levels 2.4 s, 16 levels 7.0 s, 18 levels stopped after 12 s; dev 1.2 to 1.3 s each time.
+
+The place: `src/language/term/TypWalk.re`, `free_vars_by`, `free`. The parts of a `Path(Hidden({typ, known}))` are its type and every path in `known`, which are all modules below it, and each of those has all the ones below it again. `free` keeps its result for `Closed`, `Call` and others, and not for `Hidden`. I tried it in a copy outside the repository: with `Hidden` added to the case that keeps its result (`Path(Call(_) | Hidden(_))`), 20, 25 and 40 levels take 1.0 to 1.5 s. The program with the module held twice stays slow with that change (5.5 s at 16), so it has another cause as well, which I did not look for. I ran no tests on that change.
 
 ## For issues, one line each
 
