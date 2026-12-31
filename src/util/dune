@@ -15,7 +15,7 @@
  (js_of_ocaml
   (javascript_files basement_stubs.js))
  (wasm_of_ocaml
-  (wasm_files basement_stubs.wat))
+  (wasm_files basement_stubs.wat bigstringaf_stubs.wat))
  (instrumentation
   (backend bisect_ppx --exclusions scripts/bisect.exclude)
   (deps %{project_root}/scripts/bisect.exclude))

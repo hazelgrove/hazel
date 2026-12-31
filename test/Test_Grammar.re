@@ -279,7 +279,8 @@ let full_typ_coverage = (~until_reached, ()) =>
    collections in between only make the sum smaller. */
 let full_typ_allocation = () => {
   let heap_used = (): float =>
-    Js_of_ocaml.Js.Unsafe.eval_string("process.memoryUsage().heapUsed");
+    Js_of_ocaml.Js.Unsafe.eval_string("process.memoryUsage().heapUsed")
+    |> Js_of_ocaml.Js.to_float;
   let rand = Stdlib.Random.State.make([|42|]);
   let draw = () =>
     ignore(

@@ -1640,7 +1640,7 @@ let colours = (speed, name, widths) =>
           /* written so that js_of_ocaml's 32-bit `int` holds them */
           ("Int", big_int(Util.Bigint.of_string("-1234567890123456"))),
           ("SInt", sint(1000000000)),
-          ("Nat", nat(Util.Bigint.of_int(1234567890))),
+          ("Nat", nat(Util.Bigint.of_string("1234567890"))),
           ("Float", float(1.0 /. 3.0)),
           ("infinity", float(Float.infinity)),
           ("negative infinity", float(Float.neg_infinity)),

@@ -167,13 +167,13 @@ module Page = {
       : float => {
     let page = Js.Unsafe.fun_call(make, [||]);
     if (short) {
-      Js.Unsafe.set(page, "scroll", 0.);
-      Js.Unsafe.set(page, "cell", 16.);
+      Js.Unsafe.set(page, "scroll", Js.float(0.));
+      Js.Unsafe.set(page, "cell", Js.float(16.));
       Js.Unsafe.set(Js.Unsafe.get(page, "main"), "clientHeight", 700);
     };
     let start = short ? 0. : 300.;
     let get = name => Js.Unsafe.get(page, name);
-    let set = (name, v) => Js.Unsafe.set(page, name, v);
+    let set = (name, v) => Js.Unsafe.set(page, name, Js.float(v));
     /* a fresh editor, so that nothing carries over from another case */
     let editor_key = Id.to_string(Id.mk());
     /* a drawer on the row above the caret's */
@@ -227,8 +227,8 @@ module Page = {
         FakePage.layout();
         List.iter(intermediate, ~f=render(editor_key));
         render(switch_editor ? Id.to_string(Id.mk()) : editor_key, grown);
-        set("connected", Js.bool(connected));
-        let before = get("scroll");
+        Js.Unsafe.set(page, "connected", Js.bool(connected));
+        let before = Js.to_float(get("scroll"));
         let reads = get("reads");
         /* The browser can anchor the page during layout. Apply only the
            remaining correction, even when it anchored by whole pixels. */
@@ -237,7 +237,7 @@ module Page = {
         check(float(0.), "no correction before layout", start, before);
         /* One read each of the anchor and #main, never an intermediate layout. */
         check(int, "one baseline", 2, reads);
-        get("scroll") -. start;
+        Js.to_float(get("scroll")) -. start;
       },
     );
   };
