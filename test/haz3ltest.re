@@ -155,6 +155,7 @@ let suites =
       Test_ProbeDrawer.tests,
       Test_ValueOutline.tests,
       Test_OutlineType.tests,
+      Test_OutlineDifference.tests,
       Test_FloatingMenus.tests,
     ]
     @ Test_PrettyPrint.tests

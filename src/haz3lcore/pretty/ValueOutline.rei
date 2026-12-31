@@ -17,11 +17,13 @@ type node('source);
    one-line view. A truncated row never carries that item. */
 let from: ('source, node('source)) => node('source);
 let leaf:
-  (~inline: int => option(string), int => Segment.t) => node('source);
+  (~reveal: bool=?, ~inline: int => option(string), int => Segment.t) =>
+  node('source);
 /* In a signature, an entry can introduce a name for the rest of
    this page. The adapter gets precisely the prefix being drawn. */
 let group_by:
   (
+    ~reveal: bool=?,
     ~reference: string=?,
     ~noun: string=?,
     ~inline: int => option(string),
@@ -35,6 +37,7 @@ let group_by:
 
 let group:
   (
+    ~reveal: bool=?,
     ~reference: string=?,
     ~noun: string=?,
     ~inline: int => option(string),

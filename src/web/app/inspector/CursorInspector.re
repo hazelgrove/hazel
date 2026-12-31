@@ -302,11 +302,14 @@ let core_mark_err_view =
     | (None, _, _) =>
       let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
-      @ [
-        view_type(~together, syn) |> code_box_container,
-        text("inconsistent with expected type"),
-        view_type(~together, ana) |> code_box_container,
-      ]
+      @ TypeComparisonView.draw(
+          ~place, ~globals, ~ctx, ~expected=ana, ~actual=syn, () =>
+          [
+            view_type(~together, syn) |> code_box_container,
+            text("inconsistent with expected type"),
+            view_type(~together, ana) |> code_box_container,
+          ]
+        )
       @ lifted_view(
           ~view_type=view_type(~together),
           ~lifted_ty,
@@ -565,11 +568,14 @@ let common_ok_view =
       @ (List.is_empty(tail) ? [] : [span(tail)]);
     | (_, Inconsistent(syn, ana)) =>
       colon_prefix(show_type_colon)
-      @ [
-        view_type(syn),
-        text("inconsistent with expected type"),
-        view_type(ana),
-      ]
+      @ TypeComparisonView.draw(
+          ~place, ~globals, ~ctx, ~expected=ana, ~actual=syn, () =>
+          [
+            view_type(syn),
+            text("inconsistent with expected type"),
+            view_type(ana),
+          ]
+        )
       @ lifted_view(
           ~view_type=view_type(~of_constructor=false),
           ~lifted_ty,
@@ -861,11 +867,14 @@ let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
     ) {
     | Some(parts) => parts_view(~view_type, parts)
     | None =>
-      [
-        view_type(~together=[syn, ana], syn),
-        text("inconsistent with expected type"),
-        view_type(~together=[syn, ana], ana),
-      ]
+      TypeComparisonView.draw(
+        ~place, ~globals, ~ctx, ~expected=ana, ~actual=syn, () =>
+        [
+          view_type(~together=[syn, ana], syn),
+          text("inconsistent with expected type"),
+          view_type(~together=[syn, ana], ana),
+        ]
+      )
       @ hidden_label_view(~place, ~globals, ~ctx, ~ana, [syn])
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the

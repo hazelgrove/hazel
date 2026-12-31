@@ -977,3 +977,6 @@ let entry_of_arg: t => TupleEntry.t(t);
    it; descending into a component starts over. */
 let diff:
   (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
+
+/* All ids that diff can mark in this part, including variant names. */
+let all_ids: t => list(Id.t);

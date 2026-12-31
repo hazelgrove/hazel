@@ -131,8 +131,8 @@
 }
 
 #cursor-inspector .ci-header.error {
-  background-color: var(--ci-status-error-bkg);
-  color: var(--ci-status-error-text);
+  background-color: var(--surface-error-strong);
+  color: var(--text-inverse);
 }
 
 #cursor-inspector .ci-header.error .gamma {
@@ -290,7 +290,7 @@
 }
 
 #cursor-inspector.error .divider {
-  color: var(--text-error-strong) !important;
+  color: inherit !important;
 }
 #cursor-inspector.warning .divider {
   color: var(--warning-hole-stroke) !important;
@@ -632,3 +632,41 @@
 .ci-expanded-body .code-box-container {
   min-width: 0;
 }
+
+.type-comparison {
+  width: 100%;
+  min-width: 0;
+}
+.comparison-message {
+  color: var(--text-strong);
+  margin-bottom: .65em;
+}
+.comparison-columns {
+  display: grid;
+  gap: 1em;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.compared-type {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.comparison-heading {
+  font-weight: bold;
+  margin-bottom: .3em;
+}
+@media (max-width: 760px) {
+  .comparison-columns { grid-template-columns: minmax(0, 1fr); }
+}
+#ci-expanded .mismatch-part, #ci-expanded .mismatch-part * {
+  color: var(--text-inverse);
+  background: var(--surface-error-strong);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+#ci-expanded button.agreeing {
+  padding: .2em .4em;
+  margin-top: .6em;
+  color: var(--text-strong);
+}
+#ci-expanded button.agreeing::before { content: "▸ "; }
+#ci-expanded button.agreeing[aria-expanded=true]::before { content: "− "; }
