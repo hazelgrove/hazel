@@ -570,6 +570,8 @@ expLabel:
 
 tupTypeEntry:
     | t = typ {t}
+    | l = pathLiteral { l }
+    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
 
 %inline tupleType:
@@ -667,6 +669,7 @@ typ_proj:
 %inline pathOrType:
     | a = typArgs { a }
     | l = pathLiteral { l }
+    | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
 
 pathLiteral:
     | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }

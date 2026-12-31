@@ -2894,6 +2894,13 @@ and unsorted =
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
+  /* Commas and labels keep the enclosing call's argument position. */
+  let operand =
+    switch (Aba.first_a(root)) {
+    | Tile({ form: Compound(Comma | TupleLabeled), _ })
+        when inside == `Argument => `Argument
+    | _ => `Other
+    };
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
   let tiles =
@@ -2902,7 +2909,7 @@ and unsorted =
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(~holes, operand_sort(s, kid), kid, level);
+         go_s(~holes, ~inside=operand, operand_sort(s, kid), kid, level);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2928,9 +2935,9 @@ and unsorted =
   | Post(l, _) => Post(go_s(~holes, l_sort, l, level), tiles)
   | Bin(l, _, r) =>
     Bin(
-      go_s(~holes, operand_sort(l_sort, l), l, level),
+      go_s(~holes, ~inside=operand, operand_sort(l_sort, l), l, level),
       tiles,
-      go_s(~holes, operand_sort(r_sort, r), r, level),
+      go_s(~holes, ~inside=operand, operand_sort(r_sort, r), r, level),
     )
   };
 };
