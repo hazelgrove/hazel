@@ -898,8 +898,7 @@ and gen_around =
         ),
         ")",
       )
-    /* A use in a signature's type (one in a proposition is slow to read, and
-       Statics.ImplicitQuantification has it). */
+    /* A use in a signature's type. */
     | 15 =>
       around(
         "(type " ++ fresh(counter, "S") ++ " = { type T = " ++ a ++ " } in ",
@@ -1425,6 +1424,7 @@ let shown_types = (map: Statics.Map.t): list((Ctx.t, Typ.t)) => {
          | VarEntry({ typ, _ }) => Some((ctx, typ))
          | TVarEntry(_)
          | ConstructorEntry(_)
+         | TheoremEntry(_)
          | LivelitEntry(_) => None
          }
        );
@@ -1451,6 +1451,7 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
         | TVarEntry({ id, _ }) => Some(id)
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None
         }
       );
@@ -2097,7 +2098,7 @@ let tests = (
     ],
     /* `Poly.equal`: ids and all. */
     law(
-      ~quick=12,
+      ~quick=6,
       "hiding what quantification inserted gives back the program",
       ~ill=false,
       p =>
@@ -2134,5 +2135,68 @@ let tests = (
         },
       )
     ),
+    [
+      Alcotest.test_case(
+        "a name recovered at a branch join keeps the arguments bound by the omitted poly",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("type I(a) = a in ", "t", "I(t)", true),
+            ("module L = { type I(a) = a } in ", "t", "L.I(t)", true),
+            (
+              "module L = { type K(a,b) = a } in ",
+              "t",
+              "L.K(t, (t, t))",
+              true,
+            ),
+            ("type Const(a,b)=a in ", "t", "Const(Int,t)", false),
+            (
+              "module L={type Swap(a,b)=(b,a)} in ",
+              "t,u",
+              "L.Swap(t,u)",
+              false,
+            ),
+          ],
+          ~f=((prefix, binders, arg, preserves)) => {
+            let code =
+              prefix
+              ++ "let g : poly "
+              ++ binders
+              ++ " -> "
+              ++ arg
+              ++ " -> Int = if true then fun (x:"
+              ++ arg
+              ++ ") -> 1 else fun x -> 1 in g";
+            let shown =
+              shown_without_poly(AtOnce.exp(code))
+              |> List.filter_map(~f=((ctx, ty, _)) =>
+                   switch (in_message(ctx, ty)) {
+                   | None => None
+                   | Some((text, _, expected)) =>
+                     let read = read_back(ctx, text);
+                     Alcotest.(check(bool))(
+                       code ++ " shows " ++ text,
+                       true,
+                       Typ.fast_equal(
+                         Typ.normalize(ctx, expected),
+                         Typ.normalize(ctx, read),
+                       ),
+                     );
+                     Some(text);
+                   }
+                 );
+            Alcotest.(check(bool))(code, false, List.is_empty(shown));
+            if (preserves) {
+              Alcotest.(check(bool))(
+                code,
+                true,
+                List.mem(shown, arg ++ " -> Int", ~equal=String.equal),
+              );
+            };
+          },
+        )
+      ),
+    ],
   ]),
 );

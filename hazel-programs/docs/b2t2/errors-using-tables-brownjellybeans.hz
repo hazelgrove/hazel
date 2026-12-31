@@ -35,6 +35,7 @@ let option_get =
   fun o ->
     case o
     | Some(v) => v
+    | None => ?
     end in
 let incorrect =
   let keep = fun r -> get_value(r, "color") |> option_get in

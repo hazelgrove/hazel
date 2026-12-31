@@ -61,27 +61,41 @@ let bind_name = (~renames=?, avoid, env_acc, x) => {
   };
 };
 
-/* A proposition keeps a module's checked path alongside its value.
-   Two spellings (B and A.I) must close to the same pair. */
-let with_path = (occurrence: Exp.t, value: Exp.t): Exp.t => {
-  ...value,
-  annotation: {
-    ...value.annotation,
-    quoted: occurrence.annotation.quoted,
-  },
+/* A signature member cannot be renamed. A fresh binder must avoid
+   the member labels above its type paths. When a supplied root would
+   itself be captured, give it a second name outside the signature.
+   Moving the selection f(m).T out would lose f if f is a sibling. */
+let names = exp => {
+  let fixed = ref([]);
+  let paths = ref([]);
+  let free =
+    Exp.free_vars_with_paths(
+      exp,
+      ~path=(members, root) => {
+        fixed := members @ fixed^;
+        Option.iter(root, ~f=x => paths := [(x, members), ...paths^]);
+      },
+    );
+  (free, fixed^ @ free, paths^);
 };
 
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
-  let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
-}
-
-/* As [in_exp], on the items of a module: the items after a binding that
-   its value is substituted into. */
-and in_mod_items =
-    (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
-  let free = Exp.free_vars(Module(items) |> Exp.fresh);
-  go_mod_items(free, prepare(env, free), items);
+  let (free, avoid, paths) = names(exp);
+  let rec protect = (env: Environment.t(Exp.t), paths) =>
+    switch (paths) {
+    | [] => go(avoid, env, exp)
+    | [(x, members), ...rest] =>
+      switch (Environment.lookup(env, x)) {
+      | Some({ term: Var(y), _ })
+          when List.mem(members, y, ~equal=String.equal) =>
+        let (env, fresh) = bind_name(avoid, env, x);
+        IdTagged.FreshGrammar.(
+          Exp.module_exp(MPat.var(fresh), Exp.var(y), protect(env, rest))
+        );
+      | _ => protect(env, rest)
+      }
+    };
+  protect(prepare(env, free), paths);
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -122,53 +136,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) =>
-            switch (e.annotation.quoted) {
-            /* An item hole can depend on many preceding modules with
-               holes of their own. Copy only their reference. Copying
-               their syntax would double its size at each binding. */
-            | Some(HoleInput(name, _)) =>
-              switch (value.term) {
-              | Var(y) => rewrap(Var(y))
-              | _ =>
-                let input =
-                  Environment.extend(
-                    Environment.empty,
-                    (TyVar.written(name), value),
-                  );
-                {
-                  term: EmptyHole,
-                  annotation: {
-                    ...e.annotation,
-                    quoted: Some(HoleInput(name, input)),
-                  },
-                };
-              }
-            /* Each syntax copy gets its own ids, including those
-               of the closures `prepare` expanded (#2493/F31). */
-            | Some(ModulePath(_)) =>
-              with_path(e, Exp.replace_all_ids(value))
-            | Some(FreeName(_))
-            | None => Exp.replace_all_ids(value)
-            }
+          | Some(value) => Exp.replace_all_ids(value)
           | None => e
           }
-
-        | Dot(_) when Option.is_some(e.annotation.quoted) =>
-          let closed = cont(e);
-          switch (closed.term) {
-          | Dot(receiver, { term: Label(name), _ }) =>
-            switch (Exp.strip_wrappers(receiver).term) {
-            | Module(items) =>
-              Option.value_map(
-                Mod.member(items, name),
-                ~default=closed,
-                ~f=with_path(e),
-              )
-            | _ => closed
-            }
-          | _ => closed
-          };
 
         | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
 
@@ -195,9 +165,10 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
           Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
-        /* A proof can still contain an unelaborated module binding.
-           Its pattern and definition are outside the name's scope. */
+        /* In a written module binding the pattern and definition are
+           outside the name's scope. */
         | ModuleExp(mp, def, body) =>
+          let (mp, def) = SugaredLet.desugar_module(mp, def);
           let rec bind = (mp: MPat.t): (Environment.t(Exp.t), MPat.t) =>
             switch (mp.term) {
             | Var(x) =>
@@ -224,6 +195,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
                   term: Asc(p, in_typ(avoid, env, t)),
                 },
               );
+            | Arguments(_)
+            | TypeParams(_)
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => (
@@ -251,15 +224,15 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(avoid, env, env, p);
           FixF(p', go(avoid, env', e), None) |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          Theorem(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
         | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
-
         // Other cases: recurse
+        | Constructor(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
@@ -267,7 +240,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Deferral(_)
         | Atom(_)
         | ListLit(_)
-        | Constructor(_)
         | TypFun(_)
         | Tuple(_)
         | TupleExtension(_)
@@ -292,7 +264,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
         | Undefined => cont(e)
         };
       },
@@ -439,7 +410,7 @@ and in_pat =
     (
       ~renames: option(Var.t => bool)=?,
       avoid: avoid,
-      env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
+      env_outer: Environment.t(Exp.t), // The environment outside the binding form, for ascribed types
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )
@@ -456,7 +427,11 @@ and in_pat =
   | Invalid(_) => (env_acc, p)
   | EmptyHole => (env_acc, p)
   | MultiHole(_) => (env_acc, p)
-  | Constructor(_, _) => (env_acc, p)
+  | Qualified(e, l) => (
+      env_acc,
+      Pat.fresh(Qualified(in_exp(env_outer, e), l)),
+    )
+  | Constructor(_, _)
   | LabelLit(_) => (env_acc, p)
 
   // Containers: recurse one at a time
@@ -496,6 +471,7 @@ and in_pat =
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
+  | TypeParams(_) => (env_acc, p)
   | Ap(p1, p2) =>
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);
@@ -510,8 +486,7 @@ and in_pat =
   };
 }
 
-/* An expression in a proof can still bind the root of a written
-   module path. Only a renaming can go in a name position. */
+/* A written module path can change its root only by renaming. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_values(
     ~bind=(env, x) => Environment.extend(env, (x, Exp.fresh(Var(x)))),
@@ -525,3 +500,43 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
     env,
     typ,
   );
+
+let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
+  switch (rest.term) {
+  | Module(rest_items) => {
+      ...rest,
+      term: Module(Mod.in_front(items, ~rest=rest_items)),
+    }
+  /* The environment is that of the later items of a module that is stuck, and has
+     names that [items] may mention otherwise: they ran before it. */
+  | Closure(env, d) => with_items_in_front(items, in_exp(env, d))
+  /* A path renaming in the closure can put a protecting name around
+     the whole remainder. Keep it outside the module without binding
+     any name that was free in an earlier item. */
+  | ModuleExp({ term: Var(x), _ } as mp, def, body) =>
+    let free = Exp.free_vars(Module(items) |> Exp.fresh);
+    let (mp, body) =
+      if (List.mem(free, x, ~equal=String.equal)) {
+        let (_, avoid, _) = names(body);
+        let (env, renamed) =
+          bind_name(~renames=_ => true, free @ avoid, Environment.empty, x);
+        (
+          {
+            ...mp,
+            term: (Var(renamed): MPat.term),
+          },
+          in_exp(env, body),
+        );
+      } else {
+        (mp, body);
+      };
+    {
+      ...rest,
+      term: ModuleExp(mp, def, with_items_in_front(items, body)),
+    };
+  /* Transition.re always supplies a module, possibly under these bindings. */
+  | _ => failwith("Substitution.with_items_in_front: not a module")
+  };
+
+let in_mod_items = (~prefix=[], env, items) =>
+  with_items_in_front(prefix, in_exp(env, Module(items) |> Exp.fresh));

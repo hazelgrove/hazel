@@ -8,6 +8,7 @@
 # Write a signature in curly braces in type position. #
 # { let name : Type; type T = Type; module Name : Type } #
 # Name can have any type, including another signature. #
+# A signature can also hide a definition. See Hidden Types. #
 # A final `;` leaves a hole that can declare more members. #
 # To keep only x, write { let x : Int } with no final `;`. #
 

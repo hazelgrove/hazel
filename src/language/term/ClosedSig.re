@@ -43,6 +43,14 @@ let map = (f, s) => {
   items: List.map(s.items, ~f),
 };
 
+let stable_sort = (~compare, s) =>
+  List.is_sorted(s.items, ~compare)
+    ? s
+    : {
+      ...s,
+      items: List.stable_sort(s.items, ~compare),
+    };
+
 let filter = (f, s) => {
   ...s,
   items: List.filter(s.items, ~f),
