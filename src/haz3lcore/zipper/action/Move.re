@@ -288,7 +288,8 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
           && Relatives.tokens_before(rest)
           >= before_layout(Zipper.unselect(was).relatives) =>
       Some(id)
-    | _ => None
+    | Some((Tile(_) | Grout(_) | Secondary(_) | Projector(_), _))
+    | None => None
     };
   let children = List.drop(t.children, next);
   let first = child =>
