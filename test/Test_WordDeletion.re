@@ -304,6 +304,9 @@ let programs = [|
   "x abc",
   "x+abc",
   "x=>>y",
+  "1.^^probe(xif)",
+  "1.^^probe(xlet)",
+  "1.^^probe(xfun)",
   "^^fold(x)&&yz",
   "test 1 end",
   "test 1 xend",
@@ -702,6 +705,7 @@ let tests = (
         List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
       )
     ),
+    successive("1.^^probe(xif)", [("xif", 1, Left)]),
     successive("^^probe(lxlet) x = 1 in x", [("lxlet", 3, Left)]),
     successive("test 1 1.end", [("1.end", 1, Left)]),
     successive("test 1 1...end", [("1...end", 2, Left)]),

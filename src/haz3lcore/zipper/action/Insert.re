@@ -74,6 +74,17 @@ let insert_shard =
   };
 };
 
+/* An unmatched delimiter can still own a probe. Transfer it only
+   when no other shard in the program keeps that ID. */
+let sole_probed_id = (d, z: t) =>
+  switch (Siblings.neighbor(d, z.relatives.siblings)) {
+  | Some(Tile(old))
+      when Zipper.has_manual(z, old.id)
+        && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id)) == 1 =>
+    Some(old.id)
+  | _ => None
+  };
+
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
  * used by merge_or_noop to keep a tile's id through a shard merge. */
@@ -83,22 +94,9 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
-    | None
-        when
-          Token.is_empty_tuple(t)
-          || Token.is_empty_list(t)
-          || Token.is_empty_module(t) =>
-      /* Retyping either end of an empty pair replaces its sole remaining
-         shard. A partner elsewhere must keep its own id. */
-      switch (Siblings.neighbor(d, z.relatives.siblings)) {
-      | Some(Tile(old))
-          when
-            Zipper.has_manual(z, old.id)
-            && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id))
-            == 1 =>
-        old.id
-      | _ => Zipper.adjacent_monotile_or_new_id(d, z)
-      }
+    | None when Token.is_empty_pair(t) =>
+      Option.value_or_thunk(sole_probed_id(d, z), ~default=() =>
+        Zipper.adjacent_monotile_or_new_id(d, z));
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
   let+ z = delete(d, z);
@@ -432,9 +430,7 @@ let split =
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
-      || Token.is_empty_tuple(prefix)
-      || Token.is_empty_list(prefix)
-      || Token.is_empty_module(prefix)
+      || Token.is_empty_pair(prefix)
     );
   let l = joined ? prefix : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
@@ -550,6 +546,9 @@ let merge_or_noop = (z: t, ~root): t =>
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) == 2 =>
         Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(rt))) when Tile.arity(rt) > 1 =>
+        /* The suffix of 1.xif can briefly be the opener if. */
+        sole_probed_id(Right, z)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
           None | Some(Grout(_) | Secondary(_) | Projector(_)),

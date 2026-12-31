@@ -129,12 +129,7 @@ let inner = (~word, d: Direction.t, i, z, ~root) =>
           : Token.rm_nth(t, left ? i : i + 1);
       /* Only empty brackets straddle the caret as one unit. Leave
          other fragments for Insert.read_on during settling. */
-      if (word
-          && (
-            Token.is_empty_tuple(t)
-            || Token.is_empty_list(t)
-            || Token.is_empty_module(t)
-          )) {
+      if (word && Token.is_empty_pair(t)) {
         remove_neighbor(Right, Caret.set(Outer, z), ~root);
       } else {
         let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;

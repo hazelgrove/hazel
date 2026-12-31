@@ -440,9 +440,7 @@ let is_potential_token = (t: Token.t): bool =>
       && !operand_may_start_after_first()
     );
   } else {
-    Token.is_empty_tuple(t)
-    || Token.is_empty_list(t)
-    || Token.is_empty_module(t)
+    Token.is_empty_pair(t)
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)

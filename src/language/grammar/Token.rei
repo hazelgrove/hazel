@@ -105,6 +105,7 @@ let is_empty_tuple: string => bool;
 let mod_lbl: list(string);
 let empty_module: string;
 let is_empty_module: string => bool;
+let is_empty_pair: string => bool;
 let is_opening_bracket: t => bool;
 let is_closing_bracket: t => bool;
 let label_of_opening_bracket: t => option(list(t));
