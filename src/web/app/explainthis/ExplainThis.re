@@ -1170,7 +1170,14 @@ let decide =
         | Projector(_)
         | Qualified(_)
         | TypeParams(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_) =>
+          /* A label literal (or a pattern still being edited) has no
+             specialized form. The pattern and body are still there. */
+          get_message(
+            ExplainThisForm.singleton(
+              FunctionExp.function_exp(~pat_id=unbypassed_pat_id, ~body_id),
+            ),
+          )
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(left, lab) =>
@@ -1371,12 +1378,15 @@ let decide =
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
         | LabelLit(_)
-        | Invalid(_) => NoDoc // Shouldn't get hit
+        | Invalid(_)
         | Parens(_)
         | Projector(_)
         | Qualified(_)
         | TypeParams(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_) =>
+          get_message(
+            ExplainThisForm.singleton(LetExp.let_base_exp(~def_id, ~pat_id)),
+          )
         };
       | Theorem(name, thm, body) =>
         let name_id = IdTagged.rep_id(name);
