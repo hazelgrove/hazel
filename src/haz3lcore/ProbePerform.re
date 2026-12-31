@@ -557,7 +557,7 @@ let function_sugar_param_anchors =
   Option.value(anchors, ~default=[]);
 };
 
-let static_callee_body_id = (info_map: Statics.Map.t, ap_id) => {
+let static_callee = (info_map: Statics.Map.t, ap_id) => {
   let* ci_ap = Statics.Map.lookup(ap_id, info_map);
   let* binding_id =
     switch (ci_ap) {
@@ -570,7 +570,18 @@ let static_callee_body_id = (info_map: Statics.Map.t, ap_id) => {
       }
     | _ => None
     };
-  Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
+  let* id =
+    Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
+  /* Only a function definition supplies a static step target. An alias
+     names a value whose actual definition travels with the call frame. */
+  switch (function_sugar_param_anchors(info_map, id)) {
+  | [] =>
+    switch (Statics.Map.lookup_exp(id, info_map)) {
+    | Some({ user_term: { term: Fun(_), _ }, _ }) => Some((id, []))
+    | _ => None
+    }
+  | params => Some((id, params))
+  };
 };
 
 /* Step-into is sample-level: a sample with call_stack [a,b,c] gives the body
@@ -586,13 +597,12 @@ let step_into_call_stack =
     )
     : option(Zipper.t) => {
   let ap_id = frame.id;
-  /* Tier 1 (static): resolve the fn via its name's let-binding (fn position is a let-bound var). */
-  let static_body_id = static_callee_body_id(info_map, ap_id);
-  /* Tier 2 (dynamic): fall back to the frame's recorded fn_def_id, for higher-order calls where the static binding site is only a parameter. */
-  let* body_id =
-    switch (static_body_id) {
-    | Some(id) => Some(id)
-    | None => frame.fn_def_id
+  let* (body_id, param_anchors) =
+    switch (static_callee(info_map, ap_id)) {
+    | Some(_) as target => target
+    | None =>
+      let* id = frame.fn_def_id;
+      Some((id, function_sugar_param_anchors(info_map, id)));
     };
   let* ci_body = Statics.Map.lookup(body_id, info_map);
 
@@ -618,7 +628,6 @@ let step_into_call_stack =
     };
 
   /* Function-sugar params live in the surface binder, not under body_id; anchor the param patterns too. */
-  let param_anchors = function_sugar_param_anchors(info_map, body_id);
   let z =
     List.fold_left(param_anchors, ~init=z, ~f=(z: Zipper.t, args_id) =>
       switch (probe_status(args_id, info_map, z.refractors)) {

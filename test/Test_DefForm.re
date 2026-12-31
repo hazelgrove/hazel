@@ -39,7 +39,31 @@ let is_def_header_family = (fam: Form.family): bool =>
     }
   );
 
+/* Appending a cell puts the next expression inside every continuation. */
+let appends_next = ((family, header)) => {
+  let next = term_of_string("42");
+  let result =
+    Web.EditorUtil.append_exp(
+      ~modules=true,
+      term_of_string(header ++ "1"),
+      next,
+    );
+  switch (DefForm.body(result)) {
+  | Some({ term: Seq(_, last), _ }) =>
+    check(
+      bool,
+      Form.show_family(family),
+      true,
+      Id.equal(Exp.rep_id(next), Exp.rep_id(last)),
+    )
+  | _ => fail("missing appended cell under " ++ Form.show_family(family))
+  };
+};
+
 let cross_check_tests = [
+  test_case("each definition retains the appended cell", `Quick, () =>
+    List.iter(def_families, ~f=appends_next)
+  ),
   test_case(
     "Tile.ends_with_in selects exactly the definition-form families",
     `Quick,
@@ -61,7 +85,7 @@ let cross_check_tests = [
         bool,
         Form.show_family(fam),
         true,
-        DefForm.is_def_form(term_of_string(program ++ "1")),
+        Option.is_some(DefForm.parts(term_of_string(program ++ "1"))),
       )
     )
   ),
@@ -86,7 +110,7 @@ let append_exp_tests = {
           bool,
           "result is still a definition form",
           true,
-          DefForm.is_def_form(result),
+          Option.is_some(DefForm.parts(result)),
         );
         /* and the next part is in scope: it type checks without errors */
         let (info_map, _) =

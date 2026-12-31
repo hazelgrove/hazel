@@ -385,11 +385,11 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
       | _ => false
       }
     );
-  switch (ProbePerform.static_callee_body_id(info_map, ap_id)) {
+  switch (ProbePerform.static_callee(info_map, ap_id)) {
   | None => ("<no body>", "<no body>")
-  | Some(body_id) =>
+  | Some((body_id, params)) =>
     let param =
-      switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
+      switch (params) {
       | [] => "<none>"
       | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
       };
@@ -460,9 +460,9 @@ let step_into_tests = [
   ),
 ];
 
-/* The syntax that each call in [program] records as the definition of what it
-   calls, for all expressions probed. */
-let called_definitions = (program: string): list(string) => {
+/* Collect evaluator stacks for all probed expressions and keep the syntax
+   and statics needed to step through the same frames. */
+let evaluated_calls = (program: string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
@@ -495,17 +495,22 @@ let called_definitions = (program: string): list(string) => {
       ~env=Builtins.env_init,
       elaborated,
     );
-  let ids =
+  let stacks =
     Id.Map.fold(
       EvaluatorState.get_probes(state),
       ~init=[],
-      ~f=(~key as _, ~data as samples, ids) =>
-      List.concat_map(samples, ~f=(sample: Sample.t) =>
-        List.filter_map(sample.call_stack, ~f=(frame: CallStack.frame) =>
-          frame.fn_def_id
-        )
-      )
-      @ ids
+      ~f=(~key as _, ~data as samples, stacks) =>
+      List.map(samples, ~f=(sample: Sample.t) => sample.call_stack) @ stacks
+    );
+  (zipper, syntax, info_map, stacks);
+};
+
+let called_definitions = program => {
+  let (_, syntax, _, stacks) = evaluated_calls(program);
+  let ids =
+    List.concat_map(
+      stacks,
+      ~f=List.filter_map(~f=(frame: CallStack.frame) => frame.fn_def_id),
     );
   List.map(ids, ~f=id =>
     switch (TermData.segment(id, syntax.term_data)) {
@@ -571,7 +576,77 @@ let head_target = (~name, ~fn, ~program, ~probed) =>
     },
   );
 
+/* Stepping with a real frame reaches the parameter of the called function. */
+let step_through_alias = (definition, head) => {
+  let program = definition ++ " in let g = f in " ++ head ++ "(1)";
+  test_case(
+    program,
+    `Quick,
+    () => {
+      let (z, syntax, info_map, stacks) = evaluated_calls(program);
+      let (frame, rest) =
+        List.find_map_exn(
+          stacks,
+          ~f=
+            fun
+            | [{ fn_def_id: Some(_), _ } as frame, ...rest] =>
+              Some((frame, rest))
+            | _ => None,
+        );
+      let statics: CachedStatics.t = {
+        ...CachedStatics.empty,
+        info_map,
+      };
+      let jumped =
+        ProbePerform.go(~syntax, ~statics, StepInto(rest, frame), z);
+      let id = Option.value_exn(Indicated.index(jumped));
+      switch (Statics.Map.lookup(id, info_map)) {
+      | Some(InfoPat({ user_term: { term: Var("x"), _ }, _ })) => ()
+      | _ => fail("Step Into missed parameter x")
+      };
+    },
+  );
+};
+
+/* Equal names in the two positions have distinct probe targets. */
+let call_positions =
+  test_case(
+    "only the head of (f)(f) probes the call",
+    `Quick,
+    () => {
+      let (info_map, _, find) = head_program("let f(x) = x in (f)(f)");
+      let call =
+        find(e =>
+          switch (e.term) {
+          | Ap(_) => true
+          | _ => false
+          }
+        );
+      switch (Statics.Map.lookup(call, info_map)) {
+      | Some(InfoExp({ user_term: { term: Ap(_, head, arg), _ }, _ })) =>
+        let target = (id, expected) =>
+          check(
+            list(string),
+            "target ids",
+            [Id.to_string(expected)],
+            List.map(
+              ProbeTargets.target_subterm_ids(id, info_map),
+              ~f=Id.to_string,
+            ),
+          );
+        let arg = Exp.rep_id(Exp.strip_wrappers(arg));
+        target(Exp.rep_id(Exp.strip_wrappers(head)), call);
+        target(arg, arg);
+      | _ => fail("no call")
+      };
+    },
+  );
+
 let wrapped_head_tests = [
+  call_positions,
+  step_through_alias("let f(x) = x", "(g)"),
+  step_through_alias("let f = fun x -> x", "^^fold(g)"),
+  step_through_alias("let f(x) = x", "g"),
   head_target(
     ~name="probing f in f(2) probes the call",
     ~fn="f",
