@@ -33,6 +33,15 @@ let by_name = (xs, ys) => {
 };
 
 let when_ = (condition, questions) => condition ? Some(questions) : None;
+
+/* RULE. Two heads of which one or both are `?`. Where this says yes it says so
+   whatever the other head is. */
+let agree_by_a_hole = (judgment, ~first: bool, ~second: bool) =>
+  switch (judgment) {
+  | Equal => first && second
+  | Consistent => first || second
+  | More_precise => second
+  };
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
 /* `P ≡ Q`, by their first names: the same root and the same steps. A path that is
@@ -125,9 +134,12 @@ let rec parts =
     );
   };
   switch (a, b) {
-  | (Unknown(_), Unknown(_)) => Some([])
-  | (Unknown(_), _) => when_(consistent, [])
-  | (_, Unknown(_)) => when_(!Poly.equal(judgment, Equal), [])
+  | (Unknown(_), Unknown(_)) =>
+    when_(agree_by_a_hole(judgment, ~first=true, ~second=true), [])
+  | (Unknown(_), _) =>
+    when_(agree_by_a_hole(judgment, ~first=true, ~second=false), [])
+  | (_, Unknown(_)) =>
+    when_(agree_by_a_hole(judgment, ~first=false, ~second=true), [])
   | (Atom(x), Atom(y)) => when_(Atom.equal_cls(x, y), [])
   | (DrvQuoteTy(x), DrvQuoteTy(y)) => when_(DrvSort.equal(x, y), [])
   | (Label(x), Label(y)) => when_(LabeledTuple.equal_label(x, y), [])
@@ -542,6 +554,11 @@ let run = (~of_branches=_ => false, s, question): answer => {
   go();
 };
 
+/* Most questions are settled by the two heads as they are written: `?` is compared
+   with something, or one word with itself. These have the answers of the rules
+   ([agree_by_a_hole], and two equal atoms in [parts]) without a queue. What is
+   written another way, as by a name, can still have the same head, so no other
+   answer is given here. A word is told without its part. */
 let types =
     (
       ~casts=false,
@@ -552,16 +569,40 @@ let types =
       b: TermBase.Typ.t,
     )
     : answer => {
-  let (p, q) = (Part.of_typ(a), Part.of_typ(b));
-  switch (p.form, q.form) {
-  /* Most types that are compared: one word, twice. */
-  | (Atom(c), Atom(d)) when Atom.equal_cls(c, d) => Yes(lazy(false))
-  | _ =>
+  let written = (ty: TermBase.Typ.t) =>
+    switch (ty.term) {
+    | Unknown(_) => `Hole
+    | Atom(c) => `Atom(c)
+    | _ =>
+      let part = Part.of_typ(ty);
+      switch (part.form) {
+      | Unknown(_) => `Hole
+      | _ => `Part(part)
+      };
+    };
+  let is_hole =
+    fun
+    | `Hole => true
+    | `Atom(_)
+    | `Part(_) => false;
+  switch (written(a), written(b)) {
+  | (`Atom(c), `Atom(d)) when Atom.equal_cls(c, d) =>
+    Yes(Lazy.from_val(false))
+  | (x, y)
+      when agree_by_a_hole(judgment, ~first=is_hole(x), ~second=is_hole(y)) =>
+    Yes(Lazy.from_val(true))
+  | (x, y) =>
     let s = scope(~casts, ctx);
+    let of_written = (ty, written) =>
+      switch (written) {
+      | `Part(part) => value(s, part, [])
+      | `Hole
+      | `Atom(_) => of_typ(s, ty)
+      };
     run(
       ~of_branches?,
       s,
-      Types(judgment, value(s, p, []), value(s, q, [])),
+      Types(judgment, of_written(a, x), of_written(b, y)),
     );
   };
 };
