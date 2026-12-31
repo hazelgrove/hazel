@@ -477,6 +477,47 @@ let log10_of_power = n => {
   Float.(abs(call1("log10", x) -. of_int(n)) < 1e-12);
 };
 
+/* A float belongs to exactly its IEEE class. */
+let classification = x => {
+  let (finite, infinite, nan) =
+    switch (Stdlib.classify_float(x)) {
+    | FP_nan => (false, false, true)
+    | FP_infinite => (false, true, false)
+    | FP_normal | FP_subnormal | FP_zero => (true, false, false)
+    };
+  let is = (name, expected) =>
+    Test_Evaluator_Prelude.evaluation_test(name, Exp.bool(expected), Exp.ap(Forward, Exp.builtin_fun(name), Exp.float(x)));
+  is("is_finite", finite);
+  is("is_infinite", infinite);
+  is("is_nan", nan);
+};
+
+/* In numerical order with -0 before +0, clamping is the median.
+   A NaN anywhere takes precedence. */
+let median = (x, a, b) => {
+  let compare = (p, q) => {
+    let c = Float.compare(p, q);
+    c == 0 ? Int64.compare(Int64.bits_of_float(p), Int64.bits_of_float(q)) : c;
+  };
+  let values = [x, a, b];
+  let expected =
+    List.exists(values, ~f=Float.is_nan)
+      ? nan : List.nth_exn(List.sort(values, ~compare), 1);
+  check(exact_float, "float_clamp", expected, call3("float_clamp", x, a, b));
+};
+
+let float_order =
+  QuickAndSlow.law(
+    ~quick=30, ~count=300,
+    "Classification follows IEEE classes and clamping takes the median or NaN",
+    QCheck.triple(Test_Atom.any_float, Test_Atom.any_float, Test_Atom.any_float),
+    ((x, a, b)) => {
+      classification(x);
+      median(x, a, b);
+      true;
+    },
+  );
+
 let conversion_tests =
   QuickAndSlow.law(
     ~quick=40, ~count=1000, ~aims=[nonfinite, zeros],
@@ -500,5 +541,6 @@ let tests = (
   @ mod_tests
   @ min_max_tests
   @ hazel_float_tests
-  @ conversion_tests,
+  @ conversion_tests
+  @ float_order,
 );

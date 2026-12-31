@@ -2,6 +2,14 @@
    Calling the primitive again would make a broken primitive its own excuse. */
 open Language;
 
+/* On Node, enough bits even in the lower bound |base| >= 2^(bits-1)
+   witness that the result cannot fit. Zero and units never overflow. */
+let oversized_power = (base, exponent) => {
+  let bits = Z.numbits(Bigint.to_zarith_bigint(base));
+  let lower = Bigint.of_int(bits - 1);
+  Bigint.(lower * exponent >= of_int(1073741824));
+};
+
 /* Division and power have two spellings. With an operator there must be an
    error hole. With a named function the call itself is indeterminate. */
 let arithmetic =
@@ -17,11 +25,9 @@ let arithmetic =
   | (Int(Power), Int(_), Int(n))
   | (Nat(Power), Nat(_), Nat(n)) when Bigint.(n > of_int(Int.max_value)) =>
     Some(IntegerTooBig)
-  /* A sufficient witness on Node: a result with more than 2^30 bits.
-     In particular 0, 1 and -1 cannot justify a result overflow. */
   | (Int(Power), Int(x), Int(n))
   | (Nat(Power), Nat(x), Nat(n))
-      when Bigint.(abs(x) > one && n >= of_int(1073741824)) =>
+      when oversized_power(x, n) =>
     Some(IntegerTooBig)
   | (SInt(Power), SInt(_), SInt(n)) when n < 0 => Some(NegativeExponent)
   /* No other arithmetic operation on these literals produces an error. */
@@ -75,7 +81,9 @@ let outside_domain = (name, arg: Exp.t) =>
     | Some(n) =>
       /* Zarith accepts bare signs and prefixes as zero. The machine
          parser can check these short spellings without overflow. */
-      (String.length(s) <= 3 && Option.is_none(int_of_string_opt(s)))
+      let sign = c => Char.equal(c, '+') || Char.equal(c, '-');
+      String.exists(String.drop_prefix(s, 1), ~f=sign)
+      || (String.length(s) <= 3 && Option.is_none(int_of_string_opt(s)))
       || (String.equal(name, "nat_of_string") && Bigint.(n < zero))
     }
   | ("sint_of_string", Atom(String(s))) =>
