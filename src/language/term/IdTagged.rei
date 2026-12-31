@@ -160,6 +160,9 @@ module FreshGrammar: {
   module Label: {
     let invalid: (~ann: IdTag.t=?, string) => Grammar.label_t(IdTag.t);
     let label: (~ann: IdTag.t=?, string) => Grammar.label_t(IdTag.t);
+    let many:
+      (~ann: IdTag.t=?, list(Grammar.label_t(IdTag.t))) =>
+      Grammar.label_t(IdTag.t);
     let explicit_non_label:
       (~ann: IdTag.t=?, unit) => Grammar.label_t(IdTag.t);
     let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.label_t(IdTag.t);

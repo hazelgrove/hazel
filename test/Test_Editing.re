@@ -4425,6 +4425,22 @@ let label_sort_tests = {
         mk("omit_labels¦(t,a)") @ [Destruct(Local(Left, ByChar))],
       )
     ),
+    test_case(
+      "A label call can change inside parentheses",
+      `Quick,
+      () => {
+        check_sorts(
+          ~token="a",
+          ~expected=[Exp],
+          mk("(omit_labels¦)(t,a)") @ [Destruct(Local(Left, ByChar))],
+        );
+        check_sorts(
+          ~token="a",
+          ~expected=[Label],
+          mk("(omit_label¦)(t,a)") @ string_to_ltr_actions("s"),
+        );
+      },
+    ),
     typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
     typed(~token="_", ~expected=[Label], "(_=1)"),
     /* a type's `_` is Wild's type mold */

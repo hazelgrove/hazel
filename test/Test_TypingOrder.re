@@ -140,6 +140,7 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (Comma | Parens, Label) => []
   | (Dot, Exp) => [
       "(%e).a",
+      "(%e).()",
       "(%e).(a,b)",
       "(%e).(a)",
       "(%e).(a,`two words`).a",
@@ -216,11 +217,11 @@ let forms = {
 };
 
 let check_atoms = () => {
-  /* Labels are literal leaves in the tuple templates. */
+  /* Labels occur in tuple entries and after dots. */
   let label = word =>
-    List.exists(
-      forms(E),
-      ~f=String.is_prefix(_, ~prefix="(" ++ word ++ " = "),
+    List.exists(forms(E), ~f=form =>
+      String.is_prefix(form, ~prefix="(" ++ word ++ " = ")
+      || String.equal(form, "(%e)." ++ word)
     );
   let samples =
     List.map(kinds, ~f=((kind, s, _)) => (s, leaves(kind)))

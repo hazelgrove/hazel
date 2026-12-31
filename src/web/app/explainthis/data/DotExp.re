@@ -52,7 +52,7 @@ let dot_exp = (~lab_id: Id.t, ~tup_id: Id.t): group =>
 
 let fields = (~lab_id, ~tup_id) => {
   let names = IdTagged.FreshGrammar.Label.[label("a"), label("b")];
-  let labels: Label.t = IdTagged.fresh(Grammar.Many(names));
+  let labels = IdTagged.FreshGrammar.Label.many(names);
   let form = dot_exp_form(~lab_id, ~tup_id);
   singleton({
     ...form,

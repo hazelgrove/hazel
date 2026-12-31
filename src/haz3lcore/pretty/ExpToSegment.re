@@ -2878,7 +2878,8 @@ and parenthesize_label =
             switch (open_at(Left), open_at(Right), kid) {
             /* After a dot a prefix form takes in all that follows the field:
                `x.fun y -> y; z`. */
-            | (None, Some(_), _) when beside != Precedence.lab => [
+            | (None, Some(_), _)
+                when beside != Precedence.lab && beside != Precedence.comma => [
                 enclose(kid),
               ]
             | (
@@ -3073,7 +3074,11 @@ let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
   let (form, sort) =
     switch (
       List.find(
-        candidates(sort)
+        /* Empty parentheses are a selection only when printed by Many. */
+        (
+          Token.is_empty_tuple(str) && Sort.equal(sort, Label)
+            ? [] : candidates(sort)
+        )
         @ Option.value_map(around, ~default=[], ~f=candidates),
         ~f=((form, sort)) =>
         switch (Form.mold_of(form, sort).nibs) {

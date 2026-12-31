@@ -115,9 +115,7 @@ let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
       | Columns(names) =>
         Exp.dot(
           acc,
-          IdTagged.fresh(
-            Grammar.Many(List.map(names, ~f=name => Label.label(name))),
-          ),
+          Label.many(List.map(names, ~f=name => Label.label(name))),
         )
       }
     )

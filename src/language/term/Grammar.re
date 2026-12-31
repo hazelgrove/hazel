@@ -844,6 +844,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Label(name),
       annotation: default_annotation(ann),
     };
+    let many = (~ann=?, ls): label_t(DefaultAnnotation.t) => {
+      term: Many(ls),
+      annotation: default_annotation(ann),
+    };
     let explicit_non_label = (~ann=?, ()): label_t(DefaultAnnotation.t) => {
       term: ExplicitNonlabel,
       annotation: default_annotation(ann),

@@ -357,10 +357,8 @@ module rec Exp: {
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) =>
-      let many = (ls): Language.Grammar.label_t(bool) => {
-        term: Many(List.map(ls, ~f=label_of_menhir_ast)),
-        annotation: false,
-      };
+      let many = ls =>
+        IndicatedG.Label.many(List.map(ls, ~f=label_of_menhir_ast));
       let label =
         switch (e2) {
         | TupleExp([]) => many([])

@@ -332,6 +332,9 @@ module Factory:
         (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
+      let many:
+        (~ann: DefaultAnnotation.t=?, list(label_t(DefaultAnnotation.t))) =>
+        label_t(DefaultAnnotation.t);
       let explicit_non_label:
         (~ann: DefaultAnnotation.t=?, unit) => label_t(DefaultAnnotation.t);
       let empty_hole:
