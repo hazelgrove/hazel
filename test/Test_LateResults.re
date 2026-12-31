@@ -889,25 +889,43 @@ let select = (~row=0, i, j) => {
   Key(Edit(Select(PointToPoint((at(i), at(j))))));
 };
 
-let example = (name, steps) =>
-  Alcotest.test_case(name, `Quick, () =>
+let example = (~speed=`Quick, ~after=?, name, steps) =>
+  Alcotest.test_case(name, speed, () =>
     ignore(
-      play({
-        source: Scratch,
-        seed: QuickAndSlow.seed,
-        steps,
-      }),
+      play(
+        ~after?,
+        {
+          source: Scratch,
+          seed: QuickAndSlow.seed,
+          steps,
+        },
+      ),
     )
   );
 
-let repaste = (~prefix="", text) => {
+let repaste = (~prefix="", ~suffix="", text) => {
   let i = String.length(prefix);
   [
-    paste(prefix ++ text),
+    paste(prefix ++ text ++ suffix),
     Drain,
     select(i, i + String.length(text)),
     paste(text),
   ];
+};
+
+/* The comparison with a fresh page needs a real definition link to compare. */
+let has_definition_link = page => {
+  let samples =
+    EvalResult.Model.probe_results(cell(page).result)
+    |> Option.value_exn
+    |> Util.Id.Map.data
+    |> List.concat;
+  if (!
+        List.exists(samples, ~f=s =>
+          Option.is_some(Test_Evaluator_ProbeCallStack.frame_fn_def_id(s))
+        )) {
+    Alcotest.fail("no definition link from the probed call");
+  };
 };
 
 let regressions = [
@@ -942,6 +960,7 @@ let regressions = [
   example("Repasting a hinted test", repaste({|hint "a" test false end|})),
   example("Repasting a theorem", repaste("theorem t = true in 1")),
   example(
+    ~speed=`Slow,
     "Repasting a call changes the probe stack",
     [
       paste("let f = fun x -> ^^probe(x) in\nf(1)"),
@@ -949,6 +968,12 @@ let regressions = [
       select(~row=1, 0, 4),
       paste("f(1)"),
     ],
+  ),
+  example(
+    ~speed=`Slow,
+    ~after=has_definition_link,
+    "Repasting a function moves the definition linked from its call",
+    repaste(~prefix="let f = ", ~suffix=" in\n^^probe(f(1))", "fun x -> x"),
   ),
   example(
     "A queued answer for the same text at new tiles",
