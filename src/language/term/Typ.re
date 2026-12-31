@@ -6033,7 +6033,15 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    has for it: each `?` of the first is filled from the second, and a type that
    the signature hides stays hidden. */
 let meet_of =
-    (~labels_known, ~keep_members, ~joining=?, ctx: Ctx.t, a: t, b: t)
+    (
+      ~on_misfit=?,
+      ~labels_known,
+      ~keep_members,
+      ~joining=?,
+      ctx: Ctx.t,
+      a: t,
+      b: t,
+    )
     : option(t) => {
   exception Too_many_orders;
   let orders = ref(0);
@@ -6045,7 +6053,15 @@ let meet_of =
     Option.map(joining, ~f=({ of_branches, _ }) => of_branches);
   let is = (judgment, ctx, a, b) =>
     switch (
-      Compare.types(~casts=labels_known, ~of_branches?, judgment, ctx, a, b)
+      Compare.types(
+        ~on_misfit?,
+        ~casts=labels_known,
+        ~of_branches?,
+        judgment,
+        ctx,
+        a,
+        b,
+      )
     ) {
     | Yes(_) => true
     | No
@@ -6317,7 +6333,9 @@ let meet_of =
       switch (joining) {
       | None => a
       | Some({ of_branches, _ } as joining) =>
-        switch (Compare.types(~of_branches, Consistent, ctx, a, b)) {
+        switch (
+          Compare.types(~on_misfit?, ~of_branches, Consistent, ctx, a, b)
+        ) {
         | Yes(by_a_hole) when Lazy.force(by_a_hole) =>
           temp(Unknown(Internal))
         | Yes(_) => join_paths(~part, ~joining, ctx, a, b)
@@ -6340,6 +6358,7 @@ let meet_of =
     let claims = List.map(~f=label_claim);
     switch (
       TupleEntry.line_up_all(
+        ~on_misfit?,
         ~shared_holes=labels_known,
         claims(xs),
         claims(ys),
@@ -6423,14 +6442,32 @@ let meet_of =
 /* Whether two types are consistent, and their meet if they are. One without the
    other is of no use, so where the meet is stopped the answer is too. */
 let compare_and_meet =
-    (~labels_known=false, ~joining=?, ctx: Ctx.t, a: t, b: t) => {
+    (~on_misfit=?, ~labels_known=false, ~joining=?, ctx: Ctx.t, a: t, b: t) => {
   let of_branches =
     Option.map(joining, ~f=({ of_branches, _ }) => of_branches);
   switch (
-    Compare.types(~casts=labels_known, ~of_branches?, Consistent, ctx, a, b)
+    Compare.types(
+      ~on_misfit?,
+      ~casts=labels_known,
+      ~of_branches?,
+      Consistent,
+      ctx,
+      a,
+      b,
+    )
   ) {
   | Yes(_) as yes =>
-    switch (meet_of(~labels_known, ~keep_members=false, ~joining?, ctx, a, b)) {
+    switch (
+      meet_of(
+        ~on_misfit?,
+        ~labels_known,
+        ~keep_members=false,
+        ~joining?,
+        ctx,
+        a,
+        b,
+      )
+    ) {
     | Some(_) as met => (yes, met)
     | None => (Compare.Stopped, None)
     }
@@ -6605,11 +6642,15 @@ and match_within = (~filled, t1, t2) => {
 let match_synswitch = (t1: t, t2: t): t =>
   match_with(~filled=TypWalk.visits(), t1, t2);
 
-let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
+let all_consistent_with = (~on_misfit=?, ctx: Ctx.t, tys: list(t)): bool =>
   List.fold(tys, ~init=Some(temp(Unknown(Internal))), ~f=(met, ty) =>
-    Option.bind(met, ~f=meet(ctx, ty))
+    Option.bind(met, ~f=acc =>
+      snd(compare_and_meet(~on_misfit?, ctx, ty, acc))
+    )
   )
   |> Option.is_some;
+
+let all_consistent = (ctx, tys) => all_consistent_with(ctx, tys);
 
 let is_meet_stopped = (ctx: Ctx.t, tys: list(t)): bool =>
   List.fold_until(
@@ -7376,6 +7417,52 @@ let as_shown = (ty: t): t =>
       }),
     ty,
   );
+
+/* Ask the meet itself which entries correspond. Only when the types meet
+   as shown can we let a closed entry take a name to see the other faults.
+   A closed entry may already have taken a type from an earlier list element. */
+let mismatched_labels = (ctx, tys) =>
+  if (all_consistent(ctx, tys)
+      || !all_consistent(ctx, List.map(tys, ~f=as_shown))) {
+    (String.Set.empty, String.Set.empty);
+  } else {
+    let fits = accept => {
+      let on_misfit = (es1, es2) => {
+        let claim = (side, e: TupleEntry.claim, other) =>
+          switch (e, TupleEntry.claimed_name(other)) {
+          | (Closed, Some(name)) when accept(side(name)) => TupleEntry.Open
+          /* Only a closed entry can look open. Leave every other claim alone. */
+          | (Closed | Open | Written(_), _) => e
+          };
+        /* all_consistent compares the next type (es1) with the meet of the
+           earlier ones (es2). The name comes from across the closed entry. */
+        List.length(es1) != List.length(es2)
+          ? TupleEntry.Misfit
+          : TupleEntry.line_up_all(
+              List.map2_exn(es1, es2, ~f=claim(name => Either.First(name))),
+              List.map2_exn(es2, es1, ~f=claim(name => Either.Second(name))),
+            );
+      };
+      all_consistent_with(~on_misfit, ctx, tys);
+    };
+    /* A recursive entry can be compared first by its whole definition and
+       then by the entry alone. Keep only names that matter on their own. */
+    let seen = ref([]);
+    let record = label => {
+      seen := [label, ...seen^];
+      true;
+    };
+    ignore(fits(record));
+    let names = List.stable_dedup(seen^, ~compare=Poly.compare);
+    let refused =
+      List.length(names) <= 1
+        ? names
+        : List.filter(names, ~f=label =>
+            !fits(other => !Poly.equal(label, other))
+          );
+    let (left, right) = List.partition_map(refused, ~f=Fn.id);
+    (String.Set.of_list(left), String.Set.of_list(right));
+  };
 
 /* Every id in a type: its nodes', labels' and `=` tiles', and the
    variant_ann ids on Sum constructors. */

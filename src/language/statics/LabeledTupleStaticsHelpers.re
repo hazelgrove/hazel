@@ -675,13 +675,32 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
       | Prod(entries) =>
         List.iter(entries, ~f=entry =>
           switch (TupleEntry.known_label_name(entry)) {
-          | Some(name) when !List.mem(names^, name, ~equal=String.equal) =>
-            names := [name, ...names^]
-          | Some(_)
+          | Some(name) => names := [name, ...names^]
           | None => ()
           }
         )
-      | _ => ()
+      /* TypWalk visits the children of these forms. */
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Deferral
+      | Label(_)
+      | Var(_)
+      | Rec(_)
+      | TypAbs(_)
+      | Path(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | List(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Arrow(_)
+      | Poly(_)
+      | Sum(_)
+      | TypeMember(_)
+      | Sig(_)
+      | Parens(_)
+      | Projector(_) => ()
       },
     ty,
   );
@@ -691,58 +710,41 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
 let hidden_label_message =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
     : option(list(Message.part)) => {
-  let all = Option.to_list(ana) @ tys;
-  /* Normalized, so that an alias is read as what it stands for. */
-  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-  if (Typ.all_consistent(ctx, all)
-      || !Typ.all_consistent(ctx, List.map(all, ~f=shown))) {
+  /* Normalize once so the comparison and the names both see through aliases. */
+  let norm = Typ.normalize(ctx);
+  let ana = Option.map(ana, ~f=norm);
+  let tys = List.map(tys, ~f=norm);
+  let (left, right) = Typ.mismatched_labels(ctx, Option.to_list(ana) @ tys);
+  /* Give the names in the order they occur in the types, even if the meet
+     looked at the constructors of a sum in another order. */
+  let names = (tys, refused) =>
+    List.concat_map(tys, ~f=labels_in)
+    |> List.filter(~f=Set.mem(refused))
+    |> List.stable_dedup(~compare=String.compare);
+  if (Set.is_empty(left) && Set.is_empty(right)) {
     None;
   } else {
-    let labels = ty => labels_in(Typ.normalize(ctx, ty));
-    let diff = (xs, ys) =>
-      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
-    let in_any = tys =>
-      List.stable_dedup(
-        List.concat_map(tys, ~f=labels),
-        ~compare=String.compare,
-      );
-    let expected = Option.value_map(ana, ~default=[], ~f=labels);
-    let actual = in_any(tys);
-    let missing =
-      switch (ana) {
-      | Some(_) => diff(expected, actual)
-      /* No type is the expected one: a label that only some have */
-      | None =>
-        diff(
-          actual,
-          List.filter(actual, ~f=name =>
-            List.for_all(tys, ~f=ty =>
-              List.mem(labels(ty), name, ~equal=String.equal)
-            )
-          ),
-        )
-      };
-    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
     Some(
-      switch (missing, unexpected) {
-      | ([_, ..._], _) => [
-          Message.Text("missing "),
-          ...named_labels_parts(missing),
+      switch (ana) {
+      | Some(ty) when Set.is_empty(left) =>
+        [
+          Message.Text("unexpected "),
+          ...named_labels_parts(names(tys, right)),
         ]
-      | ([], [_, ..._]) =>
-        [Message.Text("unexpected "), ...named_labels_parts(unexpected)]
-        @ (
-          List.is_empty(expected)
-            ? [Message.Text("; no labels were expected")]
-            : [
-              Message.Text("; expecting "),
-              ...named_labels_parts(expected),
-            ]
-        )
-      /* The same labels, at different places */
-      | ([], []) => [
+        @ [
+          Message.Text(
+            List.is_empty(labels_in(ty))
+              ? "; no labels were expected" : "; no label was expected there",
+          ),
+        ]
+      | Some(ty) => [
           Message.Text("missing "),
-          ...named_labels_parts(in_any(all)),
+          ...named_labels_parts(names([ty], left)),
+        ]
+      /* With no expected type a name on either side is missing on the other. */
+      | None => [
+          Message.Text("missing "),
+          ...named_labels_parts(names(tys, Set.union(left, right))),
         ]
       },
     );
