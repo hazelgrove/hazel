@@ -105,8 +105,9 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
 
 /* A label as it is completed. A type function or a constructor with a payload
  * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
-let label_completion = (labels_to_apply: list(string), label: string): string =>
-  List.mem(labels_to_apply, label, ~equal=String.equal)
+let label_completion =
+    (labels_to_apply: lazy_t(list(string)), label: string): string =>
+  List.mem(Lazy.force(labels_to_apply), label, ~equal=String.equal)
     ? label ++ "(" : label;
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
@@ -119,7 +120,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
   | InfoLabel({ dot_labels, labels_to_apply, _ })
-      when !List.is_empty(dot_labels) =>
+      when !List.is_empty(Lazy.force(dot_labels)) =>
     List.map(
       ~f=
         label =>
@@ -127,7 +128,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
             content: label_completion(labels_to_apply, label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
-      dot_labels,
+      Lazy.force(dot_labels),
     )
   | InfoHyp(_)
   | InfoLabel(_)
@@ -215,7 +216,7 @@ let quoted_label_completion =
   /* The name of a type, with a parenthesis that is not part of it */
   | Some(InfoLabel({ labels_to_apply, _ }))
       when
-        List.exists(labels_to_apply, ~f=label =>
+        List.exists(Lazy.force(labels_to_apply), ~f=label =>
           String.equal(
             label_completion(labels_to_apply, label),
             tok_to_left ++ completion,

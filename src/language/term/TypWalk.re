@@ -369,7 +369,23 @@ let free_vars_by =
   let rec of_parts = (ty: t): list('x) =>
     of_types(types_only ? types_in(ty) : parts(ty))
   and of_types = (tys: list(t)): list('x) =>
-    List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
+    switch (
+      List.map(tys, ~f=free) |> List.filter(~f=xs => !List.is_empty(xs))
+    ) {
+    | [] => []
+    | [xs] => xs
+    | several =>
+      let seen = Hash_set.create((module TyVar));
+      List.concat_map(
+        several,
+        ~f=
+          List.filter(~f=x => {
+            let is_new = !Hash_set.mem(seen, var_of(x));
+            Hash_set.add(seen, var_of(x));
+            is_new;
+          }),
+      );
+    }
   and free = (ty: t): list('x) =>
     switch (IdTagged.names(ty)) {
     | Names([_, ..._])

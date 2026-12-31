@@ -278,28 +278,49 @@ let named_within =
   };
 };
 
-let outside_of = (ctx: Ctx.t, tys) => {
-  let of_entry = (entry: Ctx.entry) =>
-    switch (entry) {
-    | VarEntry({ typ, known, _ }) => [typ, ...Known.paths(known)]
-    | TVarEntry({ kind: Singleton(ty), _ }) => [ty]
-    | TVarEntry({ kind: Abstract | Called(_), _ })
-    | ConstructorEntry(_)
-    | TheoremEntry(_)
-    | LivelitEntry(_) => []
-    };
-  tys
-  @ List.concat_map(Ctx.type_scope(ctx), ~f=of_entry)
-  |> List.concat_map(~f=TypWalk.hidden_in)
-  |> TypWalk.with_entries
-  |> names;
-};
+/* The names that have ended which these types speak of, or the entry of one that
+   is spoken of, with those [found] already. Of a name that is found, its entry is
+   gone through. */
+let rec with_ended_in = (found, tys: list(Typ.t)) =>
+  List.concat_map(tys, ~f=TypWalk.hidden_in)
+  |> List.fold(~init=found, ~f=(found, it: Grammar.hidden(_)) =>
+       Ctx.TyVarMap.mem(found, it.name)
+         ? found
+         : with_ended_in(
+             Ctx.TyVarMap.set(found, ~key=it.name, ~data=()),
+             [it.typ, ...Known.paths(it.known)],
+           )
+     );
+
+/* Those that a scope speaks of. VALID for good: they are written in its entries.
+   A scope has those of the one that it extends, so each entry is gone through once. */
+let ended_in_scope: Util.PhysMemo.t(list(Ctx.entry), Ctx.TyVarMap.t(unit)) =
+  Util.PhysMemo.create();
+let rec ended_in_scope_of = (entries: list(Ctx.entry)) =>
+  switch (entries) {
+  | [] => Ctx.TyVarMap.empty
+  | [entry, ...rest] =>
+    Util.PhysMemo.find_or_add(ended_in_scope, entries, ~compute=() =>
+      with_ended_in(
+        ended_in_scope_of(rest),
+        switch (entry) {
+        | VarEntry({ typ, known, _ }) => [typ, ...Known.paths(known)]
+        | TVarEntry({ kind: Singleton(ty), _ }) => [ty]
+        | TVarEntry({ kind: Abstract | Called(_), _ })
+        | ConstructorEntry(_)
+        | TheoremEntry(_)
+        | LivelitEntry(_) => []
+        },
+      )
+    )
+  };
 
 /* Those of these names that neither the scope nor the expected type speaks of: they
    are from inside, as a type has its names from these or from what is hidden there. */
 let from_inside = (ctx, ~ana) => {
-  let outside = lazy(outside_of(ctx, [ana]));
-  List.filter(~f=x => !List.mem(Lazy.force(outside), x, ~equal=TyVar.equal));
+  let outside =
+    lazy(with_ended_in(ended_in_scope_of(Ctx.type_scope(ctx)), [ana]));
+  List.filter(~f=x => !Ctx.TyVarMap.mem(Lazy.force(outside), x));
 };
 
 /* RULE (the page, §6, and on holes, §2). What all of these things know, joined, where
