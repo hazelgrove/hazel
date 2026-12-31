@@ -821,13 +821,82 @@ let probe_all_tests = [
   ),
 ];
 
+/* CodeWithStatics records the first pass before cleanup can change the
+   probe set and legitimately trigger a second statics calculation. */
 let after_edit = (z, edit) => {
+  let settings = probe_all_settings(true).core;
+  let statics =
+    CachedStatics.init(
+      ~settings,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
   let cell =
-    Editor.Model.mk(z, ~root=Exp)
-    |> Web.CellEditor.Model.mk
-    |> perform_cell(edit)
-    |> calculate_cell(~is_edited=true, ~statics_mode=Defer);
-  cell.editor.editor.state.zipper;
+    perform_cell(
+      edit,
+      {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          statics,
+        },
+      },
+    );
+  module Metrics = Web.PerfMetrics;
+  let saved = Metrics.history^;
+  Fun.protect(
+    ~finally=
+      () => {
+        Metrics.sync(~enabled=false);
+        Metrics.history := saved;
+      },
+    () => {
+      Metrics.sync(~enabled=true);
+      let editor =
+        Metrics.time_frame(() =>
+          Web.CodeEditable.Update.calculate(
+            ~settings,
+            ~is_edited=true,
+            ~statics_mode=Defer,
+            ~stitch=Fn.id,
+            ~dynamics=Dynamics.Map.empty,
+            ~is_dynamic_term=false,
+            cell.editor,
+          )
+        );
+      check(
+        option(string),
+        "first statics pass",
+        Some("Deferred"),
+        Option.map(
+          List.hd_exn(Metrics.history^).statics_outcome,
+          ~f=Metrics.show_statics_outcome,
+        ),
+      );
+      editor.editor.state.zipper;
+    },
+  );
+};
+
+/* A comment has a measured position but no term. A saved probe on that
+   piece still belongs to the program. */
+let measured_probe = () => {
+  let z = Test_Editing.parse_zipper("# comment #¦");
+  let id = Piece.id(List.hd_exn(Zipper.unselect_and_zip(z)));
+  let z = Zipper.add_manual(id, Probe, z);
+  let syntax = CachedSyntax.init(z);
+  check(
+    bool,
+    "measured",
+    true,
+    Option.is_some(Measured.find_opt_by_id(id, syntax.measured)),
+  );
+  check(bool, "no term", false, Id.Map.mem(syntax.term_data, id));
+  let z = ProbePerform.remove_colliding_probes(~syntax, z);
+  check(bool, "probe still present", true, Zipper.has_manual(z, id));
 };
 
 /* The probe inside a fold has no row but still has its original target. */
@@ -923,6 +992,7 @@ let deletion_tests = {
     test_case("cut one of two pending targets", `Quick, () =>
       pending_after_cut(line)
     ),
+    test_case("a measured piece survives", `Quick, measured_probe),
     test_case("a folded probe survives", `Quick, folded_probe),
     deleted_probes(
       "delete a probed line",

@@ -92,7 +92,7 @@ let check_probe_targets = (seen, r: Refractors.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let check_ids = (z: Zipper.t) => {
+let check_segment_ids = segment => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   let are_apart = (p: Piece.t, q: Piece.t) =>
@@ -120,7 +120,7 @@ let check_ids = (z: Zipper.t) => {
           "%s on %s in %s",
           Util.Id.to_string(id),
           String.concat(~sep=" and ", List.map([p, ...others], ~f=show)),
-          Printer.of_zipper(~holes="?", z),
+          Printer.of_segment(~holes="?", segment),
         ),
       );
     };
@@ -134,9 +134,15 @@ let check_ids = (z: Zipper.t) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
-  check_probe_targets(seen, z.refractors);
+  List.iter(segment, ~f=visit(~folds=[]));
+  seen;
 };
+
+let check_ids = (z: Zipper.t) =>
+  check_probe_targets(
+    check_segment_ids(Zipper.unselect_and_zip(z)),
+    z.refractors,
+  );
 
 let empty_log_model: LogSidebar.Model.t = {
   messages: [],
@@ -850,7 +856,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -867,10 +873,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
     };
   let* p = point(s);
   let+ steps =
-    list_size(
-      int_range(6, max_blocks),
-      block(~slides=Option.is_some(slide), s),
-    );
+    list_size(int_range(6, 21), block(~slides=Option.is_some(slide), s));
   initial @ [click(p), ...List.concat(steps)];
 };
 
@@ -1587,18 +1590,27 @@ let shows_ended_constructors =
     )
   );
 
-let probe_history = (name, probe, edit) =>
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Test_CanonicalCompletion.must_parse("let x = 1 in 0")) {
+  | [Tile(t), ..._] =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | _ => Alcotest.fail("expected a let tile")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
   Alcotest.test_case(name, `Quick, () =>
     run(
       ~attempt=_ => (),
       ~observe=
         (_, key, _, m) => {
-          let r = zipper(m).refractors;
-          let present =
-            switch (probe) {
-            | Action.ToggleManual => !List.is_empty(r.manuals)
-            | _ => !Util.Id.Map.is_empty(r.multis.ids)
-            };
+          let present = has_probe(zipper(m).refractors);
           switch (key) {
           | Edit(Select(All))
           | Undo => Alcotest.(check(bool))("probe present", true, present)
@@ -1614,8 +1626,13 @@ let probe_history = (name, probe, edit) =>
 let tests = (
   "Edit Sequence",
   [
-    probe_history("type over a manual probe", ToggleManual, Insert("3")),
-    probe_history("cut an automatic probe", ToggleAuto, Cut),
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
@@ -1633,12 +1650,9 @@ let tests = (
     ...law(
          ~quick=2,
          ~parts=20,
-         ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           ),
+         /* Exercise complete short gestures here. The slow draws add
+            arbitrary continuations and start from lesson slides too. */
+         ~cases=gestures,
          ~slow_cases=histories_of(~slide=slide_source, ()),
          ~max_shrinks=60,
          ~evaluate=evaluate_scratch,
