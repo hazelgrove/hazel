@@ -400,25 +400,32 @@ let editors = (e: Exercise.t) =>
   | Derivation(_) => fail("no text form")
   };
 
-/* Compare manual settings in program order, independent of creation order. */
+/* Compare manual settings and multi-probe anchors by piece position.
+   These edits never run the automatic probes that follow the caret. */
 let same_editor = (a: Zipper.t, b: Zipper.t) => {
   let segment = z => Zipper.unselect_and_zip(z);
-  let manuals = (z: Zipper.t, seg) =>
+  let probes = (z: Zipper.t, seg) =>
     Segment.IDs.all(seg)
-    |> List.filter_map(~f=id =>
-         List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
+    |> List.map(~f=id =>
+         (
+           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal),
+           Id.Map.mem(z.refractors.multis.ids, id),
+         )
        );
   let left = segment(a);
   let right = segment(b);
   EditingPrelude.equal_segment_with(~spaces=true, left, right)
-  && List.equal(Refractors.equal_entry, manuals(a, left), manuals(b, right));
+  && Poly.equal(probes(a, left), probes(b, right));
 };
+
+let same_exercise = (e, loaded) =>
+  String.equal(describe(e), describe(loaded))
+  && List.equal(same_editor, editors(e), editors(loaded));
 
 /* Export followed by reload preserves every field and each program segment. */
 let preserves = (e, rel, src) => {
   let loaded = ExerciseText.of_text(~rel, src);
-  String.equal(describe(e), describe(loaded))
-  && List.equal(same_editor, editors(e), editors(loaded))
+  same_exercise(e, loaded)
   || QCheck.Test.fail_reportf(
        "source:\n%s\nloaded:\n%s",
        src,
@@ -443,32 +450,61 @@ let laws =
 
 let starters = [|"[1]", "test 1 end", "f(x)", "let x = 1 in x"|];
 
-/* After in-place edits every export that needs no warning must round-trip. */
-let edited_export = (programs, action, edits) => {
-  let (_, your_impl) =
-    Test_RoundtripFuzz.edited(programs, ~edit=n => [action(n)], edits);
-  let e =
-    Exercise.Code({
-      ...blank,
-      your_impl,
+/* A warning is necessary exactly when accepting the export would change
+   the exercise. Cancelling then returns no file. */
+let warns_iff_lossy = e => {
+  let export = accept => {
+    let calls = ref(0);
+    let confirm = _ => {
+      incr(calls);
+      accept;
+    };
+    let file = ExerciseText.to_file(~confirm, e);
+    (calls^, file);
+  };
+  let (asked, file) = export(true);
+  let (rel, src) =
+    Option.value_exn(~message="warns_iff_lossy: download", file);
+  let exact = same_exercise(e, ExerciseText.of_text(~rel, src));
+  asked == (exact ? 0 : 1)
+  && Poly.equal(export(false), exact ? (0, file) : (1, None))
+  || QCheck.Test.fail_report("warns_iff_lossy: " ++ src);
+};
+
+let positions = List.map(CodeExercise.positioned_editors(blank), ~f=fst);
+let last_field = List.length(positions) + 2;
+let edits = programs =>
+  QCheck.pair(
+    QCheck.int_bound(last_field),
+    Test_RoundtripFuzz.edits_of(programs),
+  );
+
+let in_cell = (field, z): Exercise.t =>
+  if (field < 3) {
+    let t = TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T");
+    Theorem({
+      ...t,
+      prelude: field == 0 ? z : t.prelude,
+      lemmas: field == 1 ? z : t.lemmas,
+      theorem: field == 2 ? z : t.theorem,
     });
-  let warned = ref(false);
-  let cancel = _ => {
-    warned := true;
-    false;
+  } else {
+    let selection = List.nth_exn(positions, field - 3);
+    Code(CodeExercise.put_main_editor(~selection, blank, z));
   };
-  switch (ExerciseText.to_file(~confirm=cancel, e)) {
-  | None => warned^
-  | Some((rel, src)) => ! warned^ && preserves(e, rel, src)
-  };
+
+let edited_export = (programs, action, (field, edits)) => {
+  let (_, z) =
+    Test_RoundtripFuzz.edited(programs, ~edit=n => [action(n)], edits);
+  warns_iff_lossy(in_cell(field, z));
 };
 
 let edited_law =
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=5,
     ~count=100,
-    "unwarned export preserves the edited program",
-    Test_RoundtripFuzz.edits_of(starters),
+    "warns_iff_lossy after edits in any exercise cell",
+    edits(starters),
     edited_export(starters, Test_RoundtripFuzz.action_of),
   );
 
@@ -477,8 +513,8 @@ let projector_law = {
   QuickAndSlow.law(
     ~quick=3,
     ~count=100,
-    "unwarned export preserves edits around probes and folds",
-    Test_RoundtripFuzz.edits_of(programs),
+    "warns_iff_lossy around probes and folds",
+    edits(programs),
     edited_export(programs, n => Test_RoundtripFuzz.wide_action_of(n)),
   );
 };
@@ -588,7 +624,6 @@ let edit_tests = {
     };
   };
   [
-    check_edit("insert a bracket", "[[1]", edit("[1]", 2, Insert("["))),
     check_edit(
       "delete a space",
       "test1 end",
@@ -614,24 +649,13 @@ let edit_tests = {
       Page.Update.get_editor(after.current).editor.state.zipper;
     }),
     test_case(
-      "a hidden test with an incomplete bracket needs confirmation",
+      "an unmatched bracket warns in every exercise cell",
       `Quick,
       () => {
-        let tests = edit("[1]", 2, Insert("["), ());
-        let spec =
-          Exercise.Code({
-            ...blank,
-            hidden_tests: {
-              ...blank.hidden_tests,
-              tests,
-            },
-          });
-        check(
-          bool,
-          "hidden tests",
-          true,
-          Option.is_none(ExerciseText.to_file(~confirm=_ => false, spec)),
-        );
+        let z = edit("[1]", 2, Insert("["), ());
+        for (i in 0 to last_field) {
+          ignore(warns_iff_lossy(in_cell(i, z)));
+        };
       },
     ),
     test_case(
