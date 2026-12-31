@@ -19,6 +19,7 @@ module State = {
   type t = {
     mutable input: Input.t,
     mutable mounted: bool,
+    mutable loading: bool,
     mutable instance: option(Js.Unsafe.any),
     mutable generation: int,
     mutable owner: int,
@@ -31,6 +32,7 @@ let text = s => Js.Unsafe.inject(Js.string(s));
 let report = exn => prerr_endline("Hazel surface: " ++ Exn.to_string(exn));
 
 let dispose = (state: State.t) => {
+  state.loading = false;
   state.owner = state.owner + 1;
   state.generation = state.generation + 1;
   Option.iter(
@@ -44,8 +46,7 @@ let dispose = (state: State.t) => {
   );
 };
 
-let mount = (state: State.t, element) => {
-  let factory = Js.Unsafe.get(Js.Unsafe.global, "hazelMountSurface");
+let mount = (state: State.t, element, factory) => {
   let owner = state.owner;
   let emit =
     Js.wrap_callback(value =>
@@ -61,9 +62,8 @@ let mount = (state: State.t, element) => {
       factory,
       [|
         Js.Unsafe.inject(element),
-        text(state.input.driver),
-        Js.Unsafe.inject(state.input.protocol),
         Js.Unsafe.inject(emit),
+        Js.Unsafe.inject(Js.wrap_callback(HazelSvg.bind)),
       |],
     );
   state.instance = Some(instance);
@@ -94,36 +94,85 @@ let configure = (state: State.t, instance) => {
   };
 };
 
-let sync = (state: State.t, element, ~reconfigure) =>
-  try({
+let failed = (state, element, exn) => {
+  dispose(state);
+  report(exn);
+  ignore(method_(element, "removeAttribute", [|text("data-ready")|]));
+  ignore(
+    method_(
+      element,
+      "setAttribute",
+      [|text("data-surface-error"), text("unavailable")|],
+    ),
+  );
+};
+
+let sync = (state: State.t, element, ~reconfigure) => {
+  let apply = (instance, ~configure_driver) => {
     let snapshot =
       Result.ok_or_failwith(
         HazelJitValue.surface_snapshot(state.input.snapshot),
       );
-    ignore(
-      method_(element, "removeAttribute", [|text("data-surface-error")|]),
-    );
-    let instance =
-      switch (state.instance) {
-      | Some(instance) => instance
-      | None => mount(state, element)
-      };
-    if (reconfigure) {
+    if (configure_driver) {
       configure(state, instance);
     };
     ignore(method_(instance, "update", [|snapshot|]));
-  }) {
-  | exn =>
-    dispose(state);
-    report(exn);
-    ignore(
-      method_(
-        element,
-        "setAttribute",
-        [|text("data-surface-error"), text("unavailable")|],
-      ),
-    );
+    if (configure_driver) {
+      ignore(
+        method_(element, "removeAttribute", [|text("data-surface-error")|]),
+      );
+      ignore(
+        method_(element, "setAttribute", [|text("data-ready"), text("")|]),
+      );
+    };
   };
+  try(
+    switch (state.instance) {
+    | Some(instance) => apply(instance, ~configure_driver=reconfigure)
+    | None when state.loading => ()
+    | None =>
+      /* Import a driver once. If the owner survives, mount with the newest
+         snapshot and definition, even if they changed during the import. */
+      let owner = state.owner;
+      let current = () => state.mounted && owner == state.owner;
+      let ready =
+        Js.wrap_callback(factory =>
+          if (current()) {
+            state.loading = false;
+            try(
+              apply(mount(state, element, factory), ~configure_driver=true)
+            ) {
+            | exn => failed(state, element, exn)
+            };
+          }
+        );
+      let reject =
+        Js.wrap_callback(_ =>
+          if (current()) {
+            failed(state, element, Failure("surface driver unavailable"));
+          }
+        );
+      state.loading = true;
+      let promise =
+        Js.Unsafe.fun_call(
+          Js.Unsafe.get(Js.Unsafe.global, "hazelLoadSurface"),
+          [|
+            text(state.input.driver),
+            Js.Unsafe.inject(state.input.protocol),
+          |],
+        );
+      ignore(
+        method_(
+          promise,
+          "then",
+          [|Js.Unsafe.inject(ready), Js.Unsafe.inject(reject)|],
+        ),
+      );
+    }
+  ) {
+  | exn => failed(state, element, exn)
+  };
+};
 
 module Hook =
   Attr.Hooks.Make_js_of_ocaml({
@@ -133,6 +182,7 @@ module Hook =
       State.{
         input,
         mounted: false,
+        loading: false,
         instance: None,
         generation: 0,
         owner: 0,

@@ -140,7 +140,9 @@ let animate = fun clock : Clock ->
     let sample = Animation.frame(elapsed = elapsed,
       timeline = current.timeline, number = js_string) in
     bind(save(tree = current.tree, latest = sample.enter, timeline = current.timeline,
-      previous = [clock.now], elapsed = elapsed), fun _ -> pure(sample)))
+      marks = current.marks, retiring = if sample.again then current.retiring else [],
+      previous = [clock.now], elapsed = elapsed), fun _ ->
+      bind(paint(current)(sample), fun _ -> pure(sample))))
 ```
 
 `Animation.frame` samples each child and both ends of its wire at the
@@ -162,8 +164,8 @@ wider hit target. The browser applies attributes to existing elements.
 
 ```hazel
 if item.symbol then
-  let move : Svg.Update = (key = item.handles.icon,
-    attrs = [Svg.attr(number)(Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)),
+  let move : Svg.Update = (id = item.handles.icon,
+    value = [Svg.attr(number)(Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)),
       Svg.attr(number)(Fade(pose.opacity))]) in
   move :: changes
 else changes;
@@ -196,8 +198,8 @@ Try increasing `hit_width` in `Network.viewport`. The target gets easier
 to click while the visible path stays thin. To change how text or shapes
 are layered, edit `Svg.button` or the list of marks in `Symbols.style`.
 The browser translates a fixed vocabulary of tags and attributes into
-DOM calls. `Svg.markup` converts `Words` into `Literal` text nodes. This keeps markup, event
-handlers and browser objects out of the slide's data.
+DOM calls. `Svg.mark` converts `Words` into `Text` nodes. The renderer accepts
+only inert SVG, so labels can never introduce markup or event handlers.
 
 ### Subscriptions
 
@@ -583,6 +585,30 @@ model or editing the slide cannot enter full screen. Keep the stored
 selection separate from the visible fallback for the same reason. After
 an edit removes a branch, the diagram can show the base while the old
 ID is still stored. Clicking the base must commit the new ID.
+
+### Render a keyed SVG frame
+
+**Before** — JavaScript owned a second tree of DOM references and
+applied changes to individual nodes.
+
+```js
+for (let p = sample.updates; p; p = p.t) apply(nodes.get(p.h.key), p.h.attrs);
+```
+
+**After** — Keep the geometry of each mark, then describe its current
+transform and opacity in the same HTML vocabulary as the rest of the panel.
+
+```hazel
+let draw = fun (m : Svg.Mark, attrs : [Attr], motion : [Attr]) ->
+  (Node(m.tag, Data("key", m.id) :: (motion @ attrs), m.children) : HTML) in
+```
+
+Keys are stable among siblings. `Sketch.picture` gives departing marks a
+separate parent with pointer events disabled. Once the motion ends,
+the next frame simply omits that group. The surface lends the slide an
+empty SVG viewport. Its `render` method accepts inert SVG and patches
+the previous frame using Hazel's virtual DOM. Keep the viewport's
+static attributes, such as its view box, on the owning HTML node.
 
 ## Keep the host small
 

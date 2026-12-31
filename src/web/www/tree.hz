@@ -626,34 +626,26 @@ module Svg = {
   # Keep frame geometry numeric until the browser writes each SVG attribute. #
   type XY = (x = Float, y = Float);
   type Cubic = (start = XY, first = XY, second = XY, finish = XY, width = Float, opacity = Float);
-  type Tag = + Group + Title + Text + Circle + Rect + Ellipse + Line + Path;
+  type Tag = + Group + Title + Letter + Circle + Rect + Ellipse + Line + Path;
   type Attribute = + X(Float) + Y(Float) + Radius(Float) + Rx(Float) + Ry(Float)
     + Width(Float) + Height(Float) + Rotate(Int) + Fill(String) + Stroke(String)
     + StrokeWidth(Float) + Dash(String) + Anchor(String) + FontSize(Float) + Weight(Int)
     + Left(Int) + Right(Int) + ClassName(String) + Role(String) + TabIndex(Int)
     + Label(String) + Pressed(Bool) + Identity(String) + Pick(String)
-    + Place((x = Float, y = Float, scale = Float)) + PathData(Cubic) + Fade(Float)
-    + Hidden(Bool) + Events(String) + Moving(Bool);
-  type Removal = + RemoveIdentity + RemoveRole + RemovePressed + RemoveTabIndex;
-  type Element = + Shape((tag = Tag, attrs = [Attribute], children = [Element])) + Words(String)
-    + Named((key = String, element = Element)) + Keep((key = String, remove = [Removal]));
-  # A generic SVG node can reuse a previous element by key. An empty
-    attribute value removes the attribute on a reused node. #
-  type Attr = (name = String, value = String);
-  type Node = + Markup((key = String, tag = String, source = String, attrs = [Attr], children = [Node]))
-    + Literal(String);
-  type Update = (key = String, attrs = [Attr]);
+    + Place((x = Float, y = Float, scale = Float)) + PathData(Cubic) + Fade(Float);
+  type Element = + Shape((tag = Tag, attrs = [Attribute], children = [Element])) + Words(String);
+  type Update = (id = String, value = [Attr]);
   type Handles = (icon = String, stroke = String, hit = String);
   let names = fun id : String -> fun leaving : Bool ->
     let prefix = if leaving then "old:" else "" in
     ((icon = prefix ++ "icon:" ++ id, stroke = prefix ++ "stroke:" ++ id,
       hit = if leaving then "" else "hit:" ++ id) : Handles);
-  let attribute = fun (name : String, value : String) -> ((name = name, value = value) : Attr);
+  let attribute = fun (name : String, value : String) -> (Create(name, value) : Attr);
   let color = fun role : String ->
     if role == "none" || role == "transparent" then role else "var(--tree-" ++ role ++ ")";
   let boolean = fun b : Bool -> if b then "true" else "false";
   let tag_name = fun tag : Tag -> case tag
-    | Group => "g" | Title => "title" | Text => "text" | Circle => "circle"
+    | Group => "g" | Title => "title" | Letter => "text" | Circle => "circle"
     | Rect => "rect" | Ellipse => "ellipse" | Line => "line" | Path => "path"
   end;
   let attr = fun number : (Float -> String) -> fun a : Attribute ->
@@ -671,19 +663,14 @@ module Svg = {
       | Left(x) => attribute("x1", string_of_int(x)) | Right(x) => attribute("x2", string_of_int(x))
       | ClassName(c) => attribute("class", c) | Role(r) => attribute("role", r)
       | TabIndex(i) => attribute("tabindex", string_of_int(i)) | Label(s) => attribute("aria-label", s)
-      | Pressed(b) => attribute("aria-pressed", boolean(b)) | Identity(id) => attribute("data-id", id)
-      | Pick(id) => attribute("data-pick", id)
+      | Pressed(b) => attribute("aria-pressed", boolean(b)) | Identity(id) => Data("id", id)
+      | Pick(id) => Data("pick", id)
       | Place(p) => attribute("transform", "translate(" ++ number(p.x) ++ "," ++ number(p.y) ++
           ") scale(" ++ number(p.scale) ++ ")")
       | PathData(c) => attribute("d", "M" ++ point(c.start) ++ " C" ++ point(c.first) ++
           " " ++ point(c.second) ++ " " ++ point(c.finish))
-      | Fade(o) => attribute("opacity", number(o)) | Hidden(b) => attribute("aria-hidden", boolean(b))
-      | Events(e) => attribute("pointer-events", e) | Moving(b) => attribute("data-moving", if b then "true" else "")
+      | Fade(o) => attribute("opacity", number(o))
     end;
-  let clear = fun r : Removal -> case r
-    | RemoveIdentity => attribute("data-id", "") | RemoveRole => attribute("role", "")
-    | RemovePressed => attribute("aria-pressed", "") | RemoveTabIndex => attribute("tabindex", "")
-  end;
   let map : poly a -> poly b -> (a -> b) -> [a] -> [b] =
     typfun a -> typfun b -> fun f : (a -> b) ->
       # A visible fan can have over a thousand SVG marks. Process four
@@ -693,20 +680,23 @@ module Svg = {
         | w :: x :: y :: z :: tail => f(w) :: f(x) :: f(y) :: f(z) :: loop(tail)
         | x :: tail => f(x) :: loop(tail)
       end in loop;
-  let markup = fun number : (Float -> String) ->
-    let build : String -> Element -> Node = fun key -> fun e -> case e
-      | Words(s) => Literal(s)
-      | Named(n) => build(n.key)(n.element)
-      | Keep(k) => Markup(key = key, tag = "", source = k.key,
-          attrs = map@<Removal>@<Attr>(clear)(k.remove), children = [])
-      | Shape(s) => Markup(key = key, tag = tag_name(s.tag), source = "",
-          attrs = map@<Attribute>@<Attr>(attr(number))(s.attrs),
-          children = map@<Element>@<Node>(build(""))(s.children))
-    end in build("");
+  # Store the static children once. Frames change only the outer attributes. #
+  type Mark = (id = String, tag = String, attrs = [Attr], children = [HTML]);
+  let mark = fun number : (Float -> String) -> fun (id : String, element : Element) ->
+    let attributes = map@<Attribute>@<Attr>(attr(number)) in
+    let html : Element -> HTML = fun e -> case e
+      | Words(s) => Text(s)
+      | Shape(s) => Node(tag_name(s.tag), attributes(s.attrs), map@<Element>@<HTML>(html)(s.children))
+    end in
+    case element
+      | Words(s) => ((id = id, tag = "text", attrs = [], children = [Text(s)]) : Mark)
+      | Shape(s) => ((id = id, tag = tag_name(s.tag), attrs = attributes(s.attrs),
+          children = map@<Element>@<HTML>(html)(s.children)) : Mark)
+    end;
   let trace = fun number : (Float -> String) -> fun h : Handles -> fun c : Cubic ->
     let path = attr(number)(PathData(c)) in
-    let hit : [Update] = if h.hit == "" then [] else [(key = h.hit, attrs = [path])] in
-    let visible : Update = (key = h.stroke, attrs = [path, attr(number)(StrokeWidth(c.width)),
+    let hit : [Update] = if h.hit == "" then [] else [(id = h.hit, value = [path])] in
+    let visible : Update = (id = h.stroke, value = [path, attr(number)(StrokeWidth(c.width)),
       attr(number)(Fade(c.opacity))]) in
     visible :: hit;
   let shape = fun (tag : Tag, attrs : [Attribute]) ->
@@ -726,7 +716,7 @@ module Svg = {
   type Lettering = (value = String, x = Float, y = Float, angle = Int, anchor = String,
     size = Float, weight = Int, color = String);
   let caption = fun line : Lettering ->
-    (Shape(tag = Text, attrs = [X(line.x), Y(line.y), Rotate(line.angle), Anchor(line.anchor),
+    (Shape(tag = Letter, attrs = [X(line.x), Y(line.y), Rotate(line.angle), Anchor(line.anchor),
       Fill(line.color), FontSize(line.size), Weight(line.weight)], children = [Words(line.value)]) : Element);
   type ButtonSpec = (id = String, title = String, selected = Bool, marks = [Element]);
   let button = fun b : ButtonSpec ->
@@ -1009,9 +999,7 @@ module Animation = {
   type Timeline = (enter = [Track], leave = [Track], animate = Bool);
   type Frame = (elapsed = Float, timeline = Timeline, number = Float -> String);
   type Drawing = (id = String, pose = Pose, wire = [Svg.Cubic], symbol = Bool, radius = Float);
-  type Sample = (enter = [Drawing], leave = [Drawing], again = Bool, updates = [Svg.Update],
-    attrs = [Svg.Attr], remove = String);
-  let retired_group = "retiring";
+  type Sample = (enter = [Drawing], leave = [Drawing], again = Bool, updates = [Svg.Update]);
   type Layout = (tree = [Fan(String)], find = String -> [Pose], radius = String -> Float, origin = String);
   type Change = (before = Layout, after = Layout, reduced = Bool);
   type Parent = (tween = Tween, shared = Bool);
@@ -1080,11 +1068,11 @@ module Animation = {
   let updates = fun number : (Float -> String) -> fun item : Track -> fun pose : Pose -> fun wire : [Svg.Cubic] ->
     let paths = case wire | [] => [] | c :: _ => Svg.trace(number)(item.handles)(c) end in
     let changes : [Svg.Update] = if item.ground then
-      (key = "ground", attrs = [Svg.attr(number)(Place(x = 0., y = pose.y, scale = 1.))]) :: paths
+      (id = "ground", value = [Svg.attr(number)(Place(x = 0., y = pose.y, scale = 1.))]) :: paths
       else paths in
     if item.symbol then
-      let move : Svg.Update = (key = item.handles.icon,
-        attrs = [Svg.attr(number)(Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)),
+      let move : Svg.Update = (id = item.handles.icon,
+        value = [Svg.attr(number)(Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)),
           Svg.attr(number)(Fade(pose.opacity))]) in
       move :: changes
     else changes;
@@ -1109,13 +1097,8 @@ module Animation = {
     end in
     let enter = draw(f.timeline.enter) in let leave = draw(f.timeline.leave) in
     let again = time <. 1. in
-    let finished = (again == false) && f.timeline.animate in
-    let remove = case f.timeline.leave
-      | [] => ""
-      | _ :: _ => if finished then retired_group else ""
-    end in
-    ((enter = enter.items, leave = leave.items, again = again, updates = leave.updates @ enter.updates,
-      attrs = if finished then [Svg.attr(f.number)(Moving(false))] else [], remove = remove) : Sample)
+    ((enter = enter.items, leave = leave.items, again = again,
+      updates = if again then leave.updates @ enter.updates else enter.updates) : Sample)
 } in
 # Halfway through a move the wire follows both moving ends.
   A departing wire runs the same trip in reverse. #
@@ -1484,40 +1467,14 @@ module Sketch = {
   type Change = (before = Snapshot, after = Network.DrawingPlan,
     lookup = String -> [Network.Icon], reduced = Bool, number = Float -> String);
   type Sequence = (timeline = Animation.Timeline, enter = [Animation.Track],
-    elements = [Svg.Node], attrs = [Svg.Attr]);
-  let named = fun (key : String, element : Svg.Element) ->
-    (Named(key = key, element = element) : Svg.Element);
-  let icons : [Network.Icon] -> [Svg.Element] = fun xs -> case xs
-    | [] => []
-    | i :: rest => named(Svg.names(i.id)(false).icon, i.drawing) :: icons(rest)
-  end;
-  let paths : [Svg.Connector] -> [Svg.Element] = fun xs -> case xs
-    | [] => []
-    | c :: rest =>
-      let h = Svg.names(c.child)(false) in
-      named(h.stroke, c.stroke) :: named(h.hit, c.hit) :: paths(rest)
-  end;
-  let retired = fun tracks : [Animation.Track] ->
-    let collect : [Animation.Track] -> [Svg.Element] -> [Svg.Element] = fun xs -> fun lines -> case xs
-      | [] => lines
-      | t :: rest =>
-        let strokes : [Svg.Element] = case t.parent
-          | [] => lines
-          | _ :: _ => named(t.handles.stroke, Keep(key = Svg.names(t.id)(false).stroke, remove = [])) :: lines
-        end in collect(rest)(strokes)
-    end in
-    let marks : [Animation.Track] -> [Svg.Element] = fun xs -> case xs
+    marks = [Svg.Mark]);
+  let paths = fun number : (Float -> String) ->
+    let draw : [Svg.Connector] -> [Svg.Mark] = fun xs -> case xs
       | [] => []
-      | t :: rest =>
-        if t.symbol then named(t.handles.icon, Keep(key = Svg.names(t.id)(false).icon,
-          remove = [RemoveIdentity, RemoveRole, RemovePressed, RemoveTabIndex])) :: marks(rest)
-        else marks(rest)
-    end in
-    case tracks
-      | [] => []
-      | _ :: _ => [named(Animation.retired_group, Shape(tag = Group, attrs = [Hidden(true), Events("none")],
-          children = collect(tracks)([]) @ marks(tracks)))]
-    end;
+      | c :: rest =>
+        let h = Svg.names(c.child)(false) in
+        Svg.mark(number)(h.stroke, c.stroke) :: Svg.mark(number)(h.hit, c.hit) :: draw(rest)
+    end in draw;
   let prepare = fun c : Change ->
     let plan = c.after in
     let sheet = plan.sheet in
@@ -1528,23 +1485,53 @@ module Sketch = {
       find = fun id : String -> case c.lookup(id) | [] => [] | i :: _ => [i.pose] end,
       radius = fun id : String -> case c.lookup(id) | [] => 1. | i :: _ => i.pose.size end) in
     let timeline = Animation.transition(before = before, after = after, reduced = c.reduced) in
-    let ground = if sheet.ground == "" then [] else [named("ground", plan.spec.line)] in
+    let ground = if sheet.ground == "" then [] else [Svg.mark(c.number)("ground", plan.spec.line)] in
+    let icons = Svg.map@<Network.Icon>@<Svg.Mark>(fun i : Network.Icon ->
+      Svg.mark(c.number)(Svg.names(i.id)(false).icon, i.drawing))(sheet.icons) in
     ((timeline = timeline, enter = timeline.enter,
-      attrs = [Svg.attr(c.number)(Moving(timeline.animate))],
-      elements = Svg.map@<Svg.Element>@<Svg.Node>(Svg.markup(c.number))(
-        retired(timeline.leave) @ ground @ paths(sheet.wires) @ icons(sheet.icons))) : Sequence);
+      marks = ground @ paths(c.number)(sheet.wires) @ icons) : Sequence);
 
-  # Retain only the visible poses. If a new move interrupts a zoom, start
+  # Retain only the visible poses and two layers of static marks. If a new move interrupts a zoom, start
     from the last displayed frame, even when the browser skipped a tick. #
   type Playback = (tree = [Fan(String)], latest = [Animation.Drawing],
+    marks = [Svg.Mark], retiring = [Svg.Mark],
     timeline = Animation.Timeline, previous = [Float], elapsed = Float);
   let playback : Interaction.Slot(Playback) = (name = "playback", initial = (
-    tree = [], latest = [], timeline = (enter = [], leave = [], animate = false), previous = [], elapsed = 0.));
+    tree = [], latest = [], marks = [], retiring = [], timeline = (enter = [], leave = [], animate = false), previous = [], elapsed = 0.));
   let read = fun _ : () -> Interaction.read@<Playback>(playback);
   let save = Interaction.write@<Playback>(playback);
   type Request = (after = Network.DrawingPlan, reduced = Bool);
   type Clock = (now = Float, reduced = Bool);
   type Entry(a) = (id = String, value = a);
+  # Render a complete inert SVG with stable sibling keys. A retiring icon
+    keeps its geometry and loses its interactive attributes. #
+  let picture = fun state : Playback -> fun moving : Bool -> fun lookup : (String -> [[Attr]]) ->
+    let draw = fun (m : Svg.Mark, attrs : [Attr], motion : [Attr]) ->
+      (Node(m.tag, Data("key", m.id) :: (motion @ attrs), m.children) : HTML) in
+    let active = Svg.map@<Svg.Mark>@<HTML>(fun m : Svg.Mark ->
+      draw(m, m.attrs, case lookup(m.id) | [] => [] | a :: _ => a end))(state.marks) in
+    let retired = fun m : Svg.Mark -> fun rest : [HTML] -> case lookup("old:" ++ m.id)
+      | [] => rest
+      | a :: _ => draw(m, if m.tag == "g" then [] else m.attrs, a) :: rest
+    end in
+    let previous : [Svg.Mark] -> [HTML] = fun marks -> case marks
+      | [] => []
+      | w :: x :: y :: z :: rest => retired(w)(retired(x)(retired(y)(retired(z)(previous(rest)))))
+      | m :: rest => retired(m)(previous(rest))
+    end in
+    let back : [HTML] = if moving then case previous(state.retiring)
+      | [] => []
+      | children => [Node("g", [Data("key", "retiring"), Create("aria-hidden", "true"),
+          Create("pointer-events", "none")], children)]
+    end else [] in
+    let attrs : [Attr] = if moving then [Data("moving", "true")] else [] in
+    (Node("svg", attrs, back @ active) : HTML);
+  let paint = fun state : Playback -> fun sample : Animation.Sample ->
+    bind(host("Graphics"), fun h ->
+    bind(call(h, "newIndex", ("motion", sample.updates)), fun _ ->
+    bind(call(h, "indexFind", "motion"), fun lookup : (String -> [[Attr]]) ->
+    bind(host("Diagram"), fun viewport ->
+      call(viewport, "render", picture(state)(sample.again)(lookup))))));
   let align = fun r : Request ->
     bind(read(()), fun old ->
       let poses = Svg.map@<Animation.Drawing>@<Entry(Animation.Drawing)>(
@@ -1558,7 +1545,8 @@ module Sketch = {
         bind(call(h, "indexFind", "icons"), fun lookup : (String -> [Network.Icon]) ->
           let scene = prepare(before = (tree = old.tree, find = find), after = r.after,
             reduced = r.reduced, number = js_string, lookup = lookup) in
-          bind(save(tree = r.after.tree, latest = [], timeline = scene.timeline, previous = [], elapsed = 0.),
+          bind(save(tree = r.after.tree, latest = [], timeline = scene.timeline, previous = [], elapsed = 0.,
+            marks = scene.marks, retiring = old.marks),
             fun _ -> pure(scene))))))));
   let animate = fun clock : Clock ->
     bind(read(()), fun current ->
@@ -1572,7 +1560,9 @@ module Sketch = {
       let sample = Animation.frame(elapsed = elapsed,
         timeline = current.timeline, number = js_string) in
       bind(save(tree = current.tree, latest = sample.enter, timeline = current.timeline,
-        previous = [clock.now], elapsed = elapsed), fun _ -> pure(sample)))
+        marks = current.marks, retiring = if sample.again then current.retiring else [],
+        previous = [clock.now], elapsed = elapsed), fun _ ->
+        bind(paint(current)(sample), fun _ -> pure(sample))))
 } in
 module Viewer = {
   type Size = (width = Float, height = Float);

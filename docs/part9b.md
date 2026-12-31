@@ -200,16 +200,18 @@ A handle lasts for one callback. The JIT checks each requested write
 and method call against the mounted viewer’s permissions. The browser
 receives the ordered batch after the callback succeeds.
 
-- `part9b.js` connects the element to the compiled callback, discards stale
-  loads and restricts fullscreen to a trusted click.
+- `part9b.js` loads the Tree driver on demand. The editor's `HazelSurface`
+  hook checks that the requesting element still owns the surface when
+  the import completes. The driver requires a trusted click for fullscreen.
 - `plant.mjs` validates indexed buffers and uploads them to Three.js.
 - `tree.js` owns the renderer, device bindings, materials and shared
   frame loop for both panels.
 - `pick.mjs` attaches the listeners requested by Hazel to supported
   targets. It scopes keyboard events to this panel, applies focus and
   cancellation decisions, and supplies ray intersections and the camera matrix.
-- `diagram.mjs` creates DOM elements from the slide's SVG tags, attributes
-  and text, then applies the changes computed for each frame.
+- `Sketch.picture` constructs an HTML value for each frame. The editor’s
+  `HazelSvg` module applies the virtual DOM patch to an empty viewport.
+  Only inert SVG tags and attributes are accepted.
 
 New instances allocate with `foreign_new`. The sample explicitly names
 its ref `part9b-tree`. Copies using that same ID share the controls in

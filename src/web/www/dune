@@ -18,11 +18,7 @@
 
 (rule
  (targets tree.js)
- (deps
-  ../three/tree.js
-  ../three/plant.mjs
-  ../three/diagram.mjs
-  ../three/pick.mjs)
+ (deps ../three/tree.js ../three/plant.mjs ../three/pick.mjs)
  (action
   (run
    %{project_root}/node_modules/esbuild/bin/esbuild

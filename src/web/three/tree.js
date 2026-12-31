@@ -6,7 +6,6 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { draw as geometry, list, overlayGeometry } from "./plant.mjs";
 import { rayAt, subscribe } from "./pick.mjs";
-import { diagram } from "./diagram.mjs";
 
 // The scene owns each material once. Repainting a group releases only its geometry.
 function clear(group) {
@@ -18,19 +17,19 @@ function clear(group) {
   group.clear();
 }
 
-export function mount(root, source, emit) {
+export function mount(root, emit, bindSvg) {
   let events;
   const canvas = root.querySelector("canvas");
-  const {alpha, antialias, density} = source.display;
-  const renderer = new WebGLRenderer({canvas, alpha:!!alpha, antialias:!!antialias});
-  renderer.setPixelRatio(Math.max(0.5, Math.min(devicePixelRatio, Number.isFinite(density) ? density : 1, 2)));
+  let renderer;
   const scene = new Scene();
   const camera = new PerspectiveCamera();
   const controls = new OrbitControls(camera, canvas);
   const layer = role => scene.children.find(g => g.isGroup && g.name === role.c);
   let model, request, pose, frame, previous, visible, animate;
   const ask = (name, input) => request(name, input);
-  const show = diagram(root, ask);
+  const panel = root.querySelector("section");
+  const render = bindSvg(panel.querySelector("svg"));
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const targetAt = ({x,y}) => {
     const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
@@ -52,8 +51,23 @@ export function mount(root, source, emit) {
       group.add(mesh);
     }
   }
-  function configure(callback, source) {
-    request = callback;
+  const owner = root.parentElement;
+  const lifetime = new AbortController();
+  owner.addEventListener("click", event => {
+    if (!request || !event.isTrusted || !event.target.closest(".tree-fs") || !navigator.userActivation.isActive) return;
+    const active = document.fullscreenElement;
+    if (active && active !== owner) return;
+    const expand = ask("Fullscreen", active === owner);
+    if (expand === !active)
+      (expand ? owner.requestFullscreen() : document.exitFullscreen()).catch(console.warn);
+  }, {capture:true, signal:lifetime.signal});
+  function configure(respond) {
+    request = (c, v) => respond({c, v}).v;
+    const source = ask("Build");
+    if (source.protocol !== 9) throw Error("Incompatible Tree slide");
+    const {alpha, antialias, density} = source.display;
+    renderer ??= new WebGLRenderer({canvas, alpha:!!alpha, antialias:!!antialias});
+    renderer.setPixelRatio(Math.max(0.5, Math.min(devicePixelRatio, Number.isFinite(density) ? density : 1, 2)));
     const {studio:{surface, outline, layers, lights}, subscriptions} = ask("Appearance");
     events?.abort();
     events = new AbortController();
@@ -95,7 +109,7 @@ export function mount(root, source, emit) {
     previous = now;
     controls.update(tick.seconds);
     if (tick.pointer) ask("Input", {c:"Pick", v:targetAt(tick.pointer.h)});
-    if (animate && !animate(now)) animate = undefined;
+    if (animate) animate = ask("Animate", {now, reduced:motion.matches}).again;
     renderer.render(scene,camera);
     frame = undefined;
     if (tick.again || animate) requestDraw();
@@ -129,6 +143,7 @@ export function mount(root, source, emit) {
   const vector = target => ({target, methods:{set:[coordinate,coordinate,coordinate]}});
   // Only explicitly granted settings and methods are reachable from the slide.
   const bindings = {
+    Diagram:{target:{render}, methods:{render:[frame => frame?.c === "Node"]}},
     Eye:vector(camera.position), Target:vector(controls.target),
     Camera:{target:camera, methods:{updateProjectionMatrix:[]},
       fields:{aspect:positive, fov:x=>positive(x) && x<180, near:positive, far:positive},
@@ -139,8 +154,8 @@ export function mount(root, source, emit) {
       valid:patch=>(patch.maxDistance ?? controls.maxDistance) >= (patch.minDistance ?? controls.minDistance)}
   };
   return {
-    bindings, configure,
-    surfaceEffects(batch) {
+    bindings: () => bindings, configure,
+    deliver(batch) {
       for (const v of batch) {
         if (typeof v === "function") v();
         else effects[v.method](v);
@@ -149,11 +164,18 @@ export function mount(root, source, emit) {
     },
     update(after) {
       const plans = ask("Sync", after);
-      if (plans) animate = show(plans.h);
+      if (plans) {
+        panel.querySelector("b").textContent = plans.h.heading;
+        panel.querySelector("header span").textContent = plans.h.spec.caption;
+        const reduced = motion.matches;
+        ask("Align", {after:plans.h, reduced});
+        animate = ask("Animate", {now:performance.now(), reduced}).again;
+      }
       previous = undefined;
       requestDraw();
     },
-    dispose() {
+    destroy() {
+      lifetime.abort();
       visible = false;
       cancelAnimationFrame(frame);
       resize.disconnect();
@@ -161,7 +183,7 @@ export function mount(root, source, emit) {
       events?.abort();
       controls.dispose();
       clear(scene);
-      renderer.dispose();
+      renderer?.dispose();
     }
   };
 }
