@@ -285,6 +285,58 @@ let orders =
     },
   );
 
+/* Each type names the one before twice, and of the two innermost each says what the
+   other leaves open. So their meet is made of the parts, down to the last. */
+let doubled_names =
+  test_case(
+    "the meet of two types that name others twice has each part once",
+    `Quick,
+    () => {
+      let objects = n => {
+        let level = i =>
+          List.map(["A", "B"], ~f=x =>
+            Printf.sprintf(
+              "type %s%d = + L(%s%d) + R(%s%d) in ",
+              x,
+              i,
+              x,
+              i - 1,
+              x,
+              i - 1,
+            )
+          );
+        let { ana, ctx, _ }: Info.exp =
+          hole_in(
+            fst(
+              statics(
+                "type A0 = + X(?) + Y(Int) in type B0 = + X(Int) + Y(?) in "
+                ++ String.concat(
+                     List.concat_map(List.init(n, ~f=Int.succ), ~f=level),
+                   )
+                ++ Printf.sprintf("let x : A%d -> B%d = ? in x", n, n),
+              ),
+            ),
+          );
+        switch (Typ.term_of(ana)) {
+        | Arrow(a, b) =>
+          let met = Typ.meet(ctx, a, b) |> Option.value_exn;
+          let count = ref(0);
+          TypWalk.each(_ => incr(count), met);
+          count^;
+        /* The program annotates a function. */
+        | _ => fail("no function")
+        };
+      };
+      let (once, twice) = (objects(6), objects(12));
+      check(
+        bool,
+        Printf.sprintf("objects: %d, then %d", once, twice),
+        true,
+        twice <= 3 * once,
+      );
+    },
+  );
+
 /* The nodes built, the types looked at and the characters written, at [n] levels
    and at twice as many. Place by place, 16 levels are 256 times 8. */
 let growth = {
@@ -1461,7 +1513,7 @@ let messages =
 let tests = (
   "NestedTypes",
   deep
-  @ [orders]
+  @ [orders, doubled_names]
   @ growth
   @ cuts
   @ [cut_together]
