@@ -618,9 +618,434 @@ let boundaries = [
   as_written(Exp, "let m = ({ type U = (); type V =\n+ Gx }) in [1]"),
 ];
 
+let written = (root, marked, keys, expected) =>
+  test_case(
+    Sort.show(root) ++ " " ++ name(marked) ++ " add " ++ name(keys),
+    Token.length(keys) > 14 ? `Slow : `Quick,
+    () =>
+    placement(~root, type_here(root, marked, keys), expected)
+  );
+
+let lines = z =>
+  MakeTerm.semantic_source(z)
+  |> Print.print_seg
+  |> String.split_lines
+  |> List.map(~f=String.strip);
+
+/* An operator or the rest of an if continues the member at every key. */
+let continues = (root, marked, keys) =>
+  test_case(
+    "continues " ++ name(marked) ++ " with " ++ name(keys),
+    `Slow,
+    () => {
+      let each = (_, z) =>
+        List.iter(lines(z), ~f=line =>
+          check(bool, line, false, String.is_prefix(line, ~prefix="~"))
+        );
+      ignore(type_here(~each, root, marked, "\n" ++ keys));
+    },
+  );
+
+let after = "let a = 1;\nlet x = a + 1¦";
+let in_module = body =>
+  "module M = {\n  "
+  ++ String.substr_replace_all(body, ~pattern="\n", ~with_="\n  ")
+  ++ "\n} in M.x";
+
+let tile = (z, label) =>
+  Test_Editing.find_tiles_by_label(label, MakeTerm.semantic_source(z))
+  |> List.hd_exn;
+
+/* A gap on the new line separates the two members even before Tab. */
+let head = (~expected=?, root, marked, keys) =>
+  test_case(
+    Sort.show(root) ++ " new member " ++ keys ++ " in " ++ name(marked),
+    `Quick,
+    () => {
+      let z = type_here(root, marked, "\n" ++ keys);
+      let want = Option.value(expected, ~default="~" ++ keys);
+      check(
+        bool,
+        String.concat(lines(z), ~sep="\n"),
+        true,
+        List.mem(lines(z), want, ~equal=String.equal),
+      );
+    },
+  );
+
+/* A partial word which can continue the line above keeps its
+   infix form. Only an actual obligation may claim it as a prefix. */
+let claimed = (~root, z, label) => {
+  let word = tile(z, [label]);
+  let r =
+    CanonicalCompletion.complete_items(
+      ~sort=root,
+      MakeTerm.semantic_source(z),
+    );
+  List.exists(r.shard_records, ~f=(record: CanonicalCompletion.shard_record) =>
+    List.exists(record.prefixes, ~f=(p: Language.IdTagged.IdTag.shard_prefix) =>
+      Id.equal(p.token_id, word.id)
+    )
+  );
+};
+
+let prefix = (root, marked, text, lines_expected) =>
+  test_case(
+    Sort.show(root) ++ " prefix of " ++ text ++ " in " ++ name(marked),
+    `Slow,
+    () => {
+      let each = (k, z) =>
+        if (k >= 1 && k <= 3) {
+          let expected = List.nth_exn(lines_expected, k - 1);
+          let tok = String.prefix(text, k);
+          check(
+            bool,
+            expected ++ " in " ++ String.concat(lines(z), ~sep="\n"),
+            true,
+            List.mem(lines(z), expected, ~equal=String.equal),
+          );
+          check(
+            bool,
+            "no delimiter expected",
+            false,
+            claimed(~root, z, tok),
+          );
+        };
+      let z = type_here(~each, root, marked, "\n" ++ text);
+      if (String.is_prefix(text, ~prefix="type")) {
+        check(
+          bool,
+          "type member",
+          true,
+          Sort.equal(tile(z, ["type", "="]).sort, Mod),
+        );
+      } else {
+        check(
+          bool,
+          "test member",
+          true,
+          List.mem(lines(z), "~test 1 == 1 end", ~equal=String.equal),
+        );
+      };
+    },
+  );
+
+let after_type = (keys, label) =>
+  test_case(
+    "after type T = Int insert " ++ keys,
+    `Slow,
+    () => {
+      let z =
+        type_here(
+          Exp,
+          "module M = {\n  type T = Int¦\n} in\nM",
+          "\n" ++ keys,
+        );
+      check(bool, "expression", true, Sort.equal(tile(z, label).sort, Exp));
+      check(bool, "type", true, Sort.equal(tile(z, ["Int"]).sort, Typ));
+    },
+  );
+
+/* A typed in can turn a member head into an expression. Compare
+   completed lines and terms after typing, pasting, parsing and loading. */
+let entered = (root, text) =>
+  test_case(
+    "entry " ++ Sort.show(root) ++ " " ++ name(text),
+    Token.length(text) > 18 ? `Slow : `Quick,
+    () => {
+      let read = z => {
+        after_key(~root, z);
+        let source = MakeTerm.semantic_source(z);
+        let result = CanonicalCompletion.complete_items(~sort=root, source);
+        let printed =
+          Print.print_seg(result.completed_seg)
+          |> String.split_lines
+          |> List.map(~f=String.strip)
+          |> List.filter(~f=s => !String.is_empty(s));
+        (printed, completed_term(~root, z));
+      };
+      let reference =
+        PersistentZipper.parse_text(~source="members", ~root, text)
+        |> Option.value_exn;
+      let (written, term) = read(reference);
+      let expect = (how, z) => {
+        let (actual, got) = read(z);
+        check(list(string), how, written, actual);
+        check(bool, how, true, Language.Printed.equal.exp(term, got));
+      };
+      expect("keys", type_here(root, "¦", text));
+      expect(
+        "paste",
+        press(
+          ~root,
+          ~settings=Language.CoreSettings.on,
+          Zipper.init(),
+          Paste(text),
+        ),
+      );
+      expect("parser", loaded(~root, text));
+    },
+  );
+
+let signature = "module M : {\n  let x : Int¦\n} = {\n  let x = 1\n} in M.x";
+
+let heads = [
+  head(Mod, after, "let z = 1"),
+  head(Exp, in_module(after), "let z = 1"),
+  head(Exp, in_module(after), "type T = Int"),
+  head(Exp, in_module(after), "module N = {}"),
+  head(Exp, signature, "let y : Int"),
+  head(Exp, signature, "module N : {}"),
+  head(Exp, "module M : {\n  let x¦\n} = {let x=1} in M.x", "let y : Int"),
+  head(
+    Exp,
+    "module M : {\n  module N : {}¦\n} = {module N={}} in 1",
+    "let y : Int",
+  ),
+  head(
+    ~expected="~let z = 1~",
+    Exp,
+    "module M = {\n  let x = 1;\n  let next = (x + 1¦\n  let after = next + 1\n} in M.after",
+    "let z = 1",
+  ),
+  test_case(
+    "a second let in the same line of a signature",
+    `Quick,
+    () => {
+      let z = type_here(Exp, signature, " let y : Int");
+      check(
+        bool,
+        "missing separator",
+        true,
+        List.mem(lines(z), "let x : Int ~let y : Int", ~equal=String.equal),
+      );
+    },
+  ),
+  prefix(Exp, in_module(after), "test 1 == 1 end", ["t?", "te?", "tes?"]),
+  prefix(Mod, after, "test 1 == 1 end", ["t?", "te?", "tes?"]),
+  prefix(
+    Exp,
+    "module M = {\n  let a = 1;\n  let b = 2¦",
+    "type T = Int",
+    ["t?", "~ty", "~typ"],
+  ),
+  after_type("fun x -> x", ["fun", "->"]),
+  after_type("if true then 1 else 2", ["if", "then", "else"]),
+  test_case(
+    "th under an if with and without then",
+    `Quick,
+    () => {
+      let owed = type_here(Exp, "let c = true in\nif c¦\nelse 2", "\nth");
+      let paid =
+        type_here(Exp, "let c = true in\nif c then 1¦\nelse 2", "\nth");
+      check(
+        bool,
+        "still expects then",
+        true,
+        Form.equal(tile(owed, ["th"]).form, Form.TokInfix("th")),
+      );
+      check(bool, "then written", true, !claimed(~root=Exp, paid, "th"));
+      /* The middle delimiter needs an operand on each side before
+         the reader can use this token for it. */
+      let between =
+        type_here(Exp, "let c = true in\nif c¦\nelse 2", "\nth 1");
+      check(bool, "then claimed", true, claimed(~root=Exp, between, "th"));
+      check(
+        bool,
+        "part of if",
+        false,
+        List.mem(lines(owed), "~th", ~equal=String.equal),
+      );
+      check(
+        bool,
+        "nothing owed",
+        true,
+        List.mem(lines(paid), "th?", ~equal=String.equal),
+      );
+    },
+  ),
+  test_case(
+    "parentheses after a possible delimiter and after a name",
+    `Quick,
+    () => {
+      let z = type_here(Exp, "¦", "let a = 1\nt\ni\nen (2)");
+      check(
+        bool,
+        "grouped",
+        true,
+        Form.equal(tile(z, ["(", ")"]).form, Form.Compound(Parens)),
+      );
+      let applied = type_here(Exp, "¦", "en (2)");
+      check(
+        bool,
+        "applied",
+        true,
+        Form.equal(tile(applied, ["(", ")"]).form, Form.Compound(Ap)),
+      );
+    },
+  ),
+  test_case(
+    "i after a let in an unsettled line",
+    `Quick,
+    () => {
+      let z = type_here(Mod, "¦", "y\nth\n= let y = 1\ni");
+      check(
+        bool,
+        "prefix of in",
+        true,
+        Form.equal(tile(z, ["i"]).form, Form.TokInfix("i")),
+      );
+    },
+  ),
+  written(
+    Exp,
+    "let a = 1 in\nlet b = a + 1¦",
+    "\nte",
+    "let a=1 in let b=a+1 te ? in ?",
+  ),
+  written(
+    Exp,
+    "let a = 1 in\nlet b = a + 1¦",
+    "\nl",
+    "let a=1 in let b=a+1 in l",
+  ),
+  written(
+    Exp,
+    "let a = 1 in\nlet b = a + 1¦",
+    "\ni",
+    "let a=1 in let b=a+1 in ?",
+  ),
+  written(
+    Exp,
+    "let b = if true¦",
+    "\nth",
+    "let b=if true then ? else ? in ?",
+  ),
+  written(
+    Exp,
+    "let a = 1 in\nlet b = a + 1¦",
+    "\n+ 2",
+    "let a=1 in let b=a+1+2 in ?",
+  ),
+  written(
+    Mod,
+    "let price = 3;¦",
+    "\nlet tax = case 1 | 1 => 2\nlet e = 1",
+    "let price=3;let tax=case 1|1=>2 end;let e=1",
+  ),
+  written(
+    Mod,
+    "let a = 1;¦\na",
+    "\nmodule Shop = {\nlet price = 3;\n\nlet count = price",
+    "let a=1;module Shop={let price=3;let count=price}~a",
+  ),
+  written(
+    Exp,
+    "module Shop = {\n  let price = 3;¦\n  let count = 2\n} in Shop.price",
+    "\nlet tax = (1;\nlet z = 2;",
+    "module Shop={let price=3;let tax=(1);let z=2;let count=2} in Shop.price",
+  ),
+  written(
+    Exp,
+    in_module(after),
+    "\n  let z = 1",
+    "module M={let a=1; let x=a+1~let z=1} in M.x",
+  ),
+];
+
+let entries = [
+  entered(Exp, "module M = {\nlet b = 2 in b\n} in\n1"),
+  entered(Exp, "module M = {\nlet a = 1;\nlet b = 2 in b\n} in\n1"),
+  entered(Mod, "let a = 1;\nlet b = 2 in let c = b in\nc;\nlet d = 3"),
+  entered(Mod, "type T = Int in 1;\nlet d = 3"),
+  entered(Mod, "let b = 2 index;\nlet d = 3"),
+  entered(Mod, "type T = Int index;\nlet d = 3"),
+  entered(Mod, "let b = index;\nlet d = 3"),
+  entered(Mod, "let b = 2 in let c = 3 index;\nlet d = 3"),
+  entered(Exp, "module M = {\nlet a = 1;\nlet b = 2 index\n} in\n1"),
+  entered(Mod, "let a =\nlet b = 2 in\nb;\nlet d = 3"),
+  entered(Mod, "let f = fun x ->\nlet b = x in\nb;\nlet d = 3"),
+  entered(Mod, "let a = 1 +\nlet b = 2 in\nb;\nlet d = 3"),
+  entered(Exp, "module M = {\n  let a =\n  let b = 2 in\n  b\n} in\nM.a"),
+  entered(Mod, "let b = case let x = 1 in x | 1 => 2 end;\nlet d = 3"),
+  entered(Mod, "let a = 1;\nt\nth\nte\nlet d = 3;"),
+  entered(Exp, "let a = 1 in\na\nt\nel\nth"),
+  entered(Exp, "if true\nth 1\nel 2"),
+  entered(Exp, "if (true\nth) else 2"),
+  entered(Mod, "let a = (1 + 2)\nth\nlet b = 2;"),
+  entered(Mod, "let a = (if true\nth);\nlet b = 2;"),
+  entered(Mod, "let a = 1);\nlet b = 2;"),
+  entered(Mod, "let a = 1};\nt\nlet b = 2;"),
+  entered(Mod, "let a = 1 end;\nlet b = 2;"),
+  entered(Exp, "let a = 1 then 2 in\nth"),
+];
+
+/* A letter can start a member while its enclosing brace is still open.
+   The first t can continue the item above until it becomes ty. */
+let fresh_line = (root, (line, result)) => {
+  let end_ = Sort.equal(root, Mod) ? "}" : "} in ?";
+  written(
+    root,
+    "module M = {\n  let a = 1¦",
+    "\n" ++ line,
+    "module M = {let a=1" ++ result ++ end_,
+  );
+};
+
+let entering =
+  [
+    continues(Mod, after, "+ 2"),
+    continues(Exp, in_module(after), "+ 2"),
+    continues(Mod, "let a = 1;\nlet x = if a == 1¦", "then 2\nelse 3;"),
+    continues(
+      Exp,
+      in_module("let a = 1;\nlet x = if a == 1¦"),
+      "then 2\nelse 3",
+    ),
+    written(
+      Exp,
+      "module Shop = {\n  let price = 3;¦\n  let count = 2\n} in Shop.price",
+      "\nlet tax = (1\nlet z = (2",
+      "module Shop = {let price=3;let tax=(1);let z=(2);let count=2} in Shop.price",
+    ),
+    written(
+      Exp,
+      "let a = 1 in¦\na",
+      "\nmodule Shop = {\nlet price = 3;\n\nlet count = price",
+      "let a=1 in module Shop={let price=3;let count=price} in a",
+    ),
+    written(
+      Exp,
+      "module H={\n  let a=1 in¦\n  let b=a in\n  b;\n  let z=4\n} in H.z",
+      "\nlet c = 2",
+      "module H={let a=1 in let c=2 in let b=a in b;let z=4} in H.z",
+    ),
+    written(
+      Exp,
+      "module M = {\n    let a = 1;¦\n    let x = 2\n} in M.x",
+      "\nlet q = 1 +",
+      "module M={let a=1;let q=1+?;let x=2} in M.x",
+    ),
+  ]
+  @ heads
+  @ entries
+  @ List.concat_map([Sort.Exp, Mod], ~f=root =>
+      List.map(
+        [
+          ("fun x -> x", "~fun x -> x"),
+          ("1 + 2", "~1 + 2"),
+          ("t", "t?"),
+          ("ty", "~ty"),
+          ("typ", "~typ"),
+        ],
+        ~f=fresh_line(root),
+      )
+    );
+
 let tests = (
   "MemberLines",
-  boundaries
+  entering
+  @ boundaries
   @ formatted
   @ open_forms
   @ QuickAndSlow.law(
