@@ -53,6 +53,7 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 type work_kind =
   | Steps
   | Nodes
+  | Bytes
   | Tiles
   | Printed
   | Calls
@@ -65,6 +66,7 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Bytes => "bytes"
     | Tiles => "tiles remolded"
     | Printed => "pieces printed"
     | Calls => "calls"
@@ -170,6 +172,38 @@ let edit_test = () => {
     ),
     true,
     steps * 20 < cold,
+  );
+};
+
+/* The slider is unchanged. Even a variable called slider is independent
+   of ^slider, so editing it must not force fib to run again. */
+let livelit_edit_test = () => {
+  let rerun = (name, body) => {
+    let exp =
+      parse_exp(
+        {|let fib : Int -> Int =
+            fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2) in |}
+        ++ body,
+      );
+    let (_, prev, _) = work(exp);
+    check(
+      bool,
+      Printf.sprintf("cold run qualifies for reuse (%d steps)", prev.steps),
+      true,
+      prev.steps >= WorkerServer.incremental_min_prev_steps,
+    );
+    let edited = replace_int_lit(~from=777, ~to_=778, exp);
+    let (result, _, steps) = work(~prev, edited);
+    check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
+    within_budget(name, ~budget=168, steps);
+  };
+  rerun(
+    "edit after a slider",
+    "let l = ^slider(18) in let r = fib(l) in let knob = 777 in (r, knob)",
+  );
+  rerun(
+    "edit a variable named slider",
+    "let slider = 777 in let l = ^slider(18) in let r = fib(l) in (r, slider)",
   );
 };
 
@@ -1015,7 +1049,10 @@ let middle_key_test = () => {
       ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 11900, Right, "8", [], [delete]),
+      /* The `in` that loses its opener looks back once: 13 steps, and one
+         pass over the items for the closers that have an opener. That pass
+         keeps many such searches from crossing the program each. */
+      ("a delimiter deleted", 12920, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
         23800,
@@ -1024,7 +1061,7 @@ let middle_key_test = () => {
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 11900, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 12920, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1106,7 +1143,8 @@ let pasted_tests = {
     ),
     pasted(
       "an abstract type in a signature",
-      ~budget=n => 47 * n,
+      /* 146 tiles for 20 lines and 566 for 80, plus 2% rounded up. */
+      ~budget=n => (102 * (7 * n + 6) + 99) / 100,
       n =>
         "type S = { type t; "
         ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
@@ -1266,6 +1304,244 @@ let waiting_code_test = () =>
     },
   );
 
+/* How many function calls RUN makes in this bundle, leaving out Node and its
+   GC. js_of_ocaml stubs Gc.counters, but V8 precise coverage counts calls even
+   for hot functions. Local Inspector commands complete synchronously. */
+let function_calls = (run: unit => unit): int => {
+  open Js_of_ocaml;
+  let count =
+    Js.Unsafe.pure_js_expr(
+      {|(function(run) {
+    const session = new (require("node:inspector").Session)();
+    session.connect();
+    function post(method, params) {
+      let response;
+      session.post("Profiler." + method, params || {}, function(error, data) {
+        response = {error, data};
+      });
+      if (!response || response.error) throw new Error("Inspector failed: " + method);
+      return response.data;
+    }
+    try {
+      post("enable");
+      post("startPreciseCoverage", {callCount:true, detailed:false});
+      run();
+      const scripts = post("takePreciseCoverage").result;
+      post("stopPreciseCoverage");
+      const file = require("node:fs").realpathSync(__filename);
+      const url = require("node:url").pathToFileURL(file).href;
+      const bundle = scripts.find(s => s.url === url);
+      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
+    } finally {
+      session.disconnect();
+    }
+  })|},
+    );
+  let calls: int =
+    Js.Unsafe.fun_call(count, [|Js.Unsafe.inject(Js.wrap_callback(run))|]);
+  if (calls <= 0) {
+    failwith("Test_PerfBudgets: missing function call counts");
+  };
+  calls;
+};
+
+/* Keep ids shared between edits, but fresh between rounds. */
+let edit_versions = (prefix, length) => {
+  open Haz3lcore;
+  let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
+  let apply_all = (z, actions) => List.fold(actions, ~init=z, ~f=perform);
+  let program = EditorWork.zipper_of(EditorWork.let_chain(length));
+  let edited = apply_all(program, edit);
+  let twice = apply_all(edited, edit @ [Insert("2")]);
+  let thrice = apply_all(twice, [Insert("3")]);
+  round => {
+    let n = ref(0);
+    let make = () => {
+      incr(n);
+      Util.Id.mk_str(Printf.sprintf("%s%d/%d", prefix, round, n^));
+    };
+    let renaming = ref(Util.Id.Map.empty);
+    List.map(
+      [program, edited, twice, thrice],
+      ~f=EditorWork.fresh_copy(~make, ~renaming),
+    );
+  };
+};
+
+/* The work of parsing a program after an edit, and again without one, is the
+   same whichever other programs the memo tables hold, and repeat hits on the
+   newest version do not slow down as earlier versions collect in the same
+   bucket. Every round is the same program with other ids, edited
+   three times: ids decide which programs share a bucket of a hash table, so a
+   lookup that may compare the program with its old versions, or not, shows as
+   rounds that differ or later repeat hits that grow. The ids are made from
+   fixed names, so the counts are the same on every run. */
+let edit_among_others_test = () => {
+  open Haz3lcore;
+  let parse = z => {
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
+    ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
+  };
+  let versions = edit_versions("", 100);
+  let round = (i: int): list(int) => {
+    let versions = versions(i);
+    parse(List.hd_exn(versions));
+    List.concat_map(
+      List.tl_exn(versions),
+      ~f=z => {
+        let calls = () => function_calls(() => parse(z));
+        let first = calls();
+        [first, calls()];
+      },
+    );
+  };
+  /* Fill the tables, which hold 8 large programs. */
+  List.iter([4, 5, 6], ~f=i => List.iter(versions(i), ~f=parse));
+  /* Few rounds, but among them are ones that share a bucket of 16, and ones
+     that do not. */
+  let rounds = List.map([7, 8, 9, 10], ~f=round);
+  let series = List.transpose_exn(rounds);
+  let names = [
+    "1st edit",
+    "1st edit again",
+    "2nd edit",
+    "2nd edit again",
+    "3rd edit",
+    "3rd edit again",
+  ];
+  List.iter2_exn(
+    names,
+    series,
+    ~f=(name, calls) => {
+      let least = List.reduce_exn(calls, ~f=min);
+      let most = List.reduce_exn(calls, ~f=max);
+      let counts = Printf.sprintf("%s: %d to %d calls", name, least, most);
+      Printf.printf("PERF among others, %s\n", counts);
+      check(
+        bool,
+        counts ++ ", within 1%",
+        true,
+        (most - least) * 100 < least,
+      );
+    },
+  );
+  /* Repeat hits on the 2nd and 3rd edits must cost the same as on the 1st,
+     even though 3–4 versions of the same program share their bucket. */
+  let repeat_hits =
+    List.concat_map([1, 3, 5], ~f=idx => List.nth_exn(series, idx));
+  let hit_min = List.reduce_exn(repeat_hits, ~f=min);
+  let hit_max = List.reduce_exn(repeat_hits, ~f=max);
+  let hit_counts =
+    Printf.sprintf(
+      "repeat hits across edits: %d to %d calls",
+      hit_min,
+      hit_max,
+    );
+  Printf.printf("PERF among others, %s\n", hit_counts);
+  check(
+    bool,
+    hit_counts ++ ", within 1%",
+    true,
+    (hit_max - hit_min) * 100 < hit_min,
+  );
+};
+
+/* The other whole-program memo tables (Measured.of_program_segment,
+   CanonicalCompletion.for_editor, Statics.mk) also share BoundedMemo so
+   repeat lookups on the newest version stay constant as versions and
+   unrelated programs accumulate. */
+let other_memos_among_others_test = () => {
+  open Haz3lcore;
+  let ctx =
+    Language.Builtins.ctx_init(Some(Language.Operators.default_mode));
+  let edits = edit_versions("m", 20);
+  let versions = round =>
+    List.map(
+      edits(round),
+      ~f=z => {
+        let seg = Zipper.unselect_and_zip(z);
+        (seg, MakeTerm.go(seg).term);
+      },
+    );
+  let measure = ((seg, _)) =>
+    ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
+  let complete = ((seg, _)) => ignore(CanonicalCompletion.for_editor(seg));
+  let statics = ((_, exp)) =>
+    ignore(Statics.mk(CoreSettings.on, ctx, exp));
+  let check_table = (name, run) => {
+    /* Seed unrelated programs and earlier versions first. */
+    List.iter([1, 2], ~f=i => List.iter(versions(i), ~f=run));
+    let other = List.hd_exn(versions(2));
+    let hits =
+      List.concat_map([3, 4], ~f=i =>
+        List.map(
+          versions(i),
+          ~f=v => {
+            run(v);
+            let immediate = function_calls(() => run(v));
+            /* A single last-result cache would miss when two editors alternate. */
+            run(other);
+            (immediate, function_calls(() => run(v)));
+          },
+        )
+      );
+    let check_hits = (name, hits) => {
+      let least = List.reduce_exn(hits, ~f=min);
+      let most = List.reduce_exn(hits, ~f=max);
+      let counts =
+        Printf.sprintf("%s hits: %d to %d calls", name, least, most);
+      Printf.printf("PERF among others, %s\n", counts);
+      check(
+        bool,
+        counts ++ ", within 5%",
+        true,
+        (most - least) * 20 <= least,
+      );
+    };
+    let (immediate, alternating) = List.unzip(hits);
+    check_hits(name, immediate);
+    check_hits(name ++ " alternating", alternating);
+  };
+  check_table("Measured.of_program_segment", measure);
+  check_table("CanonicalCompletion.for_editor", complete);
+  check_table("Statics.mk", statics);
+};
+
+/* After its last read, the first a is no longer a dependency of
+   the intervening members. Only that first definition contains 1. */
+let shadowed_member_test = () => {
+  let members =
+    List.init(40, ~f=i => Printf.sprintf("let b%d = %d; ", i, 100 + i))
+    |> String.concat;
+  let exp =
+    AtOnce.exp(
+      "module M = { let a = 1; let _ = a; " ++ members ++ "let a = 5 } in M.b0",
+    );
+  let (_, prev, _) = work(exp);
+  let edited = replace_int_lit(~from=1, ~to_=71, exp);
+  check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
+  let (result, _, steps) = work(~prev, edited);
+  check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
+  within_budget("edit before a shadowing binding", ~budget=120, steps);
+};
+
+/* Each entry shares its remaining items with the enclosing module.
+   Marshal counts the shared parts of the program and values once. */
+let module_cache_test = () => {
+  let members =
+    List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
+    |> String.concat(~sep="; ");
+  let (result, cache, _) =
+    work(AtOnce.exp("module M = { " ++ members ++ " } in M.x0"));
+  check(dhexp_typ, "first export", parse_exp("0"), result);
+  within_budget(
+    "Cache for 64 module members",
+    ~what=Bytes,
+    ~budget=25400,
+    String.length(Stdlib.Marshal.to_string(cache, [])),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1274,6 +1550,8 @@ let tests = (
   cold_editor_tests
   @ [
     test_case("Probe candidates stay small", `Quick, probe_test),
+    test_case("Module cache size", `Quick, module_cache_test),
+    test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
@@ -1297,6 +1575,7 @@ let tests = (
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
+    test_case("Reuse after a livelit", `Quick, livelit_edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
       "Reads of an annotated variable: nodes within budget",
@@ -1357,6 +1636,16 @@ let tests = (
       "Waiting code: a batch walks only what it finished",
       `Quick,
       waiting_code_test,
+    ),
+    test_case(
+      "Edit: MakeTerm's work does not depend on the other programs kept",
+      `Quick,
+      edit_among_others_test,
+    ),
+    test_case(
+      "Whole-program memos: repeat hits stay constant across versions",
+      `Quick,
+      other_memos_among_others_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

@@ -6,9 +6,8 @@
    above or around it.
 
    A binder inside a type (`poly`, `rec`, `abs`) can keep its written name
-   unless it binds across a quotation, where a written name is local to
-   the quotation. Capture-avoiding substitution and reading inside an
-   earlier copy of a binder can also rename it. */
+   unless it shadows another binder. Capture-avoiding substitution and
+   reading inside an earlier copy of a binder can also rename it. */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;

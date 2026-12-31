@@ -170,6 +170,7 @@ let term_is_hole = (term: Language.Any.t): bool =>
   | Pat(_)
   | Typ(_)
   | TPat(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Mod(_)
@@ -232,6 +233,7 @@ let term_is_mod_definition = (term: Language.Any.t): bool =>
   | Rul(_)
   | Drv(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => false
@@ -439,6 +441,29 @@ let candidate_allowed_by_let_hole =
   | _ => true
   };
 
+/* A pattern can be a declaration inside a signature, including the
+   name under its type ascription. Look through the pattern to the
+   construct that owns it. A value binding gets samples, a declaration
+   has no evaluation. */
+let can_sample =
+    (info_map: Language.Statics.Map.t, info: option(Language.Info.t)) => {
+  let rec binding = ids =>
+    switch (ids) {
+    | [] => true
+    | [id, ...outer] =>
+      switch (Language.Statics.Map.lookup(id, info_map)) {
+      | Some(InfoPat(_) | InfoMPat(_))
+      | None => binding(outer)
+      | Some(InfoSig(_) | InfoTyp(_)) => false
+      | _ => true
+      }
+    };
+  switch (info) {
+  | Some(InfoPat({ ancestors, _ })) => binding(ancestors)
+  | _ => Language.Info.is_typable_term(info)
+  };
+};
+
 /* Filter out terms that should never have probes. When the info_map
  * is empty (e.g. during the initial post-reload calculate, before
  * statics have been computed), short-circuit to true so the candidate
@@ -447,7 +472,8 @@ let candidate_allowed_by_let_hole =
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
   Id.Map.is_empty(env.info_map)
-  || Language.Info.is_typable_term(
+  || can_sample(
+       env.info_map,
        Language.Statics.Map.lookup(candidate_id, env.info_map),
      );
 

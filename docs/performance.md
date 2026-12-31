@@ -109,6 +109,7 @@ that the counting families cover every benchmark.
 | `let100`, `let500` move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
 | Let-chain evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
 | `rich` completion | Complete a partial module member after statics. The cold program also exercises polymorphism and exhaustive matching. |
+| `type-name` | Type the first two letters of a name, alone, after `1 + ` and after `true && `: the insertion, statics and the suggestions for each letter. |
 | Paste | Paste a list or tuple of 64 or 256 items into an empty editor, then make the term. |
 | `eval-bench` | Evaluate `bench/eval-bench.hz` normally and with incremental recording enabled. Parsing and statics are outside these two counts. |
 
@@ -275,6 +276,10 @@ the cold run. Families outside the fast parser can measure just statics
 (`statics_only`). Families that grow a value while keeping the text size
 fixed can measure just evaluation (`eval_only`).
 
+The `spaces before an operator` family measures formatting alone, with one
+piece per space between `1` and `+2`. The three hole chains (expression,
+pattern and binder) measure just the Menhir parse.
+
 The `probe display` family starts with values. It varies the number of
 samples at width 20 and the width of lists of numbers, strings and records.
 It also varies list length at width 20. That last check expects constant
@@ -286,11 +291,19 @@ report. It runs each family in its own process after checking that the
 counter sees loops. It also guards a cache hit on a caret move. When the
 caret moves across `x` in `let x = […] in x`, making the term again must
 take at most twice as much work for a shared 500-item list as for 50 items.
+The same limit applies to saving and looking up the first occurrence of
+`x` in a proof of `(x, (x, …, x))` as the inner tuple grows.
 And reading `n` definitions that all lack their `in`, as after an edit, must
 grow like `n`: the families hold finished programs only.
 
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
+The fit compares successive increases. A final increase of at most 1% counts
+as flat. If only the preceding increase is flat, dividing by it magnifies small
+changes in map lookup depth. With five sizes available, the check then fits
+every other size (two quadruplings), keeping the exponent of the last
+doubling alone as a lower bound. Where the counts also fall from one size to
+the next by as much as they rose before, only the last doubling counts.
 A stage fails when `k` exceeds its expected exponent by more than
 `tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
 redo statics and the syntax cache for the whole program. A stage far past
