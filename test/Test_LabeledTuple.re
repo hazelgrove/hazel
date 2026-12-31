@@ -176,6 +176,43 @@ let arrange_fits_as_many_as_can = every => {
   );
 };
 
+/* A name that a tuple has twice says nothing of where its entries go, be they
+   the places or what is put there: they are arranged as they are without it. */
+let repeated_names_say_nothing = every => {
+  let without_repeated = labels =>
+    List.map(labels, ~f=l =>
+      List.mem(["a", "b"], l, ~equal=String.equal)
+      && List.count(labels, ~f=String.equal(l)) > 1
+        ? any : l
+    );
+  let numbers = (places, entries) =>
+    arrange(places, List.mapi(entries, ~f=(i, l) => (l, i + 1)));
+  each_pair(
+    ~every,
+    all_tuples,
+    (places, entries) => {
+      let (places', entries') = (
+        without_repeated(places),
+        without_repeated(entries),
+      );
+      if (!
+            List.equal(
+              Int.equal,
+              numbers(places, entries),
+              numbers(places', entries'),
+            )) {
+        failf(
+          "(%s) at (%s) goes elsewhere than (%s) at (%s)",
+          written(entries),
+          written(places),
+          written(entries'),
+          written(places'),
+        );
+      };
+    },
+  );
+};
+
 /* What is arranged stays as it is when it is arranged again, whatever is wrong
    with it: a label twice, more entries than places, a label with no place. So
    it does once the entries without a label have those of their places, as
@@ -369,9 +406,14 @@ let laws_of_small_tuples =
         23,
       ),
       (
+        "Entries with a repeated name go as unlabeled ones",
+        repeated_names_say_nothing,
+        17,
+      ),
+      (
         "Entries arranged stay as they are: all small tuples",
         arrange_once_is_enough,
-        17,
+        43,
       ),
       /* 2782/F88 */
       (
@@ -407,6 +449,31 @@ let tests = (
       "fully labeled retains ordering",
       ["a", "b", "c"],
       ["a", "b", "c"],
+      [1, 2, 3],
+    ),
+    test_arrange(
+      "a label twice, which no place has, moves no entry",
+      ["", any, "", any],
+      ["a", "a", any, any],
+      [1, 2, 3, 4],
+    ),
+    /* Comment 5068607121 on #3687 */
+    test_arrange(
+      "nor beside two places without a label",
+      ["", "", any],
+      ["a", "a", any],
+      [1, 2, 3],
+    ),
+    test_arrange(
+      "nor one at whose place another entry is written",
+      ["", "", "a"],
+      ["a", "a", any],
+      [1, 2, 3],
+    ),
+    test_arrange(
+      "nor does one that is left over beside its place",
+      ["a", "", any],
+      ["a", "a", any],
       [1, 2, 3],
     ),
     test_arrange(
@@ -559,25 +626,6 @@ let tests = (
         "duplicates",
         ["b", "a"],
         LabeledTuple.get_duplicate_labels_base(["a", "b", "b", "a", "c"]),
-      )
-    ),
-    test_case("get_duplicate_labels skips unlabeled elements", `Quick, () =>
-      check(
-        list(string),
-        "duplicates",
-        ["a", "b"],
-        LabeledTuple.get_duplicate_labels(
-          fst,
-          [
-            (Some(("a", ())), 0),
-            (None, 1),
-            (Some(("b", ())), 2),
-            (Some(("a", ())), 3),
-            (None, 4),
-            (Some(("b", ())), 5),
-            (Some(("a", ())), 6),
-          ],
-        ),
       )
     ),
   ]

@@ -83,37 +83,44 @@ let derivation_doc_slides_round_trip = () => {
   let all = export();
   HazelDB.kv_clear();
   import(all);
-  let m = Editors.Store.load_documentation(~settings);
-  let drv_names = Init.documentation_drv_slide_names();
-  let kinds =
-    m.scratchpads
-    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
-         List.mem(drv_names, sp.name, ~equal=String.equal)
-       )
-    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
-         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
-       );
+  /* Read the imported names directly: loading the current (code) slide
+     builds an editor we throw away. Missing metadata must fail the test
+     instead of silently supplying the default names. */
+  let meta = ScratchMode.Persist.load_meta("doc") |> Option.value_exn;
+  let names = Init.documentation_drv_slide_names();
+  List.iter(names, ~f=drv =>
+    check(
+      bool,
+      drv ++ " is imported",
+      true,
+      List.mem(meta.names, drv, ~equal=String.equal),
+    )
+  );
+  if (!QuickAndSlow.is_quick_run) {
+    let doc = Editors.Store.load_documentation(~settings);
+    let opened =
+      List.map(doc.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) => s.name);
+    List.iter(names, ~f=name =>
+      check(
+        bool,
+        name ++ " is listed",
+        true,
+        List.mem(opened, name, ~equal=String.equal),
+      )
+    );
+  };
+  /* An untouched slide has no stored kind. Open one from its imported
+     name to check that it comes back as a derivation, all five in full. */
   List.iter(
-    ~f=
-      drv =>
-        check(
-          bool,
-          drv ++ " is a derivation slide after import",
-          true,
-          List.exists(
-            ~f=
-              (sp: ScratchMode.Scratchpad.t) =>
-                String.equal(sp.name, drv)
-                && (
-                  switch (sp.kind) {
-                  | Drv(_) => true
-                  | Code(_) => false
-                  }
-                ),
-            kinds,
-          ),
-        ),
-    drv_names,
+    QuickAndSlow.is_quick_run ? List.take(names, 1) : names,
+    ~f=drv => {
+      let slide = ScratchMode.Persist.load_scratchpad(~settings, "doc", drv);
+      check(string, "imported name", drv, slide.name);
+      switch (slide.kind) {
+      | Drv(_) => ()
+      | Code(_) => fail(drv ++ " became a code slide")
+      };
+    },
   );
 };
 
@@ -244,26 +251,25 @@ let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
   let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
-  CM.Model.persist(
-    CM.Model.unpersist(
-      ~settings,
+  let stored = (
+    1,
+    [
+      (CM.Model.persistence_key(ColorScheme), None),
       (
-        1,
-        [
-          (CM.Model.persistence_key(ColorScheme), None),
-          (
-            CM.Model.persistence_key(Shortcuts),
-            Some(
-              CellEditor.Model.from_persistent_zipper(
-                ~root=Exp,
-                Haz3lcore.PersistentZipper.of_slide_text(edited),
-              ),
-            ),
+        CM.Model.persistence_key(Shortcuts),
+        Some(
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            Haz3lcore.PersistentZipper.of_slide_text(edited),
           ),
-        ],
+        ),
       ),
-    ),
+    ],
   );
+  /* Import and export work on persistent data. Only the full run also
+     opens both editors, including the large default Colors slide. */
+  QuickAndSlow.is_quick_run
+    ? stored : CM.Model.persist(CM.Model.unpersist(~settings, stored));
 };
 
 let configuration_round_trips = () => {
@@ -392,9 +398,99 @@ let share_params_need_text = () => {
   );
 };
 
+let with_query = (query, f) => {
+  open Js_of_ocaml;
+  let href = Js.string("https://hazel.org/?" ++ query);
+  FakePage.with_props(
+    Js.Unsafe.get(FakePage.window, "location"),
+    [("href", Js.Unsafe.inject(href))],
+    f,
+  );
+};
+
+let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
+  let query =
+    ScratchMode.Update.share_params(pad)
+    |> List.filter_map(~f=((k, v)) =>
+         Option.map(v, ~f=value => (k, value))
+       )
+    |> Js_of_ocaml.Url.encode_arguments;
+  with_query(query, () => ScratchMode.integrate_share(~settings, model));
+};
+
+let share_roundtrip =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=200,
+    "a share link keeps all the text and reopens its scratchpad",
+    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
+    (((text, choices), lines)) => {
+      open Haz3lcore;
+      let text =
+        QCheck_Util.fuzz_whitespace(choices, text)
+        ++ String.make(lines, '\n');
+      let seg =
+        FastParse.of_text(~root=Exp, text)
+        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
+      let editor =
+        CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+      let pad = ScratchMode.Scratchpad.mk_code(~name="Mine", ~editor, ());
+      let empty: ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [],
+      };
+      let opened = follow_share(pad, empty);
+      let received =
+        switch (List.nth_exn(opened.scratchpads, opened.current).kind) {
+        | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+        | Drv(_) => fail("expected code")
+        };
+      check(
+        string,
+        "shared text",
+        CellEditor.Model.to_string(editor),
+        received,
+      );
+      let own =
+        follow_share(
+          pad,
+          {
+            ...empty,
+            scratchpads: [pad],
+          },
+        );
+      check(
+        list(string),
+        "no copy",
+        ["Mine"],
+        ScratchMode.Model.scratchpad_names(own),
+      );
+      true;
+    },
+  );
+
+let truncated_share = () => {
+  let scratch = Editors.Store.load_scratch(~settings);
+  with_query("name=Bad&share=100%25", () => {
+    let loaded = ScratchMode.integrate_share(~settings, scratch);
+    check(
+      bool,
+      "no change to the scratchpads",
+      true,
+      phys_equal(scratch, loaded),
+    );
+  });
+};
+
 let tests = (
   "ExportAll",
-  [
+  share_roundtrip
+  @ [
+    test_case(
+      "a share link with invalid URL encoding is ignored",
+      `Quick,
+      truncated_share,
+    ),
     test_case(
       "derivation doc slides are exported before Documentation is opened",
       `Quick,

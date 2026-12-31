@@ -19,7 +19,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -64,6 +63,9 @@ let strip_projectors: t => t;
 let split_wrappers: t => (t, t => t);
 /* The first half of split_wrappers. */
 let strip_wrappers: t => t;
+/* A value can also be under closures, filters and casts. */
+let strip_value_layers: (~casts: bool, t) => t;
+let strip_value_wrappers: t => t;
 let cls_of_term: Grammar.exp_term('a) => cls;
 /* The ids e's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas, and a partial application its
@@ -83,13 +85,15 @@ let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
-let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 /* A tuple of the entries. A single one without a label is written with `_`,
    the only way to write it: (1) is just 1. */
 let to_tuple: list(TupleEntry.t(t)) => t;
+/* The first subterm that [f] holds of, each tried before those inside it, and
+   none after the one found. */
+let find_subterm: (~f: t => bool, t) => option(t);
 let find_by_id: (Id.t, t) => option(t);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);

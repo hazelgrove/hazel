@@ -77,6 +77,7 @@ let of_info_map =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | Secondary(_) => None
       }
     );
@@ -87,8 +88,9 @@ let of_info_map =
       )
     );
   {
-    /* All temporary terms share Id.invalid, so it can never identify
-       a program expression for reuse. */
+    /* All temporary terms share Id.invalid, so with an entry there the cache
+       would answer for any of them. A `case` without rules does not have that
+       id (MakeTerm.re). */
     statics: Id.Map.remove(statics, Id.invalid),
     targets,
   };

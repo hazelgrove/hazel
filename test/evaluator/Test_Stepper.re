@@ -128,14 +128,9 @@ let marks_in_panel = (exp: Exp.t) => {
 
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (
-    EvaluatorStep.get_status(
-      ~settings=CoreSettings.on,
-      exp,
-      Environment.empty,
-    )
-  ) {
+let offered_steps =
+    (~env=Environment.empty, exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
   };
@@ -410,7 +405,11 @@ m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "Stepper: an unrolled function of two type variables",
-      "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+      /* One recursive call suffices. The full suite also checks the
+         constructors of a user-defined list at every step. */
+      QuickAndSlow.is_quick_run
+        ? "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, l) -> case l | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map@<Int, String>(string_of_int, [5])"
+        : "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
     /* 2892/F13: as above, and with the type written elsewhere. */
     no_marks_when_stepped(
@@ -574,7 +573,12 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            pause_fac_program("fac(3) + fac(3)"),
+            /* Two equal siblings, each with a pause directly around it.
+               Every state costs two tree walks per subexpression. */
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },
@@ -592,11 +596,9 @@ m.two@<Int>(4)|},
             List.find(
               ~f=
                 (step: EvaluatorStep.step) =>
-                  String.equal(
-                    Transition.stepper_justification(
-                      EvaluatorStep.get_step_kind(step),
-                    ),
-                    Transition.stepper_justification(LetBind("x")),
+                  Poly.equal(
+                    EvaluatorStep.get_step_kind(step),
+                    LetBind(["x"]),
                   ),
               offered_steps(exp),
             )
@@ -618,22 +620,22 @@ m.two@<Int>(4)|},
           (
             "type T = + C(Int) in let f = C in f(1)",
             false,
-            [Transition.LetBind("f")],
+            [Transition.LetBind(["f"])],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
             true,
-            [LetBind("x"), TypFunAp],
+            [LetBind(["x"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
             false,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>",
             true,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
         ],
         ~f=((src, all, expected)) => {
@@ -770,6 +772,300 @@ m.two@<Int>(4)|},
         ~f=src =>
         check(dhexp_typ, src, parse_and_evaluate(src), step_to_value(src))
       )
+    ),
+    /* The steps of a `case` are not shown, so they are taken without asking. */
+    test_case(
+      "A case is matched only once its scrutinee has a value", `Quick, () =>
+      List.iter(
+        [
+          ("case 1 + 1 | x => fun y -> x end", "fun y -> 2"),
+          (
+            "case [1 + 1] | [x] => fun y -> x | _ => fun y -> 0 end",
+            "fun y -> 2",
+          ),
+          ("case (1 + 1, 2) | (x, z) => fun y -> x end", "fun y -> 2"),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          dhexp_typ,
+          src,
+          parse_exp(expected),
+          step_through(~on_state=(_, _) => (), elaborate(parse_exp(src))),
+        )
+      )
+    ),
+    test_case(
+      "A derivation term reads the variables that it quotes", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp 2 + 1 end",
+          ),
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
+            "of_alfa_exp fun x:Num -> x end",
+          ),
+          (
+            "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
+            "of_alfa_exp 2 + 2 end",
+          ),
+          (
+            "let $p = of_alfa_pat x end in of_alfa_exp fun $p -> x end",
+            "of_alfa_exp fun x -> x end",
+          ),
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a -> Num end",
+            "of_alfa_typ rec a -> Num end",
+          ),
+          /* A term of another sort, a value that is no term, and no value. */
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+          (
+            "let $x = 3 in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+          (
+            "of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* In a term that is malformed, the parts are read too: those of a binder
+             as type patterns, as `$a` is. */
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            "of_alfa_typ rec a is Num -> end",
+          ),
+          (
+            "let $p = of_prop Truth end in of_prop $p $p end",
+            "of_prop Truth Truth end",
+          ),
+          /* The variable that has no definition is what is not found. */
+          (
+            "let $x = $u in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* Also inside a function. An ordinary variable without a definition
+             is not named there, as it would look like the derivation's. */
+          (
+            "let $x = $u in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:? -> of_alfa_exp $u + 1 end",
+          ),
+          (
+            "let $x = y in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:? -> of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x = y in (fun z -> of_alfa_exp fun y -> $x end)",
+            "fun z:? -> of_alfa_exp fun y -> Error: Abbreviation not found end",
+          ),
+          /* The stepper renames the inner `$x`. */
+          (
+            "let $x = of_alfa_exp 2 end in let $x = y in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:? -> of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x = y in (fun z -> of_alfa_exp $x + 1 end)(1)",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* An annotation on the name changes nothing. */
+          (
+            "let $x : ALFAExp = y in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x : ALFAExp = $u in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp 2 + 1 end",
+          ),
+          (
+            "let $x : Int = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+        ],
+        ~f=((src, expected)) => {
+          let elaborated = elaborate(parse_exp(src));
+          let evaluated = evaluate(elaborated);
+          /* As text, since no program is written with these errors. */
+          check(string, src, expected, Test_Menhir.print_exp(evaluated));
+          check(
+            dhexp_typ,
+            src,
+            evaluated,
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
+    /* Otherwise the unfinished definition is no derivation term, for good. */
+    test_case(
+      "What is quoted is bound only once it has a value",
+      `Quick,
+      () => {
+        let rec go = (choose, fuel, exp) =>
+          switch (fuel > 0 ? single_step(~choose, exp) : None) {
+          | Some(exp) => go(choose, fuel - 1, exp)
+          | None => exp
+          };
+        List.iter(
+          [
+            (
+              "let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end in of_alfa_exp $x + 1 end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "(fun $x -> of_alfa_exp $x + 1 end)(if true then of_alfa_exp 2 end else of_alfa_exp 3 end)",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "let f = fun $x -> of_alfa_exp $x + 1 end in f(f(of_alfa_exp 2 end))",
+              "of_alfa_exp 2 + 1 + 1 end",
+            ),
+            (
+              "case (if true then of_alfa_exp 2 end else of_alfa_exp 3 end) | $x => of_alfa_exp $x + 1 end end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            /* What does not quote it can be bound before. */
+            ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
+          ],
+          ~f=((src, expected)) => {
+            let elaborated = elaborate(parse_exp(src));
+            check(
+              dhexp_typ,
+              src,
+              parse_exp(expected),
+              evaluate(elaborated),
+            );
+            List.iter([List.hd, List.last], ~f=choose =>
+              check(
+                dhexp_typ,
+                src,
+                parse_exp(expected),
+                go(choose, 100, elaborated),
+              )
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Only a step that binds a quoted name waits for the value",
+      `Quick,
+      () => {
+        /* With the step of a `case` shown, as a hidden one waits anyway. */
+        let settings = {
+          ...CoreSettings.on,
+          evaluation: {
+            ...CoreSettings.on.evaluation,
+            show_case_steps: true,
+          },
+        };
+        /* Past the steps that are taken without asking, such as the one that
+           removes the parentheses around a function. */
+        let rec first_choice = exp =>
+          switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+          | AvailableSteps(steps) => steps
+          | AutoStep(step) =>
+            switch (EvaluatorStep.take_step(step)) {
+            | Some(exp) => first_choice(exp)
+            | None => fail("take_step failed")
+            }
+          };
+        let offers = (kind, src) =>
+          elaborate(parse_exp(src))
+          |> first_choice
+          |> List.exists(~f=step =>
+               String.equal(
+                 Transition.show_step_kind(
+                   EvaluatorStep.get_step_kind(step),
+                 ),
+                 Transition.show_step_kind(kind),
+               )
+             );
+        List.iter(
+          [
+            (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
+            (LetBind(["$x"]), "let $x = 1 + 1 in of_alfa_exp $x end", false),
+            (CaseApply(["$x"]), "case 1 + 1 | $x => 2 end", true),
+            (
+              CaseApply(["$x"]),
+              "case 1 + 1 | $x => of_alfa_exp $x end end",
+              false,
+            ),
+            (
+              CaseApply(["$x"]),
+              "case [1 + 1] | [] => 2 | [$x] => of_alfa_exp $x end end",
+              false,
+            ),
+            (FunAp(["$x"]), "(fun $x -> 2)(1 + 1)", true),
+            (FunAp(["$x"]), "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
+            /* What is quoted here is the inner `$x`. */
+            (
+              LetBind(["$x"]),
+              "let $x = 1 + 1 in let $x = of_alfa_exp 2 end in of_alfa_exp $x end",
+              true,
+            ),
+          ],
+          ~f=((kind, src, expected)) =>
+          check(bool, src, expected, offers(kind, src))
+        );
+      },
+    ),
+    test_case(
+      "A name annotated with the type of derivation terms can be quoted",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "(fun $x : ALFAExp -> of_alfa_exp $x + 1 end)(of_alfa_exp 2 end)",
+          "type T = ALFAExp in let $x : T = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let ($x, y) : (ALFAExp, Int) = (of_alfa_exp 2 end, 1) in of_alfa_exp $x + 1 end",
+          "let $x : ? = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+        ],
+        ~f=src => {
+          let (info_map, elaborated) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse_exp(src),
+            );
+          check(
+            int,
+            src ++ ": static errors",
+            0,
+            List.length(Statics.Map.error_ids(info_map)),
+          );
+          let expected = parse_exp("of_alfa_exp 2 + 1 end");
+          check(dhexp_typ, src, expected, evaluate(elaborated));
+          check(
+            dhexp_typ,
+            src,
+            expected,
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a theorem doesn't hide a variable of its name",
+      `Quick,
+      () => {
+        let program = "let t = 5 in theorem t = 1 == 1 in t + 1";
+        check(
+          step_limited,
+          program,
+          LimitedCompleted((
+            IdTagged.FreshGrammar.Exp.int(6),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
     ),
   ],
 );

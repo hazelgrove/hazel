@@ -45,11 +45,8 @@ jobs:
       || (github.event.pull_request.draft == false
           && (github.event.action != 'edited' || github.event.changes.base))
     runs-on: ubuntu-latest
-    # Without this, GitHub's 360-min default applies. A harness that hangs is
-    # stopped by bench/perf_report.py's per-run timeout (RUN_TIMEOUT_S); at
-    # most three runs can hang (the head's work counter is not run once the
-    # base's has failed, and incremental and timing rounds stop at the first
-    # failing run), which with setup and builds stays inside this.
+    # Each harness stops on failure. Block counts have a shorter timeout
+    # per family (bench/perf_report.py).
     timeout-minutes: 60
     permissions:
       contents: read
@@ -154,22 +151,26 @@ jobs:
 
       # Rounds, reps and timeout are bench/perf_report.py's defaults.
       # DUNE_CACHE lets the second build reuse the first's unchanged modules.
-      # Report scripts (and missing harness files, on PRs that predate them)
-      # come from _perf/tooling/bench so branches behind dev still run.
+      # A head without the block counter gets the whole harness, as its files
+      # belong together. Any other head keeps its own and gets what it lacks.
       - name: Measure base and head
         run: |
-          mkdir -p bench
-          cp -p _perf/tooling/bench/perf-compare.sh _perf/tooling/bench/perf_report.py bench/
-          for f in dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re eval-bench.hz; do
-            [ -f "bench/$f" ] || cp -p "_perf/tooling/bench/$f" "bench/$f"
+          mkdir -p bench/scaling
+          cp -p _perf/tooling/bench/{perf-compare.sh,perf_report.py} bench/
+          cp -p _perf/tooling/bench/scaling/count_work.js bench/scaling/
+          all=0
+          grep -q take_work bench/hazel_bench.re 2>/dev/null || all=1
+          for f in dune editorWork.re editorWork.rei sameResults.re sameResults.rei perf_work.re perf_incr.re test_perf_incr.py hazel_bench.re; do
+            if [ "$all" = 1 ] || [ ! -f "bench/$f" ]; then
+              cp -p "_perf/tooling/bench/$f" "bench/$f"
+            fi
           done
+          [ -f bench/eval-bench.hz ] || cp -p _perf/tooling/bench/eval-bench.hz bench/
           export DUNE_CACHE=enabled
           bench/perf-compare.sh --out _perf/report _perf/base
 
-      # Against the head's bundle, with the tests beside the perf_incr.re it
-      # was built from (the head's own, or the tooling's when the head has
-      # none). PERF_INCR_BUNDLE makes a missing bundle a failure, not a skip.
-      - name: Test the incremental harness
+      # PERF_INCR_BUNDLE makes a missing bundle a failure, not a skip.
+      - name: Test the report harnesses
         run: |
           PERF_INCR_BUNDLE=_perf/report/bundles/head/perf_incr.bc.js python3 -m unittest discover -s bench -p test_perf_incr.py -v
 

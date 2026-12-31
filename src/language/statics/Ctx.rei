@@ -14,6 +14,14 @@ type kind =
      `typfun` the definition writes calls by this name instead
      (ImplicitQuantification.call_otherwise). */
   | Called(string);
+/* A named fact. Its name shadows only other facts. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type theorem_entry = {
+  name: Var.t,
+  id: Util.Id.t,
+  prop: TermBase.exp_t,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   name: Var.t,
@@ -32,6 +40,11 @@ type tvar_entry = {
      gave it, or a renaming. */
   in_term: TyVar.t,
   id: Util.Id.t,
+  /* Where the program writes the name: a written binder itself, and for one that
+     was inserted, the first place in the annotation it was inserted for
+     (IdTagged.place). None for a builtin. It is for showing the variable, and
+     says nothing of what it is. */
+  written_at: option(Util.Id.t),
   kind,
   typ_kind: TypKind.t,
 };
@@ -43,7 +56,8 @@ type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  | TheoremEntry(theorem_entry);
 /* Private, as the size has to agree with the entries: build one with `extend`
    and the functions below. It is written without it. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -57,6 +71,7 @@ let empty: t;
 /* The ctx of these entries, the newest first. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let extend: (t, entry) => t;
+let extend_theorem: (t, theorem_entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Util.Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
@@ -120,3 +135,4 @@ let empty_pre_elaboration: t;
 let empty_post_elaboration: t;
 let binding_of: (t, Var.t) => Binding.t;
 let get_var_entries: t => list(var_entry);
+let get_theorem_entries: t => list(theorem_entry);
