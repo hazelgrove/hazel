@@ -215,11 +215,13 @@ module Update = {
             CodeEditable.Model.get_statics(editor).elaborated,
             cached_exp,
           );
-        // Reset result if editor changes
+        // A verdict belongs to both operands in this scope.
         let cached_result =
           Calc.Calculated(cached_result)
           |> {
-            let.calc _ = cached_exp;
+            let.calc _ = cached_exp
+            and.calc _ = selected_exp
+            and.calc _ = ctx;
             None;
           };
         Model.RewritesOpen({
