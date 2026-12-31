@@ -5821,9 +5821,14 @@ let leave_scope =
   and in_an_entry = ty =>
     leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
   and in_what_is_known = known =>
-    Known.map(known, ~made=known_in_entries, ~f=path =>
-      Some(changes(path) ? in_an_entry(canonical_path(inner, path)) : path)
-    );
+    /* Most scopes that end leave all that is known as it is. */
+    List.exists(TypWalk.mentioned_vars_in_known(known), ~f=has_ended)
+      ? Known.map(known, ~made=known_in_entries, ~f=path =>
+          Some(
+            changes(path) ? in_an_entry(canonical_path(inner, path)) : path,
+          )
+        )
+      : known;
   {
     typ: leave(~keep, ~bound=[], ~inner, once()),
     known: in_what_is_known,
