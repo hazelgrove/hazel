@@ -64,7 +64,9 @@ let check_result = (~sort, source, who, whole, actual) => {
 };
 
 let whole_read = (~sort, source) =>
-  complete_segment_deep(~sort, Segment.without_owed_spaces(source));
+  TypingWork.from_scratch(() =>
+    complete_segment_deep(~sort, Segment.without_owed_spaces(source))
+  );
 
 /* A new reader and the one kept from previous edits both agree with
    the whole recursive pass, even when the caller gives them a new list. */
@@ -141,7 +143,10 @@ let same_parse = (~root, z) => {
   let (kept, snapshot) = MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let result = for_make_term(snapshot.source);
   let masks = masks_of_records(result.shard_records);
-  let fresh = MakeTerm.go_impl(~masks, snapshot.completed);
+  let fresh =
+    TypingWork.from_scratch(() =>
+      MakeTerm.go_impl(~masks, snapshot.completed)
+    );
   let check = (field, same) =>
     if (!same) {
       QCheck.Test.fail_reportf(
@@ -182,8 +187,30 @@ let after_key = (~root, z) => {
 let loaded = (~root, text) =>
   Parser.to_zipper(~root, text) |> Option.value_exn;
 
-let perform = (~root, z, a) =>
-  Order.perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
+/* A key keeps every old id in its place, with the same selection,
+   probe targets, contact between shards and sharing of fresh ids
+   as the whole edit from that same starting state. */
+let same_editor = (~before, actual, whole) => {
+  let saved = z => Test_ParserPieces.canonical(~before, z);
+  Poly.equal(actual, whole) || Sexp.equal(saved(actual), saved(whole));
+};
+
+/* The two readers must also agree on a refusal and its reason. */
+let perform = (~root, ~syntax=?, z, a) => {
+  let syntax =
+    Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z));
+  let step = () => Order.try_at(~root, ~syntax, z, a);
+  let actual = step();
+  let whole = TypingWork.from_scratch(step);
+  if (!Result.equal(same_editor(~before=z), Poly.equal, actual, whole)) {
+    QCheck.Test.fail_reportf(
+      "same_editor after %s in %S",
+      Action.show(a),
+      Order.print(Zipper.unselect_and_zip(z)),
+    );
+  };
+  Result.ok(actual) |> Option.value(~default=z);
+};
 
 let keys = QuickAndSlow.aim("states compared");
 let changes = QuickAndSlow.aim(~minimum=200, "keys changing source");
@@ -300,11 +327,19 @@ let history_text = (member, spec) =>
 let edit = (a: Action.t): Web.Page.Update.t => Globals(ActiveEditor(a));
 
 let history_step = (model, a) => {
-  let model = Test_Undo.apply(model, a);
-  after_key(
-    ~root=Exp,
-    Web.Page.Update.get_editor(model.current).editor.state.zipper,
-  );
+  let zipper = (model: Web.History.Model.t) =>
+    Web.Page.Update.get_editor(model.current).editor.state.zipper;
+  let step = () => Test_Undo.apply(model, a);
+  let before = zipper(model);
+  let model = step();
+  let actual = zipper(model);
+  if (!same_editor(~before, actual, zipper(TypingWork.from_scratch(step)))) {
+    QCheck.Test.fail_reportf(
+      "same_editor in history, from %S",
+      Order.print(Zipper.unselect_and_zip(before)),
+    );
+  };
+  after_key(~root=Exp, actual);
   model;
 };
 
@@ -523,7 +558,26 @@ let rename_law =
     rename,
   );
 
+/* Renumbering is legal for a new id only, even on identical text. */
+let identities = () => {
+  let z = loaded(~root=Exp, "f(1)");
+  let copy = EditorWork.fresh_copy(z);
+  require("new ids may differ", same_editor(~before=Zipper.init(), z, copy));
+  require("old ids must stay", !same_editor(~before=z, z, copy));
+};
+
 let tests = (
   "CompletionLaw",
-  edit_law @ deletion_law @ history_law @ rename_law @ entry_law,
+  edit_law
+  @ deletion_law
+  @ history_law
+  @ rename_law
+  @ entry_law
+  @ [
+    Alcotest.test_case(
+      "edit comparison keeps the old ids",
+      `Quick,
+      identities,
+    ),
+  ],
 );

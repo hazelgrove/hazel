@@ -33,42 +33,19 @@ let token_of_shard = (shard: Tile.t): option(Token.t) =>
 let tokens_of_shards = (shards: list(Tile.t)): list(Token.t) =>
   List.filter_map(~f=token_of_shard, shards);
 
-let rec local_missing_tokens_segment =
-        (~side: Direction.t, seg: Segment.t): list(Token.t) =>
-  (
-    switch (side) {
-    | Left => List.rev(seg)
-    | Right => seg
-    }
-  )
-  |> List.concat_map(
-       ~f=
-         fun
-         | Piece.Tile(tile) => {
-             let self =
-               if (!Tile.is_complete(tile) && Tile.is_multidelimiter(tile)) {
-                 (
-                   switch (side) {
-                   | Left => Tile.right_missing_shards(tile)
-                   | Right => Tile.left_missing_shards(tile)
-                   }
-                 )
-                 |> tokens_of_shards;
-               } else {
-                 [];
-               };
-             let children =
-               (
-                 switch (side) {
-                 | Left => List.rev(tile.children)
-                 | Right => tile.children
-                 }
-               )
-               |> List.concat_map(~f=local_missing_tokens_segment(~side));
-             self @ children;
+let local_missing_tokens_segment = (~side: Direction.t, seg: Segment.t) =>
+  Segment.incomplete_tiles_deep(~side, seg)
+  |> List.concat_map(~f=tile =>
+       !Tile.is_multidelimiter(tile)
+         ? []
+         : (
+           switch (side) {
+           | Left => Tile.right_missing_shards(tile)
+           | Right => Tile.left_missing_shards(tile)
            }
-         | _ => [],
-     );
+         )
+     )
+  |> tokens_of_shards;
 
 let request_of_relatives =
     ({ siblings: (pre, suf), ancestors }: Relatives.t): option(request) => {
@@ -174,6 +151,11 @@ let crack_siblings = (~explode=false, siblings: Siblings.t): Siblings.t => {
       seg,
       ~f=
         fun
+        | Piece.Tile(t) as p
+            when
+              TypingWork.incremental() && Segment.complete_through_children(t) => [
+            p,
+          ]
         | Piece.Tile(t) as p => {
             let split =
               Tile.is_multidelimiter(t)

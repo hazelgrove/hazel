@@ -29,7 +29,8 @@ let same_places = (ids, m, whole) =>
 
 /* Draw with the very same whole measurement that supplied the positions. */
 let checked_whole = (prior, seg, shapes, drawers, m) => {
-  let whole = Measured.of_segment(seg, shapes, drawers);
+  let whole =
+    TypingWork.from_scratch(() => Measured.of_segment(seg, shapes, drawers));
   require("row contents and line numbers", same_rows(m, whole));
   require(
     "positions and shards",
@@ -116,9 +117,12 @@ let same_picture =
   );
   require(
     "current missing shards",
-    Poly.equal(Segment.global_missing_shards(segment), s.missing_shards),
+    Poly.equal(
+      TypingWork.from_scratch(() => Segment.global_missing_shards(segment)),
+      s.missing_shards,
+    ),
   );
-  let fresh = MakeTerm.go_impl(segment);
+  let fresh = TypingWork.from_scratch(() => MakeTerm.go_impl(segment));
   Edit.check_records(
     (field, same) => require("display " ++ field, same),
     {
@@ -187,7 +191,7 @@ let refresh = (~root, previous, z) => {
 };
 
 let step = (~root, (z, syntax), a) => {
-  let next = Order.perform_at(~root, ~syntax, z, a);
+  let next = Edit.perform(~root, ~syntax, z, a);
   (next, refresh(~root, Some(syntax), next));
 };
 

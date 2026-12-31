@@ -121,7 +121,7 @@ let has_end = (d: Direction.t, t) =>
   | Right => r_shard(t) == arity(t) - 1
   };
 
-let nibs = (t: t) => {
+let compute_nibs = (t: t) => {
   let mold = mold(t);
   switch (t.shards) {
   | [index] => Mold.nibs(~index, mold)
@@ -130,6 +130,16 @@ let nibs = (t: t) => {
     let (_, r) = Mold.nibs(~index=r_shard(t), mold);
     (l, r);
   };
+};
+
+/* A tile is immutable. Every change of form, sort or shards makes
+   a new key, even when it keeps the same id. */
+let nibs = {
+  let memo = PhysMemo.create();
+  t =>
+    TypingWork.incremental()
+      ? PhysMemo.find_or_add(memo, t, ~compute=() => compute_nibs(t))
+      : compute_nibs(t);
 };
 
 let shapes = (t: t) => {

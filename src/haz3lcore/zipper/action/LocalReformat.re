@@ -299,6 +299,7 @@ let go =
     (~root=Sort.Exp, ~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   switch (before) {
   | None => z
+  | Some(before) when TypingWork.incremental() && Id.Map.is_empty(before) => z
   | Some(before) =>
     let full = Zipper.unselect_and_zip(z);
     let after = incomplete_ids(full);
