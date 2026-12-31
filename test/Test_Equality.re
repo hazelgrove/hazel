@@ -43,6 +43,25 @@ let tests = (
           "module F(N)= (x:f(g(N)).T) in F",
         );
         compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "fun (m, n) -> (x:f(m, n).T)",
+          "fun (a, b) -> (x:f(a, b).T)",
+        );
+        compare(
+          true,
+          "fun (m, n) -> (x:f((m, n)).T)",
+          "fun (a, b) -> (x:f((a, b)).T)",
+        );
+        check(
+          bool,
+          "resolved fun (m, n) -> (x:f((m, n)).T) and fun (a, b) -> (x:f(a, b).T)",
+          true,
+          Equality.semantic.exp(
+            resolve(parse("fun (m, n) -> (x:f((m, n)).T)")),
+            resolve(parse("fun (a, b) -> (x:f(a, b).T)")),
+          ),
+        );
         compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
         compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
         compare(

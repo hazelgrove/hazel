@@ -1080,6 +1080,12 @@ let equality_with =
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
       switch (p.term, q.term) {
+      | (Parens(x), _) when ignore_parens => receiver(x, q)
+      | (_, Parens(y)) when ignore_parens => receiver(p, y)
+      | (Projector(_, x), _) when ignore_projectors => receiver(x, q)
+      | (_, Projector(_, y)) when ignore_projectors => receiver(p, y)
+      | (Parens(x), Parens(y)) => receiver(x, y)
+      | (Projector(d1, x), Projector(d2, y)) => d1 == d2 && receiver(x, y)
       | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
