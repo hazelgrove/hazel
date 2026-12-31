@@ -5,12 +5,6 @@ open Language;
 
 /* A drawer under each top-level theorem, holding its proof */
 
-let zipper = (src: string): Zipper.t =>
-  switch (Parser.to_zipper(~root=Exp, src)) {
-  | Some(z) => z
-  | None => Alcotest.fail("untypeable: " ++ src)
-  };
-
 let calc = (~on=true, ~edited=true, ce) =>
   Web.CellEditor.Update.calculate(
     ~settings=CoreSettings.on,
@@ -23,7 +17,10 @@ let calc = (~on=true, ~edited=true, ce) =>
   );
 
 let cell = src =>
-  Web.CellEditor.Model.mk(Editor.Model.mk(~root=Exp, zipper(src))) |> calc;
+  Web.CellEditor.Model.mk(
+    Editor.Model.mk(~root=Exp, Test_TailProbe.zipper(src)),
+  )
+  |> calc;
 let rows = (ce: Web.CellEditor.Model.t) =>
   ce.editor.editor.syntax.refractor_rows;
 

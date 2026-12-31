@@ -11,11 +11,7 @@ let src = {|let f = fun x -> x + 1 in
 let y = ^^probe(f(2)) in
 y|};
 
-let parsed = (): Zipper.t =>
-  switch (Parser.to_zipper(~root=Exp, src)) {
-  | Some(z) => z
-  | None => Alcotest.fail("untypeable: " ++ src)
-  };
+let parsed = () => Test_TailProbe.zipper(src);
 
 let probe_id = (z: Zipper.t): Id.t =>
   switch (z.refractors.manuals) {
@@ -629,11 +625,9 @@ let tests = (
       `Quick,
       () => {
         let z =
-          Parser.to_zipper(
-            ~root=Exp,
+          Test_TailProbe.zipper(
             "let f = fun x -> ^^probe(x + 1) in (f(1),f(2))",
-          )
-          |> Option.get;
+          );
         let (statics, (_, original)) = Test_TailProbe.run(z);
         check(
           bool,
