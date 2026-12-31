@@ -681,6 +681,7 @@ let shifted_slash = () => {
     )
   ) {
   | Action(Perform(ToggleLineComment)) => ()
+  /* Any other dispatch fails to toggle the comment. */
   | _ => fail("Ctrl+Shift+/ should toggle a line comment")
   };
 };
