@@ -31,7 +31,7 @@ module Model: {
     theorem: EvalResult.Model.persistent,
   };
   let persist: t => persistent;
-  let unpersist: (~settings: 'a, TheoremExercise.spec, persistent) => t;
+  let unpersist: (TheoremExercise.spec, persistent) => t;
   let of_spec: TheoremExercise.spec => t;
   let spec_of_t: t => TheoremExercise.spec;
   let export_module: t => string;

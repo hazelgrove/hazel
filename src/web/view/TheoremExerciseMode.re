@@ -76,8 +76,7 @@ module Model = {
     };
   };
 
-  let unpersist =
-      (~settings as _, spec: TheoremExercise.spec, persistent: persistent): t => {
+  let unpersist = (spec: TheoremExercise.spec, persistent: persistent): t => {
     let lemmas =
       Option.value_map(
         persistent.lemmas,

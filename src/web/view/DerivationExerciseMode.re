@@ -91,10 +91,7 @@ module Model = {
      which scoring reads. */
   let unpersist =
       (~settings, ~instructor_mode, persistent: persistent, spec): t => {
-    let saved =
-      DerivationExercise.mapi(persistent, pos =>
-        PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
-      );
+    let saved = DerivationExercise.of_persistent(persistent);
     {
       ...of_spec(~settings, ~instructor_mode, saved),
       spec,
@@ -974,9 +971,12 @@ module View = {
           }
         )
         @ (
-          !globals.settings.instructor_mode
-          && pos == Trees(List.length(eds.trees) - 1, Value)
-            ? [] : [del_premise_btn_view(~pos)]
+          DerivationExercise.is_editable(
+            ~instructor_mode=globals.settings.instructor_mode,
+            ~trees=eds.trees,
+            pos,
+          )
+            ? [del_premise_btn_view(~pos)] : []
         )
         @ [dropdown_switch_rule_view(~pos)],
       );
