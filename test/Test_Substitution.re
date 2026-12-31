@@ -760,7 +760,8 @@ module Rules = {
    result no marker sits under a binder of `binder`, and no target name is
    left free. */
 module Scoping = {
-  let gen_name = QCheck.Gen.oneof_list(["a", "q", "x"]);
+  /* q' is the first name that a renamed q would take. */
+  let gen_name = QCheck.Gen.oneof_list(["a", "q", "q'", "x"]);
 
   let marker_tag = 7919;
   let marker = (name: string) =>
@@ -803,7 +804,7 @@ module Scoping = {
       let expr = e => visit(bound, Exp(e));
       let under = (p, body) => {
         visit(bound, Pat(p));
-        visit(binders(p) @ bound, Exp(body));
+        visit(List.rev(binders(p)) @ bound, Exp(body));
       };
       let cases = (scrut, rules) => {
         expr(scrut);
@@ -814,7 +815,7 @@ module Scoping = {
         visit(scope, Mod(item));
         switch (item.term) {
         | ModLet(p, _)
-        | ModRenamed(_, p, _) => binders(p) @ scope
+        | ModRenamed(_, p, _) => List.rev(binders(p)) @ scope
         | ModuleMod(mp, _) => Option.to_list(Language.MPat.name(mp)) @ scope
         /* An evaluated item has already substituted its value. The
            remaining items introduce no value bindings. */
@@ -957,45 +958,102 @@ module Scoping = {
     };
   };
 
-  /* Property: no definition that reads back as recursive holds an inserted
-     marker that carries the name it defines. */
-  let never_captures_on_read_back =
-      (inserted: string, result: Language.Exp.t): unit => {
-    let captures = (p, def) =>
-      reads_as_recursive(p, def)
-      && is_bound(inserted, binders(p))
-      && List.exists(scoped([], def), ~f=((_, e)) =>
-           is_marker(inserted, e)
-         );
-    let captured = ((_, e: Language.Exp.t)) =>
+  /* The names that each definition in `e` also binds in itself when it is
+     read back, with the definition. */
+  let recursive_definitions = e => {
+    let of_binding = (p, def) =>
+      reads_as_recursive(p, def) ? [(binders(p), def)] : [];
+    List.concat_map(scoped([], e), ~f=((_, e: Language.Exp.t)) =>
       switch (e.term) {
-      | Let(p, def, _) => captures(p, def)
-      | ModuleExp(mp, def, _) => captures(Language.MPat.to_pat(mp), def)
+      | Let(p, def, _) =>
+        let (p, def) = SugaredLet.desugar(p, def);
+        of_binding(p, def);
+      | ModuleExp(mp, def, _) =>
+        let (mp, def) = SugaredLet.desugar_module(mp, def);
+        of_binding(Language.MPat.to_pat(mp), def);
       | Module(items) =>
-        List.exists(items, ~f=(item: Language.Mod.t) =>
-          switch (item.term) {
+        List.concat_map(items, ~f=item =>
+          switch (SugaredLet.desugar_item(item).term) {
           | ModLet(p, def)
-          | ModRenamed(_, p, def) => captures(p, def)
-          | ModuleMod(mp, def) => captures(Language.MPat.to_pat(mp), def)
+          | ModRenamed(_, p, def) => of_binding(p, def)
+          | ModuleMod(mp, def) => of_binding(Language.MPat.to_pat(mp), def)
           | ModVal(_)
           | ModExp(_)
           | ModType(_)
           | Invalid(_)
           | EmptyHole
-          | MultiHole(_) => false
+          | MultiHole(_) => []
           }
         )
       /* No other form has a definition that can read back as recursive. */
-      | _ => false
+      | _ => []
+      }
+    );
+  };
+
+  /* Property: every variable that is not replaced keeps its binder, whatever
+     that is called now. A free one keeps its name. */
+  let keeps_every_binding =
+      (
+        target: string,
+        inserted: string,
+        e: Language.Exp.t,
+        result: Language.Exp.t,
+      )
+      : unit => {
+    /* How many binders out its own is. Of two binders of one name in a
+       pattern the last counts, as in Substitution.in_pat. */
+    let binder_of = (bound, x) =>
+      switch (List.findi(bound, ~f=(_, y) => String.equal(x, y))) {
+      | Some((i, _)) => Either.First(i)
+      | None => Second(x)
       };
-    if (List.exists(scoped([], result), ~f=captured)) {
+    let uses = (~skip, e) =>
+      List.filter_map(scoped([], e), ~f=((bound, e: Language.Exp.t) as at) =>
+        switch (e.term) {
+        | Var(x) when !skip(at) => Some(binder_of(bound, x))
+        /* Only variables have a binder. */
+        | _ => None
+        }
+      );
+    let markers =
+      List.filter_map(scoped([], result), ~f=((_, e: Language.Exp.t)) =>
+        switch (e.term) {
+        | Ap(_, head, _) when is_marker(inserted, e) => Some(head)
+        /* Only this application is a marker. */
+        | _ => None
+        }
+      );
+    let before = uses(~skip=is_free(target), e);
+    let after =
+      uses(
+        ~skip=((_, e)) => List.mem(markers, e, ~equal=phys_equal),
+        result,
+      );
+    if (!List.equal(Poly.equal, before, after)) {
+      QCheck.Test.fail_reportf(
+        "[keeps_every_binding] a variable has another binder in: %s",
+        QCheck_Util.show_core_exp(result),
+      );
+    };
+  };
+
+  /* Property: no definition that reads back as recursive holds an inserted
+     marker that carries the name it defines. */
+  let never_captures_on_read_back =
+      (inserted: string, result: Language.Exp.t): unit =>
+    if (List.exists(recursive_definitions(result), ~f=((names, def)) =>
+          is_bound(inserted, names)
+          && List.exists(scoped([], def), ~f=((_, e)) =>
+               is_marker(inserted, e)
+             )
+        )) {
       QCheck.Test.fail_reportf(
         "[never_captures_on_read_back] an inserted `%s` reads as recursive in: %s",
         inserted,
         QCheck_Util.show_core_exp(result),
       );
     };
-  };
 
   /* --- Small-alphabet generator (Matt's generator) --- */
 
@@ -1074,6 +1132,24 @@ module Scoping = {
             sub,
           ),
         ),
+        /* A member of a signature keeps its label. The marker's own name as a
+           member would need an alias, which hides the marker:
+           Rules.member_collision draws that. */
+        (
+          1,
+          QCheck.Gen.map2(
+            (member, e) =>
+              Exp.asc(
+                Exp.empty_hole(),
+                Typ.sig_([
+                  Language.Sig.val_item(member, Typ.int()),
+                  Language.Sig.val_item("t", type_hole(e)),
+                ]),
+              ),
+            QCheck.Gen.oneof_list(["a", "q'", "x"]),
+            sub,
+          ),
+        ),
       ]);
     };
   }
@@ -1103,7 +1179,7 @@ module Scoping = {
 
   /* When there is no free occurrence, add one alongside the draw.
      Every case then tests a real substitution, including closed programs. */
-  let check_case = (needed, target, inserted, e) => {
+  let check_case = (~recursive=?, needed, target, inserted, e) => {
     let before = scoped([], e);
     let e =
       List.exists(before, ~f=is_free(target))
@@ -1113,6 +1189,12 @@ module Scoping = {
         )) {
       QuickAndSlow.reach(needed);
     };
+    if (List.exists(recursive_definitions(e), ~f=((names, def)) =>
+          is_bound(inserted, names)
+          && List.exists(scoped([], def), ~f=is_free(target))
+        )) {
+      Option.iter(recursive, ~f=QuickAndSlow.reach);
+    };
     let result =
       Substitution.in_exp(
         Environment.of_list([(target, marker(inserted))]),
@@ -1121,6 +1203,7 @@ module Scoping = {
     replaces_every_free_target(target, inserted, e, result);
     leaves_no_free_target(target, result);
     never_captures_inserted_name(inserted, result);
+    keeps_every_binding(target, inserted, e, result);
     never_captures_on_read_back(inserted, result);
     true;
   };
@@ -1142,13 +1225,18 @@ module Scoping = {
   let laws_small = {
     let needed_rename =
       QuickAndSlow.aim(~minimum=240, "needed a binder rename");
+    let recursive =
+      QuickAndSlow.aim(
+        ~minimum=20,
+        "put a name into the function that it names",
+      );
     QuickAndSlow.law(
       ~quick=200,
       ~count=2000,
-      ~aims=[needed_rename],
+      ~aims=[needed_rename, recursive],
       "Substitution captures no name it inserts and leaves none behind",
       QCheck.make(~print=QCheck_Util.show_core_exp, gen_term(4)),
-      check_case(needed_rename, "a", "q"),
+      check_case(~recursive, needed_rename, "a", "q"),
     );
   };
 
@@ -2447,13 +2535,19 @@ let tests = (
         };
         let item = Language.Mod.fresh(ModuleMod(MPat.var("F"), fn_z));
         switch (Substitution.in_exp(env, Exp.module_([item])).term) {
-        | Module([{ term: ModRenamed(labels, _, _), _ }]) =>
+        | Module([{ term: ModRenamed(labels, p, _), _ }]) =>
           check(
             list(pair(string, string)),
             "the member keeps its label",
             [("F'", "F")],
             labels,
-          )
+          );
+          check(
+            bool,
+            "it is still a `module` item",
+            true,
+            Language.MPat.names_module(p),
+          );
         /* Any other item still binds F. */
         | _ => fail("expected a renamed item")
         };
