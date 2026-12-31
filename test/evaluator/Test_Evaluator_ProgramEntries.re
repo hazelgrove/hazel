@@ -298,7 +298,7 @@ let quick_programs =
     [
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
-      "docs/reference/modules.hz",
+      "docs/reference/module-signatures.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",

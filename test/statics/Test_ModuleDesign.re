@@ -943,7 +943,9 @@ module B : { module M : R({type T=Int})..slot; let x : M.J.T; let f : M.J.T -> I
   let x = "bad";
   let f(n) = n + 1
 } in B.f(B.x)|},
-    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
   ),
   line(
     "a module supplied by an argument between two signature projections",
@@ -1352,7 +1354,9 @@ module B : { module M : R..Slot(H); let x : M.J.T } = {
   module M = { type J = { type T = String }; module J = { type T = Int }; let back = [] };
   let x = "bad"
 } in B.x|},
-    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
   ),
   line(
     "a later application of a recursive member still checks the argument",
@@ -2966,7 +2970,7 @@ let at_signatures = [
       (
         "a member of the wrong type",
         "{ type T = Int; let x = true; let y(n) = n < 1 }",
-        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+        Errors(["true: Expecting type T but got inconsistent type Bool"]),
       ),
       (
         "a missing member",

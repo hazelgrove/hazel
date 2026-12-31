@@ -49,6 +49,37 @@ let agree_by_a_hole = (judgment, ~first: bool, ~second: bool) =>
   };
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
+/* Against a written tuple, ask about the corresponding projections.
+   With no projection, only () and finite tuples of such values can
+   supply an entry by their type alone. */
+let tuple_argument = (s, ~project, p: path) => {
+  let known = lazy(ObjectTable.create());
+  let rec tuple = (parent, v) =>
+    switch (look(s, v)) {
+    | { head: Prod({ entries, _ }), _ } as seen
+        when
+          Option.is_some(parent)
+          || Option.is_none(Question.recursive_call(s, seen)) =>
+      let entry = ({ value, _ }: Part.entry(value)) => {
+        let x =
+          switch (parent, TupleEntry.known_label_name(value)) {
+          | (Some(p), Some(l)) => Some(field(s, p, l))
+          | _ =>
+            let v = TupleEntry.value(value);
+            ObjectTable.find_or_add(Lazy.force(known), v, () =>
+              tuple(None, v)
+            );
+          };
+        Option.map(x, ~f=x => TupleEntry.map(_ => x, value));
+      };
+      Option.all(List.map(Lazy.force(entries), ~f=entry))
+      |> Option.map(~f=es => at_root(Tuple(es), lazy(None)));
+    | _ => None
+    };
+  Option.bind(Lazy.force(p.typ), ~f=tuple(Option.some_if(project, p)))
+  |> Option.value(~default=p);
+};
+
 /* `P ≡ Q`, by their first names: the same root and the same steps. A path that is
    `•` was asked for before this ([run]). Arguments are asked as paths are, so that
    one which is in many places is asked once.
@@ -56,7 +87,20 @@ let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
    RULE (the page, §6, branches). Two things [of_branches], each hidden by a
    branch of its own, are joined to one if their types are, with what is known of
    them forgotten. No other question takes one for the other. */
-let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
+let same_path =
+    (s, ~of_branches, ~argument=false, p: path, q: path)
+    : option(list(question)) => {
+  let (p, q) =
+    switch (argument, p.root, q.root) {
+    | (false, _, _)
+    | (true, Tuple(_), Tuple(_)) => (p, q)
+    | (true, Tuple(_), _) => (p, tuple_argument(s, ~project=true, q))
+    | (true, _, Tuple(_)) => (tuple_argument(s, ~project=true, p), q)
+    | (true, _, _) =>
+      let x = tuple_argument(s, ~project=false, p);
+      phys_equal(x, p)
+        ? (p, q) : (x, tuple_argument(s, ~project=false, q));
+    };
   let same_root =
     switch (p.root, q.root) {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
@@ -68,8 +112,24 @@ let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
+    | (Tuple(xs), Tuple(ys)) =>
+      List.map2(xs, ys, ~f=(x, y) =>
+        when_(
+          Option.value(TupleEntry.labels_agree(x, y), ~default=false),
+          [Paths(TupleEntry.value(x), TupleEntry.value(y))],
+        )
+      )
+      |> (
+        fun
+        | Ok(parts) => all(parts)
+        | Unequal_lengths => None
+      )
     | (Nobody, Nobody) => Some([])
-    | (Module(_) | Ended(_) | The(_) | Literal(_) | Unfinished(_) | Nobody, _) =>
+    | (
+        Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
+        Nobody,
+        _,
+      ) =>
       None
     };
   let same_step = (a, b) =>
@@ -372,7 +432,7 @@ let rec call = (s, v: value) =>
 
 /* RULE (one). `D(σ̄)` and `D(τ̄)`, where what goes into paths is the same on both
    sides: the rest is asked. */
-let one = (s, judgment, a, b): option(list(question)) =>
+let one = (~by_place=false, s, judgment, a, b): option(list(question)) =>
   switch (call(s, a), call(s, b)) {
   | (Some((d1, env1)), Some((d2, env2))) when d1.code == d2.code =>
     List.map2_exn(
@@ -385,6 +445,10 @@ let one = (s, judgment, a, b): option(list(question)) =>
         );
         switch (arg1, arg2) {
         | (Type(v), Type(w)) when !x.exact => Some([Types(judgment, v, w)])
+        /* Normally a different key falls through to the heads. At a
+           label hole this is the last question, so ask it in full. */
+        | (Module(p), Module(q)) when by_place => Some([Paths(p, q)])
+        | (Type(v), Type(w)) when by_place => Some([Types(Equal, v, w)])
         | (Type(_) | Module(_), _) =>
           when_(
             equal_key(
@@ -402,23 +466,25 @@ let one = (s, judgment, a, b): option(list(question)) =>
 
 /* The one form of a question: the variables are told by where they come, in both
    sides together. */
-let form = (judgment, a: key, b: key): string => {
+let form = (judgment, a: key, b: key) => {
   let vars = Question.union(a.vars, b.vars);
   let of_key = ({ id, vars: own }: key) => [
     id,
     ...Question.places(own, ~among=vars),
   ];
-  (
-    switch (judgment) {
-    | Equal => "="
-    | Consistent => "~"
-    | More_precise => "<"
-    }
-  )
-  ++ String.concat(
-       ~sep=",",
-       List.map(of_key(a) @ [(-1), ...of_key(b)], ~f=Int.to_string),
-     );
+  let shape =
+    (
+      switch (judgment) {
+      | Equal => "="
+      | Consistent => "~"
+      | More_precise => "<"
+      }
+    )
+    ++ String.concat(
+         ~sep=",",
+         List.map(of_key(a) @ [(-1), ...of_key(b)], ~f=Int.to_string),
+       );
+  (shape, vars);
 };
 
 /* RULE. A queue of questions, which all have to hold, and one set of those that
@@ -445,7 +511,7 @@ let form = (judgment, a: key, b: key): string => {
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
 let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
-  let asked = Hash_set.create((module String));
+  let asked = Hash_set.Poly.create();
   let next = ref(0);
   let used = ref(false);
   let not_gone_into = ref([]);
@@ -523,14 +589,26 @@ let run = (~of_branches=_ => false, s, question): answer => {
       if (equal_key(key1, key2) || !is_new(Equal, key1, key2)) {
         go();
       } else {
-        switch (same_path(s, ~of_branches, p, q)) {
+        switch (same_path(s, ~of_branches, ~argument=true, p, q)) {
         | Some(questions) => ask(questions)
         | None => No
         };
       };
     }
   and is_new = (judgment, key1, key2) => {
-    let form = form(judgment, key1, key2);
+    /* Projections and unique values depend on the types of free names.
+       Only the fresh variables under binders can be renamed here. */
+    let (shape, vars) = form(judgment, key1, key2);
+    let form = (
+      shape,
+      List.map(
+        vars,
+        ~f=
+          fun
+          | A_name(x) => Some(x)
+          | _ => None,
+      ),
+    );
     let is_new = !Hash_set.mem(asked, form);
     Hash_set.add(asked, form);
     is_new;
@@ -546,7 +624,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
       same(a);
       go();
     } else {
-      switch (one(s, judgment, a, b)) {
+      switch (one(~by_place=true, s, judgment, a, b)) {
       | Some(questions) =>
         same(a);
         ask(questions);
@@ -709,6 +787,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     | Module(_)
     | Ended(_)
     | Literal(_)
+    | Tuple(_)
     | Unfinished(_)
     | Nobody => true
     };
@@ -963,5 +1042,5 @@ let question = (~casts, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
     Question.key(s, of_typ(s, a)),
     Question.key(s, of_typ(s, b)),
   );
-  (form(Consistent, a, b), Question.union(a.vars, b.vars));
+  form(Consistent, a, b);
 };

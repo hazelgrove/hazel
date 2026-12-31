@@ -2159,7 +2159,16 @@ and parenthesize_typ =
   | Label(_) => typ
   | Path(Literal(_) | Hidden(_) | This) => typ
   | Path(Call(f, x)) =>
-    Path(Call(callee(f), parenthesize_typ(x))) |> rewrap
+    Path(
+      Call(
+        callee(f),
+        parenthesize_typ(
+          ~already_paren=Option.is_some(Typ.tuple_elements(x)),
+          x,
+        ),
+      ),
+    )
+    |> rewrap
   | Path(Instantiate(p, t)) =>
     Path(Instantiate(callee(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>

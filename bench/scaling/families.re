@@ -201,6 +201,32 @@ let module_exports = (n: int): string => {
   );
 };
 
+/* Both arguments name the previous call. Its path occurs twice but is one object. */
+let module_call_chain = (n: int): string =>
+  "type N = { type T; let x : T } in\n"
+  ++ "module F(a : N, b : N) : N = { type T = a.T; let x = a.x } in\n"
+  ++ "module M0 : N = { type T = Int; let x = 1000 } in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("module M%d = F(M%d, M%d) in\n", i + 1, i, i)
+     )
+  ++ Printf.sprintf("let x : F(M%d, M%d).T = M%d.x in 1", n - 1, n - 1, n);
+
+/* Each named pair has two references to the previous argument. */
+let shared_tuple_argument = n =>
+  "type P0=Int in let p0=1000 in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "type P%d=(P%d,P%d) in let p%d=(p%d,p%d) in\n",
+         i + 1,
+         i,
+         i,
+         i + 1,
+         i,
+         i,
+       )
+     )
+  ++ Printf.sprintf("fun (f:P%d -> Int) -> let _=f(p%d) in 0", n, n);
+
 /* module M0 = { type T = Int; let x : T = 1000 } in
    module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
    Each type is a path to the one before. */
@@ -927,6 +953,22 @@ let editor_families: list(t) = [
     text: module_exports,
     edit_after: middle_lit,
     largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module call chain",
+    text: module_call_chain,
+    edit_after: _ => lit(0),
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "shared tuple argument",
+    text: shared_tuple_argument,
+    edit_after: _ => lit(0),
+    largest: 16,
     by_typing: false,
     probed: false,
   },
