@@ -1109,9 +1109,11 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
-  /* A module item and the name of a module or fact. */
+  /* The name of a module has the marks of the pattern it is. */
+  | InfoMPat({ ctx, cls, _ }) =>
+    pat_marks_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, marks)
+  /* A module item and the name of a fact. */
   | InfoHyp({ ctx, cls, _ })
-  | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>

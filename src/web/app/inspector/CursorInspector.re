@@ -1852,7 +1852,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | TypeParams(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
-  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
+  | Some(BadToken(_) | IsMulti | ExpectedSignatureName) =>
+    div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
       InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
@@ -1867,7 +1868,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
-      ExpectedSignatureName |
       ExpectedTheoremName |
       BadOperator(_) |
       BadLivelitModel(_) |
