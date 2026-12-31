@@ -177,6 +177,13 @@
   background-color: var(--surface-highlight-a);
 }
 
+/* A table paints its own opaque card above ordinary code backings. */
+.color-highlights .projector-highlight {
+  z-index: calc(var(--projector-hover-z) + 1);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .highlight-code-a {
   fill: var(--text-doc-1);
 }
