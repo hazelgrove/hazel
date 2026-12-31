@@ -1823,7 +1823,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | TypeParams(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
-  | Some(BadToken(_) | IsMulti | ExpectedSignatureName) => div_err([text("Invalid module name")])
+  | Some(BadToken(_) | IsMulti | ExpectedSignatureName) =>
+    div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
       InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |

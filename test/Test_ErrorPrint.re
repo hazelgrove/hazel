@@ -440,9 +440,7 @@ let rec typ_of_simple = (t: simple): Typ.t => {
         ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
         payload,
       );
-    Typ.temp(
-      Sum([variant(nothing, None), variant(just, Some(payload))]),
-    );
+    Typ.temp(Sum([variant(nothing, None), variant(just, Some(payload))]));
   };
   switch (t) {
   | S_unknown => Typ.temp(Unknown(Internal))
