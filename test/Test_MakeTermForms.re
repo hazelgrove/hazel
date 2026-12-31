@@ -487,40 +487,10 @@ let no_static_errors = (name, s) =>
     },
   );
 
-let sum_entries = (e: Language.Exp.t): list(string) =>
-  switch (e.term) {
-  | TyAlias(_, { term: Sum(entries), _ }, _) =>
-    entries
-    |> List.map(
-         ~f=
-           fun
-           | Language.ConstructorMap.Variant(c, _, None) => c
-           | Variant(c, _, Some(_)) => c ++ "(_)"
-           | BadEntry(_) => "BadEntry",
-       )
-  | _ => Alcotest.fail("expected a sum-type alias")
-  };
-
 /* Folding a constructor in a sum-type definition keeps it a
    constructor (it used to become a BadEntry, so statics reported
    VariantExpected and the constructor was unbound). */
 let folded_ctor_tests = [
-  test_case("folded nullary ctor is a variant", `Quick, () =>
-    check(
-      list(string),
-      "entries",
-      ["A", "B"],
-      sum_entries(parse_term("type T = ^^fold(A) + B in ?")),
-    )
-  ),
-  test_case("folded ctor-ap head is a variant", `Quick, () =>
-    check(
-      list(string),
-      "entries",
-      ["A(_)", "B"],
-      sum_entries(parse_term("type T = ^^fold(A)(Int) + B in ?")),
-    )
-  ),
   no_static_errors(
     "folded ctor is bound and typechecks",
     "type T = ^^fold(A) + B in (A : T)",
@@ -528,14 +498,6 @@ let folded_ctor_tests = [
   no_static_errors(
     "folded ctor-ap head typechecks",
     "type T = ^^fold(A)(Int) + B in (A(1) : T)",
-  ),
-  test_case("folded whole ctor application is a variant", `Quick, () =>
-    check(
-      list(string),
-      "entries",
-      ["A(_)", "B"],
-      sum_entries(parse_term("type T = ^^fold(A(Int)) + B in ?")),
-    )
   ),
   no_static_errors(
     "folded whole ctor application typechecks",
@@ -754,6 +716,68 @@ let projected_syntax = [
   ),
 ];
 
+/* The two spellings of a child, with any parentheses needed in the bare one. */
+let folded_children = {
+  open QCheck.Gen;
+  open MenhirParser.AST;
+  let child = (~group=false, before, gen, after) => {
+    let* s = gen;
+    let+ n = int_range(1, 3);
+    let fold = s => "^^fold(" ++ s ++ ")";
+    let bare = group ? "(" ++ s ++ ")" : s;
+    let put = s => before ++ s ++ after;
+    (put(bare), put(Fn.apply_n_times(~n, fold, s)));
+  };
+  let var = gen_ident(~minimal_idents=false);
+  let label =
+    oneof([
+      var,
+      map(Token.label_quote, var),
+      oneof_array(Test_PrintReadsBack.OfForms.atoms(Label)),
+    ]);
+  let ctor =
+    bool >>= (minimal_idents => gen_constructor_ident(~minimal_idents));
+  let number = map(Int.to_string, nat_small);
+  let decimal = map2((a, b) => a ++ "." ++ b, number, number);
+  let op = oneof_list([" + ", " - ", " * "]);
+  let bin = map3((a, op, b) => a ++ op ++ b, number, op, number);
+  oneof([
+    child("type T = ", ctor, " + B in ?"),
+    child("type T = ", ctor, "(Int) + B in ?"),
+    child("type T = ", map(c => c ++ "(Int)", ctor), " + B in ?"),
+    child("case 0 | -", oneof([number, decimal]), " => 1 | _ => 0 end"),
+    child("t.", label, ""),
+    child("(", label, " = 1, y = 2)"),
+    child("let (", label, " = x) = t in x"),
+    child("type T = (", label, " = Int) in ?"),
+    child("type T = U..", label, " in ?"),
+    child("theorem ", var, " = true in 1"),
+    child("module ", map(x => "M(" ++ x ++ ")", var), " = {} in M"),
+    child("module ", map(m => m ++ " : S", ctor), " = {} in 1"),
+    child("of_jdmt ", bin, " * 3 end", ~group=true),
+  ]);
+};
+
+/* Folding a child leaves the program unchanged, both here and on reading
+   the printed pieces or their text back. */
+let folding_preserves_reading = ((bare, folded)) => {
+  let same = Test_Printed.Law.same_reading(parse_term(bare));
+  let e = parse_term(folded);
+  let seg = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+  same(e)
+  && same(MakeTerm.go(seg).term)
+  && same(parse_term(EditingPrelude.print_seg(seg)));
+};
+
+let fold_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=300,
+    "folded children read like bare children before and after printing",
+    QCheck.make(~print=snd, folded_children),
+    folding_preserves_reading,
+  );
+
 let tests = (
   "MakeTerm.FormCoverage",
   [form_coverage_test]
@@ -761,5 +785,6 @@ let tests = (
   @ folded_neg_literal_tests
   @ folded_label_tests
   @ drv_ap_empty_tests
-  @ projected_syntax,
+  @ projected_syntax
+  @ fold_law,
 );
