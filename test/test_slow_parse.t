@@ -36,3 +36,10 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+Only code loses its trailing spaces. Compare bytes to make the spaces before
+newlines in a quoted label, a string and a comment visible to the test.
+
+  $ printf '(` \n`, " \n") # a \nb #\n' >tokens
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js format tokens >formatted
+  $ cmp tokens formatted

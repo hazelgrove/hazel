@@ -32,17 +32,10 @@ let run_hazel = path => {
   print_endline(Print.print(~ctx, evaluated));
 };
 
-/* Code indentation is recomputed by the pretty printer; a multiline
-   comment's continuation rows keep their place relative to its `#`. */
-let strip_leading_whitespace = (s: string): string => {
-  let lines =
-    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
-  let stripped = List.map(~f=String.rstrip, lines);
-  String.concat(~sep="\n", stripped);
-};
-
 let format_hazel = (implicit_hole: string, width, path) => {
-  let program = read_input(path) |> strip_leading_whitespace;
+  /* Layout discards code spacing. Trimming physical line ends here
+     would also discard data inside multiline tokens. */
+  let program = read_input(path) |> Haz3lcore.Token.trim_leading_code_whitespace;
   /* Parse to a zipper (not just a segment) so we recover manual refractors
      produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
      The refractors are then passed to Printer.of_segment so they round-trip
