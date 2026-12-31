@@ -310,7 +310,9 @@ let reject_textarea_input = (id, rendered) => {
       when String.equal(key, Id.cls(id)) =>
     area##.value := value;
     set_selection(area, start, finish, direction);
-  | _ => area##.value := Js.string(rendered)
+  | Some((TextAreaFocus(_), _))
+  | Some((EditorFocus, _))
+  | None => area##.value := Js.string(rendered)
   };
   kept_textarea := Some(textarea_snapshot(area));
 };
