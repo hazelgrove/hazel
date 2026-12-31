@@ -489,7 +489,10 @@ let removed_cursor =
         | Derivation(_)
         | Theorem(_) => fail("expected code")
         }
-      | _ => fail("expected exercises")
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => fail("expected exercises")
       };
     check(bool, "mutants to delete", true, count > 0);
     let rec delete = (page, i) =>
