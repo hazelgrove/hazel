@@ -6,7 +6,7 @@ open Haz3lcore;
 open Poly;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type open_box =
     | AxiomsOpen(AxiomsBox.Model.t)
     | RewritesOpen({
@@ -16,17 +16,13 @@ module Model = {
       })
     | NoneOpen;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type assumptions = list(AssumptionBox.Model.t);
-
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     next_steps: Calc.saved(EvaluatorStep.status),
     refls: Calc.saved(list(Exp.t)),
     selected_id: Calc.saved(option(Id.t)),
     selected_exp: Calc.saved(option(Exp.t)),
     full_exp: Calc.saved(Exp.t),
-    assumptions: Calc.saved(option(assumptions)),
     open_box,
     cached_env: Calc.saved(Environment.t(Exp.t)) // TODO[Matt]: remove this later, just to get env into view for now.
   };
@@ -37,11 +33,10 @@ module Model = {
     selected_id: Calc.Pending,
     selected_exp: Calc.Pending,
     full_exp: Calc.Pending,
-    assumptions: Calc.Pending,
     open_box: NoneOpen,
     cached_env: Calc.Pending,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = unit;
 
   let persist = (_: t): persistent => ();
@@ -52,7 +47,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleAxioms
     | ProposeRewrite
@@ -94,7 +89,7 @@ module Update = {
         open_box,
       }
       |> Updated.return_quiet(~recalculate=true, ~logged=true);
-    | (RewriteEditorAction(action), RewritesOpen({editor, _} as r)) =>
+    | (RewriteEditorAction(action), RewritesOpen({ editor, _ } as r)) =>
       let* new_editor = CodeEditable.Update.update(~settings, action, editor);
       Model.{
         ...model,
@@ -136,7 +131,6 @@ module Update = {
         {
           next_steps: _,
           refls,
-          assumptions,
           selected_exp,
           full_exp: _,
           selected_id,
@@ -177,30 +171,6 @@ module Update = {
         let* exp' = ProofHacks.find_exp_id(id, exp);
         Some(exp');
       };
-    let assumptions =
-      assumptions
-      |> {
-        let.calc _exp = selected_exp
-        and.calc ctx = ctx;
-        let proof_ctx =
-          ctx
-          |> SemanticCtx.get_env
-          |> Environment.to_list
-          |> List.filter_map(~f=((name, exp)) =>
-               switch (Exp.term_of(exp)) {
-               | Grammar.ProofObject(e) => Some((name, e))
-               | _ => None
-               }
-             )
-          |> List.fold_left(
-               ~f=(acc, (name, exp)) => ProofCtx.add_exp(name, exp, acc),
-               ~init=Axioms.v,
-             )
-          |> List.map(~f=ctx_entry =>
-               AssumptionBox.Model.{ctx_entry: ctx_entry}
-             );
-        Some(proof_ctx);
-      };
     let refls =
       refls
       |> {
@@ -226,7 +196,7 @@ module Update = {
       };
     let open_box =
       switch (open_box) {
-      | RewritesOpen({editor, cached_exp, cached_result}) =>
+      | RewritesOpen({ editor, cached_exp, cached_result }) =>
         // Calculate syntax, holes, types, etc for the editor
         let editor =
           CodeEditable.Update.calculate(
@@ -234,8 +204,8 @@ module Update = {
             ~is_edited=true,
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
-            ~stitch=x => x,
-            ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+            ~stitch=Fn.id,
+            ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
             editor,
           );
         // Extract an exp from the editor
@@ -272,7 +242,6 @@ module Update = {
     {
       next_steps: new_next_steps |> Calc.save,
       refls: refls |> Calc.save,
-      assumptions: assumptions |> Calc.save,
       full_exp: exp |> Calc.save,
       selected_exp: selected_exp |> Calc.save,
       selected_id: selected_id |> Calc.save,
@@ -286,7 +255,7 @@ module Selection = {
   open Cursor;
   // Selection handles focus
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | RewriteEditor(CodeEditable.Selection.t)
     | AxiomBoxSelection(AxiomsBox.Selection.t);
@@ -294,7 +263,7 @@ module Selection = {
   let get_cursor_info =
       (~inject, ~selection: t, model: Model.t): cursor(Update.t) => {
     switch (selection, model.open_box) {
-    | (RewriteEditor(selection), RewritesOpen({editor, _})) =>
+    | (RewriteEditor(selection), RewritesOpen({ editor, _ })) =>
       let+ ci =
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(Update.RewriteEditorAction(a)),
@@ -324,12 +293,12 @@ module View = {
     | Refl(int);
 
   let get_segment_bounds = (~measured: Measured.t, segment: Segment.t) => {
-    let* first_piece = ListUtil.hd_opt(segment);
-    let Point.{row: start_y, col: start_x} =
+    let* first_piece = List.hd(segment);
+    let Point.{ row: start_y, col: start_x } =
       Measured.find_p(~msg="get_segment_bounds", first_piece, measured)
       |> (m => m.origin);
-    let* last_piece = ListUtil.last_opt(segment);
-    let Point.{row: end_y, col: end_x} =
+    let* last_piece = List.last(segment);
+    let Point.{ row: end_y, col: end_x } =
       Measured.find_p(~msg="get_segment_bounds", last_piece, measured)
       |> (m => m.last);
     let rec get_left = (current_left: int, row: int, final_row: int) =>
@@ -384,8 +353,10 @@ module View = {
         Node.div(
           ~attrs=[
             Attr.classes(["proof-button"]),
-            Attr.on_pointerdown(_ => Virtual_dom.Vdom.Effect.Stop_propagation),
-            Attr.on_click(_ =>
+            Attr.on_pointerdown_js_of_ocaml(_ =>
+              Virtual_dom.Vdom.Effect.Stop_propagation
+            ),
+            Attr.on_click_js_of_ocaml(_ =>
               Ui_effect.Many([
                 callback,
                 Virtual_dom.Vdom.Effect.Stop_propagation,
@@ -397,10 +368,8 @@ module View = {
       };
 
       let show_step_button =
-        switch (
-          model.selected_exp |> Calc.get_saved_exc(~print="Selected Exp")
-        ) {
-        | Some(selected_exp) =>
+        switch (model.selected_id |> Calc.get_saved_exc(~print="Selected Id")) {
+        | Some(selected_id) =>
           List.findi(
             model.next_steps
             |> Calc.get_saved_exc(~print="next_steps")
@@ -411,7 +380,7 @@ module View = {
             )
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id),
             ~f=(_, x) =>
-            x == (selected_exp |> Exp.rep_id)
+            Id.equal(selected_id, x)
           )
           |> Option.map(~f=fst)
         | None => None
@@ -514,7 +483,7 @@ module View = {
             DecUtil.position(
               ~width=right - left,
               ~height=bottom - top,
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               Point.{
                 col: left,
                 row: top,
@@ -525,7 +494,7 @@ module View = {
             Node.div(
               ~attrs=[
                 Attr.class_("proof-context-box"),
-                Attr.on_pointerdown(_ =>
+                Attr.on_pointerdown_js_of_ocaml(_ =>
                   Virtual_dom.Vdom.Effect.Stop_propagation
                 ),
               ],
@@ -556,25 +525,26 @@ module View = {
                           |> Calc.get_saved_exc(~print="full_exp not cached"),
                         ~selected_exp=
                           model.selected_exp
-                          |> Calc.get_saved_exc(~print="Selected Exp")
-                          |> Option.value(~default=EmptyHole |> Exp.fresh, _),
+                          |> Calc.get_saved_exc(~print="Selected Exp"),
                         m,
                       ),
                     ),
                   ]
-                | RewritesOpen({editor, cached_exp, cached_result}) =>
+                | RewritesOpen({ editor, cached_exp, cached_result }) =>
                   let unboxed_cached_exp =
                     Calc.get_saved_exc(
                       ~print="cached exp not calculated",
                       cached_exp,
                     );
+                  let selected_exp =
+                    Calc.get_saved_exc(
+                      ~print="selected exp not calculated",
+                      model.selected_exp,
+                    );
                   let unboxed_selected_exp =
                     Option.value(
                       ~default=EmptyHole |> Exp.fresh,
-                      Calc.get_saved_exc(
-                        ~print="selected exp not calculated",
-                        model.selected_exp,
-                      ),
+                      selected_exp,
                     );
                   [
                     // one element list with a div
@@ -601,6 +571,7 @@ module View = {
                           [
                             CodeEditable.View.view(
                               ~globals,
+                              ~shown=false,
                               ~signal=
                                 fun
                                 | MakeActive =>
@@ -617,6 +588,7 @@ module View = {
                                     | _ => None
                                     },
                                 }),
+                              ~lines=false,
                               ~dynamics=Dynamics.Map.empty,
                               editor,
                             ),
@@ -627,29 +599,36 @@ module View = {
                         switch (cached_result) {
                         | Some(true) => [
                             Node.text("Valid"),
-                            Widgets.button(
-                              ~clss=["proof-button"],
-                              Node.text("Replace"),
-                              ~tooltip="replace",
-                              _ =>
-                              signal(
-                                AddAlgebriteStep(
-                                  ProofHacks.exp_idx(
-                                    unboxed_selected_exp,
-                                    model.full_exp
-                                    |> Calc.get_saved_exc(~print="full_exp"),
-                                  ),
-                                  unboxed_selected_exp,
-                                  unboxed_cached_exp
-                                  |> Substitution.in_exp(
-                                       model.cached_env
-                                       |> Calc.get_saved_exc(
-                                            ~print="env not cached",
-                                          ),
-                                     ),
-                                ),
-                              )
-                            ),
+                            ...switch (selected_exp) {
+                               | None => []
+                               | Some(selected_exp) => [
+                                   Widgets.button(
+                                     ~clss=["proof-button"],
+                                     Node.text("Replace"),
+                                     ~tooltip="replace",
+                                     _ =>
+                                     signal(
+                                       AddAlgebriteStep(
+                                         ProofHacks.exp_idx(
+                                           selected_exp,
+                                           model.full_exp
+                                           |> Calc.get_saved_exc(
+                                                ~print="full_exp",
+                                              ),
+                                         ),
+                                         selected_exp,
+                                         unboxed_cached_exp
+                                         |> Substitution.in_exp(
+                                              model.cached_env
+                                              |> Calc.get_saved_exc(
+                                                   ~print="env not cached",
+                                                 ),
+                                            ),
+                                       ),
+                                     )
+                                   ),
+                                 ]
+                               },
                           ]
                         | Some(false) => [Node.text("Invalid")]
                         | None => [
@@ -704,10 +683,7 @@ module View = {
     let button_back =
       Widgets.button_d(
         Icons.undo,
-        switch (undo) {
-        | Some(u) => u
-        | None => Ui_effect.Ignore
-        },
+        Option.value(undo, ~default=Ui_effect.Ignore),
         ~disabled=Option.is_none(undo),
         ~tooltip="Step Backwards",
       );

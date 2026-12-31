@@ -10,21 +10,7 @@ open Language;
    - Rendered (default): types and terms are pretty-printed via CodeViewable.
    - Raw: every field is dumped via its derived `show`. */
 
-let code_settings: Haz3lcore.ExpToSegment.Settings.t = {
-  secondary: AutoFormat,
-  parenthesization: Defensive,
-  label_format: QuoteWhenNecessary,
-  inline: true,
-  fold_case_clauses: false,
-  fold_fn_bodies: `NoFold,
-  hide_fixpoints: false,
-  show_ascriptions: true,
-  show_filters: false,
-  show_unknown_as_hole: true,
-  use_literal_lexemes: false,
-  hole_tiles: false,
-  project_tables: false,
-};
+let code_settings = CodeViewable.code_view_settings;
 
 /* Same as code_settings but lets the pretty-printer break across lines for
    terms/types that naturally span multiple lines (let/case bodies, large
@@ -35,13 +21,19 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
   inline: false,
 };
 
-/* Pretty-print a type to the text the rendered view displays, with empty
+/* Copy the type as syntax without display tags, with empty
    (convex) holes shown explicitly as `?`. Used by the ctx/co_ctx copy text,
-   which has no single pasteable segment to round-trip. */
+   which has no single pasteable segment to round-trip, so a cut type has `?`
+   too (CutTypes). */
 let typ_to_text = (~settings, typ: Typ.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
-    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ),
+    Haz3lcore.TypToSegment.typ_to_segment(
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~settings,
+      typ,
+    )
+    |> Haz3lcore.CutTypes.to_copy,
   );
 
 /* Copy a rendered term/type the way the editor does: the printed text shows
@@ -49,6 +41,7 @@ let typ_to_text = (~settings, typ: Typ.t): string =>
    text so pasting back into Hazel restores the real (implicit) holes, while
    pasting into a plain text editor yields the `?` text. */
 let copy_segment = (segment: Haz3lcore.Segment.t): Effect.t(unit) => {
+  let segment = Haz3lcore.CutTypes.to_copy(segment);
   let str = Haz3lcore.Printer.of_segment(~holes="?", segment);
   Effect.Many([
     Effect.of_sync_fun(
@@ -66,7 +59,7 @@ let copy_button = (on_copy: unit => Effect.t(unit)): Node.t =>
     ~attrs=[
       clss(["debug-copy-button"]),
       Attr.title("Copy to clipboard"),
-      Attr.on_click(_ => on_copy()),
+      Attr.on_click_js_of_ocaml(_ => on_copy()),
     ],
     [text({|⧉|})],
   );
@@ -80,10 +73,10 @@ let label_row =
       label: string,
     )
     : Node.t =>
-  div(
-    ~attrs=[clss(["debug-field-label"])],
+  div_c(
+    "debug-field-label",
     chevron
-    @ [span(~attrs=[clss(["debug-field-name"])], [text(label)])]
+    @ [span_c("debug-field-name", [text(label)])]
     @ (
       switch (copy) {
       | None => []
@@ -105,15 +98,12 @@ let section =
     div(
       ~attrs=[
         clss(["debug-section-title"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           globals.inject_global(Set(Sidebar(ToggleDebugExpanded(title))))
         ),
       ],
       [
-        span(
-          ~attrs=[clss(["debug-section-chevron"])],
-          [text(collapsed ? {|▸|} : {|▾|})],
-        ),
+        span_c("debug-section-chevron", [text(collapsed ? {|▸|} : {|▾|})]),
         text(title),
       ],
     );
@@ -127,17 +117,14 @@ let field_node =
       body: Node.t,
     )
     : Node.t =>
-  div(
-    ~attrs=[clss(["debug-field"])],
-    [
-      label_row(~copy, label),
-      div(~attrs=[clss(["debug-field-value"])], [body]),
-    ],
+  div_c(
+    "debug-field",
+    [label_row(~copy, label), div_c("debug-field-value", [body])],
   );
 
 let field_str = (label: string, body: string): Node.t =>
-  div(
-    ~attrs=[clss(["debug-field"])],
+  div_c(
+    "debug-field",
     [
       label_row(~copy=Some(() => Util.JsUtil.write_clipboard(body)), label),
       pre(~attrs=[clss(["debug-field-value", "raw"])], [text(body)]),
@@ -162,29 +149,44 @@ let field_collapsible =
     span(
       ~attrs=[
         clss(["debug-field-chevron"]),
-        Attr.on_click(_ =>
+        Attr.on_click_js_of_ocaml(_ =>
           globals.inject_global(Set(Sidebar(ToggleDebugExpanded(label))))
         ),
       ],
       [text(collapsed ? {|▸|} : {|▾|})],
     );
-  div(
-    ~attrs=[clss(["debug-field"])],
+  div_c(
+    "debug-field",
     [label_row(~chevron=[chevron], ~copy=Some(copy), label)]
     @ (collapsed ? [] : [body()]),
   );
 };
 
-let field_typ = (~globals, ~raw, label: string, typ: Typ.t): Node.t =>
+let field_typ =
+    (~globals, ~raw, ~ctx, ~together=?, label: string, typ: Typ.t): Node.t =>
   if (raw) {
-    field_str(label, Typ.show(typ));
+    field_str(label, Typ.show(Typ.cut_to_show(typ)));
   } else {
-    let seg =
-      Haz3lcore.TypToSegment.typ_to_segment(~settings=code_settings_ml, typ);
     field_node(
-      ~copy=Some(() => copy_segment(seg)),
+      ~copy=
+        Some(
+          () =>
+            copy_segment(
+              Haz3lcore.TypToSegment.typ_to_segment(
+                ~ctx,
+                ~settings=code_settings_ml,
+                typ,
+              ),
+            ),
+        ),
       label,
-      CodeViewable.view_segment(~globals, seg),
+      CodeViewable.view_linked_typ(
+        ~globals,
+        ~ctx,
+        ~together?,
+        ~settings=code_settings_ml,
+        typ,
+      ),
     );
   };
 
@@ -197,6 +199,7 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
           ? Util.JsUtil.write_clipboard(Any.show(any))
           : copy_segment(
               Haz3lcore.ExpToSegment.any_to_segment(
+                ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
                 ~settings=code_settings_ml,
                 any,
               ),
@@ -208,8 +211,8 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
               ~attrs=[clss(["debug-field-value", "raw"])],
               [text(Any.show(any))],
             )
-          : div(
-              ~attrs=[clss(["debug-field-value"])],
+          : div_c(
+              "debug-field-value",
               [
                 CodeViewable.view_any(
                   ~globals,
@@ -223,93 +226,105 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
 
 let id_str = (id: Id.t): string => Id.to_string(id);
 
-let typ_node = (~globals, typ: Typ.t): Node.t =>
-  CodeViewable.view_typ(~globals, ~settings=code_settings, typ);
-
 let ctx_row = (label: Node.t, body: option(Node.t)): Node.t =>
-  div(
-    ~attrs=[clss(["debug-ctx-row"])],
-    [div(~attrs=[clss(["debug-ctx-name"])], [label])]
+  div_c(
+    "debug-ctx-row",
+    [div_c("debug-ctx-name", [label])]
     @ (
       switch (body) {
       | None => []
-      | Some(b) => [div(~attrs=[clss(["debug-ctx-body"])], [b])]
+      | Some(b) => [div_c("debug-ctx-body", [b])]
       }
     ),
   );
 
-let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
+let ctx_entry_node = (~globals, ~ctx, entry: Ctx.entry): Node.t => {
+  let typ_node = CodeViewable.view_linked_typ(~globals, ~ctx);
   switch (entry) {
-  | VarEntry({name, typ, _}) =>
-    ctx_row(text(name ++ " :"), Some(typ_node(~globals, typ)))
-  | ConstructorEntry({name, typ, _}) =>
-    ctx_row(text("ctor " ++ name ++ " :"), Some(typ_node(~globals, typ)))
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | VarEntry({ name, typ, _ }) =>
+    ctx_row(text(TyVar.written(name) ++ " :"), Some(typ_node(typ)))
+  | ConstructorEntry({ name, typ, _ }) =>
     ctx_row(
-      text("type " ++ TyVar.show(name) ++ " ="),
-      Some(typ_node(~globals, ty)),
+      text("ctor " ++ TyVar.written(name) ++ " :"),
+      Some(typ_node(~of_constructor=true, typ)),
     )
-  | TVarEntry({name, kind: Abstract, _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
+    ctx_row(text("type " ++ TyVar.show(name) ++ " ="), Some(typ_node(ty)))
+  | TVarEntry({ name, kind: Abstract, _ }) =>
     ctx_row(text("type " ++ TyVar.show(name)), None)
+  | TVarEntry({ name, kind: Called(called), _ }) =>
+    ctx_row(
+      text("type " ++ TyVar.show(name) ++ ", called " ++ called),
+      None,
+    )
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
+  | TheoremEntry({ name, _ }) => ctx_row(text("theorem " ++ name), None)
   };
+};
 
 let ctx_view_rendered = (~globals, ctx: Ctx.t): Node.t =>
   switch (ctx.entries) {
-  | [] => div(~attrs=[clss(["debug-ctx-empty"])], [text("(empty)")])
+  | [] => div_c("debug-ctx-empty", [text("(empty)")])
   | entries =>
-    div(
-      ~attrs=[clss(["debug-ctx"])],
-      List.map(~f=ctx_entry_node(~globals), entries),
-    )
+    div_c("debug-ctx", List.map(~f=ctx_entry_node(~globals, ~ctx), entries))
   };
 
 let co_ctx_entry_node =
-    (~globals, name: Var.t, entries: list(CoCtx.entry)): Node.t => {
+    (~globals, ~ctx, name: Var.t, entries: list(CoCtx.entry)): Node.t => {
   let uses =
     List.map(
       ~f=
         (e: CoCtx.entry) =>
-          div(
-            ~attrs=[clss(["debug-coctx-use"])],
-            [text(": "), typ_node(~globals, e.expected_ty)],
+          div_c(
+            "debug-coctx-use",
+            [
+              text(": "),
+              CodeViewable.view_linked_typ(~globals, ~ctx, e.expected_ty),
+            ],
           ),
       entries,
     );
-  div(
-    ~attrs=[clss(["debug-coctx-var"])],
-    [div(~attrs=[clss(["debug-ctx-name"])], [text(name)])] @ uses,
+  div_c(
+    "debug-coctx-var",
+    [div_c("debug-ctx-name", [text(name)])] @ uses,
   );
 };
 
-let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
+let co_ctx_view_rendered = (~globals, ~ctx, co_ctx: CoCtx.t): Node.t =>
   switch (co_ctx) {
-  | [] => div(~attrs=[clss(["debug-ctx-empty"])], [text("(empty)")])
+  | [] => div_c("debug-ctx-empty", [text("(empty)")])
   | _ =>
-    div(
-      ~attrs=[clss(["debug-coctx"])],
+    div_c(
+      "debug-coctx",
       List.map(
-        ~f=((name, entries)) => co_ctx_entry_node(~globals, name, entries),
+        ~f=
+          ((name, entries)) =>
+            co_ctx_entry_node(~globals, ~ctx, name, entries),
         co_ctx,
       ),
     )
   };
 
-/* Text analogs of the rendered ctx/co_ctx layouts, so the copy button matches
-   what's displayed in rendered mode (raw mode copies `show`). */
+/* Copy the ctx/co_ctx layout as syntax (raw mode copies `show`). */
 let ctx_entry_text = (entry: Ctx.entry): string =>
   switch (entry) {
-  | VarEntry({name, typ, _}) =>
-    name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
-  | ConstructorEntry({name, typ, _}) =>
-    "ctor " ++ name ++ " : " ++ typ_to_text(~settings=code_settings, typ)
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | VarEntry({ name, typ, _ }) =>
+    TyVar.written(name) ++ " : " ++ typ_to_text(~settings=code_settings, typ)
+  | ConstructorEntry({ name, typ, _ }) =>
+    "ctor "
+    ++ TyVar.written(name)
+    ++ " : "
+    ++ typ_to_text(~settings=code_settings, typ)
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     "type "
     ++ TyVar.show(name)
     ++ " = "
     ++ typ_to_text(~settings=code_settings, ty)
-  | TVarEntry({name, kind: Abstract, _}) => "type " ++ TyVar.show(name)
+  | TVarEntry({ name, kind: Abstract, _ }) => "type " ++ TyVar.show(name)
+  | TVarEntry({ name, kind: Called(called), _ }) =>
+    "type " ++ TyVar.show(name) ++ ", called " ++ called
   | LivelitEntry(_) => "livelit"
+  | TheoremEntry({ name, _ }) => "theorem " ++ name
   };
 
 let ctx_to_text = (ctx: Ctx.t): string =>
@@ -356,14 +371,12 @@ let field_ctx = (~globals, ~raw, label: string, ctx: Ctx.t): Node.t =>
               ~attrs=[clss(["debug-field-value", "raw"])],
               [text(Ctx.show(ctx))],
             )
-          : div(
-              ~attrs=[clss(["debug-field-value"])],
-              [ctx_view_rendered(~globals, ctx)],
-            ),
+          : div_c("debug-field-value", [ctx_view_rendered(~globals, ctx)]),
     label,
   );
 
-let field_co_ctx = (~globals, ~raw, label: string, co_ctx: CoCtx.t): Node.t =>
+let field_co_ctx =
+    (~globals, ~raw, ~ctx, label: string, co_ctx: CoCtx.t): Node.t =>
   field_collapsible(
     ~globals,
     ~copy=
@@ -378,9 +391,9 @@ let field_co_ctx = (~globals, ~raw, label: string, co_ctx: CoCtx.t): Node.t =>
               ~attrs=[clss(["debug-field-value", "raw"])],
               [text(CoCtx.show(co_ctx))],
             )
-          : div(
-              ~attrs=[clss(["debug-field-value"])],
-              [co_ctx_view_rendered(~globals, co_ctx)],
+          : div_c(
+              "debug-field-value",
+              [co_ctx_view_rendered(~globals, ~ctx, co_ctx)],
             ),
     label,
   );
@@ -416,9 +429,9 @@ let warnings_str = (warnings: list(Warning.list_item)): string =>
 let label_inference_str = (li: option(Info.label_inference(_))): string =>
   switch (li) {
   | None => "None"
-  | Some(SingletonLabelInference({label, _})) =>
+  | Some(SingletonLabelInference({ label, _ })) =>
     "SingletonLabelInference(" ++ label ++ ")"
-  | Some(MultiLabelInference({reordered, introduced_labels})) =>
+  | Some(MultiLabelInference({ reordered, introduced_labels, matched: _ })) =>
     sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,
@@ -427,63 +440,80 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
   };
 
 let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
-  section(~globals, "InfoExp", () =>
-    [
-      field_str("id", id_str(Exp.rep_id(info.user_term))),
-      field_str("cls", Cls.show(info.cls)),
-      field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Exp(info.user_term)),
-      field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
-      field_typ(~globals, ~raw, "ana", info.ana),
-      field_typ(~globals, ~raw, "syn_ty", info.syn_ty),
-      field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
-      field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
-      field_ctx(~globals, ~raw, "ctx", info.ctx),
-      field_co_ctx(~globals, ~raw, "co_ctx", info.co_ctx),
-      field_str(
-        "label_inference",
-        label_inference_str(info.label_inference),
-      ),
-      field_str(
-        "inferred_label",
-        Option.value(info.inferred_label, ~default="None"),
-      ),
-      field_str("label_sort", string_of_bool(info.label_sort)),
-      field_str(
-        "dot_labels",
-        "[" ++ String.concat(~sep=", ", info.dot_labels) ++ "]",
-      ),
-    ]
+  section(
+    ~globals,
+    "InfoExp",
+    () => {
+      let typ =
+        field_typ(
+          ~globals,
+          ~raw,
+          ~ctx=info.typ_ctx,
+          ~together=[info.syn_ty, info.ana, info.elab_syn_ty],
+        );
+
+      [
+        field_str("id", id_str(Exp.rep_id(info.user_term))),
+        field_str("cls", Cls.show(info.cls)),
+        field_str("ancestors", ancestors_str(info.ancestors)),
+        field_any(~globals, ~raw, "user_term", Exp(info.user_term)),
+        field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
+        typ("ana", info.ana),
+        typ("syn_ty", info.syn_ty),
+        typ("elab_syn_ty", info.elab_syn_ty),
+        field_str("marks", marks_str(info.marks)),
+        field_str("warnings", warnings_str(info.warnings)),
+        field_ctx(~globals, ~raw, "ctx", info.ctx),
+        field_co_ctx(~globals, ~raw, ~ctx=info.ctx, "co_ctx", info.co_ctx),
+        field_str(
+          "label_inference",
+          label_inference_str(info.label_inference),
+        ),
+        field_str(
+          "inferred_label",
+          Option.value(info.inferred_label, ~default="None"),
+        ),
+      ];
+    },
   );
 
 let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
-  section(~globals, "InfoPat", () =>
-    [
-      field_str("id", id_str(Pat.rep_id(info.user_term))),
-      field_str("cls", Cls.show(info.cls)),
-      field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Pat(info.user_term)),
-      field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
-      field_typ(~globals, ~raw, "ana", info.ana),
-      field_typ(~globals, ~raw, "syn_ty", info.syn_ty),
-      field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
-      field_typ(~globals, ~raw, "ty (post-fix)", info.ty),
-      field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
-      field_ctx(~globals, ~raw, "ctx", info.ctx),
-      field_co_ctx(~globals, ~raw, "co_ctx", info.co_ctx),
-      field_str("constraint_", Coverage.Constraint.show(info.constraint_)),
-      field_str(
-        "label_inference",
-        label_inference_str(info.label_inference),
-      ),
-      field_str(
-        "inferred_label",
-        Option.value(info.inferred_label, ~default="None"),
-      ),
-      field_str("label_sort", string_of_bool(info.label_sort)),
-    ]
+  section(
+    ~globals,
+    "InfoPat",
+    () => {
+      let typ =
+        field_typ(
+          ~globals,
+          ~raw,
+          ~ctx=info.ctx,
+          ~together=[info.syn_ty, info.ana, info.ty],
+        );
+
+      [
+        field_str("id", id_str(Pat.rep_id(info.user_term))),
+        field_str("cls", Cls.show(info.cls)),
+        field_str("ancestors", ancestors_str(info.ancestors)),
+        field_any(~globals, ~raw, "user_term", Pat(info.user_term)),
+        field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
+        typ("ana", info.ana),
+        typ("syn_ty", info.syn_ty),
+        typ("ty", info.ty),
+        field_str("marks", marks_str(info.marks)),
+        field_str("warnings", warnings_str(info.warnings)),
+        field_ctx(~globals, ~raw, "ctx", info.ctx),
+        field_co_ctx(~globals, ~raw, ~ctx=info.ctx, "co_ctx", info.co_ctx),
+        field_str("constraint_", Coverage.Constraint.show(info.constraint_)),
+        field_str(
+          "label_inference",
+          label_inference_str(info.label_inference),
+        ),
+        field_str(
+          "inferred_label",
+          Option.value(info.inferred_label, ~default="None"),
+        ),
+      ];
+    },
   );
 
 let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
@@ -492,10 +522,10 @@ let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>
       field_str("id", id_str(Typ.rep_id(info.user_term))),
       field_str("cls", Cls.show(info.cls)),
       field_str("ancestors", ancestors_str(info.ancestors)),
-      field_typ(~globals, ~raw, "user_term", info.user_term),
+      field_typ(~globals, ~raw, ~ctx=info.ctx, "user_term", info.user_term),
       field_str("expects", TypExpectation.show(info.expects)),
+      field_str("typ_kind", TypKind.to_string(info.typ_kind)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -508,7 +538,6 @@ let tpat_view = (~globals, ~raw, info: Info.tpat): list(Node.t) =>
       field_str("ancestors", ancestors_str(info.ancestors)),
       field_any(~globals, ~raw, "user_term", TPat(info.user_term)),
       field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
     ]
   );
@@ -538,6 +567,7 @@ let sig_view = (~globals, ~raw, s: Info.sig_): list(Node.t) =>
     [
       field_str("id", id_str(s.id)),
       field_str("cls", Cls.show(s.cls)),
+      field_str("marks", marks_str(s.marks)),
       field_str("sort", Sort.show(s.sort)),
       field_str("ancestors", ancestors_str(s.ancestors)),
       field_ctx(~globals, ~raw, "ctx", s.ctx),
@@ -549,9 +579,40 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
     [
       field_str("id", id_str(m.id)),
       field_str("cls", Cls.show(m.cls)),
+      field_str("marks", marks_str(m.marks)),
       field_str("sort", Sort.show(m.sort)),
       field_str("ancestors", ancestors_str(m.ancestors)),
       field_ctx(~globals, ~raw, "ctx", m.ctx),
+    ]
+  );
+
+let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
+  section(~globals, "InfoLabel", () =>
+    [
+      field_str("id", id_str(Label.rep_id(l.user_term))),
+      field_str("cls", Cls.show(l.cls)),
+      field_str("marks", marks_str(l.marks)),
+      field_str(
+        "dot_labels",
+        "[" ++ String.concat(~sep=", ", Lazy.force(l.dot_labels)) ++ "]",
+      ),
+      field_str(
+        "labels_to_apply",
+        "[" ++ String.concat(~sep=", ", Lazy.force(l.labels_to_apply)) ++ "]",
+      ),
+      field_str("ancestors", ancestors_str(l.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", l.ctx),
+    ]
+  );
+
+let hyp_view = (~globals, ~raw, h: Info.hyp): list(Node.t) =>
+  section(~globals, "InfoHyp", () =>
+    [
+      field_str("id", id_str(h.id)),
+      field_str("cls", Cls.show(h.cls)),
+      field_str("marks", marks_str(h.marks)),
+      field_str("ancestors", ancestors_str(h.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", h.ctx),
     ]
   );
 
@@ -567,6 +628,8 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoMod(m) => mod_view(~globals, ~raw, m)
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
+  | InfoLabel(l) => label_view(~globals, ~raw, l)
+  | InfoHyp(h) => hyp_view(~globals, ~raw, h)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   };
@@ -671,7 +734,7 @@ let measured_fields =
     (p: Haz3lcore.Piece.t, measured: Haz3lcore.Measured.t): list(Node.t) =>
   switch (Haz3lcore.Measured.find_by_id(Haz3lcore.Piece.id(p), measured)) {
   | None => [field_str("measurement", "(not measured)")]
-  | Some({origin, last}) => [
+  | Some({ origin, last }) => [
       field_str("origin", sprintf("row %d, col %d", origin.row, origin.col)),
       field_str("last", sprintf("row %d, col %d", last.row, last.col)),
     ]
@@ -728,17 +791,17 @@ let syntax_view = (~globals, ~cursor: Cursor.cursor(_)): list(Node.t) => {
 let toggle_bar = (~globals: Globals.t): Node.t => {
   let raw = globals.settings.sidebar.debug_show_raw;
   let on_click = _ => globals.inject_global(Set(Sidebar(ToggleDebugRaw)));
-  div(
-    ~attrs=[clss(["debug-toggle-bar"])],
+  div_c(
+    "debug-toggle-bar",
     [
-      div(
-        ~attrs=[clss(["debug-toggle-label"])],
+      div_c(
+        "debug-toggle-label",
         [text(raw ? "Showing raw internal structure" : "Showing rendered")],
       ),
       div(
         ~attrs=[
           clss(["debug-toggle-button"]),
-          Attr.on_click(on_click),
+          Attr.on_click_js_of_ocaml(on_click),
           Attr.title("Toggle between rendered code and raw `show` output"),
         ],
         [text(raw ? "Show rendered" : "Show raw")],
@@ -757,13 +820,10 @@ let view = (~globals: Globals.t, ~cursor: Cursor.cursor(_)): Node.t => {
   div(
     ~attrs=[Attr.id("debug-sidebar"), clss(["panel"])],
     [
-      div(
-        ~attrs=[clss(["panel-title-bar"])],
-        [text("Debug — Cursor Info")],
-      ),
+      div_c("panel-title-bar", [text("Debug — Cursor Info")]),
       toggle_bar(~globals),
-      div(
-        ~attrs=[clss(["panel-body"])],
+      div_c(
+        "panel-body",
         {
           let info_sections =
             switch (cursor.info) {
@@ -782,7 +842,8 @@ let view = (~globals: Globals.t, ~cursor: Cursor.cursor(_)): Node.t => {
           @ render_section((module EvaluationSection), ~globals)
           @ render_section((module StaticsSection), ~globals)
           @ render_section((module EditorSection), ~globals)
-          @ render_section((module FrameSection), ~globals);
+          @ render_section((module FrameSection), ~globals)
+          @ render_section((module LoadingSection), ~globals);
         },
       ),
     ],
