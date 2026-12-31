@@ -164,10 +164,57 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
        })
   };
 
+/* The body placeholder and the rendered explanation point to the same body. */
+let links_body = (body_id, d: ET.doc) => {
+  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
+  let paired =
+    List.filter_map(d.colorings, ~f=((piece, id)) =>
+      Id.equal(piece, slot) ? Some(id) : None
+    );
+  List.equal(Id.equal, paired, [body_id])
+  && Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), body_id);
+};
+
+/* A function link refers to the name that is in scope after in. */
+let links_function_name = (pat, d: ET.doc) =>
+  switch (SugaredLet.detect(Pat.unannotated(pat))) {
+  | None => true
+  | Some((head, _, _)) =>
+    Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), Pat.rep_id(head))
+  };
+
+/* Check the let at the same time as its per-program fingerprint. */
+let check_let_level = (info: Info.t, d: ET.doc) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Let(pat, _, body), _ }, _ }) =>
+    let form = Web.ExplainThisForm.show_form_id(d.form.id);
+    Alcotest.(check(bool))(
+      form ++ " links the body",
+      true,
+      links_body(Exp.rep_id(body), d),
+    );
+    if (Poly.equal(d.group.id, Web.ExplainThisForm.LetExp(ApFunc))) {
+      Alcotest.(check(bool))(
+        form ++ " binds only the function in the body",
+        true,
+        links_function_name(pat, d)
+        && String.is_substring(d.explanation, ~substring="The [*function*]")
+        && !
+             String.is_substring(
+               d.explanation,
+               ~substring="Any variables bound",
+             ),
+      );
+    };
+  | _ => ()
+  };
+
 let fingerprint_of_info = (info_map, info: Info.t): list(string) =>
   switch (swept_docs(info)) {
   | [] => ["(no group doc)"]
-  | ds => List.map(~f=render_doc(info_map), ds)
+  | ds =>
+    List.iter(ds, ~f=check_let_level(info));
+    List.map(~f=render_doc(info_map), ds);
   };
 
 let info_map_of = (src: string) =>
@@ -1158,8 +1205,7 @@ let signature_module_item =
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
    distinguishable from "not reachable at all". */
-/* Share the sweep across the checks, retaining the source info so the
-   expected body comes from the user's let, independently of its docs. */
+/* Share the sweep across the checks. */
 let corpus_docs =
   lazy(
     corpus
@@ -1167,7 +1213,7 @@ let corpus_docs =
          let info_map = statics(AtOnce.exp(src));
          Id.Map.data(info_map)
          |> List.concat_map(~f=info =>
-              List.map(swept_docs(info), ~f=d => (info_map, info, d))
+              List.map(swept_docs(info), ~f=d => (info_map, d))
             );
        })
   );
@@ -1175,7 +1221,7 @@ let corpus_docs =
 let over_corpus_docs =
     (f: (Id.Map.t(Info.t), ET.doc) => list('a)): list('a) =>
   Lazy.force(corpus_docs)
-  |> List.concat_map(~f=((info_map, _, d)) => f(info_map, d));
+  |> List.concat_map(~f=((info_map, d)) => f(info_map, d));
 
 let reached_groups = () =>
   over_corpus_docs((_info_map, d: ET.doc) =>
@@ -1501,25 +1547,6 @@ let literal_laws = {
     );
 };
 
-/* The body placeholder and the rendered explanation point to the same body. */
-let links_body = (body_id, d: ET.doc) => {
-  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
-  let paired =
-    List.filter_map(d.colorings, ~f=((piece, id)) =>
-      Id.equal(piece, slot) ? Some(id) : None
-    );
-  List.equal(Id.equal, paired, [body_id])
-  && Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), body_id);
-};
-
-/* A function link refers to the name that is in scope after in. */
-let links_function_name = (pat, d: ET.doc) =>
-  switch (SugaredLet.detect(Pat.unannotated(pat))) {
-  | None => true
-  | Some((head, _, _)) =>
-    Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), Pat.rep_id(head))
-  };
-
 /* Every specificity choice for a generated let must point to its body. */
 let all_levels_link_body = (e: Exp.t) => {
   let info = Id.Map.find_exn(statics(e), Exp.rep_id(e));
@@ -1584,48 +1611,6 @@ let header_case =
         true,
         all_levels_link_body(AtOnce.exp(src)),
       )
-    )
-  );
-
-let let_body_case =
-  Alcotest.test_case("every let form links the body", `Quick, () =>
-    Alcotest.(check(list(string)))(
-      "let forms that leave the body unlinked",
-      [],
-      List.filter_map(Lazy.force(corpus_docs), ~f=((info_map, info, d)) =>
-        switch (info) {
-        | Info.InfoExp({ user_term: { term: Let(_, _, body), _ }, _ })
-            when !links_body(Exp.rep_id(body), d) =>
-          Some(
-            Web.ExplainThisForm.show_form_id(d.form.id)
-            ++ " fails to link "
-            ++ canonical_id(info_map, Exp.rep_id(body)),
-          )
-        | _ => None
-        }
-      ),
-    )
-  );
-
-/* Only the function, not its parameters, reaches the body. */
-let function_let_scope_case =
-  Alcotest.test_case(
-    "function lets bind only the function in the body", `Quick, () =>
-    Alcotest.(check(list(string)))(
-      "ApFunc let forms that misdescribe the body's scope",
-      [],
-      over_corpus_docs((_, d: ET.doc) =>
-        Poly.equal(d.group.id, Web.ExplainThisForm.LetExp(ApFunc))
-        && (
-          String.is_substring(d.explanation, ~substring="Any variables bound")
-          || !
-               String.is_substring(
-                 d.explanation,
-                 ~substring="The [*function*]",
-               )
-        )
-          ? [d.explanation] : []
-      ),
     )
   );
 
@@ -3102,8 +3087,6 @@ let tests = (
     coverage_case,
     pairing_case,
     header_case,
-    let_body_case,
-    function_let_scope_case,
     ...body_law
        @ literal_laws
        @ form_integrity_cases
