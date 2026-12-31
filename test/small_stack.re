@@ -532,7 +532,10 @@ let page = () => {
       Id.Map.mem(all_targets, Exp.rep_id(e)),
     );
     switch (e.term) {
-    | Let(_, _, body) => last(body)
+    | Let(p, def, body) =>
+      check_true("probe_all targets the pattern", Id.Map.mem(all_targets, Pat.rep_id(p)));
+      check_true("probe_all targets the definition", Id.Map.mem(all_targets, Exp.rep_id(def)));
+      last(body)
     | _ => Exp.rep_id(e)
     };
   };
@@ -760,7 +763,7 @@ let programs =
     size: 1,
   });
 
-/* Closing a function substitutes through unused bindings and leaves the parameter bound. */
+/* The definition sees the captured value and the body sees the new binder, even after a long prefix. */
 let closes_under_lets = e => {
   let close = body => {
     let fn = F.Exp.fn(F.Pat.var("arg"), body, None, None);
@@ -768,12 +771,13 @@ let closes_under_lets = e => {
     fst(Evaluator.evaluate(~env=Builtins.env_init, term));
   };
   let tail = F.Exp.tuple([F.Exp.var("captured"), F.Exp.var("arg"), e]);
+  let shadow = def => F.Exp.let_(F.Pat.var("captured"), def, tail);
   let expected =
-    switch (close(tail).term) {
+    switch (close(shadow(F.Exp.int(7))).term) {
     | Fun(p, body, ty, name) => F.Exp.fn(p, in_function(body), ty, name)
     | _ => fail("expected a returned function")
     };
-  Equality.syntactic.exp(expected, close(in_function(tail)));
+  Equality.syntactic.exp(expected, close(in_function(shadow(F.Exp.var("captured")))));
 };
 
 /* Unused bindings preserve both the type at the end and the type of the program. */
@@ -794,7 +798,7 @@ let laws = (
     ~quick=1,
     ~count=10,
     ~parts=1,
-    "closing a function commutes with unused lets",
+    "a shadowing definition sees the captured value under unused lets",
     programs,
     closes_under_lets,
   )

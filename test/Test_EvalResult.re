@@ -644,7 +644,8 @@ let tests = (
             },
           );
         let too_deep = "This program is nested too deeply to be checked";
-        let model = calculate(checked("one"), Web.EvalResult.Model.init);
+        let first = checked("one");
+        let model = calculate(first, Web.EvalResult.Model.init);
         shows("a program that can be checked", "pending", model);
         check(int, "asked for its result", 1, asked^);
         let model = calculate(Haz3lcore.CachedStatics.too_deep, model);
@@ -657,10 +658,17 @@ let tests = (
               state: EvaluatorState.empty,
             },
           );
+        let batch: IncrEval.outbox(EvaluatorState.t) = {
+          ...IncrEval.empty_outbox,
+          current: Some({id: Exp.rep_id(first.term), state: EvaluatorState.empty}),
+        };
+        let model = update(StartStreamingEval, model);
+        shows("after a late start", too_deep, model);
+        let model = update(MergeStreamingEval(batch), model);
+        check(bool, "no late batch", true,
+          Option.is_none(Util.Calc.get_saved(None, model.streaming_outbox)));
         let model =
           model
-          |> update(StartStreamingEval)
-          |> update(MergeStreamingEval(IncrEval.empty_outbox))
           |> update(UpdateResult(answer))
           |> calculate(Haz3lcore.CachedStatics.too_deep);
         shows("after late messages for another program", too_deep, model);
