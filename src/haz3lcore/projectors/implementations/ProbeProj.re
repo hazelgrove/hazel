@@ -1359,9 +1359,13 @@ let sample_context_sections =
   (has_env, has_call, nodes);
 };
 
+/* Capturing a sticky preview makes it live and can move it immediately.
+ * Measure and position against the drawer, which stays put during capture. */
+let rich_drawer_class = "rich-drawer";
+
 /* Where an open sample menu floats: below the sample chip, or at the
  * right-click point on a rich view standing in for the chips (offset from
- * its top-left, see rich_sample_view). */
+ * the drawer’s top-left, see rich_sample_view). */
 type menu_float =
   | BelowChip
   | AtPointer(float, float);
@@ -1405,9 +1409,9 @@ let sample_context_menu =
       float_attrs(~anchor="sample", ~edge=Some("bottom"), ~top=0., ~left=3.)
     | AtPointer(x, y) =>
       /* No anchor-edge: FloatingElement then treats (x, y) as a point in
-       * .rich-sample instead of clamping the anchor's box to its visible
+       * .rich-drawer instead of clamping the anchor's box to its visible
        * part, keeping the menu at the pointer even when the drawer scrolls. */
-      float_attrs(~anchor="rich-sample", ~edge=None, ~top=y, ~left=x)
+      float_attrs(~anchor=rich_drawer_class, ~edge=None, ~top=y, ~left=x)
     };
   switch (nodes) {
   | [] => []
@@ -1545,10 +1549,17 @@ let rich_sample_view =
         Attr.on_pointerdown_js_of_ocaml(evt =>
           switch (menu_gesture(evt)) {
           | SampleMenu =>
+            let drawer =
+              Js.Opt.to_option(evt##.currentTarget)
+              |> Option.bind(~f=target =>
+                   Js.Opt.to_option(
+                     target##closest(Js.string("." ++ rich_drawer_class)),
+                   )
+                 );
             let (x, y) =
-              switch (Js.Opt.to_option(evt##.currentTarget)) {
-              | Some(target) =>
-                let rect = target##getBoundingClientRect;
+              switch (drawer) {
+              | Some(drawer) =>
+                let rect = drawer##getBoundingClientRect;
                 (
                   Js.to_float(evt##.clientX) -. Js.to_float(rect##.left),
                   Js.to_float(evt##.clientY) -. Js.to_float(rect##.top),
@@ -2458,7 +2469,9 @@ let rich_drawer_view =
     : Node.t =>
   div(
     ~attrs=[
-      Attr.classes(["rich-drawer"] @ (overflowing ? ["overflowing"] : [])),
+      Attr.classes(
+        [rich_drawer_class] @ (overflowing ? ["overflowing"] : []),
+      ),
     ],
     (
       closable

@@ -36,15 +36,30 @@ let record = (log, a) =>
 
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
 
-let fake_target =
+let fake_target = (~top=50., ~drawer_top=50., ~drawer_left=100., ()) =>
   Js_of_ocaml.Js.Unsafe.(
+    let bounds = (left, top) =>
+      inject(
+        Js_of_ocaml.Js.wrap_callback(() =>
+          obj([|("left", inject(left)), ("top", inject(top))|])
+        ),
+      );
+    let drawer =
+      obj([|("getBoundingClientRect", bounds(drawer_left, drawer_top))|]);
     obj([|
+      ("getBoundingClientRect", bounds(100., top)),
       (
-        "getBoundingClientRect",
+        "closest",
         inject(
-          Js_of_ocaml.Js.wrap_callback(() =>
-            obj([|("left", inject(100.)), ("top", inject(50.))|])
-          ),
+          Js_of_ocaml.Js.wrap_callback(selector => {
+            check(
+              string,
+              "drawer selector",
+              ".rich-drawer",
+              Js_of_ocaml.Js.to_string(selector),
+            );
+            drawer;
+          }),
         ),
       ),
     |])
@@ -52,6 +67,8 @@ let fake_target =
 
 let pointerdown =
     (
+      ~target=fake_target(),
+      ~client_y=70,
       ~stopped=ref(false),
       ~prevented=ref(false),
       ~button,
@@ -71,8 +88,8 @@ let pointerdown =
         ("metaKey", inject(Js_of_ocaml.Js.bool(meta))),
         ("shiftKey", inject(Js_of_ocaml.Js._false)),
         ("clientX", inject(130)),
-        ("clientY", inject(70)),
-        ("currentTarget", inject(fake_target)),
+        ("clientY", inject(client_y)),
+        ("currentTarget", inject(target)),
         (
           "stopPropagation",
           inject(Js_of_ocaml.Js.wrap_callback(() => stopped := true)),
@@ -268,9 +285,9 @@ let tests = (
         check(bool, "floats", true, has("floating-fixed"));
         check(
           bool,
-          "anchored to the rich view",
+          "anchored to the drawer",
           true,
-          has("data-float-anchor-class=\"rich-sample\""),
+          has("data-float-anchor-class=\"rich-drawer\""),
         );
         check(
           bool,
@@ -580,7 +597,20 @@ let tests = (
               );
               /* Right-click focuses probe and preview sample and opens its menu */
               open_at_capture := None;
-              right_click(preview());
+              /* The sticky preview starts at 258. Once live it scrolls with
+                 the drawer, whose top is 170 pixels higher. */
+              pointerdown(
+                ~button=2,
+                ~client_y=297,
+                ~target=
+                  fake_target(
+                    ~top=258.,
+                    ~drawer_top=88.,
+                    ~drawer_left=20.,
+                    (),
+                  ),
+                preview(),
+              );
               check(
                 option(bool),
                 "capture before opening",
@@ -593,11 +623,13 @@ let tests = (
                 true,
                 Util.OpenMenu.is_open(preview_menu),
               );
+              let (x, y) =
+                Util.OpenMenu.anchor(preview_menu) |> Option.value_exn;
               check(
-                option(pair(float(0.01), float(0.01))),
-                "records pointer anchor",
-                Some((30., 20.)),
-                Util.OpenMenu.anchor(preview_menu),
+                pair(float(0.01), float(0.01)),
+                "opening the scrolled preview menu keeps it at the pointer",
+                (130., 297.),
+                (20. +. x, 88. +. y),
               );
               check(
                 bool,
