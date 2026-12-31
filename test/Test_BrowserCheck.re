@@ -701,6 +701,8 @@ let with_rule_palette = (~on_redraw, f) => {
   let inject_global = (action: Web.Globals.Action.t) =>
     switch (action) {
     | Redraw => Ui_effect.of_sync_fun(on_redraw, action)
+    /* Only Redraw is permitted here. Any other action, including a future
+       one, would violate the preview’s redraw-only contract. */
     | _ => fail("preview should only request a page redraw")
     };
   let open_rules = rule_set =>
