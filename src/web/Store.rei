@@ -11,6 +11,11 @@ type key =
   | CurrentDerivation
   | Derivation(Haz3lcore.Id.t);
 let key_to_string: key => string;
+let decode: (string, string => 'a, string) => Result.t('a, string);
+let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
+let report: string => unit;
+let read: (~legacy: bool=?, string, Sexplib.Sexp.t => 'a) => option('a);
+let selected: (string, int, list('a)) => option((int, 'a));
 /* The items of the second page (current index, all items) that are off screen
    and may not be stored, given that all those off screen in `~from` are. */
 let off_screen_unsaved:

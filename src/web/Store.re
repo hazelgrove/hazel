@@ -15,6 +15,7 @@ let legacy_get = (k: string): option(string) =>
         |> Option.some
     );
   }) {
+  /* localStorage may be unavailable or deny access. */
   | _ => None
   };
 
@@ -42,6 +43,68 @@ let key_to_string =
   | CurrentDerivation => "CUR_DERIVATION"
   | Derivation(key) => "DERIVATIONS" ++ Haz3lcore.Id.to_string(key)
   | Exercise(id) => "TUTORIAL" ++ Haz3lcore.Id.to_string(id);
+
+/* Keep parse failures at the boundary. A parser exception can include
+   the whole input (even private settings), so identify it by key instead. */
+let decode = (key, parse, data) =>
+  Result.try_with(() => parse(data))
+  |> Result.map_error(~f=_ => "Could not read " ++ key ++ ".");
+
+let sexp = (key, of_sexp, data) =>
+  decode(key, text => of_sexp(Sexplib.Sexp.of_string(text)), data);
+
+let report = message => {
+  open Js_of_ocaml;
+  /* The node test page has no dialogs. */
+  if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "alert"))) {
+    Dom_html.window##alert(Js.string(message));
+  };
+};
+
+/* Autosave (also the unload journal) must be free to save edits to a
+   replacement. Keep the exact original outside the live key space first.
+   A later failure of the same key must not overwrite an earlier copy. */
+let preserve = (key, data, reason) => {
+  let rec keep = n => {
+    let backup = "recovery:" ++ Int.to_string(n) ++ ":" ++ key;
+    switch (HazelDB.kv_get(backup)) {
+    | Some(previous) =>
+      if (!String.equal(previous, data)) {
+        keep(n + 1);
+      }
+    | None =>
+      HazelDB.kv_save(backup, data);
+      report(reason ++ " The original text is in this browser’s IndexedDB under " ++ backup ++ ".");
+    };
+  };
+  keep(1);
+};
+
+let read = (~legacy=false, key, of_sexp) => {
+  let stored =
+    switch (HazelDB.kv_get(key)) {
+    | None when legacy => legacy_get(key)
+    | value => value
+    };
+  Option.bind(stored, ~f=data =>
+    switch (sexp(key, of_sexp, data)) {
+    | Ok(value) => Some(value)
+    | Error(reason) =>
+      preserve(key, data, reason);
+      None;
+    }
+  );
+};
+
+/* The slide index refers to the saved order, which may differ from the
+   order shown. Let the caller supply its first slide if none is selected. */
+let selected = (key, index, items) =>
+  switch (List.nth(items, index)) {
+  | Some(item) => Some((index, item))
+  | None =>
+    report(key ++ " has no slide at position " ++ Int.to_string(index) ++ ". Opening the first slide.");
+    None;
+  };
 
 /* The items of `to_` (the current index and all items) that are off screen
    and that the store may lack, given that everything off screen in `from`
@@ -74,17 +137,6 @@ module F =
     data |> sexp_of_t |> Sexplib.Sexp.to_string;
   };
 
-  /* `default` can be costly (a tutorial lesson's parses it), so it runs only
-     when there is nothing else to return. */
-  let deserialize = (data: string, default: unit => t) =>
-    try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
-    /* Exceptions are an open type, and whichever one decoding raises, the
-       data is unreadable and only the default is left. */
-    | _ =>
-      print_endline("Could not deserialize " ++ key_to_string(key) ++ ".");
-      default();
-    };
-
   let save = (data: t): unit => {
     let serialized = serialize(data);
     HazelDB.kv_save(key_string, serialized);
@@ -95,30 +147,15 @@ module F =
     default();
   };
 
-  /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default)
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default)
-      }
-    };
+  let load = () =>
+    read(~legacy=true, key_string, t_of_sexp)
+    |> Option.value_or_thunk(~default);
 
-  let export = () =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => data
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => serialize(default())
-      | Some(data) => data
-      }
-    };
+  let export = () => serialize(load());
 
-  let import = data => {
-    let data = deserialize(data, default);
-    save(data);
-  };
+  let import = data =>
+    switch (sexp(key_string, t_of_sexp, data)) {
+    | Ok(value) => save(value)
+    | Error(reason) => report(reason ++ " Nothing imported.")
+    };
 };

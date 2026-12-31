@@ -145,12 +145,41 @@ module Persist = {
   };
 
   let load_meta = (prefix: string): option(slide_meta) =>
-    switch (HazelDB.kv_get(meta_key(prefix))) {
-    | Some(data) =>
-      try(Some(data |> Sexplib.Sexp.of_string |> slide_meta_of_sexp)) {
-      | _ => None
-      }
-    | None => None
+    Store.read(meta_key(prefix), slide_meta_of_sexp);
+
+  /* A lost roster needn't orphan slides. A chat may be the only saved
+     part of an untouched slide. Only scan for names without a roster:
+     deleted slides can still have keys for undo. */
+  let recover_names = (prefix, defaults) => {
+    let names =
+      Maps.StringMap.keys(HazelDB.cache^)
+      |> List.filter_map(~f=key =>
+           String.chop_prefix(key, ~prefix=slide_key(prefix, ""))
+           |> Option.map(~f=name =>
+                Option.value(String.chop_suffix(name, ~suffix=":agent"), ~default=name)
+              )
+         );
+    List.fold(names, ~init=defaults, ~f=(names, name) =>
+      keys_are_free(prefix, ~names, name) ? [name, ...names] : names
+    );
+  };
+
+  let roster = (prefix, ~default_current, ~default_names) =>
+    switch (load_meta(prefix)) {
+    | Some({current, names: [_, ..._] as names}) =>
+      let current =
+        Store.selected(meta_key(prefix), current, names)
+        |> Option.value_map(~default=0, ~f=fst);
+      (current, names);
+    | Some({names: [], _})
+    | None =>
+      let names = recover_names(prefix, default_names);
+      switch (names) {
+      | [] => (0, ["Scratchpad 1"])
+      | [_, ..._] =>
+        let current = List.length(names) == List.length(default_names) ? default_current : 0;
+        (current, names);
+      };
     };
 
   let save_slide_kind =
@@ -161,29 +190,8 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
-  let load_slide_kind =
-      (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-    switch (HazelDB.kv_get(slide_key(prefix, name))) {
-    | None => None
-    | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
-    };
+  let load_slide_kind = (prefix, name) =>
+    Store.read(slide_key(prefix, name), Scratchpad.kind_persistent_of_sexp);
 
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
@@ -194,13 +202,7 @@ module Persist = {
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
-    switch (HazelDB.kv_get(agent_key(prefix, name))) {
-    | Some(data) =>
-      try(Some(data |> Sexplib.Sexp.of_string |> Agent.Persistent.t_of_sexp)) {
-      | _ => None
-      }
-    | None => None
-    };
+    Store.read(agent_key(prefix, name), Agent.Persistent.t_of_sexp);
 
   /* Change-gate for agent saves: serializing a long conversation on
      every editor autosave is the expensive part, so skip when the agent
@@ -387,10 +389,7 @@ module Persist = {
       )
       : Model.t => {
     let (current, names) =
-      switch (load_meta(prefix)) {
-      | Some(meta) => (meta.current, meta.names)
-      | None => (default_current, default_names)
-      };
+      roster(prefix, ~default_current, ~default_names);
     Model.{
       current,
       scratchpads:
@@ -428,10 +427,7 @@ module Persist = {
       (prefix: string, ~default_names: list(string), ~default_current: int)
       : string => {
     let (current, names) =
-      switch (load_meta(prefix)) {
-      | Some(meta) => (meta.current, meta.names)
-      | None => (default_current, default_names)
-      };
+      roster(prefix, ~default_current, ~default_names);
     let scratchpads: list(Scratchpad.persistent) =
       List.map(
         ~f=
