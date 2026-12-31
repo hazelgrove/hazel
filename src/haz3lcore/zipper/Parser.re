@@ -239,14 +239,18 @@ let type_keys =
     ) => {
   let (keys, rest) = next_keys(z, cs);
   let key = String.concat(keys);
+  /* A raw close can leave the last quote of a literal touching a
+     block. Only a quote with a mate can take the following code. */
+  let exposed =
+    Token.is_quote_delim(key)
+    && Token.is_block(last)
+    && String.equal(
+         Language.QuotedText.next(Lexing.from_string(String.concat(cs))),
+         key,
+       );
   let z =
     try(
-      /* A raw close can cut off all but the last quote of a literal.
-         Read a bare final quote touching that block as exposed text,
-         both on paste and on load. A separately typed quote pairs. */
-      if (List.is_empty(rest)
-          && Token.is_quote_delim(key)
-          && Token.is_block(last)) {
+      if (exposed) {
         Some(
           Settle.step(
             ~was=z,
@@ -269,6 +273,9 @@ let type_keys =
       print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
       None;
     };
+  /* split kept the tail of an unmatched quote together for typing
+     into a literal. After a bare tile it starts in code instead. */
+  let rest = exposed ? keys_of(String.concat(rest)) : rest;
   Option.map(z, ~f=z => (z, keys, rest));
 };
 

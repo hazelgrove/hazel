@@ -143,12 +143,15 @@ let of_zipper =
   let segment = Zipper.unselect_and_zip(~erase_buffer=true, z);
   /* Note that we can't just pass in the measured from editor as
    * we must recalculate the measured after removing projectors */
-  let measured = measured_no_projectors(segment);
+  let measured = lazy(measured_no_projectors(segment));
   let caret =
-    Option.map(~f=char => (char, Zipper.Caret.point(measured, z)), caret);
+    Option.map(
+      ~f=char => (char, Zipper.Caret.point(Lazy.force(measured), z)),
+      caret,
+    );
   let selection_anchor =
     Option.bind(selection_anchor, ~f=char =>
-      Zipper.selection_anchor_point(measured, z)
+      Zipper.selection_anchor_point(Lazy.force(measured), z)
       |> Option.map(~f=pt => (char, pt))
     );
 

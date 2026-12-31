@@ -1047,6 +1047,24 @@ let perform =
    projector settings that cannot be encoded in the text. */
 let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
   let was = state.zipper;
+  /* Advancing across an existing close is a move. Settling it as an
+     insertion can remove unrelated holes and arm a spurious inverse. */
+  let a =
+    switch (a, was.caret, was.selection.content) {
+    | (Insert((")" | "#") as c), Inner(i), []) =>
+      switch (Siblings.neighbor(Right, was.relatives.siblings)) {
+      | Some(Secondary({ content: Comment(t), _ }))
+          when
+            Token.is_block(t)
+            && String.equal(
+                 snd(Token.split_nth(t, i + 1)),
+                 c == ")" ? ")#" : "#",
+               ) =>
+        Action.Move(Local(Right, ByChar))
+      | _ => a
+      }
+    | _ => a
+    };
   let apply = () => perform(~settings, ~statics, ~syntax, ~root, a, state);
   switch (a, was.reversal) {
   | (ToggleLineComment, Some((`Toggle, before))) => Ok(before)
@@ -1116,23 +1134,28 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
          | (Insert("#") | Paste("#") | Paste(")#") | ApplyCompletion(_), _) =>
            keep(`Close, before)
          | (Destruct(_), Some((`Hash | `Close | `Half, original))) =>
+           /* Compare the text the close covered. It has no markers for
+              hidden holes, so deleting a hole alone must never count as
+              deleting the close, even after pasting # over itself. */
            let source = z =>
              Printer.of_zipper(~holes="", ~concave_holes="", z);
            let written = source(after);
-           if (String.equal(source(original), written)) {
-             original;
+           let previous = source(original);
+           let forget = {
+             ...after,
+             reversal: None,
+           };
+           let restore = z =>
+             String.equal(source(was), written) ? forget : z;
+           if (String.equal(previous, written)) {
+             restore(original);
            } else {
              switch (original.reversal) {
-             | Some((`Paren, z)) when String.equal(source(z), written) => z
-             | _
-                 when
-                   String.length(written) == String.length(source(original))
-                   + 1 =>
+             | Some((`Paren, z)) when String.equal(source(z), written) =>
+               restore(z)
+             | _ when String.length(written) == String.length(previous) + 1 =>
                keep(`Half, original)
-             | _ => {
-                 ...after,
-                 reversal: None,
-               }
+             | _ => forget
              };
            };
          | (Select(_) | Move(_) | Unselect, Some((`Close | `Hash, original))) =>

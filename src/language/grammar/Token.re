@@ -61,6 +61,11 @@ let comment = (t: t): option(Secondary.secondary_content) =>
     };
   };
 let is_block = t => String.is_prefix(t, ~prefix="#(");
+let ends_line: Secondary.secondary_content => bool =
+  fun
+  | Comment(t) => !is_block(t)
+  | UnclosedComment(_) => true
+  | Whitespace(_) => false;
 let comment_close = t => {
   let (_, missing) =
     QuotedText.after_hash(Lexing.from_string(String.drop_prefix(t, 1)));

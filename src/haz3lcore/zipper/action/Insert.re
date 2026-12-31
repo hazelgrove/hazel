@@ -932,19 +932,6 @@ let go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     let closes = t => Token.closing_quote(char, t);
     switch (z.caret, neighbor_tokens(z)) {
-    | (Inner(idx), (_, Some(t)))
-        when
-          keyboard
-          && closed_comment(t)
-          && Token.is_block(t)
-          && (char == ")" || char == "#")
-          && String.equal(
-               snd(Token.split_nth(t, idx + 1)),
-               char == ")" ? ")#" : "#",
-             ) =>
-      char == ")"
-        ? Some(Caret.set(Inner(idx + 1), z))
-        : Zipper.move(Right, Caret.set(Outer, z))
     | (Inner(0), (_, Some(t)))
         when
           keyboard
@@ -961,20 +948,31 @@ let go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
     | (_, (_, Some(t))) when closes(t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
     | (Outer, (Some(t), _)) when !apart && closes(t) => Some(z)
+    | (Inner(idx), (_, Some(t)))
+        when
+          keyboard
+          && char == "\n"
+          && Token.is_comment(t)
+          && !Token.is_block(t) =>
+      /* Keep the entire continuation in one note. Reading the suffix
+         on its own would let a later hash start a separate note. */
+      let (before, after) = Token.split_nth(t, idx + 1);
+      let+ z = replace_shard_inplace(Right, "# " ++ after, z, ~root);
+      Zipper.replace_selected(
+        Right,
+        Zipper.exposed(before ++ "\n", z, ~root),
+        z,
+      )
+      |> Caret.set(Inner(1));
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =
         /* Only continuation rows take the comment's indentation.
            Enter ends an unfinished comment and returns to code. */
-        if (keyboard
+        if (auto_indent
             && char == "\n"
-            && Token.is_comment(t)
-            && !Token.is_block(t)) {
-          "\n# ";
-        } else if (auto_indent
-                   && char == "\n"
-                   && closed_comment(t)
-                   && Token.is_block(t)) {
+            && closed_comment(t)
+            && Token.is_block(t)) {
           let (prefix, _) = Token.split_nth(t, idx);
           let lines = String.split(prefix, ~on='\n');
           let indent =

@@ -24,6 +24,8 @@ let linebreak: string;
 let comment_delim: string;
 let comment: t => option(Secondary.secondary_content);
 let is_block: t => bool;
+/* Only a matched block lets code follow on the same line. */
+let ends_line: Secondary.secondary_content => bool;
 let comment_close: t => string;
 let is_comment_close: t => bool;
 let is_comment: string => bool;

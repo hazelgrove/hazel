@@ -77,7 +77,94 @@ let close_across = () => {
     reading(opened),
   );
 };
+/* Cmd+/ must change exactly the touched rows and give back even a
+   partial, backwards selection, with the original piece identities. */
+let toggles = ((text, start, stop, expected)) => {
+  let before = select(text, start, stop);
+  let hidden = perform(before, [ToggleLineComment]);
+  check(string, "first toggle", expected, source(hidden));
+  let shown = perform(hidden, [ToggleLineComment]);
+  check(
+    string,
+    "selected text",
+    Insert.selected_text("", before),
+    Insert.selected_text("", shown),
+  );
+  Zipper.equal(before, shown)
+  || QCheck.Test.fail_reportf("Second toggle changed the zipper for %S", text);
+};
+
 let cases = [
+  example("stepping over # cannot undo the deletion of a list hole", () => {
+    let text = "[¿] #()#";
+    let z =
+      perform(
+        load(text),
+        [Move(End), Move(Local(Left, ByChar)), Insert("#")],
+      );
+    check(string, "skipped the close", text, PersistentZipper.to_string(z));
+    let z = perform(z, [Move(Start), Move(Local(Right, ByChar)), del]);
+    check(string, "hole removed", "[] #()#", PersistentZipper.to_string(z));
+  }),
+  example("deleting a hole after an unchanged close stays at the hole", () => {
+    let right = Move(Local(Right, ByChar));
+    let z = perform(load("#()# 1 +¿"), [Move(Start), right, right, right]);
+    let finish = z => perform(z, [Move(End), back]);
+    let control = finish(z);
+    check_point(0, 8, control);
+    List.iter(
+      [
+        [Insert("#")],
+        [Select(Resize(Local(Right, ByChar))), Paste("#")],
+      ],
+      ~f=skip => {
+        let after = finish(perform(z, skip));
+        check(
+          EditingPrelude.segment,
+          "same holes",
+          reading(control),
+          reading(after),
+        );
+        check_point(point(control).row, point(control).col, after);
+      },
+    );
+  }),
+  example("undoing a distant close restores a hidden list hole", () => {
+    let text = "#(\n[¿]\n)";
+    let before = perform(load(text), [Move(End)]);
+    check(string, "live hole", text, PersistentZipper.to_string(before));
+    let hidden = perform(before, [Insert("#")]);
+    check(string, "covered source", "#(\n[]\n)#", source(hidden));
+    let z = perform(hidden, [back]);
+    check(bool, "same list and caret", true, Zipper.equal(before, z));
+  }),
+  example("a literal beside a block can still contain a hash", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let text = "#()#" ++ q ++ "# note" ++ q ++ "+1";
+        same(text, perform(Zipper.init(), [Paste(text)]));
+        check(
+          list(string),
+          "quoted token",
+          ["#()#", q ++ "# note" ++ q, "+", "1"],
+          Test_CommentAgreement.pieces(reading(parse(text))),
+        );
+      },
+    )
+  ),
+  example("toggle a block on its own row", () =>
+    ignore(toggles(("#()#", (0, 0), (0, 4), "# #()#")))
+  ),
+  example("toggle part of a name", () =>
+    ignore(toggles(("ab", (0, 0), (0, 1), "# ab")))
+  ),
+  row("Enter before a second hash", "#1#", 1, [Insert("\n")], "#\n# 1#"),
+  example("Enter keeps operators in the note", () => {
+    let z = perform(at("1 #+2#", 0, 3), [Insert("\n")]);
+    check_point(1, 2, z);
+    same("1 #\n# +2#", z);
+  }),
   example("a final line note stays on one line until a separator follows", () => {
     let check_format = t => {
       let z = parse(t);
@@ -323,6 +410,9 @@ let cases = [
     [ApplyCompletion(Next)],
     "1 #(a #()#)#",
   ),
+  example("a raw close exposes a lone quote before live code", () =>
+    ignore(survives_save(perform(at("#(\n\") #\"+1", 1, 2), [del])))
+  ),
   example("close a distant opener inside a later literal", () =>
     List.iter(
       ["\"", "`"],
@@ -433,9 +523,14 @@ let edits = {
   let* n = int_range(0, 20);
   let* k = int_range(0, n);
   let* key = oneof_list(["x", " ", "λ", "#", "3", "\"", "`"]);
-  let+ action = oneof_list([Paste(key), Insert(key), del]);
+  let+ action =
+    oneof_list(
+      String.equal(start, "# ")
+        ? [Paste(key), Insert(key), del, Insert("\n")]
+        : [Paste(key), Insert(key), del],
+    );
   let prefix = left ++ start;
-  let text = prefix ++ String.make(n, 'a') ++ " end" ++ finish ++ right;
+  let text = prefix ++ String.make(n, 'a') ++ "1# end" ++ finish ++ right;
   (text, Token.length(prefix) + k, action);
 };
 
@@ -617,20 +712,52 @@ let edit_law = (name, gen, property) =>
     property,
   );
 
-/* Cmd+/ must do something on the first press and return the exact
-   selection, piece ids, folds and renderer choices on the second. */
-let toggles = ((text, _)) => {
-  let before = perform(parse(text), [Select(All)]);
-  let hidden = perform(before, [ToggleLineComment]);
-  let shown = perform(hidden, [ToggleLineComment]);
-  !String.equal(source(before), source(hidden))
-  && Zipper.equal(before, shown)
-  || QCheck.Test.fail_reportf(
-       "Toggle twice: %S -> %S -> %S",
-       text,
-       source(hidden),
-       source(shown),
-     );
+let ranges = {
+  open QCheck.Gen;
+  let* (program, _) = CommentExamples.programs;
+  let* (text, expected) =
+    oneof_list([
+      ("#()#", "# #()#"),
+      ("# ab", "ab"),
+      ("ab", "# ab"),
+      (
+        program,
+        "# "
+        ++ String.substr_replace_all(program, ~pattern="\n", ~with_="\n# "),
+      ),
+    ]);
+  let lines = String.split(text, ~on='\n');
+  let last = List.length(lines) - 1;
+  let* a = int_range(0, Token.length(List.hd_exn(lines)) - 1);
+  let* b =
+    int_range(last == 0 ? a + 1 : 1, Token.length(List.last_exn(lines)));
+  let+ back = bool;
+  let (start, stop) = back ? ((last, b), (0, a)) : ((0, a), (last, b));
+  (text, start, stop, expected);
+};
+
+let exposed = {
+  open QCheck.Gen;
+  let* quote = oneof_list(["\"", "`"]);
+  let+ suffix = oneof_list(["", " ", "+1", " + 2", "\n+3", "+1 # tail"]);
+  (quote, suffix);
+};
+
+/* A close made inside a literal exposes its last quote and the following
+   code. Neither saving nor pasting the result may pair the quote again. */
+let exposed_quote = ((q, suffix)) => {
+  let before = "#(\n" ++ q ++ ") #" ++ q ++ suffix;
+  let after = perform(at(before, 1, 2), [del]);
+  let text = "#(\n" ++ q ++ ")#" ++ q ++ suffix;
+  check(string, "deleted the space", text, source(after));
+  check(
+    list(string),
+    "exposed quote",
+    ["#(\n" ++ q ++ ")#", q],
+    List.take(Test_CommentAgreement.pieces(reading(after)), 2),
+  );
+  same(text, perform(Zipper.init(), [Paste(text)]));
+  survives_save(after);
 };
 
 /* Require unchanged meaning, ordered comment tokens, reading on
@@ -695,9 +822,22 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=100,
-      "Toggle twice restores the whole editor",
-      CommentExamples.arb,
+      "Toggle whole rows and restore the exact selection",
+      QCheck.make(
+        ~print=
+          QCheck.Print.(
+            quad(string, pair(int, int), pair(int, int), string)
+          ),
+        ranges,
+      ),
       toggles,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=24,
+      "An exposed quote leaves its suffix live after reload",
+      QCheck.make(~print=QCheck.Print.(pair(string, string)), exposed),
+      exposed_quote,
     )
   @ QuickAndSlow.law(
       ~quick=4,

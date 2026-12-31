@@ -884,7 +884,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min(6, max_blocks), max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -1678,14 +1678,12 @@ let tests = (
     livelit_comment,
     shows_ended_constructors,
     ...law(
-         ~quick=2,
+         /* Every key evaluates and renders a whole page. Keep the quick
+            history short, and exercise full slides in the 500 long runs. */
+         ~quick=1,
          ~parts=20,
          ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           ),
+           histories_of(~max_blocks=2, ~slide=slide_slice(~max_lines=2), ()),
          ~slow_cases=histories_of(~slide=slide_source, ()),
          ~max_shrinks=60,
          ~evaluate=evaluate_scratch,

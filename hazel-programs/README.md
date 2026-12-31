@@ -54,7 +54,9 @@ Tab at the end of that line accepts the missing close.
 
 In the editor, Enter inside a line note continues it with `# `. Enter at
 its end returns to code. Type `#` over selected code to surround it with
-a block, or use Cmd+/ (Ctrl+/ on other platforms) to toggle whole lines.
+a block. If the selected delimiters would change where the block ends,
+the editor offers to toggle whole lines instead. Cmd+/ (Ctrl+/ on other
+platforms) toggles whole lines directly.
 Typing `(` immediately after the opening hash supplies the closing pair.
 Pasting keeps the text as supplied.
 

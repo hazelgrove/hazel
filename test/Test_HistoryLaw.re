@@ -102,21 +102,71 @@ let start = () => {
   };
 };
 
+/* The Node dialog declines. Require the selection and both populated
+   stacks to survive the disputed action independently of the model. */
+let cancel =
+  Alcotest.test_case(
+    "Cancel a wrap without changing history",
+    `Quick,
+    () => {
+      let observe = start();
+      let watch = (before, key, text, after) => {
+        switch (key) {
+        | Edit(Insert("#")) =>
+          Alcotest.(
+            check(
+              bool,
+              "unsafe selection",
+              true,
+              Insert.unsafe_comment_wrap(zipper(before)),
+            )
+          );
+          expect("decline", before, after);
+          Alcotest.(
+            check(
+              bool,
+              "undo stack",
+              true,
+              !List.is_empty(before.undo_stack)
+              && phys_equal(before.undo_stack, after.undo_stack),
+            )
+          );
+          Alcotest.(
+            check(
+              bool,
+              "redo stack",
+              true,
+              !List.is_empty(before.redo_stack)
+              && phys_equal(before.redo_stack, after.redo_stack),
+            )
+          );
+        | _ => ()
+        };
+        observe(before, key, text, after);
+      };
+      run(
+        ~observe=watch,
+        ~attempt=_ => (),
+        [
+          Edit(Paste("x#(")),
+          Edit(Paste("y")),
+          Undo,
+          shift(Point(at(1), Some(ByChar))),
+          Edit(Insert("#")),
+          Redo,
+          Undo,
+          Undo,
+        ],
+      );
+    },
+  );
+
 let restores =
   Alcotest.test_case(
     "History around Tab, accept-all, a probe and a fold",
     `Quick,
     () => {
       let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
-      /* Declining the line-comment fallback leaves the selection
-         and both stacks alone. Undo still undoes the paste. */
-      replay([
-        Edit(Paste("x#(")),
-        shift(Point(at(1), Some(ByChar))),
-        Edit(Insert("#")),
-        Undo,
-        Redo,
-      ]);
       let wrap =
         type_keys("if a") @ [Edit(Select(All)), Edit(Insert("("))];
       List.iter([Tab, Edit(ApplyCompletion(All))], ~f=accept =>
@@ -318,6 +368,7 @@ let formatted_selection =
 let tests = (
   "History Law",
   [
+    cancel,
     restores,
     restored_offer,
     probe_cursor,

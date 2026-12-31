@@ -1153,12 +1153,13 @@ module Local = {
             /* Neither the separator nor the closing brace may become
                part of an inserted member's final note. */
             let m =
-              switch (List.last(Language.QuotedText.split(m))) {
-              | Some(t)
-                  when
-                    Token.is_comment(t)
-                    && (!Token.is_block(t) || Token.comment_close(t) != "") =>
-                m ++ "\n"
+              switch (
+                Option.bind(
+                  List.last(Language.QuotedText.split(m)),
+                  ~f=Token.comment,
+                )
+              ) {
+              | Some(content) when Token.ends_line(content) => m ++ "\n"
               | _ => m
               };
             introduce(
