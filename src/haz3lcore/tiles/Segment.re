@@ -3158,7 +3158,8 @@ let closing_padding = (seg: t): t =>
   | Some(p) when Piece.ends_line(p) => [
       Piece.secondary(Secondary.mk_newline(Id.mk())),
     ]
-  | _ => []
+  | Some(_)
+  | None => []
   };
 
 let before_close = (seg: t) =>
