@@ -4,6 +4,16 @@ let rec fits = (ctx, e, ty) => {
   let ty = MatchedTyp.head(ctx, ty);
   switch (RecursiveBinding.definition_head(e).term, ty.term) {
   | (_, Unknown(_)) => true
+  | (Tuple([entry]), Prod([field])) =>
+    /* Both sides already have a field at this level. */
+    fits(ctx, TupleEntry.value(entry), TupleEntry.value(field))
+  | (_, Prod([_])) when RecursiveBinding.has_function(e) =>
+    /* Use the same finite chain of labels as singleton lifting. */
+    Option.exists(
+      LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
+      ~f=((_, _, inner)) =>
+      fits(ctx, e, inner)
+    )
   | (Tuple(es), _) when RecursiveBinding.has_function(e) =>
     let (es, tys) =
       MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, ty);
@@ -12,9 +22,6 @@ let rec fits = (ctx, e, ty) => {
         fits(ctx, TupleEntry.value(e), TupleEntry.value(t))
       )
     );
-  /* A single function can acquire a label from its expected type. */
-  | (_, Prod([t])) when Exp.is_fun(e) =>
-    Typ.is_function(ctx, TupleEntry.value(t))
   /* A plain value imposes no arrow requirement. */
   | _ => !Exp.is_fun(e) || Typ.is_function(ctx, ty)
   };

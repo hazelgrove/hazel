@@ -5,6 +5,8 @@ let is_fun: TermBase.Exp.t => bool;
 let has_function: TermBase.Exp.t => bool;
 let possible: (option(int), TermBase.Exp.t) => bool;
 
+let possible_pattern: (Pat.t, TermBase.Exp.t) => bool;
+
 type group = {
   functions: list((string, TermBase.Exp.t)),
   plain: list(TermBase.Exp.t),

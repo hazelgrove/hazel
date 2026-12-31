@@ -354,6 +354,19 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    test_case(
+      "Singleton labels around a pair or another label keep recursion",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let (a=(f,x)) = (fun n -> if n < 1 then 1 else f(n - 1),2) in f(1)",
+          "let (a=(b=f)) = fun n -> if n < 1 then 1 else f(n - 1) in f(1)",
+        ],
+        ~f=code =>
+        parse_and_evaluate_test("1", "let f = fun _ -> 8 in " ++ code)
+      )
+    ),
     test_case("A singleton label keeps the recursive call local", `Quick, () =>
       parse_and_evaluate_test(
         "0",

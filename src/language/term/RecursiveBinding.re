@@ -211,6 +211,22 @@ let rec functions = (p, def) =>
   | _ => []
   };
 
+/* A singleton around a whole tuple can change its apparent arity.
+   In that case use the same alignment as for the recursive names. */
+let possible_pattern = (p, def) =>
+  switch (Pat.get_num_of_vars(p)) {
+  | None => false
+  | Some(_) as arity =>
+    possible(arity, def)
+    || (
+      switch (Pat.unannotated(p).term, definition_head(def).term) {
+      | (Tuple([_]), Tuple(_)) => !List.is_empty(functions(p, def))
+      /* Only a singleton can bridge different tuple sizes. */
+      | _ => false
+      }
+    )
+  };
+
 type group = {
   functions: list((string, TermBase.Exp.t)),
   plain: list(TermBase.Exp.t),

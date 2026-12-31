@@ -700,7 +700,7 @@ let apart =
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
       let group =
-        RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
+        RecursiveBinding.possible_pattern(p, d)
           ? Some(RecursiveBinding.group(p, d)) : None;
       let inside = ref(scope);
       let bound = bs =>

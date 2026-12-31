@@ -2261,7 +2261,7 @@ let map_types_in_exp =
     | None =>
       let (below, p) = pat(ctx, p);
       let def =
-        if (RecursiveBinding.possible(Pat.get_num_of_vars(p), def)) {
+        if (RecursiveBinding.possible_pattern(p, def)) {
           let group = RecursiveBinding.group(p, def);
           let inside =
             keep_values_written(ctx, List.map(group.functions, ~f=fst));
@@ -2292,11 +2292,7 @@ let map_types_in_exp =
       (
         below,
         TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
-        go(
-          RecursiveBinding.possible(Pat.get_num_of_vars(p), def)
-            ? below : ctx,
-          def,
-        ),
+        go(RecursiveBinding.possible_pattern(p, def) ? below : ctx, def),
       );
     };
   };
