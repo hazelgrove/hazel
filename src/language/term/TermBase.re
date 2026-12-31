@@ -1166,7 +1166,7 @@ and Typ: {
           Hidden({
             name,
             typ: typ_map_term(typ),
-            known: Grammar.map_known(typ_map_term, known),
+            known: Known.map(~f=path => Some(typ_map_term(path)), known),
           }),
         )
       };

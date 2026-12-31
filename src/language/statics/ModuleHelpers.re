@@ -14,7 +14,14 @@ let is_module_dot = (m, id) =>
    A seal creates a new owner, even if the sealed module has a name. */
 let as_expression = (ctx, path: Typ.t) => {
   let dots = ref([]);
-  let dot = p => dots := [p, ...dots^];
+  /* In a normalized path such as f(a.i).T the call and its argument
+     can both have the temporary id. Give the dot a place of its own
+     or the call overwrites the entry that invalid_dot reads. */
+  let dot = p => {
+    let p = IdTagged.replace_temp(p);
+    dots := [p, ...dots^];
+    p;
+  };
   let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
   /* After a module has stepped, an earlier item binds a path root
      only. Make it available to the expression checker just for this
@@ -412,8 +419,12 @@ let rec at_expected =
         switch (actual(find)) {
         | None => written
         | Some(ty) =>
-          Typ.is_consistent(ctx, written, ty)
-            ? ty : Typ.refine_member(ctx, written, ty)
+          /* Read the declaration beside its siblings. A projection
+             like P..x can stand for a hidden type there and look like
+             an unknown when P is out of scope. */
+          let declared = Option.value(find(expected), ~default=written);
+          Typ.is_consistent(ctx, declared, ty)
+            ? ty : Typ.refine_member(ctx, written, ty);
         };
       let item = (item: Sig.t) => {
         let at = f => Sig.map_typ(f, item);

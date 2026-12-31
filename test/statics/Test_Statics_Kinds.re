@@ -411,8 +411,9 @@ module Gen = {
     };
   };
 
-  /* `rec R -> abs a -> R` or `R(a) = R`: of its kind there is only known what
-     it is written with, and the rest is unknown. */
+  /* A loop at the name itself, as in type T = abs a -> T, is marked
+     there and reads ?. A parameter list has its own mark, leaving the
+     name its written kind. An inner rec R -> R has its own binder too. */
   let loop = (name, rs): decl => {
     let (params, abs) = (
       params(int_bound(2, rs), rs),
@@ -420,11 +421,14 @@ module Gen = {
     );
     let under = t => List.is_empty(abs) ? t : Abs(abs, t);
     let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
+    let direct = bool(rs);
     {
       name,
       params,
-      def: bool(rs) ? under(Var(name)) : Rec("R", under(Var("R"))),
-      kind: arrows(params, arrows(abs, Unknown)),
+      def: direct ? under(Var(name)) : Rec("R", under(Var("R"))),
+      kind:
+        direct && List.is_empty(params)
+          ? Unknown : arrows(params, arrows(abs, Unknown)),
     };
   };
 
@@ -911,6 +915,14 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
         (name, kind),
         ...kinds,
       ]
+    | InfoTPat({
+        user_term: { term: Var(_), _ },
+        marks: [TypOnlyItself(name)],
+        _,
+      }) => [
+        (name, TypKind.Unknown),
+        ...kinds,
+      ]
     /* Only the names of declarations are sought. */
     | _ => kinds
     }
@@ -1390,7 +1402,9 @@ let has_hole =
 
 /* Reusing the recorded kinds must give exactly the same recovery. */
 let check_recorded = (m, info: Info.typ) => {
-  let ty = TypeDecl.close(info.ctx, info.user_term);
+  /* The kind belongs to the closed type in the map. In particular,
+     a definition that only returns to itself has become ? there. */
+  let ty = info.ty;
   let own = Kinding.kind_of_typ(info.ctx, ty);
   if (!TypKind.equal(own, info.typ_kind)) {
     says(
@@ -1911,6 +1925,119 @@ let recursive_applications =
     ],
   );
 
+/* 3705/F19 */
+let only_back_to_itself =
+  check_type_errors(
+    "A definition that only comes back to itself has an error and a head",
+    [
+      ("type x(?) = x in 1", ["Parameterized type alias: TypOnlyItself"]),
+      (
+        "type x(?) = x in 1 : x(Int)",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      ("type x(?) = (x) in 1", ["Parameterized type alias: TypOnlyItself"]),
+      /* The mark is on the head, with its parameters. */
+      (
+        "type x(?, a) = x in 1",
+        [
+          "Parameterized type alias: TypOnlyItself",
+          "Parameterized type alias: TypOnlyItself",
+        ],
+      ),
+      (
+        "type x(?) = abs a -> x in 1",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      (
+        "type x(a) = abs ? -> x([a]) in 1",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      (
+        "type x(?) = rec y -> x in 1",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      (
+        "module M = { type x(?) = x; let a = 1 } in M.a",
+        ["Parameterized type alias: TypOnlyItself"],
+      ),
+      ("1 : rec x -> abs ? -> x", ["Recursive type: TypOnlyItself"]),
+      /* An application gives a type, whatever is known of the parameters. */
+      ("type x(?) = x(Int) in 1", []),
+      ("type x(?) = abs a -> + A(a) in 1", []),
+      ("type T = T ... (a=Int) in 1 : T", ["Type variable: TypWantProduct"]),
+      ("type T = (a=Int) ... T in 1 : T", ["Type variable: TypWantProduct"]),
+      (
+        "type T = T ... T in 1 : T",
+        ["Type variable: TypWantProduct", "Type variable: TypWantProduct"],
+      ),
+      (
+        "type T = T ... (a=Int) in type U = (T, Int) in (1, 2) : U",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type T = (x=T ... (a=Int), y=Int)..x in 1 : T",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type I(a) = a in type T = I(T ... (a=Int)) in 1 : T",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type I(a) = a in type T = I(T) ... (a=Int) in 1 : T",
+        ["Type variable: TypWantProduct"],
+      ),
+      /* The extension has a tuple, whose entry comes back. */
+      ("type P(a, b) = b in type T = P(Int, (x=T) ... (a=Int)) in ? : T", []),
+    ],
+  );
+
+/* A definition whose head is only itself has one error and no other: that there is
+   nothing else, or that it is no tuple where it is extended. */
+let only_itself_is_one_error = ((extended, program)) =>
+  List.equal(
+    String.equal,
+    Test_Statics_AlphaRenaming.errors(parse_exp(program))
+    |> List.map(~f=error => List.last_exn(String.split(error, ~on=' ')))
+    |> List.dedup_and_sort(~compare=String.compare),
+    [extended ? "TypWantProduct" : "TypOnlyItself"],
+  );
+
+/* The way back goes through brackets, type functions that give their argument, and
+   extensions, or through binders where the number of parameters is a hole. */
+let only_itself = {
+  let draw = {
+    open QCheck.Gen;
+    let+ with_hole = bool
+    and+ ways = list_size(int_range(0, 4), int_range(0, 3))
+    and+ is_used = bool;
+    let around = (def, way) =>
+      switch (with_hole, way) {
+      | (_, 0) => "(" ++ def ++ ")"
+      | (true, 1) => "(abs a -> " ++ def ++ ")"
+      | (true, _) => "(abs ? -> " ++ def ++ ")"
+      | (false, 1) => "Second(Int, " ++ def ++ ")"
+      | (false, 2) => "(" ++ def ++ " ... (a=Int))"
+      | (false, _) => "((b=Int) ... " ++ def ++ ")"
+      };
+    (
+      !with_hole && List.exists(ways, ~f=way => way >= 2),
+      "type Second(a, b) = b in type T"
+      ++ (with_hole ? "(?)" : "")
+      ++ " = "
+      ++ List.fold(ways, ~init="T", ~f=around)
+      ++ " in 1"
+      ++ (is_used && !with_hole ? " : T" : ""),
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "only_itself_is_one_error",
+    QCheck.make(draw, ~print=snd),
+    only_itself_is_one_error,
+  );
+};
+
 let extension_is_explained =
   Alcotest.test_case(
     "What keeps an extension from being determined is said under a projection too",
@@ -1948,12 +2075,14 @@ let tests = (
   "Statics.Kinds",
   entries
   @ alias_needs_itself
+  @ only_itself
   @ circles
   @ qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
   @ [
+    only_back_to_itself,
     {
       /* Each level uses its own binder. Closing the next signature twice
          per binder makes even these short definitions impractical. */
@@ -2975,7 +3104,7 @@ let tests = (
             | Some(
                 Message.TypOk(
                   WHNormalizedTo({
-                    whnormalized: { term: Atom(Int), _ },
+                    whnormalized: lazy({ term: Atom(Int), _ }),
                     _,
                   }),
                 ),
@@ -3033,6 +3162,33 @@ let tests = (
           ],
         );
       },
+    ),
+    Alcotest.test_case(
+      "A rejected type function leaves no arrow kind on the enclosing rec",
+      `Quick,
+      () => {
+        let m =
+          statics(
+            parse_exp(
+              "let x : (rec R -> (rec S -> abs a -> S), Int) = ? in 0",
+            ),
+          );
+        Alcotest.(check(list(string)))(
+          "only the inner definition is rejected",
+          [
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+          ],
+          Test_Statics_AlphaRenaming.errors_in(m),
+        );
+        List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
+      },
+    ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "An extended tuple shares its labels but takes each call's argument",
+      "type A(t) = (x=A([t])..y) ... (y=t) in ((?:A(Int)..x), (?:A(Bool)..x))",
+      Some(parse_typ("([Int], [Bool])")),
     ),
     extension_is_explained,
     Alcotest.test_case(

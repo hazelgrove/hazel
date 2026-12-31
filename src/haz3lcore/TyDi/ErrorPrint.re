@@ -3,7 +3,7 @@ let only_itself = name =>
   ++ name
   ++ " is only defined as itself. For a type without values, write "
   ++ Language.BaseAtom.void_token;
-let comparison_stopped = "These two types may be equal. Hazel stopped comparing them after 1,000 steps. Use one definition for both.";
+let comparison_stopped = "These two types may be equal. Hazel stopped comparing them. Use one definition for both.";
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
 let constructor_path = "A constructor needs a module path. Give the module a name first.";
 open Language;
@@ -222,22 +222,7 @@ let member_not_found_parts =
     }
   );
 
-/* Two of these types have no answer, neither yes nor no (Compare.run). */
-let is_stopped = (ctx: Ctx.t, tys: list(Typ.t)): bool => {
-  let rec go =
-    fun
-    | [] => false
-    | [ty, ...tys] =>
-      List.exists(tys, ~f=other =>
-        switch (Typ.compare(ctx, ty, other)) {
-        | Stopped => true
-        | Yes(_)
-        | No => false
-        }
-      )
-      || go(tys);
-  go(tys);
-};
+let is_stopped = Typ.is_meet_stopped;
 
 let type_member_mismatch_parts =
     (~ctx, name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
@@ -488,7 +473,8 @@ let expectation_message =
 
 /* Suggest a signature only if writing it would resolve the mismatch. */
 let signature_hint = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
-  if (!Compare.does_fit(ModuleHelpers.fits(~seal=true, ctx, ~ana, syn))) {
+  if (!Compare.does_fit(ModuleHelpers.fits(~seal=true, ctx, ~ana, syn))
+      || is_stopped(ctx, [ana, syn])) {
     None;
   } else if (Typ.hides_members(ctx, ana)) {
     Some(
