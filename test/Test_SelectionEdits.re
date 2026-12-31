@@ -351,8 +351,13 @@ let literal_edits = {
       ("\t", "́b"),
       ("\t", "̈b"),
       (prefix, "x́b"),
+      ("a", "b\t"),
+      ("\t", "̈b\t"),
       (prefix, comment ? "b\nc" : "23"),
     ]);
+  /* The final tab keeps an unselected accent separate until replacement. */
+  let trailing_mark = String.is_suffix(middle, ~suffix="\t");
+  let suffix = trailing_mark ? "́" ++ suffix : suffix;
   let* backwards = bool;
   /* The literal's own delimiter can split it. Test that separately. */
   let other = comment ? "\"" : "#";
@@ -365,8 +370,10 @@ let literal_edits = {
     | _ => at(left.col + Token.length(middle))
     };
   let span = backwards ? (right, left) : (left, right);
+  /* Only a successful wrap leaves a selection for the second key. */
   let keys =
     twice
+    && !trailing_mark
     && !String.equal(prefix, "\t")
     && !String.is_empty(String.strip(middle))
       ? ["(", key] : [key];

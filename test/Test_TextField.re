@@ -47,8 +47,10 @@ module Field = {
   let surround = (f, key) => {
     let text = selected(f);
     let quote = s => List.mem(["'", "\"", "`"], s, ~equal=String.equal);
-    /* A leading mark would attach to the opening character. */
+    /* A mark at either boundary can attach to the new delimiter. */
+    let suffix = String.drop_prefix(f.text, snd(bounds(f)));
     if (Unicode.length("a" ++ text) == Unicode.length(text)
+        || Unicode.length("a" ++ suffix) == Unicode.length(suffix)
         || String.for_all(text, ~f=c => c == ' ' || c == '\t')
         || quote(key)
         && quote(text)) {

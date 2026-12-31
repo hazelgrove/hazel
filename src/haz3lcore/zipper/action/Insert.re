@@ -414,16 +414,15 @@ let read_on = (z: t, ~root): t => {
   };
 };
 
-/* Split the existing token at idx around the typed character. If the
+/* Place the typed character between the two token fragments. If the
  * character joins the left part (for any token class, not only operators),
  * that makes two tokens; otherwise three, with the character as a new
  * single-character token (or grout) in the middle, which Settle joins to the
  * right part if it can. */
 let split =
-    (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
+    (~auto_indent: bool, z: t, char: string, l: Token.t, r: Token.t, ~root)
     : option(t) => {
   let insert_shard = insert_shard(~root);
-  let (l, r) = Token.split_nth(t, idx);
   /* Join on the left as at an outer caret. Inserting = in >|= gives
      >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
@@ -763,8 +762,9 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
 
 /* Inserting a wrapped selection follows the same rule as typing at an
    inner caret. In particular, #b# inside "ac" is still one string. */
-let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
-  let (before, after) = Token.split_nth(t, idx);
+let insert_inside = (~auto_indent, ~skip=0, z, text, idx, t, ~root) => {
+  let (before, rest) = Token.split_nth(t, idx);
+  let after = skip == 0 ? rest : snd(Token.split_nth(rest, skip));
   let prefix = before ++ text;
   let new_token = prefix ++ after;
   if (Form.is_potential_token(new_token)) {
@@ -773,7 +773,7 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
     |> replace_shard_inplace(Right, new_token, ~root);
   } else {
-    split(~auto_indent, z, text, idx, t, ~root);
+    split(~auto_indent, z, text, before, after, ~root);
   };
 };
 
@@ -822,11 +822,12 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
 
 /* The two inner offsets must refer to the same literal. Its own delimiter
  * still goes through wrap_quote, since it can split the token. */
-let literal_range = (z: t) =>
+let literal_range = (char, z: t) =>
   switch (z.selection.content, Zipper.char_selection_offsets(z)) {
   | ([p], (Some(l), Some(r))) when l < r =>
     let* tok = Piece.token_of(p);
-    Token.is_string(tok) || Token.is_comment(tok)
+    (Token.is_string(tok) || Token.is_comment(tok))
+    && !Token.closing_stringlit_or_comment(char, tok)
       ? Some((p, tok, l, r)) : None;
   | _ => None
   };
@@ -883,27 +884,30 @@ let try_wrap_selection =
 
 /* Only typing a key has text-field behavior. An explicit comment command
  * still calls try_wrap_selection directly. */
-let wrap_typed = (~auto_indent, char, z: t, ~root) =>
-  switch (literal_range(z)) {
-  | Some((_, tok, _, _) as range)
-      when !Token.closing_stringlit_or_comment(char, tok) =>
+let wrap_typed = (~auto_indent, char, z: t, literal, ~root) =>
+  switch (literal) {
+  | Some(range) =>
     is_opening_delimiter(char) || is_quote(char)
       ? wrap_inside_literal(char, z, range, ~root) : None
   | _ => try_wrap_selection(~auto_indent, char, z, ~root)
   };
 
 let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
-  /* If there's a selection, try wrapping before falling through */
+  let literal = literal_range(char, z);
   switch (
     !List.is_empty(z.selection.content)
-      ? wrap_typed(~auto_indent, char, z, ~root) : None
+      ? wrap_typed(~auto_indent, char, z, literal, ~root) : None
   ) {
   | Some(z) => Some(z)
   | None =>
-    /* Normal path: normalize char selection then delete (if any) */
-    let z =
-      !List.is_empty(z.selection.content)
-        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
+    /* Joining the remainders first can attach a following accent to the
+       left remainder. Skip the selected graphemes in the original literal. */
+    let (z, skip) =
+      switch (literal) {
+      | Some((_, _, l, r)) => (Zipper.directional_unselect(Left, z), r - l)
+      | None when List.is_empty(z.selection.content) => (z, 0)
+      | None => (Zipper.normalize_and_destroy_selection(z, ~root), 0)
+      };
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of
@@ -939,7 +943,7 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
         } else {
           char;
         };
-      insert_inside(~auto_indent, z, char, idx, t, ~root);
+      insert_inside(~auto_indent, ~skip, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
     | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
     };
