@@ -83,7 +83,8 @@ let preserve = (~scope=?, ()) => {
                 switch (position(selector)) {
                 | Some((parent, next)) when phys_equal(parent, box) =>
                   JsUtil.CodeScroll.scroll_by(box, next -. left)
-                | _ => ()
+                | Some(_)
+                | None => ()
                 },
             ),
           );
