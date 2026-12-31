@@ -1061,6 +1061,7 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
                  c == ")" ? ")#" : "#",
                ) =>
         Action.Move(Local(Right, ByChar))
+      /* Only a matched block owns a closing pair to step over. */
       | _ => a
       }
     /* Advancing replaces only a literal keystroke inside an
