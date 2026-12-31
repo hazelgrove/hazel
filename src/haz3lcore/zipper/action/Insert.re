@@ -738,13 +738,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
 /* Use only written spaces, including those held by a hole. Trim the
  * unselected ends of the boundary pieces of a character selection. */
 let selected_text = (z: t): string =>
-  Segment.to_string(
-    ~holes="",
-    ~concave_holes="",
-    ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
-    ~projector_to_segment=Triggers.projector_to_invoke,
-    z.selection.content,
-  )
+  Printer.of_segment(~holes="", ~concave_holes="", z.selection.content)
   |> Zipper.trim_selected_text(z);
 
 /* Check if text is valid for wrapping in the given delimiter.

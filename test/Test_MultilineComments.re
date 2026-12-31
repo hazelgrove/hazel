@@ -64,9 +64,16 @@ let check_extents = (expected, z) =>
 
 let source = z => Printer.of_zipper(~holes="", ~concave_holes="", z);
 
-/* Commenting code and immediately uncommenting it restores its exact text. */
+/* Every generated line contains code, so the first toggle must comment it. */
+let comments_code = commented =>
+  if (!String.contains(source(commented), '#')) {
+    failf("comments_code: no comment in %S", source(commented));
+  };
+
+/* Immediately uncommenting restores the exact printed program. */
 let toggle_twice = z => {
   let commented = perform(z, [ToggleLineComment]);
+  comments_code(commented);
   let after = perform(commented, [ToggleLineComment]);
   if (!String.equal(source(z), source(after))) {
     failf(
@@ -80,8 +87,8 @@ let toggle_twice = z => {
 
 /* Every caret and every ordered pair of distinct endpoints, including
    selections starting or ending inside a token. */
-let every_range = text => {
-  let positions = Test_TabDispatch.positions(parse(text));
+let every_range = start => {
+  let positions = Test_TabDispatch.positions(start);
   let points = List.map(positions, ~f=point);
   List.iter2_exn(
     positions,
@@ -102,24 +109,50 @@ let every_range = text => {
   true;
 };
 
-let comment_ranges = {
+/* Inserting a space inside a token can leave it on a hole. Reading the
+   same text from scratch can put it on a separate whitespace piece. */
+let split_number =
+  QCheck.Gen.(
+    int_range(10, 99)
+    >|= (
+      n =>
+        Test_Editing.string_to_ltr_actions(Int.to_string(n))
+        @ [Move(Local(Left, ByChar)), Insert(" ")]
+    )
+  );
+
+let comment_programs = {
   open QCheck.Gen;
-  let op = oneof_array(Test_RoundtripFuzz.Written.operators);
-  let short = op >|= (op => "1 " ++ op);
   let lines = {
     let* lhs = oneof_list(Test_TypingOrder.leaves(E));
-    let* op = op;
+    let* op = oneof_array(Test_RoundtripFuzz.Written.operators);
     let* gap = oneof_list(["", " ", "\n", "\n  "]);
     let+ rhs = oneof_list(["", " ", "x"]);
-    lhs ++ gap ++ op ++ rhs;
+    [Action.Paste(lhs ++ gap ++ op ++ rhs)];
   };
+  let indented =
+    int_bound(9)
+    >|= (n => [Action.Paste("let x =\n  " ++ Int.to_string(n))]);
+  oneof_weighted([(4, lines), (3, split_number), (1, indented)]);
+};
+
+let comment_ranges = {
+  let owing = QuickAndSlow.aim(~minimum=1, "a hole holds a written space");
+  let cases = gen => QCheck.make(~print=Test_RoundtripFuzz.show_actions, gen);
   QuickAndSlow.law(
     ~quick=1,
     ~count=24,
-    ~slow_cases=QCheck.make(lines, ~print=Fn.id),
+    ~aims=[owing],
+    ~slow_cases=cases(comment_programs),
     "toggle_twice restores code at every selection",
-    QCheck.make(short, ~print=Fn.id),
-    every_range,
+    cases(split_number),
+    actions => {
+      let z = perform(Zipper.init(), actions);
+      if (Test_ParserPieces.owes_space(z)) {
+        QuickAndSlow.reach(owing);
+      };
+      every_range(z);
+    },
   );
 };
 

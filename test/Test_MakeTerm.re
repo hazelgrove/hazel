@@ -2021,6 +2021,9 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* The text of a b alone cannot tell whether its gap split the item. */
+          check_sig("let s : { a b } = ? in s", [MultiHole]);
+          check_sig("let s : { =;= } = ? in s", [MultiHole, MultiHole]);
           /* A declaration can only begin another item. Keep the missing
              separator as a hole between the two declarations. */
           check_sig(

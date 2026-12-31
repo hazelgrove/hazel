@@ -427,27 +427,35 @@ let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
 let two_forms_lacking = () =>
   QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
-/* Asks for the text itself, to the blank, which no print promises. */
+/* Unrestricted walks can take many draws to reach a program with at
+   most one unfinished form. The quick walk types a short signature with
+   a written separator between unfinished entries. */
+let signature_walk = {
+  open QCheck.Gen;
+  let+ items = list_size(int_range(2, 3), oneof_list(["=", "a=", "=b"]));
+  Test_Editing.string_to_ltr_actions(
+    ":{" ++ String.concat(~sep=";", items) ++ "}",
+  );
+};
+
 let fuzz_roundtrip = {
   let left_out = two_forms_lacking();
+  let walks =
+    QCheck.Gen.(
+      list_size(int_range(10, 60), map(action_of, int_bound(1000000)))
+    );
   QuickAndSlow.law(
     ~fixed=true,
     ~aims=[left_out],
-    ~quick=2,
+    ~quick=1,
     ~count=200,
+    ~parts=20,
+    ~slow_cases=
+      QCheck.make(~print=show_actions, ~shrink=QCheck.Shrink.list, walks),
     "a random walk comes back from its term",
-    QCheck.(
-      list_size(Gen.int_range(10, 60), int_bound(1000000))
-      |> set_shrink(Shrink.list)
-      |> set_print(ns => show_actions(List.map(ns, ~f=action_of)))
-    ),
-    ns => {
-      let z =
-        List.fold_left(
-          ~f=(z, n) => apply(z, action_of(n)),
-          ~init=Zipper.init(),
-          ns,
-        );
+    QCheck.make(~print=show_actions, signature_walk),
+    actions => {
+      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       assume_one_lacking(left_out, seg);
       switch (lost_in_walk(seg)) {
