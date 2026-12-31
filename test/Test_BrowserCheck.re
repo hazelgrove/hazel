@@ -727,6 +727,40 @@ let with_rule_palette = (~on_redraw, f) => {
   );
 };
 
+let all_rule_previews = () => {
+  Language.(
+    with_rule_palette(
+      ~on_redraw=_ => (),
+      (open_rules, render, _) =>
+        List.iter(
+          RuleImage.all_of_rule_set,
+          ~f=rule_set => {
+            open_rules(rule_set);
+            List.iter(
+              RuleImage.all,
+              ~f=image => {
+                let id = RuleImage.sexp_of_t(image) |> Sexplib.Sexp.to_string;
+                render(id);
+                check(
+                  option(string),
+                  RuleImage.show_rule_set(rule_set) ++ " " ++ id,
+                  Option.map(
+                    RuleImage.to_rule(rule_set, image),
+                    ~f=Rule.show,
+                  ),
+                  Option.map(
+                    Web.DerivationExerciseMode.NinjaKeys.active_rule(),
+                    ~f=Rule.show,
+                  ),
+                );
+              },
+            );
+          },
+        ),
+    )
+  );
+};
+
 let quiet_preview = () => {
   let redraws = ref([]);
   with_rule_palette(
@@ -913,6 +947,11 @@ let tests = [
         "prebundle.js: shortcuts wait for the modal",
         `Quick,
         shortcuts_wait_for_the_modal,
+      ),
+      test_case(
+        "every preview agrees with rule resolution",
+        `Quick,
+        all_rule_previews,
       ),
       test_case(
         "rule preview follows the visible selection",
