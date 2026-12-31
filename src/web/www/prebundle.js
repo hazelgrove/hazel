@@ -59,7 +59,8 @@ hotkeys.filter = event => {
   // JsUtil.text_projector_selector.
   if (target.closest?.('.text-projector-input, .cp-text, select')) {
     const opensPalette = (event.metaKey || event.ctrlKey)
-      && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k';
+      && !event.shiftKey && !event.altKey
+      && (event.keyCode || event.which || event.charCode) === 75;
     return !opensPalette;
   }
 
