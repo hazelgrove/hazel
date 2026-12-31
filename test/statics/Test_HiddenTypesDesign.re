@@ -600,6 +600,15 @@ f(B)|},
         "module M : { let x : Int } = { let x = 1; let y = 2 } in\nM.y",
         Errors(["y: Module has no member y; its members are x"]),
       ),
+      /* x is called by the view of p, and p, which is x, ends with it. */
+      row(
+        "a thing whose type is not bound, seen by a signature where its names end",
+        "module M = { type y = free; let p : { type E = Int; let q : E } = (let x : y = free in x) } in 1",
+        Errors([
+          "free: Type variable free is not bound",
+          "free: Variable free is not bound",
+        ]),
+      ),
       row(
         "a hole hides nothing",
         "module M : { type T = ?; let x : T } = { type T = Int; let x = 1 } in\nM.x + 1",
@@ -1723,6 +1732,350 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
     ],
   ),
   (
+    "parameters one after the other",
+    [
+      row(
+        "the module that comes out has the first",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { module X = m; let y = m.start } in let r = mk(A)(1) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a functor in a library, with two parameters",
+        {|type Ord = { type T; let one : T; let lt : (T, T) -> Bool } in
+type Mon = { type T; let zero : T; let plus : (T, T) -> T; let read : T -> Int } in
+module Table(K : Ord)(V : Mon) = {
+  module Key = K; module Val = V;
+  type M = [(K.T, V.T)];
+  let empty : M = [];
+  let add : (K.T, V.T, M) -> M = fun (k, v, m) -> (k, v) :: m;
+  let sum : M -> V.T = fun m -> case m | [] => V.zero | (_, v) :: rest => V.plus(v, sum(rest)) end
+} in
+module K : Ord = { type T = Int; let one = 1; let lt(x, y) = x < y } in
+module V : Mon = { type T = Int; let zero = 0; let plus(x, y) = x + y; let read(n) = n } in
+module R = Table(K)(V) in
+R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "another member that is the first, below the arrow",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { module X = m; module Y = m } in let r = mk(A)(1) in r.X.read(r.Y.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the first by the nearest signature, not by one outside of the function",
+        two
+        ++ "let mk = fun (m : Counter) -> { module P = m; let f = fun (n : Int) -> { module X = m; let y = m.start } } in let q = mk(A).f(1) in q.X.read(q.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a signature outside of the function, where none inside has it",
+        two
+        ++ "let mk = fun (m : Counter) -> { module P = m; let f = fun (n : Int) -> { let y = m.start } } in let r = mk(A) in r.P.read(r.f(1).y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a type function between",
+        two
+        ++ "let mk = fun (m : Counter) -> typfun a -> fun (z : a) -> { module X = m; let y = (m.start, z) } in let r = mk(A)@<Bool>(true) in let (s, _) = r.y in r.X.read(s)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a let between",
+        two
+        ++ "let mk = fun (m : Counter) -> let g = fun (n : Int) -> { module X = m; let y = m.start } in g in let r = mk(A)(1) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "an if below the second",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (n : Int) -> if n < 1 then { module X = m; let y = m.start } else { module X = m; let y = m.start } in let r = mk(A)(1) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "in a tuple",
+        two
+        ++ "let mk = fun (m : Counter) -> ({ module X = m; let y = m.start }, 1) in let (r, _) = mk(A) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "in a labeled tuple",
+        two
+        ++ "let mk = fun (m : Counter) -> (a={ module X = m; let y = m.start }, b=1) in let (a=r, b=_) = mk(A) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "in a list",
+        two
+        ++ "let mk = fun (m : Counter) -> [{ module X = m; let y = m.start }] in case mk(A) | r :: _ => r.X.read(r.y) | [] => 1 end",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a functor in the module of a functor",
+        two
+        ++ "module Outer(M : Counter) = { module Inner(N : Counter) = { module M = M; module N = N; let y : M.T = M.start } } in let r = Outer(A).Inner(O) in r.M.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a module hidden inside of the function",
+        two
+        ++ "let mk = fun (k : Int) -> module L : Counter = { type T = Int; let start = k; let next(n) = n; let read(n) = n } in fun (n : Int) -> { module X = L; let y = L.start } in let r = mk(3)(1) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "3",
+        }),
+      ),
+      row(
+        "the signature of the result, written after it",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { module X = m; let y = m.start } in let k : Counter -> Int -> { module X : Counter; let y : X.T } = mk in let r = k(A)(1) in r.X.read(r.y)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "not the member that is the other parameter",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (k : Counter) -> { module X = m; module Z = k; let y = m.start } in let r = mk(A)(O) in r.Z.read(r.y)",
+        Errors(["r.y: Expecting type r.Z.T but got inconsistent type r.X.T"]),
+      ),
+      row(
+        "a module that shows none of what it is",
+        two
+        ++ "let mk = fun (n : Int) -> (module L : Counter = { type T = Int; let start = n; let next(k) = k; let read(k) = k } in module M = { module I = L } in { module B = (M : {}); let v = M.I.start }) in mk(1).v + 1",
+        Errors([
+          "{ module B = (M:{}); let v = M.I.start }: Type L.T is hidden and L goes out of scope here. Return it in a module together with L",
+        ]),
+      ),
+      row(
+        "the same at the end of a module",
+        two
+        ++ "module W = { module Q = (module L : Counter = { type T = Int; let start = 1; let next(k) = k; let read(k) = k } in module M = { module I = L } in { module B = (M : {}); let v = M.I.start }) } in W.Q.v + 1",
+        Errors(["W.Q.v: Expecting type Int but got inconsistent type L~.T"]),
+      ),
+      row(
+        "in a tuple that is a member, at the end of the module",
+        two
+        ++ "module W = { let p = ((module L : Counter = { type T = Int; let start = 1; let next(k) = k; let read(k) = k } in { module I = L; let v = L.start }), 1) } in (W.p : Bool)",
+        Errors([
+          "W.p: Expecting type Bool but got inconsistent type ({ module I:Counter; let v:I.T }, Int)",
+        ]),
+      ),
+      row(
+        "no member is the first",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { let y = m.start } in 1",
+        Errors([
+          "fun (n:Int) -> { let y = m.start }: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
+      ),
+      row(
+        "the type of the second, which stands in no signature",
+        two
+        ++ "let mk = fun (m : Counter) -> fun (n : m.T) -> { module X = m; let y = n } in 1",
+        Errors([
+          "fun (n:m.T) -> { module X = m; let y = n }: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
+      ),
+      row(
+        "an entry beside the module, as no type in a tuple can name another entry",
+        two ++ "let mk = fun (m : Counter) -> ({ module X = m }, m.start) in 1",
+        Errors([
+          "({ module X = m }, m.start): Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
+      ),
+    ],
+  ),
+  (
+    "an entry with a label",
+    [
+      row(
+        "a parameter",
+        two
+        ++ "let g = fun (p : (a=Counter, b=Counter)) -> p.a.read(p.a.start) in g(a=A, b=O)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "an `if` around the tuple",
+        two
+        ++ "let g = fun (c : Bool, p : (a=Counter, b=Counter)) -> (if c then p else p).a.read(p.a.start) in g(true, (a=A, b=O))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "an `if` of two tuples, under one name",
+        two
+        ++ "let p = (if true then (a=(A : Counter), b=O) else (a=(O : Counter), b=A)) in p.a.read(p.a.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the type by a name",
+        two
+        ++ "type Env = (m=Counter, n=Int) in let e : Env = (m=A, n=1) in e.m.read(e.m.start) + e.n",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an entry with a name of its own",
+        two
+        ++ "let g = fun (p : (a=Counter, b=Counter)) -> let m = p.a in m.read(p.a.start) + p.a.read(m.start) in g(a=A, b=O)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a pattern",
+        two
+        ++ "let g = fun (p : (a=Counter, b=Counter)) -> let (a=m, b=n) = p in m.read(p.a.start) + p.b.read(n.start) in g(a=A, b=O)",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an element of a list",
+        two
+        ++ "let l : [(m=Counter, n=Int)] = [(m=A, n=0)] in case l | e :: _ => e.m.read(e.m.start) | [] => 1 end",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a tuple in a tuple",
+        two
+        ++ "let g = fun (p : (a=(b=Counter, n=Int), c=Int)) -> p.a.b.read(p.a.b.start) in g(a=(b=A, n=1), c=1)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a tuple in a module",
+        two
+        ++ "module N = { let p = (a=(A : Counter), b=1) } in N.p.a.read(N.p.a.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a module in the entry",
+        two
+        ++ "let g = fun (p : (a={ module M : Counter }, b=Int)) -> p.a.M.read(p.a.M.start) in g(a={ module M = A }, b=1)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a known module in the entry is that one",
+        two
+        ++ "let p = (a={ module M = A; let y = M.start }, b=1) in A.read(p.a.y) + p.a.M.read(A.start)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a longer tuple",
+        two
+        ++ "let g = fun (p : (a=Counter, b=Int)) -> let q = (p ... (b=true)) in q.a.read(q.a.start) in g(a=A, b=1)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the name of the tuple ends",
+        two
+        ++ "let r = (let p = (a=(A : Counter), b=1) in (m=p.a, x=p.a.start)) in r.m.read(r.x)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "not the other entry",
+        two
+        ++ "let g = fun (p : (a=Counter, b=Counter)) -> p.a.read(p.b.start) in 1",
+        Errors([
+          "p.b.start: Expecting type p.a.T but got inconsistent type p.b.T",
+        ]),
+      ),
+      row(
+        "not the entry of a tuple that it may not be",
+        two
+        ++ "let g = fun (c : Bool, p : (a=Counter), q : (a=Counter)) -> (if c then p else q).a.read(p.a.start) in 1",
+        Errors([
+          "p.a.start: Expecting type it~.T but got inconsistent type p.a.T",
+        ]),
+      ),
+      row(
+        "written on the spot it has no path",
+        two ++ "(a=(A : Counter), b=1).a.read((a=(A : Counter), b=1).a.start)",
+        Errors([
+          "(a=(A:Counter), b=1).a.start: Expecting type it~.T but got inconsistent type it~.T",
+        ]),
+      ),
+      row(
+        "by its position it has none",
+        two
+        ++ "let g = fun (p : (Counter, Counter)) -> let (m, _) = p in let (n, _) = p in m.read(n.start) in 1",
+        Errors(["n.start: Expecting type m.T but got inconsistent type n.T"]),
+      ),
+    ],
+  ),
+  (
     "to tell two answers apart",
     [
       row(
@@ -2358,4 +2711,62 @@ let shape_laws = {
     );
 };
 
-let law_tests = ("Statics.HiddenTypeLaws", laws @ shape_laws);
+/* Whether a functor is accepted does not depend on how it takes its parameters: as a
+   pair, one after the other, or in the other order. */
+let same_for_each_way = {
+  let ways = [
+    "fun (m : Counter, n : Int) -> ",
+    "fun (m : Counter) -> fun (n : Int) -> ",
+    "fun (n : Int) -> fun (m : Counter) -> ",
+    "fun (m : Counter) -> let g = fun (n : Int) -> BODY in g",
+  ];
+  let is_accepted = (body, way) => {
+    let functor_ =
+      String.is_substring(way, ~substring="BODY")
+        ? String.substr_replace_all(way, ~pattern="BODY", ~with_=body)
+        : way ++ body;
+    read(counter ++ "let mk = " ++ functor_ ++ " in 1")
+    |> Test_Statics_Prelude.statics
+    |> Haz3lcore.ErrorPrint.all
+    |> List.is_empty;
+  };
+  let body = {
+    open QCheck.Gen;
+    let items = [
+      "module X = m",
+      "module Y = m",
+      "module N = { module Z = m; let w = m.start }",
+      "let y = m.start",
+      "let f = fun (t : m.T) -> m.read(t) + n",
+      "let g = fun (k : Int) -> { module V = m; let v = m.start }",
+      "let l = [m.start]",
+    ];
+    let+ items = list_size(int_range(1, 4), oneof_list(items))
+    and+ around =
+      oneof_list(["BODY", "(BODY, 1)", "(a=BODY, b=n)", "[BODY]"]);
+    let items = List.dedup_and_sort(items, ~compare=String.compare);
+    String.substr_replace_all(
+      around,
+      ~pattern="BODY",
+      ~with_="{ " ++ String.concat(~sep="; ", List.rev(items)) ++ " }",
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "A functor is accepted however it takes its parameters",
+    QCheck.make(body, ~print=Fn.id),
+    body =>
+    switch (List.map(ways, ~f=is_accepted(body))) {
+    | [] => true
+    | [first, ...others] =>
+      List.for_all(others, ~f=Bool.equal(first))
+      || QCheck.Test.fail_report(body)
+    }
+  );
+};
+
+let law_tests = (
+  "Statics.HiddenTypeLaws",
+  laws @ shape_laws @ same_for_each_way,
+);

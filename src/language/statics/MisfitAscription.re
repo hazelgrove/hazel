@@ -181,13 +181,13 @@ let rec misfits =
         let slots = List.concat_map(~f=TypDeferral.slots);
         /* Only parameters used by the family can explain a mismatch.
            Like head_and_args, uses_of_parameters lists them in call order. */
+        let s = Definition.scope(ctx);
         let uses =
           Definition.uses_of_parameters(
-            ~casts=false,
-            ctx,
+            s,
             ~params=0,
             ~entry=[],
-            owner,
+            Definition.of_typ(s, owner),
           );
         let check = (i, (ann, expected)) =>
           switch (List.nth(uses, i)) {
