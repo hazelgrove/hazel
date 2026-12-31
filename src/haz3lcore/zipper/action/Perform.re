@@ -1066,7 +1066,24 @@ let token_edit = (a: Action.t, z: Zipper.t) => {
     switch (a) {
     | Destruct(Local(d, _)) => touches(d)
     | Cut => touches(Left)
-    | _ => false
+    | Destruct(Line(_))
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
     }
   );
 };
