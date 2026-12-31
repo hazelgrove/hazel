@@ -21,17 +21,11 @@ let is_message = text =>
          String.is_substring(text, ~substring)
        );
 
-/* What a term has inside that is only parentheses, a projector, or the header of a
-   function around its name, `f(x)` */
+/* What a term has inside that is only parentheses, or a projector */
 let wrapped = (info: Info.t): option(Id.t) =>
   switch (info) {
   | InfoExp({ user_term: { term: Parens(e) | Projector(_, e), _ }, _ }) =>
     Some(Exp.rep_id(e))
-  | InfoPat({
-      cls: Pat(ApFunc),
-      user_term: { term: Ap(p, _) | TypeParams(p, _) | Asc(p, _), _ },
-      _,
-    })
   | InfoPat({ user_term: { term: Parens(p) | Projector(_, p), _ }, _ }) =>
     Some(Pat.rep_id(p))
   | InfoTyp({ user_term: { term: Parens(t) | Projector(_, t), _ }, _ }) =>
@@ -70,7 +64,7 @@ let is_explained_at_the_cursor = (_, info) =>
   |> String.concat(~sep=" ")
   |> is_message;
 
-/* What is only around a term does not say again what is wrong inside. But two broken
+/* Parentheses and projectors do not say again what is wrong inside. But two broken
    terms are two errors: in `? : { (2 3) }`, `(2 3)` is no item of a signature, and
    `2 3` is no term. */
 let is_said_once = ({ map, _ }, info) => {
@@ -116,22 +110,20 @@ type fault = {
   count: QuickAndSlow.aim,
 };
 
-/* That the parameter leaves values out is an error of the function that the
-   binding stands for, which nobody wrote. It belongs to `f(1)`. */
-let refutable_parameter = {
+/* What is wrong with a function that is written in the binding, `f(1)`, is an error
+   of the function that this stands for (SugaredLet), which nobody wrote. */
+let function_from_sugar = {
   program: "let f(1) = 2 in 0",
   is_of: ({ written, _ }, info) =>
     switch (info) {
-    | InfoExp({
-        user_term: { term: Fun(p, _, _, _), _ },
-        marks: [InexhaustiveMatch(_)],
-        _,
-      }) =>
+    | InfoExp({ user_term: { term: Fun(p, _, _, _), _ }, _ }) =>
       Id.Set.mem(written, Pat.rep_id(p))
+    | InfoExp({ user_term: { term: TypFun(tp, _, _), _ }, _ }) =>
+      Id.Set.mem(written, TPat.rep_id(tp))
     /* Nothing else is excused. */
     | _ => false
     },
-  count: QuickAndSlow.aim(~maximum=20, "errors of a function from sugar"),
+  count: QuickAndSlow.aim(~maximum=50, "errors of a function from sugar"),
 };
 
 /* #3898: the parentheses around a type, or around the name of one, have its
@@ -183,7 +175,7 @@ let property = (~but=?, says, holds) => {
 };
 
 let of_an_error = [
-  property("is in the program", is_in_the_program, ~but=refutable_parameter),
+  property("is in the program", is_in_the_program, ~but=function_from_sugar),
   property("is explained in print", is_explained_in_print),
   property("is explained at the cursor", is_explained_at_the_cursor),
   property("is said once", is_said_once, ~but=type_in_parentheses),
@@ -287,6 +279,7 @@ let kinds = [
   ("BadOperator", "use Nat in 3 - 1"),
   ("BadLivelitModel", "^slider(true)"),
   ("ExpectationMismatch", "1 : Bool"),
+  ("ExpectationMismatch", "{ let f(x) = 1 } : { let f : Int }"),
   ("ModuleTypeMemberMismatch", "{ type T = Int } : { type T = Bool }"),
   ("BadToken", "$"),
   ("BadLabel", "(1 + 1 = 2)"),

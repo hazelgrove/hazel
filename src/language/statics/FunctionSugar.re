@@ -30,7 +30,6 @@ let add_binder_infos =
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
       syn_ty: f_info.ana,
-      marks: [],
       warnings: [],
     };
     /* A probe can be placed on a whole written header or any prefix.
