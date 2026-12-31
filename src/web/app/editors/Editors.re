@@ -286,9 +286,53 @@ module Update = {
     | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
       switch (a) {
       | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
-      | _ => false
+      | MainEditor(_)
+      | ResultAction(
+          ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+          UpdateResult(_) |
+          StartStreamingEval |
+          MergeStreamingEval(_) |
+          TheoremsAction(_),
+        ) =>
+        false
       }
-    | _ => false
+    | SwitchMode(_)
+    | ShowConfig(_)
+    | Scratch(
+        RefreshStatics | AgentAction(_) | SwitchSlide(_) | ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        AddSlide |
+        AddDrvSlide |
+        RenameSlide |
+        DeleteSlide,
+      )
+    | Scratch(
+        DrvAction(MapEditor(_) | Instructor(_) | Refresh | RefreshStatics),
+      )
+    | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
+    | Tutorial(
+        SwitchExercise(_) | ExportModule | ExportSubmission |
+        ExportTransitionary,
+      )
+    | Tutorial(
+        Tutorial(
+          RefreshStatics | ResetEditor(_) | ResetTutorial | MoveToNextExercise |
+          MoveToPrevExercise |
+          Change_report_view,
+        ),
+      )
+    | Exercises(
+        SwitchExercise(_) | ResetExercise | ExportModule | ExportSubmission |
+        ExportTransitionary,
+      )
+    | Exercises(Exercise(RefreshStatics | ResetEditor(_) | Instructor(_)))
+    | Exercises(
+        Derivation(MapEditor(_) | Instructor(_) | Refresh | RefreshStatics),
+      )
+    | Exercises(TheoremExercise(Instructor(_) | RefreshStatics)) => false
     };
 
   let update_model =
