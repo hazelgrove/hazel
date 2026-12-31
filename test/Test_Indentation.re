@@ -1306,6 +1306,20 @@ let pending_delimiter_tests = [
       );
     },
   ),
+  test_case(
+    "A pasted closer aligns only the caret line with Auto re-indent off",
+    `Quick,
+    () => {
+      let z = parse_with_caret("  (\n    1¦");
+      let clipboard = Parser.prepare_clipboard(z, "\n    + 2\n    )");
+      check(
+        string,
+        "align the closer and leave the other pasted row alone",
+        "  (\n    1\n+ 2\n  )¦",
+        perform(z, [Paste(clipboard)]) |> printer,
+      );
+    },
+  ),
   typed(
     ~name="Enter stays inside a manually indented block",
     ~init="  (\n    1¦",

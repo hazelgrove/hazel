@@ -128,10 +128,11 @@ let corrected = (z: Zipper.t, (id, index)) => {
   };
 };
 
-/* Share one level map with the optional completion reformat. Only the
-   region trigger owns new lines in a paste; its first line often starts
-   at a linebreak already in the buffer. Deletion can reopen a tile but
-   merely exposing an existing delimiter should not move it. */
+/* Share one level map with the optional completion reformat. When
+   enabled, the region trigger owns new pasted lines. Otherwise the
+   caret line can align even if the paste inserted its linebreak.
+   Deletion can reopen a tile but merely exposing an existing
+   delimiter should not move it. */
 let after_edit =
     (~enabled: bool, ~edit: edit, ~before: Zipper.t, z: Zipper.t): Zipper.t => {
   let check_leading =
@@ -155,7 +156,8 @@ let after_edit =
         let changed =
           Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
             switch (k, Id.Map.find(old, lb)) {
-            | (Some(_), None) when Poly.equal(edit, Paste) => false
+            | (Some(_), None) when enabled && Poly.equal(edit, Paste) =>
+              false
             | (Some(key), was) =>
               !Poly.equal(was, Some(k))
               && (!Poly.equal(edit, Deletion) || corrected(z, key))
