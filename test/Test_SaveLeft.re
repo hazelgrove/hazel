@@ -143,6 +143,8 @@ let leaving_saves =
   with_clean_store(() => {
     /* The save depends on which slide we leave, not the size of either
        built-in program. Use the same small editors as the panel tests. */
+    /* Only these fixtures request small configuration programs. All other
+       cases must start with the clean store, whatever action they use. */
     switch (mode, leave) {
     | (Editors.Model.Config, _)
     | (_, Editors(ShowConfig(_))) =>
