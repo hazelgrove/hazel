@@ -106,9 +106,7 @@ let tests = (
   "Undo during a run",
   [
     test_case(
-      "Revert after an unreadable import can finish the run",
-      `Quick,
-      () =>
+      "Revert after an unreadable import can finish the run", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
         type_(page, "1 + 1");
         refresh(page);

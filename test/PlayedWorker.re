@@ -50,8 +50,7 @@ let apply_one =
     );
   switch (CrashHandling.current_exception^) {
   | None => ()
-  | Some(Update(msg) | Calculate(msg) | View(msg)) =>
-    raise(Crashed(msg));
+  | Some(Update(msg) | Calculate(msg) | View(msg)) => raise(Crashed(msg))
   };
 };
 let rec settle = page =>

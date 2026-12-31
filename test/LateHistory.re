@@ -303,6 +303,7 @@ let gen = {
     switch (source, initial, steps) {
     | (Scratch, [Key(Edit(Paste(_))) as first], [_, ...rest]) =>
       replacement(first, gap) @ rest
+    /* Only a scratch fixture starting with a single paste can repeat it. */
     | _ => steps
     };
   (source, steps);

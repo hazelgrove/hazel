@@ -92,9 +92,13 @@ let examples =
           | Exercises(m) =>
             switch (ExercisesMode.Model.get_current(m)) {
             | Code(m) => List.length(m.cells.hidden_bugs) - 1
-            | _ => fail("expected code exercise")
+            | Derivation(_)
+            | Theorem(_) => fail("expected code exercise")
             }
-          | _ => fail("expected exercise")
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Config(_) => fail("expected exercise")
           };
         if (List.is_empty(waiting)) {
           fail("no acknowledgement queued before deletion");
@@ -242,14 +246,15 @@ let origin = page => {
       List.nth_exn(m.scratchpads, m.current).name,
     )
   | Exercises(m) => ExerciseAt(m.current)
-  | _ => Other
+  | Config(_)
+  | Tutorial(_) => Other
   };
 };
 
 let nth = (xs, n, f) =>
   switch (xs) {
   | [] => ()
-  | _ => f(List.nth_exn(xs, Int.rem(n, List.length(xs))))
+  | [_, ..._] => f(List.nth_exn(xs, Int.rem(n, List.length(xs))))
   };
 let remove = (x, xs) => List.filter(xs, ~f=y => !phys_equal(x, y));
 let lookup = (xs, key) => List.Assoc.find(xs, key, ~equal=String.equal);
@@ -268,7 +273,8 @@ let check_view = page => {
       switch (c.result.display) {
       | Evaluation(Calculated(Some((_, display)))) =>
         Edit.check_ids(display.editor.state.zipper)
-      | _ => ()
+      | Evaluation(Pending | Calculated(None))
+      | Stepper(_) => ()
       };
     },
   );
@@ -296,6 +302,7 @@ let drag = (page, n) => {
         Project(SetSyntax(0, Livelit, Option.value_exn(sent^))),
       ),
     );
+  /* Only the single slider fixture above supplies the input to drag. */
   | _ => None
   };
 };
@@ -393,7 +400,9 @@ let running_can_finish = (page, live) => {
             Option.is_some(c.editor.statics.catch_up)
             && CodeWithStatics.StaticsDebounce.pending() =>
         ()
-      | _ => failwith("cell " ++ key ++ " is Running with no way to finish")
+      | Some(_)
+      | None =>
+        failwith("cell " ++ key ++ " is Running with no way to finish")
       };
     }
   );
@@ -425,6 +434,17 @@ let schedule = (page: page, timeout, source) => {
   let delivered: ref(list(message)) = ref([]);
   let latest = ref(0);
   let settings = () => history(page).current.globals.settings.core;
+  /* Exercise incremental reuse even for the small repaste examples.
+     As in Test_WorkerServer, vary only the cost used by the worker gate.
+     FreshPage still runs with an empty cache. */
+  let replay = (v: WorkerServer.Request.value) =>
+    evaluate({
+      ...v,
+      prev: {
+        ...v.prev,
+        steps: max(v.prev.steps, WorkerServer.incremental_min_prev_steps),
+      },
+    });
   let posted = () => {
     Option.iter(
       page.request^,
@@ -445,7 +465,7 @@ let schedule = (page: page, timeout, source) => {
             }
           );
         let answers =
-          lazy(List.map(wire.batch, ~f=((key, v)) => (key, evaluate(v))));
+          lazy(List.map(wire.batch, ~f=((key, v)) => (key, replay(v))));
         jobs :=
           [
             {
@@ -476,12 +496,15 @@ let schedule = (page: page, timeout, source) => {
   let missing = (job, key) => {
     let here = history(page).current.editors;
     switch (job.origin, here) {
-    | (Scratchpad(mode, name), Scratch(m) | Documentation(m))
-        when Poly.equal(mode, Editors.Model.mode_of(here)) =>
-      !List.exists(m.scratchpads, ~f=p => String.equal(name, p.name))
-    | (ExerciseAt(n), Exercises(m)) when n == m.current =>
-      Option.is_none(lookup(cells(page), key))
-    | _ => false
+    | (Scratchpad(mode, name), Scratch(m) | Documentation(m)) =>
+      Poly.equal(mode, Editors.Model.mode_of(here))
+      && !List.exists(m.scratchpads, ~f=p => String.equal(name, p.name))
+    | (ExerciseAt(n), Exercises(m)) =>
+      n == m.current && Option.is_none(lookup(cells(page), key))
+    /* Switching away leaves the old cells in storage. */
+    | (ExerciseAt(_) | Other, Scratch(_) | Documentation(_))
+    | (Scratchpad(_) | Other, Exercises(_))
+    | (_, Config(_) | Tutorial(_)) => false
     };
   };
   let deliver = (msg, ~duplicate) => {
@@ -534,6 +557,7 @@ let schedule = (page: page, timeout, source) => {
                     injected := [(r, err), ...injected^]
                   | (Ack | Partial, ResultPending(Evaluating))
                   | (Final, ResultOk(_) | ResultFail(_)) => ()
+                  /* No other outcome can acknowledge this particular reply. */
                   | _ =>
                     failwith("wrong phase after " ++ show_reply(msg.reply))
                   };
@@ -691,10 +715,15 @@ let schedule = (page: page, timeout, source) => {
         switch (e) {
         | Code(_) when Int.rem(n, 2) == 1 =>
           MakeActive(Exercises(Code(Cell(YourTestsTesting, MainEditor))))
-        | _ => Test_SaveLeft.answer(Test_SaveLeft.kind_of(e))
+        | Code(_)
+        | Theorem(_)
+        | Derivation(_) => Test_SaveLeft.answer(Test_SaveLeft.kind_of(e))
         };
       apply(selection);
-    | _ => ()
+    | Scratch(_)
+    | Documentation(_)
+    | Tutorial(_)
+    | Config(_) => ()
     };
   let change = add =>
     switch (history(page).current.editors) {
@@ -708,12 +737,14 @@ let schedule = (page: page, timeout, source) => {
             DeleteBuggyImplementation(List.length(c.cells.hidden_bugs) - 1),
           );
         }
-      | _ => ()
+      | Derivation(_)
+      | Theorem(_) => ()
       }
     | Scratch(_)
     | Documentation(_) =>
       apply(Editors(Scratch(add ? AddSlide : DeleteSlide)))
-    | _ => ()
+    | Config(_)
+    | Tutorial(_) => ()
     };
   let counted_undo = ref(false);
   let run =
@@ -759,7 +790,8 @@ let schedule = (page: page, timeout, source) => {
           ),
         );
         focus(n);
-      | _ => ()
+      | Config(_)
+      | Tutorial(_) => ()
       }
     | Add => change(true)
     | Delete => change(false)
@@ -954,8 +986,18 @@ let regressions = [
     repaste("test 1 == 1 end"),
   ),
   example(
+    ~after=
+      page =>
+        Alcotest.check(
+          Alcotest.bool,
+          "the unchanged definition was reused",
+          true,
+          Test_Evaluator_Incremental.has_reuse(
+            EvalResult.Model.latest_incr_eval(cell(page).result),
+          ),
+        ),
     "An unchanged parent no longer owns a replaced test",
-    repaste(~prefix="1; ", "test 1 == 1 end"),
+    repaste(~prefix="let x = 1 + 2 in ", "test x == 3 end"),
   ),
   example("Repasting a hinted test", repaste({|hint "a" test false end|})),
   example("Repasting a theorem", repaste("theorem t = true in 1")),

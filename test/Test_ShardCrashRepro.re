@@ -807,7 +807,8 @@ let shared_sample = (source, expected) =>
         );
         check_sample_values("probe", samples);
         check_sample_values_drawer("probe", samples);
-      | _ => fail("expected one sample")
+      | []
+      | [_, _, ..._] => fail("expected one sample")
       };
     },
   );

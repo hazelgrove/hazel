@@ -272,23 +272,69 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
-  /* The cell checks its number once we get there. After navigation or
-     deletion even the path to it (a mode, exercise or list index) can be
-     gone. Discard cancelled actions before following that path. */
+  /* The path to the cell can disappear before its answer is applied.
+     Classify every route before lookup so adding one requires a decision. */
+  let cancelled_cell = (action: CellEditor.Update.t) =>
+    switch (action) {
+    | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
+    | MainEditor(_)
+    | ResultAction(
+        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        UpdateResult(_) |
+        StartStreamingEval |
+        MergeStreamingEval(_) |
+        TheoremsAction(_),
+      ) =>
+      false
+    };
+
   let cancelled = (action: t) =>
     switch (action) {
     | Scratch(CellAction(a))
-    | Scratch(DrvAction(Editor(_, a)))
     | Configuration(CellAction(a))
     | Tutorial(Tutorial(Editor(_, a)))
     | Exercises(Exercise(Editor(_, a)))
-    | Exercises(Derivation(Editor(_, a)))
     | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
-      switch (a) {
-      | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
-      | _ => false
+      cancelled_cell(a)
+    | Scratch(DrvAction(d))
+    | Exercises(Derivation(d)) =>
+      switch (d) {
+      | Editor(_, a) => cancelled_cell(a)
+      | MapEditor(_)
+      | Instructor(_)
+      | Refresh
+      | RefreshStatics => false
       }
-    | _ => false
+    | SwitchMode(_)
+    | ShowConfig(_)
+    | Scratch(
+        RefreshStatics | AgentAction(_) | SwitchSlide(_) | ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        AddSlide |
+        AddDrvSlide |
+        RenameSlide |
+        DeleteSlide,
+      )
+    | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
+    | Tutorial(
+        SwitchExercise(_) | ExportModule | ExportSubmission |
+        ExportTransitionary |
+        Tutorial(
+          RefreshStatics | ResetEditor(_) | ResetTutorial | MoveToNextExercise |
+          MoveToPrevExercise |
+          Change_report_view,
+        ),
+      )
+    | Exercises(
+        SwitchExercise(_) | ResetExercise | ExportModule | ExportSubmission |
+        ExportTransitionary |
+        Exercise(RefreshStatics | ResetEditor(_) | Instructor(_)) |
+        TheoremExercise(Instructor(_) | RefreshStatics),
+      ) =>
+      false
     };
 
   let update_model =

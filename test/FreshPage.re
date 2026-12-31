@@ -18,7 +18,8 @@ let printed = (m: EvalResult.Model.t) =>
       value,
       Haz3lcore.Printer.of_zipper(~holes="?", ed.editor.state.zipper),
     )
-  | _ => failwith("no displayed value")
+  | Evaluation(Pending | Calculated(None))
+  | Stepper(_) => failwith("no displayed value")
   };
 
 let run = (m: EvalResult.Model.t, value): SameResults.run => {
@@ -110,6 +111,7 @@ let check_cell =
         when Poly.equal(expected, actual) =>
       ()
     | (_, ResultPending(_)) => fail("still running")
+    /* Only two successes or two identical failures agree after draining. */
     | _ => fail("different outcomes on a fresh page")
     };
   };
