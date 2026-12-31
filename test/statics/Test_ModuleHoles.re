@@ -70,6 +70,36 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "a module argument used in a named result",
+    a0,
+    "let f:(p:S) -> p.T = fun m -> m.x in A.read(f(□))",
+    "A",
+  ),
+  row(
+    "the result of a module function",
+    a0,
+    "let f:(p:S) -> □ = fun m -> m.x in A.read(f(A))",
+    "p.T",
+  ),
+  row(
+    "the parameter type of a module function",
+    a0,
+    "let f:(p:□) -> p.T = fun m -> m.x in A.read(f(A))",
+    "S",
+  ),
+  row(
+    "the body of a forwarded function",
+    s0,
+    "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun x -> □).x)",
+    "f(x)",
+  ),
+  row(
+    "the argument forwarded in a function",
+    s0,
+    "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun x -> f(□)).x)",
+    "x",
+  ),
+  row(
     "the argument of a call, in a type",
     f0,
     "let g : F(□).T -> Int = F(A).read in g(F(A).x)",

@@ -70,6 +70,11 @@ let function_path =
     | None => None
     };
   switch (candidate, body.at) {
+  /* Filling this hole may supply the forwarded path. */
+  | _ when Known.is_hole(body) => {
+      ...known,
+      at: Known.hole.at,
+    }
   | (Some(f), Some(result)) when is_bound(outer, f) =>
     switch (Definition.argument(inner, input, parameter(inner, pat))) {
     | Some(argument) =>
@@ -78,7 +83,10 @@ let function_path =
           ...known,
           at: Some(f),
         }
-      | Yes(_)
+      | Yes(_) => {
+          ...known,
+          at: Known.hole.at,
+        }
       | No
       | Stopped => known
       }
