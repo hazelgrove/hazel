@@ -1389,7 +1389,7 @@ let differences = (a: Segment.t, b: Segment.t) => {
 };
 
 type edit =
-  /* Only an isolated name or number changed, by a letter or digit. */
+  /* An isolated word changed, or an existing line break was repeated. */
   | Of_no_form
   /* Only the text between delimiters changed. Read the whole text, but if it
      is unfinished there is no new delimiter to match. */
@@ -1425,9 +1425,29 @@ let edit_of = (~was: Segment.t, z: t): edit => {
     }
     && Form.same_word_molds(a, b);
   };
+  let newline =
+    fun
+    | Whole(p) => Piece.is_linebreak(p)
+    | Token(_) => false;
   switch (differences(was, Zipper.zip(z))) {
   | (before, ([Token(a)], [Token(b)]), after)
-      when separate(before) && separate(after) && same_word(a, b) =>
+      when
+        TypingWork.incremental()
+        && separate(before)
+        && separate(after)
+        && same_word(a, b) =>
+    Of_no_form
+  /* A first line break can separate module members. A second at the
+     same boundary neither starts an item nor splits a token run.
+     differences stops at a loose #, which can take in whitespace. */
+  | (before, ([], [Whole(p)]), after)
+      when
+        TypingWork.incremental()
+        && Piece.is_linebreak(p)
+        && (
+          Option.exists(before, ~f=newline)
+          || Option.exists(after, ~f=newline)
+        ) =>
     Of_no_form
   | (_, (a, b), _)
       when
@@ -1446,7 +1466,7 @@ let edit_of = (~was: Segment.t, z: t): edit => {
 };
 
 /* `was` is the program before the edit, and `join` whether tokens that touch become
-   one. Apart from a letter or digit in an isolated word, read the whole text.
+   one. Read the whole text unless the change keeps the same token boundaries and forms.
    An edit can change which delimiters belong together: Backspace over the `x` of
    `{x let y = 1}`, or over the end of a string, whose text becomes code. While the
    text is unfinished, delimiters that lost their partners look for others. */

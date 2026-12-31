@@ -1012,7 +1012,7 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A letter or digit in an isolated word of the same kind can skip the
+/* Repeating a line break or extending an isolated word can skip the
    reading. Even a space, or a digit touching another token, can change
    what comes next. Read every token once and check the settled sorts
    when the reading succeeds. If it fails, the editor can still check
@@ -1046,6 +1046,7 @@ let middle_key_test = () => {
     [
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "7", [], typed("5")),
+      ("a second newline", 0, Right, "abc", typed("\n"), typed("\n")),
       ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
@@ -1234,7 +1235,7 @@ let cold_editor_tests = {
   [
     budget(
       "Cold MakeTerm",
-      ~budget=800000,
+      ~budget=510000,
       () => {
         let z = program();
         () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));

@@ -203,13 +203,18 @@ let many = n => {
   open QCheck.Gen;
   let* count = int_range(3, n);
   let* i = oneof_list([0, count / 2, count - 1]);
-  let* input = oneof_list(["x", "(", "=", "\n", "#c#", "2"]);
-  let+ shape = oneof_list(["members", "table", "case", "local"]);
-  let text = MemberWork.program(shape, count + 2);
-  (text, MemberWork.name(i), input);
+  let* input = oneof_list(["x", "(", "=", "\n", "\n\n", "#c#", "2"]);
+  let+ shape = oneof_list(["members", "table", "case", "local", "chain"]);
+  let text =
+    String.equal(shape, "chain")
+      ? EditorWork.let_chain(count) : MemberWork.program(shape, count + 2);
+  let target =
+    String.equal(shape, "chain")
+      ? "x" ++ Int.to_string(i) : MemberWork.name(i);
+  (text, target, input);
 };
 
-/* Every prefix in a row, a case arm, a local binding or a member agrees
+/* Every prefix in a row, a case arm, a binding or a member agrees
    with the whole reader, including deletion on either side of the caret. */
 let inside = ((text, target, input)) => {
   let z = loaded(~root=Exp, text);
