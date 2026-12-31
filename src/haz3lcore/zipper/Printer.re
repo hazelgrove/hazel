@@ -101,7 +101,6 @@ let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
    outside the selected pieces before any probe or projector renders them.
    Only a marker inside a token needs a measured point. */
 let mark_boundaries = (caret, anchor, z: Zipper.t) => {
-  let z = Zipper.clear_unparsed_buffer(z);
   let sel = z.selection;
   let order = (a, b) =>
     switch (sel.focus) {
@@ -125,19 +124,36 @@ let mark_boundaries = (caret, anchor, z: Zipper.t) => {
 };
 
 /* Inner positions use the original token ids. Expand wrappers once,
-   including projectors returned directly by the renderer. */
-let rec render = (projector_to_segment, remaining, seg) => {
+   including projectors returned directly by the renderer, and replace
+   grouts with their printed text after probes match so Measured agrees
+   with of_segment on custom hole strings and multi-space holes. */
+let rec render =
+        (~holes, ~concave_holes, projector_to_segment, remaining, seg) => {
   let (remaining, seg) = Triggers.refractor_seg_to_seg(remaining, seg);
   List.concat_map(seg, ~f=(piece: Piece.t) =>
     switch (piece) {
     | Projector(pr) =>
-      render(projector_to_segment, remaining, projector_to_segment(pr))
+      render(
+        ~holes,
+        ~concave_holes,
+        projector_to_segment,
+        remaining,
+        projector_to_segment(pr),
+      )
     | Tile(t) => [
         Piece.Tile(
-          Tile.map_children(render(projector_to_segment, remaining), t),
+          Tile.map_children(
+            render(~holes, ~concave_holes, projector_to_segment, remaining),
+            t,
+          ),
         ),
       ]
-    | Grout(_)
+    | Grout(g) => [
+        Piece.mk_secondary(
+          g.id,
+          Base.grout_to_string(~holes, ~concave_holes, g),
+        ),
+      ]
     | Secondary(_) => [piece]
     }
   );
@@ -146,35 +162,39 @@ let rec render = (projector_to_segment, remaining, seg) => {
 /* Use this to pretty-print zippers. See above comments on holes */
 let of_zipper =
     (
-      ~holes=?,
-      ~concave_holes=?,
+      ~holes=" ",
+      ~concave_holes=" ",
       ~projector_to_segment=Triggers.projector_to_invoke,
       ~caret=?,
       ~selection_anchor=?,
       z: Zipper.t,
     )
     : string => {
+  let z = Zipper.clear_unparsed_buffer(z);
   let refractors = z.refractors.manuals;
   let (segment, caret, selection_anchor) =
     switch (caret, selection_anchor) {
-    | (None, None) => (
-        Zipper.unselect_and_zip(~erase_buffer=true, z),
-        None,
-        None,
-      )
+    | (None, None) => (Zipper.unselect_and_zip(z), None, None)
     | _ => mark_boundaries(caret, selection_anchor, z)
     };
   switch (caret, selection_anchor) {
   | (None, None) =>
     of_segment(
-      ~holes?,
-      ~concave_holes?,
+      ~holes,
+      ~concave_holes,
       ~projector_to_segment,
       ~refractors,
       segment,
     )
   | _ =>
-    let segment = render(projector_to_segment, refractors, segment);
+    let segment =
+      render(
+        ~holes,
+        ~concave_holes,
+        projector_to_segment,
+        refractors,
+        segment,
+      );
     let measured =
       Measured.of_segment(
         segment,
@@ -189,6 +209,6 @@ let of_zipper =
           (char, pt)
         )
       );
-    of_segment(~holes?, ~concave_holes?, ~caret, ~selection_anchor, segment);
+    of_segment(~holes, ~concave_holes, ~caret, ~selection_anchor, segment);
   };
 };
