@@ -3620,6 +3620,8 @@ let same_path = (~same_type, a, b) => {
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
+      /* For every pair without a path comparison rule require full
+         semantic equality. This also rejects unlike constructors. */
       | _ => fast_equal(a, b)
       }
     );
