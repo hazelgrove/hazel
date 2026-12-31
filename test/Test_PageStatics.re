@@ -431,6 +431,57 @@ let type_later = (ch, page) =>
   key(Perform(Insert(ch)), page)
   |> calculate(~is_edited=true, ~statics_mode=Defer);
 
+/* Opening the menu checks the text without moving the caret. */
+let menu_offer = () => {
+  let edited = load("let abc=1 in a¦") |> type_later("b");
+  require("waiting for a check", CachedStatics.outdated(edited.statics));
+  let closed = edited |> key(ContextMenu(Open)) |> key(ContextMenu(Close));
+  require(
+    "menu finished the check",
+    !CachedStatics.outdated(closed.statics),
+  );
+  require("still waiting for an offer", closed.editor.pending_edit);
+  let accepted = key(TAB, closed);
+  Alcotest.(
+    check(
+      string,
+      "Tab after the menu",
+      "let abc=1 in abc",
+      Printer.of_segment(
+        MakeTerm.semantic_source(accepted.editor.state.zipper),
+      ),
+    )
+  );
+};
+
+/* A restored snapshot can outlive its timer. */
+let missed_timer = () =>
+  Test_ItemDrawing.with_debounce(() => {
+    let waiting = load("let abc=1 in a¦") |> type_later("b");
+    require("saved a pending edit", CachedStatics.outdated(waiting.statics));
+    Code.StaticsDebounce.force_on_next := true;
+    let tick =
+      Code.StaticsDebounce.consume(~is_edited=false, ~schedule_refresh=() =>
+        ()
+      );
+    ignore(calculate(~is_edited=false, ~statics_mode=tick, waiting));
+    require("timer consumed", !Code.StaticsDebounce.pending());
+    let restored = calculate(~is_edited=false, ~statics_mode=Normal, waiting);
+    require(
+      "restored check finished",
+      !CachedStatics.outdated(restored.statics),
+    );
+    Alcotest.(
+      check(
+        int,
+        "saved request",
+        waiting.statics.requested,
+        restored.statics.revision,
+      )
+    );
+    agreement(restored);
+  });
+
 /* The two reads of a nontrivial program must be independent. */
 let independent = () => {
   let page = load("let a=1 in a¦");
@@ -518,6 +569,16 @@ let tests = (
       "The last edit owns the offer until a move",
       `Quick,
       late_offer,
+    ),
+    Alcotest.test_case(
+      "Tab after opening and closing the menu",
+      `Quick,
+      menu_offer,
+    ),
+    Alcotest.test_case(
+      "Restore an edit after its timer",
+      `Quick,
+      missed_timer,
     ),
     Alcotest.test_case("Independent check", `Quick, independent),
     ...histories,

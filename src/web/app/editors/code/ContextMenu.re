@@ -432,18 +432,6 @@ let get_all_items =
  * ============================================================ */
 
 module WithContext = {
-  /* Menu.update is pure; render/keyboard clamp internally. The context
-   * params remain in the signature to avoid churning call sites. */
-  let update =
-      (
-        ~info_map as _: PageStatics.t,
-        ~zipper as _: Zipper.t,
-        action: Menu.action,
-        state: Menu.t,
-      )
-      : Menu.t =>
-    Menu.update(action, state);
-
   /* Adapter for ContextMenuListener.sync(~handle_key). Returns
    * `Some(effect)` for handled keys, `None` to let the editor see them. */
   let handle_listener_key =

@@ -9,14 +9,6 @@ type command =
   | PasteFromClipboard;
 
 module WithContext: {
-  let update:
-    (
-      ~info_map: Haz3lcore.PageStatics.t,
-      ~zipper: Haz3lcore.ZipperBase.t,
-      Model.action,
-      Util.Menu.t
-    ) =>
-    Util.Menu.t;
   /** `None` for keys the menu doesn't handle, so the editor sees them. */
   let handle_listener_key:
     (

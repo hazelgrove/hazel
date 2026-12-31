@@ -811,9 +811,8 @@ let select_enclosing_term =
           z'.selection.content == sel
         );
       if (sel_matches) {
-        let* info =
-          PageStatics.optional(PageStatics.lookup(root_id, info_map));
-        let* parent_id = Language.Info.ancestors_of(info) |> List.hd;
+        let* parent_id =
+          PageStatics.optional(PageStatics.parent(info_map, root_id));
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
         /* Selection is partial or matches only def header:

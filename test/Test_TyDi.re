@@ -155,7 +155,7 @@ let renamed_field = () => {
     (Buffer.set_tydi_buffer(ci, z), ci);
   };
   let (old, _) = offer("length");
-  let (fresh, ci) = offer("lemon");
+  let (fresh, ci) = offer("leeway");
   let stale = {
     ...fresh,
     selection: old.selection,
@@ -169,7 +169,7 @@ let renamed_field = () => {
   check(
     option(string),
     "after",
-    Some("mon"),
+    Some("eway"),
     TyDi.get_unparsed_buffer(fresh),
   );
   let accept = Buffer.buffer_accept(~ci, ~root=Exp);

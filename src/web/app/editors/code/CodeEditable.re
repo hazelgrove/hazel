@@ -216,16 +216,9 @@ module Update = {
         | _ => false
         };
       let model = opens ? with_current_statics(model) : model;
-      let new_state =
-        ContextMenu.WithContext.update(
-          ~info_map=PageStatics.of_cache(model.statics),
-          ~zipper=model.editor.state.zipper,
-          action,
-          model.context_menu,
-        );
       {
         ...model,
-        context_menu: new_state,
+        context_menu: Util.Menu.update(action, model.context_menu),
       }
       |> Updated.return_quiet;
     | TAB =>
@@ -236,14 +229,14 @@ module Update = {
        * interest, which is closet of: nearest position where can
        * put down, farthest position where can put down, next hole */
       /* Only a fresh edit still at its original caret can be waiting
-         for an offer. Resolve that request before choosing between
+         for an offer. Opening the menu can finish the check without
+         making the offer. Resolve that request before choosing between
          acceptance and navigation. A visible buffer must pass validation
          unchanged, including when history restored it. */
       let editor = model.editor;
       let z = editor.state.zipper;
       let model =
         if (editor.pending_edit
-            && CachedStatics.outdated(model.statics)
             && settings.core.assist
             && settings.core.statics
             && !Selection.is_buffer(z.selection)) {
