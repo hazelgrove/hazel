@@ -1673,6 +1673,82 @@ let ins_case = (~name, ~acts, ~expected) =>
   test_case(name, `Quick, () =>
     check(string_testable, name, expected, probe_ins(acts))
   );
+let delete_keyword = (keyword, rest) => [
+  Action.Paste(keyword ++ rest),
+  Move(Start),
+  Destruct(Local(Right, ByToken)),
+];
+
+/* Without an operand, deleting the keyword must offer exactly what
+   typing the remaining text offers. Neither reading revives a definition. */
+let deleted_opener = (keyword, rest) => {
+  let complete = acts =>
+    Test_Editing.perform(Zipper.init(), acts)
+    |> Zipper.unselect_and_zip(~erase_buffer=true)
+    |> CanonicalCompletion.for_editor;
+  let fresh = complete(Test_Editing.string_to_ltr_actions(rest));
+  let deleted = complete(delete_keyword(keyword, rest));
+  check(
+    int,
+    "fresh text offers no definition",
+    0,
+    List.length(fresh.insertions),
+  );
+  check(
+    int,
+    "deleted opener offers the same",
+    0,
+    List.length(deleted.insertions),
+  );
+  /* A fold retains the sort of its hidden syntax when its enclosing
+     definition disappears. Compare the visible completion and holes. */
+  let visible = seg => print_seg(EditingPrelude.holes_first(seg));
+  check(
+    string_testable,
+    "same completion",
+    visible(fresh.completed_seg),
+    visible(deleted.completed_seg),
+  );
+};
+
+let definition_openers =
+  List.concat_map(
+    ["let", "type", "module"],
+    ~f=keyword => {
+      let empty = [
+        "=in",
+        "= in",
+        " = #comment# in ",
+        " ? = ? in ?",
+        " = ^^fold(?) in",
+        " = in; 1",
+      ];
+      let occupied = [
+        " x = in",
+        " = 1 in",
+        " = in x",
+        " = ^^probe(1) in",
+        " = ^^fold(1) in",
+      ];
+      let speed = rest => keyword == "let" || rest == "=in" ? `Quick : `Slow;
+      List.map(empty, ~f=rest =>
+        test_case("delete empty " ++ keyword ++ rest, speed(rest), () =>
+          deleted_opener(keyword, rest)
+        )
+      )
+      @ List.map(occupied, ~f=rest =>
+          test_case("restore " ++ keyword ++ rest, speed(rest), () =>
+            check(
+              string_testable,
+              "offer the deleted keyword",
+              keyword,
+              probe_ins(delete_keyword(keyword, rest)),
+            )
+          )
+        );
+    },
+  );
+
 let ordering_tests = [
   test_case(
     "a declaration moved out of a signature keeps its equals sign",
@@ -2395,7 +2471,10 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: entry-experience", entry_experience_tests),
   ("CanonicalCompletion: leading-witness", leading_witness_tests),
   ("CanonicalCompletion: symbolic-witness", symbolic_witness_tests),
-  ("CanonicalCompletion: opener-walls", opener_wall_tests),
+  (
+    "CanonicalCompletion: opener-walls",
+    opener_wall_tests @ definition_openers,
+  ),
   ("CanonicalCompletion: continuation", continuation_tests),
   (
     "CanonicalCompletion: leading-witness-roundtrip",

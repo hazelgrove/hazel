@@ -2796,6 +2796,30 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   };
 };
 
+/* The remnants of a definition need an operand of their own. Stop at
+   the next item, and look through a fold's wrapper to its contents. */
+let rec definition_operand = (seg: t) =>
+  switch (seg) {
+  | [] => false
+  | [p, ..._] when ends_item(p) || Piece.is_case_rule(p) => false
+  | [p, ...rest] =>
+    let operand =
+      switch (p) {
+      | Grout(_)
+      | Secondary(_) => false
+      | Projector({ syntax, _ }) =>
+        definition_operand(Piece.unparenthesize(syntax))
+      | Tile({ form: Tok(word), _ })
+          when
+            Token.is_explicit_hole(word)
+            || Token.is_llm_hole(word)
+            || Token.is_implicit_hole_marker(word) =>
+        false
+      | Tile(_) => Piece.is_convex(p)
+      };
+    operand || definition_operand(rest);
+  };
+
 /* For who completes the program: a form that lost its first token, and has a
  * later one that is nothing by itself, takes back what `set_free` took from
  * between: with the `in`, the `=` in `le x = 1 in x` is a `let`'s. */
@@ -2830,11 +2854,27 @@ let take_back = (seg: t): t => {
           [Piece.Tile(shard), ...acc],
           true,
         )
-      | (Tile(t), _) when owes(t) => (
-          [owed_by(t), ...owed],
-          [p, ...acc],
-          taken,
-        )
+      | (Tile(t), _) when owes(t) =>
+        /* A bare = and in carry the old owner's ids, but nothing
+           remains to complete. Read in as a word just as on fresh input. */
+        let before =
+          lazy(List.take_while(seg, ~f=p => !Id.equal(Piece.id(p), t.id)));
+        if (Tile.is_definition_form(t)
+            && !definition_operand(acc)
+            && !definition_operand(List.rev(Lazy.force(before)))) {
+          let word = Tile.token(t, Tile.l_shard(t));
+          let free =
+            Piece.Tile({
+              ...t,
+              form: Tok(word),
+              shards: [0],
+            });
+          let rest =
+            remold_after(Lazy.force(before), [free, ...acc], t.sort);
+          (owed, rest, true);
+        } else {
+          ([owed_by(t), ...owed], [p, ...acc], taken);
+        };
       | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => (
           owed,
           [p, ...acc],
