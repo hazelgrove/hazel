@@ -998,6 +998,32 @@ let nested_comparison = ((left, right) as pair) => {
      );
 };
 
+/* A cast that moves or adds a field inside nonempty data agrees
+   with constructing that data in the target shape. */
+let nested_fields = rs => {
+  let rec inside = (depth, (value, ty, expected)) =>
+    if (depth == 0) {
+      (
+        Printf.sprintf("([%s] : ?) : [%s]", value, ty),
+        "[" ++ expected ++ "]",
+      );
+    } else {
+      let list = below(2, rs) == 0;
+      let wrap = (x, extra) =>
+        list ? "[" ++ x ++ "]" : "(" ++ x ++ ", " ++ extra ++ ")";
+      inside(
+        depth - 1,
+        (wrap(value, "true"), wrap(ty, "Bool"), wrap(expected, "true")),
+      );
+    };
+  inside(
+    1 + below(3, rs),
+    below(2, rs) == 0
+      ? ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)")
+      : ("1", "(x=Int)", "(x=1)"),
+  );
+};
+
 /* What the laws are tried on */
 let source = QCheck.make(~print=Fn.id);
 let two_programs =
@@ -1275,6 +1301,13 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
   ]
   @ List.concat([
+      law(
+        ~quick=4,
+        ~count=30,
+        "casts move and add fields inside lists and pairs",
+        two_programs(nested_fields),
+        gives_the_same(~same=Exp.fast_equal),
+      ),
       law(
         ~quick=6,
         ~count=300,
