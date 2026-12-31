@@ -1251,13 +1251,15 @@ module Trim = {
     |> List.concat;
 };
 
-let rec regrout = ((l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
+let rec regrout = (edges, seg) => regrout_with(~descend=true, edges, seg)
+and regrout_with = (~descend, (l, r), seg) => {
+  let (trim, r, tl) = regrout_affix_with(~descend, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   Trim.to_seg(trim) @ tl;
 }
-and regrout_affix =
-    (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
+and regrout_affix_with =
+    (~descend, d: Direction.t, affix: t, r: Nib.Shape.t)
+    : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
@@ -1278,15 +1280,19 @@ and regrout_affix =
           let trim = Trim.regrout((Convex, r), trim);
           (Trim.empty, Convex, [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            if (descend && !List.is_empty(t.children)) {
+              let children =
+                List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
+                  [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
+                );
+              Piece.Tile({
+                ...t,
+                children,
+              });
+            } else {
+              p;
+            };
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1297,6 +1303,9 @@ and regrout_affix =
     );
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
 };
+
+let regrout_affix = regrout_affix_with(~descend=true);
+let regrout_level = regrout_with(~descend=false);
 
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   Aba.split(

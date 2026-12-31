@@ -1212,6 +1212,18 @@ showed exceptions on common paths such as formatting a float without an
 exponent. Look for these costs in the editor even when the scene draws
 quickly.
 
+Profile a module-heavy slide before flattening it. Tree referenced the
+same closed signatures many times during startup. Hazel can resolve
+sibling references once per immutable signature when it reads that
+signature on its own. Reading it through a module path requires the
+path too. Test the same signature on its own, through `M.T` and `N.T`,
+then on its own again.
+
+Check which editor redraws actually change the picture. In Firefox,
+two measurements before fonts settled gave the same row height and
+column width in different records. Comparing those dimensions by value
+lets the editor reuse the text until the font metrics really change.
+
 When the handler is fast but the next frame is late, profile the main
 thread between those events. For Tree, even clearing a nonexistent
 completion could invalidate syntax. Matching probe selectors against the

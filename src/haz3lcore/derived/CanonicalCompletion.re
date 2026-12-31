@@ -1944,7 +1944,6 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -2002,11 +2001,13 @@ let rec complete_segment =
 
   if (List.is_empty(all_incomplete) && List.is_empty(wrap_records)) {
     {
-      /* No structural changes — but still regrout: edits can leave
-         stray grout (glom ( onto an orphan )) and Segment.skel
-         silently drops pieces on shape-invalid segments */
+      /* Edits can leave stray grout here. The bottom-up pass already
+         regrouted every tile child and no delimiter moved at this level. */
       completed_seg:
-        Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), seg),
+        Segment.regrout_level(
+          (Nib.Shape.concave(), Nib.Shape.concave()),
+          seg,
+        ),
       shard_records: [],
       insertions: [],
     };
@@ -2263,7 +2264,8 @@ let rec complete_segment =
     let remaining = Segment.incomplete_tiles_deep(completed_seg);
     if (Option.is_none(only_tile)
         && !List.is_empty(remaining)
-        && List.length(remaining) < n_incomplete_in) {
+        && List.length(remaining)
+        < List.length(Segment.incomplete_tiles_deep(seg))) {
       let rest =
         complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
       /* later-pass anchors reference intermediate material the buffer
@@ -2417,6 +2419,7 @@ and complete_segment_deep =
     seg
     |> List.map(~f=(p: Piece.t) =>
          switch (p) {
+         | Tile({ children: [], _ }) => (p, [])
          | Tile(t) =>
            let results = complete_children(t);
            let children = List.map(~f=r => r.completed_seg, results);
@@ -2757,9 +2760,15 @@ let complete_virtually = {
         );
       if (List.is_empty(result.shard_records)
           && Poly.equal(seg, result.completed_seg)) {
+        let result = {
+          ...result,
+          completed_seg: seg,
+        };
         unchanged := Some((seg, result));
+        result;
+      } else {
+        result;
       };
-      result;
     }: completion_result
   );
 };
@@ -2771,14 +2780,21 @@ let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
 
 let for_editor = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);
-  {
-    ...result,
-    insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
+  /* With every original piece and shard present, there is nothing
+     to anchor. Avoid building a second index of the whole document. */
+  if (phys_equal(seg, result.completed_seg)
+      && List.is_empty(result.shard_records)) {
+    result;
+  } else {
+    {
+      ...result,
+      insertions:
+        derive_insertions(
+          ~original=seg,
+          ~records=result.shard_records,
+          result.completed_seg,
+        ),
+    };
   };
 };
 

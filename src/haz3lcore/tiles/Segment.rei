@@ -48,6 +48,9 @@ module Trim: {
   let to_seg: t => list(Piece.piece);
 };
 let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+/* For bottom-up completion only. Each tile child must already have
+   been regrouted between concave edges. Splices still get a full pass. */
+let regrout_level: (Nibs.shapes, t) => t;
 let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);

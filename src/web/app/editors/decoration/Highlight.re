@@ -2,34 +2,6 @@ open Util;
 open Util.WebUtil;
 open Haz3lcore;
 
-let shard_svg =
-    (
-      ~start_shape: ShardDec.tip,
-      measurement: Measured.measurement,
-      p: Piece.t,
-    )
-    : (Measured.measurement, (ShardDec.tip, ShardDec.tip)) => (
-  measurement,
-  switch (p) {
-  | Tile(t) => t |> Tile.shapes |> ShardDec.tips_of_shapes
-  | Grout(g) => g |> Grout.shapes |> ShardDec.tips_of_shapes
-  | Secondary(_) => (
-      Option.map(
-        ~f=
-          (s: Nib.Shape.t) =>
-            switch (s) {
-            | Concave(_) => Nib.Shape.Convex
-            | Convex => Nib.Shape.Concave(0)
-            },
-        start_shape,
-      ),
-      None,
-    )
-  | Projector(p) => p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes
-  | Splice(_) => (Some(Nib.Shape.Convex), Some(Nib.Shape.Convex))
-  },
-);
-
 let multiline_shard =
     (
       num_lb: int,
@@ -111,11 +83,14 @@ let segment_rows =
     let tag = item => Option.map(~f=x => (x, item));
     let shard_data =
       switch (p) {
-      | Tile(t) => of_tile(~start_shape, t)
-      | Projector(p) => of_projector(~start_shape, p)
+      | Tile(t) => of_tile(t)
+      | Projector(p) => of_projector(p)
       | Splice(_) => [None]
       | Grout(g) => [
-          Some(shard_svg(~start_shape, find_g(g), p)) |> tag(Content),
+          Some((
+            (find_g(g), ShardDec.tips_of_shapes(Grout.shapes(g))),
+            Content,
+          )),
         ]
       | Secondary(w) when Secondary.is_linebreak(w) =>
         switch (Id.Map.find(measured.secondary, w.id)) {
@@ -206,7 +181,10 @@ let segment_rows =
       };
     (next_start_shape, shard_data);
   }
-  and of_tile = (~start_shape, t: Tile.t): list(option(_)) => {
+  and of_tile = (t: Tile.t): list(option(_)) => {
+    /* Read both tips directly from the same mold for every delimiter.
+       A temporary one-shard tile would lose the cached mold. */
+    let mold = Tile.mold(t);
     let shards = Measured.find_shards(~msg="sel_of_tile", t, measured);
     let tile_shards =
       shards
@@ -215,19 +193,22 @@ let segment_rows =
          )
       |> List.map(~f=((index, m)) => {
            let token = Tile.token(t, index);
-           let shard = Tile.shard_of(t, index);
            switch (StringUtil.num_linebreaks(token)) {
            | 0 => [
-               Some(shard_svg(~start_shape, m, Tile(shard)))
-               |> Option.map(~f=x => (x, Content)),
+               Some((
+                 (
+                   m,
+                   ShardDec.tips_of_shapes(Mold.nib_shapes(~index, mold)),
+                 ),
+                 Content,
+               )),
              ]
            | num_lb =>
              multiline_shard(num_lb, m, (Some(Convex), Some(Convex)))
              |> List.map(~f=Option.map(~f=x => (x, Content)))
            };
          });
-    let shape_at = index =>
-      Some(snd(Mold.nibs(~index, Tile.mold(t))).shape);
+    let shape_at = index => Some(snd(Mold.nib_shapes(~index, mold)));
     let children_shards =
       t.children |> List.mapi(~f=index => of_segment(shape_at(index)));
     if (List.length(tile_shards) != List.length(children_shards) + 1) {
@@ -243,10 +224,10 @@ let segment_rows =
     };
     ListUtil.interleave(tile_shards, children_shards) |> List.concat;
   }
-  and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
+  and of_projector = (p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
     | None => failwith("Highlight.of_projector: missing measurement")
-    | Some(_m) =>
+    | Some(m) =>
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
       /* Handling this internal to ProjectorsView at the moment because the
        * commented-out strategy doesn't work well, since the inserted str8-
@@ -262,11 +243,7 @@ let segment_rows =
       if (num_lb == 0) {
         [
           Some((
-            shard_svg(
-              ~start_shape,
-              Measured.find_pr(p, measured),
-              Projector(p),
-            ),
+            (m, ShardDec.tips_of_shapes(ProjectorCore.shapes(p))),
             Content,
           )),
         ];

@@ -1323,6 +1323,17 @@ let resolved_items =
   go(~self, s);
 };
 
+/* A closed signature resolves its siblings the same way at every use.
+   A projection through a particular path depends on that path as well. */
+let resolved_items = {
+  let table = ObjectTable.create();
+  (~self=?, s) =>
+    switch (self) {
+    | None => ObjectTable.find_or_add(table, s, () => resolved_items(s))
+    | Some(path) => resolved_items(~self=path, s)
+    };
+};
+
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
   Sig.members(resolved_items(~self?, s));
 

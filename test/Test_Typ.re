@@ -2787,6 +2787,35 @@ let sig_tests = {
         },
       ),
       test_case(
+        "resolving a signature on its own and through two module paths",
+        `Quick,
+        () => {
+          let s =
+            Grammar.Closed(
+              ClosedSig.of_items([
+                st("T", ti),
+                sv("x", F.Typ.type_member(TypeRoot("T"))),
+              ]),
+            );
+          let x = (~self=?, ()) =>
+            Sig.find_value(Typ.sig_members(~self?, s), "x");
+          check(opt_typ, "sibling definition", Some(ti), x());
+          List.iter(
+            ["M", "N"],
+            ~f=name => {
+              let path = F.Typ.var(name);
+              check(
+                opt_typ,
+                name,
+                Some(F.Typ.prod_projection(path, F.Label.label("T"))),
+                x(~self=path, ()),
+              );
+            },
+          );
+          check(opt_typ, "sibling after projections", Some(ti), x());
+        },
+      ),
+      test_case(
         "sig_members does not capture a member's free variable",
         `Quick,
         () => {

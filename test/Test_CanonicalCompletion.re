@@ -295,6 +295,53 @@ let regrout_debug_tests = [
 /* Test Segment.regrout: explore its behavior */
 let regrout_tests = [
   test_case(
+    "completion repairs a nested operand and preserves its hole id",
+    `Quick,
+    () => {
+      let wrap = seg => [Segment.parenthesize(~sort=Exp, seg)];
+      let source = must_parse("1 +") |> wrap |> wrap;
+      let result = CanonicalCompletion.for_editor(source);
+      let edges = (Nib.Shape.concave(), Nib.Shape.concave());
+      let full = Segment.regrout(edges, source);
+      check(
+        string_testable,
+        "nested hole",
+        print_seg(full),
+        print_seg(result.completed_seg),
+      );
+      check(
+        segment_testable,
+        "stable ids",
+        result.completed_seg,
+        Segment.regrout(edges, result.completed_seg),
+      );
+      check(
+        int,
+        "an operand hole needs no delimiter",
+        0,
+        List.length(result.insertions),
+      );
+    },
+  ),
+  test_case(
+    "a complete outer tile still offers a missing inner delimiter",
+    `Quick,
+    () => {
+      let source = [
+        Segment.parenthesize(~sort=Exp, must_parse("let x = 1")),
+      ];
+      let result = CanonicalCompletion.for_editor(source);
+      check(
+        bool,
+        "insert in",
+        true,
+        List.exists(result.insertions, ~f=i =>
+          List.exists(i.delimiters, ~f=d => String.equal(d.text, "in"))
+        ),
+      );
+    },
+  ),
+  test_case(
     "regrout: explore behavior",
     `Quick,
     () => {

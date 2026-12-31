@@ -340,7 +340,7 @@ module View = {
             && phys_equal(shape_map, old.shapes)
             && phys_equal(refractor_rows, old.rows)
             && phys_equal(info_map, old.info)
-            && phys_equal(font, old.metrics)
+            && FontMetrics.equal(font, old.metrics)
             && icons == old.icons
             && implicit == old.implicit =>
         old.node
