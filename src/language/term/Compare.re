@@ -434,7 +434,9 @@ let form = (judgment, a: key, b: key): string => {
    definition, each of which has a place in the type.
 
    It ends if no definition grows, as there are finitely many questions. If one
-   does, it stops after [max_heads] of such definitions. */
+   does, it stops after [max_heads] of such definitions. Finitely many can be
+   5,040, for a definition that calls itself with seven parameters in other orders.
+   These are asked here once each; a meet makes more of them (Typ.meet_of). */
 let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
@@ -479,13 +481,16 @@ let run = (~of_branches=_ => false, s, question): answer => {
         if (equal_key(key1, key2)) {
           same(a);
           go();
+        } else if (!is_new(judgment, key1, key2)) {
+          go();
         } else {
+          /* Two arguments can contain the same question twice at each
+             step. Remember it before decomposing either kind of pair. */
           switch (one(s, judgment, a, b)) {
           | Some(questions) =>
             same(a);
             ask(questions);
-          | None =>
-            is_new(judgment, key1, key2) ? by_heads(judgment, a, b) : go()
+          | None => by_heads(judgment, a, b)
           };
         };
       }
