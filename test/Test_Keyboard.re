@@ -1060,6 +1060,38 @@ let print_without_command = () =>
     check(int, "no Probe", 0, List.length(ran^));
   });
 
+let resolved_modifiers = () => {
+  open A.S;
+  let chord = mods => string_of_chord(mods, "f");
+  on(Mac, () =>
+    check(string, "one Control", "ctrl+f", chord([Meta2, Ctrl]))
+  );
+  on(
+    PC,
+    () => {
+      check(string, "one Alt", "alt+f", chord([Meta2, Alt]));
+      let overrides = [
+        (A.label(Fold), Some(chord([Meta2, Ctrl]))),
+        (A.label(Statics), Some(chord([Meta, Meta2]))),
+      ];
+      check(
+        list(string),
+        "same modifiers",
+        ["Ctrl+Alt+F runs Fold. Choose another key for Statics."],
+        A.conflicts(~overrides),
+      );
+      reaches_action(
+        ~overrides,
+        browser(),
+        PC,
+        page_actions(),
+        Fold,
+        "ctrl+alt+f",
+      );
+    },
+  );
+};
+
 let alias_collision = () =>
   on(
     PC,
@@ -1259,6 +1291,7 @@ let tests = [
         keybinding_proj_records_mac_option_base_key,
       ),
       test_case("the old keys do nothing", `Quick, old_keys),
+      test_case("resolved modifiers", `Quick, resolved_modifiers),
       test_case("labels", `Quick, labels),
       test_case("the page's own keys", `Quick, page_keys),
       test_case("the page offers the actions", `Quick, page_offers_actions),

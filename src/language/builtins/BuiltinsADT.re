@@ -773,19 +773,21 @@ module Shortcut = {
     | Alt => "alt"
     };
 
-  /* Canonical modifier order so a rendered chord is stable; hotkeys-js
-     compares sorted key codes, so the order is display only. */
-  let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        all_key_mods,
-      );
+  /* Two portable and literal modifiers may resolve to the same key. Keep
+     the portable one for the widget's tooltip without rewriting the slide. */
+  let ordered_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.filter_map(["cmd", "ctrl", "alt", "shift"], ~f=name =>
+      List.find(all_key_mods, ~f=m =>
+        String.equal(name, string_of_key_mod(m))
+        && List.mem(mods, m, ~equal=equal_key_mod)
+      )
+    );
+
+  let string_of_chord = (mods: list(key_mod), key: string): string =>
     String.concat(
       ~sep="+",
-      List.map(~f=string_of_key_mod, ordered) @ [key],
+      List.map(~f=string_of_key_mod, ordered_mods(mods)) @ [key],
     );
-  };
 
   let string_of_binding = (b: binding): option(string) =>
     switch (b) {
