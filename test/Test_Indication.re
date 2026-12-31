@@ -985,8 +985,8 @@ let drawn_at = (program: string, col: int): string => {
         t,
       )
       |> List.concat_map(~f=((_, _, shards)) =>
-           List.map(shards, ~f=((_, m: Measured.measurement)) =>
-             m.origin.col
+           List.concat_map(shards, ~f=((_, m: Measured.measurement)) =>
+             List.range(m.origin.col, m.last.col)
            )
          )
     | Some(_)
@@ -1040,14 +1040,14 @@ let test_tuple_forms_drawn = () =>
     )
   );
 
-/* A projection is drawn at its dot and its label, wherever in the label the
-   caret is */
+/* A projection is drawn as one postfix shard around its dot and label,
+   wherever in the label the caret is */
 let test_projections_drawn = () =>
   List.iter(
     [
       ("p.a", 2, " ^^"),
       ("p.a", 3, " ^^"),
-      ("p.ab", 3, " ^^"),
+      ("p.ab", 3, " ^^^"),
       ("p.b.d", 3, " ^^"),
       ("p.b.d", 5, "   ^^"),
       ("f(x).a", 6, "    ^^"),

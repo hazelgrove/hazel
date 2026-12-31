@@ -92,33 +92,43 @@ let exercises_keep_indentation = () => {
 };
 
 /* A tutorial lesson loads with its .hzt source's indentation: every line
-   of each lesson's implementation, solution and hidden tests is a line of
+   of the lesson's implementation, solution and hidden tests is a line of
    its source, leading spaces included. */
-let tutorials_keep_indentation = () =>
-  List.zip_exn(Web.TutorialText.all(), Tutorialslides.Slides.all)
-  |> List.iter(~f=((lesson: Web.Tutorial.spec, (rel, raw))) => {
-       let source_lines = String.split(raw, ~on='\n');
-       let check_editor = (part, z) =>
-         MarkerParse.to_text(z)
-         |> String.split(~on='\n')
-         |> List.filter(~f=line => !String.is_empty(String.strip(line)))
-         |> List.iter(~f=line =>
-              check(
-                bool,
-                rel ++ " " ++ part ++ ": " ++ String.escaped(line),
-                true,
-                List.mem(source_lines, line, ~equal=String.equal),
-              )
-            );
-       check_editor("@code", lesson.your_impl);
-       /* a lesson without @test gets a default one */
-       if (List.exists(source_lines, ~f=l =>
-             String.equal(String.strip(l), "@test")
-           )) {
-         check_editor("@test", lesson.hidden_tests.tests);
-       };
-       Option.iter(lesson.solution, ~f=check_editor("@solution"));
-     });
+let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
+  let source_lines = String.split(raw, ~on='\n');
+  let check_editor = (part, z) =>
+    MarkerParse.to_text(z)
+    |> String.split(~on='\n')
+    |> List.filter(~f=line => !String.is_empty(String.strip(line)))
+    |> List.iter(~f=line =>
+         check(
+           bool,
+           rel ++ " " ++ part ++ ": " ++ String.escaped(line),
+           true,
+           List.mem(source_lines, line, ~equal=String.equal),
+         )
+       );
+  check_editor("@code", lesson.your_impl);
+  /* a lesson without @test gets a default one */
+  if (List.exists(source_lines, ~f=l =>
+        String.equal(String.strip(l), "@test")
+      )) {
+    check_editor("@test", lesson.hidden_tests.tests);
+  };
+  Option.iter(lesson.solution, ~f=check_editor("@solution"));
+};
+
+let tutorials_keep_indentation = (~only, ()) => {
+  let lessons =
+    List.zip_exn(Web.TutorialSettings.lessons, Tutorialslides.Slides.all)
+    |> List.filter(~f=((lesson: Web.TutorialText.lesson, _)) =>
+         only(lesson.title)
+       );
+  check(bool, "there is such a lesson", false, List.is_empty(lessons));
+  List.iter(lessons, ~f=((lesson: Web.TutorialText.lesson, source)) =>
+    lesson_keeps_indentation((Lazy.force(lesson.spec), source))
+  );
+};
 
 let tests = (
   "FastParseCorpus",
@@ -135,9 +145,16 @@ let tests = (
       exercises_keep_indentation,
     ),
     test_case(
-      "tutorials keep their indentation",
+      "a tutorial keeps its indentation",
       `Quick,
-      tutorials_keep_indentation,
+      tutorials_keep_indentation(
+        ~only=String.equal("Probes / Task - Crop Plotter"),
+      ),
+    ),
+    test_case(
+      "tutorials keep their indentation",
+      `Slow,
+      tutorials_keep_indentation(~only=_ => true),
     ),
     test_case(
       "every corpus program fast-paths",

@@ -43,5 +43,6 @@ let value: list(part(Exp.t)) => Exp.t;
 /* Its type. An entry without a label takes none either: `?` is `(?)` there.
    Where a single entry is left whose label is open, nothing is known of the
    tuple: it has the label the value had, or a `_`. A label asked for twice is
-   an error, and its type is as for a tuple that is written with it twice. */
+   an error, and no entry has it, in the value as in the type, where `?` is
+   `(?)` for it too. */
 let type_: list(part(Typ.t)) => Typ.t;
