@@ -1522,11 +1522,7 @@ let cell = rule => Some(rule);
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Clicks [button] in the derivation view of [eds] and returns the edit it
-   injects and the cell it selects. */
-let click_in_view =
-    (eds: Web.DerivationExercise.eds, ~button: list(H.t) => H.t)
-    : (Web.DerivationExercise.eds, Web.DerivationExercise.pos) => {
+let premise_view = (eds: Web.DerivationExercise.eds) => {
   open Web.DerivationExerciseMode;
   let settings = {
     ...Web.Settings.Model.init,
@@ -1547,7 +1543,12 @@ let click_in_view =
       ~scratch_mode=true,
       model,
     );
-  let button = button(List.map(nodes, ~f=H.unsafe_convert_exn));
+  (List.map(nodes, ~f=H.unsafe_convert_exn), actions);
+};
+
+let click_in_view = (eds, ~button) => {
+  let (nodes, actions) = premise_view(eds);
+  let button = button(nodes);
   H.User_actions.click_on(button);
   switch (List.rev(actions^)) {
   | [
@@ -1561,15 +1562,8 @@ let click_in_view =
   };
 };
 
-let rec elements = (node: H.t): list(H.t) =>
-  switch (node) {
-  | Element({ children, _ }) => [
-      node,
-      ...List.concat_map(children, ~f=elements),
-    ]
-  | Text(_)
-  | Widget => []
-  };
+let by_class = (nodes, cls) =>
+  List.concat_map(nodes, ~f=node => H.select(node, ~selector="." ++ cls));
 
 let children_with = (~cls, node: H.t): list(H.t) =>
   switch (node) {
@@ -1592,7 +1586,7 @@ let is_cell_label = (~label: string, node: H.t): bool =>
      );
 
 let cell_label = (nodes: list(H.t), ~label: string): H.t =>
-  List.concat_map(nodes, ~f=elements)
+  by_class(nodes, "deduction-label-wrapper")
   |> List.filter(~f=is_cell_label(~label))
   |> only("cell labelled " ++ label);
 
@@ -1609,13 +1603,12 @@ let menu_item = (~label, ~tooltip, nodes) =>
 
 /* The button adding premise [index] of the cell labelled [label]. */
 let add_premise_button = (~label, ~index, nodes) =>
-  List.concat_map(nodes, ~f=elements)
+  by_class(nodes, "deduction-prems-label")
   |> List.filter(~f=node =>
-       H.has_class(node, ~cls="deduction-prems-label")
-       && List.exists(
-            children_with(~cls="deduction-label-wrapper", node),
-            ~f=is_cell_label(~label),
-          )
+       List.exists(
+         children_with(~cls="deduction-label-wrapper", node),
+         ~f=is_cell_label(~label),
+       )
      )
   |> only("premises of " ++ label)
   |> children_with(~cls="deduction-prems")
@@ -1626,8 +1619,7 @@ let add_premise_button = (~label, ~index, nodes) =>
   |> only("add-premise button");
 
 let add_abbr_button = (~index, nodes) =>
-  List.concat_map(nodes, ~f=elements)
-  |> List.filter(~f=H.has_class(~cls="add-abbr-btn"))
+  by_class(nodes, "add-abbr-btn")
   |> (buttons => List.nth_exn(buttons, index));
 
 /* The view's premise-edit buttons apply their edit and select the cell it
@@ -1701,6 +1693,28 @@ let test_premise_edit_buttons_select = () => {
       ~button=menu_item(~label="∧-I", ~tooltip="Delete Abbr"),
     ),
   );
+  let three =
+    eds
+    |> Web.DerivationExercise.add_abbr(~index=0)
+    |> Web.DerivationExercise.add_abbr(~index=2);
+  lands(
+    "pop from the middle tree",
+    Trees(1, Value),
+    cell(RuleImage.Implies_I),
+    click_in_view(
+      three,
+      ~button=menu_item(~label="⊃-I", ~tooltip="Pop out to Abbr"),
+    ),
+  );
+  lands(
+    "delete the middle tree",
+    Trees(1, Value),
+    created,
+    click_in_view(
+      three,
+      ~button=menu_item(~label="∧-I", ~tooltip="Delete Abbr"),
+    ),
+  );
   lands(
     "add abbr selects the new abbr",
     premise_root,
@@ -1709,9 +1723,52 @@ let test_premise_edit_buttons_select = () => {
   );
 };
 
+let missing_reference_has_no_pop = () => {
+  let missing =
+    tagged_eds()
+    |> Web.DerivationExercise.pop_premise(~pos=premise_leaf)
+    |> Web.DerivationExercise.del_premise(~pos=premise_root);
+  let (nodes, _) = premise_view(missing);
+  let menu =
+    cell_label(nodes, ~label="•")
+    |> children_with(~cls="dropdown")
+    |> only("dropdown");
+  check(
+    bool,
+    "no deduction to pop",
+    false,
+    String.is_substring(H.inner_text(menu), ~substring="Pop out to Abbr"),
+  );
+};
+
+let delete_only_root_selects_setup = () => {
+  let (eds, pos) =
+    click_in_view(
+      tagged_eds(),
+      ~button=menu_item(~label="∧-I", ~tooltip="Delete Abbr"),
+    );
+  check(int, "no roots", 0, List.length(eds.trees));
+  check(
+    string,
+    "selected Setup",
+    Web.DerivationExercise.show_pos(Setup),
+    Web.DerivationExercise.show_pos(pos),
+  );
+};
+
 let tests = (
   "Derivation",
   [
+    test_case(
+      "missing reference cannot be popped",
+      `Quick,
+      missing_reference_has_no_pop,
+    ),
+    test_case(
+      "delete only root selects Setup",
+      `Quick,
+      delete_only_root_selects_setup,
+    ),
     test_case(
       "side conditions read only bound variables",
       `Quick,

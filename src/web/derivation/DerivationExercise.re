@@ -270,12 +270,13 @@ let pos_after_add_premise = (~pos, ~index): pos => {
 };
 
 /* A deleted child yields its parent. For a root, the next tree shifts into
-   its slot, or the previous tree becomes last. The view skips selection
-   when instructors delete the sole tree. */
+   its slot, or the previous tree becomes last. Setup survives even when
+   the instructor deletes the only tree. */
 let pos_after_del_premise = (m: p('a), ~pos): pos =>
   switch (get_trees_pos(pos)) {
   | (index, Value) =>
-    Trees(max(0, min(index, List.length(m.trees) - 2)), Value)
+    let last = List.length(m.trees) - 2;
+    last < 0 ? Setup : Trees(min(index, last), Value);
   | (i, pos) => Trees(i, snd(Tree.pos_split_last(pos)))
   };
 
@@ -286,6 +287,7 @@ let farthest_pos = (pos: pos, editors: p('a)): pos =>
   switch (pos) {
   | Prelude => Prelude
   | Setup => Setup
+  | Trees(_) when List.is_empty(editors.trees) => Setup
   | Trees(i, pos) =>
     let i = min(i, List.length(editors.trees) - 1);
     let tree = List.nth_exn(editors.trees, i);
