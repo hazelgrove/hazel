@@ -1800,7 +1800,12 @@ let try_layout = (~segment, render, input) => {
 
 /* Main entry point: pretty-print a segment to fit within width columns */
 let try_prettify =
-    (~width: option(int)=?, ~settings=default_settings, seg: Segment.t)
+    (
+      ~width: option(int)=?,
+      ~settings=default_settings,
+      ~reindent_comments=true,
+      seg: Segment.t,
+    )
     : option(Segment.t) => {
   let width = Option.value(width, ~default=settings.width);
   let render = seg => {
@@ -1812,14 +1817,24 @@ let try_prettify =
         },
         seg,
       );
-    Indentation.fix_indentation_in_segment(Indentation.level_map(out), out)
-    |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
+    let out =
+      Indentation.fix_indentation_in_segment(
+        Indentation.level_map(out),
+        out,
+      );
+    reindent_comments
+      ? Indentation.follow_comments(
+          ~before=Indentation.comment_columns(seg),
+          out,
+        )
+      : out;
   };
   try_layout(~segment=Fn.id, render, seg);
 };
 
-let prettify = (~width=?, ~settings=?, seg) =>
-  try_prettify(~width?, ~settings?, seg) |> Option.value(~default=seg);
+let prettify = (~width=?, ~settings=?, ~reindent_comments=?, seg) =>
+  try_prettify(~width?, ~settings?, ~reindent_comments?, seg)
+  |> Option.value(~default=seg);
 
 /* === Legacy API (used by ExpToSegment.re) === */
 
