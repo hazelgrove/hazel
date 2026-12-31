@@ -45,7 +45,7 @@
    Hazel's surface syntax reads such bindings back as recursive. The new
    name avoids every name free beneath the binder.
 
- An expression inside a type (`proof_of`) or inside a pattern (`Asc`,
+ An expression inside a type hole or inside a pattern (`Asc`,
  `MultiHole`, `Ap` head) is read where the pattern stands: outside that
  binder, taking the values of the environment around it. Module items scope
  sequentially over the items that follow, except an evaluated `ModVal`, whose
@@ -61,6 +61,7 @@ module Names = Stdlib.Set.Make(String);
 type t = {
   vars: Names.t,
   roots: Names.t,
+  paths: list((Var.t, list(Var.t))),
   fixed: Names.t,
   sealed: Names.t,
 };
@@ -68,12 +69,14 @@ type t = {
 let empty = {
   vars: Names.empty,
   roots: Names.empty,
+  paths: [],
   fixed: Names.empty,
   sealed: Names.empty,
 };
 
 let union = (a: t, b: t): t => {
   vars: Names.union(a.vars, b.vars),
+  paths: a.paths @ b.paths,
   roots: Names.union(a.roots, b.roots),
   fixed: Names.union(a.fixed, b.fixed),
   sealed: Names.union(a.sealed, b.sealed),
@@ -94,8 +97,23 @@ let replacement = (env: Environment.t(Exp.t), x: Var.t): option(Exp.t) =>
   | found => found
   };
 
-/* Terms' names keyed by physical identity, so a substitution reads a binder's
-   body or an environment value from here instead of walking it again. */
+/* A path only takes a name, even when a closure supplies it. */
+let root = (env, x) => {
+  let rec closed = (value: Exp.t) =>
+    switch (value.term) {
+    | Var(y) => y
+    | Closure(inner, {term: Var(y), _}) =>
+      Option.value_map(Environment.lookup(inner, y), ~default=y, ~f=closed)
+    | Closure(_, e) => closed(e)
+    /* Every other value keeps its outer form. */
+    | _ => x
+    };
+  Option.value_map(replacement(env, x), ~default=x, ~f=closed);
+};
+
+let members = names => List.concat_map(names.paths, ~f=snd);
+
+/* The memo is local to one substitution and keys terms by physical identity. */
 module Memo =
   Stdlib.Hashtbl.Make({
     type t = Exp.t;
@@ -110,6 +128,7 @@ let remove_vars = (bound: list(Var.t), names: t): t => {
     ...names,
     vars: drop(names.vars),
     roots: drop(names.roots),
+    paths: List.filter(names.paths, ~f=((x,_)) => !List.mem(bound,x,~equal=String.equal)),
   };
 };
 
@@ -163,11 +182,8 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
               add(exp(~memo?, def));
               add(under(~memo?, p, body));
               e;
-            | Theorem(p, def, body) =>
-              add(exp(~memo?, def));
-              add(under(~memo?, p, body));
-              e;
             | ModuleExp(mp, def, body) =>
+              let (mp, def) = SugaredLet.desugar_module(mp, def);
               add(in_mpat(~memo?, mp));
               add(exp(~memo?, def));
               add(
@@ -210,7 +226,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
             | TypFun(_)
             | Tuple(_)
             | Dot(_)
-            | ProofObject(_)
+            | Theorem(_)
             | TyAlias(_)
             | Use(_)
             | Ap(_)
@@ -238,6 +254,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
         ~init={
           vars: Names.of_list(vars^),
           roots: Names.empty,
+  paths: [],
           fixed: Names.of_list(fixed^),
           sealed: Names.empty,
         },
@@ -294,6 +311,7 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
                 {
                   ...empty,
                   roots: Names.singleton(x),
+                  paths: List.is_empty(bound) ? [] : [(x, bound)],
                 },
               );
           };
@@ -311,7 +329,7 @@ and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
 }
 
 /* The names in expressions and types carried by a pattern (its ascriptions'
-   `proof_of` and module paths, its hole pieces, and its labels' holes), which
+   type holes and module paths, its hole pieces, and its labels' holes), which
    its own binders don't bind. */
 and in_pat = (~memo: option(Memo.t(t))=?, p: Pat.t): t => {
   let found = ref(empty);
@@ -435,11 +453,7 @@ and seal =
   let from_roots =
     Names.fold(
       (x, sealed) =>
-        switch (replacement(env, x)) {
-        | Some({ term: Var(y), _ }) => Names.add(y, sealed)
-        | Some(_)
-        | None => Names.add(x, sealed)
-        },
+        Names.add(root(env, x), sealed),
       inner.roots,
       Names.union(inner.fixed, inner.sealed),
     );

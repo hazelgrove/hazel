@@ -5,6 +5,7 @@ module Names: Stdlib.Set.S with type elt = string;
 type t = {
   vars: Names.t,
   roots: Names.t,
+  paths: list((Var.t, list(Var.t))),
   fixed: Names.t,
   sealed: Names.t,
 };
@@ -27,3 +28,7 @@ let exp: (~memo: Memo.t(t)=?, Exp.t) => t;
 /* The names free in a sequence of module items, and the names free in the
    suffix after each item (in order, one per item). */
 let mod_items_suffixes: (~memo: Memo.t(t)=?, list(Mod.t)) => (t, list(t));
+
+/* Only a value that closes to a variable can replace a written path root. */
+let root: (Environment.t(Exp.t), Var.t) => Var.t;
+let members: t => list(Var.t);

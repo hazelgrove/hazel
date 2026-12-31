@@ -223,6 +223,21 @@ let tyalias_tests = [
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
   param(
+    ~name="only value parameters of a mixed header have probe anchors",
+    ~input="let f(x : Int)@<a>(y : a) = ¦x in f(1)@<Bool>(true)",
+    ~param="x : Int | y : a",
+  ),
+  param(
+    ~name="a module header anchors a module parameter in its definition",
+    ~input="module F@<a>(X : { let v : a }) = ¦X.v in F@<Int>({ let v = 1 })",
+    ~param="X : { let v : a }",
+  ),
+  param(
+    ~name="an inner module header anchors its parameters",
+    ~input="{ module F@<a>(X : { let v : a })(x : a) = ¦X.v }",
+    ~param="X : { let v : a } | x : a",
+  ),
+  param(
     ~name="a module function anchors its parameter",
     ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
     ~param="x",
@@ -346,6 +361,13 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
 
 let step_into_tests = [
   step_into(
+    ~name="a module call resolves the definition through a short header",
+    ~fn="f",
+    ~program="module f(x: Int) = x + 1 in f(2)",
+    ~body="x + 1",
+    ~param="x: Int",
+  ),
+  step_into(
     ~name="a call in a module resolves the definition and parameter",
     ~fn="f",
     ~program="{ let f(x) = x + 1; let y = f(2) }",
@@ -412,6 +434,7 @@ let called_definitions = (program: string): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoDrv(_)
       | Secondary(_) => None

@@ -90,7 +90,6 @@ let adt_node_ids = exp => {
     | Projector(_, e)
     | Asc(e, _)
     | Use(_, e)
-    | ProofObject(e)
     | Closure(_, e) => go(e)
     | Deferral(_) => ()
     | Fun(_, body, _, _)
@@ -557,23 +556,6 @@ module PlainTests = {
     test_case("Consistent if statement", `Quick, consistent_if),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
-    test_case(
-      "A traversal visits a module inside a filter",
-      `Quick,
-      () => {
-        let visited = ref(0);
-        let _ =
-          Language.Exp.map_term(
-            ~f_mod=
-              (continue, m) => {
-                visited := visited^ + 1;
-                continue(m);
-              },
-            parse_exp("pause { let x = 1 } in 0"),
-          );
-        check(bool, "module items visited", true, visited^ > 0);
-      },
-    ),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
     test_case("Let expression for a function", `Quick, let_fun),
     test_case(
@@ -1245,11 +1227,10 @@ in 1|},
     ),
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
-    test_case(
-      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+    test_case("A type that is only an alias of itself is unknown", `Quick, () =>
       alco_check(
-        "(()) @< (rec x -> x) >",
-        parse_exp("(()) @< (rec x -> x) >"),
+        "(()) @< ? >",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Internal))),
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
       )
     ),
@@ -1638,8 +1619,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ: ty,
           custom_statics: None,
-          member_aliases: [],
-          stands_for: None,
+          known: Known.nothing,
         }),
       );
     check(
@@ -1659,8 +1639,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ,
           custom_statics: None,
-          member_aliases: [],
-          stands_for: None,
+          known: Known.nothing,
         }),
       );
     let m = (ty: Typ.t) =>
@@ -1702,6 +1681,48 @@ module EmbeddedTypes = {
       "back in first module",
       true,
       phys_equal(given, StaticsBase.embedded_typ(first, path)),
+    );
+    let hidden = Sig.item_of_member(TypeAbstract("T", []));
+    let abstract =
+      bind(
+        first,
+        "m",
+        Typ.fresh(Sig(Closed(ClosedSig.of_items([hidden])))),
+      );
+    let list = Typ.fresh(List(path));
+    let erased = StaticsBase.embedded_typ(abstract, list);
+    check(
+      typ,
+      "the hidden selection is erased",
+      Typ.fresh(List(Typ.fresh(Unknown(Erased(path))))),
+      erased,
+    );
+    check(
+      typ,
+      "checking the elaboration again with its owner recovers the selection",
+      list,
+      Typ.resolve_vars(abstract, erased),
+    );
+    check(
+      typ,
+      "a visible declaration of the same name cannot open the erased type",
+      erased,
+      Typ.resolve_vars(first, erased),
+    );
+    check(
+      bool,
+      "the erased type is shared too",
+      true,
+      phys_equal(
+        erased,
+        StaticsBase.embedded_typ(bind(abstract, "x", int), list),
+      ),
+    );
+    check(
+      typ,
+      "a visible use of the same path",
+      Typ.fresh(List(int)),
+      StaticsBase.embedded_typ(first, list),
     );
   };
   /* `L` mentions `a`, which has no meaning outside of the binder. */
@@ -1749,9 +1770,8 @@ module EmbeddedTypes = {
     );
   };
 
-  /* What `normalize` answers for a name past its depth limit, the name's
-     definition as it is written, is not the name's normal form. */
-  let past_the_limit = () => {
+  /* However deep a name stands, it has the one normal form. */
+  let deep_inside = () => {
     let ctx =
       Ctx.empty
       |> alias("B", Typ.fresh(Atom(Int)))
@@ -1761,7 +1781,7 @@ module EmbeddedTypes = {
     let _: Typ.t = StaticsBase.embedded_typ(ctx, nested);
     check(
       typ,
-      "found first past the limit",
+      "found first in a thousand lists",
       Typ.fresh(List(Typ.fresh(Atom(Int)))),
       StaticsBase.embedded_typ(ctx, var("A")),
     );
@@ -1770,7 +1790,7 @@ module EmbeddedTypes = {
   let tests = [
     test_case("Equal types are one object", `Quick, one_object),
     test_case("Types in many scopes", `Quick, many_scopes),
-    test_case("A type past the depth limit", `Quick, past_the_limit),
+    test_case("A name deep inside a type", `Quick, deep_inside),
     test_case("A type is resolved in its own scope", `Quick, by_scope),
     test_case("A name in and out of a binder", `Quick, under_binder),
     test_case("Normal forms follow the root of a path", `Quick, by_path),
@@ -1787,9 +1807,8 @@ module RuntimeSafeElaboration = {
 
   /* The type names in `elab` that nothing in it binds, in every type an
      expression holds: written on it, stored on a function, or carried by a
-     constructor, which map_term passes over. A `proof_of` quotes the program's
-     proposition as it was written, and a hole what could not be read as a type,
-     so names within those are the program's (Typ.free_vars leaves them out). */
+     constructor, which map_term passes over. Typ.free_vars leaves out names in
+     holes, where the original text could not be read as a type. */
   let unresolved_type_names = (elab: Exp.t): list(string) => {
     let unresolved = ref([]);
     let note = (~bound, ty: Typ.t) => {
@@ -1933,6 +1952,22 @@ module RuntimeSafeElaboration = {
     );
 
   let alias_tests = [
+    erroneous_names_no_alias(
+      "an annotation on a malformed fact name",
+      "type Number = Int in theorem _ : Number = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free annotation on a malformed fact name",
+      "theorem [] : x = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free type name in a theorem statement",
+      "theorem t = use x in () in ()",
+    ),
+    erroneous_names_no_alias(
+      "a local annotation inside a tuple in a fact name",
+      "type A = Bool in theorem (x, y : A) = true in ()",
+    ),
     erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",
