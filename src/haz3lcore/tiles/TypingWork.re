@@ -10,8 +10,7 @@ let check_cut = () => {
   add(1);
 };
 
-/* Run exactly the same key with no previous reading to consult.
-   Nested checks restore their caller's mode even on a refused key. */
+/* Nested edit checks restore their caller's mode even on a refused key. */
 let reuse = ref(true);
 let incremental = () => reuse^;
 let from_scratch = f => {

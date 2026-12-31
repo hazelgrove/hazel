@@ -2502,6 +2502,22 @@ let edit_case = (speed, (text, edit)) =>
     },
   );
 
+/* Closing the inner test leaves the outer end pending, so an end
+   inside parentheses cannot be read as a name. */
+let pending_end = () => {
+  let check = (text, accepted) => {
+    let code = enter(Typed, Zipper.init(), text) |> Zipper.unselect_and_zip;
+    Alcotest.(check(string))("typed text", text, print(code));
+    Alcotest.(check(bool))(
+      text,
+      accepted,
+      Option.is_some(Reassociate.read(~root=Exp, code)),
+    );
+  };
+  check("test test end end", true);
+  check("test test end(end)end", false);
+};
+
 /* Reassociate.read makes of the tokens what typing them from left to right
    makes, whatever forms they are in, or nothing if that is unfinished. */
 let tokens_read_as_typed = (text): bool => {
@@ -5267,6 +5283,11 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "each nested test still needs its own end",
+        `Quick,
+        pending_end,
+      ),
       Alcotest.test_case(
         "a pattern dot settles its receiver on both insertion and deletion",
         `Quick,

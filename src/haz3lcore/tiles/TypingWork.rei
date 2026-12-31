@@ -8,6 +8,11 @@ let add: int => unit;
 let cut_checks: ref(int);
 let check_cut: unit => unit;
 
-/* The reference reader never skips work saved by an earlier edit. */
+/* During from_scratch, incremental returns false. This bypasses saved
+   tile ends, completeness and regrouted children, and the shortcuts in
+   reassembly, settling, reassociation and local reformatting that check
+   this flag. MakeTerm.from_zip_for_sem can still return a cached parse.
+   Use MakeTerm.go_impl on the completed segment with its masks for a
+   fresh parse. */
 let incremental: unit => bool;
 let from_scratch: (unit => 'a) => 'a;
