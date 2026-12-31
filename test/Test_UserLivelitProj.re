@@ -1492,6 +1492,60 @@ let jit_tests = {
       },
     ),
     test_case(
+      "JIT profiling counts nodes only when requested",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let global = Js.Unsafe.global;
+        let flag = "hazelJitMeasureNodes";
+        let previous: Js.Unsafe.any = Js.Unsafe.get(global, flag);
+        let profile: Js.Unsafe.any = Js.Unsafe.get(global, "hazelJit");
+        let check_profile = (name, enabled) => {
+          Js.Unsafe.set(global, flag, Js.bool(enabled));
+          let src =
+            def(
+              ~name,
+              ~update="fun m -> fun a -> Pure(m + a)",
+              /* Distinct bodies prevent a hit in the definition cache. */
+              ~view={|fun m -> Pure(Text("|} ++ name ++ {|"))|},
+              "^^livelit(^" ++ name ++ "(4))",
+            );
+          ignore(compile_definition(src, name));
+          let compiles: Js.Unsafe.any =
+            Js.Unsafe.get(Js.Unsafe.get(global, "hazelJit"), "compiles");
+          let n: int = Js.Unsafe.get(compiles, "length");
+          check(int, "recorded compilation", enabled ? 2 : 1, n);
+          let count: Js.Unsafe.any =
+            Js.Unsafe.get(Js.Unsafe.get(compiles, n - 1), "nodes");
+          if (enabled) {
+            let nodes: int =
+              Js.Unsafe.get(Js.Unsafe.get(compiles, n - 1), "nodes");
+            check(bool, "counted nodes", true, nodes > 0);
+          } else {
+            check(
+              bool,
+              "skipped traversal",
+              true,
+              Js.Unsafe.strict_equals(count, Js.Unsafe.inject(Js.null)),
+            );
+          };
+        };
+        Exn.protect(
+          ~finally=
+            () => {
+              Js.Unsafe.set(global, flag, previous);
+              Js.Unsafe.set(global, "hazelJit", profile);
+            },
+          ~f=
+            () => {
+              Js.Unsafe.set(global, "hazelJit", Js.null);
+              check_profile("quietprofile", false);
+              check_profile("verboseprofile", true);
+            },
+        );
+      },
+    ),
+    test_case(
       "a stuck update cannot produce a compiled answer",
       `Quick,
       () => {
