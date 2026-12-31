@@ -78,10 +78,19 @@ let check_caret = (z: Zipper.t) => {
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
-let check_ids = (z: Zipper.t) => {
+let check_ids = (~result=false, z: Zipper.t) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
-  let are_apart = (p: Piece.t, q: Piece.t) =>
+  /* ExpToSegment.fold_fun_if can put parentheses around the function.
+     Only its head may carry the fold's marks, never a nested function. */
+  let rec represents = (p, pieces: Segment.t) =>
+    switch (List.filter(pieces, ~f=q => !Piece.is_secondary(q))) {
+    | [Tile({ form: Form.Compound(Parens), children: [inside], _ })] =>
+      represents(p, inside)
+    | [head, ..._] => phys_equal(head, p)
+    | [] => false
+    };
+  let may_share = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
       Form.equal(t.form, u.form)
@@ -89,14 +98,18 @@ let check_ids = (z: Zipper.t) => {
            List.exists(t.shards, ~f=i =>
              List.mem(u.shards, i, ~equal=Int.equal)
            )
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
+    | (
+        Tile({ form: Form.Compound(Fun | Fix | TypFun), _ }),
+        Projector({ kind: Fold, syntax, _ }),
+      )
+        when result =>
+      represents(p, [syntax])
+    | _ => false
     };
-  let rec visit = (~folds, p: Piece.t) => {
+  let rec visit = (p: Piece.t) => {
     let id = Piece.id(p);
-    let others =
-      Hashtbl.find_multi(seen, id)
-      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
-    if (!List.for_all(others, ~f=are_apart(p))) {
+    let others = Hashtbl.find_multi(seen, id);
+    if (!List.for_all(others, ~f=may_share(p))) {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -112,15 +125,13 @@ let check_ids = (z: Zipper.t) => {
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
-    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit(~folds)))
-    | Projector({ kind: Fold, syntax, _ }) =>
-      visit(~folds=[p, ...folds], syntax)
-    | Projector({ syntax, _ }) => visit(~folds, syntax)
+    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit))
+    | Projector({ syntax, _ }) => visit(syntax)
     | Grout(_)
     | Secondary(_) => ()
     };
   };
-  List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
+  List.iter(Zipper.unselect_and_zip(z), ~f=visit);
 };
 
 let empty_log_model: LogSidebar.Model.t = {
@@ -216,7 +227,7 @@ let check_result = (m: History.Model.t) =>
   switch (scratch_cell(m)) {
   | Some(cell) when Option.is_some(EvalResult.Model.get_value(cell.result)) =>
     let (_, editor) as display = selectable_result(cell);
-    check_ids(editor.editor.state.zipper);
+    check_ids(~result=true, editor.editor.state.zipper);
     with_fake_dom(() =>
       ignore(
         EvalResult.View.live_eval(
@@ -1613,6 +1624,35 @@ let shows_ended_constructors =
     )
   );
 
+/* A fold may share the id of the outer function. Even a second function
+   inside that fold needs its own id. */
+let fold_identity =
+  Alcotest.test_case(
+    "only the function represented by a fold shares its id",
+    `Quick,
+    () => {
+      let code =
+        AtOnce.zipper("fun x -> fun y -> x") |> Zipper.unselect_and_zip;
+      let syntax = Segment.parenthesize(~sort=Exp, code);
+      let folded = piece => {
+        let p = ProjectorCore.mk(~id=Piece.id(piece), Fold, syntax, "");
+        Zipper.unzip([Piece.Projector(p)]);
+      };
+      switch (List.filter(code, ~f=p => !Piece.is_secondary(p))) {
+      | [outer, inner, body] =>
+        check_ids(~result=true, folded(outer));
+        List.iter([inner, body], ~f=p =>
+          switch (check_ids(~result=true, folded(p))) {
+          | exception (Mismatch("ids", _, _)) => ()
+          | () =>
+            Alcotest.fail("fold took the id of " ++ Printer.of_segment([p]))
+          }
+        );
+      | _ => Alcotest.fail("expected the two functions and their body")
+      };
+    },
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1645,5 +1685,6 @@ let tests = (
          ~start=((), _, _, _, after) => view_page(after),
          "No sequence of edits raises",
        ),
-  ],
+  ]
+  @ [fold_identity],
 );
