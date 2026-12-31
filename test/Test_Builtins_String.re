@@ -508,6 +508,39 @@ let grapheme_tests =
     },
   );
 
+/* Splitting and matching a literal dot must preserve every empty field.
+   Replacements, including dollar references, are data. */
+let literal_dot = (s, by) => {
+  let pieces = String.split(s, ~on='.');
+  let args = [Exp.string("\\."), Exp.string(s)];
+  let parts = Exp.list_lit(~ty=Typ.string(), List.map(pieces, ~f=Exp.string));
+  check(list(string), "literal split", pieces,
+    as_strings(call("string_split", [Exp.string("."), Exp.string(s)])));
+  check(string, "join", String.concat(~sep=by, pieces),
+    as_string(call("string_join", [Exp.string(by), parts])));
+  check(bool, "match", String.contains(s, '.'), as_bool(call("string_match", args)));
+  check(string, "replace", String.concat(~sep=by, pieces),
+    as_string(call("string_replace", args @ [Exp.string(by)])));
+};
+
+/* Escaping arbitrary mixtures of controls and Unicode is reversible. */
+let escape_roundtrip = s => {
+  let escaped = as_string(call1("string_escaped", s));
+  check(string, "unescape", s, as_string(call1("string_unescaped", escaped)));
+};
+
+let literal_tests =
+  QuickAndSlow.law(
+    ~quick=20, ~count=200, "Split, join and regex replacement preserve literal fields and escapes",
+    QCheck.pair(texts, texts),
+    ((s, by)) => {
+      literal_dot(s, by);
+      literal_dot("." ++ s ++ "..", "$&" ++ by);
+      escape_roundtrip(s);
+      true;
+    },
+  );
+
 let tests = (
   "Builtins.String",
   length_tests
@@ -518,5 +551,6 @@ let tests = (
   @ regex_tests
   @ trim_tests
   @ escape_tests
-  @ grapheme_tests,
+  @ grapheme_tests
+  @ literal_tests,
 );

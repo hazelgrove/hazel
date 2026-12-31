@@ -88,6 +88,14 @@ let needs_digits = ((sign, prefix)) => {
   let arg = string(sign ++ prefix);
   stopped("int_of_string", arg);
   stopped("nat_of_string", arg);
+  let one = string(sign ++ prefix ++ "1");
+  let negative = String.equal(sign, "-");
+  expect("int_of_string", one, int(negative ? -1 : 1));
+  if (negative) {
+    stopped("nat_of_string", one);
+  } else {
+    expect("nat_of_string", one, nat(Bigint.one));
+  };
   true;
 };
 
@@ -147,6 +155,6 @@ let tests = (
       "sint_of_float only converts in-range truncations", Test_Atom.any_float, small_integer)
   @ QuickAndSlow.law(~quick=8, ~count=60,
       "Integer strings require digits",
-      QCheck.pair(QCheck.oneof_list(["", "-", "+"]), QCheck.oneof_list(["", "0x", "0o", "0b"])),
+      QCheck.pair(QCheck.oneof_list(["", "-", "+"]), QCheck.oneof_list(["", "0x", "0o", "0b", "0X", "0O", "0B"])),
       needs_digits),
 );
