@@ -104,9 +104,18 @@ def operators(text):
     # Skip only the first statement, not everything to the end of the block.
     text = replace(text, "loc(*e0.pexp_loc*) [%expr ()] e0' (string_of_exp e1)",
                    'e0.pexp_loc [%expr ()] e0\' "()"')
-    # Keep the original location of a branch even after mapping its children.
+    # Preserve the sequence's attributes instead of copying its first statement's.
     text = replace(text, "{ e0 with pexp_desc = Pexp_sequence",
                    "{ e with pexp_desc = Pexp_sequence")
+    # Mutaml measures arms after mapping them. A generated let can carry
+    # just its operand's location, so restore the entire RHS at this boundary.
+    text = replace(text, "method! cases ctx cases =",
+                   """method! case ctx original =
+    super#case ctx original >>| fun mapped ->
+    { mapped with pc_rhs =
+        { mapped.pc_rhs with pexp_loc = original.pc_rhs.pexp_loc } }
+
+  method! cases ctx cases =""")
     text = replace(text, "loc = { loc with loc_end = case2.pc_lhs.ppat_loc.loc_start }",
                    "loc")
     text = replace(text, "let mut_no,mut_id_exp = self#make_mut_number_and_id loc ctx in\n        let mut_guard",
