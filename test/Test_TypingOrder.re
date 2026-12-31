@@ -421,7 +421,7 @@ let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
 };
 
 /* The text that was entered, and what is there. */
-let entered = (case: case): (string, Zipper.t) => {
+let entered = (~enter=enter, case: case): (string, Zipper.t) => {
   let pieces = pieces(case);
   /* The pieces that are there, by rank, as they were entered */
   let there = (ranks, done_) =>
@@ -471,7 +471,14 @@ let show_case = (case: case): string => {
    aside. Keep the whole program at the caret for every key here. The keys of a
    name before existing code are one there too, those of a string are not. */
 let typed_zipper =
-    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
+    (
+      ~keys_at=Parser.keys_at,
+      ~loading=false,
+      ~was=?,
+      ~zipper_init=Zipper.init(),
+      text,
+      ~root,
+    ) => {
   let go_on_from = z =>
     Option.value_map(was, ~default=z, ~f=was => Settle.step(~was, z, ~root));
   let rec type_keys = (~last, z: Zipper.t, keys) =>
@@ -493,8 +500,8 @@ let typed_zipper =
       )
       |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
     };
-  Token.to_list(Util.StringUtil.unix_linebreaks(text))
-  |> type_keys(~last="", go_on_from(zipper_init))
+  let (z, keys) = keys_at(go_on_from(zipper_init), text);
+  type_keys(~last="", z, keys)
   |> Option.map(~f=z =>
        Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
      );
@@ -602,7 +609,13 @@ let retype = (side: Util.Direction.t, text, i, z) =>
     : z
       |> move_to(~side, Poly.equal(side, Left) ? i + 1 : i)
       |> perform(_, Destruct(Local(side, ByChar)))
-      |> perform(_, Insert(String.of_char(text.[i])));
+      /* Here we need exactly the removed character. A keyboard #
+         can supply a pair or step over an existing close. */
+      |> perform(
+           _,
+           Char.equal(text.[i], '#')
+             ? Paste("#") : Insert(String.of_char(text.[i])),
+         );
 
 /* What follows from an edit that raises names the edit, as any other fault. */
 let raising = (what, f) =>
@@ -664,12 +677,12 @@ let example =
 /* --- The check --- */
 
 /* Nine in ten are of more than one leaf, and not entered from left to right. */
-let gen_case = (~size): QCheck.Gen.t(case) => {
+let gen_case = (~size, tree): QCheck.Gen.t(case) => {
   open QCheck.Gen;
   let mostly = (often, seldom) =>
     oneof_weighted([(9, often), (1, seldom)]);
   let* n = mostly(int_range(Int.min(2, size), size), return(0));
-  let* tree = gen_tree(E, n);
+  let* tree = tree(n);
   let* two = bool;
   let length = String.length(text_of(tree));
   let+ cuts =
@@ -733,7 +746,8 @@ let rec shrink_tree = (Node(kind, parts): tree): list(tree) => {
 };
 
 let arb_case = (~size) =>
-  QCheck.make(gen_case(~size), ~print=show_case, ~shrink=(case, yield) =>
+  QCheck.make(
+    gen_case(~size, gen_tree(E)), ~print=show_case, ~shrink=(case, yield) =>
     List.iter(shrink_tree(case.tree), ~f=tree =>
       yield({
         ...case,
@@ -1287,9 +1301,9 @@ let finished_as_printed = (~root: Sort.t=Exp, text, read) => {
 
 /* Both laws for what is there: it is the program of its text, or it differs from it
    by hysteresis alone; and it is settled. */
-let obeys_its_text = (~tally, ~property, text, z) => {
+let obeys_its_text = (~pieces=holes_first, ~tally, ~property, text, z) => {
   let fail = QCheck.Test.fail_reportf("%s: %s in %S", property);
-  let verdict = against_whole(text, read_whole(text), z);
+  let verdict = against_whole(~pieces, text, read_whole(text), z);
   count(tally, text, verdict);
   switch (verdict) {
   | Alike => true
@@ -1314,9 +1328,9 @@ let out_of_order =
 
 /* However its pieces arrived, the program reads whole, and does so after a
    character of it is retyped. */
-let typed_in_any_order = (~tally, case) => {
+let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) => {
   let property = "typed_in_any_order";
-  let (text, z) = entered(case);
+  let (text, z) = entered(~enter, case);
   let ranks =
     List.filter_map(pieces(case), ~f=((rank, piece)) =>
       String.is_empty(piece) ? None : Some(rank)
@@ -1325,13 +1339,48 @@ let typed_in_any_order = (~tally, case) => {
       && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
     QuickAndSlow.reach(out_of_order);
   };
-  obeys_its_text(~tally, ~property, text, z)
+  obeys_its_text(~pieces=normalize, ~tally, ~property, text, z)
   && obeys_its_text(
+       ~pieces=normalize,
        ~tally,
        ~property=property ++ ", retyped",
        text,
        retype(case.side, text, at(text, case.retyped), z),
      );
+};
+
+let hashes = {
+  /* A cut can leave an odd number of hashes. The keyboard pairs
+     a new opener, so use literal insertion for each standalone
+     hash in a character-by-character entry. Check keyboard pairs
+     independently against the plain field. */
+  let enter = (entry, z, text) =>
+    switch (entry) {
+    | Pasted => enter(Pasted, z, text)
+    | Typed =>
+      String.fold(text, ~init=z, ~f=(z, c) =>
+        perform(
+          z,
+          Char.equal(c, '#') ? Paste("#") : Insert(String.of_char(c)),
+        )
+      )
+    };
+  let tree = _ =>
+    QCheck.Gen.map(
+      leaf(E),
+      CommentExamples.fragments_with([" ", " + ", "(a)", "1,2", "[1]"]),
+    );
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=200,
+    "Hashes entered in any order pair as in the text",
+    QCheck.make(~print=show_case, gen_case(~size=3, tree)),
+    typed_in_any_order(
+      ~enter,
+      ~normalize=EditingPrelude.holes_before_layout,
+      ~tally=tally(),
+    ),
+  );
 };
 
 let any_order = {
@@ -4200,14 +4249,19 @@ let pasted_strings = {
   ];
 };
 
-/* Read whole, the inside of a string, a comment or a quoted label is typed at
-   once (Parser.next_keys); so also one never closed, with all that follows. */
+/* Reading whole batches comments and the insides of strings and
+   quoted labels. Compare with individual keys, using the same input
+   line ending convention (CRLF or CR is a single newline). */
 let read_at_once = text =>
   Alcotest.test_case(
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let z = typed_zipper(text, ~root=Exp);
+      let chars = (z, s) => (
+        z,
+        Token.to_list(Util.StringUtil.unix_linebreaks(s)),
+      );
+      let z = typed_zipper(~keys_at=chars, text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
@@ -5777,12 +5831,13 @@ let tests = [
         },
       ),
       Alcotest.test_case(
-        "a comment cut apart by a selection closes again around the caret",
+        "a selected closing hash is quoted and can be deleted again",
         `Quick,
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
-          let check = (root, text, edits, left, right) => {
-            /* Quoting the last # leaves two loose hashes around the code. */
+          let check = (root, text, edits, left, right, comment) => {
+            /* The first quote now belongs to the comment. The selected
+               hash closes it. No additional hash is inserted. */
             let actions =
               Test_Editing.string_to_ltr_actions(text)
               @ [
@@ -5801,10 +5856,19 @@ let tests = [
               print(Zipper.zip(z)),
             );
             Alcotest.(check(int))("caret", String.length(left), offset(z));
-            Alcotest.(check(bool))(
-              "only comments and layout remain",
-              true,
-              List.is_empty(Segment.tiles(Zipper.zip(z))),
+            Alcotest.(check(list(string)))(
+              "the remaining comment",
+              [comment],
+              List.filter_map(Zipper.zip(z), ~f=(p: Piece.t) =>
+                switch (p) {
+                | Secondary({ content: Comment(s) | UnclosedComment(s), _ }) =>
+                  Some(s)
+                | Secondary({ content: Whitespace(_), _ })
+                | Tile(_)
+                | Projector(_)
+                | Grout(_) => None
+                }
+              ),
             );
           };
           check(
@@ -5816,15 +5880,17 @@ let tests = [
               Insert("["),
               back,
             ],
-            "#[",
-            "]#",
+            "#f()\"#[",
+            "]",
+            "#f()\"#",
           );
           check(
             Mod,
             "(??=of_alfa_typ (? -> 1) end)",
             [Move(Local(Left, ByChar)), back, Insert("\n")],
-            "#(??=of_alfa_typ (? -> 1) end)#\n",
-            "##",
+            "#(??=of_alfa_typ (? -> 1) end)\"\n",
+            "\"",
+            "#(??=of_alfa_typ (? -> 1) end)\"",
           );
         },
       ),
@@ -6054,6 +6120,7 @@ let tests = [
   (
     "Typing Order: Any Order",
     any_order
+    @ hashes
     @ any_order_of_symbols
     @ [
       Alcotest.test_case("a leaf for every atomic form", `Quick, check_atoms),

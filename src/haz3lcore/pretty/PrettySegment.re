@@ -240,6 +240,20 @@ let layout =
   go([], col, cmds);
 };
 
+/* An unfinished comment forces the next token onto another line, even
+   in a group that fits flat. Keep existing breaks and the end of input. */
+let rec end_comment_line = (outputs: list(output)) =>
+  switch (outputs) {
+  | [OSpace, ...rest] => end_comment_line(rest)
+  | [OPiece(p) as hole, ...rest] when Piece.is_gap(p) => [
+      hole,
+      ...end_comment_line(rest),
+    ]
+  | [OPiece(_), ..._] => [ONewline, ...outputs]
+  | []
+  | [ONewline, ..._] => outputs
+  };
+
 /* Layout may bring two tokens together even across a hole with no
    text. Keep a space where typing would make them one token, as
    in a call with a missing argument or a number before a dot.
@@ -256,6 +270,8 @@ let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
         [Piece.secondary(Secondary.mk_newline(Id.mk())), ...acc],
         rest,
       )
+    | [OPiece(p), ...rest] when Piece.is_unclosed_comment(p) =>
+      go(None, [p, ...acc], end_comment_line(rest))
     | [OPiece(p), ...rest] when Piece.is_gap(p) =>
       go(prev, [p, ...acc], rest)
     | [OPiece(p), ...rest] =>

@@ -1555,7 +1555,7 @@ let waiting_after =
     ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
 };
 
-let rescan = (seg: t): t => {
+let rescan = (~fresh=false, seg: t): t => {
   let has_incomplete =
     List.exists(
       ~f=
@@ -1571,7 +1571,8 @@ let rescan = (seg: t): t => {
   } else {
     /* Walk left to right with the forms that wait for a delimiter after them,
      * the innermost first: each as the last tile passed of it, with the shards
-     * that it is still missing. A token can only be one of the first form's.
+     * that it is still missing. For existing pieces only the first form
+     * can take the token. Fresh pieces follow the rule for typing.
      *
      * The shards of a form stay in label order: it waits only for those after
      * the last one passed, and none is taken before those of its own still to
@@ -1601,13 +1602,23 @@ let rescan = (seg: t): t => {
      * `fun`. */
     let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
       switch (waiting, t.shards) {
-      | ([(_, missing), ..._], [_]) =>
-        List.find(missing, ~f=shard =>
-          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
-        )
-        |> Option.filter(~f=(shard: Tile.t) =>
-             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
-           )
+      | ([(_, missing), ..._], [i]) =>
+        let matches = shard =>
+          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t));
+        /* New text has no existing partners to preserve. As in
+           find_missing_shard, a closer can reach past an unfinished
+           inner form, e.g. the ] in [let x]. */
+        if (fresh
+            && Form.Expansion.is_taken(~is_next=false, Tile.token(t, i))) {
+          List.find_map(waiting, ~f=((_, shards)) =>
+            List.find(shards, ~f=matches)
+          );
+        } else {
+          List.find(missing, ~f=matches)
+          |> Option.filter(~f=(shard: Tile.t) =>
+               fresh || Id.equal(shard.id, t.id) || precedes_own(shard, tl)
+             );
+        };
       | ([], _)
       | (_, [] | [_, _, ..._]) => None
       };

@@ -319,6 +319,7 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
 let settle =
     (
       ~is_step: bool,
+      ~writes_hash=false,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
@@ -354,7 +355,9 @@ let settle =
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     let reassociate = z =>
-      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
+      is_step
+        ? z
+        : Reassociate.go(~was, ~join=merge_tokens, ~writes_hash, ~root, ~d, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -406,6 +409,14 @@ let type_text =
         Insert.go(~auto_indent, ~apart, c, z, ~root)
         |> Option.map(~f=z' => {
              let z' = step(~was=z, z', ~root);
+             let z' =
+               switch (Token.comment(c)) {
+               | Some(UnclosedComment(_))
+                   when Option.is_some(Zipper.in_comment(z')) =>
+                 Reassociate.comments(~root, z')
+               | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+               | None => z'
+               };
              defer_triggers ? z' : trigger(~loading, z', ~root);
            }),
       cs,
