@@ -1206,6 +1206,16 @@ let call_paths = {
       true,
     ),
     check(
+      "a unit entry is part of the argument path",
+      "module G(p:((),Arg)):S={type T=Int;let v=1;let read(x)=x} in let t:G((),A).T=G((),A).v in G((),A).read(t)",
+      true,
+    ),
+    check(
+      "a unit argument has an empty tuple path",
+      "module G(p:()):S={type T=Int;let v=1;let read(x)=x} in let t:G(()).T=G(()).v in G(()).read(t)",
+      true,
+    ),
+    check(
       "the labeled entries of a tuple parameter are that argument",
       "module G(a=x:Arg,b=y:Arg):S=f@<Int>(x) in fun (p:(a=Arg,b=Arg)) -> let t:G(p.a,p.b).T=G(p).v in G(b=p.b,a=p.a).read(t)",
       true,

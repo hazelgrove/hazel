@@ -29,7 +29,8 @@ let any_name: string;
 /* A thing without a path, of whose parts this is known. */
 let of_parts: Grammar.known_parts(IdTagged.IdTag.t) => t;
 
-/* Nothing is kept of parts of which nothing is known. */
+/* Keep the empty tuple itself, but discard nonempty collections of
+   parts of which nothing is known. */
 let entries: list(t) => t;
 let members: list((string, t)) => t;
 let result: t => t;

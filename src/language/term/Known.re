@@ -33,7 +33,9 @@ let of_parts = (parts): t => {
   parts,
 };
 let entries = ks =>
-  List.for_all(ks, ~f=is_nothing) ? nothing : of_parts(Entries(ks));
+  /* The empty tuple itself is known. Its path has zero entries. */
+  !List.is_empty(ks) && List.for_all(ks, ~f=is_nothing)
+    ? nothing : of_parts(Entries(ks));
 let members = ks =>
   switch (List.filter(ks, ~f=((_, k)) => !is_nothing(k))) {
   | [] => nothing
