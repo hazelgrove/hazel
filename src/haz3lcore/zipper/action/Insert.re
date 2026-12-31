@@ -510,6 +510,21 @@ let split =
   };
 };
 
+/* A single token cannot own two independent probes. */
+let separate_probes = (z: t) =>
+  switch (z.refractors.manuals) {
+  | []
+  | [_] => false
+  | _ =>
+    switch (Zipper.generalized_neighbors(z)) {
+    | (Some(a), Some(b)) =>
+      Piece.id(a) != Piece.id(b)
+      && Zipper.has_manual(z, Piece.id(a))
+      && Zipper.has_manual(z, Piece.id(b))
+    | _ => false
+    }
+  };
+
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
  * A form to the right is not taken apart for a word that is only typed before
@@ -523,6 +538,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
         && z.caret == Outer
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)
+        && !separate_probes(z)
         && (
           !has_multishard_right_sibling(z)
           || Form.Expansion.is_leading(Token.append(l, r))
@@ -551,6 +567,11 @@ let merge_or_noop = (z: t, ~root): t =>
       | (Some(Tile(_)), Some(Tile(rt))) when Tile.arity(rt) > 1 =>
         /* The suffix of 1.xif can briefly be the opener if. */
         sole_probed_id(Right, z)
+      | (Some(Tile(lt)), Some(Tile(rt)))
+          when Tile.arity(lt) == 1 && !Zipper.has_manual(z, rt.id) =>
+        /* As in read_on, the joined run starts at the left token. A probe
+           on the right takes precedence over an unmarked prefix. */
+        Some(lt.id)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
           None | Some(Grout(_) | Secondary(_) | Projector(_)),

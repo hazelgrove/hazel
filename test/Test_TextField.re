@@ -67,7 +67,8 @@ module Field = {
   let string_word = (~for_delete, s, d, i) => {
     let lo = 1;
     let hi = String.length(s) - 1;
-    let cls = c => c == ' ' ? `Space : Char.is_alphanum(c) ? `Word : `Sep;
+    let cls = c =>
+      c == ' ' ? `Space : Char.is_alphanum(c) || c == '_' ? `Word : `Sep;
     let scan_in = (pos, pred) => {
       let rec go = k => {
         let j = d == Direction.Left ? k - 1 : k;
@@ -693,18 +694,64 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
-/* Moving, selecting, transposing and deleting by word inside a string
-   literal obeys VS Code word boundaries and leaves the quotes intact. */
+let quoted_words = delimiter => {
+  open QCheck.Gen;
+  let+ parts =
+    list_size(
+      int_range(1, 6),
+      oneof_list(["one", "two", "_", "42", " ", "  ", ".", "?!"]),
+    );
+  delimiter ++ String.concat(parts) ++ delimiter;
+};
+
+/* Inside any quoted token, a word move and a word selection reach
+   the same word boundary, and the selection starts at the original caret. */
+let word_boundary = ((text, pos)) => {
+  let (l, r) = Token.split_nth(text, pos);
+  let z = Test_Editing.parse_with_caret(l ++ "¦" ++ r);
+  let apply = Test_Editing.perform_from(z);
+  let expect = (action, expected) => {
+    let got = apply(action) |> Result.ok |> Option.value_exn |> read;
+    Alcotest.(
+      check(string, Action.show(action), display(expected), display(got))
+    );
+  };
+  let check_direction = d => {
+    let stop = Field.string_word(~for_delete=false, text, d, pos);
+    expect(Move(Local(d, ByToken)), Field.at(text, stop));
+    expect(
+      Select(Resize(Local(d, ByToken))),
+      Field.range(text, pos, stop),
+    );
+  };
+  List.iter([Direction.Left, Right], ~f=check_direction);
+  true;
+};
+
+let word_law = {
+  open QCheck.Gen;
+  let cases = {
+    let* d = oneof_list(["\"", "#", "`"]);
+    let* text = quoted_words(d);
+    let+ pos = int_range(1, String.length(text) - 1);
+    (text, pos);
+  };
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=200,
+    "Word movement and selection reach the same boundary in quoted text",
+    QCheck.make(
+      ~print=((s, i)) => Printf.sprintf("%S at %d", s, i),
+      cases,
+    ),
+    word_boundary,
+  );
+};
+
+/* Word gestures in a string and the history they leave. */
 let string_words = {
   open QCheck.Gen;
-  let* s =
-    oneof_list([
-      "\"one two\"",
-      "\"one  two\"",
-      "\"foo.bar baz\"",
-      "\"ab   cd\"",
-      "\"a\"",
-    ]);
+  let* s = quoted_words("\"");
   let len = String.length(s);
   let* pos = int_range(1, len - 1);
   let* inner_pos = len > 3 ? int_range(2, len - 2) : return(1);
@@ -849,5 +896,6 @@ let tests = (
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ],
+  ]
+  @ word_law,
 );
