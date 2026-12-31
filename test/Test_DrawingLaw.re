@@ -27,14 +27,20 @@ let same_places = (ids, m, whole) =>
     && Poly.equal(Measured.projector(id, m), Measured.projector(id, whole))
   );
 
-let check = (prior, seg, shapes, drawers, m) => {
+/* Draw with the very same whole measurement that supplied the positions. */
+let checked_whole = (prior, seg, shapes, drawers, m) => {
   let whole = Measured.of_segment(seg, shapes, drawers);
   require("row contents and line numbers", same_rows(m, whole));
   require(
     "positions and shards",
     same_places(Segment.ids(seg) @ prior, m, whole),
   );
+  whole;
 };
+let whole_for = (prior, s: CachedSyntax.t) =>
+  checked_whole(prior, s.segment, s.shape_map, s.refractor_rows, s.measured);
+let check = (prior, seg, shapes, drawers, m) =>
+  ignore(checked_whole(prior, seg, shapes, drawers, m));
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
@@ -143,9 +149,8 @@ let same_picture =
 
 let observations = QuickAndSlow.aim(~minimum=200, "states compared");
 let observe = (~root, z, prior, s: CachedSyntax.t) => {
-  check(prior, s.segment, s.shape_map, s.refractor_rows, s.measured);
+  let whole = whole_for(prior, s);
   let editor = Editor.Model.mk(~root, z);
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
   require(
     "whole drawing after key",
     same_picture(
@@ -312,14 +317,7 @@ let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
       ~elaborated=Some(statics.elaborated),
       CachedSyntax.mark_old(editor.syntax),
     );
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
-  check(
-    Segment.ids(editor.syntax.segment),
-    s.segment,
-    s.shape_map,
-    s.refractor_rows,
-    s.measured,
-  );
+  let whole = whole_for(Segment.ids(editor.syntax.segment), s);
   require(
     "immediate and nearest visible parents",
     same_ancestors(~info_map=statics.info_map, s.measured, whole),

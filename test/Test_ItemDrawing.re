@@ -246,8 +246,7 @@ let check_page = (m: Web.History.Model.t) => {
     Id.Map.equal(Int.equal, fresh.refractor_rows, s.refractor_rows),
   );
   after_key(~root=editor.root, z);
-  Draw.check([], s.segment, s.shape_map, s.refractor_rows, s.measured);
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  let whole = Draw.whole_for([], s);
   require(
     "installed picture",
     Draw.same_picture(~globals, ~statics, editor, s, whole),
@@ -416,14 +415,13 @@ let redisplay = (s: CachedSyntax.t, shapes, rows) => {
       shapes,
       rows,
     );
-  let whole = Measured.of_segment(s.segment, shapes, rows);
-  Draw.check([], s.segment, shapes, rows, measured);
   let s = {
     ...s,
     measured,
     shape_map: shapes,
     refractor_rows: rows,
   };
+  let whole = Draw.whole_for([], s);
   (
     ~font_metrics=Web.FontMetrics.init,
     ~settings=Web.Settings.Model.init,
