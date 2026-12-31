@@ -5071,10 +5071,19 @@ let refractor_names =
   |> List.map(~f=Token.mk_projector_invoke)
   |> List.append(_, ["^^probe_table"]);
 
+let check_fold = z =>
+  switch (List.last(Zipper.zip(z))) {
+  | Some(Projector({ kind: Fold, _ })) => ()
+  /* Only a Fold projector proves expansion. The printed
+     trigger alone cannot establish the kind of the last piece. */
+  | _ => Alcotest.fail("expected a fold")
+  };
+
 /* Each written pin must name a distinct surviving piece, also after reload. */
-let check_saved_pins = (count, expected, z) => {
+let check_saved_pins = (~structure=_ => (), count, expected, z) => {
   open Alcotest;
   let check_pins = (z: Zipper.t) => {
+    structure(z);
     check(bool, "pins_are_live", true, pins_are_live(count, z));
     check(string, "written targets", expected, MarkerParse.to_text(z));
   };
@@ -5302,6 +5311,7 @@ let tests = [
       Alcotest.test_case("a folded probe keeps its hole", `Quick, () =>
         List.iter([Typed, Pasted], ~f=entry =>
           check_saved_pins(
+            ~structure=check_fold,
             1,
             "^^fold(^^probe(¿))",
             enter(entry, Zipper.init(), "^^fold(^^probe())"),
@@ -5329,12 +5339,7 @@ let tests = [
             "1 + ^^fold(¿)",
             MarkerParse.to_text(z),
           );
-          switch (List.last(Zipper.zip(z))) {
-          | Some(Projector({ kind: Fold, _ })) => ()
-          /* Only a Fold projector proves expansion. The printed
-             trigger alone cannot establish the kind of the last piece. */
-          | _ => Alcotest.fail("expected a fold")
-          };
+          check_fold(z);
         },
       ),
       Alcotest.test_case(
