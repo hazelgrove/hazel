@@ -118,8 +118,14 @@ let same_local = (a, b) =>
        Info.ctx_of(b).entries,
      );
 
+type reference = {
+  term: Exp.t,
+  info_map: Statics.Map.t,
+  elaborated: Exp.t,
+};
+
 /* The term, type, and elaboration at each written id match a new check. */
-let local_answers = (checked: CachedStatics.t, page: CachedStatics.t, id) => {
+let local_answers = (checked: reference, page: CachedStatics.t, id) => {
   let s = Q.of_cache(page);
   let found = current(page.requested, Q.lookup(id, s));
   let expected = Statics.Map.lookup(id, checked.info_map);
@@ -143,7 +149,7 @@ let local_answers = (checked: CachedStatics.t, page: CachedStatics.t, id) => {
 };
 
 /* The parent and the value under a label come from the current written term. */
-let enclosing = (checked: CachedStatics.t, page: CachedStatics.t, id) => {
+let enclosing = (checked: reference, page: CachedStatics.t, id) => {
   let source = Q.of_cache(page);
   let parent = Statics.Map.parent_term_of(checked.info_map, id);
   let expected =
@@ -178,7 +184,7 @@ let enclosing = (checked: CachedStatics.t, page: CachedStatics.t, id) => {
 };
 
 /* A jump and the other highlighted names must agree with the current scope. */
-let names = (checked: CachedStatics.t, page: CachedStatics.t, id) => {
+let names = (checked: reference, page: CachedStatics.t, id) => {
   let map = checked.info_map;
   let s = Q.of_cache(page);
   let expected = Statics.Map.lookup(id, map);
@@ -237,7 +243,7 @@ let same_group = (page: CachedStatics.t, id) => {
 };
 
 /* Errors and warnings retain the checker's order and multiplicity. */
-let problems = (checked: CachedStatics.t, page: CachedStatics.t) => {
+let problems = (checked: reference, page: CachedStatics.t) => {
   let p = current(page.requested, Q.problems(Q.of_cache(page)));
   require(
     "errors",
@@ -253,14 +259,24 @@ let problems = (checked: CachedStatics.t, page: CachedStatics.t) => {
   );
 };
 
-let check_now = (~settings, page: Code.Model.t) =>
-  CachedStatics.init(
-    ~settings,
-    ~root=page.editor.root,
-    ~stitch=Fn.id,
-    ~is_dynamic_term=false,
-    page.editor.state.zipper,
-  );
+/* Check the editor's semantic input without consulting the page's answer
+   or the whole-program memo. Histories use the standalone expression editor. */
+let check_now = (page: Code.Model.t) => {
+  let z = page.editor.state.zipper;
+  let term = MakeTerm.from_zip_for_sem(z, ~root=page.editor.root).term;
+  let (info_map, elaborated) =
+    Statics.mk_uncached((
+      Typ.temp(Unknown(SynSwitch)),
+      Builtins.ctx_init(Some(Int)),
+      term,
+      CachedStatics.probe_ids_of_zipper(z),
+    ));
+  {
+    term,
+    info_map,
+    elaborated,
+  };
+};
 
 let ids = (page: Code.Model.t) => [
   Id.mk(),
@@ -268,7 +284,7 @@ let ids = (page: Code.Model.t) => [
 ];
 
 /* The source, completion and elaboration describe the same program. */
-let program = (checked: CachedStatics.t, page: Code.Model.t) => {
+let program = (checked: reference, page: Code.Model.t) => {
   let source = Q.of_cache(page.statics);
   require(
     "source",
@@ -297,8 +313,8 @@ let program = (checked: CachedStatics.t, page: Code.Model.t) => {
 };
 
 /* Every answer after an edit, undo or redo agrees with a fresh check. */
-let agreement = (~settings, page: Code.Model.t) => {
-  let checked = check_now(~settings, page);
+let agreement = (page: Code.Model.t) => {
+  let checked = check_now(page);
   program(checked, page);
   problems(checked, page.statics);
   List.iter(
@@ -324,10 +340,6 @@ let prepare = m => {
 
 let observe = ((), _, _, _, m: Web.History.Model.t) => {
   let page = Web.Page.Update.get_editor(m.current);
-  let settings = {
-    ...m.current.globals.settings.core,
-    dynamics: false,
-  };
   if (Option.is_some(page.statics.catch_up)) {
     List.iter(ids(page), ~f=waits(page));
     inspector_waits(page);
@@ -337,15 +349,12 @@ let observe = ((), _, _, _, m: Web.History.Model.t) => {
       "command finishes this request",
       Int.equal(statics.revision, page.statics.requested),
     );
-    agreement(
-      ~settings,
-      {
-        ...page,
-        statics,
-      },
-    );
+    agreement({
+      ...page,
+      statics,
+    });
   } else {
-    agreement(~settings, page);
+    agreement(page);
   };
 };
 
@@ -408,23 +417,34 @@ let renamed = (keys, expected, ()) =>
     );
   });
 
-/* A timer may fill the offer for the last edit, never one dismissed by a move. */
-let late_offer = () => {
+let key = (action, page) => {
   let ui = {
     ...Web.Settings.Model.init,
     core: settings,
   };
-  let key = (action, page) =>
-    Web.CodeEditable.Update.update(~settings=ui, action, page).model;
-  let loaded =
-    calculate(
-      ~is_edited=true,
-      ~statics_mode=Force,
-      model("let m = (length=1,x=2) in m.l¦"),
-    );
-  let waiting =
-    key(Perform(Insert("e")), loaded)
-    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  Web.CodeEditable.Update.update(~settings=ui, action, page).model;
+};
+
+let load = text =>
+  calculate(~is_edited=true, ~statics_mode=Force, model(text));
+let type_later = (ch, page) =>
+  key(Perform(Insert(ch)), page)
+  |> calculate(~is_edited=true, ~statics_mode=Defer);
+
+/* The two reads of a nontrivial program must be independent. */
+let independent = () => {
+  let page = load("let a=1 in a¦");
+  let checked = check_now(page);
+  require(
+    "independent check",
+    !phys_equal(page.statics.info_map, checked.info_map)
+    && !phys_equal(page.statics.elaborated, checked.elaborated),
+  );
+};
+
+/* A timer may fill the offer for the last edit, never one dismissed by a move. */
+let late_offer = () => {
+  let waiting = load("let m = (length=1,x=2) in m.l¦") |> type_later("e");
   let arrive = calculate(~is_edited=false, ~statics_mode=Force);
   let offer = (page: Code.Model.t) =>
     TyDi.get_unparsed_buffer(page.editor.state.zipper);
@@ -499,6 +519,7 @@ let tests = (
       `Quick,
       late_offer,
     ),
+    Alcotest.test_case("Independent check", `Quick, independent),
     ...histories,
   ],
 );

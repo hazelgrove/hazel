@@ -44,6 +44,9 @@ let utyp_to_info_map:
     Map.t
   ) =>
   (Info.typ, Map.t);
+/* The same pass without the whole-program memo, for independent checks. */
+let mk_uncached:
+  ((Typ.t, Ctx.t, Exp.t, Util.Id.Map.t(unit))) => (Map.t, Exp.t);
 let mk:
   (
     ~ana: Typ.t=?,
