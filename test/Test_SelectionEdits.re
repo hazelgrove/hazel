@@ -83,7 +83,9 @@ let deletion_texts = (before: Zipper.t, remaining) => {
       ~f=
         fun
         | Secondary(s) => Secondary.is_comment(s)
-        | _ => false,
+        | Grout(_)
+        | Tile(_)
+        | Projector(_) => false,
     );
   let changed = (z: Zipper.t, other) =>
     comment
