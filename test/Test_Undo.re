@@ -515,6 +515,83 @@ let undo_space =
     },
   );
 
+let preview = (node, text) =>
+  assistant(
+    LoadTimelineSegment(
+      Haz3lcore.AgentToolResult.segment_of_text(text),
+      node,
+    ),
+  );
+
+/* Across a sequence of previews the selected node follows the program,
+   the first original stays available and a later reply stays live. */
+let preview_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "undo and redo between previews keep the latest reply and the first original",
+    QCheck.make(
+      ~print=QCheck.Print.list(QCheck.Print.int),
+      QCheck.Gen.(list_size(int_range(2, 6), int_bound(3))),
+    ),
+    nodes => {
+      let original = apply(mk_model(), insert("1"));
+      let id = chat_id(original);
+      let text = i => Int.to_string(i + 2);
+      let viewing =
+        List.fold(nodes, ~init=original, ~f=(m, i) =>
+          apply(m, preview(i, text(i)))
+        );
+      let replied =
+        apply(
+          Test_SaveLeft.busy(viewing),
+          assistant(llm_reply("latest", id)),
+        );
+      let check_node = (m, i) => {
+        check(string, "program", text(i), text_of(m));
+        check(
+          option(int),
+          "node",
+          Some(i),
+          scratchpad_of(m).agent.active_timeline_node,
+        );
+        check(bool, "reply", true, says(m, id, "latest"));
+        check(
+          string,
+          "original",
+          "1",
+          text_of(apply(m, assistant(RestoreOriginal))),
+        );
+      };
+      let back =
+        List.fold(
+          List.rev(nodes),
+          ~init=replied,
+          ~f=(m, i) => {
+            check_node(m, i);
+            apply(m, undo);
+          },
+        );
+      check(
+        option(int),
+        "left the preview",
+        None,
+        scratchpad_of(back).agent.active_timeline_node,
+      );
+      let _ =
+        List.fold(
+          nodes,
+          ~init=back,
+          ~f=(m, i) => {
+            let m = apply(m, redo);
+            check_node(m, i);
+            m;
+          },
+        );
+      true;
+    },
+  );
+
 let tests = (
   "Undo",
   [
@@ -1213,14 +1290,7 @@ let tests = (
       `Quick,
       () => {
         let original = apply(mk_model(), insert("1"));
-        let preview =
-          assistant(
-            LoadTimelineSegment(
-              Haz3lcore.AgentToolResult.segment_of_text("2"),
-              0,
-            ),
-          );
-        let viewing = apply(original, preview);
+        let viewing = apply(original, preview(0, "2"));
         let back = apply(viewing, undo);
         check(string, "original program", "1", text_of(back));
         let agent = scratchpad_of(back).agent;
@@ -1679,5 +1749,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ preview_law,
 );
