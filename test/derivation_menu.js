@@ -17,20 +17,28 @@ async function checkMenu(page) {
   assert(await menu.isVisible(), "opens immediately");
   await menu.hover();
   await page.mouse.move(500, 400);
-  // Advance the actual transition into the grace period, without a timer.
-  await menu.evaluate(el => {
-    for (const transition of el.getAnimations()) {
-      transition.pause();
-      transition.currentTime = 90;
-    }
-  });
+  // Advance the actual transition without waiting on a real-time timer.
+  const setTransitionTime = time =>
+    menu.evaluate((el, ms) => {
+      const transitions = el.getAnimations();
+      if (transitions.length === 0) {
+        throw new Error("expected a close transition");
+      }
+      for (const transition of transitions) {
+        transition.pause();
+        transition.currentTime = ms;
+      }
+    }, time);
+  await setTransitionTime(90);
   assert(await menu.isVisible(), "survives a slip");
   await menu.hover();
   await menu.evaluate(el => el.getAnimations().forEach(a => a.finish()));
   assert(await menu.isVisible(), "return cancels hiding");
   await page.mouse.move(500, 400);
-  await menu.evaluate(el => el.getAnimations().forEach(a => a.finish()));
-  assert.equal(await menu.isVisible(), false, "closes after leaving");
+  await setTransitionTime(290);
+  assert(await menu.isVisible(), "stays open until the 300ms deadline");
+  await setTransitionTime(310);
+  assert.equal(await menu.isVisible(), false, "closes after the 300ms deadline");
 }
 
 (async () => {
