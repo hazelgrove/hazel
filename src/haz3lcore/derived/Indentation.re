@@ -33,12 +33,23 @@ let compute_context = (seg: Segment.t) => {
     switch (xs) {
     | [] => List.rev(acc)
     | [x, ...rest] =>
-      let ctx = (prev, List.hd(rest), find_effective_next(rest), seen_break);
+      let ctx = (
+        prev,
+        List.hd(rest),
+        find_effective_next(rest),
+        seen_break,
+      );
       switch (x) {
       | Secondary(w) =>
-        go([ctx, ...acc], rest, prev, seen_break || Secondary.is_linebreak(w))
-      | Tile(_) | Grout(_) | Projector(_) =>
-        go([ctx, ...acc], rest, Some(x), false)
+        go(
+          [ctx, ...acc],
+          rest,
+          prev,
+          seen_break || Secondary.is_linebreak(w),
+        )
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => go([ctx, ...acc], rest, Some(x), false)
       };
     };
   go([], seg, None, false);

@@ -1047,19 +1047,19 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
             Nest(indent_unit, cats([HardBreak, piece_doc(p)])),
           ])
         | _ =>
-            switch (try_hanging_delim(rest, ())) {
-            | Some(hanging) => Group(cats([Group(header), Space, hanging]))
-            | None =>
-              Group(
-                cats([
-                  Group(header),
-                  Nest(
-                    indent_unit,
-                    cats([Break, Group(segment_to_doc(s, rest))]),
-                  ),
-                ]),
-              )
-            }
+          switch (try_hanging_delim(rest, ())) {
+          | Some(hanging) => Group(cats([Group(header), Space, hanging]))
+          | None =>
+            Group(
+              cats([
+                Group(header),
+                Nest(
+                  indent_unit,
+                  cats([Break, Group(segment_to_doc(s, rest))]),
+                ),
+              ]),
+            )
+          }
         };
       };
     | _ => fallback()
@@ -1117,9 +1117,14 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       /* A rule starts a line regardless of how the scrutinee ends. */
       let inner =
         switch (split_at_next_rule(body_child)) {
-        | (_, []) | ([], _) => child_doc(s, body_child)
+        | (_, [])
+        | ([], _) => child_doc(s, body_child)
         | (scrutinee, rules) =>
-          cats([Group(child_doc(s, scrutinee)), HardBreak, child_doc(s, rules)])
+          cats([
+            Group(child_doc(s, scrutinee)),
+            HardBreak,
+            child_doc(s, rules),
+          ])
         };
       let tile_doc =
         Group(
@@ -1442,13 +1447,13 @@ and seg_loop =
     seg_finish(acc_rev, chain_doc);
 
   /* Tile with children: decompose on-demand */
-  | [Tile(t), ...rest] when !List.is_empty(t.children) =>
-    let split = is_compound_prefix(Tile.to_piece(t)) ? split_at_comma(pieces) : None;
+  | [Tile(t) as p, ...rest] when !List.is_empty(t.children) =>
+    let split = is_compound_prefix(p) ? split_at_comma(pieces) : None;
     switch (split) {
     | None => seg_finish(acc_rev, build_tile_doc(s, t, rest))
     | Some((item, comma, after)) =>
       after_comma(s, acc_rev, segment_to_doc(s, item), comma, after)
-    }
+    };
 
   /* The sign hugs the digits in a number. */
   | [minus, number, ...rest]

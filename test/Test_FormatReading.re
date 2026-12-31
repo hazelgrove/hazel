@@ -495,8 +495,10 @@ let spaced_rule = {
   let* a = Test_Printed.Law.pat(0);
   let* b = Test_Printed.Law.pat(0);
   let+ n = int_range(2, 5);
-  String.concat(~sep=String.make(n, ' '),
-    ["case x |", "("] @ a @ [","] @ b @ [")", "=> 1 end"]);
+  String.concat(
+    ~sep=String.make(n, ' '),
+    ["case x |", "("] @ a @ [","] @ b @ [")", "=> 1 end"],
+  );
 };
 
 let spaces_law = {
@@ -507,7 +509,11 @@ let spaces_law = {
     "extra spaces disappear in patterns and unfinished tiles",
     ~slow_cases=
       cases(
-        QCheck.Gen.oneof_weighted([(4, unfinished), (1, wrapped_items), (2, spaced_rule)]),
+        QCheck.Gen.oneof_weighted([
+          (4, unfinished),
+          (1, wrapped_items),
+          (2, spaced_rule),
+        ]),
       ),
     cases(QCheck.Gen.oneof([unfinished, spaced_rule])),
     input => {

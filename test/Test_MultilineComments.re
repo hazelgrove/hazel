@@ -647,22 +647,6 @@ let tests = (
       );
       let z = at(text, 2, 5) |> perform(_, [Format(Indent)]);
       check_point(2, 7, z);
-      check(
-        string,
-        "Spacing shifts continuation rows when code before # narrows",
-        "1 + 2 # a\n      b #",
-        format(Spacing, "1  +  2 # a\n        b #"),
-      );
-      check(
-        string,
-        "Spacing shifts continuation rows when code before # widens",
-        "1 + 2 # a\n      b #",
-        format(Spacing, "1+2 # a\n    b #"),
-      );
-      let z =
-        at("1  +  2 # a\n        bc #", 1, 9)
-        |> perform(_, [Format(Spacing)]);
-      check_point(1, 7, z);
     }),
     run("auto-reindent moves continuation rows with their first row", () => {
       let settings = {

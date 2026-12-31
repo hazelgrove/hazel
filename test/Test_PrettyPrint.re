@@ -486,8 +486,8 @@ end|},
   ),
   test_format_seg(
     ~name="Single-rule case with tuple scrutinee still breaks rules",
-    ~input="case (x, y) | (0, 0) => 1 end",
-    ~expected={|case (x, y)
+    ~input="case (0, 0) | ( 0 ,  0 ) => 1 end",
+    ~expected={|case (0, 0)
 | (0, 0) => 1
 end|},
     (),
@@ -674,6 +674,18 @@ p|},
   then 1
   else 2,
   3
+)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A comma in an else branch's let body stays inside the binding",
+    ~input="(if true then 1 else let x = 2 in x, 3)",
+    ~expected={|(
+  if true
+  then 1
+  else
+    let x = 2 in
+    x, 3
 )|},
     (),
   ),

@@ -154,18 +154,25 @@ let follow_pasted_comments =
    shift all rows equally, anchored at the first, unless a row would
    have to clamp to zero. Record absolute columns against the original
    text so overlapping regions cannot add their shifts together. */
-let target_columns = (~levels, ~settled, targets, rows) =>
+let target_columns = (~levels, ~region, targets, rows) =>
   switch (rows) {
   | [] => targets
   | [(first, col), ..._] =>
+    let settled = Segment.deep_tile_complete(region);
     let canonical = (id, fallback) =>
       Id.Map.find(Lazy.force(levels), id) |> Option.value(~default=fallback);
     let shift = canonical(first, col) - col;
     if (!settled && List.exists(rows, ~f=((_, n)) => n + shift < 0)) {
       targets;
     } else {
-      List.fold_left(rows, ~init=targets, ~f=(acc, (id, n)) =>
-        Id.Map.set(acc, ~key=id, ~data=settled ? canonical(id, n) : n + shift)
+      List.fold_left(
+        rows,
+        ~init=targets,
+        ~f=(acc, (id, n)) => {
+          let target = settled ? canonical(id, n) : n + shift;
+          target == n
+            ? Id.Map.remove(acc, id) : Id.Map.set(acc, ~key=id, ~data=target);
+        },
       );
     };
   };
@@ -186,7 +193,7 @@ let go_region =
     |> List.filter(~f=((id, _)) => !Id.Map.mem(before, id))
     |> target_columns(
          ~levels=lazy(Indentation.level_map(full)),
-         ~settled=Segment.deep_tile_complete(full),
+         ~region=full,
          Id.Map.empty,
        )
     |> apply_targets(z);
@@ -213,7 +220,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
            List.fold_left(t.children, ~init=acc, ~f=(acc, child) =>
              target_columns(
                ~levels,
-               ~settled=Segment.deep_tile_complete(child),
+               ~region=child,
                acc,
                collect_lb_indents(child),
              )
