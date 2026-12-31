@@ -109,6 +109,11 @@ let needs_digits = ((sign, prefix)) => {
   let arg = string(sign ++ prefix);
   stopped("int_of_string", arg, InvalidOfString);
   stopped("nat_of_string", arg, InvalidOfString);
+  if (!String.is_empty(prefix) && !String.is_empty(sign)) {
+    let misplaced = string(prefix ++ sign ++ "1");
+    stopped("int_of_string", misplaced, InvalidOfString);
+    stopped("nat_of_string", misplaced, InvalidOfString);
+  };
   let one = string(sign ++ prefix ++ "1");
   let negative = String.equal(sign, "-");
   expect("int_of_string", one, int(negative ? (-1) : 1));
