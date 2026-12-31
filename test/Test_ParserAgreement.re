@@ -250,28 +250,78 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-/* The editor can put a hole around the whole pattern, even when the
-   ascription was inside a cons. A member can also split at the hole.
-   Compare the rest of the program structurally. */
-let same_beside_hole = (with_hole: Exp.t, other: Exp.t) => {
-  let has_hole = e => Test_Printed.Law.some_hole(e, (_, _) => true);
-  ReadBack.same_outside_excused(
-    ~excused_pat=
-      p =>
-        switch (p.term) {
-        | MultiHole(_) => true
-        /* Only a multihole can absorb the ascription. Every other pattern
-           must still agree structurally, including any new form. */
-        | _ => false
+/* MakeTerm.split_items records the separators after the brace ID.
+   A grout separator split one member into two. Rejoin just that run,
+   using its separator ID to mark the member for the word comparison. */
+let rejoin = (grout, ids, items, ~hole) => {
+  let rec go = (separators, items) =>
+    switch (separators, items) {
+    | ([id, ...rest], [_, _, ...tail]) when Id.Set.mem(grout, id) =>
+      go(rest, [IdTagged.mk_internal([id], hole), ...tail])
+    | ([_, ...rest], [item, ...tail]) => [item, ...go(rest, tail)]
+    /* No separator or no following item, so nothing can split here. */
+    | _ => items
+    };
+  go(List.drop(ids, 1), items);
+};
+
+let rejoin_members = (grout, typed) =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Module(items) =>
+          let items =
+            rejoin(grout, e.annotation.ids, items, ~hole=EmptyHole: Mod.term);
+          continue({
+            ...e,
+            term: Module(items),
+          });
+        /* Only a module has expression-level member separators. */
+        | _ => continue(e)
         },
-    ~excused_exp=e => Exp.is_module(e) && has_hole(e),
-    ~excused_typ=
-      t =>
-        Typ.is_sig(t)
-        && has_hole(Exp.fresh(Asc(Exp.fresh(Tuple([])), t))),
-    with_hole,
-    other,
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Sig(Open(items)) =>
+          let items =
+            rejoin(grout, t.annotation.ids, items, ~hole=EmptyHole: Sig.term);
+          continue({
+            ...t,
+            term: Sig(Open(items)),
+          });
+        /* Only open signatures come from source member lists. */
+        | _ => continue(t)
+        },
+    typed,
   );
+
+/* A hole can also move across an ascription in a pattern. Compare
+   every other member and the rest of the program structurally. */
+let same_beside_hole = (seg, term, typed) => {
+  let grout =
+    Segment.holes(seg)
+    |> List.filter_map(~f=(g: Grout.t) =>
+         switch (g.shape) {
+         | Concave => Some(g.id)
+         | Convex => None
+         }
+       )
+    |> Id.Set.of_list;
+  let same =
+    ReadBack.same_outside_excused(
+      ~excused_pat=
+        p =>
+          switch (p.term) {
+          | MultiHole(_) => true
+          /* Only a multihole can absorb the ascription. Every other pattern
+             must still agree structurally, including any new form. */
+          | _ => false
+          },
+      ~excused_mod=m => Id.Set.mem(grout, Mod.rep_id(m)),
+      ~excused_sig=s => Id.Set.mem(grout, Sig.rep_id(s)),
+    );
+  same(rejoin_members(grout, typed), term) || same(term, typed);
 };
 
 /* Menhir gives each node one id, losing an optional leading plus on
@@ -363,12 +413,30 @@ let only_probe_grouping = (text, term, typed) => {
   agrees(term, true) && agrees(typed, false);
 };
 
+/* The grammar sees a bare token even for a malformed label such as
+   x.^^fold(1). Reread just those tokens without their projectors. */
+let same_with_bare_tokens = (term, editor) => {
+  let unfold_token = (p: Base.projector) => {
+    let body = Piece.unparenthesize(p.syntax);
+    switch (List.filter(body, ~f=p => !Piece.is_secondary(p))) {
+    | [Tile({ form: Tok(_), _ })] => body
+    /* Dropping a compound operand's wrapper could change its grouping. */
+    | _ => Triggers.projector_to_invoke(p)
+    };
+  };
+  MarkerParse.to_text(~projector_to_segment=unfold_token, editor)
+  |> editor_zipper
+  |> Option.exists(~f=z => same_term(term, read(segment(z))));
+};
+
 let local_disagreement = (text, term, editor) => {
-  let typed = read(segment(editor));
+  let seg = segment(editor);
+  let typed = read(seg);
   (
     hole_after_a_type_or_in_braces(text)
-    && (same_beside_hole(term, typed) || same_beside_hole(typed, term))
+    && same_beside_hole(seg, term, typed)
     || folded_entry_or_label(text)
+    && same_with_bare_tokens(term, editor)
     || probe_around_an_operator(text)
     && only_probe_grouping(text, term, typed)
   )
@@ -1209,30 +1277,28 @@ let table = (~must_load, rows) =>
     )
   );
 
+let check_disagreement = (~allowed=false, text, changed) => {
+  let editor = Option.value_exn(editor_zipper(text));
+  let term = Option.value_exn(menhir_term(changed));
+  Alcotest.(check(bool))(
+    "the readings differ",
+    false,
+    parses_the_program(~term, ~editor),
+  );
+  Alcotest.(check(bool))(
+    changed,
+    allowed,
+    local_disagreement(text, term, editor),
+  );
+};
+
 let beside_hole =
   Alcotest.test_case(
     "a local disagreement cannot hide a changed neighbour",
     `Quick,
     () => {
-      let check = (text, changed) => {
-        let editor = Option.value_exn(editor_zipper(text));
-        let term = Option.value_exn(menhir_term(changed));
-        Alcotest.(check(bool))(
-          changed,
-          false,
-          local_disagreement(text, term, editor),
-        );
-      };
       let good = "fun x : A ⧖ B -> 1";
-      Alcotest.(check(bool))(
-        "the grouping alone is allowed",
-        true,
-        local_disagreement(
-          good,
-          Option.value_exn(menhir_term(good)),
-          Option.value_exn(editor_zipper(good)),
-        ),
-      );
+      check_disagreement(~allowed=true, good, good);
       Alcotest.(check(bool))(
         "a moved probe preserves neighbouring literals",
         false,
@@ -1241,11 +1307,17 @@ let beside_hole =
           {|^^probe(x + 1 * "a")|},
         ),
       );
-      check("fun x : A ⧖ B -> 1", "fun x : A ⧖ C -> 1");
-      check("(5, {let x = 1 ⧖ 2})", "(6, {let x = 1 ⧖ 2})");
-      check({|("a b", {let x = 1 ⧖ 2})|}, {|("ab", {let x = 1 ⧖ 2})|});
-      check("fun x : A ⧖ B -> 1 + 2", "fun x : A ⧖ B -> 1 - 2");
-      check("fun x : A ⧖ B -> 1 + 2 * 3", "fun x : A ⧖ B -> (1 + 2) * 3");
+      check_disagreement("fun x : A ⧖ B -> 1", "fun x : A ⧖ C -> 1");
+      check_disagreement("(5, {let x = 1 ⧖ 2})", "(6, {let x = 1 ⧖ 2})");
+      check_disagreement(
+        {|("a b", {let x = 1 ⧖ 2})|},
+        {|("ab", {let x = 1 ⧖ 2})|},
+      );
+      check_disagreement("fun x : A ⧖ B -> 1 + 2", "fun x : A ⧖ B -> 1 - 2");
+      check_disagreement(
+        "fun x : A ⧖ B -> 1 + 2 * 3",
+        "fun x : A ⧖ B -> (1 + 2) * 3",
+      );
     },
   );
 
@@ -1254,18 +1326,12 @@ let probe_neighbours =
     "moving a probe keeps adjacent operands and grouping",
     `Quick,
     () => {
-      let changed = (text, other) => {
-        let editor = Option.value_exn(editor_zipper(text));
-        let term = Option.value_exn(menhir_term(other));
-        Alcotest.(check(bool))(
-          other,
-          false,
-          local_disagreement(text, term, editor),
-        );
-      };
-      changed("1 + ^^probe(x + 1) * ()", "1 + ^^probe(x + 1) * ?");
-      changed("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
-      changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
+      check_disagreement("1 + ^^probe(x + 1) * ()", "1 + ^^probe(x + 1) * ?");
+      check_disagreement("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
+      check_disagreement(
+        "^^probe(x + 1) * (2 + 3)",
+        "^^probe(x + 1) * 2 + 3",
+      );
     },
   );
 
@@ -1326,6 +1392,37 @@ let tests = (
     ),
     beside_hole,
     probe_neighbours,
+    Alcotest.test_case(
+      "folds preserve grouping in neighbouring operands",
+      `Quick,
+      () => {
+        let label = "(x.^^fold(a), 1 + 2 * 3)";
+        let entry = "type t = A + ^^fold(B) in 1 + 2 * 3";
+        check_disagreement(~allowed=true, label, label);
+        check_disagreement(~allowed=true, "x.^^fold(1)", "x.^^fold(1)");
+        check_disagreement(~allowed=true, entry, entry);
+        check_disagreement(label, "(x.^^fold(a), (1 + 2) * 3)");
+        check_disagreement(entry, "type t = A + ^^fold(B) in (1 + 2) * 3");
+        check_disagreement("(x.^^fold(a), ^^fold(1 + 2) * 3)", label);
+      },
+    ),
+    Alcotest.test_case(
+      "a hole preserves other module and signature members",
+      `Quick,
+      () => {
+        check_disagreement(
+          "(5, {let x = 1 ⧖ 2; let y = ()})",
+          "(5, {let x = 1 ⧖ 2; let y = ?})",
+        );
+        check_disagreement(
+          "{let x = 1 ⧖ 2; let y = 1 + 2 * 3}",
+          "{let x = 1 ⧖ 2; let y = (1 + 2) * 3}",
+        );
+        let split = "x : {let x : A ⧖ B; let y : ()}";
+        check_disagreement(~allowed=true, split, split);
+        check_disagreement(split, "x : {let x : A ⧖ B; let y : ?}");
+      },
+    ),
     probe_text,
   ]
   @ random_texts,
