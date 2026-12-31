@@ -139,6 +139,13 @@ module Update = {
         | Error(err) => raise(Action.Failure.Exception(err))
       )
       |> Updated.return(
+           /* Report jumps where palette, sidebar, keyboard and probe
+              actions meet, only after the editor accepts the action. */
+           ~jump=switch (action) {
+           | Move(Goal(BindingSiteOfIndicatedVar | TileId(_) | NextProblem(_)))
+           | Probe(StepInto(_)) => true
+           | _ => false
+           },
            ~historic=Action.is_historic(action),
            /* With probe_all on, a placed probe's samples already exist
             * (they show instantly), but ambient samples carry no env

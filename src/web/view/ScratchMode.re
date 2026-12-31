@@ -838,7 +838,7 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
-      let* current = i |> Updated.return(~historic=false);
+      let* current = i |> Updated.return(~historic=false, ~jump=i != model.current);
       Persist.hydrate_current(
         ~settings=settings.core,
         key_prefix(~is_documentation),

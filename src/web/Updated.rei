@@ -11,6 +11,7 @@ type t('a) = {
   recalculate: bool,
   scroll,
   logged: bool,
+  jump: bool,
   historic: bool,
 };
 let ( let* ): (t('a), 'a => 'b) => t('b);
@@ -20,6 +21,7 @@ let return:
     ~recalculate: bool=?,
     ~scroll: scroll=?,
     ~logged: bool=?,
+    ~jump: bool=?,
     ~historic: bool=?,
     'a
   ) =>

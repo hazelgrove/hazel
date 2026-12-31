@@ -28,6 +28,7 @@ type t('a) = {
   recalculate: bool, // Should the editor recalculate after this action?
   scroll, // When should the editor scroll to the cursor after this action?
   logged: bool, // Should this action be logged?
+  jump: bool,
   historic: bool // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
 };
 
@@ -44,6 +45,7 @@ let return =
       ~recalculate=true,
       ~scroll=Always,
       ~logged=true,
+      ~jump=false,
       ~historic=true,
       model: 'a,
     ) => {
@@ -53,6 +55,7 @@ let return =
     recalculate,
     scroll,
     logged,
+    jump,
     historic,
   };
 };
@@ -72,6 +75,7 @@ let return_quiet =
     recalculate,
     scroll,
     logged,
+    jump: false,
     historic,
   };
 };

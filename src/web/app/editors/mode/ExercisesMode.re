@@ -456,7 +456,7 @@ module Update = {
         current: n,
         exercises: model.exercises,
       }
-      |> return(~historic=false);
+      |> return(~historic=false, ~jump=n != model.current);
     | (_, ExportModule) =>
       Store.save(model);
       export_exercise_module(model);

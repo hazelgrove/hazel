@@ -419,7 +419,7 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      Updated.return({
+      Updated.return(~jump=i != model.current, {
         ...model,
         current: i,
       })
