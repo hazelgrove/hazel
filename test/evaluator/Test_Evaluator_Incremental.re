@@ -3729,6 +3729,29 @@ let test_member_call = () => {
   check(bool, "editing y takes fewer steps", true, less < more);
 };
 
+/* The third run asks for the receiver itself. Its old y must not have
+   travelled with the result of selecting x on the second run. */
+let test_expose_receiver = () => {
+  let exp = parse_exp(
+    "module M = { module N = { let x = 2; let y = 3 } } in (M.N).x",
+  );
+  let (_, _, prev) = eval_incr(exp);
+  let edited = replace_int_lit(~from=3, ~to_=7, exp);
+  let (receiver, selection) = switch (edited.term) {
+  | ModuleExp(_, _, {term: Dot(receiver, _), _} as selection) =>
+    (receiver, selection)
+  | _ => fail("expected a selection")
+  };
+  let (value, _, prev) = eval_incr(~prev, edited);
+  check(dhexp_typ, "x", parse_exp("2"), value);
+  check(bool, "the nested selection is reused", true, directly_reused(Exp.rep_id(selection), prev));
+  let exposed = Exp.map_term(~f_exp=(continue, e) =>
+    Id.equal(Exp.rep_id(e), Exp.rep_id(selection)) ? receiver : continue(e), edited);
+  let (actual, _, _) = eval_incr(~prev, exposed);
+  let (fresh, _, _) = eval_incr(exposed);
+  check(dhexp_typ, "the current receiver", fresh, actual);
+};
+
 /* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
@@ -4578,7 +4601,7 @@ module Waiting = {
 
 let tests = (
   "Evaluator.Incremental",
-  [test_case("call on one member", `Quick, test_member_call)]
+  [test_case("call on one member", `Quick, test_member_call), test_case("read the receiver after reusing a selection", `Quick, test_expose_receiver)]
   @ module_annotation_edits
   @ [
     test_case(

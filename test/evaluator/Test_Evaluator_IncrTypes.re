@@ -535,6 +535,22 @@ let test_labeled_test = () => {
   );
 };
 
+/* A selection beside a whole read, or one that cannot run, is insufficient. */
+let test_selection_limits = () =>
+  List.iter([
+    "module M = { let x = 1; let y = 2 } in (M.x, M)",
+    "module M = { let x = 1; let y = 2 } in (M.x, fun _ -> M.y)",
+    "module M = { let x = 1; let y = 2 } in let make = fun (n : { let x : Int; let y : Int }) -> { let v = n.y } in (M.x, make(M).v)",
+    "module M = { let x = 1; let y = 2; let (a, b) = ?; let x = 4 } in M.x",
+    "module M = { let y = 2; let x = fun _ -> y } in M.x(())",
+    "module M = { let y = 2; let x = y + 1; let y = 4 } in M.x",
+  ], ~f=src => {
+    let exp = AtOnce.exp(src);
+    let edited = Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
+    let none = Test_Evaluator_Prelude.no_probes;
+    check_runs(~require_comparison=true, ~may_diverge=false, [(none,exp), (none,edited)]);
+  });
+
 /* After one member edit, reuse gives the fresh result and all the same samples. */
 let same_after_member_edit = (defs, probing) => {
   open Test_Evaluator_Incremental.Waiting;
@@ -571,7 +587,8 @@ let member_edits = {
 
 let tests = (
   "Evaluator.IncrTypes",
-  member_edits
+  [Alcotest.test_case("reads that need the whole module", `Quick, test_selection_limits)]
+  @ member_edits
   @ edit_programs(~module_types=false, ~shadows=false, "programs that run")
   @ edit_programs(
       ~module_types=false,

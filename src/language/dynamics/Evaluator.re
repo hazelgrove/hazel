@@ -446,13 +446,15 @@ let rec evaluate =
             ~same,
             ~prev,
             ~projected,
+            ~env,
+            ~cache=cache^,
             ~program,
             ~ascribed,
             ~id=expr_id,
           )
         )
       ) {
-      | Some(entry) =>
+      | Some((entry, reused)) =>
         // Evaluation cache hit: reuse previous result
         switch (outbox) {
         | Some(outbox) =>
@@ -461,15 +463,7 @@ let rec evaluate =
         };
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
-        // Add the entry to the next incremental evaluation cache, with those
-        // for all descendants skipped by this hit
-        cache :=
-          IncrEval.add_reused(expr_id, entry, cache^)
-          |> IncrEval.copy_descendant_entries(
-               ~root_id=expr_id,
-               ~root=entry.prev_program_term,
-               ~prev,
-             );
+        cache := reused;
         Trampoline.return(entry.value);
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch

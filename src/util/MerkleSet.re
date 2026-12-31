@@ -67,3 +67,10 @@ let rec equal = (a: t('a), b: t('a)): bool =>
     | (Empty | Leaf(_) | Branch(_), _) => false
     }
   );
+
+let rec exists = (t, ~f) =>
+  switch (t.node) {
+  | Empty => false
+  | Leaf(x) => f(x)
+  | Branch(l, r) => exists(l, ~f) || exists(r, ~f)
+  };

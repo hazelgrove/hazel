@@ -15,3 +15,4 @@ let empty: t('a);
 let singleton: 'a => t('a);
 let union: (t('a), t('a)) => t('a);
 let equal: (t('a), t('a)) => bool;
+let exists: (t('a), ~f: 'a => bool) => bool;

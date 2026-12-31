@@ -1377,46 +1377,17 @@ module Transition = (EV: EV_MODE) => {
     | Dot(d1, l) =>
       let. _ = otherwise(env, d1 => Dot(d1, close_label(l)) |> rewrap)
       and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
-      let member =
-        Option.bind(Label.name(l), ~f=Ascriptions.module_member(d1'));
-      switch (l.term, member) {
-      | (Label(_), Some(v)) =>
+      switch (Unboxing.select(d1', l)) {
+      | Selected(v) =>
         Step({
           expr: v,
           side_effects: [],
           kind: Dot,
+          /* The member is already final. Re-entering it could sample it twice. */
           is_value: true,
           at: None,
         })
-      | (Label(name), None) =>
-        switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
-        | Matches(Entries(ds)) =>
-          let projected =
-            List.filter_map(ds, ~f=entry =>
-              Option.equal(
-                String.equal,
-                TupleEntry.known_label_name(entry),
-                Some(name),
-              )
-                ? Some(TupleEntry.value(entry)) : None
-            );
-
-          switch (projected) {
-          | [exp] =>
-            Step({
-              expr: exp,
-              side_effects: [],
-              kind: Dot,
-              /* d1 is req_final so all tuple elements are already values.
-                 Must be true to avoid re-entering evaluate on the projected
-                 value, which would trigger duplicate probe samples when the
-                 value carries a probe target ID. */
-              is_value: true,
-              at: None,
-            })
-          | _ => Indet
-          };
-        | Matches(Elements(ds, row)) =>
+      | Rows(name, ds, row) =>
           /* Each projection gets its own copy of the label, made as
              generated makes the projection: no two terms share an id */
           let copy_label = () =>
@@ -1443,11 +1414,7 @@ module Transition = (EV: EV_MODE) => {
             is_value: false,
             at: None,
           });
-        | IndetMatch
-        | DoesNotMatch => Indet
-        }
-
-      | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) => Indet
+      | Unresolved => Indet
       };
     | Tuple(ds) =>
       let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
