@@ -485,7 +485,7 @@ let test_undefined = ((program, name)) =>
     )
   );
 
-/* Number the parts once. Each edit starts a fresh walk and returns
+/* Count the parts once. Each edit starts a fresh walk and returns
    both the changed expression and what the holes replaced. */
 let edits = (e: Exp.t) => {
   let holed = places => {
@@ -496,35 +496,36 @@ let edits = (e: Exp.t) => {
       incr(next);
       it;
     };
-    let result = Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          /* It leaves an argument open and is none. */
-          | Deferral(_) => e
-          | _ when is_next() =>
-            gone := [(Exp(e): Any.t), ...gone^];
-            {
-              ...e,
-              term: EmptyHole,
-            };
-          | _ => continue(e)
-          },
-      ~f_typ=
-        (continue, ty) =>
-          switch (ty.term) {
-          /* The arguments of an application are no type. */
-          | TypTuple(_) => continue(ty)
-          | _ when is_next() =>
-            gone := [(Typ(ty): Any.t), ...gone^];
-            {
-              ...ty,
-              term: Unknown(Hole(EmptyHole)),
-            };
-          | _ => continue(ty)
-          },
-      e,
-    );
+    let result =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (e.term) {
+            /* It leaves an argument open and is none. */
+            | Deferral(_) => e
+            | _ when is_next() =>
+              gone := [(Exp(e): Any.t), ...gone^];
+              {
+                ...e,
+                term: EmptyHole,
+              };
+            | _ => continue(e)
+            },
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            /* The arguments of an application are no type. */
+            | TypTuple(_) => continue(ty)
+            | _ when is_next() =>
+              gone := [(Typ(ty): Any.t), ...gone^];
+              {
+                ...ty,
+                term: Unknown(Hole(EmptyHole)),
+              };
+            | _ => continue(ty)
+            },
+        e,
+      );
     (next^, (result, gone^));
   };
   let (n, _) = holed([]);
@@ -607,48 +608,70 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
 /* Erasing parts of an accepted program adds no error except a lost binding. */
 let no_added_error = (holed, gone, infos) => {
   let found = Haz3lcore.ErrorPrint.all(infos);
-  let added = List.filter(found, ~f=e => !is_of_what_went(infos, gone, e));
+  let added =
+    switch (found) {
+    | [] => []
+    | _ => List.filter(found, ~f=Fn.non(is_of_what_went(infos, gone)))
+    };
   if (!List.is_empty(added)) {
-    Alcotest.fail(String.concat(~sep="\n", ["a hole adds no error", QCheck_Util.show_core_exp(holed), ...added]));
+    Alcotest.fail(
+      String.concat(
+        ~sep="\n",
+        ["a hole adds no error", QCheck_Util.show_core_exp(holed), ...added],
+      ),
+    );
   };
   List.is_empty(found);
 };
 
-/* A result blocked on a hole is final. Running out of steps is not. */
+let step_limit = 100000;
+/* Evaluation must finish even when the result is blocked on a hole. */
 let evaluation_ends = (e, elab) => {
-  switch (Evaluator.evaluate_and_limit(
-    ~env=Builtins.env_init,
-    ~step_limit=100000,
-    elab,
-  )) {
+  switch (
+    Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab)
+  ) {
   | LimitedCompleted((value, _)) => value
   | StepLimitExceeded =>
-    Alcotest.fail("evaluation ends\n" ++ QCheck_Util.show_core_exp(e));
+    Alcotest.fail("evaluation ends\n" ++ QCheck_Util.show_core_exp(e))
   };
 };
 
-/* Every base has its stated verdict, including the result when specified. */
+/* Check the verdict and any stated result, returning whether to try edits. */
 let base_verdict = (program, e, verdict: ModulePrograms.verdict) => {
   let (infos, elab) = StandaloneProgram.statics_and_elab(e);
   let found = Haz3lcore.ErrorPrint.all(infos);
   switch (verdict) {
-  | Right | Gives(_) =>
+  | Right
+  | Gives(_) =>
     Alcotest.(check(list(string)))(program, [], found);
     let value = evaluation_ends(e, elab);
     switch (verdict) {
     | Gives(expected) =>
-      Alcotest.(check(string))(program, expected,
+      Alcotest.(check(string))(
+        program,
+        expected,
         Test_Evaluator_Prelude.printed_with_ascriptions(value)
-        |> Test_ModuleDesign.on_one_line);
+        |> Test_ModuleDesign.on_one_line,
+      )
     | _ => ()
     };
     true;
   | Refused =>
-    Alcotest.(check(bool))(program, true, !List.is_empty(found));
+    Alcotest.(check(bool))(
+      "refused: " ++ program,
+      true,
+      !List.is_empty(found),
+    );
+    if (Laws.is_limit_error(found)) {
+      Alcotest.fail("comparison stopped before refusal\n" ++ program);
+    };
     false;
   | Says(message) =>
-    Alcotest.(check(list(string)))(program, [message],
-      List.map(found, ~f=s => snd(Test_ModuleDesign.split_error(s))));
+    Alcotest.(check(list(string)))(
+      program,
+      [message],
+      List.map(found, ~f=s => snd(Test_ModuleDesign.split_error(s))),
+    );
     false;
   };
 };
@@ -660,7 +683,8 @@ let several_holes = (n, edit, size, rand) => {
     if (attempts == 0) {
       Alcotest.fail(fmt("could not place %d holes among %d parts", size, n));
     };
-    let places = Gen.list_size(Gen.return(size), Gen.int_bound(n - 1), rand);
+    let places =
+      Gen.list_size(Gen.return(size), Gen.int_bound(n - 1), rand);
     let (_, gone) as edited = edit(places);
     List.length(gone) == size ? edited : draw(attempts - 1);
   };
@@ -673,24 +697,35 @@ let check_edit = ((holed, gone)) => {
   ignore(evaluation_ends(holed, elab));
 };
 
-let program_case = ((name, verdict, program)) =>
-  Alcotest.test_case(name, `Quick, () => {
-    /* A diagnostic may be about syntax that only the editor accepts. */
-    let e = switch (verdict: ModulePrograms.verdict) {
-    | Says(_) => AtOnce.exp(program)
-    | _ => read(program)
-    };
-    if (base_verdict(program, e, verdict)) {
-      let (n, edit) = edits(e);
-      let rand = Stdlib.Random.State.make([|QuickAndSlow.seed, String.hash(name)|]);
-      List.init(n, ~f=Fn.id)
-      |> QuickAndSlow.share(~quick=2, ~key=name)
-      |> List.iter(~f=i => check_edit(edit([i])));
-      List.iter([2, 3], ~f=size => check_edit(several_holes(n, edit, size, rand)));
-    };
-  });
+let program_case = ((speed, name, verdict, program)) =>
+  Alcotest.test_case(
+    name,
+    speed,
+    () => {
+      /* A diagnostic may be about syntax that only the editor accepts. */
+      let e =
+        switch ((verdict: ModulePrograms.verdict)) {
+        | Says(_) => AtOnce.exp(program)
+        | _ => read(program)
+        };
+      if (base_verdict(program, e, verdict)) {
+        let (n, edit) = edits(e);
+        let rand =
+          Stdlib.Random.State.make([|QuickAndSlow.seed, String.hash(name)|]);
+        for (i in 0 to n - 1) {
+          check_edit(edit([i]));
+        };
+        List.iter([2, 3], ~f=size =>
+          check_edit(several_holes(n, edit, size, rand))
+        );
+      };
+    },
+  );
 
-let programs = ("Module programs", List.map(ModulePrograms.rows, ~f=program_case));
+let programs = (
+  "Module programs",
+  List.map(ModulePrograms.rows, ~f=program_case),
+);
 
 /* Two holes side by side can be filled differently, so a third of the programs have
    more than one. */
@@ -705,12 +740,14 @@ let gen: Gen.t((string, list(int))) = {
         }
       )
     )
-    @ List.filter_map(ModulePrograms.rows, ~f=((_, verdict, program)) =>
-      switch (verdict) {
-      | Right | Gives(_) => Some(program)
-      | Refused | Says(_) => None
-      }
-    )
+    @ List.filter_map(ModulePrograms.rows, ~f=((_, _, verdict, program)) =>
+        switch (verdict) {
+        | Right
+        | Gives(_) => Some(program)
+        | Refused
+        | Says(_) => None
+        }
+      )
     @ List.map(Test_ModuleDesign.programs, ~f=((_, program, _)) => program)
     @ List.concat_map(Test_ModuleCallsDesign.programs, ~f=((_, rows)) =>
         List.map(rows, ~f=(r: Test_ModuleCallsDesign.row) => r.program)
@@ -741,7 +778,7 @@ let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
   let several = QuickAndSlow.aim(~minimum=100, "by more than one hole");
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=600,
     ~parts=6,
     ~aims=[holds, several],
