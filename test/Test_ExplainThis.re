@@ -2198,6 +2198,50 @@ let tests = (
         )
       )
     ),
+    Alcotest.test_case("a function with a label pattern", `Quick, () =>
+      Alcotest.(check(bool))(
+        "function",
+        true,
+        String.is_substring(
+          doc_fingerprint("fun `x` -> 0"),
+          ~substring="(FunctionExp Base)",
+        ),
+      )
+    ),
+    Alcotest.test_case("a let with a label pattern", `Quick, () =>
+      Alcotest.(check(bool))(
+        "let",
+        true,
+        String.is_substring(
+          doc_fingerprint("let `x` = 0 in 0"),
+          ~substring="(LetExp Base)",
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "equal supplied arguments have different sites",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("f(1, _, 1)");
+        let id = Exp.rep_id(e);
+        let info = Id.Map.find_exn(statics(e), id);
+        switch (e.term) {
+        | DeferredAp(fn, args) =>
+          let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
+          Alcotest.(check(bool))(
+            "partial_call",
+            true,
+            partial_call(
+              fn,
+              args,
+              decision,
+              fst(ET.color_map_of(~globals, decision)),
+            ),
+          );
+        | _ => Alcotest.fail("expected a partial application")
+        };
+      },
+    ),
     Alcotest.test_case(
       "a folded type has its own explanation",
       `Quick,
