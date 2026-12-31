@@ -55,7 +55,7 @@ Only the fresh ids in the two warnings may change.
   Test Results: All tests failing
   Measured.WARNING: id ID not foundMeasured.WARNING: id ID not foundFAIL [unknown location]: <source unavailable>
 
-KNOWN FAILURE #3951 (CR line). The second line contains x.
+A lone carriage return starts a new source line in the diagnostic.
 
   $ printf '\rx' | hazel analyze 2>errors
   [124]
@@ -64,7 +64,7 @@ KNOWN FAILURE #3951 (CR line). The second line contains x.
   error: Variable x is not bound
     --> -:2:1
     |
-  2 | <source unavailable>
+  2 | x
     | ^
   hazel: Static errors found
 
