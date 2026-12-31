@@ -102,11 +102,30 @@ let anchor_tests = [
       check(px, "right", 60., anchor(940., 960.));
     },
   ),
-  test_case("sample that nearly fills shows fully, padded", `Quick, ()
-    /* margin shrinks to width - el_width - pad = 34 */
-    => check(px, "right", 84., anchor(100., 1050.))),
+  test_case(
+    "a fitting sample stays fully visible after one reveal", `Quick, () => {
+    /* Try both edges around the old two-pad cutoff and exact fit. */
+    List.iter([0., 1., 10., 31., 32., 50., 200., 999.], ~f=spare =>
+      List.iter(
+        [(-1.), spare +. 1.],
+        ~f=left => {
+          let right = left +. (1000. -. spare);
+          let shift = anchor(left, right);
+          let x = left -. shift;
+          let y = right -. shift;
+          check(
+            bool,
+            "both ends visible",
+            true,
+            Float.(x >= 0. && y <= 1000.),
+          );
+          check(px, "stable", 0., anchor(x, y));
+        },
+      )
+    )
+  }),
   test_case("sample wider than the viewport aligns its left", `Quick, () =>
-    check(px, "wide", 284., anchor(300., 1300.))
+    check(px, "wide", 300., anchor(300., 1301.))
   ),
 ];
 
