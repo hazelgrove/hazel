@@ -4,7 +4,8 @@
    size of the key as a DAG rather than as a tree.
 
    `bits` is the `FloatUtil.bits` of each float literal reached; `envs` has
-   one entry per environment node reached, recording whether it was walked
+   one entry per environment, type with terms or Known part reached,
+   recording whether it was walked
    there or had already been walked. Two keys equal under polymorphic
    compare and with equal `envs` take the same path, so they get `bits` of
    equal length that differ exactly where a float literal differs in
