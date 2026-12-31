@@ -123,6 +123,7 @@ module IDs: {
       Util.Id.t
     ) =>
     Util.Id.t;
+  let map: (~on_tile: (Tile.t, Util.Id.t) => unit=?, Util.Id.t => Util.Id.t, t) => t;
   let replace:
     (
       ~make: unit => Util.Id.t=?,

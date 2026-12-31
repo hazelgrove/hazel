@@ -2752,6 +2752,31 @@ module IDs = {
       new_id;
     };
 
+  /* A projector and its syntax can share an ID. Transform them together.
+     Traverse right to left for replace, which sees a released shard's
+     owner first. Keep unchanged pieces shared for a partial renaming. */
+  let map = (~on_tile=(_, _) => (), f, seg) => {
+    let rec segment = (seg: t): t =>
+      fold_right((p, rest) => [piece(p), ...rest], seg, []) |> shared(seg)
+    and piece = (p: Piece.t): Piece.t => {
+      let old = Piece.id(p);
+      let id = f(old);
+      let same = Id.equal(id, old);
+      switch (p) {
+      | Tile(t) =>
+        on_tile(t, id);
+        let next = Tile.map_children(segment, t);
+        same && phys_equal(t, next) ? p : Tile({...next, id});
+      | Grout(g) => same ? p : Grout({...g, id})
+      | Secondary(w) => same ? p : Secondary({...w, id})
+      | Projector(pr) =>
+        let syntax = piece(pr.syntax);
+        same && phys_equal(pr.syntax, syntax) ? p : Projector({...pr, syntax, id});
+      };
+    };
+    segment(seg);
+  };
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
@@ -2770,12 +2795,7 @@ module IDs = {
         ~renaming,
         id,
       );
-    let rec segment = (seg: t): t =>
-      fold_right((p, rest) => [piece(p), ...rest], seg, [])
-    and piece = (p: Piece.t): Piece.t =>
-      switch (p) {
-      | Tile(t) =>
-        let id = fresh(t.id);
+    let on_tile = (t: Tile.t, id) => {
         if (Tile.l_shard(t) > 1) {
           List.iter(Tile.left_missing_shards(t), ~f=shard =>
             released :=
@@ -2790,29 +2810,8 @@ module IDs = {
               )
           );
         };
-        Tile({
-          ...t,
-          children: List.map(~f=segment, t.children),
-          id,
-        });
-      | Grout(grout) =>
-        Grout({
-          ...grout,
-          id: fresh(grout.id),
-        })
-      | Secondary(w) =>
-        Secondary({
-          ...w,
-          id: fresh(w.id),
-        })
-      | Projector(p) =>
-        Projector({
-          ...p,
-          syntax: piece(p.syntax),
-          id: fresh(p.id),
-        })
-      };
-    let seg = segment(seg);
+    };
+    let seg = map(~on_tile, fresh, seg);
     (seg, renaming^);
   };
 
