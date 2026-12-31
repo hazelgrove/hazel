@@ -557,8 +557,8 @@ let pair_fns: list(BuiltinsUtil.fn) = [
   {
     name: "fst",
     arg:
-      Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
-    ret: Unknown(Internal),
+      Prod([Unlabeled(unknown(Dynamic)), Unlabeled(unknown(Dynamic))]),
+    ret: Unknown(Dynamic),
     imp: d => {
       let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
@@ -573,8 +573,8 @@ let pair_fns: list(BuiltinsUtil.fn) = [
   {
     name: "snd",
     arg:
-      Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
-    ret: Unknown(Internal),
+      Prod([Unlabeled(unknown(Dynamic)), Unlabeled(unknown(Dynamic))]),
+    ret: Unknown(Dynamic),
     imp: d => {
       let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
