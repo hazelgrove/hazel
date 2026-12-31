@@ -20,9 +20,15 @@ type syntax_result = {
   "let (a,b) = (fun x -> x+1, 41) in" and name="a", [fun x -> x+1].
  */
 let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
-  switch (upat.term, Exp.strip_wrappers(def).term) {
+  switch (upat.term, Exp.strip_value_wrappers(def).term) {
   | (Parens(up) | Projector(_, up) | Asc(up, _), _) =>
     find_in_let(name, up, def)
+  | (_, Dot(tuple, label)) =>
+    Option.value_map(
+      Exp.dot_entry(tuple, label),
+      ~default=[],
+      ~f=find_in_let(name, upat),
+    )
   | (Var(x), _) => String.equal(x, name) && Exp.is_fun(def) ? [def] : []
   | (
       Tuple([Labeled(_, { term: Label(lp), _ }, up)]),
@@ -47,7 +53,9 @@ let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
        )
     |> List.concat
   | (
-      Tuple(_) | EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) |
+      Qualified(_) | TypeParams(_) | Tuple(_) | EmptyHole | Wild | Invalid(_) |
+      MultiHole(_) |
+      Atom(_) |
       LabelLit(_) |
       ListLit(_) |
       Constructor(_) |
@@ -77,6 +85,7 @@ let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | Let(up, def, _) => add(up, def)
+    | ModuleExp(mp, def, _) => add(MPat.to_pat(mp), def)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -95,7 +104,6 @@ let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
     | LivelitName(_)
     | Var(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -119,15 +127,16 @@ let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
     | Asc(_)
     | Parens(_)
     | Projector(_)
-    | Module(_)
-    | ModuleExp(_) => ()
+    | Module(_) => ()
     };
     continue(e);
   };
   let f_mod = (continue, item: Mod.t) => {
     switch (item.term) {
-    | ModLet(up, def) => add(up, def)
-    | ModuleMod(_)
+    | ModLet(up, def)
+    | ModRenamed(_, up, def) => add(up, def)
+    | ModuleMod(mp, def) => add(MPat.to_pat(mp), def)
+    | ModVal(_)
     | ModExp(_)
     | ModType(_)
     | Invalid(_)
@@ -153,7 +162,7 @@ let var_mention = (name: string, uexp: Exp.t): bool => {
 };
 
 let is_var = (name: string, uexp: Exp.t): bool =>
-  switch (Exp.strip_wrappers(uexp).term) {
+  switch (Exp.strip_value_wrappers(uexp).term) {
   | Var(x) => String.equal(x, name)
   /* only the variable is asked for */
   | _ => false
@@ -196,7 +205,6 @@ let var_applied = (name: string, uexp: Exp.t): bool => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -296,7 +304,6 @@ let rec without_tail_uses = (name: string, uexp: Exp.t): Exp.t => {
   | BinOp(_)
   | Test(_)
   | HintedTest(_)
-  | ProofObject(_)
   | Module(_) => uexp
   };
 };

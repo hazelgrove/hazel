@@ -16,8 +16,7 @@ let all:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~visible: Globals.VisibleRows.t=?,
     ~refractor_rows: Haz3lcore.Id.Map.t(int)=?,
     list(ProjectorView.Model.projector_data),
