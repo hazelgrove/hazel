@@ -688,12 +688,7 @@ let projected_syntax = [
     }
   ),
   test_case("folded label keeps optional quotes", `Quick, () =>
-    check(
-      string,
-      "label spelling",
-      "x.`a`",
-      reprint("x.^^fold(`a`)"),
-    )
+    check(string, "label spelling", "x.`a`", reprint("x.^^fold(`a`)"))
   ),
   test_case(
     "the folded constructor keeps its application tile",
