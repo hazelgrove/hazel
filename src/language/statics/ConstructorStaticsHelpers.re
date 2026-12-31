@@ -84,7 +84,7 @@ let rec owner_args =
   switch (Typ.called_by_family(ctx, ~owner, ty)) {
   | Some(args) => Some(args)
   | None =>
-    switch (Typ.head(ctx, ty).term) {
+    switch (Typ.view(ctx, ty)) {
     | Arrow(_, out) when arrows > 0 =>
       owner_args(ctx, ~owner, ~arrows=arrows - 1, out)
     /* Nothing else has a result. */

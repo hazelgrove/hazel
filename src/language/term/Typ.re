@@ -8,3 +8,75 @@ include TypSignature;
 include TypScope;
 include TypMeet;
 include TypMessage;
+
+module View = {
+  type nonrec t =
+    | Unknown(TermBase.type_provenance)
+    | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Label(string)
+    | List(t)
+    | Arrow(t, t)
+    | Prod(list(TupleEntry.t(t)))
+    | Sum(ConstructorMap.ordered(t))
+    | TypAbs(TPat.t, t)
+    | Poly(TPat.t, t)
+    | Sig(TermBase.signature)
+    | Variable(TyVar.t, list(t))
+    | Hidden(t, list(t));
+};
+
+/* A concrete head keeps its binders, labels and source locations. */
+let concrete = (ty: t): View.t =>
+  switch (term_of(ty)) {
+  | Unknown(p) => Unknown(p)
+  | Atom(cls) => Atom(cls)
+  | DrvQuoteTy(sort) => DrvQuoteTy(sort)
+  | Label(l) => Label(l)
+  | List(t) => List(t)
+  | Arrow(a, b) => Arrow(a, b)
+  | Prod(ts) => Prod(ts)
+  | Sum(cs) => Sum(cs)
+  | TypAbs(tp, t) => TypAbs(tp, t)
+  | Poly(tp, t) => Poly(tp, t)
+  | Sig(s) => Sig(s)
+  | _ => Part.impossible("a concrete head")
+  };
+
+/* Only parameters and hidden members can remain applied. Use the evidence
+   from Definition, even when the application was written through an alias. */
+let rec rigid = (s, args, h: Definition.head): View.t =>
+  switch (h) {
+  | Variable(Named(x)) => Variable(x, args)
+  | Variable(Unknown_var(_)) => Unknown(Internal)
+  | Hidden(_) => Hidden(typ_of_head(s, h), args)
+  | Applied(fn, values) =>
+    let arg = argument_group(List.map(values, ~f=typ_of(s)));
+    rigid(s, [arg, ...args], fn);
+  | _ => Part.impossible("a rigid head")
+  };
+
+let view = (ctx, ty): View.t =>
+  switch (term_of(ty)) {
+  | Var(x) when !is_bound(ctx, x) => Variable(x, [])
+  | Deferral => Unknown(Hole(EmptyHole))
+  | _ when is_own_head(ty) => concrete(ty)
+  | _ =>
+    let (s, seen) = look(ctx, ty);
+    switch (seen.head) {
+    | Unknown(p) => Unknown(p)
+    | Variable(_)
+    | Hidden(_)
+    | Applied(_) => rigid(s, [], seen.head)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Sum(_)
+    | Abs(_)
+    | Poly(_)
+    | Sig(_) => concrete(read_head(s, seen))
+    };
+  };

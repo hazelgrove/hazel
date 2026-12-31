@@ -991,7 +991,7 @@ let refined_where_consistent =
    a `fix` as the user wrote it, what is written is made more precise by what the
    place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
-  switch (p.term, MatchedTyp.head(ctx, ty).term) {
+  switch (p.term, Typ.view(ctx, ty)) {
   | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
   | (Asc(_), _) =>
     switch (Map.lookup_pat(Pat.rep_id(p), m)) {
@@ -1975,7 +1975,7 @@ let guard_pattern = (ctx: Ctx.t, ~ana: Typ.t, p: Pat.t, ty: Typ.t): Pat.t =>
 /* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
    or to its part of it, whatever `p` is matched on. */
 let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
-  switch (p.term, Typ.term_of(Typ.head(ctx, ty))) {
+  switch (p.term, Typ.view(ctx, ty)) {
   | (_, Unknown(_)) => true
   | (Asc(_, t), _) => Typ.equal_up_to_aliases(ctx, t, ty)
   | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
@@ -2005,7 +2005,7 @@ let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
 let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   let go = without_idle_types(ctx);
   let (term, rewrap) = Pat.unwrap(p);
-  switch (term, MatchedTyp.head(ctx, ty).term) {
+  switch (term, Typ.view(ctx, ty)) {
   | (Asc(p, written), _) =>
     let p = go(written, p);
     Typ.equal_up_to_aliases(ctx, written, ty)

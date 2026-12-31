@@ -607,6 +607,29 @@ let product_extension:
    error where it is written. A type variable, an abstract type `P.T` and a
    reference to a member of the signature around ([TypeMember]) are heads. */
 let head: (Ctx.t, t) => t;
+
+/* A parameter and a hidden member can themselves take type arguments.
+   Only these rigid heads retain the groups of arguments. A hidden type
+   carries its path (P.T), or its reference inside a closed signature.
+   Definition unfolds rec on the way to a head. */
+module View: {
+  type nonrec t =
+    | Unknown(TermBase.type_provenance)
+    | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Label(string)
+    | List(t)
+    | Arrow(t, t)
+    | Prod(list(TupleEntry.t(t)))
+    | Sum(ConstructorMap.ordered(t))
+    | TypAbs(TPat.t, t)
+    | Poly(TPat.t, t)
+    | Sig(TermBase.signature)
+    | Variable(TyVar.t, list(t))
+    | Hidden(t, list(t));
+};
+let view: (Ctx.t, t) => View.t;
+
 /* The last call of a definition on the way to the head, `Option(Int)` for a type
    `type T = Option(Int)`: what it is called, by which constructors are looked
    up. The head if there is none. */

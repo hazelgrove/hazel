@@ -857,7 +857,7 @@ let example_instantiation =
     let recursive = Option.to_list(Typ.recursive_site(ctx, syn));
     let unfolds_again =
       List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
-    switch (MatchedTyp.head(ctx, syn).term) {
+    switch (Typ.view(ctx, syn)) {
     | Poly(_) when unfolds_again => None
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
     | Poly(tp, body) =>
@@ -938,7 +938,7 @@ let example_instantiation =
     | Module(_)
     | ModuleExp(_) => None
     };
-  switch (MatchedTyp.head(ctx, ana).term) {
+  switch (Typ.view(ctx, ana)) {
   | Poly(_) => None
   /* Any other type is one that an instance can have. */
   | _ =>

@@ -663,31 +663,22 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       }
     )
   | ModulePath({ path, signature }) =>
-    switch (Typ.head(ctx, signature).term) {
+    switch (Typ.view(ctx, signature)) {
     | Unknown(_) => [
         view_type(path),
         text("is of unknown type, so it may be a module"),
       ]
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
+    | Hidden(_)
     | Sig(_) => [
         view_type(path),
         text("is a module with signature"),

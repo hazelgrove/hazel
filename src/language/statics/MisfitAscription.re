@@ -235,7 +235,7 @@ let rec misfits =
       };
     };
     let within =
-      switch (ann.term, Typ.head(ctx, ana).term) {
+      switch (ann.term, Typ.view(ctx, ana)) {
       | (Parens(inner), _) => go(inner, ana)
       /* A projector hides the parts of its type, so it is what holds them,
          but a label within it still has its own error. */

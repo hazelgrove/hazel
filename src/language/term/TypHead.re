@@ -513,6 +513,31 @@ let look = (ctx: Ctx.t, ty: t): (Definition.scope, Definition.seen) => {
   (s, Definition.look(s, Definition.of_typ(s, ty)));
 };
 
+let read_head = (s, seen: Definition.seen): t => {
+  let head = typ_of(s, seen.at);
+  switch (term_of(head)) {
+  /* What is read as `?`, as an entry by a label that is a hole. */
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypParamAp(_)
+      when
+        switch (seen.head) {
+        | Unknown(_) => true
+        | _ => false
+        } =>
+    typ_of_head(s, seen.head)
+  | Prod(ts) =>
+    let kept = without_repeated_labels(ts);
+    phys_equal(kept, ts)
+      ? head
+      : {
+        ...head,
+        term: Prod(kept),
+      };
+  | _ => head
+  };
+};
+
 /* RULE. `τ ⇓ ω`, the only normal form: [ty] reduced until no rule applies at the
    head (Definition.look), with its parts as they are. A type whose definition is
    not contractive, or an operand of `..l` that is no tuple and no signature, is
@@ -523,28 +548,7 @@ let head = (ctx: Ctx.t, ty: t): t =>
   | Var(x) when !is_bound(ctx, x) => ty
   | _ =>
     let (s, seen) = look(ctx, ty);
-    let head = typ_of(s, seen.at);
-    switch (term_of(head)) {
-    /* What is read as `?`, as an entry by a label that is a hole. */
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypParamAp(_)
-        when
-          switch (seen.head) {
-          | Unknown(_) => true
-          | _ => false
-          } =>
-      typ_of_head(s, seen.head)
-    | Prod(ts) =>
-      let kept = without_repeated_labels(ts);
-      phys_equal(kept, ts)
-        ? head
-        : {
-          ...head,
-          term: Prod(kept),
-        };
-    | _ => head
-    };
+    read_head(s, seen)
   };
 
 /* What a reduced part was: whether it calls a definition, and not only stands for

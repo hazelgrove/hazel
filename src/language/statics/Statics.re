@@ -3605,7 +3605,7 @@ and uexp_to_info_map_core =
             ~labels=[],
             unknown,
           );
-        switch (MatchedTyp.head(ctx, info_e1.elab_syn_ty).term) {
+        switch (Typ.view(ctx, info_e1.elab_syn_ty)) {
         | Prod(ts) =>
           project(
             ts,
@@ -3613,7 +3613,7 @@ and uexp_to_info_map_core =
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
           )
         | List(elem) =>
-          switch (MatchedTyp.head(ctx, elem).term) {
+          switch (Typ.view(ctx, elem)) {
           | Prod(ts) =>
             project(
               ts,
@@ -3631,25 +3631,16 @@ and uexp_to_info_map_core =
               ~labels=[],
               List(unknown) |> Typ.temp,
             )
-          | Parens(_)
-          | Projector(_)
           | Atom(_)
           | DrvQuoteTy(_)
-          | Var(_)
+          | Variable(_)
           | List(_)
           | Arrow(_)
           | Sum(_)
           | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | Deferral
           | Label(_)
-          | Rec(_)
           | Poly(_)
-          | Path(_)
-          | ProdProjection(_)
-          | ProdExtension(_)
-          | TypeMember(_)
+          | Hidden(_)
           | Sig(_) => not_a_tuple()
           }
         /* a hole may be filled with a tuple, or with a module: `•.m = •` */
@@ -3669,24 +3660,15 @@ and uexp_to_info_map_core =
             ~known,
             unknown,
           );
-        | Parens(_)
-        | Projector(_)
         | Atom(_)
         | DrvQuoteTy(_)
-        | Var(_)
+        | Variable(_)
         | Arrow(_)
         | Sum(_)
         | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | Deferral
         | Label(_)
-        | Rec(_)
         | Poly(_)
-        | Path(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | TypeMember(_)
+        | Hidden(_)
         | Sig(_) => not_a_tuple()
         };
       };
@@ -7725,7 +7707,7 @@ and resolved_utyp_to_info_map_once =
   let is_submodule = (~or_unknown, member) =>
     switch (Sig.definition(member)) {
     | Some(ty) =>
-      switch (Typ.term_of(Typ.head(ctx, ty))) {
+      switch (Typ.view(ctx, ty)) {
       | Sig(_) => true
       | Unknown(_) => or_unknown
       /* No other type has members. */
@@ -8368,7 +8350,7 @@ and resolved_utyp_to_info_map_once =
         };
       let signature = info.syn_ty;
       let marks =
-        switch (MatchedTyp.head(ctx, signature).term) {
+        switch (Typ.view(ctx, signature)) {
         | Unknown(_)
         | Sig(_) => info.marks
         | _ when List.is_empty(info.marks) => [

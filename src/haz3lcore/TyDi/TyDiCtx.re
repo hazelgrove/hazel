@@ -142,7 +142,7 @@ let possible_constructor = (scope, ty) => {
     | Some(Binder(_) | PathRoot(_))
     | None => true
     };
-  switch (MatchedTyp.head(scope, ty).term) {
+  switch (Typ.view(scope, ty)) {
   | Atom(_)
   | List(_)
   | Prod(_) => ((_, schema) => unless_builtin(schema))

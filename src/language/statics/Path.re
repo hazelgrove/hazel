@@ -73,13 +73,13 @@ let instantiate = (ctx, fn: Known.t, ty) =>
   );
 
 let entries_of = (ctx, ty) =>
-  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  switch (Typ.view(ctx, ty)) {
   | Prod(entries) => Some(List.map(entries, ~f=TupleEntry.value))
   /* Only tuples have entries. */
   | _ => None
   };
 let result_in = (ctx, ty) =>
-  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  switch (Typ.view(ctx, ty)) {
   | Arrow(_, ty) => Some((ctx, ty))
   | Poly(params, ty) =>
     let (ctx, _, ty) = Typ.under_binder(ctx, params, ty);
@@ -91,7 +91,7 @@ let entry_in = (i, ctx, ty) =>
   Option.bind(entries_of(ctx, ty), ~f=List.nth(_, i))
   |> Option.map(~f=ty => (ctx, ty));
 let element_in = (ctx, ty) =>
-  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  switch (Typ.view(ctx, ty)) {
   | List(ty) => Some((ctx, ty))
   /* No other type has elements. */
   | _ => None
@@ -105,7 +105,7 @@ let entry = (ctx, ty, k: Known.t, i): Known.t => {
   switch (k.at, it.at) {
   | (Some(this), None) =>
     let label =
-      switch (Typ.term_of(Typ.head(ctx, ty))) {
+      switch (Typ.view(ctx, ty)) {
       | Prod(entries) =>
         Option.bind(List.nth(entries, i), ~f=TupleEntry.known_label_name)
       /* Only tuples have entries. */
@@ -857,7 +857,7 @@ let bind = (~ctx, ~scope, names) =>
 let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
   let head_at = (part, place) =>
     Option.map(typ_in(part, place), ~f=ty =>
-      Typ.term_of(Typ.head(part.scope, ty))
+      Typ.view(part.scope, ty)
     );
   let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
   /* Whether what is known at a place is the thing. One that is `•` can be it. */
@@ -954,7 +954,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
   let takes_argument = (fn, { scope, _ } as part, place) =>
     switch (
       Option.map(Typ.path_value_type(scope, fn), ~f=ty =>
-        Typ.term_of(Typ.head(scope, ty))
+        Typ.view(scope, ty)
       ),
       typ_in(part, place),
     ) {

@@ -336,7 +336,7 @@ let fits = (~seal, ~holes=Sig.no_holes, ctx, ~known=Known.nothing, ~ana, ty) =>
 
 /* [f] of each entry's type with the other's and its fit. */
 let map_entries = (~f, ctx, fits, ~ana, ty) =>
-  switch (Typ.head(ctx, ty).term, Typ.head(ctx, ana).term) {
+  switch (Typ.view(ctx, ty), Typ.view(ctx, ana)) {
   | (Prod(xs), Prod(ys)) =>
     Prod(
       List.map3_exn(fits, xs, ys, ~f=(fit, x, y) =>
@@ -858,7 +858,7 @@ let join_disputes = (ctx, ds, ty) => {
             : disputed_type(ctx, ~declared=ty, actual),
         );
       } else {
-        switch (MatchedTyp.head(ctx, ty).term) {
+        switch (Typ.view(ctx, ty)) {
         | Sig(s) =>
           at_members(Sig.items(s), ~below=(~is_value, declared, find) =>
             below(~is_value, declared, t =>

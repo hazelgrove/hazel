@@ -416,6 +416,12 @@ let law_tests = [
       }
     )
   ),
+  test_case("an alias preserves the view, including its parts", `Quick, () =>
+    each((n, ty) => {
+      let (ctx, alias) = through_alias(ty);
+      check(bool, n, true, Poly.equal(Typ.view(ctx, ty), Typ.view(ctx, alias)));
+    })
+  ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
       let head = Typ.head(ctx(), ty);
