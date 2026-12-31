@@ -317,6 +317,7 @@ let mark_dynamic_errors = (term, info_map) => {
       | Info.InfoTyp({ user_term, _ }) =>
         switch (Typ.written_term(user_term)) {
         | Sig(Open(_)) => true
+        /* Only an open signature still has items to close. */
         | _ => false
         }
       | _ => false

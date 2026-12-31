@@ -478,6 +478,18 @@ let fixes = [
   "let p : (?, Int) = fix ((a=x, a=y), z) -> ((1, 2), 3) in p",
 ];
 
+let probe_site = program => {
+  let map = statics(parse_exp(program));
+  let f =
+    info_where(
+      map,
+      fun
+      | Var("f") => true
+      | _ => false,
+    );
+  (map, f);
+};
+
 let tests = (
   "Statics.Settling",
   [
@@ -486,18 +498,39 @@ let tests = (
       "type H={type T;type V=T} in fun (a:{let i:H}, f:H->H) -> let _=([]:[f(a.i).V]) in 0",
     ),
     test_case(
+      "auto-probing reads types in their type context",
+      `Quick,
+      () => {
+        let (map, f) = probe_site("type R = Int -> Int in fun f -> (f : R)");
+        let id = Exp.rep_id(f.user_term);
+        /* The expression sees a local R. Its expectation still names the outer R. */
+        let ctx =
+          Ctx.extend_alias(
+            f.ctx,
+            Option.value_exn(Typ.var_of(f.ana)),
+            Id.mk(),
+            Typ.fresh(Atom(Int)),
+          );
+        let data =
+          Info.InfoExp({
+            ...f,
+            ctx,
+          });
+        let map = Id.Map.set(map, ~key=id, ~data);
+        check(
+          bool,
+          "outer R is an arrow",
+          true,
+          Haz3lcore.MultiProbe.has_function_type(id, map),
+        );
+      },
+    ),
+    test_case(
       "A ? expected to be a function counts as one for auto-probing",
       `Quick,
       () => {
         let is_function = program => {
-          let map = statics(parse_exp(program));
-          let f =
-            info_where(
-              map,
-              fun
-              | Var("f") => true
-              | _ => false,
-            );
+          let (map, f) = probe_site(program);
           Haz3lcore.MultiProbe.has_function_type(
             Exp.rep_id(f.user_term),
             map,

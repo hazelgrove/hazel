@@ -1,3 +1,5 @@
+/* Compare types and compute their meet, including recursive pairs. */
+
 open Util;
 open TypSyntax;
 open TypSubstitution;
@@ -66,10 +68,10 @@ let is_own_head = (ty: t): bool =>
   | List(_)
   | Arrow(_)
   | Sum(_)
-  | Deferral
   | Label(_)
   | Poly(_)
   | TypAbs(_) => true
+  | Deferral
   | Var(_)
   | Prod(_)
   | Parens(_)
@@ -960,20 +962,10 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | TypeMember(_) => None
   };
 
-let arg_of_entry = (entry: TupleEntry.t(t)): t =>
-  switch (entry) {
-  | Labeled(eq, _, _) =>
-    Grammar.typ({
-      term: Prod([entry]),
-      annotation: eq,
-    })
-  | Unlabeled(ty) => ty
-  };
-
 let entry_of_arg = (ty: t): TupleEntry.t(t) =>
   switch (Grammar.written(ty)) {
   | { term: Prod([Labeled(_, l, value)]), annotation } =>
     Labeled(annotation, l, value)
-  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
+  /* Only a single labeled entry encodes a labeled argument. */
   | _ => Unlabeled(ty)
   };

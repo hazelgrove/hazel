@@ -250,6 +250,7 @@ let is_postfix_piece = (piece: Any.t) =>
     switch (Grammar.written(t)) {
     | { term: Parens(_) | Prod([]), annotation } =>
       IdTagged.IdTag.is_hole_parens(annotation)
+    /* Only parentheses and the empty product can carry hole parentheses. */
     | _ => false
     }
   /* No other piece can stand for postfix parentheses. */
@@ -956,6 +957,7 @@ let rec paren_last_piece = (typ: Typ.t): Typ.t => {
         | { term: Unknown(Hole(MultiHole(inner))), annotation }
             when reads_as_items(annotation, inner) =>
           enclose(piece)
+        /* Only a multi-hole that reads as items needs this enclosure. */
         | _ => piece
         }
       /* any other piece ends no item, or not here */
@@ -1280,6 +1282,7 @@ let paren_juxtaposed =
       | Rec(_, t)
       | Poly(_, t)
       | TypAbs(_, t) => ends_at_plus(Typ(t))
+      /* Other forms cannot expose a trailing plus here. */
       | _ => false
       }
     /* no other piece has a type's `+` outside parens */
@@ -1298,6 +1301,7 @@ let paren_juxtaposed =
           Sort.equal(sort, Typ)
           && after_operator(i)
           && token_ends_type(token)
+        /* This ambiguity concerns invalid tokens that could parse as terms. */
         | _ => false
         }
       | _ => false
@@ -2897,6 +2901,7 @@ and parenthesize_label =
             | (None, None, Typ(t)) =>
               switch (Typ.written_term(t)) {
               | Parens(_) => kids
+              /* A child without its own parentheses needs an enclosure here. */
               | _ => [enclose(kid)]
               }
             /* bare, a name would be the label, and a literal a broken one */

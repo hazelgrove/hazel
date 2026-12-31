@@ -910,6 +910,7 @@ module Transition = (EV: EV_MODE) => {
         switch (DHExp.term_of(d')) {
         | Constructor(name, Some(Some(ty))) =>
           Some((name, Typ.written_term(ty)))
+        /* Only a constructor with a recorded schema supplies both pieces. */
         | _ => None
         };
       switch (Ascriptions.cast_constructor(d'), schema) {

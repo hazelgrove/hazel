@@ -343,6 +343,7 @@ let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   | Some(Singleton(def)) =>
     switch (Typ.written_term(def)) {
     | Rec(_) => List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
+    /* Only a recursive binder can contain a use of its own definition here. */
     | _ => false
     }
   | Some(Called(_))
@@ -681,8 +682,10 @@ let projection_label = (info: t) =>
     switch (Typ.written_term(user_term)) {
     | ProdProjection(_, label)
     | Path(Select(_, _, label)) => Some(label)
+    /* Only selections and product projections end in a label. */
     | _ => None
     }
+  /* Other nodes have no projection label. */
   | _ => None
   };
 
@@ -691,6 +694,7 @@ let is_label = (info: t): bool =>
   | InfoTyp({ user_term, _ }) =>
     switch (Typ.written_term(user_term)) {
     | Label(_) => true
+    /* Only a literal label counts at this site. */
     | _ => false
     }
   | InfoExp({ user_term: { term: LabelLit(_), _ }, _ })
@@ -717,6 +721,7 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   | InfoTyp({ user_term, _ }) =>
     switch (Typ.written_term(user_term)) {
     | Projector({ kind, _ }, _) => Some(kind)
+    /* Only a projector stores a projector kind. */
     | _ => None
     }
   | InfoDrv(_)
@@ -830,7 +835,12 @@ let get_binding_site = (info: t): option(Id.t) => {
         | ProjectionExpected =>
           let+ { id, _ } = Ctx.lookup_var_named(ctx, name);
           id;
-        | _ => Ctx.lookup_tvar_id(ctx, name)
+        | TypeExpected
+        | AnyKindExpected
+        | ProductExpected
+        | EntryExpected
+        | ConstructorExpected(_)
+        | VariantExpected(_) => Ctx.lookup_tvar_id(ctx, name)
         };
       Id.equal(id, Id.invalid) ? None : Some(id);
     };

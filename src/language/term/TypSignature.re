@@ -1,3 +1,5 @@
+/* Resolve paths and open signatures in the context of their members. */
+
 open Util;
 open OptUtil.Syntax;
 open TypSyntax;

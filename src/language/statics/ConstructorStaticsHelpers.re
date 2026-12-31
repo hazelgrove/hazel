@@ -150,7 +150,7 @@ let instantiation_args_for =
       switch (Ctx.result_head_name_of(typ)) {
       | Some(name) =>
         List.init(arity, ~f=i =>
-          Typ.part_of_unknown(ctx, Argument(name, i), ana)
+          MatchedTyp.part_of_unknown(ctx, Argument(name, i), ana)
         )
       | None => List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp)
       }
@@ -191,6 +191,7 @@ let constructors =
     | Unknown(Hole(MultiHole([Typ(sum)]))) when disputed =>
       switch (Typ.written_term(sum)) {
       | Sum(ctrs) => Some(([], ctrs))
+      /* Recover alternatives only from a disputed sum. */
       | _ => None
       }
     | TypAbs(params, body) =>

@@ -6142,6 +6142,7 @@ and uexp_to_info_map_core =
           | Unknown(Erased(ty)) =>
             switch (Typ.written_term(ty)) {
             | Sig(Closed(s)) => Some(s)
+            /* Keep looking until an erased type carries a closed signature. */
             | _ => sealed(rest)
             }
           | _ => sealed(rest)

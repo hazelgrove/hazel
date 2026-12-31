@@ -12,8 +12,10 @@ let columns_of = ty =>
   | List(row) =>
     switch (Typ.written_tuple(row)) {
     | Entries(tys) => Some(tys)
-    | _ => None
+    | MayBeTuple
+    | NoTuple => None
     }
+  /* The table notation requires a list of rows. */
   | _ => None
   };
 let get_column_type_from_ty = (ty: Typ.t, column: string) => {

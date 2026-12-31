@@ -196,6 +196,7 @@ let update_use_sites_of_pat =
         | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ }) =>
           true
         | InfoTyp({ user_term, _ }) => Option.is_some(Typ.var_of(user_term))
+        /* Only occurrences of names can refer to a renamed binding. */
         | _ => false
         };
       if (reference) {
@@ -209,7 +210,8 @@ let update_use_sites_of_pat =
             |> Option.value(~default=z)
           | None => z
           }
-        | _ => z
+        | None
+        | Some(_) => z
         };
       } else {
         z;

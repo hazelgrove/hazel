@@ -420,6 +420,7 @@ let rec comparable = (values: list(t)): bool =>
         | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
           switch (Typ.written_term(schema)) {
           | Arrow(_, ty) => Some((ty, Some((c, arg))))
+          /* Only an arrow schema gives the result of a constructor application. */
           | _ => None
           }
         | _ => None

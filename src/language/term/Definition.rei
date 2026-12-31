@@ -340,7 +340,7 @@ let hides: (~by_a_hole: bool=?, scope, value) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (scope, value) => bool;
-/* Whether this is the type of a function, or can be, also below `poly`s. */
+/* Follow `poly` bodies and report an arrow, an unknown, or None for neither. */
 let function_form:
   (scope, value) =>
   option(

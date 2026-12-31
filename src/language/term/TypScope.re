@@ -1,3 +1,5 @@
+/* Keep types meaningful as names go out of scope. */
+
 open Util;
 open TypSyntax;
 open TypSubstitution;

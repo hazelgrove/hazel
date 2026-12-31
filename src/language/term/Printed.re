@@ -105,6 +105,7 @@ let form = (any: Any.t): Any.t => {
                 annotation: node.annotation,
               }),
             )
+          /* Only the two postfix encodings need their annotation restored. */
           | _ => formed
           };
         } else {
@@ -316,8 +317,10 @@ let form = (any: Any.t): Any.t => {
           | TypParamAp(fn, arg) =>
             switch (Typ.written_term(fn)) {
             | Var(name) => Some((name, Some(arg)))
+            /* The callee itself must name the constructor. */
             | _ => None
             }
+          /* Recognize only a name or its direct application. */
           | _ => None
           };
         switch (constructor(t)) {

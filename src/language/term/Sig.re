@@ -354,6 +354,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     switch (TermBase.Typ.written_term(ty)) {
     | Unknown(Dynamic) => Some(ty)
     | Unknown(_) => None
+    /* Keep the annotation whenever the transformation learned more than a hole. */
     | _ => Some(ty)
     };
   };

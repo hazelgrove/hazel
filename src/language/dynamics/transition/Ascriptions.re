@@ -70,6 +70,7 @@ let published = (declared, checked) =>
                   ],
                   Typ.temp(Unknown(Internal)),
                 )
+              /* Only a member of this seal can keep its spelling after erasure. */
               | _ => Typ.temp(Unknown(Internal))
               }
             };
@@ -400,6 +401,7 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
     | Arrow(_)
     | Poly(_) =>
       Option.is_some(meet_with_payload(own, ty)) && says_all(own, ty)
+    /* Only constructors taking an argument or type have this implicit cast. */
     | _ => false
     }
   | None => false
@@ -445,6 +447,7 @@ let guarded = (d: DHExp.t) =>
     | Sig(s) =>
       let+ assumed = guard(ty);
       (e, items, Sig.members(Sig.items(s)), assumed);
+    /* Only a signature supplies members for the guard. */
     | _ => None
     }
   | _ => None
@@ -494,6 +497,7 @@ let hidden_kind = (name, ty: Typ.t) =>
       | Manifest(_)
       | Missing => None
       }
+    /* Only a public signature can declare the hidden member. */
     | _ => None
     }
   | _ => None
@@ -1276,6 +1280,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), _) =>
     switch (Typ.written_term(schema)) {
     | Arrow(_, sumt) => same_cast(sumt, t) && !Typ.knows_a_module(sumt)
+    /* Only an arrow schema supplies a sum result to compare. */
     | _ => false
     }
   /* Not plain. */
@@ -1535,6 +1540,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         switch (Typ.written_term(schema)) {
         | Arrow(input, sumt) when consistent_by_hash(sumt, t) =>
           Some((input, sumt))
+        /* Require both an argument schema and a compatible sum result. */
         | _ => None
         };
       let* refinement = refinement(sumt, t);

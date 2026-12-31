@@ -1,3 +1,5 @@
+/* Build and inspect written types, their labels and annotations. */
+
 open Util;
 open OptUtil.Syntax;
 
@@ -796,6 +798,24 @@ let is_open =
     | _ => false
     }
   );
+
+/* Change references, including those in the arguments of remembered names.
+   As in Typ.subst a shared part of a type stays shared. */
+let replace_open = (f, ty) => {
+  let visits = TypWalk.visits_keeping(~after=0);
+  let rec go = ty =>
+    !is_open(ty)
+      ? ty
+      : TypWalk.visit(visits, ty, () =>
+          switch (written_term(ty)) {
+          | Unknown(Infer(id, path)) => f(id, path)
+          /* This is a substitution on syntax. No other node is a reference. */
+          | _ => TypWalk.map_parts(go, map_names(~f=go, ty))
+          }
+        );
+  go(ty);
+};
+
 let has_unknown = contains_unknown(true);
 let has_hole = contains_unknown(false);
 

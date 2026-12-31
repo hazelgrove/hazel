@@ -295,6 +295,7 @@ let presented_here =
           !List.is_empty(marks)
           || Option.is_none(Language.Label.name(label)) =>
       Some(label_ci)
+    /* Keep the original indication unless the label needs attention. */
     | _ => ci
     }
   | Some(InfoPat({ user_term, _ })) =>
@@ -364,6 +365,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
             Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
           )
         )
+      /* Only a selection has a carrier whose module names can extend the path. */
       | _ => []
       }
     | _ => []

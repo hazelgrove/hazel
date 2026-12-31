@@ -23,6 +23,13 @@ let arrow = (ctx, ty) =>
   | _ => None
   };
 
+let part_of_unknown = (ctx, part, ty) =>
+  switch (view(ctx, ty)) {
+  | Unknown(Infer(id, path)) => temp(Unknown(Infer(id, path @ [part])))
+  /* Only an inference variable gives an unknown part an identity. */
+  | _ => temp(Unknown(Internal))
+  };
+
 let arrow_tolerant = (ctx, ty) =>
   arrow(ctx, ty)
   |> Option.value_or_thunk(~default=() =>

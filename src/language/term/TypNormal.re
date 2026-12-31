@@ -1,3 +1,5 @@
+/* Normalize the parts of a type, folding recursive calls. */
+
 open TypSyntax;
 open TypSubstitution;
 open TypBinding;

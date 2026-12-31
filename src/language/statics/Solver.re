@@ -48,24 +48,8 @@ let reference = (id, path) => Typ.temp(Unknown(Infer(id, path)));
 let variable = id => reference(id, []);
 let gradual = Typ.temp(Unknown(Internal));
 
-/* Change references, including those in the arguments of remembered names.
-   As in Typ.subst a shared part of a type stays shared. */
-let replace = (f, ty) => {
-  let visits = TypWalk.visits_keeping(~after=0);
-  let rec go = ty =>
-    !Typ.is_open(ty)
-      ? ty
-      : TypWalk.visit(visits, ty, () =>
-          switch (Typ.written_term(ty)) {
-          | Unknown(Infer(id, path)) => f(id, path)
-          /* This is a substitution on syntax. No other node is a reference. */
-          | _ => TypWalk.map_parts(go, Typ.map_names(~f=go, ty))
-          }
-        );
-  go(ty);
-};
 let fill = (ctx, answers: Id.Map.t(answer), ty) =>
-  replace(
+  Typ.replace_open(
     (id, path) =>
       switch (Id.Map.find(answers, id)) {
       | None => reference(id, path)
@@ -73,7 +57,7 @@ let fill = (ctx, answers: Id.Map.t(answer), ty) =>
         /* Open parts of a closed unit can no longer receive demands.
            An enclosing unit still owns any of its captured references. */
         let exported =
-          replace(
+          Typ.replace_open(
             (id, path) =>
               Id.Map.mem(answers, id) ? gradual : reference(id, path),
             answer.ty,
@@ -106,7 +90,7 @@ let fill = (ctx, answers: Id.Map.t(answer), ty) =>
       },
     ty,
   );
-let runtime = ty => replace((_, _) => gradual, ty);
+let runtime = ty => Typ.replace_open((_, _) => gradual, ty);
 
 /* One comparison can discover a link, or give a type to one end.
    Retain syntax sites even when several demands have equal types. */
@@ -188,7 +172,7 @@ let slot = variable(Id.invalid);
    Comparing with one representative then reaches all of them. Keep
    both demands and sites for the final meet and explanations. */
 let compare_open = (queue, c, d: demand) => {
-  let skeleton = replace((_, _) => slot, d.ty);
+  let skeleton = Typ.replace_open((_, _) => slot, d.ty);
   let same = ((ty, _)) => Typ.equal(skeleton, ty) && !has_name(ty);
   switch (has_name(d.ty) ? None : List.find(c.open_demands, ~f=same)) {
   | Some((_, other)) => compare_demands(queue, d, other)
@@ -315,9 +299,9 @@ let collect = (roots, facts) => {
           )
         };
       };
-    Compare.evidence(ctx, left, right, ~on_hole);
+    Typ.evidence(ctx, left, right, ~on_hole);
     family_arguments(ctx, left, right, ~record=(a, b) =>
-      Compare.evidence(ctx, a, b, ~on_hole)
+      Typ.evidence(ctx, a, b, ~on_hole)
     );
   };
   while (!Queue.is_empty(queue)) {
@@ -640,7 +624,7 @@ let combinations = (get, ty, children) =>
   List.fold(children, ~init=[ty], ~f=(ts, (child, result: resolved)) =>
     List.concat_map(ts, ~f=t =>
       List.map(Lazy.force(result.possible), ~f=option =>
-        replace(
+        Typ.replace_open(
           (id, path) =>
             phys_equal(get(id, path), child) ? option : reference(id, path),
           t,
@@ -654,7 +638,7 @@ let expand = (export, get, resolve, ctx, d: demand) => {
   let sources = ref([]);
   let problem = ref(None);
   let ty =
-    replace(
+    Typ.replace_open(
       (id, path) => {
         let child = get(id, path);
         let result: resolved = resolve(ctx, child);

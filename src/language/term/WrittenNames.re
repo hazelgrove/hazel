@@ -731,6 +731,7 @@ let apart =
         | TypParamAp(fn, arg) =>
           switch (T.written_term(fn)) {
           | Rec(_) => (fn, Some(arg))
+          /* Only a recursive callee exposes its argument separately here. */
           | _ => (ty, None)
           }
         | _ => (ty, None)
@@ -883,11 +884,13 @@ let apart =
                       | Var(x)
                           when List.mem(parameters, x, ~equal=TyVar.equal) =>
                         true
+                      /* Only a formal parameter can stand for an arbitrary payload. */
                       | _ => same_type(payload, formal)
                       },
                     entries,
                     known,
                   );
+                /* Only a sum body permits comparison by constructor payload. */
                 | _ => same_type(def, declared)
                 }
               | _ => same_type(def, declared)

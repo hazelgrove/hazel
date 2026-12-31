@@ -1,3 +1,5 @@
+/* Read definitions back as types and reduce a type to its outer form. */
+
 open Util;
 open OptUtil.Syntax;
 open TypSyntax;
@@ -516,6 +518,8 @@ let look = (ctx: Ctx.t, ty: t): (Definition.scope, Definition.seen) => {
 let read_head = (s, seen: Definition.seen): t => {
   let head = typ_of(s, seen.at);
   switch (written_term(head)) {
+  /* Part reads a deferral outside an argument slot as an empty hole. */
+  | Deferral
   /* What is read as `?`, as an entry by a label that is a hole. */
   | ProdProjection(_)
   | ProdExtension(_)

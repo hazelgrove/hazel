@@ -143,7 +143,7 @@ let rec parts =
   switch (a, b) {
   /* A meet retains an explicit answer even inside a larger type. */
   | (Unknown(p), Unknown(Dynamic)) when Poly.equal(judgment, Keeps_meet) =>
-    when_(TypSyntax.is_dynamic(p), [])
+    when_(Poly.equal(p, Grammar.Dynamic), [])
   | (Unknown(_), Unknown(_)) =>
     when_(agree_by_a_hole(judgment, ~first=true, ~second=true), [])
   | (Unknown(_), _) =>
@@ -576,18 +576,7 @@ let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
         | Some(record) =>
           let at = (head: head, other: head, v) =>
             switch (head) {
-            | Unknown(Infer(id, path)) =>
-              /* Under a signature a bare member name can stand for
-                 a known leaf or this very reference. Read it before
-                 the comparison leaves the signature. Keep paths to
-                 hidden types and the names of compound families. */
-              let evidence =
-                switch (other) {
-                | Atom(_)
-                | Unknown(_) => TypHead.typ_of_head(s, other)
-                | _ => TypHead.typ_of(s, v)
-                };
-              record(id, path, evidence);
+            | Unknown(Infer(id, path)) => record(id, path, s, other, v)
             /* Gradual holes and concrete heads have no variable. */
             | _ => ()
             };

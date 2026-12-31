@@ -174,7 +174,7 @@ let meet_tests = (
         let variable = unknown(Infer(site, []));
         let (input, output) = MatchedTyp.arrow_tolerant(Ctx.empty, variable);
         let evidence = ref([]);
-        Compare.evidence(
+        Typ.evidence(
           Ctx.empty,
           prod([input, int(), output]),
           prod([int(), bool(), bool()]),

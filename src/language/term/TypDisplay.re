@@ -1,3 +1,5 @@
+/* Choose spellings for names and limit the size of displayed types. */
+
 open Util;
 open TypSyntax;
 open TypSubstitution;

@@ -116,10 +116,8 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and map_types: an entry that takes no label still
-   takes none, whatever its type becomes. */
+/* Close an entry conditionally, preserving an explicit nonlabel. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
-let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
@@ -152,8 +150,8 @@ let is_open_entry: TupleEntry.t(t) => bool;
 
 /* What a type in weak head normal form says about its values being tuples:
    their entries, or that they may yet be tuples, or that none is one as the
-   type stands. A recursive type has to be unrolled first
-   (MatchedTyp.head). */
+   type stands. [tuple_type] unfolds definitions, including recursive ones.
+   [written_tuple] inspects only the form supplied by its caller. */
 type tuple_type =
   | Entries(list(TupleEntry.t(t)))
   | MayBeTuple
@@ -182,7 +180,12 @@ let free_vars:
 
 /* Inference variables and the projections made by matched type judgments. */
 let is_open: t => bool;
-let part_of_unknown: (Ctx.t, Grammar.type_part, t) => t;
+/* Substitute for these variables in structural parts and name arguments. */
+let replace_open: ((Id.t, list(Grammar.type_part)) => t, t) => t;
+/* Visit each inference variable and the evidence opposite it in a
+   checked comparison, including parts beside a mismatch. */
+let evidence:
+  (Ctx.t, t, t, ~on_hole: (Id.t, list(Grammar.type_part), t) => unit) => unit;
 /* Unknown(Dynamic) is an explicit answer, never a variable to solve. */
 let is_dynamic: TermBase.type_provenance => bool;
 let has_hole: t => bool;
@@ -441,7 +444,7 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
-/* Whether it is the type of a function, or can be, also below `poly`s. */
+/* Follow `poly` bodies and report an arrow, an unknown, or None for neither. */
 let function_form:
   (Ctx.t, t) =>
   option(
@@ -665,10 +668,6 @@ let written_head: (Ctx.t, t) => option(t);
    it comes to, if it is written, and as the operand that it is. */
 let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 
-/* A table for each meaning of the type names in scope (Ctx.normal_scope). */
-type normal_forms;
-let normal_forms_in: Ctx.t => normal_forms;
-
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
@@ -757,10 +756,6 @@ let is_module: (Ctx.t, t) => bool;
 /* The definition of the type member the path [ty] names (`M.T`), as its
    signature gives it, read on its own. None if it is no path to one. */
 let member_definition: (Ctx.t, t) => option(t);
-
-/* What the path [ty] denotes: the definition of the type member it names, or,
-   for a path into a tuple type or to nothing, its head, unknown for nothing. */
-let path_definition: (Ctx.t, t) => t;
 
 /* RULE. [ty] written out: by its head, with its parts written out, unless a call
    comes back to itself ([folded]). Then it stays that call, with its
@@ -889,7 +884,6 @@ let refine_member: (Ctx.t, t, t) => t;
 let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
-let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
 /* REQUIRES NORMALIZED TYPES
@@ -975,11 +969,7 @@ let pretty_print_short: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
-/* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
-   it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
-   the entry back, for the places that list entries. The same goes for `_=Int`,
-   which is the tuple of one entry that `(_=Int)` is. */
-let arg_of_entry: TupleEntry.t(t) => t;
+/* Recover the labeled entry from a single-entry tuple argument. */
 let entry_of_arg: t => TupleEntry.t(t);
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has

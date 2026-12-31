@@ -46,7 +46,15 @@ let evidence:
     Ctx.t,
     TermBase.Typ.t,
     TermBase.Typ.t,
-    ~on_hole: (Id.t, list(Grammar.type_part), TermBase.Typ.t) => unit
+    ~on_hole:
+      (
+        Id.t,
+        list(Grammar.type_part),
+        Definition.scope,
+        Definition.head,
+        Definition.value
+      ) =>
+      unit
   ) =>
   unit;
 /* The same for two paths: whether they are one thing. */

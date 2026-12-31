@@ -137,6 +137,7 @@ module Map = {
         switch (Typ.written_term(ty)) {
         | Path(Select(t, kind, _)) => Some((t, Some(kind)))
         | ProdProjection(t, _) => Some((t, None))
+        /* Only projections supply a carrier. */
         | _ => None
         }
       | _ => None
@@ -220,6 +221,7 @@ module Map = {
       switch (info) {
       | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ }) =>
         Some(label)
+      /* Qualified patterns name their own label. Delegate other selections. */
       | _ => Info.projection_label(info)
       };
     switch (label) {
@@ -1793,6 +1795,7 @@ let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
   | Some(ty) =>
     switch (Typ.written_term(ty)) {
     | Unknown(Internal) => ((d, _) => d)
+    /* Only the internal placeholder suppresses the cast unconditionally. */
     | _ => cast_unless_equal(ctx, ty)
     }
   };
@@ -1953,6 +1956,7 @@ let ascribe_constructor = (d: Exp.t): Exp.t =>
         Exp.rep_id(d),
         Asc(d, ty): Exp.term,
       )
+    /* Only a constructor taking an argument or type needs its own cast. */
     | _ => d
     }
   | None => d
