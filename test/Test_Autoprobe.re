@@ -380,6 +380,7 @@ let check_breadcrumb = (~measured, ~info_map, refractors, expected) => {
         inject_global: a => {
           switch (a) {
           | ActiveEditor(Move(Goal(TileId(id)))) => target := Some(id)
+          /* Only a tile move can satisfy the destination assertion. Ignore unrelated UI effects. */
           | _ => ()
           };
           Ui_effect.Ignore;
