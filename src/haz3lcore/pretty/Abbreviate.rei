@@ -32,6 +32,6 @@ let abbreviate_typ:
 /* What stands for something left out, alone or before a count. */
 let flat_ellipses: string;
 
-/* Like full_value, declining when preparation exceeds the inline budget. */
+/* The drawer value with casts stripped and functions intact, if bounded. */
 let whole_value:
   (~show_implicit_quantifiers: bool, ~limit: int, Exp.t) => option(Exp.t);

@@ -23,7 +23,7 @@ The model of a probe stays as it was. Its existing display settings invalidate t
 - `src/haz3lcore/pretty/ValueOutline.re`, `src/haz3lcore/pretty/ValueOutline.rei`: Adapt Andrew Blinn’s path choices, row count and breadth-first fit to a source that supplies children a page at a time.
 - `src/haz3lcore/pretty/ValueOutlineView.re`, `src/haz3lcore/pretty/ValueOutlineView.rei`: Draw those rows with focusable disclosure and count buttons.
 - `src/haz3lcore/pretty/OutlineValue.re`, `src/haz3lcore/pretty/OutlineValue.rei`: Supply children from evaluated modules, tuple entries, lists and applications.
-- `src/haz3lcore/pretty/Abbreviate.re`, `src/haz3lcore/pretty/Abbreviate.rei`: Expose the existing bounded preparation for testing a single line.
+- `src/haz3lcore/pretty/Abbreviate.re`, `src/haz3lcore/pretty/Abbreviate.rei`: Bound the syntax of a whole drawer value before stripping casts, retaining functions and visible type parameters.
 - `test/Test_ValueOutline.re`, `test/haz3ltest.re`: Register the module row and reopening checks.
 - `test/Test_Abbreviate.re`: Include nested modules in the shared runtime value generator.
 

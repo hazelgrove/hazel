@@ -968,24 +968,27 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
       List.for_all(entries, ~f=e => TupleEntry.value(e).in_scope);
     at_root(~in_scope, Tuple(entries), lazy(None));
   }
-/* Only descend into entries that are known. For a tuple with a name
-   each labeled entry has a path even if nothing else is known of it.
-   These projections are leaves, so recursive tuple types end here too. */
+/* Only a tuple with known entries supplies their paths here. Compare
+   asks about projections when it meets a written tuple and a name. */
 and as_argument = (s, p: path) =>
-  switch (type_at(s, p)) {
-  | Some(Prod({ entries, _ })) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-    let project = name => field(s, p, name);
-    switch (
-      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
-    ) {
-    | Some(tuple) => {
-        ...tuple,
-        called: p.called,
-      }
-    | None => p
-    };
+  switch (p.about.parts) {
+  | Entries(parts) =>
+    switch (type_at(s, p)) {
+    | Some(Prod({ entries, _ })) =>
+      let leaf = x =>
+        Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+      let project = name => field(s, p, name);
+      switch (
+        arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
+      ) {
+      | Some(tuple) => {
+          ...tuple,
+          called: p.called,
+        }
+      | None => p
+      };
+    | _ => p
+    }
   | _ => p
   }
 and arguments
@@ -997,23 +1000,22 @@ and arguments
           ~tuple: list(TupleEntry.t('a)) => 'a,
           ~project: string => 'a=?,
           Lazy.t(list(Part.entry(value))),
-          Known.t
+          list(Known.t)
         ) =>
         option('a)
        =
-    (s, ~leaf, ~tuple, ~project=?, entries, k) => {
+    (s, ~leaf, ~tuple, ~project=?, entries, parts) => {
   let entries =
     List.map(Lazy.force(entries), ~f=({ value, _ }: Part.entry(value)) =>
       value
     );
-  let entry = (i, e) => {
-    let part = Known.entry(k, i);
+  let entry = (e, part: Known.t) => {
     let found =
       switch (part.at, part.parts) {
       | (Some(x), _) => leaf(x)
-      | (None, Entries(_)) =>
+      | (None, Entries(parts)) =>
         switch (head_of(s, TupleEntry.value(e))) {
-        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
         | _ => None
         }
       | _ => None
@@ -1023,8 +1025,13 @@ and arguments
     | _ => found
     };
   };
-  Option.all(List.mapi(entries, ~f=entry))
-  |> Option.map(~f=xs => tuple(TupleEntry.with_values(entries, xs)));
+  switch (List.map2(entries, parts, ~f=entry)) {
+  | Ok(xs) =>
+    Option.map(Option.all(xs), ~f=xs =>
+      tuple(TupleEntry.with_values(entries, xs))
+    )
+  | Unequal_lengths => None
+  };
 }
 /* A path by its first name. One object of it is read once. */
 and path = (s, p: Part.path, env: env): path => {
@@ -1225,7 +1232,7 @@ and known_of_field = (s, p: path, name) =>
 
 let argument = (ctx, ty, k: Known.t) =>
   switch (k.at, k.parts) {
-  | (None, Entries(_)) =>
+  | (None, Entries(parts)) =>
     let s = scope(ctx);
     switch (head_of(s, of_typ(s, ty))) {
     | Prod({ entries, _ }) =>
@@ -1239,7 +1246,7 @@ let argument = (ctx, ty, k: Known.t) =>
               annotation: IdTagged.IdTag.temp(),
             },
         entries,
-        k,
+        parts,
       )
     | _ => None
     };
