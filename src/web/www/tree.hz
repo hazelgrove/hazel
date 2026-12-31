@@ -660,6 +660,7 @@ let ^tree = {
   let update = fun ref : Model -> fun a : Action ->
     case a
     | Install(ticket) => Graphics.install(ticket, ref)
+    # Only installation needs the surface ticket. Every control, including future controls, goes through step. #
     | _ => foreign_modify(ref, fun m : State -> (step(m, a) : State))
     end;
   let view = fun ref : Model ->
