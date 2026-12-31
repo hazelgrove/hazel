@@ -250,7 +250,10 @@ let visible = (s, open_) => {
             )
           && List.exists(children, ~f=Segment.exists_deep(~f=needed));
         }
-      | _ => false
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
     );
     (
       (id, seg) =>
