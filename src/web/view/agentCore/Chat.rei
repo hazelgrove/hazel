@@ -23,7 +23,6 @@ module Model: {
     agent_view: Haz3lcore.AgentContext.Model.t,
     agent_workbench: Haz3lcore.AgentWorkbench.Model.t,
     context: option(Message.Model.t),
-    [@yojson.default Unseen] [@sexp.default Unseen]
     program,
     created_at: float,
     current_view,
@@ -48,9 +47,10 @@ module Utils: {
     (~fork_id: Haz3lcore.Id.t, ~new_child_id: Haz3lcore.Id.t, Model.t) =>
     Model.t;
   let digest: string => string;
+  let after_tool: (~before: string, ~after: string) => Model.t => Model.t;
   let update_context:
     (
-      ~program: string=?,
+      ~program: string,
       ~session_mode: AgentGlobals.Model.session_mode,
       string,
       string,
@@ -78,7 +78,6 @@ module Update: {
       | BranchOff(Haz3lcore.Id.t)
       | AgentContextAction(Haz3lcore.AgentContext.Update.action)
       | WorkbenchAction(Haz3lcore.AgentWorkbench.Update.Action.action)
-      | UpdateContext(AgentGlobals.Model.session_mode, string, string, string)
       | AppendToMessageContent(Haz3lcore.Id.t, string)
       | OverwriteMessage(Haz3lcore.Id.t, Message.Model.t)
       | SwitchView(Model.current_view)
