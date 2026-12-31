@@ -2633,7 +2633,9 @@ let rec tile_ids = (seg: Segment.t): list(Id.t) =>
        ~f=
          fun
          | Tile(t) => [t.id, ...List.concat_map(~f=tile_ids, t.children)]
-         | _ => [],
+         | Secondary(_)
+         | Grout(_)
+         | Projector(_) => [],
      );
 
 /* Only a top-level tile can belong to the outer filter. */
