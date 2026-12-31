@@ -242,6 +242,8 @@ let actions_in_probe = () => {
   let is = (name, expected, actual) =>
     check(Test_PaletteHotkeys.pressed, name, expected, actual);
   let { press, _ }: Test_PaletteHotkeys.palette = palette();
+  is("Tidy Spacing", ran(TidySpacing), press(~in_probe=true, "ctrl+s"));
+  is("Reformat", ran(Reformat), press(~in_probe=true, "ctrl+shift+s"));
   is("Probe", ran(Probe), press(~in_probe=true, "ctrl+p"));
   is("Auto Probe", ran(AutoProbe), press(~in_probe=true, "alt+p"));
   is("Apply Completion", nothing, press(~in_probe=true, "alt+m"));
@@ -252,6 +254,7 @@ let actions_in_probe = () => {
       ~overrides=[
         (A.label(Probe), Some("ctrl+a")),
         (A.label(SelectAll), Some("ctrl+s")),
+        (A.label(TidySpacing), None),
       ],
       (),
     );

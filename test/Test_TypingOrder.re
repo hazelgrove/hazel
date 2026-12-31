@@ -4768,9 +4768,8 @@ let layout = {
     let* backwards = bool;
     let+ action =
       oneof_list([
-        Action.Format(Indent),
-        Format(Spacing),
-        Format(Pretty),
+        Action.Format(TidySpacing),
+        Format(Reformat),
         AdjustIndent(Right, Always),
         AdjustIndent(Left, Always),
         ToggleLineComment,
@@ -4928,7 +4927,7 @@ let range_tests = {
         );
       },
     ),
-    check("iz§n¦", [AdjustIndent(Left, Always), Format(Spacing)], "n"),
+    check("iz§n¦", [AdjustIndent(Left, Always), Format(TidySpacing)], "n"),
     Alcotest.test_case(
       "the selection ends inside the closing word of a whole form",
       `Quick,
@@ -4958,7 +4957,7 @@ let range_tests = {
       [AdjustIndent(Right, Always), AdjustIndent(Left, Always)],
       " x =\n  1 in",
     ),
-    check("let§ x =\n  1 in¦\nx", [Format(Indent)], " x =\n  1 in"),
+    check("let§ x =\n  1 in¦\nx", [Format(TidySpacing)], " x =\n  1 in"),
     check(
       "let x =\n§1 in\nx¦",
       [ToggleLineComment, ToggleLineComment],

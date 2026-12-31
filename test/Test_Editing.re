@@ -106,6 +106,15 @@ let perform =
     actions,
   );
 
+/* Re-indentation alone, the first half of tidying: a test of indentation says
+ * more when the spaces within lines stay as written. Like perform, it checks
+ * that the result still builds a term. */
+let reindent = (z: Zipper.t): Zipper.t => {
+  let z = Perform.reindent_zipper(z);
+  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  z;
+};
+
 let string_to_ltr_actions = (s: string): list(Action.t) =>
   s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
 
@@ -1516,22 +1525,34 @@ let destruct_tests = [
   ),
 ];
 
-let format_tests = [
+let test_reindent = (~name, ~z: Lazy.t(Zipper.t), ~goal): test_case(_) =>
+  test_case(name, `Quick, () =>
+    check(
+      testable(Fmt.string, String.equal),
+      goal,
+      goal,
+      Lazy.force(z) |> reindent |> printer,
+    )
+  );
+
+let reindent_tests = [
   /* TRAILING WHITESPACE CLEANUP */
-  /* Note: Format adjusts cursor position, so we test without relying on exact cursor pos */
-  test(
-    ~name="Format removes trailing space at end of line",
-    ~acts=
-      mk({|let x = 1¦
+  test_reindent(
+    ~name="Re-indenting removes trailing space at end of line",
+    ~z=
+      lazy(
+        mk({|let x = 1¦
   in x|})
-      @ [Insert(" "), Move(Local(Right, ByChar)), Format(Indent)],
+        @ [Insert(" "), Move(Local(Right, ByChar))]
+        |> perform(Zipper.init())
+      ),
     ~goal={|let x = 1
 ¦  in x|} /* Trailing space removed, cursor moves */
   ),
-  test(
-    ~name="Format fixes indentation",
-    ~acts=mk({|let x = 1
-¦in x|}) @ [Format(Indent)],
+  test_reindent(
+    ~name="Re-indenting fixes indentation",
+    ~z=lazy(mk({|let x = 1
+¦in x|}) |> perform(Zipper.init())),
     ~goal={|let x = 1
 ¦in x|} /* `in` at column 0 is the body, no indentation needed */
   ),
@@ -1584,16 +1605,18 @@ end|} /* Expecting no indent - cursor at column 0 */
 /* Tests for nested case expressions - exploring indentation behavior.
  * These use test_from_parse to avoid double-indentation from mk(). */
 let nested_case_tests = [
-  /* Basic nested case - just format, no editing */
-  test_from_parse(
-    ~name="Nested case: format only",
-    ~init={|case 1
+  /* Basic nested case - just re-indent, no editing */
+  test_reindent(
+    ~name="Nested case: re-indent only",
+    ~z=
+      lazy(
+        parse_with_caret({|case 1
 | A =>
   case 2
   | X => 1
   end
-end¦|},
-    ~acts=[Action.Format(Indent)],
+end¦|})
+      ),
     ~goal={|case 1
 | A =>
   case 2
@@ -5418,7 +5441,7 @@ let char_selection_tests = [
         let z = perform(start, sel_l(1) @ [line(Left)]);
         expect(z, "¦" ++ left ++ "§" ++ right);
         List.iter(
-          [z, perform(z, [Format(Spacing)])],
+          [z, perform(z, [Format(TidySpacing)])],
           ~f=z => {
             let z = perform(z, [line(Right)]);
             expect(z, left ++ "§" ++ right ++ "¦");
@@ -9059,7 +9082,7 @@ let tests = [
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
   ("Editing.Destruction", destruct_tests),
-  ("Editing.Format", format_tests),
+  ("Editing.Reindent", reindent_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),
   ("Editing.CommaIndent", comma_indent_tests),

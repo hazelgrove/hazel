@@ -47,7 +47,7 @@ let tests = [
         `Quick,
         () => {
           let z = Test_Editing.parse_zipper(text);
-          let z = Test_Editing.perform(z, [Format(Spacing)]);
+          let z = Test_Editing.perform(z, [Format(TidySpacing)]);
           check(string, "caret", formatted, Test_Editing.printer(z));
         },
       )

@@ -13,7 +13,7 @@ let marked_text = z =>
 /* === What the properties compare === */
 
 /* The rows of a comment move along with its opening #. */
-let without_whitespace = z =>
+let without_whitespace = (~keep_breaks=false, z) =>
   MakeTerm.semantic_source(z)
   |> Segment.map_deep(
        List.filter_map(~f=(p: Piece.t) =>
@@ -26,7 +26,8 @@ let without_whitespace = z =>
                content: Comment(text),
              }),
            );
-         | Secondary({ content: Whitespace(_), _ }) => None
+         | Secondary({ content: Whitespace(_), _ }) =>
+           keep_breaks && Piece.is_linebreak(p) ? Some(p) : None
          | Tile(_)
          | Grout(_)
          | Projector(_) => Some(p)
@@ -105,6 +106,12 @@ let same_reading = (z, out) =>
 let same_pieces = (z, out) =>
   Segment.equal(without_whitespace(z), without_whitespace(out));
 
+/* Tidy Spacing leaves each line break between the same pieces. */
+let same_lines = (z, out) => {
+  let lines = without_whitespace(~keep_breaks=true);
+  Segment.equal(lines(z), lines(out));
+};
+
 /* The blank lines stay where they are. */
 let same_blank_lines = (z, out) => {
   let kept = (a, b) =>
@@ -136,11 +143,12 @@ let no_extra_spaces = out =>
        !String.is_substring(String.lstrip(row), ~substring="  ")
      );
 
-let formatting_keeps = (format, z) => {
+let formatting_keeps = (~keep_breaks=false, format, z) => {
   let out = format(z);
   [
     ("the program is read the same", same_reading(z, out)),
     ("nothing but whitespace changes", same_pieces(z, out)),
+    ("Tidy Spacing keeps line breaks", !keep_breaks || same_lines(z, out)),
     ("the blank lines stay", same_blank_lines(z, out)),
     ("a comment stays with its code", same_comment_lines(z, out)),
     ("formatting twice is the same as once", settles(format, out)),
@@ -166,7 +174,7 @@ let command = (kind, z) =>
   | Error(CantFormat) => None
   | Error(err) => QCheck.Test.fail_report(Action.Failure.message(err))
   };
-/* Cmd-S has one width, so other ones need a call of their own. */
+/* Reformat has one width, so other ones need a call of their own. */
 let at_width = (width, z) =>
   CaretPreserving.try_transform(z, seg =>
     seg
@@ -175,7 +183,7 @@ let at_width = (width, z) =>
   );
 /* A refused program stays as it is. */
 let or_same = (format, z) => Option.value(format(z), ~default=z);
-let pretty = or_same(command(Pretty));
+let pretty = or_same(command(Reformat));
 
 /* === The programs === */
 
@@ -400,12 +408,12 @@ let keeps_program = ((input, width)) => {
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
   let finished = Segment.deep_tile_complete(MakeTerm.semantic_source(z));
   let formats = [
-    command(Pretty),
-    at_width(width),
-    command(Indent),
-    command(Spacing),
+    (command(Reformat), false),
+    (at_width(width), false),
+    (command(TidySpacing), true),
   ];
-  let refused = List.exists(formats, ~f=format => Option.is_none(format(z)));
+  let refused =
+    List.exists(formats, ~f=((format, _)) => Option.is_none(format(z)));
   if (!finished) {
     QuickAndSlow.reach(unfinished_drawn);
   };
@@ -421,7 +429,9 @@ let keeps_program = ((input, width)) => {
          "Not true: a finished program is never refused",
        )
   )
-  && List.for_all(formats, ~f=format => formatting_keeps(or_same(format), z));
+  && List.for_all(formats, ~f=((format, keep_breaks)) =>
+       formatting_keeps(~keep_breaks, or_same(format), z)
+     );
 };
 
 let keeps_law =
@@ -465,7 +475,7 @@ let keeps_caret = ((input, n)) => {
   | Outer => ()
   };
   List.for_all(
-    [Action.Pretty, Indent, Spacing],
+    [Action.Reformat, TidySpacing],
     ~f=kind => {
       let out = or_same(command(kind), z);
       same_caret(z, out)
@@ -690,9 +700,9 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~format=or_same(command(Indent)),
-        ~expected="let x =  (1;\n   2 in x",
-        "Indent keeps the second line inside an unfinished pair",
+        ~format=or_same(command(TidySpacing)),
+        ~expected="let x = (1;\n  2 in x",
+        "Tidy Spacing keeps the second line inside an unfinished pair",
         "let x =  (1;\n   2 in x",
       ),
       example(
@@ -833,7 +843,7 @@ let tests = [
         () => {
           let z =
             Option.value_exn(Parser.to_zipper(~root=Exp, "use ? in )\n^x"));
-          switch (Test_Editing.perform_one(Format(Pretty), z)) {
+          switch (Test_Editing.perform_one(Format(Reformat), z)) {
           | Error(CantFormat as err) =>
             check(
               bool,
@@ -895,7 +905,7 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~format=or_same(command(Indent)),
+        ~format=or_same(command(TidySpacing)),
         ~expected="case\n  y | )\n  _ =>\n    1\nend",
         "a line that is outside an unfinished part stays outside",
         "case\ny | )\n _ =>\n1\nend",
@@ -928,7 +938,7 @@ let tests = [
               z,
               [Test_Editing.move_point(~row=1, ~col=10, ())],
             );
-          List.iter([Action.Pretty, Indent, Spacing], ~f=kind =>
+          List.iter([Action.Reformat, TidySpacing], ~f=kind =>
             check(
               int,
               "place of the caret",

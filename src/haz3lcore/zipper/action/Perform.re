@@ -321,8 +321,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   };
 };
 
-/* Whole-buffer re-indentation (the Format(Indent) action; also runs
- * before spacing normalization in Format(Spacing)). Lives here, not in
+/* Whole-buffer re-indentation, the first half of Tidy Spacing. Lives here, not in
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
 let reindent_zipper = (z: Zipper.t): Zipper.t => {
@@ -335,19 +334,8 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
 };
 
 /* The action that `a` stands for where the caret is, and what it acts on */
-let resolve =
-    (~settings: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
-    : (Action.t, Zipper.t) =>
+let resolve = (~root, a: Action.t, z: Zipper.t): (Action.t, Zipper.t) =>
   switch (a) {
-  | Format(Preferred) => (
-      switch (settings.format_shortcut) {
-      | Nothing => Copy
-      | Indent => Format(Indent)
-      | Spaces => Format(Spacing)
-      | Breaks => Format(Pretty)
-      },
-      z,
-    )
   /* a held shift during ordinary corrections must not dedent:
      fall through to plain backspace */
   | AdjustIndent(_, AtBoundary) when !at_line_leading_whitespace(z) => (
@@ -480,26 +468,20 @@ let act =
       Printer.of_zipper(~holes="", z),
     )
     |> return(CantReparse)
-  /* `resolve` leaves none */
-  | Format(Preferred) => ok(z)
-  | Format((Indent | Spacing) as kind) =>
-    /* Spacing can move the first unfinished opener. Check the final
-       layout, including within-line spacing, against the original. */
+  | Format(TidySpacing) =>
+    /* Check the final layout against the original, since spacing can
+       move the first unfinished opener. */
     let render = z => {
       let indented = reindent_zipper(z);
-      if (kind == Indent) {
-        indented;
-      } else {
-        CaretPreserving.transform(
-          indented,
-          SpaceNormalize.go_with_comments(~canonicalize=true),
-        )
-        |> LocalReformat.keep_inner_caret(~before=indented);
-      };
+      CaretPreserving.transform(
+        indented,
+        SpaceNormalize.go_with_comments(~canonicalize=true),
+      )
+      |> LocalReformat.keep_inner_caret(~before=indented);
     };
     PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
     |> return(CantFormat);
-  | Format(Pretty) =>
+  | Format(Reformat) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
@@ -1000,7 +982,7 @@ let settle =
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, ~root, a, state.zipper);
+  let (a, z) = resolve(~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
   act(
     ~settings,

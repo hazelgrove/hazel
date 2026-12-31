@@ -144,7 +144,6 @@ let editor_leaves_action_keys_alone = () => {
         (action: A.t) =>
           switch (action) {
           /* The arrow keys, with any modifier, are the editor's */
-          | PrettyPrint
           | ExtendSelectionLeftByToken
           | ExtendSelectionRightByToken => ()
           | _ =>

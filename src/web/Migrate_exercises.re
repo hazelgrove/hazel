@@ -24,7 +24,7 @@
  * are reported in the summary (and on stderr) and the original file should
  * be left in place.
  *
- * `--reindent` also re-indents every editor (the Format(Indent) action)
+ * `--reindent` also re-indents every editor (Perform.reindent_zipper)
  * before writing it. Indentation is the text's own spaces, owned by the
  * author, so a plain refresh leaves it alone; the flag is for modules
  * authored when the editor computed indentation at layout time, which
