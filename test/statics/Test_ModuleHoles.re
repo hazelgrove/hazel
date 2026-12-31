@@ -1,5 +1,5 @@
 /* Removing a part preserves the ordinary checks. Inference can report
-   a cycle or an escaping type exactly on the new hole. */
+   an escaping type exactly on the new hole. */
 
 open Language;
 module Laws = Test_ModuleEquality;
@@ -289,6 +289,26 @@ let around_escape = () => {
 
 let says =
   Test_HiddenTypesDesign.[
+    row(
+      "erasing a reference to a sibling can force two answers",
+      "type S = {type T; let x:T} in module F:S -> S = fun m -> ({type T=Int; let x=1}:{type T; let x:?}) in 1",
+      Errors([": This type hole has conflicting types"]),
+    ),
+    row(
+      "the client cannot turn the solved member back into a sibling",
+      "type S = {type T; let x:T} in let make = fun () -> ({type T=Int; let x=1}:{type T; let x:?}) in (make():S)",
+      Errors([
+        "make(()): Expecting type S but got inconsistent type { type T; let x:Int }",
+      ]),
+    ),
+    row(
+      "the implementation alone supplies the representation",
+      "module A:{type T;let x:T;let read:T->Int}={type T=?;let x=1;let read(n)=n} in A.read(A.x)",
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
     /* A choice among members (the page on holes, §4). */
     row(
       "a member that is a hole could be the parameter",
@@ -509,9 +529,28 @@ let test_undefined = ((program, name)) =>
     )
   );
 
+/* Erasing an abstract binder or a reference to it changes sharing.
+   Different implementations and type arguments can supply different
+   types. Test gradual erasure there with Any, including references
+   through aliases. Check the inferred conflicts above. */
+let shared_type = (original, ty) =>
+  switch (Statics.Map.lookup_typ(Typ.rep_id(ty), original)) {
+  | Some({ ty, ctx, _ }) =>
+    let shared = t =>
+      List.exists(Typ.free_vars(t), ~f=Ctx.is_abstract(ctx));
+    Typ.hides_members(ctx, ty)
+    || shared(ty)
+    || shared(Typ.normalize(ctx, ty));
+  /* Parts without a checked type are still tried with a hole. */
+  | None => false
+  };
+
+let erased = QuickAndSlow.aim("erased sharing with Any");
+let escaping = QuickAndSlow.aim("unnameable at the new hole");
+
 /* [e] with its parts at these places a hole each, from the first again after the last,
    and those parts. */
-let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
+let with_holes = (original, places, e: Exp.t): (Exp.t, list(Any.t)) => {
   let next = ref(0);
   let gone = ref([]);
   let holed = places => {
@@ -542,7 +581,14 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
           | TypTuple(_) => continue(ty)
           | _ when is_next() =>
             gone := [(Typ(ty): Any.t), ...gone^];
-            Typ.with_term(ty, Unknown(Hole(EmptyHole)));
+            let hole: TermBase.type_provenance =
+              if (shared_type(original, ty)) {
+                QuickAndSlow.reach(erased);
+                Dynamic;
+              } else {
+                Hole(EmptyHole);
+              };
+            Typ.with_term(ty, Unknown(hole));
           | _ => continue(ty)
           },
       e,
@@ -552,6 +598,25 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
   let holed = holed(List.map(places, ~f=n => n % next^));
   (holed, gone^);
 };
+
+/* The replacement law requires the same scope. At a new expression
+   hole only, check an escape against its sources. Neither a complaint
+   elsewhere nor a second mark at the hole qualifies. */
+let escapes = (infos, gone, info) =>
+  switch (Info.marks_of(info)) {
+  | [Mark.InferenceConflict(Expression, Escape)] =>
+    let id = Info.id_of(info);
+    let ctx = Info.ctx_of(info);
+    let outside = (source: Typ.source) =>
+      !List.is_empty(TypWalk.hidden_in(source.ty))
+      || List.exists(Typ.free_vars(source.ty), ~f=x => !Typ.is_bound(ctx, x));
+    List.exists(gone, ~f=e => Id.equal(Any.rep_id(e), id))
+    && List.exists(Inference.answers(infos, id), ~f=(a: Solver.answer) =>
+         List.exists(Lazy.force(a.sources), ~f=outside)
+       );
+  /* All other errors count, including a conflict of two visible types. */
+  | _ => false
+  };
 
 /* A name whose binder became a hole does not count, by its reason:
    - a constructor that is among what is [gone], or whose type is `?` now, where it
@@ -665,14 +730,51 @@ let gen: Gen.t((string, list(int))) = {
   );
 };
 
+let check_remaining = (holed, infos, gone) => {
+  let ordinary = Id.Map.filter(infos, ~f=i => !escapes(infos, gone, i));
+  if (Id.Map.length(ordinary) < Id.Map.length(infos)) {
+    QuickAndSlow.reach(escaping);
+  };
+  switch (
+    List.filter(Haz3lcore.ErrorPrint.all(ordinary), ~f=e =>
+      !is_of_what_went(infos, gone, e)
+    )
+  ) {
+  | [] => ()
+  | new_ =>
+    let program =
+      Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
+      |> Haz3lcore.Printer.of_segment(~holes="?");
+    Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
+  };
+};
+
 let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
   let several = QuickAndSlow.aim(~minimum=100, "by more than one hole");
+  /* Deletion must preserve every ordinary check that can still be made. */
+  let preserves_checks = ((program, places)) => {
+    let e = read(program);
+    let original = Test_Statics_Prelude.statics(e);
+    if (List.is_empty(Haz3lcore.ErrorPrint.all(original))) {
+      let (holed, gone) = with_holes(original, places, e);
+      let infos = Test_Statics_Prelude.statics(holed);
+      switch (Haz3lcore.ErrorPrint.all(infos)) {
+      | [] =>
+        QuickAndSlow.reach(holds);
+        if (List.length(places) > 1) {
+          QuickAndSlow.reach(several);
+        };
+      | [_, ..._] => check_remaining(holed, infos, gone)
+      };
+    };
+    true;
+  };
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=600,
     ~parts=6,
-    ~aims=[holds, several],
+    ~aims=[holds, several, erased, escaping],
     "a hole adds no error",
     QCheck.make(
       ~print=
@@ -684,32 +786,7 @@ let law = {
           ),
       gen,
     ),
-    ((program, places)) => {
-      let e = read(program);
-      if (List.is_empty(errors(e))) {
-        let (holed, gone) = with_holes(places, e);
-        let infos = Test_Statics_Prelude.statics(holed);
-        switch (Haz3lcore.ErrorPrint.all(infos)) {
-        | [] =>
-          QuickAndSlow.reach(holds);
-          if (List.length(places) > 1) {
-            QuickAndSlow.reach(several);
-          };
-        | found =>
-          switch (
-            List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))
-          ) {
-          | [] => ()
-          | new_ =>
-            let program =
-              Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
-              |> Haz3lcore.Printer.of_segment(~holes="?");
-            Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
-          }
-        };
-      };
-      true;
-    },
+    preserves_checks,
   );
 };
 

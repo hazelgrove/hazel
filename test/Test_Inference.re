@@ -605,6 +605,37 @@ let acceptance = d => {
   };
 };
 
+let same_answer = (a: Solver.answer, b: Solver.answer) =>
+  Poly.equal(a.conflict, b.conflict)
+  && Typ.equal_up_to_aliases(Written.ctx, a.ty, b.ty)
+  && List.equal(
+       Typ.equal_up_to_aliases(Written.ctx),
+       Lazy.force(a.choices),
+       Lazy.force(b.choices),
+     );
+
+/* Deleting a different field leaves the evidence at the matched
+   one intact, and causes an ordinary error on the argument. */
+let sibling_evidence = d => {
+  let call = rest => {
+    let src =
+      "let pick : {let x:a;let y:Int} -> a = fun m -> m.x in let p = {let x="
+      ++ List.hd_exn(d.values)
+      ++ rest
+      ++ "} in pick(p)";
+    let (m, _, _) = observe(src);
+    (at_use(m), ordinary(m));
+  };
+  switch (call("; let y=0"), call("")) {
+  | (([a], ""), ([b], "p")) =>
+    !Typ.is_unknown(Written.ctx, a.ty)
+    && Option.is_none(a.conflict)
+    && same_answer(a, b)
+  /* Both programs have one use of pick. Only the second is ill-typed. */
+  | _ => false
+  };
+};
+
 /* Omission and a written hole have the same answer, marks, elaboration and result. */
 let omission = d => {
   let (m, _, _) as left = observe(pick("", d));
@@ -615,14 +646,7 @@ let omission = d => {
     if (Option.is_some(a.conflict)) {
       QuickAndSlow.reach(conflicts);
     };
-    Poly.equal(a.conflict, b.conflict)
-    && Typ.equal_up_to_aliases(Written.ctx, a.ty, b.ty)
-    && List.equal(
-         Typ.equal_up_to_aliases(Written.ctx),
-         Lazy.force(a.choices),
-         Lazy.force(b.choices),
-       )
-    && same_observations(left, right);
+    same_answer(a, b) && same_observations(left, right);
   | _ =>
     QCheck.Test.fail_reportf(
       "missing argument: %s vs %s",
@@ -732,8 +756,8 @@ let recursive_instances = d => {
   String.equal(check("?"), "e=((?),(?))");
 };
 
-let law = (~aims=[], name, holds) =>
-  QuickAndSlow.law(~quick=2, ~count=100, ~aims, name, demands, holds);
+let law = (~quick=2, ~aims=[], name, holds) =>
+  QuickAndSlow.law(~quick, ~count=100, ~aims, name, demands, holds);
 let replacements = QuickAndSlow.aim("definitions replaced");
 let definitions =
   QCheck.make(
@@ -1436,6 +1460,26 @@ let evidence = ((src, want)) =>
     },
   );
 
+/* A missing sibling leaves the ordinary error and the two demands
+   on the shared field or constructor payload, in both spellings. */
+let missing_sibling = (prefix, argument) => {
+  let src = prefix ++ " in let b:Bool = pick" ++ argument ++ "(p) in b";
+  test_case(
+    src,
+    `Quick,
+    () => {
+      let (m, elab, _) = observe(src);
+      check_origins(m, elab);
+      check(string, "ordinary argument error", "p", ordinary(m));
+      check(
+        string,
+        "both sources disagree",
+        (String.is_empty(argument) ? "a" : "t") ++ "!Bool/Int",
+        answers(m),
+      );
+    },
+  );
+};
 let evidence_examples = [
   ("fun (x:?) -> [x,1]", [("1", "Int")]),
   ("fun (x:?) -> [1,x]", [("1", "Int")]),
@@ -1477,10 +1521,15 @@ let tests = (
   List.map(rows, ~f=row(~ordered=true))
   @ law("acceptance", acceptance)
   @ law(~aims=[holes, conflicts], "omission", omission)
+  @ law("a missing member preserves evidence", sibling_evidence)
   @ law("permutation", permutation)
   @ law("callers", callers)
   @ law("replacement", replacement)
-  @ law("common product of recursive instances", recursive_instances)
+  @ law(
+      ~quick=1,
+      "common product of recursive instances",
+      recursive_instances,
+    )
   @ [
     test_case(
       "growing arguments opposite the same hole",
@@ -1498,6 +1547,15 @@ let tests = (
   ]
   @ List.map(extra, ~f=row(~ordered=false))
   @ List.map(evidence_examples, ~f=evidence)
+  @ List.concat_map(
+      [
+        "let pick : {let x:a;let y:Int} -> a = fun m -> m.x in let p = {let x=1}",
+        "let pick : {let x:a;let y:Int} -> a = fun m -> m.x in let p = {type T=Int;let x:T=1;let y=true}",
+        "type X = + A(Int) + B in let pick : (+ A(a)) -> a = fun m -> (case m | A(x) => x end) in let p : X = A(1)",
+      ],
+      ~f=prefix =>
+      List.map(["", "@<?>"], ~f=missing_sibling(prefix))
+    )
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=100,

@@ -50,7 +50,6 @@ let agree_by_a_hole = (judgment, ~first: bool, ~second: bool) =>
   | Keeps_meet => second
   };
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
-
 /* `P ≡ Q`, by their first names: the same root and the same steps. A path that is
    `•` was asked for before this ([run]). Arguments are asked as paths are, so that
    one which is in many places is asked once.
@@ -110,7 +109,15 @@ let says = (c: TupleEntry.claim) =>
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
-        (s, ~next: ref(int), ~of_branches, judgment, a: head, b: head)
+        (
+          s,
+          ~next: ref(int),
+          ~of_branches,
+          ~partial,
+          judgment,
+          a: head,
+          b: head,
+        )
         : option(list(question)) => {
   let ask = (x, y) => Types(judgment, x, y);
   let consistent = Poly.equal(judgment, Consistent);
@@ -161,7 +168,7 @@ let rec parts =
   | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
   | (Prod(xs), Prod(ys)) =>
     entries(s, judgment, Lazy.force(xs.entries), Lazy.force(ys.entries))
-  | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)
+  | (Sum(xs), Sum(ys)) => constructors(~partial, judgment, xs, ys)
   | (Abs(n, x, env1), Abs(m, y, env2)) =>
     under((n, x, env1), (m, y, env2))
   | (Poly(n, x, env1), Poly(m, y, env2)) =>
@@ -178,12 +185,12 @@ let rec parts =
     let (one, two) = at_new_types(s, ~by, n, body, env, other);
     Some([ask(two, one)]);
   | (Sig(x, env1), Sig(y, env2)) =>
-    members(s, ~self=new_(1, 0), judgment, (x, env1), (y, env2))
+    members(s, ~self=new_(1, 0), ~partial, judgment, (x, env1), (y, env2))
   | (Hidden(p, x), Hidden(q, y)) =>
     String.equal(x, y) ? same_path(s, ~of_branches, p, q) : None
   | (Applied(f, xs), Applied(g, ys)) =>
     switch (
-      parts(s, ~next, ~of_branches, judgment, f, g),
+      parts(s, ~next, ~of_branches, ~partial, judgment, f, g),
       List.map2(xs, ys, ~f=ask),
     ) {
     | (Some(fns), Ok(args)) => Some(fns @ args)
@@ -249,7 +256,7 @@ and entries = (s, judgment, xs, ys) => {
   };
 }
 /* Constructors by name. An entry that is not finished stands for any. */
-and constructors = (judgment, xs, ys) => {
+and constructors = (~partial, judgment, xs, ys) => {
   let named =
     List.filter_map(
       ~f=
@@ -272,8 +279,8 @@ and constructors = (judgment, xs, ys) => {
     ? all(
         List.map(by_name(named(xs), named(ys)), ~f=((_, found)) =>
           switch (found) {
-          | `Left(_) => when_(second_may_lack, [])
-          | `Right(_) => when_(first_may_lack, [])
+          | `Left(_) => when_(partial || second_may_lack, [])
+          | `Right(_) => when_(partial || first_may_lack, [])
           | `Both(None, None) => Some([])
           | `Both(Some(x), Some(y)) => Some([Types(judgment, x, y)])
           | `Both(Some(_), None)
@@ -286,7 +293,7 @@ and constructors = (judgment, xs, ys) => {
 /* Two signatures at one new self: the same names, a type with a definition
    against one with, a value against a value. A name that one lacks is done if
    that one has a hole for it. */
-and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
+and members = (s, ~self, ~partial, judgment, (x, env1), (y, env2)) => {
   let at = (part, env) =>
     Question.opened(s, part, env, ~by=i => New(i), ~self);
   let ask = (one, two) => Types(judgment, at(one, env1), at(two, env2));
@@ -295,9 +302,17 @@ and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
   let ask_member = ((_, found)) =>
     switch (found) {
     | `Left(member) =>
-      when_(!Poly.equal(judgment, Equal) && covers(y.holes, member), [])
+      when_(
+        partial || !Poly.equal(judgment, Equal) && covers(y.holes, member),
+        [],
+      )
     | `Right(member) =>
-      when_(Poly.equal(judgment, Consistent) && covers(x.holes, member), [])
+      when_(
+        partial
+        || Poly.equal(judgment, Consistent)
+        && covers(x.holes, member),
+        [],
+      )
     | `Both(Part.Value(t), Part.Value(u)) => Some([ask(t, u)])
     | `Both(Manifest(t), Manifest(u)) =>
       Some([ask(Lazy.force(t.body), Lazy.force(u.body))])
@@ -459,6 +474,11 @@ let form = (judgment, a: key, b: key): string => {
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
 let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
+  /* A missing sibling does not prevent pairing the other names for
+     evidence. A disagreement about what a name binds does. In particular,
+     a manifest and an abstract type give different meanings to every
+     sibling that depends on them. The module rule checks the seal. */
+  let partial = Option.is_some(on_hole);
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
   let next = ref(0);
@@ -593,7 +613,7 @@ let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
           at(~from_left=true, head2, head1, a);
         };
       };
-      switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
+      switch (parts(s, ~next, ~of_branches, ~partial, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
       /* A failed sibling does not veto evidence from the remaining parts.
          Only evidence collection ignores the overall judgment. */
