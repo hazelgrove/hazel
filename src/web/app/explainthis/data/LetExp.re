@@ -35,7 +35,7 @@ let let_bool_ex = {
 let let_str_ex = {
   sub_id: Let(StrLit),
   term: mk_example("let \"abc\" = \"abc\" in \n2"),
-  message: "The true is thrown away, so the expression evaluates to 2.",
+  message: "The \"abc\" is thrown away, so the expression evaluates to 2.",
 };
 let let_triv_ex = {
   sub_id: Let(Triv),
@@ -145,25 +145,6 @@ let let_base_exp_form = [
   linebreak(),
   exp_body,
 ];
-let let_base_explanation = (~def_id: Id.t, ~pat_id: Id.t, in_body: string) =>
-  sprintf(
-    "The [*definition*](%s) is matched against the [*pattern*](%s).",
-    Id.to_string(def_id),
-    Id.to_string(pat_id),
-  )
-  ++ in_body;
-let let_base_exp_explanation =
-    (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): string =>
-  let_base_explanation(
-    ~def_id,
-    ~pat_id,
-    pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id),
-  );
-/* The least specific level of a function-definition let, `let f(x) = e`: the
-   same generic form, but only the function `f` reaches the body. */
-let let_base_fun_exp_explanation =
-    (~def_id: Id.t, ~pat_id: Id.t, ~x_id: Id.t, ~body_id: Id.t): string =>
-  let_base_explanation(~def_id, ~pat_id, function_in_body(~x_id, ~body_id));
 let let_base_form =
     (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t, explanation: string): form => {
   id: let_base_exp_id,
@@ -178,7 +159,12 @@ let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): form =>
     ~def_id,
     ~pat_id,
     ~body_id,
-    let_base_exp_explanation(~def_id, ~pat_id, ~body_id),
+    sprintf(
+      "The [*definition*](%s) is matched against the [*pattern*](%s).",
+      Id.to_string(def_id),
+      Id.to_string(pat_id),
+    )
+    ++ pattern_bindings_in_body(~pat_id=Some(pat_id), ~body_id),
   );
 let let_base_fun_exp =
     (~def_id: Id.t, ~pat_id: Id.t, ~x_id: Id.t, ~body_id: Id.t): form =>
@@ -186,13 +172,14 @@ let let_base_fun_exp =
     ~def_id,
     ~pat_id,
     ~body_id,
-    let_base_fun_exp_explanation(~def_id, ~pat_id, ~x_id, ~body_id),
+    sprintf(
+      "The [*pattern*](%s) names a function and its parameters. The [*definition*](%s) gives the function body.",
+      Id.to_string(pat_id),
+      Id.to_string(def_id),
+    )
+    ++ function_in_body(~x_id, ~body_id),
   );
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let exp_def = exp("e_def");
 let exp_body = exp("e_body");
 let let_empty_hole_exp_coloring_ids =
@@ -207,11 +194,7 @@ let let_empty_hole_exp_form = [
   linebreak(),
   exp_body,
 ];
-let let_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let let_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t, ~body_id: Id.t): form => {
   id: let_empty_hole_exp_id,
   syntactic_form: let_empty_hole_exp_form,
@@ -341,7 +324,7 @@ let let_sint_exp =
   id: let_sint_exp_id,
   syntactic_form: let_sint_exp_form,
   colorings: let_sint_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
-  expandable_id: Some((Piece.id(p), [pat("IntLit")])),
+  expandable_id: Some((Piece.id(p), [p])),
   explanation:
     sprintf(
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%d`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
@@ -441,10 +424,10 @@ let let_str_exp =
   expandable_id: Some((Piece.id(p), [pat("StringLit")])),
   explanation:
     sprintf(
-      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
+      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is %s. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      s,
+      code_string_lit(s),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -500,7 +483,7 @@ let let_listlit_exp =
   id: let_listlit_exp_id,
   syntactic_form: let_listlit_exp_form,
   colorings: let_listlit_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
-  expandable_id: Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
+  expandable_id: Some((Piece.id(p), [p])),
   explanation:
     sprintf(
       "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d-elements, where each element matches the corresponding element pattern.",
@@ -873,7 +856,7 @@ let let_funap_exp =
     Some((Piece.id(let_funap_exp_ap), [pat_fun, mk_ap_pat([[pat_arg]])])),
   explanation:
     sprintf(
-      "Defines a [*function*](%s) with [*argument*](%s), whose result is the [*definition*](%s).",
+      "Defines a [*function*](%s) with [*argument*](%s) and [*definition*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
       Id.to_string(def_id),
@@ -908,7 +891,7 @@ let let_curried_funap_exp =
       (Piece.id(exp_body), body_id),
       ...List.map2_exn(args, arg_ids, ~f=(a, id) => (Piece.id(a), id)),
     ],
-    expandable_id: None,
+    expandable_id: Some((Piece.id(pat_fun), [pat_fun, ...aps])),
     explanation:
       Printf.sprintf(
         "Defines a curried [*function*](%s) %s, whose result is the [*definition*](%s).",
@@ -919,6 +902,12 @@ let let_curried_funap_exp =
       ++ function_in_body(~x_id, ~body_id),
     examples: [let_curried_funap_ex],
   };
+};
+
+/* A type-only header has no value-argument slot. */
+let lets_type_params = (~def_id, ~pat_id, ~x_id, ~body_id): group => {
+  id: LetExp(ApFunc),
+  forms: [let_base_fun_exp(~def_id, ~pat_id, ~x_id, ~body_id)],
 };
 
 let lets_curried_funap =

@@ -40,7 +40,7 @@ let int_lt1_ex = {
 let int_lt2_ex = {
   sub_id: Int(LessThanFalse),
   term: mk_example("4 < 3"),
-  message: "4 is less not less than 3, so the expression evaluates to false.",
+  message: "4 is not less than 3, so the expression evaluates to false.",
 };
 let int_lte1_ex = {
   sub_id: Int(LessThanEqualLess),
@@ -50,7 +50,7 @@ let int_lte1_ex = {
 let int_lte2_ex = {
   sub_id: Int(LessThanEqualFalse),
   term: mk_example("4 <= 3"),
-  message: "4 is less not less than or equal to 3, so the expression evaluates to false.",
+  message: "4 is not less than or equal to 3, so the expression evaluates to false.",
 };
 let int_lte3_ex = {
   sub_id: Int(LessThanEqualEqual),
@@ -109,8 +109,8 @@ let float_plus_ex = {
 };
 let float_minus_ex = {
   sub_id: Float(Minus),
-  term: mk_example("2. -. 1.1"),
-  message: "2. minus 1.1 evaluates to 0.9",
+  term: mk_example("2.5 -. 1.0"),
+  message: "2.5 minus 1.0 evaluates to 1.5.",
 };
 let float_times_ex = {
   sub_id: Float(Times),
@@ -135,7 +135,7 @@ let float_lt1_ex = {
 let float_lt2_ex = {
   sub_id: Float(LessThanFalse),
   term: mk_example("4. <. 3.1"),
-  message: "4. is less not less than 3.1, so the expression evaluates to false.",
+  message: "4. is not less than 3.1, so the expression evaluates to false.",
 };
 let float_lte1_ex = {
   sub_id: Float(LessThanEqualLess),
@@ -145,7 +145,7 @@ let float_lte1_ex = {
 let float_lte2_ex = {
   sub_id: Float(LessThanEqualFalse),
   term: mk_example("4. <=. 3.1"),
-  message: "4. is less not less than or equal to 3.1, so the expression evaluates to false.",
+  message: "4. is not less than or equal to 3.1, so the expression evaluates to false.",
 };
 let float_lte3_ex = {
   sub_id: Float(LessThanEqualEqual),
@@ -199,12 +199,12 @@ let bool_and2_ex = {
 };
 let bool_or1_ex = {
   sub_id: OrFalse,
-  term: mk_example("false \\/ 2 < 1"),
+  term: mk_example("false || 2 < 1"),
   message: "The left operand evaluates to false, so evaluate the right operand. Since the right operand also evaluates to false, the whole expression evaluates to false.",
 };
 let bool_or2_ex = {
   sub_id: OrTrue,
-  term: mk_example("3 < 4 \\/ false"),
+  term: mk_example("3 < 4 || false"),
   message: "The left operand evaluates to true, so the right operand is not evaluated. The whole expression evaluates to true.",
 };
 let unop_exp_coloring_ids =

@@ -18,8 +18,8 @@ let filter_pause = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterStep,
-      term: mk_example("eval $e + $e in\n(1 + 2) * (3 + 4)"),
-      message: "The expression (1 * 2) + (3 * 4) is guarded by a pause filter expression pause $v + $v, which instruct the evaluator to pause the evaluation when it sees a value is added to another value. After evaluating subterms (1 * 2) and (3 * 4), the expression turns into 2 + 12. 2 matches the first $v pattern, and 12 matches the second $v pattern. Therefore, the evaluator stops when the expression steps to 2 + 12",
+      term: mk_example("pause $v + $v in\n(1 * 2) + (3 * 4)"),
+      message: "The expression (1 * 2) + (3 * 4) is guarded by a pause filter expression pause $v + $v, which instructs the evaluator to pause evaluation when it sees a value added to another value. After evaluating subterms (1 * 2) and (3 * 4), the expression turns into 2 + 12. 2 matches the first $v pattern, and 12 matches the second $v pattern. Therefore, the evaluator stops when the expression steps to 2 + 12.",
     },
   ],
 };
@@ -40,11 +40,8 @@ let filter_eval = (~p_id: Id.t, ~body_id: Id.t): Simple.t => {
   examples: [
     {
       sub_id: FilterEval,
-      term:
-        mk_example(
-          "pause $e in\nhide let = in in\nlet x = 1 in\nlet y = 2 in\nx + y",
-        ),
-      message: "pause $e in instruct the evaluator to act like a single-stepper, e.g. stop at every step. The hide filter expression instructs the evaluator to skip over all evaluator steps that destructs perform substitution on a let-expression. Here, the substitution of variable x and y is skipped over and we directly got 1 + 2 in the result area.",
+      term: mk_example("eval $e + $e in\n(1 + 2) * (3 + 4)"),
+      message: "The eval filter expression eval $e + $e instructs the evaluator to evaluate every addition subexpression in one step. Both 1 + 2 and 3 + 4 match $e + $e, evaluating directly to 3 and 7, leaving 3 * 7 which evaluates to 21.",
     },
   ],
 };

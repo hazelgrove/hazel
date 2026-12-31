@@ -21,7 +21,7 @@ runs:
     - name: Install node/npm
       uses: actions/setup-node@v4
       with:
-        node-version: "latest"
+        node-version: "24" # "latest" can be an alpha version
 
     - name: Install NPM dependencies
       shell: bash

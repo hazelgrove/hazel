@@ -79,7 +79,7 @@ let void_absurd_ex = {
     mk_example(
       "let absurd : Void -> Int =\nfun (v : Void) -> case v end\nin absurd",
     ),
-  message: "An absurd eliminator: a function that takes a `Void` argument and case-analyzes on it with zero rules. The case is vacuously exhaustive because `Void` has no constructors, so the function is well-typed at every return type. It can never actually be called, since no value of type `Void` exists.",
+  message: "An absurd eliminator: a function that takes a Void argument and case-analyzes on it with zero rules. The case is vacuously exhaustive because Void has no constructors, so the function is well-typed at every return type. It can never actually be called, since no value of type Void exists.",
 };
 
 let void_typ: form = {
@@ -94,12 +94,15 @@ let void_typ: form = {
   };
 };
 
-let var_typ = (name: string): form => {
+let var_typ = (~is_variable: bool, name: string): form => {
   id: VarTyp,
   syntactic_form: [name |> abbreviate |> typ],
   colorings: [],
   expandable_id: None,
-  explanation: sprintf("`%s` is a type variable.", name),
+  explanation:
+    is_variable
+      ? sprintf("`%s` is a type variable.", name)
+      : sprintf("`%s` is the name of a type.", name),
   examples: [],
 };
 
@@ -136,4 +139,5 @@ let void: group = {
   forms: [void_typ],
 };
 
-let var = (name: string): group => singleton(var_typ(name));
+let var = (~is_variable: bool, name: string): group =>
+  singleton(var_typ(~is_variable, name));

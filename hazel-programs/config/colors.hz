@@ -25,6 +25,7 @@ type ColorOverrides = ^^fold((
   `chrome-background` = ColorValue,
   `chrome-heading` = ColorValue,
   `chrome-muted-text` = ColorValue,
+  `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
   # the sort plate's chroma factor, and the lightness it is pinned to #
@@ -55,10 +56,7 @@ seed ... (
   `doc-3` = color_rotate(seed.`doc-1`, -240.),
   `doc-4` = color_rotate(seed.`doc-1`, -60.),
   `doc-5` = color_rotate(seed.`doc-1`, -180.),
-  `doc-6` = color_rotate(seed.`doc-1`, -300.),
-  # halfway between two of those six, the pair that stays furthest from #
-  # the rest under simulated colour blindness #
-  `doc-7` = color_rotate(seed.`doc-1`, -210.)
+  `doc-6` = color_rotate(seed.`doc-1`, -300.)
 )) in
 
 let theme_of(p : ColorPalette, role : ColorOverrides): ColorScheme = ^^fold(let bg_l = color_lightness(p.`surface-1`) in
@@ -103,6 +101,7 @@ let sort_plate(c) =
       `background` = role.`chrome-background`,
       `heading` = role.`chrome-heading`,
       `muted-text` = role.`chrome-muted-text`,
+      `faint-text` = role.`chrome-faint-text`,
       `toggle-track` = role.`chrome-toggle-track`,
       `meter` = wash(p.`pattern`, 0.87, 1.),
       # the zebra stripe deliberately stays on `surface-2`: a fraction #
@@ -251,6 +250,7 @@ let light_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `chrome-background` = p.`surface-1`,
   `chrome-heading` = p.`frame-3`,
   `chrome-muted-text` = p.`frame-2`,
+  `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
   `cursor-tint` = 0.25,
@@ -329,6 +329,8 @@ let dark_roles(p : ColorPalette): ColorOverrides = ^^fold((
   # frame-2 and frame-3 sit at 40 and 55 here, both too close to the #
   # surface to read as text; muted is the ramp lifted, not stepped. #
   `chrome-muted-text` = color_with_lightness(p.`frame-3`, 66.),
+  # frame-1 is as light as an active cell here #
+  `chrome-faint-text` = color_with_lightness(p.`frame-1`, 45.),
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
@@ -502,6 +504,7 @@ let contrast_dark = ^^fold(let p = palette_of(
     `menu-hover` = color_with_lightness(p.`code-background`, 22.),
     `editor-cell` = color_with_lightness(p.`code-background`, 14.),
     `chrome-muted-text` = p.`frame-2`,
+    `chrome-faint-text` = p.`frame-1`,
     `cursor-tint` = 0.5,
     `cursor-level` = 28.,
     `step-next-level` = 27.,

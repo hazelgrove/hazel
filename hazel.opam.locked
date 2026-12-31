@@ -59,7 +59,7 @@ depends: [
   "core_unix" {= "v0.18~preview.133.03+642"}
   "cppo" {= "1.8.0"}
   "crunch" {= "4.1.0" & with-doc}
-  "csexp" {= "1.5.2"}
+  "csexp" {= "1.6.0"}
   "css_values" {= "v0.18~preview.133.03+642"}
   "cstruct" {= "6.3.0"}
   "csv" {= "2.4"}
@@ -134,8 +134,8 @@ depends: [
   "ocamlformat-rpc-lib" {= "0.30.0"}
   "ocamlgraph" {= "2.0.0"}
   "ocp-indent" {= "1.10.0"}
-  "odoc" {= "3.2.2" & with-doc}
-  "odoc-parser" {= "3.2.2"}
+  "odoc" {= "3.3.0" & with-doc}
+  "odoc-parser" {= "3.3.0"}
   "of_json" {= "v0.18~preview.133.03+642"}
   "ojs" {= "1.1.7"}
   "omd" {= "2.0.0~alpha4"}

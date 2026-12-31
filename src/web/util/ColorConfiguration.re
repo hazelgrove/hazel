@@ -119,7 +119,6 @@ let aliases: list(((string, string), list(string))) = [
       "border-soft",
       "shadow-soft",
       "surface-shard",
-      "text-faint",
     ],
   ),
   (
@@ -244,6 +243,7 @@ let aliases: list(((string, string), list(string))) = [
   (("chrome", "background"), ["ui-bkg"]),
   (("chrome", "heading"), ["ui-header-text"]),
   (("chrome", "muted-text"), ["text-muted"]),
+  (("chrome", "faint-text"), ["text-faint"]),
   (("chrome", "toggle-track"), ["toggle-track"]),
   (("chrome", "meter"), ["context-meter-fill"]),
   (("chrome", "table-row-hover"), ["df-hover-bg"]),
@@ -344,7 +344,6 @@ let aliases: list(((string, string), list(string))) = [
   (("palette", "doc-6"), ["surface-highlight-f", "text-doc-6"]),
   (("palette", "doc-5"), ["surface-highlight-e", "text-doc-5"]),
   (("palette", "doc-4"), ["surface-highlight-d", "text-doc-4"]),
-  (("palette", "doc-7"), ["surface-highlight-g", "text-doc-7"]),
   (
     ("palette", "frame-3"),
     [

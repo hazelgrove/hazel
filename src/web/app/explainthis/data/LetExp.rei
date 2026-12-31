@@ -1,40 +1,11 @@
-let let_base_exp_coloring_ids:
-  (
-    ~pat_id: Haz3lcore.Id.t,
-    ~def_id: Haz3lcore.Id.t,
-    ~body_id: Haz3lcore.Id.t
-  ) =>
-  list((Haz3lcore.Id.t, Haz3lcore.Id.t));
-let let_base_exp_explanation:
-  (
-    ~def_id: Haz3lcore.Id.t,
-    ~pat_id: Haz3lcore.Id.t,
-    ~body_id: Haz3lcore.Id.t
-  ) =>
-  string;
-let let_base_fun_exp_explanation:
+let lets_type_params:
   (
     ~def_id: Haz3lcore.Id.t,
     ~pat_id: Haz3lcore.Id.t,
     ~x_id: Haz3lcore.Id.t,
     ~body_id: Haz3lcore.Id.t
   ) =>
-  string;
-let let_tuple_exp_coloring_ids:
-  (
-    ~pat_id: Haz3lcore.Id.t,
-    ~def_id: Haz3lcore.Id.t,
-    ~body_id: Haz3lcore.Id.t
-  ) =>
-  list((Haz3lcore.Id.t, Haz3lcore.Id.t));
-let let_tuple_exp_explanation:
-  (
-    ~def_id: Haz3lcore.Id.t,
-    ~pat_id: Haz3lcore.Id.t,
-    ~n: int,
-    ~body_id: Haz3lcore.Id.t
-  ) =>
-  string;
+  ExplainThisForm.group;
 let lets_curried_funap:
   (
     ~def_id: Haz3lcore.Id.t,
