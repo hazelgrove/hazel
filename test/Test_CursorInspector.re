@@ -1218,6 +1218,63 @@ let tests = (
       )
     ),
     test_case(
+      "cursor reads reuse the selection but consult current statics",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        open Web.CodeWithStatics.Model;
+        let z = Test_Editing.parse_zipper("§1 + 2 + 3¦");
+        let model =
+          mk(~statics=editor_statics(z), Editor.Model.mk(~root=Exp, z));
+        let first = get_cursor_info(model);
+        let again = get_cursor_info(model);
+        let term = Option.map(~f=ErrorPrint.term_string_of);
+        check(
+          option(string),
+          "selected root",
+          Some("1 + 2 + 3"),
+          term(first.inspected),
+        );
+        check(
+          bool,
+          "selected piece",
+          true,
+          Option.is_some(first.indicated_piece),
+        );
+        check(
+          bool,
+          "reuse range lookup",
+          true,
+          phys_equal(first.indicated_piece, again.indicated_piece),
+        );
+        let stale =
+          get_cursor_info({
+            ...model,
+            statics: CachedStatics.empty,
+          });
+        check(bool, "no stale info", true, Option.is_none(stale.inspected));
+        let editor = model.editor;
+        let syntax = {
+          ...editor.syntax,
+          term_data: TermData.empty,
+        };
+        let changed =
+          get_cursor_info({
+            ...model,
+            editor: {
+              ...editor,
+              syntax,
+            },
+          });
+        check(
+          option(string),
+          "new syntax, same selection",
+          Some("3"),
+          term(changed.inspected),
+        );
+      },
+    ),
+    test_case(
       "a buffer keeps the caret reading",
       `Quick,
       () => {

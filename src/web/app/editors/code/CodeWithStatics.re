@@ -62,27 +62,49 @@ module Model = {
 
   /* The editor already has the term ranges. A segment such as 1+2 in
      1+2*3 parses by itself but is no term of this program. */
-  let selected_term = (model: t) => {
+  let selected_piece = (content, term_data, measured) => {
     open Util.OptUtil.Syntax;
-    let z = model.editor.state.zipper;
-    let { term_data, measured, _ }: CachedSyntax.t = model.editor.syntax;
-    if (Selection.is_empty(z.selection)
-        || Selection.is_buffer(z.selection)
-        || Zipper.has_char_selection(z)) {
-      None;
+    let sel =
+      content
+      |> Segment.trim_secondary(Left)
+      |> Segment.trim_secondary(Right);
+    let* id = TermData.get_root_id_using_ranges(sel, term_data, measured);
+    let* segment = TermData.segment(id, term_data);
+    if (segment == sel) {
+      let+ piece = TermData.root_piece(id, term_data);
+      (id, Some(piece));
     } else {
-      let sel =
-        z.selection.content
-        |> Segment.trim_secondary(Left)
-        |> Segment.trim_secondary(Right);
-      let* id = TermData.get_root_id_using_ranges(sel, term_data, measured);
-      let* segment = TermData.segment(id, term_data);
-      if (segment == sel) {
-        let* piece = TermData.root_piece(id, term_data);
-        let+ info = Language.Statics.Map.lookup(id, model.statics.info_map);
-        (piece, info);
-      } else {
+      None;
+    };
+  };
+
+  /* Resolving each range walks the shared piece list. Keep just the
+     last lookup (even a miss) while these immutable inputs are unchanged.
+     Statics may finish later, so always read the current info map. */
+  let selected_term = {
+    let last = ref(None);
+    (model: t) => {
+      let z = model.editor.state.zipper;
+      if (Selection.is_empty(z.selection)
+          || Selection.is_buffer(z.selection)
+          || Zipper.has_char_selection(z)) {
+        last := None;
         None;
+      } else {
+        let { term_data, measured, _ }: CachedSyntax.t = model.editor.syntax;
+        let content = z.selection.content;
+        switch (last^) {
+        | Some((s, d, m, piece))
+            when
+              phys_equal(s, content)
+              && phys_equal(d, term_data)
+              && phys_equal(m, measured) => piece
+        | Some(_)
+        | None =>
+          let piece = selected_piece(content, term_data, measured);
+          last := Some((content, term_data, measured, piece));
+          piece;
+        };
       };
     };
   };
@@ -91,13 +113,15 @@ module Model = {
     let z = model.editor.state.zipper;
     let map = model.statics.info_map;
     let info = Indicated.ci_of(z, map);
+    let selection_info = {
+      open Util.OptUtil.Syntax;
+      let* (id, piece) = selected_term(model);
+      let+ selected = Language.Statics.Map.lookup(id, map);
+      (piece, Some(selected), Option.map(piece, ~f=Piece.id));
+    };
     let (indicated_piece, inspected, entry_id) =
-      switch (selected_term(model)) {
-      | Some((piece, selected)) => (
-          Some(piece),
-          Some(selected),
-          Some(Piece.id(piece)),
-        )
+      switch (selection_info) {
+      | Some(selection) => selection
       | None => (
           Indicated.for_decoration(z)
           |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
