@@ -143,6 +143,7 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
    decision before they can be stored. */
 let rec written_value = (e: Exp.t): bool =>
   switch (Exp.strip_wrappers(e).term) {
+  | Splice(inner) => written_value(inner)
   | Atom(_)
   | LabelLit(_)
   | Constructor(_)
@@ -259,6 +260,266 @@ let pattern_var =
   | Some(_)
   | None => ([], ctx)
   };
+
+/* `SpliceRef((id, value))`: the ref to the splice id, holding the value
+   given. The one place the term is built: the editor's UserLivelitEval
+   builds it here too. */
+let splice_ref = (id: string, value: Exp.t): Exp.t =>
+  F.Exp.ap(
+    Operators.Forward,
+    F.Exp.constructor("SpliceRef", None),
+    F.Exp.tuple([F.Exp.string(id), value]),
+  );
+
+/* Whether [ty] is the builtin SpliceRef: by the name a model's type gives
+   it, or by the sum it stands for. The name counts only where it refers to
+   the builtin (Builtins.ctx_entries name it by the builtin site), so a
+   program's own `type SpliceRef = ...` is its own type, as it is to the
+   types of the commands (BuiltinsADT.LivelitCmd). */
+let is_splice_ref_ty = (ctx: Ctx.t, ty: Typ.t): bool => {
+  let is_builtin = (v: TyVar.t) =>
+    String.equal(TyVar.written(v), "SpliceRef")
+    && (
+      switch (TyVar.site(v)) {
+      | Some(TyVar.Builtin) => true
+      | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+      | None => false
+      }
+    );
+  let rec named = (t: Typ.t) =>
+    switch (Typ.term_of(t)) {
+    | Var(v) =>
+      switch (TyVar.site(v)) {
+      | Some(_) => is_builtin(v)
+      /* A name as written: the one it refers to where ctx is. */
+      | None =>
+        switch (Ctx.lookup_in_term(ctx, v)) {
+        | Some(v) => is_builtin(v)
+        | None => false
+        }
+      }
+    | Parens(t) => named(t)
+    /* Any other form is not a name; the sum it stands for is read below. */
+    | _ => false
+    };
+  named(ty)
+  || (
+    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+    | Sum([ConstructorMap.Variant("SpliceRef", _, Some(_))]) => true
+    /* Only the one-armed sum SpliceRef stands for is a SpliceRef. */
+    | _ => false
+    }
+  );
+};
+
+/* The splice a value is, under any parens around it, by its id. */
+let rec splice_id = (e: Exp.t): option(Id.t) =>
+  switch (e.term) {
+  | Splice(_) => Some(Exp.rep_id(e))
+  | Parens(inner) => splice_id(inner)
+  /* A splice is written in parens, and nothing else wraps one. */
+  | _ => None
+  };
+
+/* A use's model argument with each splice where Model says SpliceRef read
+   as the ref to it, `SpliceRef(("<id>", <the splice>))`, before it is
+   analyzed.
+
+   A defined livelit's splices are kept in the program text: an update's
+   new and set splices are written into the use's model where their refs
+   are (SpliceStore), as the client's own code. So the code is typed in
+   the client's scope, as the ref's value, and runs there, and the ref
+   names the splice by its id. Parens where Model says SpliceRef, with no
+   splice in them, are a splice's text form, as a use printed as text
+   writes it, and the parens' id names it.
+
+   A rewrite of the argument, not a rule about splices: a splice anywhere
+   else is transparent, as a table's cells are. */
+let map_splices =
+    (~runtime=?, ~ctx: Ctx.t, ~model_t: Typ.t, ~mk_ref, arg: Exp.t): Exp.t => {
+  let label_of = (l: Label.t): option(string) =>
+    switch (l.term) {
+    | Label(s) => Some(s)
+    /* A label still being written, or a hole for one, names no entry: the
+       entry is read by its position. */
+    | _ => None
+    };
+  let rec expose = (ty: Typ.t, v: Exp.t): Exp.t =>
+    switch (runtime) {
+    | Some((strip, write)) =>
+      let value = strip(v);
+      is_splice_ref_ty(ctx, ty) ? write(value) : descend(ty, value);
+    | None => descend(ty, v)
+    }
+  and descend = (ty, v: Exp.t) =>
+    switch (v.term) {
+    | Splice(_)
+    | Parens(_) when is_splice_ref_ty(ctx, ty) =>
+      /* Only a typed slot needs to search through grouping for an existing
+         editor. Scanning again at every ordinary parenthesis is quadratic. */
+      mk_ref(Option.value(splice_id(v), ~default=Exp.rep_id(v)), v)
+    /* A previously editable slot can become a container when Model
+       changes. Look through its old wrapper to locate the new slots. */
+    | Splice(inner) => {
+        ...v,
+        term: Splice(expose(ty, inner)),
+      }
+    | Parens(inner) => {
+        ...v,
+        term: Parens(expose(ty, inner)),
+      }
+    | Tuple(entries) =>
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+      | Prod(tys) when List.length(tys) == List.length(entries) =>
+        /* Resolve labels once, preserving the first match for malformed
+           products with duplicate labels. Positional fallback stays linear. */
+        let named = Hashtbl.create((module String));
+        let positions =
+          Array.of_list(
+            List.map(tys, ~f=entry =>
+              switch (entry) {
+              | Grammar.Labeled(_, l, t) =>
+                Option.iter(label_of(l), ~f=n =>
+                  ignore(Hashtbl.add(named, ~key=n, ~data=t))
+                );
+                t;
+              | Grammar.Unlabeled(t) => t
+              }
+            ),
+          );
+        let at = i => positions[i];
+        {
+          ...v,
+          term:
+            Tuple(
+              List.mapi(entries, ~f=(i, entry) =>
+                switch (entry) {
+                | Grammar.Labeled(ann, l, e) =>
+                  let t =
+                    Option.value(
+                      Option.bind(label_of(l), ~f=Hashtbl.find(named)),
+                      ~default=at(i),
+                    );
+                  Grammar.Labeled(ann, l, expose(t, e));
+                | Grammar.Unlabeled(e) =>
+                  Grammar.Unlabeled(expose(at(i), e))
+                }
+              ),
+            ),
+        };
+      /* Model's type there is not a product of this many entries, so it
+         says nothing of where the tuple's splices are: none are exposed. */
+      | _ => v
+      }
+    | ListLit((xs, t)) =>
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+      | List(elt) => {
+          ...v,
+          term: ListLit((List.map(xs, ~f=expose(elt)), t)),
+        }
+      /* Not a list type there: as for a tuple, nothing is exposed. */
+      | _ => v
+      }
+    | Ap(dir, { term: Constructor(name, _), _ } as c, payload) =>
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+      | Sum(variants) =>
+        switch (
+          List.find_map(variants, ~f=variant =>
+            switch (variant) {
+            | ConstructorMap.Variant(n, _, Some(t))
+                when String.equal(n, name) =>
+              Some(t)
+            | ConstructorMap.Variant(_)
+            | ConstructorMap.BadEntry(_) => None
+            }
+          )
+        ) {
+        | Some(t) => {
+            ...v,
+            term: Ap(dir, c, expose(t, payload)),
+          }
+        | None => v
+        }
+      /* Not a sum there: as for a tuple, nothing is exposed. */
+      | _ => v
+      }
+    /* Any other form carries no parts a model's type gives a SpliceRef
+       to: write_model (SpliceStore) writes refs back into only these
+       forms, so the two agree on where splices are. */
+    | _ => v
+    };
+  expose(model_t, arg);
+};
+
+/* The same product, list and constructor paths govern runtime writes,
+   the editor's eligible cells and the statics' splice expansion. */
+let write_splice_refs = (~ctx, ~model_t, ~strip, ~write, arg) =>
+  map_splices(
+    ~runtime=(strip, write),
+    ~ctx,
+    ~model_t,
+    ~mk_ref=(_, v) => v,
+    arg,
+  );
+
+let model_splice_ids = (~ctx, ~model_t, arg) => {
+  let ids = ref([]);
+  ignore(
+    map_splices(
+      ~ctx,
+      ~model_t,
+      ~mk_ref=
+        (id, v) => {
+          ids := [Id.to_string(id), ...ids^];
+          v;
+        },
+      arg,
+    ),
+  );
+  List.rev(ids^);
+};
+
+let expose_splice_refs = (~ctx, ~model_t, arg) =>
+  map_splices(
+    ~ctx,
+    ~model_t,
+    ~mk_ref=(id, code) => splice_ref(Id.to_string(id), code),
+    arg,
+  );
+
+/* Only a slot typed as the builtin SpliceRef can hold client code.
+   Check the surrounding data independently of the code in those slots. */
+let closed_model = (~elaborated=?, ~ctx, ~model_t, arg) => {
+  /* Client code may use outer bindings. Record only the typed slots,
+     then erase the same pieces in the elaboration before checking it.
+     At init and write-back there is only the returned value. */
+  let slots = ref(Id.Set.empty);
+  let written =
+    map_splices(
+      ~ctx,
+      ~model_t,
+      ~mk_ref=
+        (_, code) => {
+          slots := Id.Set.add(slots^, Exp.rep_id(code));
+          F.Exp.tuple([]);
+        },
+      arg,
+    );
+  let checked =
+    switch (elaborated) {
+    | None => written
+    | Some(e) when Id.Set.is_empty(slots^) => e
+    | Some(e) =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, part) =>
+            List.exists(IdTagged.ids(part), ~f=Id.Set.mem(slots^))
+              ? F.Exp.tuple([]) : continue(part),
+        e,
+      )
+    };
+  model_value(~written, ~elaborated=checked);
+};
 
 let runtime_model_value = value =>
   model_value(~written=value, ~elaborated=value);

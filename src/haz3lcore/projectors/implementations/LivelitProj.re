@@ -28,6 +28,7 @@ module Shape = {
        listed only so the match is exhaustive. */
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -137,13 +138,11 @@ module M: Projector = {
     | None => None
     };
 
-  let init = (any: Language.Any.t) =>
+  /* Leave the text intact until statics can identify the model slots.
+     A grouping parenthesis must not create an invisible editor. */
+  let init = (any: Language.Any.t, _: Base.segment) =>
     switch (any) {
-    | Exp(e) =>
-      switch (livelit_app(e)) {
-      | Some(_) => Some(None)
-      | None => None
-      }
+    | Exp(e) => Option.map(livelit_app(e), ~f=_ => (None, None))
     | Pat(_)
     | Typ(_)
     | Rul(_)
@@ -156,14 +155,95 @@ module M: Projector = {
     | Any () => None
     };
 
+  module F = IdTagged.FreshGrammar;
+
+  /* The value a splice's code has in the run: the latest sample of it, if
+     it is probed, or else its code run as a definition is, with the lets
+     it depends on (UserLivelitEval.splice_value). None if it has none. */
+  let splice_value = (info: info, id: string, code: Exp.t): option(Exp.t) =>
+    switch (Id.of_string(id)) {
+    | None => None
+    | Some(splice) =>
+      let sampled =
+        Option.bind(info.dynamics_at(splice), ~f=samples =>
+          List.max_elt(samples, ~compare=(a: Sample.t, b: Sample.t) =>
+            Int.compare(a.seq, b.seq)
+          )
+        );
+      switch (sampled) {
+      | Some(s) => Some(s.value)
+      | None =>
+        UserLivelitEval.splice_value(
+          ~statics_at=info.statics_at,
+          ~splice,
+          code,
+        )
+        |> Result.ok
+      };
+    };
+
+  /* A model whose refs hold their splices' values in the run, or holes, as
+     a view is given it. */
+  let with_splice_values = (info: info, model: Exp.t): Exp.t =>
+    SpliceStore.map_refs(
+      (id, code) =>
+        switch (splice_value(info, id, code)) {
+        | Some(value) => value
+        | None => F.Exp.empty_hole()
+        },
+      model,
+    );
+
+  /* How a view's splice commands are answered (Sec. 3.2.3). A ref holds the
+     value its splice had in the run, or a hole where it has none: editor
+     draws the splice in its sub-editor (HTML Splice, which HazelDOM draws
+     through the box's splice_view), result_view the value, and
+     eval_splice gives the value. */
+  let view_handlers: UserLivelitEval.view_handlers = {
+    let ctr = (name, arg) =>
+      F.Exp.ap(Operators.Forward, F.Exp.constructor(name, None), arg);
+    let none = F.Exp.constructor("None", None);
+    let value_of = r =>
+      switch (UserLivelitEval.of_splice_ref(r)) {
+      | Some((_, value)) =>
+        switch (DHExp.strip_value_wrappers(value).term) {
+        | EmptyHole => None
+        /* Only the empty hole signals that this run supplied no value.
+           Pass every other result through without interpreting it. */
+        | _ => Some(value)
+        }
+      | None => None
+      };
+    let is_ref = r => Option.is_some(UserLivelitEval.of_splice_ref(r));
+    let expects = name => Error(name ++ " expects a SpliceRef");
+    {
+      eval_splice: r =>
+        switch (is_ref(r), value_of(r)) {
+        | (false, _) => expects("eval_splice")
+        | (true, Some(v)) => Ok(ctr("Some", ctr("Val", v)))
+        | (true, None) => Ok(none)
+        },
+      editor: (r, _) =>
+        is_ref(r) ? Ok(ctr("Splice", r)) : expects("editor"),
+      result_view: (r, _) =>
+        switch (is_ref(r), value_of(r)) {
+        | (false, _) => expects("result_view")
+        | (true, Some(_)) => Ok(ctr("Some", ctr("SpliceResult", r)))
+        | (true, None) => Ok(none)
+        },
+    };
+  };
+
   /* A defined livelit's use (LivelitCtx.Defined): the definition's value,
      the model as the statics elaborated it (as its expansion is given it),
-     and the HTML view answers for that model (UserLivelitEval); or why the
-     use can't be drawn. */
+     and the HTML view answers for that model with its splices' values
+     (UserLivelitEval); or why the use can't be drawn. */
   let defined_drawing =
       (
         info: info,
         ~binder: Id.t,
+        ~ctx,
+        ~model_t,
         ~elab_term: Exp.t,
         def: option(Exp.t),
         model: Exp.t,
@@ -176,13 +256,25 @@ module M: Projector = {
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
     | Some(def) =>
-      switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
-      | Some(model_elab)
+      /* UserLivelit.expansion passes the entire elaborated model to
+         expand. For a single SpliceRef the source id belongs to the
+         code inside the generated reference, so looking up that id
+         would pass the code alone to view and update. */
+      switch (Exp.strip_wrappers(elab_term).term) {
+      | Ap(_, _, model_elab)
           when
-            !UserLivelit.model_value(~written=model, ~elaborated=model_elab) =>
+            !
+              UserLivelit.closed_model(
+                ~elaborated=model_elab,
+                ~ctx,
+                ~model_t,
+                model,
+              ) =>
         Error(Language.UserLivelit.closed_model_message)
-      | Some(model_elab) =>
-        let view = UserLivelitEval.view(~use=info.id);
+      | Ap(_, _, model_elab) =>
+        let view =
+          UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
+        let viewed = with_splice_values(info, model_elab);
         Result.bind(
           UserLivelitEval.definition(
             ~statics_at=info.statics_at,
@@ -190,12 +282,16 @@ module M: Projector = {
             def,
           ),
           ~f=value =>
-          Result.map(view(value, model_elab), ~f=html =>
+          Result.map(view(value, viewed), ~f=html =>
             (value, model_elab, html)
           )
         );
-      /* The statics elaborate every use's model in place. */
-      | None => Error("No elaborated model")
+      /* Only an application carries the argument of expand. Refuse
+         any other form instead of guessing which term is the model. */
+      | _ =>
+        Error(
+          "Expected the elaborated livelit expansion to be an application.",
+        )
       }
     };
 
@@ -234,7 +330,12 @@ module M: Projector = {
     };
   };
 
-  let placeholder = (failure, info): ProjectorCore.Shape.t => {
+  /* Says no rows for its splices, which its view draws where it puts
+     them. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
+  let placeholder = (failure, info, _): ProjectorCore.Shape.t => {
     /* Default size */
     let default = ProjectorCore.Shape.inline(32);
     switch (exp_info(info)) {
@@ -246,8 +347,24 @@ module M: Projector = {
         switch (Ctx.lookup_livelit(ctx, llname)) {
         | None => default
         | Some({ impl: LivelitCtx.Builtin(_), size, _ }) => size
-        | Some({ impl: LivelitCtx.Defined(def), id: binder, size, _ }) =>
-          switch (defined_drawing(info, ~binder, ~elab_term, def, model)) {
+        | Some({
+            impl: LivelitCtx.Defined(def),
+            model_t,
+            id: binder,
+            size,
+            _,
+          }) =>
+          switch (
+            defined_drawing(
+              info,
+              ~binder,
+              ~ctx,
+              ~model_t,
+              ~elab_term,
+              def,
+              model,
+            )
+          ) {
           | Ok(_) =>
             switch (failure) {
             | None => size
@@ -306,7 +423,19 @@ module M: Projector = {
     );
 
   let view =
-      ({ model: failure, info, parent, local, _ }: View.args(model, action))
+      (
+        {
+          model: failure,
+          info,
+          parent,
+          local,
+          view_seg,
+          splice_view,
+          splices,
+          _,
+        }:
+          View.args(model, action),
+      )
       : View.t =>
     switch (exp_info(info)) {
     | None => View.mk(Node.text("No livelit found"))
@@ -337,6 +466,36 @@ module M: Projector = {
           | None => refuse("The new model could not be converted to code.")
           };
         };
+        /* Writes a new model into the use as a term, which keeps the code of
+           each splice the use already has (SetTerm). */
+        let write_term = (new_model: Exp.t) =>
+          switch (info.utility.seg_to_term(info.syntax)) {
+          | Some(term) =>
+            Effect.Many([
+              local(None),
+              parent(SetTerm(replace_model_term(new_model, term), true)),
+            ])
+          | None => refuse("The model could not be read.")
+          };
+        /* A splice of this use, by the id its ref names: its sub-editor, or
+           the value it had, drawn as the projector draws a term. */
+        let editor_ids =
+          lazy(
+            List.fold(
+              splices, ~init=Maps.StringMap.empty, ~f=(ids, s: Base.splice) =>
+              Maps.StringMap.set(ids, ~key=Id.to_string(s.id), ~data=s.id)
+            )
+          );
+        let render_splice = (~allowed, id: string, value: option(Exp.t)) =>
+          switch (value) {
+          | Some(v) =>
+            let seg = info.utility.exp_to_seg(~inline=true, v);
+            Some(view_seg(Sort.Exp, seg));
+          | None when !Hash_set.mem(allowed, id) => None
+          | None =>
+            Maps.StringMap.find(Lazy.force(editor_ids), id)
+            |> Option.map(~f=splice_view)
+          };
         /* What the box draws, and its class: a built-in's name, which its
            CSS styles, but never a defined livelit's, as a name chosen in a
            program could be any class of the page. */
@@ -357,22 +516,60 @@ module M: Projector = {
                     /* on_payload has logged why. */
                     check_handler: _ => None,
                     no_msg: (_, err) => refuse(err),
+                    splice_view: HazelDOM.no_splices,
                   },
                   html,
                 ),
               ))
             };
-          | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
-            defined_drawing(info, ~binder, ~elab_term, def, model)
+          | Some({ impl: LivelitCtx.Defined(def), model_t, id: binder, _ }) =>
+            defined_drawing(
+              info,
+              ~binder,
+              ~ctx,
+              ~model_t,
+              ~elab_term,
+              def,
+              model,
+            )
             |> Result.map(~f=((value, model_elab, html)) => {
+                 /* The model an update answers, with the splices it makes
+                    or sets written into the use (SpliceStore). */
+                 let existing =
+                   UserLivelit.model_splice_ids(~ctx, ~model_t, model);
                  let inject = action =>
                    switch (
-                     Result.bind(
-                       UserLivelitEval.update(value, model_elab, action),
-                       ~f=writable,
+                     UserLivelitEval.update_effects(
+                       value,
+                       SpliceStore.blank_refs(model_elab),
+                       action,
                      )
                    ) {
-                   | Ok(new_model) => write(new_model)
+                   /* A use with no splices before or after is written as a
+                      built-in's is. */
+                   | Ok((new_model, [])) when List.is_empty(existing) =>
+                     switch (writable(new_model)) {
+                     | Ok(model) => write(model)
+                     | Error(err) => refuse(err)
+                     }
+                   | Ok((new_model, effects)) =>
+                     let written =
+                       SpliceStore.write_model(
+                         ~ctx,
+                         ~model_t,
+                         ~parse=info.utility.string_to_exp,
+                         ~effects,
+                         ~existing,
+                         new_model,
+                       );
+                     switch (written) {
+                     | Error(reason) => refuse(reason)
+                     | Ok(model)
+                         when UserLivelit.closed_model(~ctx, ~model_t, model) =>
+                       write_term(model)
+                     | Ok(_) =>
+                       refuse("The update did not return closed model data.")
+                     };
                    | Error(err) => refuse(err)
                    };
                  (
@@ -382,6 +579,11 @@ module M: Projector = {
                        HazelDOM.inject,
                        check_handler: _ => None,
                        no_msg: (_, err) => refuse(err),
+                       splice_view:
+                         render_splice(
+                           ~allowed=
+                             Hash_set.of_list((module String), existing),
+                         ),
                      },
                      html,
                    ),

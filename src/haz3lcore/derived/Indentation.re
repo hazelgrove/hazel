@@ -91,7 +91,10 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
         }),
         ...acc,
       ])
-    | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
+    | [
+        (Tile(_) | Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as p,
+        ...rest,
+      ] =>
       go([p, ...acc], rest)
     };
   go([], seg);
@@ -305,7 +308,8 @@ let rec go =
             };
           | Secondary(_)
           | Grout(_)
-          | Projector(_) => (level, map)
+          | Projector(_)
+          | Splice(_) => (level, map)
           | Tile(t) =>
             switch (target_id) {
             | Some(_) =>
@@ -457,7 +461,8 @@ let walk_columns =
       col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)
-    | Projector(_) => col := col^ + 1
+    | Projector(_)
+    | Splice(_) => col := col^ + 1
     | Tile(t) =>
       List.iteri(
         t.shards,
@@ -528,7 +533,8 @@ let set_comment_texts = (texts: Id.Map.t(string), seg: Segment.t): Segment.t =>
             }
           | Tile(_)
           | Grout(_)
-          | Projector(_) => p
+          | Projector(_)
+          | Splice(_) => p
           }
         ),
         seg,

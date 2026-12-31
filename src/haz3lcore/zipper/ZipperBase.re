@@ -120,8 +120,19 @@ module MapPiece = {
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
     | Tile(t) => Tile(of_tile(f, t))
+    /* A projector's syntax and a splice's content are pieces too: an update
+       reaches a projector in another projector's splice. */
+    | Projector(pr) =>
+      Projector({
+        ...pr,
+        syntax: of_segment(f, pr.syntax),
+      })
+    | Splice(s) =>
+      Splice({
+        ...s,
+        content: of_segment(f, s.content),
+      })
     | Grout(_)
-    | Projector(_)
     | Secondary(_) => piece
     };
   }
@@ -137,15 +148,24 @@ module MapPiece = {
     of_segment(f, snd(sibs)),
   );
 
-  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
+  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t =>
+    switch (ancestor) {
+    | Tile(a) =>
+      Tile({
+        ...a,
+        children: (
+          List.map(~f=of_segment(f), fst(a.children)),
+          List.map(~f=of_segment(f), snd(a.children)),
+        ),
+      })
+    | Projector(a) =>
+      Projector({
+        ...a,
+        before: of_segment(f, a.before),
+        after: of_segment(f, a.after),
+      })
+    | Splice(_) => ancestor
     };
-  };
 
   let of_generation =
       (f: updater, generation: Ancestors.generation): Ancestors.generation => (
@@ -230,15 +250,21 @@ module MapSegment = {
     of_segment(f, snd(sibs)),
   );
 
-  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
+  /* Tile frames only: as Segment.map_deep, this does not reach into a
+     projector's syntax or a splice's content, which are frames of their own. */
+  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t =>
+    switch (ancestor) {
+    | Tile(a) =>
+      Tile({
+        ...a,
+        children: (
+          List.map(~f=of_segment(f), fst(a.children)),
+          List.map(~f=of_segment(f), snd(a.children)),
+        ),
+      })
+    | Projector(_)
+    | Splice(_) => ancestor
     };
-  };
 
   let of_generation =
       (f: updater, generation: Ancestors.generation): Ancestors.generation => (

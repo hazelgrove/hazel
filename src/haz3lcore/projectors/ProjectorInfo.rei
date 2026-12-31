@@ -19,6 +19,7 @@ let mk_info:
   ) =>
   ProjectorBase.info;
 module ShapeMapSemantics: {
+  /* A projector's shape, the rows of its splices in it, and its error. */
   let from_semantics:
     (
       ~show_implicit_quantifiers: bool,
@@ -26,9 +27,16 @@ module ShapeMapSemantics: {
       Language.Statics.Map.t,
       Language.Dynamics.Map.t,
       ~elaborated: option(Language.Exp.t),
+      ProjectorBase.View.splice_size,
       Base.projector
     ) =>
-    (ProjectorCore.Shape.t, option(ProjectorBase.error));
+    (
+      ProjectorCore.Shape.t,
+      Language.Id.Map.t(int),
+      option(ProjectorBase.error),
+    );
+  /* Every projector's shape, innermost first; each splice's host projector
+     and row in it; and the projectors' errors. */
   let mk:
     (
       ~show_implicit_quantifiers: bool,
@@ -40,6 +48,7 @@ module ShapeMapSemantics: {
     ) =>
     (
       Language.Id.Map.t(ProjectorCore.Shape.t),
+      Language.Id.Map.t((Language.Id.t, int)),
       Language.Id.Map.t(ProjectorBase.error),
     );
 };

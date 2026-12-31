@@ -245,7 +245,8 @@ let rec misfits =
     };
     let within =
       switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
-      | (Parens(inner), _) => go(inner, ana)
+      | (Parens(inner), _)
+      | (Splice(inner), _) => go(inner, ana)
       /* A projector hides the parts of its type, so it is what holds them,
          but a label within it still has its own error. */
       | (Projector(_, inner), _) =>

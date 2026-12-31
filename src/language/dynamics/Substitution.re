@@ -29,11 +29,75 @@
 
 /* The names a renamed binder must not take, besides those the environment
  * lists: the ones free in the expression. */
-type avoid = list(Var.t);
+type avoid = {
+  names: list(Var.t),
+  /* Keep closures intact while substituting a livelit definition. */
+  keep_functions: bool,
+};
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+/* A closure's body that is a function, under parentheses and ascriptions. */
+let rec is_function = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Parens(inner)
+  | Asc(inner, _) => is_function(inner)
+  | Fun(_)
+  | TypFun(_)
+  | FixF(_) => true
+  /* Every other form is listed, so that a new function-like one must be
+     decided here. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Projector(_)
+  | Splice(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+
+let rec substitute = (~keep_functions, env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
+  go(
+    {
+      names: free,
+      keep_functions,
+    },
+    prepare(~keep_functions, env, free),
+    exp,
+  );
 }
 
 /* As [in_exp], on the items of a module: the items after a binding that
@@ -41,7 +105,14 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
 and in_mod_items =
     (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
   let free = Exp.free_vars(Module(items) |> Exp.fresh);
-  go_mod_items(free, prepare(env, free), items);
+  go_mod_items(
+    {
+      names: free,
+      keep_functions: false,
+    },
+    prepare(~keep_functions=false, env, free),
+    items,
+  );
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -53,12 +124,14 @@ and in_mod_items =
  * a name a binder in the expression shadows, so normalising it would be
  * wasted, and exponential again when such values shadow names in turn.
  * (`Exp.free_vars` can list a bound name as free, which only costs time.) */
-and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
+and prepare =
+    (~keep_functions, env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({ term: Var(x), _ }) when String.equal(x, y) => None
-      | Some(v) => Some((y, in_exp(Environment.empty, v)))
+      | Some(v) =>
+        Some((y, substitute(~keep_functions, Environment.empty, v)))
       | None => None
       }
     );
@@ -93,8 +166,17 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         /* A closure can be expanded at several places, as a value used twice
            is; each expansion gets its own ids, as a substituted variable's
            copy does, so binders stay distinct (#2493/F32) */
-        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+        | Closure(_, body) when avoid.keep_functions && is_function(body) => e
+        | FixF(_, _, Some(_)) when avoid.keep_functions => e
+        | Closure(env, e) =>
+          substitute(~keep_functions=avoid.keep_functions, env, e)
+          |> Exp.replace_all_ids
+        | FixF(p, e, Some(env)) =>
+          substitute(
+            ~keep_functions=avoid.keep_functions,
+            env,
+            FixF(p, e, None) |> rewrap,
+          )
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(avoid, env), t);
           let (env', p') = in_pat(avoid, env, env, p);
@@ -160,6 +242,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Filter(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Cons(_)
         | ListConcat(_)
         | UnOp(_)
@@ -185,7 +268,10 @@ and go_mod_items =
   /* Avoid every name bound by any item here so renaming one binder neither
      collides with a later binder in the same pattern (`let (x, x') = …`) nor
      forces an unrelated later item to rename. */
-  let avoid = List.concat_map(items, ~f=Mod.bound_names) @ avoid;
+  let avoid = {
+    ...avoid,
+    names: List.concat_map(items, ~f=Mod.bound_names) @ avoid.names,
+  };
   /* The names free in the values put into the items. */
   let captured =
     ref(
@@ -304,7 +390,7 @@ and in_pat =
       (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), p);
     } else {
       let rec fresh = x =>
-        listed(x) || List.mem(avoid, x, ~equal=String.equal)
+        listed(x) || List.mem(avoid.names, x, ~equal=String.equal)
           ? fresh(Var.next_name(x)) : x;
       let x' = fresh(Var.next_name(x));
       (
@@ -331,6 +417,9 @@ and in_pat =
   | Projector(data, p1) =>
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     (env', Projector(data, p1') |> Pat.fresh);
+  | Splice(p1) =>
+    let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
+    (env', Splice(p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
       List.fold_map(
@@ -377,3 +466,11 @@ and in_pat =
    of a signature's items, which name its members and bind nothing here. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(~f_exp=_ => go(avoid, env), typ);
+
+let in_exp = substitute(~keep_functions=false);
+
+/* As [in_exp], but a function's closure is left a closure. Substituting
+   its environment into it copies the code of every function it reaches,
+   once for each path there: a value holding functions defined after many
+   others, as a livelit's definition does, grows by as much. */
+let in_exp_keeping_functions = substitute(~keep_functions=true);

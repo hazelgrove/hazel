@@ -92,6 +92,399 @@ let assert_numeric_columns =
   | None => Alcotest.fail(msg ++ ": parse_table returned None")
   };
 
+/* --- Splice-cell tests --- */
+
+let parse_segment_exn = (s: string): Segment.t =>
+  switch (Parser.to_segment(s, ~root=Language.Sort.Exp)) {
+  | Some(seg) => seg
+  | None => Alcotest.fail("Failed to parse segment: " ++ s)
+  };
+
+let splice_of_segment_exn = (seg: Segment.t): Segment.t =>
+  switch (TableCore.splice_table_cells(seg)) {
+  | Some(spliced) => spliced
+  | None => Alcotest.fail("splice_table_cells declined")
+  };
+
+/* As text: splices printed as where their borders do not show */
+let seg_text = (seg: Segment.t): string =>
+  Printer.of_segment(
+    ~holes="?",
+    ~concave_holes="~",
+    Segment.close_splices(seg),
+  );
+
+let splice_texts = (seg: Segment.t): list(string) =>
+  Segment.direct_splices(seg)
+  |> List.map(~f=(s: Haz3lcore.Base.splice) => seg_text(s.content));
+
+/* Wrap the cells of the first list literal nested anywhere in the
+ * segment (test surrogate for projecting a table inside a program). */
+let rec splice_first_list = (seg: Segment.t): Segment.t =>
+  List.map(seg, ~f=(p: Haz3lcore.Base.piece) =>
+    switch (p) {
+    | Tile(t)
+        when List.equal(String.equal, Haz3lcore.Tile.label(t), ["[", "]"]) => (
+        switch (TableCore.splice_table_cells([p])) {
+        | Some([spliced]) => spliced
+        | _ => p
+        }: Haz3lcore.Base.piece
+      )
+    | Tile(t) =>
+      Tile({
+        ...t,
+        children: List.map(t.children, ~f=splice_first_list),
+      })
+    | p => p
+    }
+  );
+
+let splice_tests = [
+  test_case(
+    "scrolled rows share a clamp and tall cells restore full row offsets",
+    `Quick,
+    () => {
+      let syntax =
+        "["
+        ++ String.concat(~sep=", ", List.init(12, ~f=_ => "(a=1, b=2)"))
+        ++ "]"
+        |> parse_segment_exn
+        |> splice_of_segment_exn;
+      let exp =
+        switch (MakeTerm.for_projection(syntax)) {
+        | Some(Exp(e)) => e
+        /* Only a parsed expression can supply the table's cells. */
+        | _ => fail("expected a table expression")
+        };
+      let info: ProjectorBase.info = {
+        id: Util.Id.mk(),
+        syntax,
+        statics: None,
+        dynamics: None,
+        statics_at: _ => None,
+        dynamics_at: _ => None,
+        elaborated: Some(dhexp_of_uexp(exp)),
+        utility: ProjectorInfo.utility_shown,
+      };
+      let model = fst(TableProj.M.init(Exp(exp), []) |> Option.value_exn);
+      let cells = Segment.direct_splices(syntax);
+      check(int, "two cells per row", 24, List.length(cells));
+      let first = List.hd_exn(cells);
+      let last = List.last_exn(cells);
+      let measure = (id): Util.Size.t => {
+        width:
+          Util.Id.equal(first.id, id)
+            ? 12 : Util.Id.equal(last.id, id) ? 20 : 1,
+        height: 1,
+      };
+      check(
+        int,
+        "widest cells in different rows, plus margins, padding and frame",
+        12 + 20 + 2 * (2 + 3) + 4,
+        TableProj.M.placeholder(model, info, measure).horizontal,
+      );
+      let run = (height, expected) => {
+        let size = (id): Util.Size.t => {
+          width: 1,
+          height: Util.Id.equal(first.id, id) ? height : 1,
+        };
+        let rows = TableProj.M.splice_rows(model, info, size);
+        List.iteri(cells, ~f=(i, cell: Haz3lcore.Base.splice) =>
+          check(
+            int,
+            "cell offset",
+            expected(i / 2),
+            Util.Id.Map.find_exn(rows, cell.id),
+          )
+        );
+      };
+      run(1, row => min(9, row + 1));
+      run(3, row => row == 0 ? 1 : row + 3);
+      let detached =
+        TableProj.M.splice_rows(
+          model,
+          {
+            ...info,
+            syntax: [],
+          },
+          _ =>
+          fail("measured a detached cell")
+        );
+      check(
+        bool,
+        "only this frame owns editors",
+        true,
+        Util.Id.Map.is_empty(detached),
+      );
+    },
+  ),
+  test_case(
+    "a row that does not read as cells keeps the others' cells",
+    `Quick,
+    () => {
+      /* 3 is no row of cells, so the fallback keeps it as written. */
+      let seg = parse_segment_exn({|[(1, 2), 3]|});
+      let spliced = splice_of_segment_exn(seg);
+      Alcotest.(
+        check(
+          list(string),
+          "the first row's cells",
+          ["1", "2"],
+          List.take(splice_texts(spliced), 2),
+        )
+      );
+      Alcotest.(
+        check(
+          string,
+          "the text reads back as written",
+          seg_text(seg),
+          seg_text(spliced),
+        )
+      );
+    },
+  ),
+  test_case(
+    "splice_table_cells wraps each unlabeled cell value",
+    `Quick,
+    () => {
+      let seg = parse_segment_exn({|[("Alice", 12), ("Bob", 17)]|});
+      let spliced = splice_of_segment_exn(seg);
+      Alcotest.(
+        check(
+          list(string),
+          "one splice per cell",
+          [{|"Alice"|}, "12", {|"Bob"|}, "17"],
+          splice_texts(spliced),
+        )
+      );
+      Alcotest.(
+        check(
+          string,
+          "printed text unchanged (splices are transparent)",
+          seg_text(seg),
+          seg_text(spliced),
+        )
+      );
+    },
+  ),
+  test_case(
+    "splice_table_cells leaves label prefixes outside the splices",
+    `Quick,
+    () => {
+      let seg = parse_segment_exn({|[(name="Alice", age=12)]|});
+      let spliced = splice_of_segment_exn(seg);
+      Alcotest.(
+        check(
+          list(string),
+          "splices wrap only the values",
+          [{|"Alice"|}, "12"],
+          splice_texts(spliced),
+        )
+      );
+      /* The spliced syntax still parses as a labeled table, with each
+       * cell mapped to its splice. */
+      switch (MakeTerm.for_projection(spliced)) {
+      | Some(Exp(exp)) =>
+        switch (TableCore.parse_table(exp)) {
+        | Some((headers, [row])) =>
+          Alcotest.(
+            check(
+              list(option(string)),
+              "headers",
+              [Some("name"), Some("age")],
+              headers,
+            )
+          );
+          Alcotest.(
+            check(
+              int,
+              "each cell carries a splice",
+              2,
+              row
+              |> List.filter_map(~f=TableCore.first_splice_id)
+              |> List.length,
+            )
+          );
+        | _ => Alcotest.fail("spliced syntax no longer parses as a table")
+        }
+      | _ => Alcotest.fail("spliced syntax no longer parses as a term")
+      };
+    },
+  ),
+  test_case(
+    "splice_table_cells is idempotent",
+    `Quick,
+    () => {
+      let seg = parse_segment_exn({|[(name="Alice", age=12)]|});
+      let spliced = splice_of_segment_exn(seg);
+      let respliced = splice_of_segment_exn(spliced);
+      let ids = (seg: Segment.t) =>
+        Segment.direct_splices(seg)
+        |> List.map(~f=(s: Haz3lcore.Base.splice) => s.id);
+      Alcotest.(
+        check(
+          bool,
+          "re-running adds no splices and keeps ids",
+          true,
+          List.equal(Id.equal, ids(spliced), ids(respliced)),
+        )
+      );
+    },
+  ),
+  test_case(
+    "elaboration carries cell splices through auto-labeling",
+    `Quick,
+    () => {
+      let seg =
+        parse_segment_exn(
+          {|type Row = (name=String, age=Int) in
+            let t : [Row] = [("Alice", 12), ("Bob", 17)] in t|},
+        )
+        |> splice_first_list;
+      let exp =
+        switch (MakeTerm.for_projection(seg)) {
+        | Some(Exp(exp)) => exp
+        | _ => Alcotest.fail("program did not parse as an expression")
+        };
+      let elaborated = dhexp_of_uexp(exp);
+      let list_exp =
+        switch (find_list_lit(elaborated)) {
+        | Some(e) => e
+        | None => Alcotest.fail("no ListLit in elaborated program")
+        };
+      assert_table_shape(
+        "auto-labeled spliced table",
+        ["name", "age"],
+        2,
+        list_exp,
+      );
+      switch (TableCore.parse_table(list_exp)) {
+      | Some((_, rows)) =>
+        Alcotest.(
+          check(
+            int,
+            "every elaborated cell carries a splice id",
+            4,
+            rows
+            |> List.concat
+            |> List.filter_map(~f=TableCore.first_splice_id)
+            |> List.length,
+          )
+        )
+      | None => Alcotest.fail("parse_table failed on spliced elaboration")
+      };
+    },
+  ),
+  test_case(
+    "cell splices follow elaboration's label reordering",
+    `Quick,
+    () => {
+      let seg =
+        parse_segment_exn(
+          {|type Row = (name=String, score=Int) in
+            let t : [Row] = [(score=100, name="Alice")] in t|},
+        )
+        |> splice_first_list;
+      /* Splices in source order: 100 first, then "Alice". */
+      let by_content =
+        Segment.direct_splices(seg)
+        |> List.map(~f=(s: Haz3lcore.Base.splice) =>
+             (seg_text(s.content), s.id)
+           );
+      let exp =
+        switch (MakeTerm.for_projection(seg)) {
+        | Some(Exp(exp)) => exp
+        | _ => Alcotest.fail("program did not parse as an expression")
+        };
+      let elaborated = dhexp_of_uexp(exp);
+      let list_exp =
+        switch (find_list_lit(elaborated)) {
+        | Some(e) => e
+        | None => Alcotest.fail("no ListLit in elaborated program")
+        };
+      switch (TableCore.parse_table(list_exp)) {
+      | Some((headers, [row])) =>
+        let header_strs = List.filter_map(headers, ~f=Fn.id);
+        Alcotest.(
+          check(
+            list(string),
+            "headers reordered to type order",
+            ["name", "score"],
+            header_strs,
+          )
+        );
+        let cell_ids = List.map(row, ~f=TableCore.first_splice_id);
+        Alcotest.(
+          check(
+            list(option(string)),
+            "cells map to the splices of their (reordered) values",
+            [Some({|"Alice"|}), Some("100")],
+            List.map(cell_ids, ~f=id =>
+              Option.bind(id, ~f=id =>
+                by_content
+                |> List.find(~f=((_, sid)) => Id.equal(sid, id))
+                |> Option.map(~f=fst)
+              )
+            ),
+          )
+        );
+      | _ => Alcotest.fail("parse_table failed on spliced elaboration")
+      };
+    },
+  ),
+  test_case(
+    "cells survive a trip through text unchanged",
+    `Quick,
+    () => {
+      /* A splice prints `(...)` around content that would run into the
+       * code beside it; splicing the reparsed text must drop exactly
+       * those parentheses (and keep ones the content itself has, like
+       * `(z)`), so that copy/paste, Reparse and slide export don't add a
+       * pair per trip. From #2415 (2415/F17). */
+      let src = "[(a=x + 1, b=f(y), d=(z), e= -1, g=(1, 5))]";
+      let spliced = parse_segment_exn(src) |> splice_of_segment_exn;
+      let cells = ["x + 1", "f(y)", "(z)", "-1", "1, 5"];
+      Alcotest.(check(list(string), "cells", cells, splice_texts(spliced)));
+      let printed = seg_text(spliced);
+      let respliced = parse_segment_exn(printed) |> splice_of_segment_exn;
+      Alcotest.(
+        check(
+          list(string),
+          "cells after print and reparse",
+          cells,
+          splice_texts(respliced),
+        )
+      );
+      Alcotest.(
+        check(string, "printed again", printed, seg_text(respliced))
+      );
+    },
+  ),
+  test_case(
+    "padding inside a parenthesized cell value stays outside the cell",
+    `Quick,
+    () => {
+      /* `( 1, 5 )` and `(1, 5)` are the same cell: the whitespace (and
+       * any comment) just inside the parentheses goes beside the splice,
+       * as it does for an unparenthesized value. From #2415 (2415/F20). */
+      let src = "[(a=( 1, 5 ), b=(f(y), z #c# ))]";
+      let spliced = parse_segment_exn(src) |> splice_of_segment_exn;
+      let cells = ["1, 5", "f(y), z"];
+      Alcotest.(check(list(string), "cells", cells, splice_texts(spliced)));
+      let printed = seg_text(spliced);
+      let respliced = parse_segment_exn(printed) |> splice_of_segment_exn;
+      Alcotest.(
+        check(
+          list(string),
+          "cells after print and reparse",
+          cells,
+          splice_texts(respliced),
+        )
+      );
+    },
+  ),
+];
+
 let tests = (
   "TableCore.parse_table",
   [
@@ -275,12 +668,13 @@ let tests = (
           statics: None,
           dynamics: None,
           statics_at: _ => None,
+          dynamics_at: _ => None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };
         let table =
           TableProj.M.view({
-            model: TableProj.M.init(Exp(exp)) |> Option.value_exn,
+            model: fst(TableProj.M.init(Exp(exp), []) |> Option.value_exn),
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
@@ -293,6 +687,9 @@ let tests = (
                 _,
                 _,
               ) => Virtual_dom.Vdom.Node.none,
+            splice_view: _ => Virtual_dom.Vdom.Node.none,
+            splice_size: _ => Util.Size.zero,
+            splices: [],
             status: {
               kind: Table,
               sort: Exp,
@@ -331,11 +728,15 @@ let tests = (
           syntax: [],
           statics: None,
           statics_at: _ => None,
+          dynamics_at: _ => None,
           dynamics: None,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };
-        let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
+        let model =
+          TableProj.M.init(Exp(exp), [])
+          |> Option.map(~f=fst)
+          |> Option.value_exn;
         /* what is drawn as a label */
         let drawn = ref([]);
         let _ =
@@ -359,6 +760,9 @@ let tests = (
               };
               Virtual_dom.Vdom.Node.none;
             },
+            splice_view: _ => Virtual_dom.Vdom.Node.none,
+            splice_size: _ => Util.Size.zero,
+            splices: [],
             status: {
               kind: Table,
               sort: Exp,
@@ -382,7 +786,7 @@ let tests = (
           int,
           "reserved width",
           columns + 4,
-          TableProj.M.placeholder(model, info).horizontal,
+          TableProj.M.placeholder(model, info, _ => Util.Size.zero).horizontal,
         );
       },
     ),
@@ -446,5 +850,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ splice_tests,
 );

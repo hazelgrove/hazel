@@ -88,7 +88,8 @@ module Model: {
       ~editor_active: bool,
       ~elaborated: option(Language.Exp.t),
       ~error_ids: list(Util.Id.t),
-      ~warning_ids: list(Util.Id.t)
+      ~warning_ids: list(Util.Id.t),
+      ~frame: option(Util.Id.t)
     ) =>
     list(projector_data);
 };
@@ -104,12 +105,31 @@ let simple_code:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
+/* The editor action a projector's external action stands for. */
+let handle:
+  (
+    int,
+    Haz3lcore.ProjectorCore.Kind.t,
+    Haz3lcore.ProjectorBase.external_action
+  ) =>
+  Haz3lcore.Action.t;
+/* What draws a splice: a sub-editor, from CodeEditable. */
+type render_splice = Haz3lcore.Base.splice => Util.WebUtil.Node.t;
+/* A splice drawn as its code. */
+let static_splice:
+  (
+    ~core_settings: Language.CoreSettings.t,
+    ~font_metrics: FontMetrics.t,
+    Haz3lcore.Base.splice
+  ) =>
+  Util.WebUtil.Node.t;
 let mk_view:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~render_splice: render_splice=?,
     Model.projector_data,
     list(Util.Id.t)
   ) =>
@@ -120,6 +140,7 @@ let split_views:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~render_splice: render_splice=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -133,6 +154,7 @@ let all:
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
     ~visible: visible_rows=?,
+    ~render_splice: render_splice=?,
     list(Model.projector_data),
     list(Util.Id.t)
   ) =>

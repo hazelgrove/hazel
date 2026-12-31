@@ -72,6 +72,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Asc(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Module(_)
     | ModuleExp(_) => false
     }
@@ -117,6 +118,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Module(_)
   | ModuleExp(_) => false
   };
@@ -126,6 +128,7 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   switch (p.term) {
   | Asc(p, t) => pat_annotations(p) @ [t]
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => pat_annotations(p)
   | Tuple(entries) =>
     List.concat_map(entries, ~f=entry =>
@@ -205,6 +208,7 @@ let rec annotated = (p: Pat.t): annotated =>
   | Var(_)
   | Wild => MPat.names_module(p) ? Never : Not
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
@@ -230,6 +234,7 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   switch (e.term) {
   | Fun(p, body, _, _) => Some((p, body))
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => fun_of(e)
   | Invalid(_)
   | EmptyHole
@@ -284,6 +289,7 @@ let rec fun_signature = (p: Pat.t, body: Exp.t): list(Typ.t) =>
 and returned = (body: Exp.t): list(Typ.t) =>
   switch (body.term) {
   | Parens(b)
+  | Splice(b)
   | Projector(_, b) => returned(b)
   | Fun(p, b, _, _) => fun_signature(p, b)
   | Asc(_, t) => [t]
@@ -380,6 +386,10 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
       ...p,
       term: Projector(pr, quantify_annotation(variables, q)),
     }
+  | Splice(q) => {
+      ...p,
+      term: Splice(quantify_annotation(variables, q)),
+    }
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -449,6 +459,7 @@ let rec written_type = (p: Pat.t): Typ.t =>
   switch (p.term) {
   | Asc(_, t) => t
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => written_type(p)
   | Tuple(entries) =>
     Prod(List.map(entries, ~f=TupleEntry.map(written_type))) |> Typ.temp
@@ -619,6 +630,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Match(_)
     | TupleExtension(_)
     | Parens(_)
+    | Splice(_)
     | Projector(_) => ignore(continue(e): Exp.t)
     };
     e;
@@ -663,6 +675,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ProofOf(_)
     | ProdProjection(_)
     | TypeMember(_)
@@ -741,6 +754,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Filter(Filter({ pat, _ }), _) => Inside([Exp(pat)])
   | Filter(Residue(_), _)
   | Parens(_)
+  | Splice(_)
   | Projector(_) => Inside([])
   /* the `typfun` itself */
   | TypFun(_) => Inside([])
@@ -889,6 +903,7 @@ let example_instantiation =
         e ++ "." ++ Token.quote_label_when_necessary(label)
       )
     | Parens(e)
+    | Splice(e)
     | Projector(_, e) => path(e)
     /* No name, and can be too long to repeat. */
     | Dot(_)
@@ -1145,6 +1160,7 @@ let wrap_exp =
 let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   switch (ty.term) {
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => split_implicit_poly(t)
   | Poly(tp, body) when is_implicit_tpat(tp) => Some((tp, body))
   | Poly(_)
@@ -1255,6 +1271,7 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Module(_)
   | ModuleExp(_) => None
   };
@@ -1314,6 +1331,7 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Module(_)
   | ModuleExp(_) => continue(e)
   }

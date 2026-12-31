@@ -212,22 +212,27 @@ let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
 let print =
   Printer.of_segment(
     ~holes="", ~concave_holes="", ~refractors=[], ~projector_to_segment=pr =>
-    Piece.unparenthesize(pr.syntax)
+    pr.syntax
   );
 
 /* How many characters of the text are left of the caret. */
 let offset = (z: Zipper.t): int => {
   let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
-    pre
-    @ [
-      Piece.Tile({
-        id: a.id,
-        form: a.form,
-        sort: a.sort,
-        shards: fst(a.shards),
-        children: fst(a.children),
-      }),
-    ];
+    switch (a) {
+    | Tile(a) =>
+      pre
+      @ [
+        Piece.Tile({
+          id: a.id,
+          form: a.form,
+          sort: a.sort,
+          shards: fst(a.shards),
+          children: fst(a.children),
+        }),
+      ]
+    | Projector(a) => pre @ a.before
+    | Splice(_) => pre
+    };
   let whole =
     List.map(~f=left_of, z.relatives.ancestors)
     @ [fst(z.relatives.siblings)]
@@ -247,7 +252,7 @@ let rec move_to = (~tries=1000, target, z) => {
   let after_hole =
     switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
     | (Outer, Some(Grout(g))) => g.spaces == 0
-    | (Outer, Some(Tile(_) | Secondary(_) | Projector(_)) | None)
+    | (Outer, Some(Tile(_) | Secondary(_) | Projector(_) | Splice(_)) | None)
     | (Inner(_), _) => false
     };
   if (tries == 0) {
@@ -391,6 +396,7 @@ let canonical_ids = (seg: Segment.t): Segment.t => {
         ...w,
         id: canonical(w.id),
       })
+    | Splice(_)
     | Projector(_) => p
     };
   go(seg);
@@ -413,6 +419,7 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
          ]
        | Tile(_)
        | Secondary(_)
+       | Splice(_)
        | Projector(_) => [p]
        }
      )
@@ -429,6 +436,7 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
              })
            | Grout(_)
            | Secondary(_)
+           | Splice(_)
            | Projector(_) => p
            }
          );
@@ -455,6 +463,7 @@ let rec readings =
       |> List.concat
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => []
     }
   );
@@ -1386,6 +1395,7 @@ let fold_and = (text, z, then_): option((string, Zipper.t)) => {
         p => {
           switch (p) {
           | Projector(pr) => found := [pr, ...found^]
+          | Splice(_)
           | Tile(_)
           | Grout(_)
           | Secondary(_) => ()
@@ -1402,7 +1412,7 @@ let fold_and = (text, z, then_): option((string, Zipper.t)) => {
   let at = side => Move.jump_to_side_of_id(side, z, pr.id);
   let* start = at(Left);
   let from = offset(start);
-  let until = from + String.length(print(Piece.unparenthesize(pr.syntax)));
+  let until = from + String.length(print(pr.syntax));
   let+ (z, action, texts) =
     switch (then_) {
     | Unfold =>
@@ -1535,6 +1545,7 @@ let rec tokens_in = (seg: Segment.t): list(string) =>
       )
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => []
     }
   );
@@ -1566,6 +1577,7 @@ let takes_delimiter = (text, from, until): bool => {
         )
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => (start + String.length(print([p])), found)
       }
     );
@@ -2185,6 +2197,7 @@ let kept = {
       ~f=
         fun
         | Piece.Projector(_) => true
+        | Splice(_)
         | Tile(_)
         | Grout(_)
         | Secondary(_) => false,
@@ -2480,6 +2493,7 @@ let projected =
           ~f=
             fun
             | Piece.Projector(_) => true
+            | Splice(_)
             | Tile(_)
             | Grout(_)
             | Secondary(_) => false,
@@ -2541,6 +2555,7 @@ let subtracts_in_a_derivation = text =>
             @ List.concat_map(t.children, ~f=sorts)
           | Grout(_)
           | Secondary(_)
+          | Splice(_)
           | Projector(_) => []
           }
         );

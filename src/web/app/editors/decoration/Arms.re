@@ -463,7 +463,8 @@ let completion_clip =
 
 let term_range = (~syntax: CachedSyntax.t, p: Piece.t) => {
   switch (p) {
-  | Secondary(_) => None
+  | Secondary(_)
+  | Splice(_) => None
   | Grout(_)
   | Projector(_)
   | Tile(_) =>
@@ -617,7 +618,8 @@ module Indicated = {
       : list(Node.t) => {
     switch (p) {
     | Grout(_)
-    | Secondary(_) => []
+    | Secondary(_)
+    | Splice(_) => []
     | Projector(p) =>
       switch (Measured.find_pr_opt(p, syntax.measured)) {
       | Some(measurement) => [
@@ -628,7 +630,12 @@ module Indicated = {
               tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
             },
             [
-              p.syntax |> Piece.sort |> fst |> Sort.to_string,
+              (
+                try(Segment.sort_of(Segment.skel(p.syntax), p.syntax)) {
+                | _ => Sort.Any
+                }
+              )
+              |> Sort.to_string,
               "caret",
               "indicated",
             ],
@@ -759,6 +766,7 @@ module Refractors = {
             apply_clip(completion_clip(~syntax, ~completion, rt), last)
           | Grout(_)
           | Projector(_)
+          | Splice(_)
           | Secondary(_) => last
           };
         let range = (first, last);
@@ -783,12 +791,19 @@ module Refractors = {
       (
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor. A refractor's arms are drawn in the frame that
+           places its term. */
+        ~frame: option(Id.t),
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       )
-      : list(Node.t) =>
+      : list(Node.t) => {
+    let in_frame = ((id, _)) =>
+      CachedSyntax.frame_owns_id(frame, id, syntax);
     (
       z.refractors.manuals
+      |> List.filter(~f=in_frame)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -803,6 +818,7 @@ module Refractors = {
     @ (
       z.refractors.multis.ephemerals
       |> Id.Map.to_alist
+      |> List.filter(~f=in_frame)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -830,13 +846,18 @@ module Refractors = {
            )
          )
     );
+  };
 
   let all =
       (
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~frame: option(Id.t)=None,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       ) =>
-    div_c("refractors", of_zipper(~font_metrics, ~syntax, ~completion, z));
+    div_c(
+      "refractors",
+      of_zipper(~font_metrics, ~syntax, ~frame, ~completion, z),
+    );
 };

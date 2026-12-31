@@ -113,6 +113,17 @@ let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
+/* A term printed as a projector's syntax; with [~preserve_splices], each
+   splice in it that [original_syntax] has by id is the one there. */
+let any_to_projector_segment:
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~original_syntax: Segment.t,
+    ~preserve_splices: bool,
+    Language.Any.t
+  ) =>
+  Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
 /* How often a type was searched for the operators open at its end: the work of

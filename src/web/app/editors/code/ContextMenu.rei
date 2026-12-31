@@ -23,6 +23,8 @@ module WithContext: {
     (
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.TermBase.exp_t,
+      ~syntax: Haz3lcore.CachedSyntax.t,
+      ~dynamics: Language.Dynamics.Map.t,
       ~zipper: Haz3lcore.ZipperBase.t,
       ~dispatch_menu: Model.action => Ui_effect.t(unit),
       ~dispatch_action: command => Ui_effect.t(unit),
@@ -41,6 +43,7 @@ let view:
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     ~elaborated: Language.TermBase.exp_t,
+    ~dynamics: Language.Dynamics.Map.t,
     ~font_metrics: FontMetrics.t,
     ~model: Util.Menu.t,
     Haz3lcore.ZipperBase.t

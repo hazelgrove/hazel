@@ -25,10 +25,13 @@ let rec find_in_let =
         (name: string, upat: Pat.t, def: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   switch (upat.term, def.term) {
   | (Parens(up), Parens(ue))
+  | (Splice(up), Splice(ue))
   | (Projector(_, up), Projector(_, ue)) => find_in_let(name, up, ue, l)
   | (Parens(up), _)
+  | (Splice(up), _)
   | (Projector(_, up), _) => find_in_let(name, up, def, l)
   | (_, Parens(ue))
+  | (_, Splice(ue))
   | (_, Projector(_, ue)) => find_in_let(name, upat, ue, l)
   | (Asc(up, _), _) => find_in_let(name, up, def, l)
   | (Var(x), Fun(_)) => String.equal(x, name) ? [def, ...l] : l
@@ -92,6 +95,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | TypAp(u1, _)
   | Dot(u1, _)
   | Parens(u1)
+  | Splice(u1)
   | Projector(_, u1)
   | Asc(u1, _)
   | UnOp(_, u1)
@@ -179,6 +183,7 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
       var_mention_upat(name, TupleEntry.value(entry))
     )
   | Parens(up)
+  | Splice(up)
   | Projector(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
@@ -252,6 +257,7 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | HintedTest(u, _)
   | Dot(u, _)
   | Parens(u)
+  | Splice(u)
   | Projector(_, u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
@@ -349,6 +355,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | HintedTest(u, _)
   | Dot(u, _)
   | Parens(u)
+  | Splice(u)
   | Projector(_, u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
@@ -483,6 +490,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | TypFun(_, u, _)
   | TypAp(u, _)
   | Parens(u)
+  | Splice(u)
   | Projector(_, u) => tail_check(name, u)
   | Dot(u, _)
   | UnOp(_, u) => !var_mention(name, u)

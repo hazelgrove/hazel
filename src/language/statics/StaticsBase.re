@@ -837,6 +837,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               Label(_) |
               Parens(_) |
               Projector(_) |
+              Splice(_) |
               Rec(_) |
               Poly(_) |
               TypAbs(_) |
@@ -869,7 +870,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
    place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   switch (p.term, MatchedTyp.head(ctx, ty).term) {
-  | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) =>
+    binder_typ(ctx, m, ty, p)
   | (Asc(_), _) =>
     switch (Map.lookup_pat(Pat.rep_id(p), m)) {
     | Some({ syn_ty, _ }) => syn_ty
@@ -1003,6 +1005,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let rec list_parts = (p: Pat.t): (list(Pat.t), option(Pat.t)) =>
     switch (p.term) {
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => list_parts(p)
     | ListLit(ps) => (ps, None)
     | Cons(hd, tl) =>
@@ -1038,7 +1041,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
   switch (p.term, ana_head.term) {
-  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) => go(ana, p)
   | (Asc(_), _) =>
     switch (info(p)) {
     /* Where the written type fits what its place expects, it is not what
@@ -1102,6 +1105,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       Label(_) |
       Parens(_) |
       Projector(_) |
+      Splice(_) |
       Rec(_) |
       Poly(_) |
       TypAbs(_) |
@@ -1581,6 +1585,7 @@ let rec ascribe_parts =
       switch (term) {
       | Parens(d) => Parens(cast(d, t)) |> rewrap
       | Projector(data, d) => Projector(data, cast(d, t)) |> rewrap
+      | Splice(d) => Splice(cast(d, t)) |> rewrap
       | Tuple(es) =>
         switch (entries(t), Lazy.force(of_entries)) {
         | (Some(ts), Some((tys, casts)))
@@ -1673,7 +1678,7 @@ let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
   switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
   | (_, Unknown(_)) => true
   | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
-  | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) => casts_to(ctx, p, ty)
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     List.for_all2_exn(ps, tys, ~f=(p, ty) =>
       casts_to(ctx, TupleEntry.value(p), TupleEntry.value(ty))
@@ -1777,6 +1782,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Parens(inner) => Parens(without_inserted_ascription(inner)) |> rewrap
     | Projector(data, inner) =>
       Projector(data, without_inserted_ascription(inner)) |> rewrap
+    | Splice(inner) => Splice(without_inserted_ascription(inner)) |> rewrap
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)

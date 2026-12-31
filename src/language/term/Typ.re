@@ -164,6 +164,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
@@ -193,7 +194,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
-let cls_of_term: Grammar.typ_term('a) => cls =
+let rec cls_of_term: type a. Grammar.typ_term(a) => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
   | Unknown(Hole(EmptyHole)) => EmptyHole
@@ -209,6 +210,8 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Label(_) => Label
   | Parens(_) => Parens
   | Projector(_) => Projector
+  /* Splices are transparent, as in Exp.cls_of_term. */
+  | Splice(t) => cls_of_term(t.term)
   | Sum(_) => Sum
   | Rec(_) => Rec
   | Poly(_) => Poly
@@ -258,6 +261,7 @@ let show_cls: cls => string =
 let rec is_arrow = (~under_polys=false, typ: t) => {
   switch (typ.term) {
   | Parens(typ)
+  | Splice(typ)
   | Projector(_, typ) => is_arrow(~under_polys, typ)
   | Arrow(_) => true
   | Poly(_, typ) => under_polys && is_arrow(~under_polys, typ)
@@ -303,6 +307,7 @@ let is_sig = (typ: t): bool =>
   | TypTuple(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Arrow(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -369,6 +374,7 @@ let meet_type_provenance =
 let rec strip_wrappers = (ty: t): t =>
   switch (term_of(ty)) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => strip_wrappers(ty)
   | Unknown(_)
   | Atom(_)
@@ -418,6 +424,7 @@ let rec path_root = (left: t): option(path_root) => {
     })
   | Parens(inner) => within(inner, ty => Parens(ty))
   | Projector(data, inner) => within(inner, ty => Projector(data, ty))
+  | Splice(inner) => within(inner, ty => Splice(ty))
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -498,6 +505,7 @@ let tuple_type = (ty: t): tuple_type =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -577,6 +585,7 @@ let info_ids = (ty: t): list(Id.t) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -785,6 +794,7 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
                   | Var(_)
                   | Parens(_)
                   | Projector(_)
+                  | Splice(_)
                   | List(_)
                   | Arrow(_)
                   | Sum(_)
@@ -885,6 +895,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
+      | Splice(ty) => Splice(go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | ProofOf(e) => ProofOf(e) |> rewrap
@@ -976,6 +987,7 @@ let to_member_refs =
     switch (term_of(ty)) {
     | Var(x) => Some((x, labels))
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty) => path_of(~labels, ty)
     | ProdProjection(ty, { term: Label(label), _ }) =>
       path_of(~labels=[label, ...labels], ty)
@@ -1036,6 +1048,7 @@ let to_member_refs =
                 | Parens(_)
                 | List(_)
                 | Projector(_)
+                | Splice(_)
                 | Arrow(_)
                 | Prod(_)
                 | Rec(_)
@@ -1064,6 +1077,7 @@ type members_seen =
 let rec members_seen = (ty: t): members_seen =>
   switch (term_of(ty)) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => members_seen(ty)
   | Sig(s) => Signature(s)
   | Unknown(_)
@@ -1230,6 +1244,7 @@ let forget_tokens = (ty: t): t =>
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | TypAbs(_)
@@ -1254,6 +1269,7 @@ let forget_projectors = (ty: t): t =>
       TypWalk.once((continue, ty: t) => {
         let ty = continue(ty);
         switch (term_of(ty)) {
+        | Splice(inner)
         | Projector(_, inner) => inner
         /* Any other form stays. */
         | _ => ty
@@ -1700,6 +1716,7 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | TypFun(_)
   | BuiltinFun(_) => true
   | Parens(def)
+  | Splice(def)
   | Projector(_, def)
   | Asc(def, _) => may_be_recursive(def)
   | Tuple([_, ..._] as entries) =>
@@ -1782,6 +1799,7 @@ let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
 let rec is_syn = (ty: t): bool =>
   switch (ty |> term_of) {
   | Parens(x)
+  | Splice(x)
   | Projector(_, x) => is_syn(x)
   | Unknown(SynSwitch) => true
   | Unknown(_)
@@ -1959,6 +1977,9 @@ let map_types_in_exp =
       | Projector(data, inner) =>
         let (ctx, inner) = pat(ctx, inner);
         (ctx, Projector(data, inner));
+      | Splice(inner) =>
+        let (ctx, inner) = pat(ctx, inner);
+        (ctx, Splice(inner));
       | Constructor(_)
       | MultiHole(_) =>
         let p =
@@ -2036,6 +2057,7 @@ let map_types_in_exp =
 let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
   switch (term_of(ty)) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => leads_on(~is_value, ctx, ty)
   /* An alias is defined by older ones, so this ends. */
   | Var(x) =>
@@ -2164,6 +2186,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
         | Prod(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | ProdExtension(_)
         | TypParamAp(_)
         | TypTuple(_) => continue(ty)
@@ -2403,6 +2426,7 @@ let members_as_vars =
                   | Var(_)
                   | Parens(_)
                   | Projector(_)
+                  | Splice(_)
                   | List(_)
                   | Arrow(_)
                   | Sum(_)
@@ -2527,6 +2551,7 @@ let show_vars_in_applied =
     | Poly(tp, body)
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty) => occurrences(~as_root, ctx, ty)
     | ProdProjection(ty, _) => occurrences(~as_root=true, ctx, ty)
     | List(ty) => occurrences(ctx, ty)
@@ -2783,6 +2808,7 @@ let var_of = (ty: t): option(TyVar.t) =>
   | TypTuple(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | List(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -2834,6 +2860,7 @@ let rec past_ctrs =
       | TypTuple(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | List(_)
       | ProdProjection(_)
       | ProdExtension(_)
@@ -2956,6 +2983,7 @@ let written_apart_by =
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | List(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -3121,6 +3149,7 @@ let written_apart =
 let rec beta = (fn: t, arg: t): option(t) =>
   switch (term_of(fn)) {
   | Parens(fn)
+  | Splice(fn)
   | Projector(_, fn) => beta(fn, arg)
   | Unknown(_) => Some(fn)
   | TypAbs(p, body) when !TypDeferral.has_deferral(arg) =>
@@ -3162,6 +3191,7 @@ let rec headed_by_abs = (ty: t): bool =>
   switch (term_of(ty)) {
   | TypAbs(_) => true
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty)
   | TypParamAp(ty, _) => headed_by_abs(ty)
   | Unknown(_)
@@ -3236,6 +3266,7 @@ let rec apply_written_abs = (ty: t): t =>
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | TypAbs(_)
@@ -3271,6 +3302,7 @@ let is_arg_bundle = (ty: t): bool =>
   | Var(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | List(_)
   | ProdProjection(_)
   | Rec(_)
@@ -3424,6 +3456,7 @@ let head_and_args = (ty: t): (t, list(t)) => {
     switch (term_of(ty)) {
     | TypParamAp(fn, arg) => go(fn, [arg, ...args])
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty) => go(ty, args)
     | Unknown(_)
     | Atom(_)
@@ -3631,6 +3664,7 @@ let may_project: t => bool =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | TypAbs(_)
@@ -3716,6 +3750,7 @@ let rec weak_head_normalize =
      as builtins and tests do, and types nested past the cap. */
   | _ when rec_counter > 1000 => ty
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => go(t)
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
@@ -3758,6 +3793,7 @@ let rec weak_head_normalize =
       | Label(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Rec(_)
       | Poly(_)
       | ProofOf(_)
@@ -3897,6 +3933,7 @@ and projected_from =
   let from = projected_from(~rec_counter, ~apply, ~on_variable, ~forms?, ctx);
   switch (term_of(left)) {
   | Parens(left)
+  | Splice(left)
   | Projector(_, left) => from(left)
   | Var(x) =>
     switch (Ctx.newest_tvar_or_var(ctx, x)) {
@@ -4121,6 +4158,7 @@ and normalize =
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | ProofOf(_)
   | TypeMember(_) =>
     normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
@@ -4182,6 +4220,7 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -4267,6 +4306,7 @@ and normalize_term =
   | Label(_)
   | TypeMember(_) => ty
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => normalize(ctx, t)
   | List(t) => List(normalize(ctx, t)) |> rewrap
   | TypParamAp(t1, t2) =>
@@ -4442,6 +4482,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
           | Label(_)
           | Parens(_)
           | Projector(_)
+          | Splice(_)
           | TypTuple(_)
           | ProofOf(_)
           | TypeMember(_)
@@ -4496,6 +4537,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
       }
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -4661,6 +4703,7 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   switch (term_of(ty)) {
   | Var(root) => Some(root)
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty)
   | TypParamAp(ty, _)
   | ProdProjection(ty, _) => long_path_root(ty)
@@ -4756,6 +4799,7 @@ let leave_scope =
               | Label(_)
               | Parens(_)
               | Projector(_)
+              | Splice(_)
               | Rec(_)
               | Poly(_)
               | TypAbs(_)
@@ -4869,6 +4913,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     let visit = go(~depth=depth + 1, ~seen, ~known, ~visits, ~resting, ctx);
     switch (term_of(ty)) {
     | Parens(t)
+    | Splice(t)
     | Projector(_, t)
     | List(t) => visit(t)
     | Arrow(_)
@@ -4943,6 +4988,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | Label(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Rec(_)
       | Poly(_)
       | ProofOf(_)
@@ -5376,6 +5422,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         vars: without(vars, TPat.tyvars_of(tp)),
       };
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty) => here(ty)
     /* The entry named of a tuple written out is all that is used of it. */
     | ProdProjection(tuple, { term: Label(label), _ })
@@ -5409,6 +5456,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | TypAbs(_)
@@ -5615,6 +5663,7 @@ let with_unknown =
     | ProdProjection(_)
     | ProdExtension(_)
     | Parens(_)
+    | Splice(_)
     | Projector(_) => lazy(is_hole(ctx, ty))
     | Atom(_)
     | DrvQuoteTy(_)
@@ -6544,6 +6593,7 @@ and meet_terms =
     | Var(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ProdProjection(_)
     | ProdExtension(_) => reduce_head(ctx, ty)
     | Unknown(_)
@@ -6569,6 +6619,7 @@ and meet_terms =
   let rec unwrapped = ty =>
     switch (term_of(ty)) {
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty) => unwrapped(ty)
     /* Any other form says something of its own. */
     | _ => ty
@@ -6719,8 +6770,8 @@ and meet_terms =
   let rec answer = () =>
     switch (term_of(ty1), term_of(ty2)) {
     | _ when growing > 0 && work^ <= 0 => give_up()
-    | (Parens(_) | Projector(_), _)
-    | (_, Parens(_) | Projector(_)) =>
+    | (Parens(_) | Projector(_) | Splice(_), _)
+    | (_, Parens(_) | Projector(_) | Splice(_)) =>
       meet(ctx, unwrapped(ty1), unwrapped(ty2))
     /* Identical types are their own meet, whatever their form. Where they have a
        `?`, how it came about is looked at one by one. */
@@ -6749,13 +6800,15 @@ and meet_terms =
     switch (term_of(ty1), term_of(ty2)) {
     | (
         Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
-        ProdExtension(_),
+        ProdExtension(_) |
+        Splice(_),
         _,
       )
     | (
         _,
         Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
-        ProdExtension(_),
+        ProdExtension(_) |
+        Splice(_),
       ) =>
       /* None of these is a head to be compared. */
       None
@@ -7010,6 +7063,7 @@ and match_within = (~filled, t1, t2) => {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
   | (Projector(data, t1), _) =>
     Projector(data, match_synswitch(t1, t2)) |> rewrap1
+  | (Splice(t1), _) => Splice(match_synswitch(t1, t2)) |> rewrap1
   | (Unknown(SynSwitch), _) => t2
   // These cases can't have a synswitch inside
   | (Unknown(_), _)
@@ -7145,6 +7199,7 @@ let is_own_head = (ty: t): bool =>
   | Prod(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | TypParamAp(_)
   | TypTuple(_)
@@ -7191,6 +7246,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | TypAbs(_)
@@ -7212,6 +7268,7 @@ let is_syn_switch = (ty: t): bool =>
   | Unknown(Hole(_) | Internal)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Deferral
@@ -7236,6 +7293,7 @@ let is_syn_switch = (ty: t): bool =>
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
   | Parens(x)
+  | Splice(x)
   | Projector(_, x) => is_syn_plus(x)
   | Unknown(SynSwitch) => true
   | Arrow(t1, t2) => is_syn(t1) && is_syn_plus(t2)
@@ -7266,6 +7324,7 @@ let rec is_arrow_like = (ty: t): bool =>
   | Arrow(_, _) => true
   | Poly(_, t) => is_arrow_like(t)
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => is_arrow_like(t)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -7307,6 +7366,7 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -7337,6 +7397,7 @@ let entry_of_arg = (ty: t): TupleEntry.t(t) =>
 let rec needs_parens = (ty: t): bool =>
   switch (term_of(ty)) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => needs_parens(ty)
   | Unknown(_)
   | Atom(_)
@@ -7382,6 +7443,7 @@ let rec pretty_print_tvar = (tv: TPat.t): string =>
 let rec print_written = (ty: t): string =>
   switch (term_of(ty)) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => print_written(ty)
   | Unknown(_) => "?"
   | Atom(Int) => "Int"
@@ -7488,6 +7550,7 @@ and paren_pretty_print = typ =>
 and print_head = (ty: t): string =>
   switch (term_of(ty)) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => print_head(ty)
   | TypParamAp(_)
   | ProdProjection(_)
@@ -7642,6 +7705,7 @@ let rec diff =
     | ProdExtension(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Prod(_)
     | Sum(_) => !List.is_empty(parts(ty))
     };
@@ -7650,6 +7714,8 @@ let rec diff =
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
   | (Projector(_, t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
+  | (_, Splice(t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
+  | (Splice(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   /* Parens carry no meaning of their own, so they take the verdict of the
      node they wrap: marked when that node is itself replaced, unmarked when
      it merely contains something that changed. `(Int, ?)` vs `(Int, String)`

@@ -46,6 +46,7 @@ let rec ids_of = (seg: Base.segment): list(Id.t) =>
         | Grout(g) => [g.id]
         | Secondary(s) => [s.id]
         | Projector(pr) => [pr.id]
+        | Splice(s) => [s.id, ...ids_of(s.content)]
         },
     seg,
   );

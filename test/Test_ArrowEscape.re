@@ -221,7 +221,7 @@ let tests = (
         let is_lone_projector =
           switch (z.selection.content) {
           | [Projector(_)] => true
-          | [Tile(_) | Grout(_) | Secondary(_)]
+          | [Tile(_) | Grout(_) | Secondary(_) | Splice(_)]
           | []
           | [_, _, ..._] => false
           };
@@ -244,7 +244,7 @@ let tests = (
           fun
           | Some(Piece.Projector({ kind, _ })) =>
             ProjectorCore.Kind.equal(kind, TextArea)
-          | Some(Tile(_) | Grout(_) | Secondary(_))
+          | Some(Tile(_) | Grout(_) | Secondary(_) | Splice(_))
           | None => false;
         let is_textarea_focus = (dir: Util.Direction.t) =>
           fun

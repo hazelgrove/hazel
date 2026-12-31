@@ -28,6 +28,7 @@ let sort_of_piece = (p: Piece.t): Sort.t =>
   | Tile({ sort, _ }) => sort
   | Grout(_)
   | Secondary(_)
+  | Splice(_)
   | Projector(_) => Sort.Exp
   };
 

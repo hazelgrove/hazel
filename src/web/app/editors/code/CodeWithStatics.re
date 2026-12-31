@@ -230,7 +230,7 @@ module Update = {
       statics,
     );
 
-    let editor =
+    let calculate_syntax = (~is_edited, statics, editor) =>
       PerfMetrics.time_syntax(() =>
         Editor.Update.calculate(
           ~settings,
@@ -241,6 +241,31 @@ module Update = {
           editor,
         )
       );
+    let editor = calculate_syntax(~is_edited, statics, editor);
+    /* Only a change in editor ownership needs a second pass. Rebuild
+       statics too, so its reference ids match the installed splices. */
+    let (editor, statics) =
+      switch (
+        needs_refresh && !is_dynamic_term
+          ? ProjectorPerform.resolve_livelit_splices(
+              ~statics=statics.info_map,
+              ~projectors=editor.syntax.projectors,
+              editor.state.zipper,
+            )
+          : None
+      ) {
+      | None => (editor, statics)
+      | Some(zipper) =>
+        let resolved = {
+          ...editor,
+          state: {
+            ...editor.state,
+            zipper,
+          },
+        };
+        let fresh = do_init(resolved);
+        (calculate_syntax(~is_edited=true, fresh, resolved), fresh);
+      };
     PerfMetrics.record_syntax_counts(editor.syntax);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
@@ -270,7 +295,16 @@ module View = {
   type event;
 
   let view =
-      (~globals, ~overlays: list(Node.t)=[], ~cull=false, model: Model.t) => {
+      (
+        ~globals,
+        ~overlays: list(Node.t)=[],
+        ~cull=false,
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor. Errors and warnings are drawn in the frame that
+           places them. */
+        ~frame: option(Id.t)=None,
+        model: Model.t,
+      ) => {
     let {
       editor:
         {
@@ -305,6 +339,15 @@ module View = {
       );
     /* shared by the error and warning arms */
     let completion = Arms.lazy_completion(z);
+    let drawn = ids =>
+      ErrorSites.drawn(
+        ~info_map=model.statics.info_map,
+        ~measured=model.editor.syntax.measured,
+        ids,
+      )
+      |> List.filter(~f=id =>
+           CachedSyntax.frame_owns_id(frame, id, model.editor.syntax)
+         );
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
@@ -312,11 +355,7 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
-          ~measured=model.editor.syntax.measured,
-          model.statics.error_ids,
-        ),
+        drawn(model.statics.error_ids),
       );
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
@@ -328,11 +367,7 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
-          ~measured=model.editor.syntax.measured,
-          warning_ids,
-        ),
+        drawn(warning_ids),
       );
     let container_classes =
       ["code-container"]

@@ -18,13 +18,15 @@ let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 /* The value under the layers evaluation and the editor may leave around
    it: parentheses, a closure's environment, a filter, a cast, a
    projector. A reader of a value's form looks through these. */
-let rec strip_value_wrappers = (d: t): t =>
+let rec strip_value_wrappers = (~keep_closure=Fn.const(false), d: t): t =>
   switch (term_of(d)) {
+  | Closure(_, inner) when keep_closure(inner) => d
   | Parens(inner)
   | Closure(_, inner)
   | Filter(_, inner)
   | Asc(inner, _)
-  | Projector(_, inner) => strip_value_wrappers(inner)
+  | Splice(inner)
+  | Projector(_, inner) => strip_value_wrappers(~keep_closure, inner)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -274,6 +276,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | Parens(_)
             | UnOp(_)
             | Projector(_)
+            | Splice(_)
             | Module(_)
             | ModuleExp(_) => continue(exp)
             },
@@ -365,6 +368,7 @@ let rec constructor_type = (d: t): option(Typ.t) =>
     | None => None
     }
   | Parens(d)
+  | Splice(d)
   | Projector(_, d) => constructor_type(d)
   /* Another term. */
   | _ => None
@@ -417,6 +421,8 @@ let rec comparable = (d1: t, d2: t): option(t) => {
   | (_, Parens(d2)) => comparable(d1, d2)
   | (Projector(_, d1), _) => comparable(d1, d2)
   | (_, Projector(_, d2)) => comparable(d1, d2)
+  | (Splice(d1), _) => comparable(d1, d2)
+  | (_, Splice(d2)) => comparable(d1, d2)
   | (Asc(d1, _), _) => comparable(d1, d2)
   | (_, Asc(d2, _)) => comparable(d1, d2)
   | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2) ? Some(d1) : None
@@ -544,6 +550,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Parens(d2)) => poly_equal(d1, d2)
   | (Projector(_, d1), _) => poly_equal(d1, d2)
   | (_, Projector(_, d2)) => poly_equal(d1, d2)
+  | (Splice(d1), _) => poly_equal(d1, d2)
+  | (_, Splice(d2)) => poly_equal(d1, d2)
   | (Asc(d1, _), _) => poly_equal(d1, d2)
   | (_, Asc(d2, _)) => poly_equal(d1, d2)
 

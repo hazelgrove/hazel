@@ -166,6 +166,7 @@ let ignore_msgs: HazelDOM.t = {
   HazelDOM.inject: _ => Virtual_dom.Vdom.Effect.Ignore,
   check_handler: _ => None,
   no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
+  splice_view: HazelDOM.no_splices,
 };
 
 let draw = (html: DHExp.t): string =>
@@ -414,6 +415,7 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
         },
         check_handler: _ => None,
         no_msg: (_, _) => Virtual_dom.Vdom.Effect.Ignore,
+        splice_view: HazelDOM.no_splices,
       },
       html,
     )

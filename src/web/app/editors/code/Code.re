@@ -318,6 +318,9 @@ let view =
                 [[of_secondary(s)], ...acc],
               )
             | Projector(pr) => (false, [[of_projector(pr)], ...acc])
+            /* A splice takes no width where it sits, as Measured has it: the
+               projector holding it draws it. */
+            | Splice(_) => (false, acc)
             },
         seg,
       );

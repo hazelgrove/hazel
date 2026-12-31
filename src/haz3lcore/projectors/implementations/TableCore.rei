@@ -28,6 +28,7 @@ let row_cells:
     ~numeric: list(bool)=?,
     utility,
     (Sort.t, Segment.t) => Node.t,
+    ~splice_cell: Exp.t => option(Node.t)=?,
     list(Exp.t)
   ) =>
   list(Node.t);
@@ -47,6 +48,27 @@ let table_preview:
     list(list(Exp.t))
   ) =>
   Node.t;
+
+/* --- Splice Cells --- */
+
+/* Wrap every cell value of a table-literal segment in a splice (piece
+ * level, preserving formatting and ids; idempotent). None if the
+ * syntax isn't a list literal of parenthesized tuples. */
+let splice_table_cells: Base.segment => option(Base.segment);
+
+/* A segment's leading and trailing secondary, and what is between. */
+let split_outer_secondary:
+  Base.segment => (Base.segment, Base.segment, Base.segment);
+
+/* A field's segment split after its top-level `label =`, if it has one. */
+let split_at_label_sep: Base.segment => option((Base.segment, Base.segment));
+
+/* Each comma-separated group of a segment, mapped. */
+let map_comma_groups:
+  (Base.segment => Base.segment, Base.segment) => Base.segment;
+
+/* The id of the outermost splice term in a cell expression, if any. */
+let first_splice_id: Exp.t => option(Id.t);
 
 /* --- Table Parsing --- */
 

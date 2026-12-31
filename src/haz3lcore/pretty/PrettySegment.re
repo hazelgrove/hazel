@@ -109,6 +109,7 @@ let rec piece_width = (p: Piece.t): int =>
   | Grout(_) => 1
   | Secondary(s) => Secondary.length(s)
   | Projector(_) => 10
+  | Splice(s) => segment_flat_width(s.content)
   }
 and segment_flat_width = (seg: Segment.t): int =>
   List.sum((module Int), seg, ~f=piece_width);
@@ -488,7 +489,8 @@ let is_right_convex = (p: Piece.t): bool =>
     | _ => false
     }
   | Grout({ shape: Convex, _ }) => true
-  | Projector(_) => true
+  | Projector(_)
+  | Splice(_) => true
   | _ => false
   };
 

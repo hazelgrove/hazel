@@ -378,6 +378,7 @@ let molds = (~keyword_sorts=true, seg: Segment.t): string => {
           }
         | Grout({ shape: Concave, _ }) => Some("{op hole}")
         | Grout({ shape: Convex, _ }) => Some("{hole}")
+        | Splice(_)
         | Projector(_) => Some("{projector}")
         | Secondary(_) => None,
     )

@@ -76,6 +76,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | ProofObject(e)
   | Test(e)
   | Parens(e)
+  | Splice(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
   | ListLit((l, t)) => typ(list(exp, acc, l), t)
@@ -165,6 +166,7 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Cons(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => pat(acc, p)
   | Asc(p, t) => typ(pat(acc, p), t)
   }
@@ -202,6 +204,7 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Label(_) => acc
   | List(t)
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => typ(acc, t)
   | Arrow(t1, t2)
   | TypParamAp(t1, t2)

@@ -107,6 +107,7 @@ module Refractors: {
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
+      ~frame: option(Util.Id.t),
       ~completion:
         Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result),
       Haz3lcore.Zipper.t
@@ -116,6 +117,7 @@ module Refractors: {
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
+      ~frame: option(Util.Id.t)=?,
       ~completion:
         Core.Lazy.t(Haz3lcore.CanonicalCompletion.completion_result),
       Haz3lcore.Zipper.t

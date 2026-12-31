@@ -22,9 +22,10 @@ module M: Projector = {
     | ToggleHeaders
     | Reset;
 
-  let init = (a: Language.Any.t): option(model) => {
+  let init = (a: Language.Any.t, _: Base.segment) => {
     switch (a) {
-    | Exp({ term: ListLit(([], _)), _ }) => Some(NoFile) // No file selected
+    // No file selected
+    | Exp({ term: ListLit(([], _)), _ }) => Some((NoFile, None))
     | _ => None
     };
   };
@@ -99,7 +100,11 @@ module M: Projector = {
 
   let focusable = Focusable.non;
   let elaborate_syntax = false;
-  let placeholder = (m, _) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
+  let placeholder = (m, _, _) =>
     switch (m) {
     | FileLoaded({ filename, _ }) =>
       ProjectorCore.Shape.inline(

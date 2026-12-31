@@ -46,6 +46,7 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Pat.term =>
 let rec strip_wrappers = (p: t): t =>
   switch (p.term) {
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => strip_wrappers(p)
   | Invalid(_)
   | EmptyHole
@@ -71,6 +72,7 @@ let rec without_types = (p: t): t => {
   | Parens(p) => without_types(p)
   | Projector(data, p) =>
     (Projector(data, without_types(p)): term) |> rewrap
+  | Splice(p) => (Splice(without_types(p)): term) |> rewrap
   | Tuple(ps) =>
     let values = List.map(ps, ~f=TupleEntry.value);
     let values' = List.map(values, ~f=without_types);
@@ -94,6 +96,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => ctr_name(p)
   | Asc(_)
   | Invalid(_)
@@ -109,7 +112,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   | Ap(_) => None
   };
 
-let cls_of_term: Grammar.pat_term('a) => cls =
+let rec cls_of_term: type a. Grammar.pat_term(a) => cls =
   fun
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
@@ -124,6 +127,8 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Tuple(_) => Tuple
   | Parens(_) => Parens
   | Projector(_) => Projector
+  /* Splices are transparent, as in Exp.cls_of_term. */
+  | Splice(p) => cls_of_term(p.term)
   | Ap(f, _) => Option.is_some(ctr_name(f)) ? ApCons : ApFunc
   | Asc(_) => Asc;
 
@@ -158,6 +163,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | EmptyHole
   | MultiHole(_) => true
   | Parens(pat)
+  | Splice(pat)
   | Projector(_, pat)
   | Asc(pat, _) => has_hole_binder(pat)
   | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
@@ -178,6 +184,7 @@ let rec has_hole_binder = (pat: t): bool =>
 let rec is_var = (pat: t): option(Var.t) => {
   switch (pat.term) {
   | Parens(pat)
+  | Splice(pat)
   | Projector(_, pat)
   | Asc(pat, _) => is_var(pat)
   | Var(v) => Some(v)
@@ -200,6 +207,7 @@ let rec is_tuple_of_vars = (pat: t) =>
   || (
     switch (pat.term) {
     | Parens(pat)
+    | Splice(pat)
     | Projector(_, pat)
     | Asc(pat, _) => is_tuple_of_vars(pat)
     | Tuple(pats) =>
@@ -224,6 +232,7 @@ let rec is_tuple_of_vars = (pat: t) =>
 let rec get_var = (pat: t) => {
   switch (pat.term) {
   | Parens(pat)
+  | Splice(pat)
   | Projector(_, pat) => get_var(pat)
   | Var(x) => Some(x)
   | Asc(x, _) => get_var(x)
@@ -247,6 +256,7 @@ let rec get_num_of_vars = (pat: t) =>
   | None =>
     switch (pat.term) {
     | Parens(pat)
+    | Splice(pat)
     | Projector(_, pat)
     | Asc(pat, _) => get_num_of_vars(pat)
     | Tuple(pats) => is_tuple_of_vars(pat) ? Some(List.length(pats)) : None
@@ -283,6 +293,7 @@ let info_ids = (p: t): list(Id.t) =>
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Ap(_)
   | Asc(_) => IdTagged.ids(p)
   };
@@ -298,6 +309,7 @@ let rec bindings = (dp: t): Binding.s =>
   | Constructor(_) => []
   | Asc(y, _)
   | Parens(y)
+  | Splice(y)
   | Projector(_, y) => bindings(y)
   | Var(name) => [
       {

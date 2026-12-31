@@ -35,10 +35,15 @@ let evaluate_counting_work:
 /* evaluate_counting_work under a step limit: None if the program has not
    finished after step_limit steps. One evaluation both guards against a
    program that diverges and counts the work of one that does not
-   (bench/perf_work.re). */
+   (bench/perf_work.re). With [keep_closures], the functions in the value
+   are left closures over their environments
+   (Substitution.in_exp_keeping_functions), rather than with every
+   environment substituted in, which copies each function a value holds
+   once for every place it is used. */
 let evaluate_counting_work_limited:
   (
     ~step_limit: int,
+    ~keep_closures: bool=?,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),

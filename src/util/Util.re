@@ -30,6 +30,7 @@ module SampleMenuListener = SampleMenuListener;
 module Key = Key;
 module Os = Os;
 module Point = Point;
+module Size = Size;
 module Calc = Calc;
 module Maps = Maps;
 module MerkleSet = MerkleSet;

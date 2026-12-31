@@ -10,14 +10,17 @@ let infos_of_projectors = (source: string) => {
   let z =
     PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
     |> Option.value_exn;
-  let statics =
-    CachedStatics.init(
+  let loaded =
+    Web.CodeWithStatics.Update.calculate(
       ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
+      ~is_edited=true,
       ~stitch=Fun.id,
-      ~root=Exp,
-      z,
+      ~is_dynamic_term=false,
+      ~dynamics=Dynamics.Map.empty,
+      Web.CodeWithStatics.Model.mk(Editor.Model.mk(z, ~root=Exp)),
     );
+  let z = loaded.editor.state.zipper;
+  let statics = loaded.statics;
   let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   List.map(
     parsed.projector_list,
@@ -45,7 +48,7 @@ let info_of_first_projector = (source: string) =>
 
 let width_of = ((p: Piece.projector, info)): int => {
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info).horizontal;
+  P.placeholder(p.model, info, _ => Util.Size.zero).horizontal;
 };
 
 let placeholder_width = (source: string): int =>
@@ -109,13 +112,20 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 /* The projector's view at the first projector in [source], reporting each
    segment it sends the editor to [on_syntax]. */
 let projector_view =
-    (~on_syntax, ~state=?, info: ProjectorBase.info, p: Piece.projector)
+    (
+      ~on_syntax,
+      ~state=?,
+      ~on_splice=_ => (),
+      info: ProjectorBase.info,
+      p: Piece.projector,
+    )
     : ProjectorBase.View.t => {
   let state =
     Option.value_or_thunk(state, ~default=() =>
       ref(
-        LivelitProj.M.init(Exp(exp_info(info).user_term))
-        |> Option.value_exn,
+        LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
+        |> Option.value_exn
+        |> fst,
       )
     );
   LivelitProj.M.view({
@@ -128,6 +138,10 @@ let projector_view =
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)
+      /* A defined livelit's use with splices, written as a term. */
+      | SetTerm(Exp(e), _) =>
+        on_syntax(ProjectorInfo.utility_shown.exp_to_seg(~inline=true, e))
+      | SetTerm(_)
       | SampleFocus(_)
       | Probe(_)
       | Remove
@@ -147,6 +161,12 @@ let projector_view =
         _,
         _,
       ) => Virtual_dom.Vdom.Node.none,
+    splice_view: id => {
+      on_splice(id);
+      Virtual_dom.Vdom.Node.none;
+    },
+    splice_size: _ => Util.Size.zero,
+    splices: Segment.direct_splices(p.syntax),
     status: {
       kind: p.kind,
       sort: Exp,
@@ -273,13 +293,13 @@ let tests = (
           bool,
           "doubly parenthesised",
           true,
-          Option.is_some(LivelitProj.M.init(init)),
+          Option.is_some(LivelitProj.M.init(init, [])),
         );
         check(
           bool,
           "not a livelit",
           true,
-          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)))),
+          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)), [])),
         );
       },
     ),

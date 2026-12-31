@@ -55,6 +55,7 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | Filter(_)
   | Closure(_)
   | Projector(_)
+  | Splice(_)
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
@@ -204,6 +205,7 @@ let rec expected_pat_type =
        )
   | Asc(p, _)
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => go(p)
   | Tuple(ps) =>
     let es = List.map(~f=p => go(TupleEntry.value(p)), ps);

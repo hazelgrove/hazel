@@ -191,7 +191,8 @@ module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(string_of(any), ~f=_ => ((), None));
 
   let focus_keyboard = (id: Id.t, d: Direction.t) => {
     let area = WebUtil.TextArea.get(Id.cls(id));
@@ -208,7 +209,11 @@ module M: Projector = {
       keyboard: Some(focus_keyboard),
     };
   let elaborate_syntax = false;
-  let placeholder = (_, info) => {
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
+  let placeholder = (_, info, _) => {
     let str = info |> get;
     /* Rows and widest line in display columns, so wide glyphs count
      * twice. */

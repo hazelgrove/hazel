@@ -70,6 +70,7 @@ let introduced = (before: string): (option(string), option(bool)) => {
         ~syntax=CachedSyntax.init(zip),
         ~info_map,
         ~elaborated,
+        ~dynamics=Language.Dynamics.Map.empty,
         ~font_metrics=Web.FontMetrics.init,
         ~model=Web.ContextMenu.Model.opened,
         zip,

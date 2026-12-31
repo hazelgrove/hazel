@@ -44,6 +44,7 @@ let label_to_dot = (z: ZipperBase.t, indicated: piece): piece =>
     | (Sibling | Parent, Some(_) | None) => indicated
     };
   | Projector(_)
+  | Splice(_)
   | Secondary(_) => indicated
   };
 

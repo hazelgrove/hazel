@@ -98,7 +98,7 @@ let faults = (z: Zipper.t): list(string) => {
         !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
       )
       |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
-    | Some(Tile(_) | Grout(_) | Secondary(_))
+    | Some(Tile(_) | Grout(_) | Secondary(_) | Splice(_))
     | None => []
     };
   Option.to_list(caret_fault(z))

@@ -104,6 +104,7 @@ module Stacks = {
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
     | Tile(t) => Tile.shapes(t)
     | Projector(pr) => ProjectorCore.shapes(pr)
+    | Splice(_) => Nib.Shape.(Convex, Convex)
     | Secondary(_) => raise(Input_contains_secondary)
     };
 

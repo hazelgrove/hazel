@@ -204,12 +204,273 @@ let draw_table: list((string, string, string)) = [
   ),
 ];
 
-let draw_tests =
-  List.map(draw_table, ~f=((name, src, expected)) =>
-    test_case(name, `Quick, () =>
-      check(string, "drawn", expected, Test_HazelDOM.shape(drawn(src)))
-    )
-  );
+let draw_tests = {
+  /* The only physical splice must be the visible editor. Check its
+     contents and enter it from both sides, as arrow navigation does. */
+  let check_owner = (src, text) => {
+    let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+    let candidates = Segment.direct_splices(p.syntax);
+    check(int, "one physical editor", 1, List.length(candidates));
+    let expected = List.hd_exn(candidates);
+    check(
+      string,
+      "client code",
+      text,
+      Printer.of_segment(~holes="?", ~refractors=[], expected.content),
+    );
+    List.iter(
+      [Util.Direction.Left, Right],
+      ~f=d => {
+        let direction =
+          switch (d) {
+          | Left => Util.Direction.Right
+          | Right => Left
+          };
+        let z = Zipper.unzip(~direction, [Base.Projector(p)]);
+        let entered = Move.enter_neighbor_projector(d, z) |> Option.value_exn;
+        check(
+          option(string),
+          "arrow enters drawn splice",
+          Some(Id.to_string(expected.id)),
+          Option.map(Zipper.splice_context(entered), ~f=Id.to_string),
+        );
+      },
+    );
+    let requested = ref([]);
+    ignore(
+      Test_LivelitProj.projector_view(
+        ~on_syntax=_ => (),
+        ~on_splice=id => requested := [Id.to_string(id), ...requested^],
+        info,
+        p,
+      ),
+    );
+    check(
+      list(string),
+      "requested exactly the typed slot",
+      [Id.to_string(expected.id)],
+      requested^,
+    );
+  };
+  let source = {|let x = 1 in
+let ^r = {
+  type Model = SpliceRef;
+  type Action = Int;
+  type Expansion = Int;
+  let init = new_splice((IntT, Some("1")));
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> Pure(Splice(m));
+  let expand = fun m -> case m | SpliceRef((_, v)) => v end
+} in ^^livelit(^r((x + 2)))|};
+  [
+    test_case(
+      "constructor payloads get their typed editor when loaded",
+      `Quick,
+      () => {
+        let nested = {|let x = 1 in
+let ^r = {
+  type Model = + Box(SpliceRef);
+  type Action = Int;
+  type Expansion = Int;
+  let init = Bind((new_splice((IntT, Some("1"))), fun r -> Pure(Box(r))));
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> case m | Box(r) => Pure(Splice(r)) end;
+  let expand = fun m -> 0
+} in ^^livelit(^r(Box((x + 2))))|};
+        let grouped =
+          String.substr_replace_first(
+            nested,
+            ~pattern="Box((x + 2))",
+            ~with_="(Box((x + 2)))",
+          );
+        check(
+          int,
+          "one typed editor under grouping",
+          1,
+          List.length(
+            H.select(inline(grouped), ~selector=".livelit-splice"),
+          ),
+        );
+        let (p, _) = Test_LivelitProj.info_of_first_projector(nested);
+        check(
+          int,
+          "one typed editor inside Box",
+          1,
+          List.length(
+            H.select(inline(nested), ~selector=".livelit-splice"),
+          ),
+        );
+        check(
+          int,
+          "one splice inside Box",
+          1,
+          List.length(Segment.direct_splices(p.syntax)),
+        );
+      },
+    ),
+    test_case(
+      "nested lists keep the editor on the splice under grouping",
+      `Quick,
+      () => {
+        let src = {|let x = 1 in
+let ^rows = {
+  type Model = [[SpliceRef]];
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure([]);
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> case m | (r :: _) :: _ => Pure(Splice(r)) | _ => Pure(Text("empty")) end;
+  let expand = fun m -> 0
+} in ^^livelit(^rows(([([(x + 2)])])))|};
+        check_owner(src, "x + 2");
+      },
+    ),
+    test_case(
+      "a single splice can hold a list containing parenthesized code",
+      `Quick,
+      () => {
+        let src =
+          String.substr_replace_first(
+            source,
+            ~pattern="^r((x + 2))",
+            ~with_="^r(([(x + 2)]))",
+          )
+          |> String.substr_replace_first(
+               ~pattern="fun m -> case m | SpliceRef((_, v)) => v end",
+               ~with_="fun m -> 0",
+             );
+        check_owner(src, "[(x + 2)]");
+      },
+    ),
+    test_case(
+      "a tuple can be client code in a single editor",
+      `Quick,
+      () => {
+        let src =
+          String.substr_replace_first(
+            source,
+            ~pattern="^r((x + 2))",
+            ~with_="^r(((x, 2)))",
+          )
+          |> String.substr_replace_first(
+               ~pattern="fun m -> case m | SpliceRef((_, v)) => v end",
+               ~with_="fun m -> 0",
+             );
+        check_owner(src, "(x, 2)");
+        check_owner(
+          String.substr_replace_first(
+            src,
+            ~pattern="^r(((x, 2)))",
+            ~with_="^r((x, 2))",
+          ),
+          "x, 2",
+        );
+      },
+    ),
+    test_case(
+      "an ordinary parenthesized field has no keyboard stop",
+      `Quick,
+      () => {
+        let src = {|let x = 1 in
+let ^mixed = {
+  type Model = (n = Int, code = SpliceRef);
+  type Action = Int;
+  type Expansion = Int;
+  let init = Bind((new_splice((IntT, Some("1"))), fun r -> Pure((n = 1, code = r))));
+  let update = fun m -> fun a -> Pure(m);
+  let view = fun m -> Pure(Splice(m.code));
+  let expand = fun m -> m.n
+} in ^^livelit(^mixed(n = (1 + 2), code = (x + 2)))|};
+        /* A computation is invalid as ordinary model data. Even then it
+           must never be marked as a splice. Use a value to test drawing. */
+        let (p, _) = Test_LivelitProj.info_of_first_projector(src);
+        let cells = Segment.direct_splices(p.syntax);
+        check(int, "no editor for the computation", 1, List.length(cells));
+        check(
+          string,
+          "only the code field",
+          "x + 2",
+          Printer.of_segment(
+            ~holes="?",
+            ~refractors=[],
+            List.hd_exn(cells).content,
+          ),
+        );
+        let src =
+          String.substr_replace_first(src, ~pattern="(1 + 2)", ~with_="(3)");
+        check_owner(src, "x + 2");
+      },
+    ),
+    test_case(
+      "a single SpliceRef draws its editable cell",
+      `Quick,
+      () => {
+        let cells = H.select(inline(source), ~selector=".livelit-splice");
+        check(int, "one embedded editor", 1, List.length(cells));
+      },
+    ),
+    test_case(
+      "read-only results can repeat alongside one editor",
+      `Quick,
+      () => {
+        let repeated =
+          String.substr_replace_first(
+            source,
+            ~pattern="Pure(Splice(m))",
+            ~with_=
+              {|Pure(Div([], [Splice(m), SpliceResult(m), SpliceResult(m)]))|},
+          );
+        let box = inline(repeated);
+        let results = H.select(box, ~selector=".livelit-splice-result");
+        check(int, "two results", 2, List.length(results));
+        List.iter(results, ~f=(node: H.t) =>
+          switch (node) {
+          | Element({ key, _ }) =>
+            check(option(string), "unkeyed result", None, key)
+          | Text(_)
+          | Widget => fail("expected a result element")
+          }
+        );
+        check(
+          int,
+          "one editor",
+          1,
+          List.length(H.select(box, ~selector=".livelit-splice")),
+        );
+      },
+    ),
+    test_case(
+      "one editor per splice, including nested views",
+      `Quick,
+      () => {
+        let repeated =
+          String.substr_replace_first(
+            source,
+            ~pattern="Pure(Splice(m))",
+            ~with_={|Pure(Div([], [Splice(m), Div([], [Splice(m)])]))|},
+          );
+        let box = inline(repeated);
+        check(
+          int,
+          "one owner",
+          1,
+          List.length(H.select(box, ~selector=".livelit-splice")),
+        );
+        check(
+          int,
+          "the duplicate is marked",
+          1,
+          List.length(H.select(box, ~selector=".hazel-dom-error")),
+        );
+      },
+    ),
+  ]
+  @ List.map(draw_table, ~f=((name, src, expected)) =>
+      test_case(name, `Quick, () =>
+        check(string, "drawn", expected, Test_HazelDOM.shape(drawn(src)))
+      )
+    );
+};
 
 /* Fires an event at the first element `selector` picks in the drawing,
    and returns the program text of each SetSyntax sent, in order. */
@@ -363,7 +624,7 @@ let error_tests = [
 let shape = (src: string): ProjectorCore.Shape.t => {
   let (p, info) = Test_LivelitProj.info_of_first_projector(src);
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info);
+  P.placeholder(p.model, info, _ => Util.Size.zero);
 };
 
 let rows = (shape: ProjectorCore.Shape.t): int =>
@@ -373,7 +634,8 @@ let rows = (shape: ProjectorCore.Shape.t): int =>
   | Tab(_) => fail("a livelit's box is never a Tab")
   };
 
-let too_long = "The definition and the lets it uses took more than 100000 steps, too long to run in the editor";
+let too_long = "The definition, the lets it uses and the commands it answered took more than 100000 steps, too long to run in the editor";
+let too_long_update = "The update (or init) and the commands it answered took more than 1000000 steps, the limit for an update, too long to run in the editor";
 
 /* Uses that can't be drawn, and what their boxes say. */
 let error_shape_table: list((string, string, string)) = [
@@ -506,6 +768,52 @@ let init_tests = {
       },
     ),
     test_case(
+      "a new use's splices hold the code init's new_splice gives",
+      `Quick,
+      () => {
+        let program =
+          Test_UserLivelits.two(
+            "let x = 1 in ^^livelit(^two((lo=(x), hi=(2))))",
+          );
+        let text = started(program, "two");
+        check(
+          bool,
+          "captured lo=(0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="lo=(0)"),
+        );
+        check(
+          bool,
+          "hi=(9) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="hi=(9)"),
+        );
+      },
+    ),
+    test_case(
+      "new_splice, the helper, makes the splices as NewSplice does",
+      `Quick,
+      () => {
+        let program =
+          Test_UserLivelits.two_by_calls(
+            "let x = 1 in ^^livelit(^two((lo=(x), hi=(2))))",
+          );
+        let text = started(program, "two");
+        check(
+          bool,
+          "captured lo=(0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="lo=(0)"),
+        );
+        check(
+          bool,
+          "hi=(9) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="hi=(9)"),
+        );
+      },
+    ),
+    test_case(
       "an initial model containing a hole leaves the name as typed",
       `Quick,
       () => {
@@ -558,8 +866,8 @@ let cache_tests = {
     | Error(err) => fail(err)
     };
   let started_at = value =>
-    switch (UserLivelitEval.init(value)) {
-    | Ok(model) =>
+    switch (UserLivelitEval.init_effects(value)) {
+    | Ok((model, _)) =>
       ProjectorInfo.utility_shown.seg_to_string(
         ProjectorInfo.utility_shown.exp_to_seg(~inline=true, model),
       )
@@ -628,6 +936,383 @@ let cache_tests = {
   ];
 };
 
+/* The commands init and update answer, run for the splices they make and
+   set (UserLivelitEval.init_effects, update_effects): a model that is a
+   splice's ref, made and set by the helpers new_splice and set_splice. */
+/* The value of the defined livelit ^name in program, as the editor runs
+   it. */
+let defined_value = (program: string, name: string): Exp.t => {
+  let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+  switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
+  | Some({ impl: Defined(Some(def)), id, _ }) =>
+    switch (
+      UserLivelitEval.definition(~statics_at=info.statics_at, ~binder=id, def)
+    ) {
+    | Ok(value) => value
+    | Error(err) => fail(err)
+    }
+  | Some({ impl: Defined(None) | Builtin(_), _ })
+  | None => fail("no defined livelit " ++ name ++ " in " ++ program)
+  };
+};
+
+let effect_tests = {
+  let program =
+    "let ^r = { type Model = SpliceRef; type Action = Int; type Expansion = Int; "
+    ++ "let init = new_splice((IntT, Some(\"1\"))); "
+    ++ "let update = fun m -> fun a -> Bind((set_splice((m, \"7\")), fun u -> Pure(m))); "
+    ++ "let view = fun m -> Pure(Text(\"n\")); "
+    ++ "let expand = fun m -> case m | SpliceRef((_, v)) => v end "
+    ++ "} in ^^livelit(^r((1)))";
+  let value = () => defined_value(program, "r");
+  let splice_program = (~init, ~view, ()) =>
+    def(
+      ~name="r",
+      ~model="SpliceRef",
+      ~init,
+      ~update="fun m -> fun a -> Pure(m)",
+      ~view,
+      ~expand="fun m -> 0",
+      "^^livelit(^r((1)))",
+    );
+  /* An init whose continuation answers a command forever. */
+  let endless =
+    "let k = fun u -> Bind((Pure(u), k)) in "
+    ++ def(
+         ~name="lp",
+         ~init="Bind((Pure(0), k))",
+         ~view={|fun m -> Pure(Text("n"))|},
+         "^^livelit(^lp(0))",
+       );
+  [
+    test_case(
+      "init's new_splice makes a splice, and answers the ref to it",
+      `Quick,
+      () => {
+        let started = UserLivelitEval.init_effects(value());
+        switch (started) {
+        | Ok((model, [UserLivelitEval.NewSplice(id, code)])) =>
+          check(option(string), "the code", Some("1"), code);
+          check(
+            option(string),
+            "the ref's id",
+            Some(id),
+            Option.map(UserLivelitEval.of_splice_ref(model), ~f=fst),
+          );
+        | Ok(_) => fail("not one new splice")
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+    test_case(
+      "a continuation keeps the new ref and sets its splice in command order",
+      `Quick,
+      () => {
+        let src =
+          splice_program(
+            ~init=
+              {|Bind((new_splice((IntT, Some("1"))), fun r -> Bind((set_splice((r, "2")), fun u -> Bind((set_splice((r, "3")), fun v -> Pure(r)))))))|},
+            ~view={|fun m -> Pure(Text("n"))|},
+            (),
+          );
+        switch (UserLivelitEval.init_effects(defined_value(src, "r"))) {
+        | Error(err) => fail(err)
+        | Ok((model, effects)) =>
+          let (id, _) =
+            UserLivelitEval.of_splice_ref(model) |> Option.value_exn;
+          let show = List.map(~f=UserLivelitEval.show_splice_effect);
+          check(
+            list(string),
+            "effects",
+            show([
+              NewSplice(id, Some("1")),
+              SetSplice(id, "2"),
+              SetSplice(id, "3"),
+            ]),
+            show(effects),
+          );
+        };
+      },
+    ),
+    test_case(
+      "update's set_splice sets the splice its ref names",
+      `Quick,
+      () => {
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(3));
+        let action = IdTagged.FreshGrammar.Exp.int(0);
+        switch (UserLivelitEval.update_effects(value(), model, action)) {
+        | Ok((_, effects)) =>
+          check(
+            list(string),
+            "the effects",
+            [UserLivelitEval.show_splice_effect(SetSplice("s", "7"))],
+            List.map(effects, ~f=UserLivelitEval.show_splice_effect),
+          )
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+    test_case(
+      "an update's eval_splice says why it fails",
+      `Quick,
+      () => {
+        let reading =
+          "let ^rd = { type Model = SpliceRef; type Action = Int; type Expansion = Int; "
+          ++ "let init = new_splice((IntT, Some(\"1\"))); "
+          ++ "let update = fun m -> fun a -> Bind((eval_splice(m), fun v -> Pure(m))); "
+          ++ "let view = fun m -> Pure(Text(\"n\")); "
+          ++ "let expand = fun m -> 0 "
+          ++ "} in ^^livelit(^rd((1)))";
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(3));
+        switch (
+          UserLivelitEval.update_effects(
+            defined_value(reading, "rd"),
+            model,
+            IdTagged.FreshGrammar.Exp.int(0),
+          )
+        ) {
+        | Ok(_) => fail("the update answered")
+        | Error(err) =>
+          check(
+            string,
+            "the message",
+            "eval_splice is a view's command: update can't give it",
+            err,
+          )
+        };
+      },
+    ),
+    test_case(
+      "a nested init cannot change a view's timeout message",
+      `Quick,
+      () => {
+        let src =
+          "let k = fun u -> Bind((Pure(u), k)) in "
+          ++ splice_program(
+               ~init={|new_splice((IntT, Some("1")))|},
+               ~view="fun m -> Bind((eval_splice(m), k))",
+               (),
+             );
+        let value = defined_value(src, "r");
+        let handlers: UserLivelitEval.view_handlers = {
+          eval_splice: _ =>
+            Result.map(UserLivelitEval.init_effects(value), ~f=_ =>
+              IdTagged.FreshGrammar.Exp.int(1)
+            ),
+          editor: (_, _) => fail("unexpected editor"),
+          result_view: (_, _) => fail("unexpected result view"),
+        };
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(1));
+        switch (UserLivelitEval.view(~handlers, ~use=Id.mk(), value, model)) {
+        | Ok(_) => fail("the endless view answered")
+        | Error(err) => check(string, "view limit", too_long, err)
+        };
+      },
+    ),
+    test_case("an endless command stops at the step limit", `Quick, () =>
+      switch (UserLivelitEval.init_effects(defined_value(endless, "lp"))) {
+      | Ok(_) => fail("an endless command answered")
+      | Error(err) => check(string, "the message", too_long_update, err)
+      }
+    ),
+  ];
+};
+
+/* A model with a splice where Model is SpliceRef is read as the ref to it,
+   but only where SpliceRef is the builtin: a program's own type of that
+   name is its own (UserLivelit.expose_splice_refs). */
+let splice_ref_type_tests = {
+  let exposed = (program: string) => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    UserLivelit.expose_splice_refs(
+      ~ctx=Test_LivelitProj.exp_info(info).ctx,
+      ~model_t=IdTagged.FreshGrammar.Typ.var("SpliceRef"),
+      IdTagged.FreshGrammar.Exp.parens(IdTagged.FreshGrammar.Exp.int(1)),
+    )
+    |> UserLivelitEval.of_splice_ref
+    |> Option.is_some;
+  };
+  let use = counter("^^livelit(^ctr(3))");
+  [
+    test_case(
+      "only a splice slot accepts client code",
+      `Quick,
+      () => {
+        let (_, info) = Test_LivelitProj.info_of_first_projector(use);
+        let ctx = Test_LivelitProj.exp_info(info).ctx;
+        let code = IdTagged.FreshGrammar.Exp.parens(AtOnce.exp("x + 1"));
+        let allowed = name =>
+          UserLivelit.closed_model(
+            ~ctx,
+            ~model_t=IdTagged.FreshGrammar.Typ.var(name),
+            code,
+          );
+        check(bool, "reference", true, allowed("SpliceRef"));
+        check(bool, "ordinary field", false, allowed("Int"));
+      },
+    ),
+    test_case("the builtin SpliceRef makes a ref", `Quick, () =>
+      check(bool, "a ref", true, exposed(use))
+    ),
+    test_case("a program's own SpliceRef makes none", `Quick, () =>
+      check(bool, "a ref", false, exposed("type SpliceRef = Int in " ++ use))
+    ),
+  ];
+};
+
+/* A model an update answers, with the splices it makes or sets, written
+   into the use (SpliceStore): a ref becomes the splice it names. */
+let splice_store_tests = {
+  let ctx =
+    lazy({
+      let (_, info) =
+        Test_LivelitProj.info_of_first_projector(
+          counter("^^livelit(^ctr(3))"),
+        );
+      Test_LivelitProj.exp_info(info).ctx;
+    });
+  let pair = second =>
+    IdTagged.FreshGrammar.Typ.prod([
+      IdTagged.FreshGrammar.Typ.var("SpliceRef"),
+      IdTagged.FreshGrammar.Typ.var(second),
+    ]);
+  let id = Id.to_string(Id.mk());
+  let model =
+    IdTagged.FreshGrammar.Exp.tuple([
+      UserLivelitEval.splice_ref(id, IdTagged.FreshGrammar.Exp.empty_hole()),
+      IdTagged.FreshGrammar.Exp.int(3),
+    ]);
+  let written = (~existing, effects) =>
+    SpliceStore.write_model(
+      ~ctx=Lazy.force(ctx),
+      ~model_t=pair("Int"),
+      ~parse=SpliceCode.parse,
+      ~effects,
+      ~existing,
+      model,
+    )
+    |> Result.ok
+    |> Option.value_exn
+    |> SpliceStore.splice_ids;
+  let duplicate = (~existing, effects) => {
+    let cell = () =>
+      UserLivelitEval.splice_ref(id, IdTagged.FreshGrammar.Exp.empty_hole());
+    let answer =
+      SpliceStore.write_model(
+        ~ctx=Lazy.force(ctx),
+        ~model_t=pair("SpliceRef"),
+        ~parse=SpliceCode.parse,
+        ~effects,
+        ~existing,
+        IdTagged.FreshGrammar.Exp.tuple([cell(), cell()]),
+      );
+    check(bool, "reject both cells together", true, Result.is_error(answer));
+  };
+  [
+    test_case(
+      "only the labeled SpliceRef field owns an editor",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let ctx = Lazy.force(ctx);
+        let model_t =
+          F.Typ.prod_entries([
+            F.Typ.labeled("code", F.Typ.var("SpliceRef")),
+            F.Typ.labeled("n", F.Typ.int()),
+          ]);
+        let fields = (n, code) =>
+          F.Exp.tuple_entries([
+            F.Exp.labeled("n", n),
+            F.Exp.labeled("code", code),
+          ]);
+        let client = F.Exp.parens(AtOnce.exp("x + 2"));
+        let syntax = fields(F.Exp.parens(F.Exp.int(1)), client);
+        check(
+          list(string),
+          "only code is editable",
+          [Id.to_string(Exp.rep_id(client))],
+          UserLivelit.model_splice_ids(~ctx, ~model_t, syntax),
+        );
+        /* Older saved syntax may mark both parenthesized expressions.
+           Only the code slot may own a nested editor. */
+        let ordinary = Exp.fresh(Splice(AtOnce.exp("1 + 2")));
+        let editable = Exp.fresh(Splice(AtOnce.exp("x + 2")));
+        let marked = fields(F.Exp.parens(ordinary), F.Exp.parens(editable));
+        check(
+          list(string),
+          "only the typed marker owns an editor",
+          [Id.to_string(Exp.rep_id(editable))],
+          UserLivelit.model_splice_ids(~ctx, ~model_t, marked),
+        );
+        let ref_value = () =>
+          UserLivelitEval.splice_ref(id, F.Exp.empty_hole());
+        let answer =
+          SpliceStore.write_model(
+            ~ctx,
+            ~model_t,
+            ~parse=SpliceCode.parse,
+            ~effects=[],
+            ~existing=[id],
+            fields(ref_value(), ref_value()),
+          );
+        check(
+          list(string),
+          "the ordinary slot cannot duplicate an editor",
+          [id],
+          answer |> Result.ok |> Option.value_exn |> SpliceStore.splice_ids,
+        );
+      },
+    ),
+    test_case("one new splice cannot occupy two cells", `Quick, () =>
+      duplicate(~existing=[], [UserLivelitEval.NewSplice(id, Some("1"))])
+    ),
+    test_case("an existing splice cannot occupy two cells", `Quick, () =>
+      duplicate(~existing=[id], [])
+    ),
+    test_case("a new splice is written by its id", `Quick, () =>
+      check(
+        list(string),
+        "ids",
+        [id],
+        written(
+          ~existing=[],
+          [UserLivelitEval.NewSplice(id, Some("1 + 2"))],
+        ),
+      )
+    ),
+    test_case("a splice the use holds is written by its id", `Quick, () =>
+      check(list(string), "ids", [id], written(~existing=[id], []))
+    ),
+    test_case("a set splice is written with a fresh id", `Quick, () =>
+      check(
+        bool,
+        "a fresh id",
+        true,
+        switch (
+          written(~existing=[id], [UserLivelitEval.SetSplice(id, "7")])
+        ) {
+        | [other] => !String.equal(other, id)
+        | _ => false
+        },
+      )
+    ),
+    test_case("a ref to no splice of the use is left a value", `Quick, () =>
+      check(list(string), "ids", [], written(~existing=[], []))
+    ),
+    test_case("setting a splice the use lacks writes none", `Quick, () =>
+      check(
+        list(string),
+        "ids",
+        [],
+        written(~existing=[], [UserLivelitEval.SetSplice(id, "7")]),
+      )
+    ),
+  ];
+};
+
 /* A refusal is an action on the box. Redraw the same use after the click
    to check both the editor messages and what the student sees. */
 let write_tests = {
@@ -654,8 +1339,12 @@ let write_tests = {
     let (p, info) = Test_LivelitProj.info_of_first_projector(src);
     let state =
       ref(
-        LivelitProj.M.init(Exp(Test_LivelitProj.exp_info(info).user_term))
-        |> Option.value_exn,
+        LivelitProj.M.init(
+          Exp(Test_LivelitProj.exp_info(info).user_term),
+          p.syntax,
+        )
+        |> Option.value_exn
+        |> fst,
       );
     let sent = ref(0);
     let draw = info =>
@@ -859,5 +1548,8 @@ let tests = (
   @ shape_tests
   @ key_tests
   @ init_tests
-  @ cache_tests,
+  @ cache_tests
+  @ effect_tests
+  @ splice_ref_type_tests
+  @ splice_store_tests,
 );

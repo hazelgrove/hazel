@@ -121,6 +121,7 @@ and tile_ids_of_piece = (p: Piece.t): list(Id.t) =>
   | Tile(t) => [Piece.id(p), ...tile_ids(List.concat(t.children))]
   | Grout(_)
   | Secondary(_)
+  | Splice(_)
   | Projector(_) => []
   };
 
@@ -142,6 +143,7 @@ and piece_fragments =
       | Comment(s) => s
       };
     [(text, [])];
+  | Splice(_)
   | Projector(_) => []
   }
 and tile_fragments =
@@ -732,6 +734,7 @@ let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
         @ token_tiles(List.concat(t.children))
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => [],
   );
 

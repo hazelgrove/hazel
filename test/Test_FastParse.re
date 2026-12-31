@@ -93,6 +93,7 @@ let has = (pred: Piece.t => bool, txt: string): bool => {
         | Tile({ children, _ }) => List.exists(~f=go, children)
         | Grout(_)
         | Secondary(_)
+        | Splice(_)
         | Projector(_) => false
         }
       )
@@ -104,6 +105,7 @@ let is_grout = (p: Piece.t) =>
   | Grout(_) => true
   | Tile(_)
   | Secondary(_)
+  | Splice(_)
   | Projector(_) => false
   };
 let is_hole_tile = (p: Piece.t) =>
@@ -111,6 +113,7 @@ let is_hole_tile = (p: Piece.t) =>
   | Tile(t) => Tile.is_explicit_hole(t)
   | Grout(_)
   | Secondary(_)
+  | Splice(_)
   | Projector(_) => false
   };
 
@@ -412,12 +415,14 @@ let tests = (
                     ~f=
                       List.exists(~f=q =>
                         switch ((q: Piece.t)) {
+                        | Splice(_)
                         | Projector(_) => true
                         | _ => false
                         }
                       ),
                     children,
                   )
+                | Splice(_)
                 | Projector(_) => true
                 | _ => false
                 },

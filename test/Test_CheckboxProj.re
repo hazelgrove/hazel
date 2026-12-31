@@ -17,6 +17,7 @@ let info = (b: bool): ProjectorBase.info => {
   syntax: ProjectorInfo.utility_shown.exp_to_seg(~inline=true, literal(b)),
   statics: None,
   statics_at: _ => None,
+  dynamics_at: _ => None,
   dynamics: None,
   elaborated: None,
   utility: ProjectorInfo.utility_shown,
@@ -34,8 +35,8 @@ let status: ProjectorBase.View.status = {
 
 let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
   let model =
-    switch (CheckboxProj.M.init(Exp(literal(b)))) {
-    | Some(m) => m
+    switch (CheckboxProj.M.init(Exp(literal(b)), [])) {
+    | Some((m, _)) => m
     | None => fail("a boolean literal is a checkbox")
     };
   let args: ProjectorBase.View.args(_, _) = {
@@ -53,6 +54,9 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
         _,
       ) =>
       failwith("checkbox embeds no syntax"),
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status,
     core_settings: CoreSettings.off,
   };
@@ -68,7 +72,7 @@ let editor_view = (): (unit => Node.t) => {
     p: {
       id: Id.mk(),
       kind: Checkbox,
-      syntax: List.hd_exn(info.syntax),
+      syntax: info.syntax,
       model: "()",
     },
     info,

@@ -34,6 +34,10 @@ type move =
    * Move(Point(...)), which always lands the caret at the closest
    * grid position. */
   | Point(Point.t, option(chunkiness))
+  /* A point in a splice's own frame, from that splice's sub-editor, whose
+   * coordinates are its own: the caret goes into the splice, if it is not
+   * there already, and to the point there. */
+  | SplicePoint([@equal (_, _) => true] Id.t, Point.t)
   | Goal(goal);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -77,6 +81,7 @@ type project =
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
+  | SetTerm(int, ProjectorCore.Kind.t, Language.Any.t, bool) /* Set underlying syntax to a term, printed, keeping its splices or not */
   | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Direction.t) /* Pass control to parent editor */
@@ -237,6 +242,7 @@ let is_edit: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | SetTerm(_)
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
@@ -277,6 +283,7 @@ let is_historic: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | SetTerm(_)
     | SetModel(_)
     | SetIndicated(_)
     | NewlineInString
@@ -322,6 +329,7 @@ let should_animate: t => bool =
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
+    | SetTerm(_)
     | SetModel(_)
     | SetIndicated(_)
     | NewlineInString

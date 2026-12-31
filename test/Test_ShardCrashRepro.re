@@ -62,7 +62,8 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
        | Tile(t) =>
          List.map(~f=i => (t.id, i), t.shards)
          @ List.concat_map(~f=id_shard_pairs, t.children)
-       | Projector(pr) => id_shard_pairs([pr.syntax])
+       | Projector(pr) => id_shard_pairs(pr.syntax)
+       | Splice(s) => id_shard_pairs(s.content)
        | Grout(_)
        | Secondary(_) => []
        }
@@ -139,6 +140,7 @@ let tests = (
                      }),
                    )
                  | Projector(_)
+                 | Splice(_)
                  | Grout(_)
                  | Secondary(_) => None,
              )
@@ -150,6 +152,7 @@ let tests = (
                  fun
                  | Piece.Tile(t) => t.id
                  | Projector(_)
+                 | Splice(_)
                  | Grout(_)
                  | Secondary(_) => fail("expected only tiles"),
              );
@@ -469,12 +472,16 @@ let tests = {
 let pairs_of_siblings = ((l, r): Siblings.t) =>
   id_shard_pairs(l) @ id_shard_pairs(r);
 
-let pairs_of_ancestor = (a: Ancestor.t) => {
-  let own = List.map(~f=i => (a.id, i), fst(a.shards) @ snd(a.shards));
-  let kids =
-    List.concat_map(~f=id_shard_pairs, fst(a.children) @ snd(a.children));
-  own @ kids;
-};
+let pairs_of_ancestor = (a: Ancestor.t) =>
+  switch (a) {
+  | Tile(a) =>
+    let own = List.map(~f=i => (a.id, i), fst(a.shards) @ snd(a.shards));
+    let kids =
+      List.concat_map(~f=id_shard_pairs, fst(a.children) @ snd(a.children));
+    own @ kids;
+  | Projector(a) => id_shard_pairs(a.before) @ id_shard_pairs(a.after)
+  | Splice(_) => []
+  };
 
 let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
   id_shard_pairs(z.selection.content)

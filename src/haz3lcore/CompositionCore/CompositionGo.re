@@ -249,6 +249,7 @@ module Local = {
         switch (p) {
         | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
+        | Splice(_)
         | Projector(_) => None
         | Tile(t) =>
           let* shard = d == Left ? List.hd(t.shards) : List.last(t.shards);
@@ -259,7 +260,10 @@ module Local = {
         switch (d == Left ? List.last(l_sibs) : List.hd(r_sibs)) {
         | Some(p) => edge_token(Direction.toggle(d), p)
         | None =>
+          /* A splice or a projector around the caret has no token of its
+             own to fuse with. */
           let* a = Ancestors.parent(z.relatives.ancestors);
+          let* a = Ancestor.is_tile(a);
           let* shard =
             d == Left ? List.last(fst(a.shards)) : List.hd(snd(a.shards));
           List.nth(Ancestor.label(a), shard);

@@ -4,6 +4,15 @@ include (module type of {
 let init: unit => t;
 let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
+/* Whether the caret is in a splice of this projector, possibly inside
+   another projector nested in that splice. */
+let inside_projector: (Util.Id.t, t) => bool;
+/* The id of the innermost splice around the caret, if it is in one. */
+let splice_context: t => option(Util.Id.t);
+/* The caret's own frame, a program of its own: the zipper of the innermost
+   splice's content, and the frames from that splice out. */
+let split_frame: t => (t, Ancestors.t);
+let rejoin_frame: (Ancestors.t, t) => t;
 let caret_to_start: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;

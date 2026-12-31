@@ -1256,6 +1256,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         available := available^ - ellipsis_cost;
         Var(flat_ellipses);
       | Projector(data, e) => Projector(data, abbreviate_exp(e))
+      | Splice(e) => Splice(abbreviate_exp(e))
       | Module(items) =>
         let items = Exp.module_items_as_written(items);
         let elided = () => Mod.fresh(Invalid(flat_ellipses));
@@ -1710,6 +1711,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           Parens(abbreviate_pat(p));
         }
       | Projector(data, p) => Projector(data, abbreviate_pat(p))
+      | Splice(p) => Splice(abbreviate_pat(p))
       };
     let result = rewrap(term);
     if (available^ < 0) {
@@ -1972,6 +1974,7 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         | None => indet()
         };
       | Projector(data, t) => Projector(data, abbreviate_typ(t))
+      | Splice(t) => Splice(abbreviate_typ(t))
       | ProofOf(e) =>
         handle_unary(
           ~cost=13, // "proof_of " + " end"

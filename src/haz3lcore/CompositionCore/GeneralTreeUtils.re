@@ -83,6 +83,7 @@ let subtree_of =
       | Asc(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Module(_) => no_binding()
       }
     | InfoMod({ user_term: item, _ }) =>
@@ -174,6 +175,7 @@ let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   | Atom(_)
   | Constructor(_, _)
   | LabelLit(_)
+  | Splice(_)
   | Projector(_, _) => []
   };
 };

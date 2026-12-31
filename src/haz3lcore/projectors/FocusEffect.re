@@ -202,6 +202,10 @@ let pressed_elsewhere: ref(bool) = ref(false);
 let kept_textarea: ref(option(snapshot)) = ref(None);
 /* A press outside the kept textarea since the last frame. */
 let textarea_pressed_elsewhere: ref(bool) = ref(false);
+/* The wrapper of the splice sub-editor that has focus, by its id, and
+   whether there was a press outside it since the last frame. */
+let kept_splice: ref(option(string)) = ref(None);
+let splice_pressed_elsewhere: ref(bool) = ref(false);
 
 let expect_blur = (): unit => blur_expected := true;
 
@@ -249,6 +253,11 @@ let install_press_tracking = (): unit => {
           | Some(EditorFocus)
           | None => ()
           };
+          switch (kept_splice^) {
+          | Some(id) =>
+            splice_pressed_elsewhere := pressed_outside(id, target)
+          | None => ()
+          };
         | None => ()
         };
         Js._true;
@@ -272,6 +281,15 @@ let remember_textarea = (id: Id.t): unit => {
   kept_textarea := Some(textarea_snapshot(area));
 };
 
+/* Whether focus fell to nothing, where a vdom redraw leaves it when it
+   replaces an ancestor of the focused element: to no element, the body, or
+   the page. One test for the text area, the splice and the probe. */
+let fell_to_nothing = (active: option(Js.t(Dom_html.element))): bool =>
+  Option.for_all(active, ~f=el =>
+    String.equal(Js.to_string(el##.tagName), "BODY")
+    || String.equal(Js.to_string(el##.id), "page")
+  );
+
 let keep_textarea_focus = (): unit => {
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
   switch (active) {
@@ -285,15 +303,7 @@ let keep_textarea_focus = (): unit => {
     | None => ()
     }
   | _ =>
-    let fell_to_nothing =
-      switch (active) {
-      | None => true
-      | Some(el) =>
-        let id = Js.to_string(el##.id);
-        String.equal(Js.to_string(el##.tagName), "BODY")
-        || String.equal(id, "page")
-        || String.equal(id, "clipboard-shim");
-      };
+    let fell_to_nothing = fell_to_nothing(active);
     switch (kept_textarea^) {
     | Some(TextAreaFocus(id, start, finish, direction))
         /* A press elsewhere (e.g. on the blank editor area) is a deliberate
@@ -320,8 +330,52 @@ let keep_textarea_focus = (): unit => {
   };
 };
 
+/* Typing in a splice edits the program, so the line holding the splice's
+ * projector is drawn again, and the vdom replaces an ancestor of the
+ * sub-editor that had focus, which no key survives: focus falls to the
+ * page. Put it back on the sub-editor in the splice's wrapper, found by
+ * the wrapper's id (CodeEditable.render_splice). Focus on the main editor
+ * would not do: keys would reach it, but the caret is drawn in the
+ * splice, where focus shows it. As for a probe, a press elsewhere is a
+ * deliberate blur. */
+let enclosing_splice = (el: Js.t(Dom_html.element)): option(string) =>
+  Js.Opt.to_option(el##closest(Js.string(".splice-editor")))
+  |> Option.map(~f=(w: Js.t(Dom_html.element)) => Js.to_string(w##.id))
+  |> Option.bind(~f=id => String.is_empty(id) ? None : Some(id));
+
+let keep_splice_focus = (): unit => {
+  let active = Js.Opt.to_option(Dom_html.document##.activeElement);
+  switch (Option.bind(active, ~f=enclosing_splice)) {
+  | Some(_) as splice => kept_splice := splice
+  | None =>
+    switch (kept_splice^) {
+    | None => ()
+    | Some(id) =>
+      let fell_to_nothing = fell_to_nothing(active);
+      if (fell_to_nothing && ! splice_pressed_elsewhere^ && ! blur_expected^) {
+        switch (JsUtil.get_elem_in_selected_cell(id)) {
+        | Some(wrapper) =>
+          switch (
+            Js.Opt.to_option(
+              wrapper##querySelector(Js.string(".sub-editor")),
+            )
+          ) {
+          | Some(sub) => focus_no_scroll(sub)
+          | None => kept_splice := None
+          }
+        | None => kept_splice := None /* the splice is gone */
+        };
+      } else {
+        kept_splice := None;
+      };
+    }
+  };
+  splice_pressed_elsewhere := false;
+};
+
 let keep_focus = (): unit => {
   keep_textarea_focus();
+  keep_splice_focus();
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
   let is_live_offside = (el: Js.t(Dom_html.element)): bool =>
     Js.to_bool(el##.classList##contains(Js.string("live-offside")));
@@ -338,11 +392,7 @@ let keep_focus = (): unit => {
       switch (kept^) {
       | None => ()
       | Some(id) =>
-        let fell_to_nothing =
-          Option.for_all(active, ~f=el =>
-            String.equal(Js.to_string(el##.tagName), "BODY")
-            || String.equal(Js.to_string(el##.id), "page")
-          );
+        let fell_to_nothing = fell_to_nothing(active);
         if (fell_to_nothing && pressed_elsewhere^) {
           kept := None;
         } else if (fell_to_nothing) {
