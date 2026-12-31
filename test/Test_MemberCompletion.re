@@ -797,8 +797,11 @@ let tests = (
       tab_before_member,
     )
   @ QuickAndSlow.law(
-      ~quick=3,
+      /* Each draw is typed, pasted and loaded. Keep all three routes
+         together, with two draws in quick and the same 14 batches in full. */
+      ~quick=2,
       ~count=200,
+      ~parts=14,
       "an unfinished member leaves the next declaration alone",
       QCheck.make(member_cases(~deleting=false), ~print=((s, w)) =>
         Printf.sprintf("%S as %S", s, w)
