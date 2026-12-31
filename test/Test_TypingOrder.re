@@ -4829,6 +4829,75 @@ let joined_names =
     )
   );
 
+let probe_atom = QCheck.Gen.oneof_list(["x", "abc", "1", "12"]);
+
+/* Close an invocation with equal words on both sides of the old
+   argument's offset, either in the argument itself or after it. */
+let gen_trigger_paste = {
+  open QCheck.Gen;
+  let* atom = probe_atom;
+  let* inner = bool;
+  let+ fold = bool;
+  let trigger = fold ? "^^fold(" : "^^probe(";
+  if (inner && !fold) {
+    (trigger, atom ++ "+2+3+4+" ++ atom, ")");
+  } else {
+    let width = String.length(trigger) - (fold ? 0 : String.length(atom));
+    (
+      trigger,
+      atom,
+      ")+" ++ String.prefix("12345", width - 2) ++ "+" ++ atom,
+    );
+  };
+};
+
+/* Closing a trigger retains the argument's IDs, including inside a fold. */
+let trigger_argument_ids = (old, now) =>
+  List.length(old) == List.length(now)
+  && List.for_all2_exn(old, now, ~f=pasted_ids);
+
+let closing_trigger = ((trigger, body, s)) => {
+  let before = trigger ++ body;
+  let z = enter(Typed, Zipper.init(), before);
+  let old = reading(Zipper.zip(z));
+  let argument =
+    List.filter(old.tokens, ~f=t => t.at >= String.length(trigger));
+  if (!String.equal(old.text, before) || List.is_empty(argument)) {
+    QCheck.Test.fail_reportf("trigger setup: %S", old.text);
+  };
+  let after = paste_at(z, s);
+  let saved = MarkerParse.to_text(after);
+  let seg = Zipper.zip(after);
+  check_ids(seg);
+  let now =
+    switch (fold_of(after), after.refractors.manuals) {
+    | (Some({ kind: Fold, syntax, _ }), []) => Piece.unparenthesize(syntax)
+    | (None, [_]) => seg
+    | _ => QCheck.Test.fail_reportf("trigger did not expand: %S", saved)
+    };
+  String.equal(saved, before ++ s)
+  && trigger_argument_ids(
+       argument,
+       List.take(reading(now).tokens, List.length(argument)),
+     )
+  || QCheck.Test.fail_reportf(
+       "closing_trigger: expected %S, got %S",
+       before ++ s,
+       saved,
+     );
+};
+
+let trigger_pastes =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "closing a trigger preserves the original argument and probe owner",
+    QCheck.make(gen_trigger_paste, ~print=((trigger, body, s)) =>
+      Printf.sprintf("paste %S after %S", s, trigger ++ body)
+    ),
+    closing_trigger,
+  );
+
 let probe_term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
 /* Compare two copies of the very same edit, including intermediate
    states such as the unit left when the name in f() is deleted. */
@@ -4836,7 +4905,7 @@ let probe_edit = {
   open QCheck.Gen;
   let* tree = int_bound(2) >>= gen_tree(E);
   let arg = text_of(tree);
-  let* atom = oneof_list(["x", "abc", "1", "12"]);
+  let* atom = probe_atom;
   let* target =
     oneof_list([
       atom,
@@ -5324,6 +5393,7 @@ let tests = [
     "Typing Order: Probe Edits",
     paste_ids
     @ probe_edits
+    @ trigger_pastes
     @ [
       paste_examples,
       joined_names,
