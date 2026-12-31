@@ -86,6 +86,9 @@ let ctx_entries = {
                     Some(e.in_term),
                   ) =>
               rewrap(Rec(TPat.rename(e.name, binder), resolve(body)))
+            /* Only a Rec binding this declaration can reuse its site.
+               Every other form, including an unrelated Rec, introduces
+               its own binders through ordinary resolution. */
             | _ => resolve(ty)
             };
           Ctx.TVarEntry({
