@@ -110,8 +110,9 @@ let argument = (env, what): argument =>
   | Of_nobody => Part.impossible("a parameter that is nobody's")
   };
 
-/* Those of [all] that lead back to themselves, each gone through once (Tarjan). */
-let on_circles = (all: list(int), ~next: int => list(int)): list(int) => {
+/* [all] in groups that lead to each other, a group after those that it leads to. Each
+   is gone through once (Tarjan). */
+let groups = (all: list(int), ~next: int => list(int)): list(list(int)) => {
   let numbers = Hashtbl.create((module Int));
   let waiting = Stack.create();
   let is_waiting = Hash_set.create((module Int));
@@ -135,10 +136,7 @@ let on_circles = (all: list(int), ~next: int => list(int)): list(int) => {
         Hash_set.remove(is_waiting, x);
         x == at ? [x] : [x, ...group()];
       };
-      switch (group()) {
-      | [_] when !List.mem(after, at, ~equal=Int.equal) => ()
-      | circle => found := circle @ found^
-      };
+      found := [group(), ...found^];
     };
     lowest;
   };
@@ -147,7 +145,7 @@ let on_circles = (all: list(int), ~next: int => list(int)): list(int) => {
       ignore(visit(at): int);
     }
   );
-  found^;
+  List.rev(found^);
 };
 
 /* What is found of the parts by [written], which goes over the calls in each. */
@@ -193,7 +191,8 @@ and key_of_argument = (s, x: argument) =>
     p.path_key = Some((search.settling ? search.round : for_good, key));
     key;
   }
-and key_of_head = (s, head) => key_of_parts(s, parts_of(s, head))
+and key_of_head = (s, head) =>
+  key_of_parts(s, parts_of(~casts=s.casts, head))
 and key_of_parts = (s, (text, parts)) =>
   made_of(
     text,
@@ -220,23 +219,24 @@ and key_of_parts = (s, (text, parts)) =>
     ),
   )
 /* The calls that a type is made of, but for what is not needed. */
-and calls = (s, v: value): list(closure) => {
+and calls = (s, v: value): list(closure) => calls_in(s, [Type(v)])
+and calls_in = (s, args: list(argument)): list(closure) => {
   let seen = ref([]);
   let seen_paths = ref([]);
   let rec of_value = v =>
     switch (v) {
     | Unknown_type(_) => ()
-    | Made(head) => of_parts(snd(parts_of(s, head)))
+    | Made(head) => of_parts(snd(parts_of(~casts=s.casts, head)))
     | Closure(c) =>
       if (!List.mem(seen^, c, ~equal=phys_equal)) {
         seen := [c, ...seen^];
-        List.iter(needs_of_part(s, c.part), ~f=({ what, _ }) =>
-          switch (argument(c.env, what)) {
-          | Type(v) => of_value(v)
-          | Module(p) => of_path(p)
-          }
-        );
+        List.iter(needed_by(s, c), ~f=of_argument);
       }
+    }
+  and of_argument = arg =>
+    switch (arg) {
+    | Type(v) => of_value(v)
+    | Module(p) => of_path(p)
     }
   and of_parts = parts =>
     List.iter(
@@ -264,8 +264,34 @@ and calls = (s, v: value): list(closure) => {
       seen_paths := [p, ...seen_paths^];
       of_parts(snd(parts_of_path(p)));
     };
-  of_value(v);
+  List.iter(args, ~f=of_argument);
   List.rev(seen^);
+}
+/* What stands for what [c] needs. A head is known by this and by the part that is
+   written so, however many calls lead to it. */
+and needed_by = (s, c: closure): list(argument) =>
+  List.map(needs_of_part(s, c.part), ~f=({ what, _ }) =>
+    argument(c.env, what)
+  )
+/* The parts that the calls in a head are of. */
+and parts_called = (s, { head, at, _ }: seen): list(Part.t) => {
+  let parts = List.map(~f=(c: closure) => c.part);
+  switch (at) {
+  | Closure(c) =>
+    let facts = facts(s, c.part);
+    let in_part =
+      switch (facts.parts_called) {
+      | Some(found) => found
+      | None =>
+        let head = head_of(s, symbolic(s, c.part));
+        let found = parts(calls(s, Made(head)));
+        facts.parts_called = Some(found);
+        found;
+      };
+    in_part @ parts(calls_in(s, needed_by(s, c)));
+  | Unknown_type(_)
+  | Made(_) => parts(calls(s, Made(head)))
+  };
 }
 /* What may be given to it. That a signature around has nobody to be is none. */
 and needs_of_part = (s, part: Part.t) => {
@@ -296,10 +322,10 @@ and written = (s, part: Part.t): written =>
       let own = count^;
       Hashtbl.set(numbers, ~key=part.id, ~data=own);
       waiting := [part, ...waiting^];
-      let head = head_of(s, symbolic(s, part));
-      let next = calls(s, Made(head));
+      let seen = look(s, symbolic(s, part));
+      let next = parts_called(s, seen);
       let lowest =
-        List.fold(next, ~init=own, ~f=(lowest, { part: p, _ }) =>
+        List.fold(next, ~init=own, ~f=(lowest, p: Part.t) =>
           Option.is_some(facts(s, p).written)
             ? lowest
             : min(
@@ -315,9 +341,9 @@ and written = (s, part: Part.t): written =>
           List.split_while(waiting^, ~f=p => !phys_equal(p, part));
         waiting := List.tl_exn(others);
         let is_cycle =
-          !List.is_empty(group)
-          || List.exists(next, ~f=c => phys_equal(c.part, part));
-        is_cycle ? settle(s, [part, ...group]) : settle_one(s, part, head);
+          !List.is_empty(group) || List.mem(next, part, ~equal=phys_equal);
+        is_cycle
+          ? settle(s, [part, ...group]) : settle_one(s, part, seen.head);
       };
       lowest;
     };
@@ -333,33 +359,42 @@ and written = (s, part: Part.t): written =>
    The parts are those of the text, so this does not depend on arguments: what a
    parameter stands for is an argument of a call that was met. */
 and comes_back = (s, body: Part.t): bool =>
-  switch (facts(s, body).comes_back) {
-  | Some(it) => it
+  switch (facts(s, body).circle) {
+  | Some(circle) => !Hash_set.is_empty(circle)
   | None =>
     /* The parts that are written out below each. */
     let below = Hashtbl.create((module Int));
     /* Of these it is told once more is known. */
     let waiting = ref([]);
-    let staying = Hash_set.create((module Int));
+    /* The circle that each is on, of those found now and of those that are known. From
+       a known one it goes no further: what leads there comes back over it only if it
+       is on the circle of that one, though it can be new in this scope. */
+    let found = Hashtbl.create((module Int));
+    let known = Hashtbl.create((module Int));
     let rec visit = (part: Part.t) =>
-      if (!Hashtbl.mem(below, part.id)) {
+      switch (facts(s, part).circle) {
+      | Some(circle) => Hashtbl.set(known, ~key=part.id, ~data=circle)
+      | None when Hashtbl.mem(below, part.id) => ()
+      | None =>
         Hashtbl.set(below, ~key=part.id, ~data=(part, []));
         let seen = look(s, symbolic(s, part));
-        let on_the_way =
+        /* The parts in a head are led to by the part that is written so. */
+        let (on_the_way, in_head) =
           switch (seen.at) {
-          | Closure(head) => seen.calls @ [head]
+          | Closure({ part: p, _ } as head) when !phys_equal(p, part) => (
+              seen.calls @ [head],
+              [],
+            )
+          | Closure(_)
           | Unknown_type(_)
-          | Made(_) => seen.calls
+          | Made(_) => (seen.calls, parts_in(seen.head))
           };
         let on_the_way =
           List.filter_map(on_the_way, ~f=({ part: p, _ }) =>
             phys_equal(p, part) ? None : Some(p)
           );
         waiting := [(part, seen), ...waiting^];
-        lead(
-          part,
-          on_the_way @ arguments(s, seen) @ parts_in(s, seen.head),
-        );
+        lead(part, on_the_way @ arguments(s, seen) @ in_head);
       }
     and lead = (part: Part.t, parts) => {
       let (_, before) = Hashtbl.find_exn(below, part.id);
@@ -370,13 +405,46 @@ and comes_back = (s, body: Part.t): bool =>
       );
       List.iter(parts, ~f=visit);
     };
-    let is_staying = (part: Part.t) => Hash_set.mem(staying, part.id);
-    let rec settle = () => {
-      let more =
-        on_circles(Hashtbl.keys(below), ~next=at =>
-          snd(Hashtbl.find_exn(below, at))
+    let circle_of = id =>
+      switch (Hashtbl.find(known, id)) {
+      | Some(_) as circle => circle
+      | None => Hashtbl.find(found, id)
+      };
+    let is_staying = (part: Part.t) =>
+      switch (facts(s, part).circle) {
+      | Some(circle) => !Hash_set.is_empty(circle)
+      | None =>
+        circle_of(part.id)
+        |> Option.exists(~f=circle => !Hash_set.is_empty(circle))
+      };
+    let next = at =>
+      Hashtbl.find(below, at) |> Option.value_map(~default=[], ~f=snd);
+    let circle_with = (at, group) => {
+      let after = List.concat_map(group, ~f=next);
+      let of_next =
+        List.find_map(after, ~f=id =>
+          circle_of(id) |> Option.filter(~f=Hash_set.mem(_, at))
         );
-      List.iter(more, ~f=Hash_set.add(staying));
+      switch (of_next, group) {
+      | (Some(circle), _) => circle
+      | (None, [_]) when !List.mem(after, at, ~equal=Int.equal) =>
+        Hash_set.create((module Int))
+      | (None, _) => Hash_set.of_list((module Int), group)
+      };
+    };
+    let rec settle = () => {
+      Hashtbl.clear(found);
+      groups(Hashtbl.keys(below), ~next)
+      |> List.iter(~f=group =>
+           switch (group) {
+           | [] => ()
+           | [at, ..._] =>
+             let circle = circle_with(at, group);
+             List.iter(group, ~f=id =>
+               Hashtbl.set(found, ~key=id, ~data=circle)
+             );
+           }
+         );
       let (ready, rest) =
         List.partition_tf(waiting^, ~f=((_, seen)) =>
           Option.is_some(first_staying(~is_staying, s, seen))
@@ -392,7 +460,7 @@ and comes_back = (s, body: Part.t): bool =>
     visit(body);
     settle();
     Hashtbl.iter(below, ~f=((part, _)) =>
-      facts(s, part).comes_back = Some(is_staying(part))
+      facts(s, part).circle = circle_of(part.id)
     );
     is_staying(body);
   }
@@ -407,9 +475,11 @@ and arguments = (s, seen: seen): list(Part.t) =>
     | _ => []
     }
   )
-and parts_in = (s, head): list(Part.t) =>
+/* Typ.normalize retains the types of signature holes even when static
+   comparison ignores them. A call can return through just such a type. */
+and parts_in = (head): list(Part.t) =>
   List.concat_map(
-    snd(parts_of(s, head)),
+    snd(parts_of(~casts=true, head)),
     ~f=
       fun
       | Value(Closure({ part, _ }))
@@ -417,7 +487,7 @@ and parts_in = (s, head): list(Part.t) =>
       | Under(part, _)
       | In_a_hole(part, _) => [part]
       | Value(Made(head))
-      | In_a_path(Made(head)) => parts_in(s, head)
+      | In_a_path(Made(head)) => parts_in(head)
       | Value(Unknown_type(_))
       | In_a_path(Unknown_type(_))
       /* The path of an abstract type stays as it is. */
@@ -509,8 +579,12 @@ and settle_one = (s, part, head) => {
    of the round with what it made of each code before: if all these are the same,
    the same follows under each, for good. */
 and settle = (s, group: list(Part.t)) => {
+  /* Zero denotes a single variable. A recursive call can already carry
+     several variables while their order is being found. Keep its code
+     distinct from zero and from the positive numbers of settled texts. */
+  let provisional = (-1);
   let heads =
-    List.map(group, ~f=part => (part, head_of(s, symbolic(s, part))));
+    List.map(group, ~f=part => (part, look(s, symbolic(s, part))));
   let set = (part: Part.t, code, vars) =>
     facts(s, part).written =
       Some({
@@ -525,7 +599,18 @@ and settle = (s, group: list(Part.t)) => {
   };
   let round = () => {
     search.round = search.round + 1;
-    List.map(heads, ~f=((part, head)) => (part, key_of_head(s, head)));
+    let found = Hashtbl.Poly.create();
+    let key_of_seen = ({ head, at, _ }: seen) =>
+      switch (at) {
+      | Closure(c) =>
+        let args = List.map(needed_by(s, c), ~f=key_of_argument(s));
+        Hashtbl.find_or_add(found, (c.part.id, args), ~default=() =>
+          key_of_head(s, head)
+        );
+      | Unknown_type(_)
+      | Made(_) => key_of_head(s, head)
+      };
+    List.map(heads, ~f=((part, seen)) => (part, key_of_seen(seen)));
   };
   let rec find_orders = () => {
     let more =
@@ -537,7 +622,7 @@ and settle = (s, group: list(Part.t)) => {
           (part, after, List.length(after) > List.length(before));
         },
       );
-    List.iter(more, ~f=((part, vars, _)) => set(part, 0, vars));
+    List.iter(more, ~f=((part, vars, _)) => set(part, provisional, vars));
     if (List.exists(more, ~f=((_, _, is_more)) => is_more)) {
       find_orders();
     };
@@ -570,7 +655,7 @@ and settle = (s, group: list(Part.t)) => {
   };
   let go = () => {
     search.settling = true;
-    List.iter(group, ~f=part => set(part, 0, []));
+    List.iter(group, ~f=part => set(part, provisional, []));
     find_orders();
     let rounds =
       find_codes(1)
@@ -615,11 +700,11 @@ and settle = (s, group: list(Part.t)) => {
 /* RULE. A definition grows if a needed parameter comes back to itself with
    something around it, as `F(a)` calls `F([a])`, or a module as a member of
    itself. If none does, one question leads to finitely many. */
-and grows = (s, heads: list((Part.t, head))): bool => {
+and grows = (s, heads: list((Part.t, seen))): bool => {
   let is_in_group = (part: Part.t) =>
     List.exists(heads, ~f=((p, _)) => phys_equal(p, part));
   let steps =
-    List.concat_map(heads, ~f=((from, head)) =>
+    List.concat_map(heads, ~f=((from, { head, _ }: seen)) =>
       List.filter(calls(s, Made(head)), ~f=c => is_in_group(c.part))
       |> List.concat_map(~f=c =>
            List.concat_map(

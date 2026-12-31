@@ -123,7 +123,10 @@ type facts = {
   at_args,
   mutable needs: option(list(need)),
   mutable written: option(written),
-  mutable comes_back: option(bool),
+  /* The parts that it comes back to itself over, itself too. None of them if it does
+     not. */
+  mutable circle: option(Hash_set.t(int)),
+  mutable parts_called: option(list(Part.t)),
 };
 
 type scope = {
@@ -221,7 +224,8 @@ let no_facts = () => {
   at_args: no_args(),
   needs: None,
   written: None,
-  comes_back: None,
+  circle: None,
+  parts_called: None,
 };
 
 /* VALID for as long as the names in the part mean the same: always, if it has none.
@@ -344,8 +348,8 @@ let at_root = (~in_scope=true, root, typ) => {
   open_: None,
   path_key: None,
 };
-/* What stands for the binders around a part, where nothing is known of them. */
-let around = (s, part: Part.t): env => {
+/* Number parameters from this part, including those its siblings refer to. */
+let around = (s, part: Part.t, ~self): env => {
   let rec go = (up, binders: list(Part.binder)): env =>
     switch (binders) {
     | [] => []
@@ -357,15 +361,8 @@ let around = (s, part: Part.t): env => {
       ]
     | [Members(signature), ...rest] =>
       let rest = go(up + 1, rest);
-      [
-        Self(
-          at_root(
-            The(Self_around(up)),
-            lazy(Some(value(s, Lazy.force(signature), rest))),
-          ),
-        ),
-        ...rest,
-      ];
+      let typ = lazy(Some(value(s, Lazy.force(signature), rest)));
+      [Self(self(up, typ)), ...rest];
     };
   go(0, part.around);
 };
@@ -376,7 +373,8 @@ let symbolic = (s, part: Part.t): value => {
   switch (facts.symbolic) {
   | Some(v) => v
   | None =>
-    let v = Closure(closure(part, around(s, part)));
+    let self = (up, typ) => at_root(The(Self_around(up)), typ);
+    let v = Closure(closure(part, around(s, part, ~self)));
     facts.symbolic = Some(v);
     v;
   };
@@ -1013,8 +1011,7 @@ and module_named = (s, x) =>
   }
 /* The same for one whose name has ended: its entry says what it is. */
 and ended = (s, { typ, known, _ } as entry: Grammar.hidden(_)) => {
-  let names =
-    List.concat_map([typ, ...Known.paths(known)], ~f=TypWalk.free_vars);
+  let names = TypWalk.free_vars_of_ended(entry);
   ObjectTable.find_or_add(found_in(s, names).of_ended, entry, () =>
     named(s, Ended(entry), typ, known)
   );
@@ -1198,7 +1195,7 @@ let in_one_order = (members: list((string, Part.member))) =>
 
 /* What a head is but for its parts and variables, and these, always in the same
    order. */
-let rec parts_of = (s, head: head): (string, list(child)) =>
+let rec parts_of = (~casts, head: head): (string, list(child)) =>
   switch (head) {
   | Unknown(_) => ("?", [])
   | Atom(c) => ("a" ++ Atom.show_cls(c), [])
@@ -1230,7 +1227,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
         | Named(name) => quoted(name)
         | NoLabel => ","
         /* When it runs, one that is written at one place is one label. */
-        | UnknownLabel => s.casts ? "=" ++ quoted(Label.show(l)) : "="
+        | UnknownLabel => casts ? "=" ++ quoted(Label.show(l)) : "="
         }
       };
     (
@@ -1277,7 +1274,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     );
     let parts =
       List.map(in_one_order(members), ~f=of_member)
-      @ (s.casts ? List.map(open_items, ~f=of_item) : []);
+      @ (casts ? List.map(open_items, ~f=of_item) : []);
     (
       "{"
       ++ (holes.values ? "v" : "")
@@ -1289,7 +1286,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     let (text, parts) = parts_of_path(p);
     ("T" ++ quoted(name) ++ text, parts);
   | Applied(fn, args) =>
-    let (text, parts) = parts_of(s, fn);
+    let (text, parts) = parts_of(~casts, fn);
     (
       "(" ++ text ++ ")" ++ Int.to_string(List.length(args)),
       parts @ List.map(args, ~f=v => Value(v)),
@@ -1313,7 +1310,9 @@ type distances('q) = {
    part is that does, by the names of the members it is under. The least set over
    the parts, found in rounds as [needs] is: a parameter says what its argument
    does, so `F([a])`, which grows without end, is asked nothing new. The rounds end,
-   as there are finitely many parts and a distance only gets less. */
+   as there are finitely many parts and a distance only gets less. What a part leads
+   to is found before a round, which goes from the last found to the first, so that a
+   chain of definitions takes one. */
 let nearest_that_says =
     (
       type q,
@@ -1363,6 +1362,8 @@ let nearest_that_says =
     );
   let found = Hashtbl.Poly.create();
   let asked = ref([]);
+  /* Those that it is not known of yet what they lead to. */
+  let new_ = ref([]);
   let changed = ref(false);
   /* VALID for one round: an argument can be one object in many places. */
   let of_closures = ref(ObjectTable.create());
@@ -1377,17 +1378,21 @@ let nearest_that_says =
       found,
       (q, part.id, places(env)),
       ~default=() => {
-        let env =
-          List.mapi(env, ~f=up =>
-            fun
-            | Args(args) =>
-              Args(
-                Array.mapi(args, ~f=(i, _) => Unknown_type(Around(up, i))),
-              )
-            | Self(_) as self => self
-          );
-        asked :=
-          [((q, part.id, places(env)), q, value(s, part, env)), ...asked^];
+        /* A sibling in an anonymous signature can name a parameter. Its
+           signature must use the same numbering as the part itself. */
+        let self = (up, typ) =>
+          switch (List.nth_exn(env, up)) {
+          | Self({ root: The(_) | Nobody, _ } as p) => {
+              ...p,
+              typ,
+            }
+          | Self(p) => p
+          | Args(_) => Part.impossible("a signature without its binder")
+          };
+        let env = around(s, part, ~self);
+        let part = ((q, part.id, places(env)), q, value(s, part, env));
+        asked := [part, ...asked^];
+        new_ := [part, ...new_^];
         changed := true;
         none;
       },
@@ -1438,8 +1443,19 @@ let nearest_that_says =
          )
       |> nearest
     };
+  let rec find_parts = () =>
+    switch (new_^) {
+    | [] => of_closures := ObjectTable.create()
+    | [(_, q, v), ...rest] =>
+      new_ := rest;
+      ignore(of_seen(q, look(s, v)): distances(q));
+      find_parts();
+    };
   let rec distance = (q, v): option(int) => {
     let { own, _ } = of_value(q, v);
+    if (!List.is_empty(new_^)) {
+      find_parts();
+    };
     List.iter(
       asked^,
       ~f=((key, q, v)) => {
@@ -1538,7 +1554,7 @@ let is_in_tree = (~look, ~in_paths, ~is_here: head => bool, s, v): bool => {
     } else {
       let part = v => In(None, (), v);
       List.concat_map(
-        snd(parts_of(s, head)),
+        snd(parts_of(~casts=s.casts, head)),
         ~f=
           fun
           | Value(v) => [part(v)]
@@ -1736,7 +1752,7 @@ let needs = (s, v: value): list(need) => {
   and of_head = head =>
     switch (head) {
     | Hidden(p, name) => of_member(p, Some(name))
-    | _ => of_parts(snd(parts_of(s, head)))
+    | _ => of_parts(snd(parts_of(~casts=s.casts, head)))
     }
   /* What a member of the module at [p] needs. */
   and of_member = (p, member) => {

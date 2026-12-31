@@ -136,6 +136,13 @@ let known: list(exception_) = {
        all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
+    /* n scopes end, one in the other, and what is known of each module in them is
+       written anew where a name that it has ends. */
+    hold(2., Statics, ["modules in modules"]),
+    hold(2., Edit, ["modules in modules"]),
+    /* What is known of a module is one object for each that is in it, and all of
+       them are gone through where it gets a name (Path.bind). */
+    hold(2., Statics, ["module held twice", "hidden module held twice"]),
     /* The edit of nested signatures no longer doubles back through the
        signatures. Statics still repairs every inner context. */
     hold(2., Statics, ["nested signatures", ...nested]),

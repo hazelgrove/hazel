@@ -693,7 +693,7 @@ let bind = (~ctx, ~scope, names) =>
    [own]: the hidden names that have ended. [thing]: a path in which the names of
    members stand for these. */
 let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
-  let places = places(ctx, k);
+  let places = lazy(places(ctx, k));
   let self = TyVar.at("", PathRoot(Id.invalid));
   let scope =
     Ctx.extend(
@@ -717,7 +717,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
   let rec places_of = (path: Typ.t): list((place, choice)) => {
     let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
     let here =
-      List.filter_map(places, ~f=((p, place)) =>
+      List.filter_map(Lazy.force(places), ~f=((p, place)) =>
         if (Known.is_a_hole(p)) {
           Some((place, Open));
         } else {
@@ -957,7 +957,7 @@ let of_members = (ctx, ~siblings, k: Known.t, ty) => {
       }
     );
   let own =
-    List.filter_map(Known.places(k), ~f=((path, _)) =>
+    List.filter_map(Known.first_places(k), ~f=((path, _)) =>
       switch (path.term) {
       | Path(Hidden({ name, _ })) => Some(name)
       | _ => None
