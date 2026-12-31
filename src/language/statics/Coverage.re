@@ -679,7 +679,6 @@ module Submatrices = {
     /* Rows headed by a wildcard or hole, copied into every submatrix. */
     copied: list(int),
     first_col_exhaustive: bool,
-    first_col_redundant_rows: redundant_rows,
     seen_data: Seen.t,
   };
 
@@ -877,7 +876,7 @@ module Submatrices = {
       unseen_ctrs: _,
       seen_truth,
       seen_hole,
-      first_col_redundant_rows,
+      first_col_redundant_rows: _,
     }: Seen.t = seen_data;
     let seen_all_ctrs = Seen.all_ctrs(seen_data);
 
@@ -983,7 +982,6 @@ module Submatrices = {
       foreign_ctrs,
       copied: copied^,
       first_col_exhaustive,
-      first_col_redundant_rows,
       seen_data,
     };
   };
@@ -1154,7 +1152,6 @@ module CheckMatrix: CheckMatrix = {
           foreign_ctrs,
           copied,
           first_col_exhaustive,
-          first_col_redundant_rows,
           seen_data,
         } =
           Submatrices.of_matrix(
@@ -1167,6 +1164,7 @@ module CheckMatrix: CheckMatrix = {
 
         let col_tys_of = ctr =>
           Ctr.arg_cols(ctx, ctr, all_ctrs) @ rem_col_tys;
+        let first_col_redundant_rows = seen_data.first_col_redundant_rows;
         let track_redundant = !List.is_empty(first_col_redundant_rows);
 
         /* With [concrete], a value that no row names, where some row names one,

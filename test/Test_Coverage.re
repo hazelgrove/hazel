@@ -2425,8 +2425,8 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
-/* No value is an A, so the rule after the first for A is redundant, and so is
-   a wildcard after A and B, wherever the rules stand. */
+/* Although Void has no values, the checker keeps the first A arm and
+   marks the repeated A arm. Together A and B cover a later wildcard. */
 let empty_argument_redundant = {
   open Coverage;
   let variant = (ctr, arg) =>
