@@ -313,8 +313,11 @@ let reload_law =
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
       let original = parse(source);
-      QCheck.assume(
-        String.equal(PersistentZipper.to_string(original), source),
+      check(
+        string,
+        "program before saving",
+        source,
+        PersistentZipper.to_string(original),
       );
       let save = PersistentZipper.persist_changed(~original);
       let reloaded = parse(source);
