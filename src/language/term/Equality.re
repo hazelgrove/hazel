@@ -325,8 +325,7 @@ let equality_with =
         _,
       )
         when
-          evaluation
-          && !Id.equal(IdTagged.rep_id(e1), IdTagged.rep_id(e2)) =>
+          evaluation && !Id.equal(IdTagged.rep_id(e1), IdTagged.rep_id(e2)) =>
       false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)

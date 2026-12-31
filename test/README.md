@@ -157,15 +157,16 @@ when you need to filter tests by group or number:
 ### Replaying one late-result history
 
 ```sh
-QCHECK_SEED=42 ./run_tests test '^Late results$' 0 -q
+QCHECK_SEED=42 ./run_tests test '^Late results$' 0
 ```
 
-Case 0 plays just that number's history. For the full law, omit `0 -q`.
-Each random case of the law prints its own **history seed** on failure.
+Case 0 plays just that number's history. For the full law, omit `0`.
+Each random case of the full law prints its own **history seed** on failure.
 Use that number in the command above to replay the original history. The
 failure also shows the shorter list of steps found by shrinking. For
 example, seed `155998191` replays the Caret probes on the theorem exercise.
-It also runs as a named regression.
+It also runs as a named regression. The quick law only replaces a short
+test by its own text across a queued or finished run.
 
 `LateHistory` draws both the edits and the schedule. `PlayedWorker` intercepts
 the actual requests sent to `postMessage` and plays the evaluator's answers

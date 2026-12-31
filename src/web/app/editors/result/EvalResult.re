@@ -336,11 +336,7 @@ module Update = {
       Calc.set(~eq=same_program, statics.elaborated, elab)
       |> (reask ? Calc.make_new : Fn.id);
     let targets =
-      Calc.set(
-        ~eq=Sample.equal_targets,
-        statics.targets,
-        cached_targets,
-      );
+      Calc.set(~eq=Sample.equal_targets, statics.targets, cached_targets);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states

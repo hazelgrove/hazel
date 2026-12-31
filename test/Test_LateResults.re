@@ -57,6 +57,25 @@ let examples =
         unchanged(page, value);
       })
     ),
+    test_case("A queued answer after reset or scratch import", `Quick, () =>
+      with_reply((page, _, value) => {
+        let saved =
+          CellEditor.Model.persist(cell(page))
+          |> CellEditor.Model.sexp_of_persistent
+          |> Sexplib.Sexp.to_string;
+        act(page, Editors(Scratch(ResetCurrent)));
+        unchanged(page, value);
+        fire_timer(page);
+        complete(page);
+        let empty = Queue.dequeue_exn(page.scheduled);
+        act(page, Editors(Scratch(FinishImportScratchpad(Some(saved)))));
+        unchanged(page, empty);
+        fire_timer(page);
+        complete(page);
+        settle(page);
+        check_shown("imported", ("1", "1"), page);
+      })
+    ),
     test_case("A reply after deleting its cell", `Quick, () =>
       with_page((page, ~run as _, ~finish as _) => {
         act(page, Globals(Set(InstructorMode)));
@@ -77,6 +96,9 @@ let examples =
             }
           | _ => fail("expected exercise")
           };
+        if (List.is_empty(waiting)) {
+          fail("no acknowledgement queued before deletion");
+        };
         act(page, instructor(DeleteBuggyImplementation(i)));
         List.iter(waiting, ~f=unchanged(page));
       })
@@ -264,7 +286,9 @@ let drag = (page, n) => {
     Virtual_dom_test_helpers.Node_helpers.(
       FakePage.control_hazel(
         select_first_exn(slider, ~selector="input"),
-        [], "oninput", Int.to_string(n),
+        [],
+        "oninput",
+        Int.to_string(n),
       )
     );
     Some(
@@ -275,6 +299,120 @@ let drag = (page, n) => {
   | _ => None
   };
 };
+
+let terminal =
+  fun
+  | Final
+  | Timeout
+  | Failure => true
+  | Ack
+  | Partial => false;
+let same_program = Language.Equality.for_evaluation(~remember=false).exp;
+
+/* Only an answer to the still pending program at this cell may change it. */
+let belongs_to_cell =
+    (settings: Language.CoreSettings.t, msg, key, c: CellEditor.Model.t) => {
+  let statics = c.editor.statics;
+  let require = (ok, reason) =>
+    if (!ok) {
+      failwith(
+        "late "
+        ++ show_reply(msg.reply)
+        ++ " changed cell "
+        ++ key
+        ++ " ("
+        ++ reason
+        ++ ")",
+      );
+    };
+  let owner = lookup(msg.job.owners, key) |> Option.join;
+  require(List.mem(msg.keys, key, ~equal=String.equal), "wrong key");
+  require(
+    Option.is_some(owner) && Option.equal(Int.equal, owner, c.result.asked),
+    "wrong or spent number",
+  );
+  require(Option.is_none(statics.catch_up), "unchecked edit");
+  require(
+    settings.dynamics
+    && Language.CoreSettings.eq_ignoring_stepper_modals(
+         settings,
+         msg.job.settings,
+       ),
+    "changed settings",
+  );
+  let input = lookup(msg.job.wire.batch, key) |> Option.value_exn;
+  require(
+    same_program(statics.elaborated, input.expr),
+    "different checked program",
+  );
+  require(
+    Language.Sample.equal_targets(
+      statics.targets,
+      input.eval_info_map.targets,
+    ),
+    "different sample targets",
+  );
+  switch (Util.Calc.get_value(c.result.result)) {
+  | ResultPending(AwaitingWorkerAck) => ()
+  | ResultPending(Evaluating) =>
+    require(!Poly.equal(msg.reply, Ack), "repeated ack")
+  | ResultOk(_)
+  | ResultFail(_) => require(false, "finished")
+  };
+};
+
+let active = job =>
+  Option.exists(WorkerClient.latest_request^, ~f=live =>
+    live.request.request_id == job.wire.request_id
+  );
+/* A carried key has its original number. A received final can
+   still finish the cell after the client forgets the request.
+   Neither an old wire message nor a queued ack can finish it. */
+let can_finish = (jobs, waiting) => {
+  let running = List.find(jobs, ~f=active);
+
+  (key, id) => {
+    let owns = job =>
+      Option.equal(
+        Int.equal,
+        lookup(job.owners, key) |> Option.join,
+        Some(id),
+      );
+    Option.exists(running, ~f=owns)
+    || List.exists(waiting, ~f=msg => terminal(msg.reply) && owns(msg.job));
+  };
+};
+/* Every running cell has a request, a final reply in the queue or a check due. */
+let running_can_finish = (page, live) => {
+  List.iter(cells(page), ~f=((key, c)) =>
+    if (EvalResult.Model.eval_is_pending(c.result)) {
+      switch (c.result.asked) {
+      | Some(id) when live(key, id) => ()
+      | None
+          when
+            Option.is_some(c.editor.statics.catch_up)
+            && CodeWithStatics.StaticsDebounce.pending() =>
+        ()
+      | _ => failwith("cell " ++ key ++ " is Running with no way to finish")
+      };
+    }
+  );
+};
+
+/* Once all the replies and checks have run, no cell is still waiting. */
+let settled = page =>
+  List.iter(
+    cells(page),
+    ~f=((key, c)) => {
+      if (Option.is_some(c.editor.statics.catch_up)) {
+        failwith(key ++ " lost its check");
+      };
+      if (Option.is_some(c.result.asked)
+          || EvalResult.Model.eval_is_pending(c.result)) {
+        failwith(key ++ " still Running after all replies");
+      };
+    },
+  );
 
 /* There are two queues. A message can arrive after a newer request,
    or be received on time and wait in the action queue over an edit.
@@ -350,66 +488,6 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         | _ => false
         };
       };
-      let terminal =
-        fun
-        | Final
-        | Timeout
-        | Failure => true
-        | Ack
-        | Partial => false;
-      let check_change = (msg, key, c: CellEditor.Model.t) => {
-        let statics = c.editor.statics;
-        let require = (ok, reason) =>
-          if (!ok) {
-            failwith(
-              "late "
-              ++ show_reply(msg.reply)
-              ++ " changed cell "
-              ++ key
-              ++ " ("
-              ++ reason
-              ++ ")",
-            );
-          };
-        let owner = lookup(msg.job.owners, key) |> Option.join;
-        require(List.mem(msg.keys, key, ~equal=String.equal), "wrong key");
-        require(
-          Option.is_some(owner)
-          && Option.equal(Int.equal, owner, c.result.asked),
-          "wrong or spent number",
-        );
-        require(Option.is_none(statics.catch_up), "unchecked edit");
-        require(
-          settings().dynamics
-          && Language.CoreSettings.eq_ignoring_stepper_modals(
-               settings(),
-               msg.job.settings,
-             ),
-          "changed settings",
-        );
-        let input = lookup(msg.job.wire.batch, key) |> Option.value_exn;
-        require(
-          Language.Exp.fast_equal_with_annotations(
-            statics.elaborated,
-            input.expr,
-          ),
-          "different checked program",
-        );
-        require(
-          Language.Sample.equal_targets(
-            statics.targets,
-            input.eval_info_map.targets,
-          ),
-          "different sample targets",
-        );
-        switch (Util.Calc.get_value(c.result.result)) {
-        | ResultPending(AwaitingWorkerAck) => ()
-        | ResultPending(Evaluating) =>
-          require(!Poly.equal(msg.reply, Ack), "repeated ack")
-        | ResultOk(_)
-        | ResultFail(_) => require(false, "finished")
-        };
-      };
       let deliver = (msg, ~duplicate) => {
         let id = msg.job.wire.request_id;
         List.iter(
@@ -449,7 +527,7 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
                   List.iter2_exn(
                     before, cells(after), ~f=((key, old), (_, now)) =>
                     if (!phys_equal(old.result, now.result)) {
-                      check_change(msg, key, old);
+                      belongs_to_cell(settings(), msg, key, old);
                       let r = Util.Calc.get_value(now.result.result);
                       switch (msg.reply, r) {
                       | (Timeout, ResultFail(Timeout as err))
@@ -558,46 +636,6 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         waiting := remove(msg, waiting^);
         deliver(msg, ~duplicate=false);
       };
-      let active = job =>
-        Option.exists(WorkerClient.latest_request^, ~f=live =>
-          live.request.request_id == job.wire.request_id
-        );
-      /* A carried key has its original number. A received final can
-         still finish the cell after the client forgets the request.
-         Neither an old wire message nor a queued ack can finish it. */
-      let can_finish = () => {
-        let running = List.find(jobs^, ~f=active);
-        let queued = waiting^;
-        (key, id) => {
-          let owns = job =>
-            Option.equal(
-              Int.equal,
-              lookup(job.owners, key) |> Option.join,
-              Some(id),
-            );
-          Option.exists(running, ~f=owns)
-          || List.exists(queued, ~f=msg =>
-               terminal(msg.reply) && owns(msg.job)
-             );
-        };
-      };
-      let check_waiters = () => {
-        let live = can_finish();
-        List.iter(cells(page), ~f=((key, c)) =>
-          if (EvalResult.Model.eval_is_pending(c.result)) {
-            switch (c.result.asked) {
-            | Some(id) when live(key, id) => ()
-            | None
-                when
-                  Option.is_some(c.editor.statics.catch_up)
-                  && CodeWithStatics.StaticsDebounce.pending() =>
-              ()
-            | _ =>
-              failwith("cell " ++ key ++ " is Running with no way to finish")
-            };
-          }
-        );
-      };
       let lose = job => {
         List.iter(job.wire.batch, ~f=_ => count(never));
         /* A lost reply to the live request has a real consequence. */
@@ -625,18 +663,7 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
           if (Option.is_some(WorkerClient.latest_request^)) {
             failwith("a request was not posted");
           };
-          List.iter(
-            cells(page),
-            ~f=((key, c)) => {
-              if (Option.is_some(c.editor.statics.catch_up)) {
-                failwith(key ++ " lost its check");
-              };
-              if (Option.is_some(c.result.asked)
-                  || EvalResult.Model.eval_is_pending(c.result)) {
-                failwith(key ++ " still Running after all replies");
-              };
-            },
-          );
+          settled(page);
         };
       };
       let finish = () => {
@@ -708,7 +735,7 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
                the restored snapshot already had no reply left and there
                is no edit to help. Observe it before Calculate can reask. */
             let before = edits^;
-            let live = can_finish();
+            let live = can_finish(jobs^, waiting^);
             let restored = after =>
               if (edits^ == before
                   && ! counted_undo^
@@ -775,7 +802,7 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
         ~f=step => {
           let before = page.model;
           run(step);
-          check_waiters();
+          running_can_finish(page, can_finish(jobs^, waiting^));
           if (phys_equal(before, page.model)) {
             check_view(page);
           };
@@ -944,16 +971,17 @@ let regressions = [
 
 let tests = (
   "Late results",
-  [replay("one history by QCHECK_SEED", `Quick, draw), ...examples]
+  [replay("one history by QCHECK_SEED", `Slow, draw), ...examples]
   @ reports
   @ regressions
   @ QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
+      ~slow_cases=histories,
       ~count=96,
       ~parts=24,
       ~aims,
       "every reply belongs to its checked cell and the page settles",
-      histories,
+      short_histories,
       history =>
       play(history)
     )
@@ -963,7 +991,7 @@ let tests = (
       draw(155998191)
     ),
     Alcotest.test_case(
-      "Rechecking a theorem leaves its finished run alone", `Quick, () =>
+      "Rechecking a theorem leaves its finished run alone", `Slow, () =>
       with_page((page, ~run as _, ~finish) => {
         act(page, Editors(SwitchMode(Exercises)));
         let index = Test_SaveLeft.index_of_kind(`Theorem);

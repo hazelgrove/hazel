@@ -277,13 +277,24 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
-let default_slides =
-  lazy(
-    CM.Model.unpersist(
-      ~settings=Language.CoreSettings.on,
-      CM.StoreConfig.default(),
+/* Tiny user programs stand in for the two long built-in slides. */
+let small_slides = () => (
+  0,
+  List.mapi(CM.Model.all_of_config_type, ~f=(i, slide) =>
+    (
+      CM.Model.persistence_key(slide),
+      Some(
+        Web.CellEditor.Model.from_persistent_zipper(
+          ~root=Exp,
+          {
+            zipper: "",
+            backup_text: Int.to_string(i + 1),
+          },
+        ),
+      ),
     )
-  );
+  ),
+);
 
 /* The page handles the answer to its request number `answers`, when the open
    slide waits for number `asked`. What is sent to the rest of the page. */
@@ -291,7 +302,11 @@ let handle_answer =
     (~slide=CM.Model.ColorScheme, ~asked, ~answers, result: Language.Exp.t)
     : list(Web.Globals.Update.t) => {
   let sent = ref([]);
-  let model = CM.Model.switch_config(slide, Lazy.force(default_slides));
+  let model =
+    CM.Model.switch_config(
+      slide,
+      CM.Model.unpersist(~settings=Language.CoreSettings.on, small_slides()),
+    );
   let waits = (cell: Web.CellEditor.Model.t) => {
     ...cell,
     result: {
@@ -429,31 +444,6 @@ let slide_models = () => {
   );
 };
 
-/* A theme with this color everywhere. */
-let theme_of = (color: Web.ColorConfiguration.C.t): Language.Exp.t => {
-  module CS = Web.ColorConfiguration.CS;
-  module G = Language.IdTagged.FreshGrammar.Exp;
-  let colors = names =>
-    G.tuple_entries(
-      List.map(names, ~f=n =>
-        G.labeled(n, Web.ColorConfiguration.C.exp_of(color))
-      ),
-    );
-  G.tuple_entries([
-    G.labeled("palette", colors(CS.palette)),
-    G.labeled(
-      "roles",
-      G.tuple_entries(
-        List.map(CS.role_groups, ~f=((group, names)) =>
-          G.labeled(group, colors(names))
-        ),
-      ),
-    ),
-    G.labeled(CS.polarity_field, G.bool(false)),
-    G.labeled(CS.contrast_field, G.bool(false)),
-  ]);
-};
-
 /* An answer can come after an undo, or after the next edit. What it says is
    then of another text than the slide has. */
 let an_old_answer_is_not_applied = () => {
@@ -467,9 +457,19 @@ let an_old_answer_is_not_applied = () => {
            ),
        );
   let (now, old) = Web.ColorConfiguration.C.(Rgb(1, 2, 3), Rgb(4, 5, 6));
-  let _ = handle_answer(~asked=2, ~answers=2, theme_of(now));
+  let _ =
+    handle_answer(
+      ~asked=2,
+      ~answers=2,
+      Test_ColorConfiguration.uniform_value(now),
+    );
   check(bool, "its own colors", true, shows(now));
-  let _ = handle_answer(~asked=2, ~answers=1, theme_of(old));
+  let _ =
+    handle_answer(
+      ~asked=2,
+      ~answers=1,
+      Test_ColorConfiguration.uniform_value(old),
+    );
   check(
     pair(bool, bool),
     "and not the old ones after",

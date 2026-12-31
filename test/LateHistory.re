@@ -286,11 +286,25 @@ let block = text => {
   );
 };
 
+let replacement = (first, gap) =>
+  [first, ...gap] @ [Key(Edit(Select(All))), first, Drain];
+
+let delivery = QCheck.Gen.oneof_list([[Drain], [Check, Hear(Final, 0)]]);
+
 let gen = {
   open QCheck.Gen;
   let* (source, text, initial) = start;
   let* blocks = list_size(int_range(3, 9), block(text));
-  let+ steps = interleave(initial @ List.concat(blocks));
+  let* steps = interleave(initial @ List.concat(blocks));
+  /* Replacing a whole program by its own text moves every report site.
+     Keep the first result, or let it wait in the queue across the paste. */
+  let+ gap = delivery;
+  let steps =
+    switch (source, initial, steps) {
+    | (Scratch, [Key(Edit(Paste(_))) as first], [_, ...rest]) =>
+      replacement(first, gap) @ rest
+    | _ => steps
+    };
   (source, steps);
 };
 let from = (gen, seed) => {
@@ -303,7 +317,7 @@ let from = (gen, seed) => {
   };
 };
 let draw = from(gen);
-let histories =
+let arbitrary = draw =>
   QCheck.make(
     ~print=show,
     ~shrink=
@@ -316,3 +330,17 @@ let histories =
         ),
     QCheck.Gen.map(draw, QCheck.Gen.int_bound(999_999_999)),
   );
+
+let histories = arbitrary(draw);
+
+/* A short history still moves a report across a completed or queued run. */
+let short_histories = {
+  open QCheck.Gen;
+  let gen = {
+    let* n = int_bound(99);
+    let+ gap = delivery;
+    let program = Printf.sprintf("test %d == 1 end", n);
+    (Scratch, replacement(paste(program), gap));
+  };
+  arbitrary(from(gen));
+};

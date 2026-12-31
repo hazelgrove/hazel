@@ -555,30 +555,30 @@ let table_is_well_formed = () => {
 /* A complete value need not come from the large example slide. Whatever
    the fan-out, painting every field one color must paint every target
    that color. Dropping a single field must leave the old theme intact. */
-let uniform_theme = () => {
+let uniform_value = (~palette=CC.CS.palette, color) => {
   open IdTagged.FreshGrammar;
   let colors = fields =>
     Exp.tuple_entries(
-      List.map(fields, ~f=name =>
-        Exp.labeled(name, CC.C.exp_of(CC.C.Transparent))
-      ),
+      List.map(fields, ~f=name => Exp.labeled(name, CC.C.exp_of(color))),
     );
-  let theme = palette =>
-    CC.css_vars_of_value(
-      Exp.tuple_entries([
-        Exp.labeled(CC.CS.polarity_field, Exp.bool(true)),
-        Exp.labeled(CC.CS.contrast_field, Exp.bool(true)),
-        Exp.labeled("palette", colors(palette)),
-        Exp.labeled(
-          "roles",
-          Exp.tuple_entries(
-            List.map(CC.CS.role_groups, ~f=((name, fields)) =>
-              Exp.labeled(name, colors(fields))
-            ),
-          ),
+  Exp.tuple_entries([
+    Exp.labeled(CC.CS.polarity_field, Exp.bool(true)),
+    Exp.labeled(CC.CS.contrast_field, Exp.bool(true)),
+    Exp.labeled("palette", colors(palette)),
+    Exp.labeled(
+      "roles",
+      Exp.tuple_entries(
+        List.map(CC.CS.role_groups, ~f=((name, fields)) =>
+          Exp.labeled(name, colors(fields))
         ),
-      ]),
-    );
+      ),
+    ),
+  ]);
+};
+
+let uniform_theme = () => {
+  let theme = palette =>
+    CC.css_vars_of_value(uniform_value(~palette, Transparent));
   let expected =
     List.map(declared_names, ~f=name =>
       (
