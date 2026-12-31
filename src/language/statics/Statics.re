@@ -968,6 +968,7 @@ and uexp_to_info_map_core =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        ~fits_without_marked=lazy(false),
         /* Whether the node settles on what ana says beyond [elab_syn_ty], as a
            constructor does. */
         ~refined_by_ana=false,
@@ -1051,7 +1052,7 @@ and uexp_to_info_map_core =
     let marks =
       switch (mismatch) {
       | None => marks
-      | Some(_) when !mark_mismatch => marks
+      | Some(_) when !mark_mismatch || Lazy.force(fits_without_marked) => marks
       /* Beside any other marks: the node settles on ana either way, so a
          mismatch left out here would be reported nowhere. */
       | Some(m) => marks @ [m]
@@ -3870,7 +3871,12 @@ and uexp_to_info_map_core =
                let uexp_to_info_map =
                    (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add = add(~disputed=?None, ~known=?None);
+               let add =
+                 add(
+                   ~disputed=?None,
+                   ~known=?None,
+                   ~fits_without_marked=?None,
+                 );
              }),
             m,
             arg,
@@ -4068,7 +4074,12 @@ and uexp_to_info_map_core =
                let uexp_to_info_map =
                    (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add = add(~disputed=?None, ~known=?None);
+               let add =
+                 add(
+                   ~disputed=?None,
+                   ~known=?None,
+                   ~fits_without_marked=?None,
+                 );
              }),
             m,
             ~as_written,
@@ -5941,7 +5952,7 @@ and uexp_to_info_map_core =
          one, as the signature has it. */
       let (syn_items, marks, fits_without_marked) =
         switch (ana_items) {
-        | None => (have_items, [], false)
+        | None => (have_items, [], lazy(false))
         | Some(ana_items) =>
           /* Report just the members that no hole can supply. */
           let (assumed, missing) =
@@ -6008,24 +6019,27 @@ and uexp_to_info_map_core =
                 ),
               have_items @ assumed,
             );
-          /* The module with the missing members as the signature declares
-             them. */
-          let with_missing =
-            /* The absence of a representation already has its mark.
-               For this check only, it could fit any supplied value. */
-            sealed
-            @ Sig.realize(
-                ModuleHelpers.missing_items(~ana_items, sealed),
-                ~by=(_, params) =>
-                Some(
-                  Typ.type_function(params, Typ.temp(Unknown(Internal))),
-                )
-              );
-          (
-            sealed,
-            missing_marks,
-            fits(~known, ~leaves_out, as_sig(with_missing)),
-          );
+          /* Only a mismatch on the module needs a second check with
+             already marked members set aside. */
+          let fits_without_marked =
+            lazy({
+              let with_missing =
+                /* The absence of a representation already has its mark.
+                   For this check only, it could fit any supplied value. */
+                sealed
+                @ Sig.realize(
+                    ModuleHelpers.missing_items(~ana_items, sealed),
+                    ~by=(_, params) =>
+                    Some(
+                      Typ.type_function(
+                        params,
+                        Typ.temp(Unknown(Internal)),
+                      ),
+                    )
+                  );
+              fits(~known, ~leaves_out, as_sig(with_missing));
+            });
+          (sealed, missing_marks, fits_without_marked);
         };
       let elab_syn_ty = full(have_items);
       add(
@@ -6051,7 +6065,7 @@ and uexp_to_info_map_core =
         ~marks,
         /* What is marked in it, or a hole that may be what it lacks, may be all
            that keeps it from fitting. */
-        ~mark_mismatch=!fits_without_marked,
+        ~fits_without_marked,
         ~leaves_out,
         ~co_ctx=c.co_ctx,
         ~probe_targets=c.probe_targets,
