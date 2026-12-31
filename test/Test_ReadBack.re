@@ -652,9 +652,7 @@ let invalid_input_tests = (
       },
     ),
     test_case("A separator does not cross an empty label", `Quick, () =>
-      List.iter(
-        [("{a;``}", "{a``;}"), ("{a``;}", "{a;``}")],
-        ~f=((a, b)) =>
+      List.iter([("{a;``}", "{a``;}"), ("{a``;}", "{a;``}")], ~f=((a, b)) =>
         check(bool, a, false, keeps_words(a, b) || keeps_the_text(a, b))
       )
     ),
