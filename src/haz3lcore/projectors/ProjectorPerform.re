@@ -279,7 +279,8 @@ let go =
       switch (TermData.root_piece(id, term_data)) {
       | Some(Projector(p)) when ProjectorCore.Kind.equal(p.kind, kind) =>
         Some(id)
-      | _ => None
+      | Some(Projector(_) | Tile(_) | Grout(_) | Secondary(_))
+      | None => None
       };
     };
   };
