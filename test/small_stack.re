@@ -26,6 +26,8 @@ let read_bindings = () => {
   let rec depth = (count, e: MenhirParser.AST.exp) =>
     switch (e) {
     | Let(_, _, body) => depth(count + 1, body)
+    /* This counts only consecutive Let nodes from the root.
+       Any other constructor ends that prefix. */
     | _ => count
     };
   check(int, "every definition", lines, depth(0, ast));
