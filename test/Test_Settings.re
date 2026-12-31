@@ -370,9 +370,69 @@ let waiting_note_text = () => {
   );
 };
 
+/* Changing Types preserves every other setting in either direction. */
+let types_only_changes_types = (core: CoreSettings.t) => {
+  let next = update(Statics, {...Settings.Model.init, core});
+  check(
+    string,
+    "Types changes only Types",
+    CoreSettings.show({...core, statics: !core.statics}),
+    CoreSettings.show(next.core),
+  );
+};
+
+/* All combinations of Types and the five choices that depend on it. */
+let all_choices = () =>
+  for (mask in 0 to 63) {
+    let bit = n => (mask land (1 lsl n)) != 0;
+    types_only_changes_types({
+      ...Settings.Model.init.core,
+      statics: bit(0),
+      dynamics: bit(1),
+      assist: bit(2),
+      display_warnings: bit(3),
+      elaborate: bit(4),
+      probe_all: bit(5),
+    });
+  };
+
+/* The first request after resuming must already contain the program, even
+   when the ordinary edit refresh is deferred. */
+let resume_during_debounce = action => {
+  let requests = ref([]);
+  let calculate = (settings: Settings.Model.t, statics_mode, cell) =>
+    CellEditor.Update.calculate(
+      ~settings=settings.core,
+      ~is_edited=true,
+      ~statics_mode,
+      ~queue_worker=Some(req => requests := [req.expr, ...requests^]),
+      ~stitch=Fn.id,
+      cell,
+    );
+  let zipper = Haz3lcore.Parser.to_zipper("1", ~root=Exp) |> Option.value_exn;
+  let on = Settings.Model.init;
+  let off = update(action, on);
+  let _ =
+    CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, zipper))
+    |> calculate(on, Force)
+    |> calculate(off, Force)
+    |> calculate(update(action, off), Defer);
+  switch (requests^) {
+  | [resumed, initial] =>
+    check(bool, "same program on resume", true,
+      Language.Exp.fast_equal_with_annotations(initial, resumed))
+  | _ => fail("expected initial and resumed requests")
+  };
+};
+
 let tests = (
   "Settings",
   [
+    test_case("Update.update: Types changes only Types", `Quick, all_choices),
+    test_case("CellEditor: resume during debounce", `Quick, () => {
+      resume_during_debounce(Statics);
+      resume_during_debounce(Dynamics);
+    }),
     test_case(
       "Update.update: Types off and on keeps Evaluation on",
       `Quick,

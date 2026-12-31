@@ -116,6 +116,7 @@ let on: t = {
 let evaluating = (s: t): bool => s.statics && s.dynamics;
 let completing = (s: t): bool => s.statics && s.assist;
 let elaborating = (s: t): bool => s.statics && s.elaborate;
+let needs_elaboration = s => evaluating(s) || elaborating(s);
 let probing_all = (s: t): bool => evaluating(s) && s.probe_all;
 let showing_warnings = (s: t): bool => s.statics && s.display_warnings;
 

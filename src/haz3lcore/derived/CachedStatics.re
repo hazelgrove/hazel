@@ -363,8 +363,7 @@ let init_from_term =
   let elaborated =
     if (!settings.statics) {
       dh_err("Statics disabled");
-    } else if (!CoreSettings.evaluating(settings)
-               && !CoreSettings.elaborating(settings)) {
+    } else if (!CoreSettings.needs_elaboration(settings)) {
       dh_err("Dynamics & Elaboration disabled");
     } else {
       elaborated;

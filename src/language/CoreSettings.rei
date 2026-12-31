@@ -50,6 +50,8 @@ let on: t;
 let evaluating: t => bool;
 let completing: t => bool;
 let elaborating: t => bool;
+/* Both evaluation and the elaboration view consume the elaborated term. */
+let needs_elaboration: t => bool;
 let probing_all: t => bool;
 let showing_warnings: t => bool;
 let eq_ignoring_stepper_modals: (t, t) => bool;

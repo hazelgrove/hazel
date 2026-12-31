@@ -107,6 +107,17 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
+    /* While neither consumer runs, CachedStatics can hold a placeholder.
+       On resuming, refresh before the worker sees it, even during debounce. */
+    let statics_mode =
+      switch (Util.Calc.get_saved_opt(result.cached_settings)) {
+      | Some(previous)
+          when Language.CoreSettings.needs_elaboration(settings)
+               && !Language.CoreSettings.needs_elaboration(previous) =>
+        StaticsMode.Force
+      | Some(_)
+      | None => statics_mode
+      };
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
