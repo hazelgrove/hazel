@@ -385,7 +385,9 @@ let has_completed = (completed, seg) => {
       ~f=
         fun
         | Piece.Tile(t) => f(t)
-        | _ => false,
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
     );
   !Id.Set.is_empty(completed)
   && contains(t => Id.Set.mem(completed, t.id))
