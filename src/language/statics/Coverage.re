@@ -601,6 +601,8 @@ module UnseenPatternList: UnseenPatternList = {
   let empty_witness = (ctx, first, head, ctrs) => {
     let rec column = (sites, space, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
       switch (ctrs, head.term) {
+      /* An empty map has no constructor to name, whatever the type.
+         One wildcard keeps this field in place without consuming a sibling. */
       | (Finite(map), _) when Ctr.Map.is_empty(map) => cons_wild(tail)
       | (Finite(map), Prod(_)) =>
         let (ctr, fields) = Ctr.Map.min_elt_exn(map);
@@ -625,6 +627,9 @@ module UnseenPatternList: UnseenPatternList = {
             List.fold_right(fields, ~init=tail, ~f=field),
           );
         };
+      /* No row has used any constructor. For types that need no field
+         expansion, cons_unseen picks the first known constructor with wild
+         arguments, a fresh literal, or a wildcard if neither is available. */
       | (Finite(_) | Infinite, _) => cons_unseen(Seen.init, head, ctrs, tail)
       };
     /* 63 positions fit five complete levels of pairs and their leaves. */

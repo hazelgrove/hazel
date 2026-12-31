@@ -2475,6 +2475,11 @@ let empty_case_limits = {
   [
     no_errors("No known tags in an open sum", "fun x : (+ ?) -> case x end"),
     inexhaustive_witnesses(
+      "An open sum with no known tags leaves its sibling intact",
+      "fun x : ((+ ?), Bool) -> case x end",
+      [tuple([wild(), bool(false)])],
+    ),
+    inexhaustive_witnesses(
       "Recursive siblings expand independently",
       "type R = (Int, R) in fun x : (R, R) -> case x end",
       [double(r)],
