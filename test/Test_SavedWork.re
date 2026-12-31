@@ -456,6 +456,20 @@ let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
   check(int, "committed count", List.length(expected), LogCount.get());
 };
 
+let existing_rows = () =>
+  Test_HazelDB.with_transactions(
+    ~log=[("1700000000000", "(1 (Globals Undo))")],
+    (~flush, ~get as _) => {
+      save("scratch", 0, [("A", "1")]);
+      let editors = Test_SaveLeft.open_in(Scratch).current.editors;
+      let entry: Log.Entry.t = (2., Globals(Redo));
+      Log.Entry.save(~editors, entry);
+      Log.sync_count();
+      flush();
+      stored_actions(~flush, [entry]);
+    },
+  );
+
 let section =
   Sexplib.Sexp.of_string(
     "(Section (build demo) (mode Scratch) (assignment (A)))",
@@ -1526,6 +1540,7 @@ let row = (~speed=`Quick, name, f) =>
 let tests = (
   "Saved work",
   [
+    row("export only current action rows", existing_rows),
     row("tag each build and assignment run once", log_sections),
     row("clearing starts a new run on the current exercise", log_clear),
     row(

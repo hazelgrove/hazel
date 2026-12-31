@@ -98,7 +98,7 @@ let transactions = () =>
               transaction: tx,
               get: k => request(() => rows.get(k)),
               count: () => request(() => rows.size),
-              getAll: () => request(() => keys().map(k => rows.get(k))),
+              getAll: range => request(() => keys().filter(k => !range || k >= range.lower).map(k => rows.get(k))),
               getAllKeys: () => request(keys),
               openCursor() {
                 const r = {}, iterator = keys().values();
@@ -146,6 +146,7 @@ let transactions = () =>
           });
           return r;
         },
+        seedLog(k,v) { tables.log.set(k,v); },
         get(k) { return tables.kv.get(k); },
         flush(n, failOpen) { fail = n; while (opens.length) opens.shift()(failOpen); }
       };
@@ -163,9 +164,24 @@ let reload = (flush: flush) => {
   check(bool, "read database on reload", true, loaded^);
 };
 
-let in_database = f => {
+let in_database = (~log=[], f) => {
   open Js_of_ocaml;
   let db = transactions();
+  List.iter(
+    log,
+    ~f=((k, v)) => {
+      let _: unit =
+        Js.Unsafe.meth_call(
+          db,
+          "seedLog",
+          [|
+            Js.Unsafe.inject(Js.string(k)),
+            Js.Unsafe.inject(Js.string(v)),
+          |],
+        );
+      ();
+    },
+  );
   let flush = (~fail_at=0, ~fail_open=false, ()): unit =>
     Js.Unsafe.meth_call(
       db,
@@ -182,7 +198,7 @@ let in_database = f => {
   );
 };
 
-let with_transactions = f => {
+let with_transactions = (~log=?, f) => {
   let count = LogCount.get();
   fresh();
   Exn.protect(
@@ -191,7 +207,7 @@ let with_transactions = f => {
         fresh();
         LogCount.set(count);
       },
-    ~f=() => in_database(f),
+    ~f=() => in_database(~log?, f),
   );
 };
 

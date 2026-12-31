@@ -507,6 +507,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
    The empty key sorts first and holds just the latest header's digest.
    Read it inside the append transaction so writes from other tabs and
    aborted writes cannot leave a tab with a stale idea of the section. */
+let action_prefix = ":";
 let section_prefix = "section:";
 let log_entry = (st, index, previous, (header, value)) => {
   let current = section_prefix ++ digest(header);
@@ -518,7 +519,11 @@ let log_entry = (st, index, previous, (header, value)) => {
       header ++ " " ++ value;
     };
   /* Count includes the section key once one exists. */
-  IDBStore.add(~key=Printf.sprintf(":%010d", index), st, value);
+  IDBStore.add(
+    ~key=action_prefix ++ Printf.sprintf("%010d", index),
+    st,
+    value,
+  );
   Some(current);
 };
 
@@ -549,13 +554,14 @@ let log_replace = (~failed, ~committed, entries) =>
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
+  /* Only action keys belong to the export. Both the section marker
+     and any timestamp keys sort below this range. */
   with_db(db =>
-    IDBStore.get_all(~error, log_store(db), rows =>
-      switch (rows) {
-      | [first, ...rest] when String.is_prefix(first, ~prefix=section_prefix) =>
-        f(rest)
-      | _ => f(rows)
-      }
+    IDBStore.get_all(
+      ~error,
+      ~key=IDBStore.range(~lower=action_prefix, ()),
+      log_store(db),
+      f,
     )
   );
 };

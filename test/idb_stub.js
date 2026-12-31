@@ -54,7 +54,7 @@ if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),
     bound: () => ({}),
-    lowerBound: () => ({}),
+    lowerBound: lower => ({lower}),
     upperBound: () => ({}),
   };
 }
