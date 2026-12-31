@@ -1406,30 +1406,15 @@ module Local = {
                   : List.map2_exn(old_bindings, new_bindings, ~f=(a, b) =>
                       (Some(a), b)
                     );
-              switch (
-                BindingRename.apply(
-                  ~before=initial_info_map,
-                  ~recheck=mk_statics,
-                  changes,
-                  new_z,
-                )
-              ) {
-              | Error(reason) =>
-                Error(Action.Failure.Composition_action_failure(reason))
-              | Ok((final_z, final_info_map)) =>
-                let initial_errors = ErrorPrint.all(initial_info_map);
-                let final_errors = ErrorPrint.all(final_info_map);
-                if (List.length(final_errors) > List.length(initial_errors)) {
-                  Error(
-                    Action.Failure.Composition_action_failure(
-                      "Not applying the rename: rewriting the use sites would introduce new static error(s): "
-                      ++ String.concat(~sep=", ", final_errors),
-                    ),
-                  );
-                } else {
-                  Ok(final_z);
-                };
-              };
+              BindingRename.apply(
+                ~before=initial_info_map,
+                ~recheck=mk_statics,
+                changes,
+                new_z,
+              )
+              |> Result.map_error(~f=reason =>
+                   Action.Failure.Composition_action_failure(reason)
+                 );
             };
           };
         };

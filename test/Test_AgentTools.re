@@ -4508,10 +4508,10 @@ let rename_and_path_safety_tests = (
     test_case("a quote is a use and a filter metavariable is not", `Quick, () =>
       check_rendered(
         "quote",
-        "let $v = 0 in pause $v in of_alfa_exp $v end + $v",
+        "let $w = 0 in pause $v in of_alfa_exp $w end + $w",
         apply_and_render(
-          "let $w = 0 in pause $v in of_alfa_exp $w end + $w",
-          Update(Pattern, "$w", "$v"),
+          "let $v = 0 in pause $v in of_alfa_exp $v end + $v",
+          Update(Pattern, "$v", "$w"),
         ),
       )
     ),

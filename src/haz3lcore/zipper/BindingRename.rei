@@ -6,7 +6,7 @@ let bindings: Info.t => Binding.s;
 
 /* Supply a zipper with the replacement pattern, or use the same binder
    id on both sides to rename in place. Names must already be valid.
-   Recheck in the same context to detect capture. */
+   Recheck in the same context to detect capture and new errors. */
 let apply:
   (
     ~before: Statics.Map.t,
@@ -14,4 +14,4 @@ let apply:
     list(change),
     Zipper.t
   ) =>
-  result((Zipper.t, Statics.Map.t), string);
+  result(Zipper.t, string);

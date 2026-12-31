@@ -727,6 +727,30 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+/* The selected name, including through an unknown receiver. */
+let selection_label = (info: t): option(Label.t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
+  | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ })
+  | InfoTyp({
+      user_term:
+        { term: ProdProjection(_, label) | Path(Select(_, _, label)), _ },
+      _,
+    }) =>
+    Some(label)
+  | InfoTyp(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs.
 

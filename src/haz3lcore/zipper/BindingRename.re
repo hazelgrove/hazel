@@ -3,11 +3,11 @@ open Language;
 type change = (option(Binding.t), Binding.t);
 
 /* An alias binds its head and the parameters used in its definition. */
-let type_names = tp =>
+let type_names = (~params, tp) =>
   switch (TPat.alias_head(tp)) {
   | None => []
-  | Some((_, head, params)) =>
-    List.filter_map([head, ...params], ~f=p =>
+  | Some((_, head, args)) =>
+    List.filter_map(params ? [head, ...args] : [head], ~f=p =>
       TPat.tyvar_of_utpat(p)
       |> Option.map(~f=n =>
            Binding.{
@@ -31,7 +31,7 @@ let bindings = (info: Info.t) => {
   switch (info) {
   | InfoPat({ user_term, _ }) => values(user_term)
   | InfoMPat({ user_term, _ }) => values(MPat.to_pat(user_term))
-  | InfoTPat({ user_term, _ }) => type_names(user_term)
+  | InfoTPat({ user_term, _ }) => type_names(~params=true, user_term)
   | InfoExp(_)
   | InfoTyp(_)
   | InfoLabel(_)
@@ -92,41 +92,28 @@ let rewrite = (~before, changes: list(change), z) => {
 
 /* A selection through an unknown type need not resolve. A signature can
    specify a member even if the module is never selected directly. */
-let member_read = (map, info: Info.t) =>
+let member_read = (info: Info.t) =>
   switch (info) {
   | InfoSig({ user_term, _ }) =>
     Option.map(Sig.declared_by(user_term), ~f=fst)
-  | InfoLabel({ user_term, _ }) =>
-    switch (Statics.Map.parent_term_of(map, Label.rep_id(user_term))) {
-    | Some(
-        Exp({ term: Dot(_), _ }) | Pat({ term: Qualified(_), _ }) |
-        Typ({ term: ProdProjection(_) | Path(Select(_)), _ }),
-      ) =>
-      Label.name(user_term)
-    /* Tuple labels cannot select module members. */
-    | _ => None
-    }
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)
   | InfoTPat(_)
   | InfoMPat(_)
+  | InfoLabel(_)
   | InfoMod(_)
   | InfoHyp(_)
   | InfoDrv(_)
-  | Secondary(_) => None
+  | Secondary(_) => Option.bind(Info.selection_label(info), ~f=Label.name)
   };
 
-let exports = (item, id) =>
+/* Mod.type_name is for evaluated items. A written member can
+   still have parameters and parentheses. */
+let exported = item =>
   switch (Mod.pat(item)) {
-  | Some(TPat(tp)) =>
-    Option.exists(TPat.alias_head(tp), ~f=((_, head, _)) =>
-      Id.equal(TPat.rep_id(head), id)
-    )
-  | _ =>
-    Option.exists(Mod.binder(item), ~f=p =>
-      List.exists(Pat.bindings(p), ~f=b => Id.equal(b.id, id))
-    )
+  | Some(TPat(tp)) => type_names(~params=false, tp)
+  | _ => Option.value_map(Mod.binder(item), ~default=[], ~f=Pat.bindings)
   };
 
 /* Parameters are local, only the head of a function is exported. */
@@ -142,7 +129,7 @@ let other_members = (after, id) => {
         Some(InfoMod({ user_term, _ })),
         Some(Exp({ term: Module(items), _ })),
       )
-        when exports(user_term, id) =>
+        when List.exists(exported(user_term), ~f=b => Id.equal(b.id, id)) =>
       Some(
         List.filter(items, ~f=item => !Id.equal(Mod.rep_id(item), owner)),
       )
@@ -159,13 +146,11 @@ let member_refusal = (~before, ~after, (old, by): change) => {
     ...List.map(Option.to_list(old), ~f=(b: Binding.t) => b.name),
   ];
   let matches = List.mem(names, ~equal=String.equal);
-  let clashes = item =>
-    List.exists(Mod.labels(item), ~f=matches)
-    || Option.exists(Mod.type_name(item), ~f=matches);
+  let clashes = item => List.exists(exported(item), ~f=b => matches(b.name));
   if (List.exists(others, ~f=clashes)) {
     Some("the module has another member with the old or new name.");
   } else if (Id.Map.exists(before, ~f=info =>
-               Option.exists(member_read(before, info), ~f=matches)
+               Option.exists(member_read(info), ~f=matches)
              )) {
     Some(
       "a selection or signature may refer to this member by its old or new name.",
@@ -215,6 +200,15 @@ let apply = (~before, ~recheck, changes, z) => {
   let after = recheck(result);
   switch (List.find_map(changes, ~f=check(~before, ~after))) {
   | Some(why) => Error(why)
-  | None => Ok((result, after))
+  | None =>
+    let errors = ErrorPrint.all(after);
+    if (List.length(errors) > List.length(ErrorPrint.all(before))) {
+      Error(
+        "Not applying the rename: rewriting the use sites would introduce new static error(s): "
+        ++ String.concat(~sep=", ", errors),
+      );
+    } else {
+      Ok(result);
+    };
   };
 };
