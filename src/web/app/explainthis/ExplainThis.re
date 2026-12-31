@@ -538,10 +538,6 @@ type doc = {
   options: list((ExplainThisForm.form_id, Segment.t)),
   explanation: string,
   colorings: list((Id.t, Id.t)),
-  /* DeferredAp alone hand-builds its color map instead of deriving it from the
-     explanation's links; every other branch leaves this None. The view ignores
-     it — only the code highlighter reads it. */
-  color_map: option(ColorSteps.t),
 };
 
 type decision =
@@ -834,7 +830,6 @@ let decide =
         options,
         explanation: explanation_msg,
         colorings,
-        color_map: None,
       });
     };
   };
@@ -1432,45 +1427,15 @@ let decide =
             ),
           )
         | None =>
-          let args = List.map(~f=TupleEntry.value, args);
-          let x_id = IdTagged.rep_id(x);
-          let supplied_id = Id.mk();
-          let deferred_id = {
-            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-            IdTagged.rep_id(deferral);
-          };
-          /* Unlike every other branch, this one hand-builds its color map rather
-             than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
-             this doc exactly like any other. */
-          let color_map = {
-            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-            let add = (mapping, arg: Exp.t) => {
-              let arg_id = IdTagged.rep_id(arg);
-              Haz3lcore.Id.Map.set(
-                mapping,
-                ~key=arg_id,
-                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-              );
-            };
-            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-            let mapping = List.fold_left(~f=add, ~init=mapping, args);
-            (mapping, List.length(args) + 1);
-          };
-          switch (
-            get_message(
-              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
-            )
-          ) {
-          | Doc(doc) =>
-            Doc({
-              ...doc,
-              color_map: Some(color_map),
-            })
-          | other => other
-          };
+          let slots =
+            List.map(
+              args,
+              ~f=entry => {
+                let arg = TupleEntry.value(entry);
+                (Exp.rep_id(arg), Exp.is_deferral(arg));
+              },
+            );
+          get_message(AppExp.deferredaps(~x_id=Exp.rep_id(x), ~slots));
         }
       | If(cond, then_, else_) =>
         let cond_id = IdTagged.rep_id(cond);
@@ -2045,7 +2010,6 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | Prose(_)
   | DrvSyntax(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({ color_map: Some(color_map), _ }) => color_map
   | Doc({ explanation, _ }) =>
     snd(mk_translation(~globals, ~inject=_ => (), explanation))
   };

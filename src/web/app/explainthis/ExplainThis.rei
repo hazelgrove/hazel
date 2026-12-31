@@ -23,7 +23,6 @@ type doc = {
   options: list((ExplainThisForm.form_id, Haz3lcore.Segment.t)),
   explanation: string,
   colorings: list((Language.Id.t, Language.Id.t)),
-  color_map: option(ColorSteps.t),
 };
 type decision =
   | NoDoc
