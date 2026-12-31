@@ -193,26 +193,25 @@ let quote_left_open = (text: string): bool =>
   )
   |> Option.is_some;
 
-/* Typing can move a probe on an operator when another operand follows.
+/* Typing can extend a probed operator or the final branch of an if.
    Its printed text then differs from the source. Loading sees the entire
    expression and can keep the target grouped. */
-let probe_around_an_operator = (text: string): bool => {
-  let rec holds_operator = (depth, tokens) =>
+let probe_can_extend = (text: string): bool => {
+  let rec can_extend = (depth, tokens) =>
     switch (tokens) {
-    | ["(" | "[" | "{", ...rest] => holds_operator(depth + 1, rest)
-    | [")" | "]" | "}", ...rest] =>
-      depth > 1 && holds_operator(depth - 1, rest)
+    | ["(" | "[" | "{", ...rest] => can_extend(depth + 1, rest)
+    | [")" | "]" | "}", ...rest] => depth > 1 && can_extend(depth - 1, rest)
     | [token, ...rest] =>
       depth == 1
-      && Token.is_potential_operator(token)
-      || holds_operator(depth, rest)
+      && (Token.is_potential_operator(token) || String.equal(token, "if"))
+      || can_extend(depth, rest)
     | [] => false
     };
   let rec go = tokens =>
     switch (tokens) {
     | [token, ...rest] =>
       Option.is_some(Triggers.refractor_of_invoke_token(token))
-      && holds_operator(0, rest)
+      && can_extend(0, rest)
       || go(rest)
     | [] => false
     };
@@ -241,8 +240,8 @@ let probed_type_binder = (text: string): bool => {
 let exceptions = [
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
-  ("parses_the_program", probe_around_an_operator),
-  ("editor_keeps_the_text", probe_around_an_operator),
+  ("parses_the_program", probe_can_extend),
+  ("editor_keeps_the_text", probe_can_extend),
   ("editor_keeps_the_text", probed_type_binder),
   ("editor_keeps_the_text", quote_left_open),
 ];
@@ -315,12 +314,13 @@ let outcome = (text: string): outcome => {
   /* Typing sees only the prefix at trigger expansion. In that case
      check the saved text by typing it back, and check it against the
      source and grammar independently below. */
-  let moved = !kept && probe_around_an_operator(text);
+  let moved = !kept && probe_can_extend(text);
   let editor =
     switch (fast) {
     | Ok((_, loaded)) when moved =>
       editor_zipper(MarkerParse.to_text(loaded)) |> Option.value_exn
-    | _ => typed
+    | Ok(_)
+    | Error(_) => typed
     };
   let on_loading = holds =>
     Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
@@ -899,6 +899,7 @@ let agree = [
   (
     "probe grouping with whitespace, nested and separate targets",
     [
+      "^^probe(if true then 1 else 2) + 1",
       "^^probe( 1 + 2 ) * 3",
       "^^probe(^^probe(1+2)*3)",
       "^^probe(1+2)*^^probe(3+4)",
