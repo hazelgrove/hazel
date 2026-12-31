@@ -1495,7 +1495,15 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     switch (edit) {
     | Over(Pasted, _, _, _)
     | Copied(_) => true
-    | _ => false
+    | Over(Typed, _, _, _)
+    | Type(_)
+    | Cut(_)
+    | Wrap(_)
+    | Key(_)
+    | Folded(_)
+    | Complete(_)
+    | Complete_all(_)
+    | Suggested(_) => false
     };
   /* Wrapping only part of a form separates the ids of its delimiters
      (Insert.wrap_balanced). */

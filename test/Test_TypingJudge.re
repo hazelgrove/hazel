@@ -497,7 +497,12 @@ let splits_a_form = (after, edit, places) =>
     let selected = ((chars, _, _)) =>
       List.exists(inside, ~f=w => w.id == fst(List.hd_exn(chars)));
     List.exists(places, ~f=selected) && !List.for_all(places, ~f=selected);
-  | _ => false
+  | Add(_)
+  | Remove(_)
+  | Move(_)
+  | Copy(_)
+  | Over(_)
+  | Undo(_) => false
   };
 
 let lost_id = (before, now, there, after, edit) =>
@@ -525,7 +530,8 @@ let lost_id = (before, now, there, after, edit) =>
           describe(old) ++ " became " ++ describe(List.hd_exn(form)),
           Printf.sprintf("%S -> %S", text_of(there), text_of(after)),
         ));
-      | _ => None
+      | Some(_)
+      | None => None
       };
     },
   );
@@ -554,7 +560,12 @@ let first_lost_id = (~observe=_ => (), history): option((string, string)) =>
         | Add(Pasted, _)
         | Over(Pasted, _, _)
         | Copy(_) => true
-        | _ => false
+        | Add(Typed, _)
+        | Over(Typed, _, _)
+        | Remove(_)
+        | Move(_)
+        | Wrap(_)
+        | Undo(_) => false
         };
       let now = forms(~paste, after, z');
       observe(List.length(now));
