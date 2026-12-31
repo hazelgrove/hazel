@@ -15,9 +15,11 @@ type node('source);
    one-line view. A truncated row never carries that item. */
 let from: ('source, node('source)) => node('source);
 let leaf:
-  (~inline: int => option(string), int => Segment.t) => node('source);
+  (~reveal: bool=?, ~inline: int => option(string), int => Segment.t) =>
+  node('source);
 let group:
   (
+    ~reveal: bool=?,
     ~reference: string=?,
     ~noun: string=?,
     ~inline: int => option(string),

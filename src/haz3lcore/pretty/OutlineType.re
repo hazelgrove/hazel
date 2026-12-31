@@ -13,7 +13,12 @@ let prefix = (~settings, item) => {
   |> String.chop_prefix_if_exists(~prefix="{")
   |> String.chop_suffix_if_exists(~suffix="}")
   |> String.strip
-  |> String.chop_suffix_if_exists(~suffix="…");
+  |> String.chop_suffix_if_exists(~suffix="…")
+  |> (
+    s =>
+      String.is_suffix(s, ~suffix=":")
+        ? String.chop_suffix_exn(s, ~suffix=":") ++ " : " : s
+  );
 };
 
 /* Ask the parenthesizer about just the exposed operator. A shared
@@ -48,17 +53,31 @@ let fragment = seg =>
     width => Lazy.force(seg) |> PrettySegment.prettify(~width),
   );
 
-let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
+let rec make =
+        (~compare, ~reveal, ~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
   let print = t =>
     TypToSegment.named_to_segment(~already_paren, ~settings, t);
   let child = (~already_paren=false, t) =>
-    make(~already_paren, ~settings, ~ctx, t);
+    make(~compare, ~reveal, ~already_paren, ~settings, ~ctx, t);
+  let visible = Id.Set.mem(reveal, Typ.rep_id(ty));
   let inline = limit =>
-    Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
+    !(compare && Typ.is_sig(ty)) && Abbreviate.small_type(~limit, ty)
+      ? Some(text(print(ty))) : None;
   let atom = () =>
-    leaf(~inline, width => print(ty) |> PrettySegment.prettify(~width));
+    leaf(~reveal=visible, ~inline, width =>
+      print(ty) |> PrettySegment.prettify(~width)
+    );
   let parts = (~noun=?, ~opener, ~closer, ~separator="", ~child, xs) =>
-    group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
+    group(
+      ~reveal=visible,
+      ~noun?,
+      ~inline,
+      ~opener,
+      ~closer,
+      ~separator,
+      ~child,
+      xs,
+    );
   let one = t => ("", child(t));
   let enclosed = t => ("", child(~already_paren=true, t));
   let entry = (item: Sig.t) =>
@@ -103,7 +122,11 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
       (
         "",
         group(
-          ~inline,
+          ~reveal=Id.Set.mem(reveal, Typ.rep_id(t)),
+          ~inline=
+            limit =>
+              compare && Id.Set.mem(reveal, Typ.rep_id(t))
+                ? None : inline(limit),
           ~opener=name ++ "(",
           ~closer=")",
           ~separator="",
@@ -171,6 +194,7 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
         );
       }
     };
-  already_paren ? node : from(ty, node);
+  already_paren && !compare ? node : from(ty, node);
 };
-let make = (~settings, ~ctx, ty) => make(~settings, ~ctx, ty);
+let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
+  make(~compare, ~reveal, ~settings, ~ctx, ty);

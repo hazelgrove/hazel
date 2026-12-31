@@ -1,0 +1,1 @@
+The type printer has a depth limit for highly shared types. The comparison uses that same limit before assigning occurrence ids. A part already cut by the printer can have no visible distinguishing token. The ordinary outline can still be opened a level at a time.

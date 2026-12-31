@@ -7,7 +7,8 @@ type place =
   | Bar
   | Context(Id.t)
   | Probe(Id.t)
-  | Panel(string, int, int);
+  | Panel(string, int, int)
+  | Comparison(string, int, int, OutlineDifference.side, Typ.t);
 type activate = Typ.t => list(Attr.t);
 type choices = {
   mutable folds: ValueOutline.folds,
@@ -22,10 +23,23 @@ let fresh = () => {
    even if they point to exactly the same type. Nothing is serialized. */
 let by_type: PhysMemo.t(Typ.t, ref(list((string, choices)))) =
   PhysMemo.create();
+/* The switch belongs to this pair. Replacing either type drops it. */
+let selected = Util.PhysMemo.create();
+let comparison_open = (expected, actual) => {
+  let right =
+    Util.PhysMemo.find_or_add(
+      selected,
+      expected,
+      ~compute=Util.PhysMemo.create,
+    );
+  Util.PhysMemo.find_or_add(right, actual, ~compute=() => ref(false));
+};
+
 let editor = ref("");
 let in_editor = key =>
   if (!String.equal(editor^, key)) {
     PhysMemo.clear(by_type);
+    PhysMemo.clear(selected);
     editor := key;
   };
 let for_type = (original, key) => {
@@ -57,6 +71,7 @@ let dimensions = (globals: Globals.t, place) => {
       max(20, min(72, columns - 15)),
       8,
     )
+  | Comparison(key, width, rows, _, _)
   | Panel(key, width, rows) => (key, width, rows)
   };
 };
@@ -73,6 +88,11 @@ let mk =
       ty,
     ) => {
   let (key, width, rows) = dimensions(globals, place);
+  let (compare, reveal, original) =
+    switch (place) {
+    | Comparison(_, _, _, side, root) => (true, side.reveal, root)
+    | _ => (false, Id.Set.empty, original)
+    };
   let redraw = () => {
     switch (place) {
     | Probe(_) => incr(ProbeProj.Settings.version)
@@ -123,7 +143,7 @@ let mk =
     };
     let view_inline = view_inline(~activate);
     let layout =
-      OutlineType.make(~settings, ~ctx, ty)
+      OutlineType.make(~compare, ~reveal, ~settings, ~ctx, ty)
       |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
     let main =
       switch (layout) {

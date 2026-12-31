@@ -90,8 +90,12 @@ let css_height = h => Int.to_string(h) ++ "px";
 let resize_grip = (~globals: Globals.t) => {
   let resize = h => {
     panel_height := Some(clamp(h));
-    Option.iter(JsUtil.get_elem_by_id_opt("ci-expanded"), ~f=el =>
-      el##.style##.height := Js.string(css_height(pixels()))
+    Option.iter(
+      JsUtil.get_elem_by_id_opt("ci-expanded"),
+      ~f=el => {
+        el##.style##.maxHeight := Js.string("");
+        el##.style##.height := Js.string(css_height(pixels()));
+      },
     );
   };
   let redraw = () => {
@@ -144,7 +148,12 @@ let resize_grip = (~globals: Globals.t) => {
     switch (Key.mk(KeyDown, evt).key) {
     | D(("ArrowUp" | "ArrowDown") as arrow) =>
       Dom.preventDefault(evt);
-      resize(pixels() + (String.equal(arrow, "ArrowUp") ? 24 : (-24)));
+      let current =
+        Option.value_map(
+          JsUtil.get_elem_by_id_opt("ci-expanded"), ~default=pixels(), ~f=el =>
+          el##.offsetHeight
+        );
+      resize(current + (String.equal(arrow, "ArrowUp") ? 24 : (-24)));
       Effect.Many([Effect.Stop_propagation, redraw()]);
     | _ => Effect.Ignore
     };
@@ -206,7 +215,11 @@ let view = (~globals: Globals.t, ~details, ~context) => {
         Attr.id("ci-expanded"),
         Attr.create("role", "region"),
         Attr.create("aria-label", title),
-        Attr.create("style", "height:" ++ css_height(pixels())),
+        Attr.create(
+          "style",
+          (Option.is_none(panel_height^) ? "max-height:" : "height:")
+          ++ css_height(pixels()),
+        ),
         Attr.on_keydown_js_of_ocaml(key),
       ],
       [

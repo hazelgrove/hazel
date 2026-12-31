@@ -38,6 +38,7 @@ let child_key = (key, i) =>
    for the tail nor asks a printer about its members. */
 type node('source) = {
   origin: option('source),
+  reveal: bool,
   inline: int => option(string),
   shape: shape('source),
 }
@@ -59,13 +60,15 @@ let from = (value, n) => {
   ...n,
   origin: Some(value),
 };
-let leaf = (~inline, pretty) => {
+let leaf = (~reveal=false, ~inline, pretty) => {
+  reveal,
   origin: None,
   inline,
   shape: Leaf(pretty),
 };
 let group =
     (
+      ~reveal=false,
       ~reference=?,
       ~noun="item",
       ~inline,
@@ -76,6 +79,7 @@ let group =
       items,
     ) => {
   origin: None,
+  reveal,
   inline,
   shape:
     Group({
@@ -174,9 +178,17 @@ let layout = (~width, ~rows, ~folds, root) => {
   let chunk = max(1, rows - 3);
   let rec emit = (key, indent, label, n, suffix) => {
     let room = width - indent - cols(label) - cols(suffix);
+    let room = n.reveal ? max(20, room) : room;
     let auto = Paths.mem(key, base.opened);
     let choice = Paths.find_opt(key, folds.opened);
-    let opened = Option.value(choice, ~default=auto);
+    /* The diagnostic can request the path to a marked row even if
+       that takes it below the fold. An explicit close still wins. */
+    let reveal =
+      n.reveal
+      && !auto
+      && Option.is_none(choice)
+      && Option.is_none(flat(n, room));
+    let opened = Option.value(choice, ~default=auto || reveal);
     let row = body => Row(label, body, suffix);
     switch (n.shape) {
     | Group(g) when opened =>
