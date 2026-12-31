@@ -2339,8 +2339,135 @@ let aliases_used = [
   ),
 ];
 
+/* Inspect the binding in the body, never the declaration in the signature. */
+let member_type = c =>
+  Id.Map.to_alist(c.infos)
+  |> List.find_map(~f=((_, info: Info.t)) =>
+       switch (info) {
+       | InfoMod({ user_term: { term: ModLet(p, _), _ }, _ }) =>
+         let p = Pat.unannotated(p);
+         switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
+         | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
+           Some(inspect(ctx, ty))
+         | _ => None
+         };
+       | _ => None
+       }
+     )
+  |> Option.value_or_thunk(~default=() =>
+       fail(c.source, "missing body binder x")
+     );
+
+/* Writing the signature's type at x changes neither its displayed type
+   nor the result of a good definition or the diagnostic for a bad one. */
+let same_annotation = (~ty, ~good, ~bad, program) => {
+  let written = program(":" ++ ty);
+  let implicit = program("");
+  let a = clean(written(good));
+  let b = clean(implicit(good));
+  expect(b.source, "type at x", member_type(a), member_type(b));
+  expect(b.source, "result", value(a), value(b));
+  let error = source =>
+    switch (check(source).errors) {
+    | [one] => one
+    | errors =>
+      fail(
+        source,
+        "expected one error\n" ++ String.concat(~sep="\n", errors),
+      )
+    };
+  expect(
+    implicit(bad),
+    "diagnostic",
+    error(written(bad)),
+    error(implicit(bad)),
+  );
+};
+
+let annotation_program = (d: draw) => {
+  let (def, ty) = leaf(d);
+  let declaration =
+    switch (d.head) {
+    | Simple when d.other_first => "type T"
+    | Apply when d.other_first => "type T(b)"
+    | _ => def
+    };
+  let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));
+  let local = d.shadow ? "type T=" ++ opposite(d) ++ "; " : "";
+  let program = (annotation, e) => {
+    let body = fmt("{%s%s; let x%s=%s}", local, def, annotation, e);
+    fmt(
+      "module A:%s=%s in %s.x",
+      sig_,
+      wrap(d, ~declared=false, body),
+      path(d, "A"),
+    );
+  };
+  same_annotation(~ty, ~good=witness(d), ~bad="\"bad\"", program);
+};
+
+let member_annotations =
+  Alcotest.test_case(
+    "the signature names the type at x",
+    `Quick,
+    () => {
+      let example = (ty, source) =>
+        same_annotation(~ty, ~good="[]", ~bad="1", source);
+      List.iter(["type T", "type T=[Int]"], ~f=decl =>
+        example("T", (ann, e) =>
+          fmt(
+            "module A:{%s; let x:T}={type T=[Int]; let x%s=%s} in A.x",
+            decl,
+            ann,
+            e,
+          )
+        )
+      );
+      example("T(Int)", (ann, e) =>
+        fmt(
+          "module A:{type T(b); let x:T(Int)}={type T(a)=[a]; let x%s=%s} in A.x",
+          ann,
+          e,
+        )
+      );
+      example("I.T", (ann, e) =>
+        fmt(
+          "module A:{module I:{type T=[Int]}; let x:I.T}={module I={type T=[Int]}; let x%s=%s} in A.x",
+          ann,
+          e,
+        )
+      );
+      example("T", (ann, e) =>
+        fmt(
+          "module F(n:Int):{type T; let x:T}={type T=[Int]; let x%s=%s} in F(0).x",
+          ann,
+          e,
+        )
+      );
+    },
+  );
+
+/* Only the last T is exported, and it is not in scope at x yet. */
+let later_type =
+  Alcotest.test_case(
+    "a local T cannot stand for the later export",
+    `Quick,
+    () => {
+      let source = "module A:{type T=[Int]; let x:T}={type T=Bool; let x=[]; type T=[Int]} in A.x";
+      let c = clean(source);
+      expect(source, "before the exported T", "[Int]", member_type(c));
+      expect(source, "result", "[]", value(c));
+    },
+  );
+
 let visible =
   [
+    [member_annotations, later_type],
+    law(
+      ~more=[shadow],
+      "a signature checks x like a local annotation",
+      annotation_program,
+    ),
     law(
       ~paths=false,
       ~more=[shadow, ...aliases_used],

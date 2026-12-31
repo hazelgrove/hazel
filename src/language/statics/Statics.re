@@ -4815,31 +4815,23 @@ and uexp_to_info_map_core =
       /* Guide a literal from the enclosing signature, but keep its
          own representations available to later items until the enclosing
          module has been checked. A local annotation takes precedence. */
-      let view_of = signature => (
-        signature,
+      let signature =
+        Option.first_some(
+          written,
+          Option.bind(guide, ~f=Typ.head_sig(ctx)),
+        );
+      let expected =
         Option.value_map(signature, ~default=[], ~f=s =>
           Typ.sig_members(~ctx, s)
-        ),
-      );
-      let view =
-        view_of(
-          Option.first_some(
-            written,
-            Option.bind(guide, ~f=Typ.head_sig(ctx)),
-          ),
         );
-      let supply = ((signature, members) as view, label, decl: TypeDecl.t) =>
-        switch (signature, Sig.lookup(members, TypeRoot(label))) {
-        | (Some(s), Abstract(_, _, params))
-            when TypKind.consistent(Sig.hidden_kind(params), decl.kind) =>
-          let items =
-            Sig.realize(Sig.items(s), ~by=(x, _) =>
-              Option.some_if(String.equal(label, x), decl.typ)
-            );
-          let s: TermBase.signature = Closed(ClosedSig.of_items(items));
-          view_of(Some(s));
-        | _ => view
-        };
+      let declarations =
+        Option.value_map(signature, ~default=[], ~f=s =>
+          Sig.members(Sig.items(s))
+        );
+      /* Only an undisputed export supplies a sibling. Its name in this
+         scope unfolds to the implementation of an abstract type. */
+      let open_types = (siblings, ty) =>
+        Typ.needs_owner(ty) ? Typ.of_member_refs(~siblings, ty) : ty;
       /* Read the declarations again under the local definitions of
          disputed members or with just the disputed parts unknown.
          A submodule can carry a disagreement on one of its members
@@ -4867,7 +4859,7 @@ and uexp_to_info_map_core =
              }
            )
         |> ClosedSig.of_items;
-      let expected_with = ((signature, expected), side, redefined) =>
+      let expected_with = (side, redefined) =>
         switch (redefined, signature) {
         | ([], _)
         | (_, None) => expected
@@ -4909,7 +4901,6 @@ and uexp_to_info_map_core =
       let binding_item =
           (
             ~exported,
-            ~view,
             ~ctx,
             ~siblings,
             ~redefined,
@@ -4938,38 +4929,24 @@ and uexp_to_info_map_core =
             p,
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        /* A reference such as Inner.T becomes available as soon as
-           this implementation binds Inner. Only an exported binding
-           can supply the path. An outer homonym cannot. */
-        let (_, expected) = view;
-        let from_sibling = (member: Grammar.member_ref, t: Typ.t): Typ.t =>
-          switch (member.root) {
-          | ValueRoot(x) =>
-            switch (Ctx.lookup_var(ctx, x)) {
-            | Some(v)
-                when
-                  Option.equal(
-                    Grammar.equal_member_root,
-                    Ctx.TyVarMap.find(siblings, v.name),
-                    Some(member.root),
-                  ) => {
-                ...t,
-                term: Var(v.name),
-              }
-            | _ => t
-            }
-          | TypeRoot(_) => t
-          };
-        /* A declaration can guide an item as soon as its dependencies
-           have implementations. Only the names exported here count. */
+        /* Reading a signature alone unfolds manifest T and I.T.
+           Use the local spelling if it still denotes that type. A hole
+           can make the two consistent without making them equal. */
         let read = (members, label) => {
           open OptUtil.Syntax;
           let* ty = Sig.find_value(members, label);
-          switch (Typ.dependency(ty)) {
-          | None => Some(ty)
-          | Some(_) =>
-            let ty = Typ.map_member_refs(~f=from_sibling, ty);
-            Option.some_if(Option.is_none(Typ.dependency(ty)), ty);
+          let resolved = open_types(siblings, ty);
+          let* () =
+            Option.some_if(Option.is_none(Typ.dependency(resolved)), ());
+          switch (Sig.find_value(declarations, label)) {
+          | Some(raw) when !phys_equal(raw, ty) && Typ.needs_owner(raw) =>
+            let local = open_types(siblings, raw);
+            Some(
+              !Typ.needs_owner(local)
+              && Typ.equal_up_to_aliases(ctx, local, resolved)
+                ? local : resolved,
+            );
+          | _ => Some(resolved)
           };
         };
         /* An annotated name of type Int, where the signature has (a=Int), is
@@ -5066,7 +5043,7 @@ and uexp_to_info_map_core =
                A single member that happens to be a tuple still has to
                fit one reading as a whole. */
             let read = side =>
-              snd(expectations(expected_with(view, side, redefined)));
+              snd(expectations(expected_with(side, redefined)));
             let either = read(snd);
             let actual = lazy(read(fst));
             let id = Mod.rep_id(item);
@@ -5307,6 +5284,19 @@ and uexp_to_info_map_core =
                  Unknown(Internal) |> Typ.temp,
                )
              );
+        /* Refining the expectation can pick the inferred spelling.
+           Show the signature's at an unannotated binder when the meet
+           added no information. */
+        let b =
+          switch (b.checked_at, Pat.strip_wrappers(b.p).term) {
+          | (Some(ty), Var(_))
+              when !only_type && Typ.equal_up_to_aliases(ctx, ty, b.ty_p) => {
+              ...b,
+              ty_p: ty,
+              own_ty: ty,
+            }
+          | _ => b
+          };
         let (f, m) =
           let_finish(
             ~ctx,
@@ -5399,7 +5389,6 @@ and uexp_to_info_map_core =
         leaving(~inner).typ(Typ.signature_member(inner, ty));
       let rec go_items =
               (
-                ~view,
                 ~ctx,
                 /* The members the items before these export: the name each is
                    bound as, and its label. */
@@ -5427,11 +5416,10 @@ and uexp_to_info_map_core =
             m,
           )
         | [(item, exports), ...rest] =>
-          let go_rest = (~view=view, ~changes=?, ~ctx, ~siblings, m) =>
+          let go_rest = (~changes=?, ~ctx, ~siblings, m) =>
             switch (changes) {
             | None
-            | Some((_, [])) =>
-              go_items(~view, ~ctx, ~siblings, ~redefined, rest, m)
+            | Some((_, [])) => go_items(~ctx, ~siblings, ~redefined, rest, m)
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
@@ -5452,8 +5440,7 @@ and uexp_to_info_map_core =
                   | TypeRoot(_) => [d, ...acc]
                   }
                 );
-              let (c, m) =
-                go_items(~view, ~ctx, ~siblings, ~redefined, rest, m);
+              let (c, m) = go_items(~ctx, ~siblings, ~redefined, rest, m);
               (
                 {
                   ...c,
@@ -5469,14 +5456,13 @@ and uexp_to_info_map_core =
             let (f, c, m) =
               binding_item(
                 ~exported=exports.values,
-                ~view,
                 ~ctx,
                 ~siblings,
                 ~redefined,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.val_item(~id=entry.id, label, ty),
-                ~go_rest=go_rest(~view),
+                ~go_rest,
                 item,
                 p,
                 def,
@@ -5487,14 +5473,13 @@ and uexp_to_info_map_core =
             let (f, c, m) =
               binding_item(
                 ~exported=exports.values,
-                ~view,
                 ~ctx,
                 ~siblings,
                 ~redefined,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.val_item(~id=entry.id, label, ty),
-                ~go_rest=go_rest(~view),
+                ~go_rest,
                 item,
                 p,
                 def,
@@ -5508,14 +5493,13 @@ and uexp_to_info_map_core =
             let (f, c, m) =
               binding_item(
                 ~exported=exports.values,
-                ~view,
                 ~ctx,
                 ~siblings,
                 ~redefined,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.module_item(~id=entry.id, label, ty),
-                ~go_rest=go_rest(~view),
+                ~go_rest,
                 item,
                 MPat.to_pat(mp),
                 def,
@@ -5544,19 +5528,24 @@ and uexp_to_info_map_core =
                 if (!exported) {
                   None;
                 } else {
+                  let manifest = ty => {
+                    let ty = open_types(siblings, ty);
+                    if (Option.is_none(Typ.dependency(ty))
+                        && !Typ.is_consistent(d.ctx_scope, decl.typ, ty)) {
+                      Some((
+                        Mark.ModuleTypeMemberMismatch({
+                          name: label,
+                          expected: ty,
+                          actual: decl.typ,
+                        }),
+                        Some(ty),
+                      ));
+                    } else {
+                      None;
+                    };
+                  };
                   switch (Sig.lookup(expected, TypeRoot(label))) {
-                  | Manifest(ty)
-                      when
-                        Option.is_none(Typ.dependency(ty))
-                        && !Typ.is_consistent(d.ctx_scope, decl.typ, ty) =>
-                    Some((
-                      Mark.ModuleTypeMemberMismatch({
-                        name: label,
-                        expected: ty,
-                        actual: decl.typ,
-                      }),
-                      Some(ty),
-                    ))
+                  | Manifest(ty) => manifest(ty)
                   | Abstract(_, _, params) =>
                     let kind = Sig.hidden_kind(params);
                     Option.some_if(
@@ -5566,18 +5555,16 @@ and uexp_to_info_map_core =
                         None,
                       ),
                     );
-                  | Manifest(_)
                   | Missing => None
                   };
                 };
-              let (_, expected) = view;
               let differs = differs_from(expected);
               /* Marked on the definition, unless it fits what the signature
                  says of the types that the module defines. */
               let m =
                 switch (
                   differs,
-                  differs_from(expected_with(view, fst, redefined)),
+                  differs_from(expected_with(fst, redefined)),
                 ) {
                 | (Some((mark, _)), Some(_)) =>
                   add_info(
@@ -5628,7 +5615,6 @@ and uexp_to_info_map_core =
                 };
               let (c, m) =
                 go_rest(
-                  ~view=exported ? supply(view, label, decl) : view,
                   ~changes=(ctx, changes),
                   ~ctx=ctx_rest,
                   /* Like a disputed submodule, a type used by a sibling
@@ -5859,7 +5845,6 @@ and uexp_to_info_map_core =
         };
       let (c, m) =
         go_items(
-          ~view,
           ~ctx,
           ~siblings=Ctx.TyVarMap.empty,
           ModuleHelpers.exported_names(items),

@@ -593,7 +593,7 @@ f(B)|},
       row(
         "a member that does not fit the definition",
         "module M : { type T; let x : T } = { type T = Int; let x = true } in\n1",
-        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+        Errors(["true: Expecting type T but got inconsistent type Bool"]),
       ),
       row(
         "a member that the signature leaves out",
