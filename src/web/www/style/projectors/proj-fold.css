@@ -3,7 +3,17 @@
 .projector.fold {
   cursor: pointer;
   font-family: var(--code-font);
-  z-index: var(--projector-hover-z);
+}
+
+/* FoldProj renders the preview on expansion or reveals it by checkbox.
+   Keep the open fold under the pointer above other open folds, even with
+   the generic projector hover rule later in proj-base.css. */
+.projector.fold:has(> div > .hover-view:not(.collapsed), > label > .fold-toggle-checkbox:checked) {
+  z-index: calc(var(--projector-overlay-z) - 1);
+
+  &:hover {
+    z-index: var(--projector-overlay-z);
+  }
 }
 
 .result .projector.fold {
