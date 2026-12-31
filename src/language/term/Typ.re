@@ -4094,7 +4094,8 @@ let head = (ctx: Ctx.t, ty: t): t =>
     let (s, seen) = look(ctx, ty);
     let head = typ_of(s, seen.at);
     switch (term_of(head)) {
-    /* What is read as `?`, as an entry by a label that is a hole. */
+    /* A malformed path or a projection by a hole can be read as `?`. */
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypParamAp(_)
