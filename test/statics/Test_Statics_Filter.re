@@ -23,6 +23,7 @@ let filter_preserves_type = (name, src) =>
       let body =
         switch (Exp.term_of(exp)) {
         | Filter(_, body) => body
+        /* Only a filter supplies the body whose type this test compares. */
         | _ => Alcotest.fail("expected a filter expression")
         };
       switch (
