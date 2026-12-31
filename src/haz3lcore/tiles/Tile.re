@@ -40,7 +40,8 @@ let is_case = (t: t): bool => t.form == Form.Compound(Case);
 
 let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
 
-let is_dot = (t: t): bool => t.form == Form.Compound(Dot);
+let is_dot = (t: t): bool =>
+  t.form == Form.Compound(Dot) || t.form == Form.Compound(DoubleDot);
 
 let is_tuple_label_eq = (t: t): bool =>
   t.form == Form.Compound(TupleLabeled);

@@ -116,9 +116,7 @@ let check_family_grouping = (): unit => {
 };
 
 /* family uniqueness: within a family, (out sort -> mold) is a
-   function — rows sharing an out sort must have identical molds
-   (the Dot family's duplicate Typ row — the historical
-   DotTyp/ProdProjection pair — is the one such case). */
+   function — rows sharing an out sort must have identical molds. */
 let check_family_uniqueness = (): unit =>
   List.iter(
     ~f=
@@ -436,6 +434,35 @@ let tests = (
       check_family_grouping,
     ),
     test_case("same-label candidate order", `Quick, check_same_label_order),
+    /* A hole typed where a module item, signature item or module name goes
+       is molded at that sort; with an expression mold there it would be
+       styled as sort-inconsistent rather than as a hole. */
+    test_case(
+      "hole forms have a mold at every sort a hole is typed in", `Quick, () =>
+      List.iter(
+        ~f=
+          (form: Form.atomic_form) => {
+            let (_, molds) = Form.get_atomic_form(form);
+            List.iter(
+              ~f=
+                (sort: Sort.t) =>
+                  check(
+                    bool,
+                    Form.show_atomic_form(form)
+                    ++ " at "
+                    ++ Sort.to_string(sort),
+                    true,
+                    List.exists(
+                      ~f=(m: Mold.t) => Sort.equal(m.out, sort),
+                      molds,
+                    ),
+                  ),
+              Sort.[Exp, Pat, Typ, TPat, Mod, Sig, MPat],
+            );
+          },
+        [Form.ExplicitHole, Form.ImplicitHoleMarker],
+      )
+    ),
     test_case(
       "family uniqueness: (out sort -> mold) is a function; labels agree",
       `Quick,

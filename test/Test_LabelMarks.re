@@ -186,13 +186,17 @@ let marked = (name: string, written: string, expected: string) =>
         switch (info) {
         | InfoLabel(label) =>
           let shown =
-            Web.CursorInspector.label_info_view(label)
+            Web.CursorInspector.label_info_view(
+              ~globals=
+                Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+              label,
+            )
             |> H.unsafe_convert_exn
             |> H.inner_text;
           List.iter(label.marks, ~f=mark =>
             switch (mark) {
             | InvalidLabel(_, labels)
-            | LabelNotFound(_, _, labels) =>
+            | LabelNotFound(_, labels) =>
               check(
                 bool,
                 "the inspector shows the expected labels in: " ++ shown,
@@ -307,22 +311,22 @@ let tests = [
       marked(
         "a label a projection does not find",
         "let t = (a=1, b=2) in t⟦.c⟧",
-        "Label not found",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
         "a label a module projection does not find",
         "module M = { let x = 1 } in M⟦.y⟧",
-        "Label not found",
+        "Module has no member y; its members are x",
       ),
       marked(
         "a label a chained projection does not find",
         "let t = (a=(b=1)) in t.a⟦.c⟧",
-        "Label not found",
+        "Label c not found; the tuple's labels are b",
       ),
       marked(
         "a label a projection from a list does not find",
         "let t = [(a=1, b=2)] in t⟦.c⟧",
-        "Label not found",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
         "a token that is no label in a projection",
@@ -501,17 +505,37 @@ let tests = [
       ),
       marked(
         "a label a projection does not find",
-        "type T = (a=Int, b=Int) in let x : T⟦.c⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦..c⟧ = ? in x",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
+        "a type member at the end of a module path",
+        "module M = { type T = Int } in let x : M⟦.U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
+        "a submodule within a type path",
+        "module M = { type T = Int } in let x : M⟦.B⟧.T = ? in x",
+        "Module has no sub-module B",
+      ),
+      marked(
+        "a label selected from the type at a module path",
+        "module M = { type T = (a=Int, b=Int) } in let x : M.T⟦..c⟧ = ? in x",
+        "Unexpected label c; expecting labels a, b",
+      ),
+      marked(
+        "a type member selected from a signature",
+        "type S = { type T = Int } in let x : S⟦..U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
         "a token that is no label in a projection",
-        "type T = (a=Int, b=Int) in let x : T⟦.1⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦..1⟧ = ? in x",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "type T = (a=Int, b=Int) in let x : T⟦._⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦.._⟧ = ? in x",
         "Invalid label",
       ),
       marked(

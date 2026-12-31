@@ -66,6 +66,31 @@ let families = [
     value: (n, inner) => around(n, "M(", ")", inner),
   },
 ];
+/* As Two, with one of the two arguments under a binder or in a signature: each
+   level is in two scopes, and it means the same in both. Statics names a binder
+   apart each time it reads a type, so what has the statics of a value is only for
+   the signature. */
+let (under_binders, in_a_signature) =
+  List.map(
+    [
+      ("under a poly", "poly c -> B"),
+      ("under a rec", "rec c -> + N + C(c, B)"),
+      ("in a signature", "{ type U = Int; let y : (U, B) }"),
+      ("in a signature's type", "{ type U = (Int, B); let y : U }"),
+      ("in a signature's module", "{ module N : { let y : B } }"),
+    ],
+    ~f=((where, right)) =>
+    {
+      name: "Two, one " ++ where,
+      def:
+        "type P(A, B) = + L(A) + R("
+        ++ right
+        ++ ") in type Two(A, B) = + E(A) + M(Two(P(A, B), P(A, B))) in ",
+      annotation: "Two(Int, Bool)",
+      value: (n, inner) => around(n, "M(", ")", inner),
+    }
+  )
+  |> List.split_n(_, 2);
 
 let program = (~body="x", { def, annotation, value, _ }, inner, n) =>
   def
@@ -112,6 +137,7 @@ let inline =
 let result = (~cut_types=true, family, n) => {
   let (_, elab) = statics(program(family, "?", n));
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...ExpToSegment.Settings.editable(~inline=true),
       cut_types,
@@ -264,10 +290,62 @@ let orders =
     },
   );
 
+/* Each type names the one before twice, and of the two innermost each says what the
+   other leaves open. So their meet is made of the parts, down to the last. */
+let doubled_names =
+  test_case(
+    "the meet of two types that name others twice has each part once",
+    `Quick,
+    () => {
+      let objects = n => {
+        let level = i =>
+          List.map(["A", "B"], ~f=x =>
+            Printf.sprintf(
+              "type %s%d = + L(%s%d) + R(%s%d) in ",
+              x,
+              i,
+              x,
+              i - 1,
+              x,
+              i - 1,
+            )
+          );
+        let { ana, ctx, _ }: Info.exp =
+          hole_in(
+            fst(
+              statics(
+                "type A0 = + X(?) + Y(Int) in type B0 = + X(Int) + Y(?) in "
+                ++ String.concat(
+                     List.concat_map(List.init(n, ~f=Int.succ), ~f=level),
+                   )
+                ++ Printf.sprintf("let x : A%d -> B%d = ? in x", n, n),
+              ),
+            ),
+          );
+        switch (Typ.term_of(ana)) {
+        | Arrow(a, b) =>
+          let met = Typ.meet(ctx, a, b) |> Option.value_exn;
+          let count = ref(0);
+          TypWalk.each(_ => incr(count), met);
+          count^;
+        /* The program annotates a function. */
+        | _ => fail("no function")
+        };
+      };
+      let (once, twice) = (objects(6), objects(12));
+      check(
+        bool,
+        Printf.sprintf("objects: %d, then %d", once, twice),
+        true,
+        twice <= 3 * once,
+      );
+    },
+  );
+
 /* The nodes built, the types looked at and the characters written, at [n] levels
    and at twice as many. Place by place, 16 levels are 256 times 8. */
-let growth =
-  List.concat_map(families, ~f=family =>
+let growth = {
+  let at = (places, family) =>
     List.map(places, ~f=((place, show)) =>
       test_case(
         family.name ++ ": " ++ place,
@@ -298,8 +376,11 @@ let growth =
           );
         },
       )
-    )
-  );
+    );
+  List.concat_map(families, ~f=at(places))
+  @ List.concat_map(under_binders, ~f=at([List.hd_exn(places)]))
+  @ List.concat_map(in_a_signature, ~f=at(places));
+};
 
 let t: Typ.term => Typ.t = Typ.fresh;
 let int_ty = () => t(Atom(Int));
@@ -368,6 +449,7 @@ let cuts = [
         shown,
         text(
           TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=inline,
             doubled_labeled(10, int_ty()),
           ),
@@ -393,7 +475,13 @@ let cuts = [
         string,
         "as a segment",
         ty,
-        text(TypToSegment.typ_to_segment(~settings=inline, info.ana)),
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            info.ana,
+          ),
+        ),
       );
       check(
         bool,
@@ -402,6 +490,7 @@ let cuts = [
         String.is_substring(
           ~substring=ty,
           ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings={
               ...ExpToSegment.Settings.editable(~inline=true),
               cut_types: true,
@@ -443,7 +532,14 @@ let cuts = [
       let ty = doubled(9, int_ty());
       let exp = Exp.fresh(Asc(Exp.fresh(EmptyHole), ty));
       let settings = ExpToSegment.Settings.editable(~inline=true);
-      let whole = text(ExpToSegment.exp_to_segment(~settings, exp));
+      let whole =
+        text(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            exp,
+          ),
+        );
       check(
         int,
         "every Int",
@@ -460,6 +556,7 @@ let cuts = [
         is_cut(
           text(
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings={
                 ...settings,
                 cut_types: true,
@@ -484,9 +581,9 @@ let cuts = [
     "a cut type differs only where the types do",
     `Quick,
     () => {
-      let differing = (~ctx=?, against, ty) => {
+      let differing = (~ctx=ExpToSegment.in_scope_everywhere, against, ty) => {
         let (segment, ids) =
-          Test_TypToSegment.shown_diff(~settings=inline, ~ctx?, ~against, ty);
+          Test_TypToSegment.shown_diff(~settings=inline, ~ctx, ~against, ty);
         Test_TypToSegment.segment_fragments(
           id => Id.Set.mem(ids, id) ? ["differs"] : [],
           segment,
@@ -841,7 +938,7 @@ let walks = [
           "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
           "type T = + A(Int) + B in fun (x : T, (y : [test 1 == 1 end])) -> theorem h = true in x",
           "fun (a=x : (b=Int, ?=(c=Bool, _=Int)), ?=y) -> (a=x.b, ?=`l`, _=y)",
-          "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int).a) -> f(b=_, a=1)",
+          "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int)..a) -> f(b=_, a=1)",
         ],
         ~f=src =>
         ignore(of_source(src): int)
@@ -897,6 +994,15 @@ let walks = [
         "temporary ids",
         true,
         List.for_all(ids(name_in(temp)), ~f=Id.equal(Id.invalid)),
+      );
+      check(
+        bool,
+        "repeated fact ids in a type get distinct names too",
+        false,
+        List.contains_dup(
+          ids(name_in(fst(Typ.uniquify_ids(temp)))),
+          ~compare=Id.compare,
+        ),
       );
       let fresh = ids(name_in(Typ.replace_temp(temp)));
       check(
@@ -1073,7 +1179,7 @@ let walks = [
     },
   ),
   /* Types nested inside Sig or MultiHole must be cut too, while a
-     DAG whose leaves are Sig is cut on the outside before desugar_sig runs. */
+     DAG whose leaves are Sig is cut on the outside. */
   test_case(
     "cut_to_show cuts shared DAG types inside Sig and MultiHole",
     `Quick,
@@ -1081,9 +1187,13 @@ let walks = [
       let deep = doubled(25, int_ty());
       let sig_with_deep =
         t(
-          Sig([
-            Sig.fresh(SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep)))),
-          ]),
+          Sig(
+            Open([
+              Sig.fresh(
+                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
+              ),
+            ]),
+          ),
         );
       let cut_settings = {
         ...inline,
@@ -1099,7 +1209,13 @@ let walks = [
         String.length(pp) < 3000,
       );
       let seg =
-        text(TypToSegment.typ_to_segment(~settings=inline, sig_with_deep));
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            sig_with_deep,
+          ),
+        );
       check(bool, "TypToSegment Sig is cut", true, is_cut(seg));
       check(bool, "TypToSegment Sig short", true, String.length(seg) < 3000);
       let (shown_seg, _) =
@@ -1113,6 +1229,7 @@ let walks = [
       let any_s =
         text(
           ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=cut_settings,
             Typ(sig_with_deep),
           ),
@@ -1134,7 +1251,13 @@ let walks = [
           ),
         );
       let hole_s =
-        text(ExpToSegment.exp_to_segment(~settings=cut_settings, hole_exp));
+        text(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=cut_settings,
+            hole_exp,
+          ),
+        );
       check(bool, "ExpToSegment MultiHole is cut", true, is_cut(hole_s));
       check(
         bool,
@@ -1146,15 +1269,23 @@ let walks = [
         doubled(
           25,
           t(
-            Sig([
-              Sig.fresh(
-                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
-              ),
-            ]),
+            Sig(
+              Open([
+                Sig.fresh(
+                  SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+                ),
+              ]),
+            ),
           ),
         );
       let deep_sig_s =
-        text(TypToSegment.typ_to_segment(~settings=inline, deep_of_sig));
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            deep_of_sig,
+          ),
+        );
       check(bool, "DAG of Sig is cut", true, is_cut(deep_sig_s));
       check(
         bool,
@@ -1178,6 +1309,7 @@ let copy = (~shown, segment) => {
 let shown_result = src => {
   let (_, elab) = statics(src);
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
       show_ascriptions: true,
@@ -1256,7 +1388,10 @@ let copied = [
         Exp.fresh(
           Asc(Exp.fresh(EmptyHole), doubled(~tuple=pair, 9, int_ty())),
         )
-        |> ExpToSegment.exp_to_segment(~settings)
+        |> ExpToSegment.exp_to_segment(
+             ~ctx=ExpToSegment.in_scope_everywhere,
+             ~settings,
+           )
         |> copy(~shown=true);
       check(bool, "cut", false, String.is_substring(text, ~substring="Int"));
       check(
@@ -1384,7 +1519,7 @@ let messages =
 let tests = (
   "NestedTypes",
   deep
-  @ [orders]
+  @ [orders, doubled_names]
   @ growth
   @ cuts
   @ [cut_together]

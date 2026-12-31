@@ -44,6 +44,8 @@ let match_pattern =
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
+  | Qualified(_)
+  | TypeParams(_) => IndetMatch
   | Ap(c, p2) =>
     switch (Pat.ctr_name(c)) {
     | Some(ctr) =>
