@@ -214,6 +214,7 @@ let view_typ_shown =
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
+        beside: [],
       });
     };
   let extras = tile =>
@@ -221,7 +222,7 @@ let view_typ_shown =
       Option.both(activate, Id.Map.find(names^, tile)),
       binding(tile),
     ) {
-    | (Some((activate, ty)), Some({ attrs, after }))
+    | (Some((activate, ty)), Some({ attrs, after, _ }))
         when List.is_empty(after) =>
       let jump =
         List.is_empty(attrs)
@@ -238,12 +239,14 @@ let view_typ_shown =
           ];
       Some({
         Code.attrs: activate(ty),
-        after: jump,
+        after: [],
+        beside: jump,
       });
     | (Some((activate, ty)), None) =>
       Some({
         Code.attrs: activate(ty),
         after: [],
+        beside: [],
       })
     | (_, existing) => existing
     };

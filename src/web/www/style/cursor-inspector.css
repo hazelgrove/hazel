@@ -496,7 +496,7 @@
   content: "↗";
   font-size: .8em;
 }
-.definition-name:not(:hover):not(:focus-within) .definition-jump {
+.definition-name:not(:hover):not(:focus-visible) + .definition-jump:not(:hover):not(:focus-visible) {
   position: absolute;
   opacity: 0;
 }

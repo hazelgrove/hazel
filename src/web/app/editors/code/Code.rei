@@ -6,6 +6,7 @@ let of_delim':
 type extras = {
   attrs: list(Util.WebUtil.Attr.t),
   after: list(Virtual_dom.Vdom.Node.t),
+  beside: list(Virtual_dom.Vdom.Node.t),
 };
 let view:
   (

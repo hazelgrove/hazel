@@ -24,6 +24,8 @@ The outline tries the normal printer for one line up to a bounded number of occu
 - `src/haz3lcore/pretty/ExpToSegment.re`, `src/haz3lcore/pretty/ExpToSegment.rei`: Share the printer’s grouping decisions for arrow operands and tuple entries.
 - `src/haz3lcore/pretty/Abbreviate.re`, `src/haz3lcore/pretty/Abbreviate.rei`: Expose the bounded syntax walk for a one-line type.
 
+- `src/haz3lcore/TyDi/ErrorPrint.re`, `src/haz3lcore/TyDi/ErrorPrint.rei`: Choose a definition context for recursive member mismatches so each message can show the body.
+
 ### Rows and controls
 
 - `src/haz3lcore/pretty/OutlineType.re`, `src/haz3lcore/pretty/OutlineType.rei`, `test/Test_OutlineType.re`, `test/haz3ltest.re`: Supply the parts of types to the outline and check readback, alias expansion, view choices and work per screen.
@@ -31,6 +33,7 @@ The outline tries the normal printer for one line up to a bounded number of occu
 - `src/haz3lcore/pretty/ValueOutlineView.re`, `src/haz3lcore/pretty/ValueOutlineView.rei`, `test/Test_ProbeDrawer.re`: Draw the linked term, a definition control or a fold where content is hidden.
 - `src/haz3lcore/pretty/OutlineValue.re`, `src/haz3lcore/pretty/OutlineValue.rei`: Label the remaining members of a module in words.
 - `src/web/app/editors/code/TypeOutlineView.re`, `src/web/app/editors/code/TypeOutlineView.rei`, `src/web/app/Page.re`: Store choices by displayed type and use, and clear them on changing editor.
+- `src/web/app/editors/code/Code.re`, `src/web/app/editors/code/Code.rei`: Draw a jump link beside the definition button as a separate accessible control.
 - `src/web/app/editors/code/CodeViewable.re`, `src/web/app/editors/code/CodeViewable.rei`: Connect printed names to definitions and retain binding links.
 - `src/web/app/common/ProjectorView.re`, `src/web/app/inspector/CursorInspector.re`, `src/web/view/ContextInspector.re`, `src/web/view/ContextInspector.rei`: Use the outline for projector types, the bar and context entries.
 - `src/web/www/style/cursor-inspector.css`: Style the name controls and their focus and jump targets.

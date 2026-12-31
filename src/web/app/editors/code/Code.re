@@ -88,10 +88,12 @@ let whitespace_token = (row, col) =>
 let no_classes = (_: Id.t) => [];
 
 /* What a viewer adds to a tile: attributes on a span around it, and nodes
-   shown after it, in that span. */
+   shown after it. Tags belong inside the span. Another interactive control
+   must be its sibling so it has its own role and name. */
 type extras = {
   attrs: list(Attr.t),
   after: list(t),
+  beside: list(t),
 };
 
 let no_extras = (_: Id.t): option(extras) => None;
@@ -291,11 +293,12 @@ let view =
                 | (clss, None) => [
                     span(~attrs=[Attr.classes(clss)], nodes),
                   ]
-                | (clss, Some({ attrs, after })) => [
+                | (clss, Some({ attrs, after, beside })) => [
                     span(
                       ~attrs=[Attr.classes(clss), ...attrs],
                       nodes @ after,
                     ),
+                    ...beside,
                   ]
                 };
               (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
