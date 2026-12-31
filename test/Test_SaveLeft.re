@@ -354,6 +354,10 @@ let instructor_edits = () => {
     MakeActive(Exercises(Derivation(InCell(pos, MainEditor)))),
     paste,
   ];
+  let in_theorem = (pos): list(Page.Update.t) => [
+    MakeActive(Exercises(TheoremExercise(pos))),
+    paste,
+  ];
   let goal =
     switch (spec_of(`Derivation)) {
     | Derivation(spec) =>
@@ -367,6 +371,9 @@ let instructor_edits = () => {
   let derivation = (a): list(Page.Update.t) => [
     Editors(Exercises(Derivation(Instructor(a)))),
   ];
+  let theorem = (a): list(Page.Update.t) => [
+    Editors(Exercises(TheoremExercise(Instructor(a)))),
+  ];
   [
     ("prelude", `Code, in_code(Prelude)),
     ("solution", `Code, in_code(CorrectImpl)),
@@ -377,7 +384,14 @@ let instructor_edits = () => {
     ("derivation's prelude", `Derivation, in_derivation(Prelude)),
     ("derivation's goal", `Derivation, in_derivation(goal)),
     ("derivation's prompt", `Derivation, derivation(UpdatePrompt(mark))),
-  ];
+  ]
+  @ QuickAndSlow.in_full_run([
+      ("theorem's prelude", `Theorem, in_theorem(Prelude(MainEditor))),
+      ("statement", `Theorem, in_theorem(Theorem(MainEditor))),
+      ("theorem's title", `Theorem, theorem(UpdateTitle(mark))),
+      ("theorem's module", `Theorem, theorem(UpdateModuleName(mark))),
+      ("theorem's prompt", `Theorem, theorem(UpdatePrompt(mark))),
+    ]);
 };
 
 /* Passing through an exercise with instructor mode off keeps the instructor's
@@ -1646,39 +1660,71 @@ module Corrections = {
     };
   };
 
-  /* The lemmas in a theorem exercise follow the same rule. */
+  let edit_theorem = (spec, answer, edit) => {
+    let start = TheoremExerciseMode.Model.of_spec(spec);
+    let cell = zipper => CellEditor.Model.mk(editor(zipper));
+    saved(
+      Theorem({
+        ...start,
+        title: edit ? "Local title" : start.title,
+        prompt: edit ? start.prompt : "Local prompt",
+        module_name: edit ? "Local" : start.module_name,
+        cells: {
+          prelude:
+            edit
+              ? cell(DerivationExercise.zipper_of_code("111", ~root=Exp))
+              : start.cells.prelude,
+          lemmas: edit ? cell(answer) : start.cells.lemmas,
+          theorem: edit ? start.cells.theorem : cell(answer),
+        },
+      }),
+    );
+  };
+
+  /* After two saves each edited theorem field survives and the others follow corrections. */
   let theorem = (answer, edit) => {
     let spec = TheoremExercise.blank_spec(~title="T", ~module_name="T");
-    let start = TheoremExerciseMode.Model.of_spec(spec);
-    let cells =
-      edit
-        ? {
-          ...start.cells,
-          lemmas: CellEditor.Model.mk(editor(answer)),
-        }
-        : start.cells;
-    let work =
-      saved(
-        Theorem({
-          ...start,
-          cells,
-        }),
-      );
-    let lemmas = DerivationExercise.zipper_of_code("555", ~root=Exp);
-    let corrected =
-      Exercise.Theorem({
-        ...spec,
-        lemmas,
-      });
-    let again = reopen(corrected, work) |> saved;
-    switch (reopen(corrected, again)) {
+    let work = edit_theorem(spec, answer, edit);
+    let exp = DerivationExercise.zipper_of_code(~root=Exp);
+    let corrected: TheoremExercise.spec = {
+      ...spec,
+      title: "New title",
+      module_name: "New",
+      prompt: "New prompt",
+      prelude: exp("444"),
+      lemmas: exp("555"),
+      theorem: exp("666"),
+    };
+    let load = reopen(Exercise.Theorem(corrected));
+    switch (load(saved(load(work)))) {
     | Theorem(m) =>
+      let actual = TheoremExerciseMode.Model.spec_of_t(m);
+      check(string, "Prelude", edit ? "111" : "444", text(actual.prelude));
       check(
         string,
         "lemmas",
-        text(edit ? answer : lemmas),
-        text(m.cells.lemmas.editor.editor.state.zipper),
-      )
+        edit ? text(answer) : "555",
+        text(actual.lemmas),
+      );
+      check(
+        string,
+        "statement",
+        edit ? "666" : text(answer),
+        text(actual.theorem),
+      );
+      check(
+        string,
+        "title",
+        edit ? "Local title" : "New title",
+        actual.title,
+      );
+      check(string, "module", edit ? "Local" : "New", actual.module_name);
+      check(
+        string,
+        "prompt",
+        edit ? "New prompt" : "Local prompt",
+        actual.prompt,
+      );
     | Code(_)
     | Derivation(_) => fail("expected theorem")
     };

@@ -882,11 +882,18 @@ k(false); h(true)|},
               texts(".cell-error .substituted-var"),
             );
             check(bool, "proof, " ++ lemmas, !refused, shows(".theorems"));
+            let local = {
+              ...model,
+              cells: {
+                ...model.cells,
+                prelude: Test_LineNumbers.cell("let mine = 1 in ?"),
+              },
+            };
             check(
               bool,
-              "grader, " ++ lemmas,
+              "grader uses the assigned Prelude, " ++ lemmas,
               refused,
-              String.is_substring(summary(model), ~substring=text),
+              String.is_substring(summary(local), ~substring=text),
             );
           },
         );
