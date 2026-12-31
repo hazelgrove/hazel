@@ -1155,7 +1155,8 @@ module View = {
         ~f=inject,
       );
 
-    [
+    let contents = [
+      FontSpecimen.view,
       top_bar(~globals, ~inject, ~editors),
       closure_cursor_bar,
       div(
@@ -1172,6 +1173,11 @@ module View = {
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
+    ];
+    /* The fixed page is its own stacking context. A preview inside it
+       would receive neither clicks nor scrolls through the palette. */
+    [
+      div(~attrs=[Attr.id("page"), ...handlers(~inject, model)], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1195,10 +1201,6 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
-    div(
-      ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
-    );
+    div(main_view(~log_model, ~get_log_and, ~cursor, ~inject, model));
   };
 };

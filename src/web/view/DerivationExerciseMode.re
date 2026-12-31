@@ -234,7 +234,6 @@ module Update = {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
     | RefreshStatics;
 
   let instructor_update =
@@ -425,7 +424,6 @@ module Update = {
       }
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Refresh => Updated.return_quiet(model)
     };
   };
 
@@ -674,14 +672,14 @@ module NinjaKeys = {
     };
   };
 
-  let from_rule = (~rule_set, ~pos, ~inject, rule: RuleImage.t) => {
+  let from_rule = (~pos, ~inject, (rule, preview)) => {
     open RuleImage;
     [%js
      {
        val id = sexp_of_t(rule) |> Sexplib.Sexp.to_string;
        val title = show(rule);
        val section = Js.Optdef.option(Some(show_kind(of_kind(rule))));
-       val previewRule = Js.Optdef.option(to_rule(rule_set, rule));
+       val previewRule = preview;
        val handler =
          () =>
            Ui_effect.Expert.handle(
@@ -697,17 +695,20 @@ module NinjaKeys = {
     ];
   };
 
-  let open_command_palette = (~rule_set, ~pos, ~inject): unit => {
+  let open_command_palette = (~rule_set, ~pos, ~inject, ~inject_global): unit => {
     let palette = JsUtil.get_elem_by_id(palette_id);
     let actions =
       RuleImage.all_rules_of_rule_set(rule_set)
-      |> List.map(~f=from_rule(~rule_set, ~pos, ~inject))
+      |> List.map(~f=from_rule(~pos, ~inject))
       |> Array.of_list;
     Js.Unsafe.set(
       palette,
       "onRuleRender",
       Js.wrap_callback(() =>
-        Ui_effect.Expert.handle(~on_exn=raise, inject(Update.Refresh))
+        Ui_effect.Expert.handle(
+          ~on_exn=raise,
+          inject_global(Globals.Action.Redraw),
+        )
       ),
     );
     Js.Unsafe.set(palette, "data", Js.array(actions));
@@ -825,6 +826,7 @@ module View = {
             ~rule_set=eds.rule_set,
             ~pos,
             ~inject,
+            ~inject_global=globals.inject_global,
           );
           Effect.Ignore;
         },

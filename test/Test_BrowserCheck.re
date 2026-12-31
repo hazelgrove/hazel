@@ -677,52 +677,108 @@ let rule_palette = () =>
   |},
   );
 
-/* Each redraw should show just the active rule of the visible palette.
-   The component chooses it during render, even without a pointer event. */
-let preview_follows_selection = () => {
-  module H = Virtual_dom_test_helpers.Node_helpers;
-  let globals = Web.Globals.Model.init();
-  let labels = () =>
-    Web.HoverRuleSpec.view(~globals)
-    |> H.unsafe_convert_exn
-    |> H.select(~selector=".deduction-label")
-    |> List.map(~f=H.inner_text);
+/* Only confirmation can edit the proof. Check the actual page update, even
+   if the user has switched away from the derivation since opening it. */
+let check_preview_redraw = (action: Web.Globals.Action.t) => {
+  let page = Test_Undo.mk_model().current;
+  let update =
+    Web.Page.Update.update_global(
+      ~globals=page.globals,
+      ~import_log=_ => fail("unexpected import"),
+      ~schedule_action=_ => fail("unexpected action"),
+      action,
+      page,
+    );
+  check(bool, "edit", false, update.is_edit);
+  check(bool, "undo entry", false, update.historic);
+  check(bool, "log entry", false, update.logged);
+  check(bool, "recalculate", false, update.recalculate);
+  check(string, "scroll", "Never", Web.Updated.show_scroll(update.scroll));
+};
+
+let with_rule_palette = (~on_redraw, f) => {
   let palette = rule_palette();
-  let redraws = ref([]);
-  let inject = (action: Web.DerivationExerciseMode.Update.t) =>
+  let inject_global = (action: Web.Globals.Action.t) =>
     switch (action) {
-    | Refresh =>
-      Ui_effect.of_sync_fun(() => redraws := [labels(), ...redraws^], ())
-    | _ => fail("previewing a rule should only redraw")
+    | Redraw => Ui_effect.of_sync_fun(on_redraw, action)
+    | _ => fail("preview should only request a page redraw")
     };
   let open_rules = rule_set =>
     Web.DerivationExerciseMode.NinjaKeys.open_command_palette(
       ~rule_set,
       ~pos=Trees(0, Value),
-      ~inject,
+      ~inject=_ => fail("preview sent an editor action"),
+      ~inject_global,
     );
-  let render = (name, id, expected) => {
-    redraws := [];
-    let () =
-      Js.Unsafe.meth_call(
-        palette,
-        "render",
-        [|Js.Unsafe.inject(Js.string(id))|],
-      );
-    check(list(list(string)), name, [expected], List.rev(redraws^));
-  };
+  let render = (id): unit =>
+    Js.Unsafe.meth_call(
+      palette,
+      "render",
+      [|Js.Unsafe.inject(Js.string(id))|],
+    );
+  let close = (): unit => Js.Unsafe.meth_call(palette, "close", [||]);
   FakePage.with_props(
     FakePage.document(),
     [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => palette)))],
-    () => {
+    () =>
+    f(open_rules, render, close)
+  );
+};
+
+let quiet_preview = () => {
+  let redraws = ref([]);
+  with_rule_palette(
+    ~on_redraw=action => redraws := [action, ...redraws^],
+    (open_rules, render, _) => {
       open_rules(PropositionalLogic);
-      render("arrow to conjunction", "And_I", ["∧-I"]);
-      render("no matches", "", []);
-      render("first result", "Assumption", ["Asm."]);
-      open_rules(AL);
-      render("replacement palette", "V_Num", ["V-Num"]);
-      let () = Js.Unsafe.meth_call(palette, "close", [||]);
-      render("closed with a selected action", "V_Num", []);
+      render("Assumption");
+      render("And_I");
+    },
+  );
+  check(int, "two redraws", 2, List.length(redraws^));
+  List.iter(redraws^, ~f=check_preview_redraw);
+};
+
+/* The label alone cannot distinguish the ALFA and RecursiveALFA versions
+   of T_LetAnn. Only the latter has a type-validity premise. */
+let preview_follows_selection = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Web.Globals.Model.init();
+  let redraws = ref([]);
+  let on_redraw = _ => {
+    let view = Web.HoverRuleSpec.view(~globals) |> H.unsafe_convert_exn;
+    let labels =
+      H.select(view, ~selector=".deduction-label")
+      |> List.map(~f=H.inner_text);
+    let premises =
+      H.select(view, ~selector=".deduction-prems > .drv-explainthis");
+    redraws := [(labels, List.length(premises)), ...redraws^];
+  };
+  with_rule_palette(
+    ~on_redraw,
+    (open_rules, render, close) => {
+      let expect = (name, id, labels, count) => {
+        redraws := [];
+        render(id);
+        check(
+          list(pair(list(string), int)),
+          name,
+          [(labels, count)],
+          redraws^,
+        );
+      };
+      open_rules(PropositionalLogic);
+      expect("arrow to conjunction", "And_I", ["∧-I"], 2);
+      expect("no matches", "", [], 0);
+      expect("first result", "Assumption", ["Asm."], 0);
+      open_rules(ALFA);
+      expect("ALFA", "T_LetAnn", ["T-LetAnn"], 2);
+      open_rules(RecursiveALFA);
+      expect("RecursiveALFA", "T_LetAnn", ["T-LetAnn"], 3);
+      open_rules(ALFA);
+      expect("back to ALFA", "T_LetAnn", ["T-LetAnn"], 2);
+      close();
+      expect("closed with a selected action", "T_LetAnn", [], 0);
     },
   );
 };
@@ -860,6 +916,11 @@ let tests = [
         "rule preview follows the visible selection",
         `Quick,
         preview_follows_selection,
+      ),
+      test_case(
+        "preview redraws leave the proof alone",
+        `Quick,
+        quiet_preview,
       ),
       test_case(
         "when_browser_ready: waiting gate",

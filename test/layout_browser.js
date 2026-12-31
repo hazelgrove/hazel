@@ -563,6 +563,51 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// The palette backdrop must not take clicks or wheel events meant for a
+// deduction that is wider and taller than the space above the search box.
+async function scrollPreview(page, preview) {
+  await page.setViewportSize({width: 240, height: 400});
+  await settle(page);
+  const overflow = await preview.evaluate(el =>
+    [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]);
+  assert(overflow.every(n => n > 0), "exercise both preview scrollbars");
+  await preview.hover();
+  await page.mouse.wheel(1000, 1000);
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".hover-rule-spec");
+    return el && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  });
+  await page.mouse.down();
+  await page.mouse.up();
+  await frames(page);
+  assert(await preview.isVisible(), "clicking the preview must not close the palette");
+}
+
+// Both rules have three premises. At normal size the conclusion should fit.
+async function rulePreview(page) {
+  await page.setViewportSize({width: 1280, height: 720});
+  await page.locator(".mode-name select").selectOption("Scratch");
+  await page.getByTitle("Add New Derivation Scratchpad").dispatchEvent("mousedown");
+  const preview = page.locator(".hover-rule-spec");
+  for (const [set, rule] of [["PropositionalLogic", "Or-E"], ["RecursiveALFA", "T-LetAnn"]]) {
+    await page.selectOption(".rule-set-select", {label: set});
+    await settle(page);
+    await page.getByText("Switch Rule", {exact: true}).first().evaluate(e => e.click());
+    const search = page.locator("#ninja-keys-rules #search");
+    await search.fill(rule);
+    await preview.locator(".deduction-prems > .drv-explainthis").nth(2).waitFor();
+    await settle(page);
+    await preview.locator(".deduction-concl").waitFor();
+    assert(await preview.evaluate(el =>
+      el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth),
+      rule + " conclusion fits at 1280x720");
+    if (rule === "T-LetAnn") await scrollPreview(page, preview);
+    await page.keyboard.press("Escape");
+    await preview.waitFor({state: "detached"});
+  }
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -581,6 +626,7 @@ async function run(url, check) {
       await sampleMenu(h.page);
       await firstFit(h, true);
       await tinyPane(h);
+      await rulePreview(h.page);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, bar, widthSites, outside, duplicate} = layout;

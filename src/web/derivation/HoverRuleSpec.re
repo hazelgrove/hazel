@@ -2,7 +2,7 @@ open Virtual_dom.Vdom;
 open Language;
 
 /* While the palette is open, reuse the deduction across page redraws.
-   Building it parses two editors and runs statics. */
+   Building it creates editors for the deduction and runs statics. */
 let memo:
   ref(option((Rule.t, FontMetrics.t, Settings.Model.t, bool, Node.t))) =
   ref(None);
@@ -18,6 +18,7 @@ let preview = (~globals: Globals.t, rule) => {
   | _ =>
     let node =
       Node.div(
+        ~key=Rule.show(rule),
         ~attrs=[Attr.class_("hover-rule-spec")],
         DrvExplainThis.deduction_view(
           ~spec=RuleSpec.of_spec(rule),

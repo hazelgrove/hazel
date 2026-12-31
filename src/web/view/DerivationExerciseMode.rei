@@ -70,7 +70,6 @@ module Update: {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
@@ -115,7 +114,8 @@ module NinjaKeys: {
     (
       ~rule_set: Language.RuleImage.rule_set,
       ~pos: DerivationExercise.pos,
-      ~inject: Update.t => Ui_effect.t(unit)
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~inject_global: Globals.Action.t => Ui_effect.t(unit)
     ) =>
     unit;
 };

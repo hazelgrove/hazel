@@ -354,10 +354,11 @@
 
 /* Reserve the space above the rule palette for its active deduction. */
 :root {
-  --rule-palette-top: clamp(7rem, 20vh, 12rem);
+  --rule-palette-top: clamp(7rem, 30vh, 12rem);
 }
 
 .hover-rule-spec {
+  color: var(--text-default);
   background: var(--cell-active);
   border: solid var(--border-soft) 1px;
   padding: 0.5rem;
@@ -372,6 +373,12 @@
   max-width: calc(100vw - 1rem);
   max-height: calc(var(--rule-palette-top) - 1rem);
   overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Keep the left edge of centered premises and conclusions reachable. */
+.hover-rule-spec > * {
+  min-width: max-content;
 }
 
 #ninja-keys-rules {
