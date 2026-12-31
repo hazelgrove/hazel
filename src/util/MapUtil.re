@@ -30,21 +30,6 @@ module Make = (K: Key) => {
   let of_list = bindings =>
     of_alist_reduce(bindings, ~f=(_, latest) => latest);
 
-  /* Adds every binding of `added` to `map`; `combine` resolves a key both
-     hold. Costs O(|added| log |map|). Unlike `merge_skewed`, it never walks
-     `map`, so it suits folding small maps into a growing one. */
-  let add_all = (map, added, ~combine) =>
-    fold(added, ~init=map, ~f=(~key, ~data, acc) =>
-      update(
-        acc,
-        key,
-        ~f=
-          fun
-          | None => data
-          | Some(existing) => combine(~key, existing, data),
-      )
-    );
-
   /* `t_of_sexp` (from `Map.Make_tree`) raises on a repeated key, while
      `t_of_yojson` below keeps the last binding, as `of_list` does. */
   [@deriving yojson]
