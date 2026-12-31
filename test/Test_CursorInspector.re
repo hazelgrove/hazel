@@ -6,7 +6,6 @@ open Language;
 open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-let infos_in = Test_Statics_Prelude.infos_in;
 let term_infos = term => infos_in(statics(term));
 let infos = code => term_infos(parse_exp(code));
 

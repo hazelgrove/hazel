@@ -1064,6 +1064,10 @@ and Typ: {
 
   type sum_map = ConstructorMap.t(t);
 
+  /* Parens and Projector are transparent: code that inspects the head or
+     shape of a type without normalizing it must look through them. */
+  let strip_wrappers: t => t;
+
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -1088,6 +1092,32 @@ and Typ: {
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
+
+  let rec strip_wrappers = (ty: t): t =>
+    switch (ty.term) {
+    | Parens(ty)
+    | Projector(_, ty) => strip_wrappers(ty)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_)
+    | TypeMember(_) => ty
+    };
 
   let map_term =
       (
@@ -1528,18 +1558,12 @@ and TPat: {
     | _ => false
     };
   let reexports = (tp, def) => {
-    let rec strip = (ty: typ_t): typ_t =>
-      switch (ty.term) {
-      | Parens(t)
-      | Projector(_, t) => strip(t)
-      | _ => ty
-      };
     let names = (x, ty) =>
-      switch (strip(ty).term) {
+      switch (Typ.strip_wrappers(ty).term) {
       | Var(y) => String.equal(TyVar.written(x), TyVar.written(y))
       | _ => false
       };
-    switch (alias_head(tp), strip(def).term) {
+    switch (alias_head(tp), Typ.strip_wrappers(def).term) {
     | (Some((x, _, [])), _) => names(x, def)
     | (Some((x, _, params)), TypParamAp(fn, args)) =>
       let args =

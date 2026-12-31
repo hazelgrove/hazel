@@ -59,7 +59,7 @@ let bind_in_def: t => Ctx.t;
    must not hide the polymorphic `Some` behind a monomorphic one, and neither
    must an alias of `M.IntOption`. An alias of a parameterized family,
    `type L = M.List`, gets the constructors the family's own definition would
-   give it. */
+   give it. A literal re-export leaves the constructors in scope unchanged. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
 /* [ctx] extended with the parameters of a declaration, each abstract. */

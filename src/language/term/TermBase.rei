@@ -147,6 +147,10 @@ and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
   type sum_map = ConstructorMap.t(t);
+  /* Parens and Projector are transparent: code that inspects the head or
+     shape of a type without normalizing it must look through them. */
+  let strip_wrappers: t => t;
+
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,

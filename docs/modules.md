@@ -72,8 +72,9 @@ case leaf | Node(n, _) => n end
 Following a cycle must reveal a type form. For example,
 `{ type A = B; type B = [A] }` works because following the definitions
 reaches a list. `{ type A = B; type B = A }` gives one error.
-Nested modules have their own declarations. Values, including modules
-and sum constructors, become available after their definitions.
+Nested modules have their own declarations. Values and modules become
+available in order. A type alias can itself introduce constructors. In
+`{type A=B; let x=X; type B=+ X}`, A brings X into scope before x.
 
 In a type definition, if no preceding local type supplies a name, the
 first local definition further down wins over an outer one. Write
@@ -94,7 +95,13 @@ module M = {
 Here `M.A` is `Bool`, while `M.B` and `M.x` use the outer `Int`.
 A literal re-export `type T = T` also uses the previous `T`. So does
 `type T(a, b) = T(a, b)` with exactly the same parameters in order.
-Without an earlier binding, that `T` is unbound. This rule also holds for
+Without an earlier binding, that `T` is unbound. A re-export leaves
+constructors unchanged. Like a nonrec definition, it cannot be part of
+a cycle. For example, `{type T=[A]; type T=T; type A=T}` gets an error
+because A names the re-export. Without the middle line A refers directly
+to the list type and the cycle is legal.
+
+The preceding-scope rule for a literal re-export also holds for
 `type … in` outside modules. Other definitions such as `type T = [T]`
 remain recursive. The word `nonrec` is reserved in type patterns, including a `typfun`
 parameter. If a program used `type nonrec = Int in (1 : nonrec)`, rename
