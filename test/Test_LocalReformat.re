@@ -194,7 +194,33 @@ let paste_tests = [
   ),
 ];
 
+/* Closing all the parentheses at once gives each child its own
+   target. The unfinished let keeps the offset between its rows. */
+let nested_paste_law = {
+  let cases = QCheck.(triple(int_range(2, 4), bool, int_range(0, 3)));
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=40,
+    "nested completions preserve offsets from each child's own target",
+    cases,
+    ((depth, aligned, offset)) => {
+      let spaces = n => String.make(n, ' ');
+      let input_col = aligned ? 2 * depth : 0;
+      let block = col =>
+        spaces(col) ++ "let y =\n" ++ spaces(col + offset) ++ "1";
+      let closers = String.make(depth, ')');
+      let opening = step =>
+        String.concat(List.init(depth, ~f=i => spaces(i * step) ++ "(\n"));
+      let input = opening(0) ++ block(input_col);
+      let expected = opening(2) ++ block(2 * depth) ++ closers;
+      let got = run([Action.Paste(input), Action.Paste(closers)]);
+      String.equal(expected, got)
+      || QCheck.Test.fail_reportf("Expected %S, got %S", expected, got);
+    },
+  );
+};
+
 let tests = [
   ("LocalReformat", reformat_tests),
-  ("LocalReformat.Paste", paste_tests),
+  ("LocalReformat.Paste", paste_tests @ nested_paste_law),
 ];
