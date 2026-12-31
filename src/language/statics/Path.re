@@ -698,6 +698,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* The first argument fixes the product shape. Only a product
+               with matching labels has corresponding entries to join. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
