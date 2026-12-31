@@ -22,7 +22,6 @@ let forms: list((family, def));
 /* Whether typing, deletion and paste make one token of this string: the one
  * place that says where a run of symbols comes apart. */
 let is_potential_token: Token.t => bool;
-let joins: (Token.t, Token.t) => bool;
 let tokens_of_run: string => list(Token.t);
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of

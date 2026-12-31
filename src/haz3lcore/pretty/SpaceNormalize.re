@@ -12,8 +12,8 @@
  * or grout are left alone, so line structure and comments are never
  * affected. Canonicalize is opt-in (explicit Format action only). */
 
-let tight_after = ["(", "[", "^^", "@<", "."];
-let tight_before = [")", "]", ",", ";", ">", "."];
+let tight_after = ["(", "[", "^^", "@<", ".", ".."];
+let tight_before = [")", "]", ",", ";", ">", ".", ".."];
 
 /* Self-delimiting punctuation: adjacency without spacing is normal in
  * user code (`(a)(b)`, `f(x)`), so never treat it as synthesized */
@@ -85,7 +85,12 @@ let is_infix_op = (p: Piece.t): bool =>
   | _ => false
   };
 
-let joins = Form.joins;
+/* Typing the first character of the next token can already join it to
+   the previous one, as the dot in `1 . x` joins the number. */
+let joins = (prev, next) =>
+  Form.is_potential_token(
+    Token.append(prev, fst(Token.split_nth(next, 1))),
+  );
 
 /* Canonical spacing for a token junction, where the policy is
  * confident; None = preserve what the user authored (collapse runs

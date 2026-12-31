@@ -10,6 +10,7 @@ let jump_to_side_of_id:
   (Util.Direction.t, Zipper.t, Util.Id.t) => option(Zipper.t);
 let jump_to_id_indicated: (Zipper.t, Util.Id.t) => option(Zipper.t);
 let jump_to_tile: (Zipper.t, Util.Id.t) => option(Zipper.t);
+let after_completion: (~was: Zipper.t, Zipper.t) => option(Zipper.t);
 let to_next_grout: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let skip_refractor_dead_rows:
   (

@@ -3,14 +3,15 @@ open Language;
 open Test_Statics_Prelude;
 
 /* Extract the set of variable names that have UnusedVar warnings */
-let unused_warnings = (s: Statics.Map.t): list(string) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+let unused_by = (key, s: Statics.Map.t) =>
+  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (Info.warnings_of(info)) {
-    | [Pat(UnusedVar(name))] => [name, ...acc]
+    | [Pat(UnusedVar(name))] => [key(id, name), ...acc]
     | _ => acc
     }
-  )
-  |> List.sort(~compare=String.compare);
+  );
+let unused_warnings = s =>
+  unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
 
 let check_unused = (name, input, expected_unused) =>
   test_case(
@@ -25,36 +26,404 @@ let check_unused = (name, input, expected_unused) =>
     },
   );
 
-/* The theorem pattern `t`'s own Info, from statics of `input`. */
-let theorem_binder = (input, name): Info.pat => {
+/* The Info of the theorem's name in `input`. */
+let theorem_name = (input): Info.hyp => {
   let found =
     Id.Map.fold(
       statics(parse_exp(input)),
       ~init=None,
       ~f=(~key as _id, ~data as info: Info.t, acc) =>
       switch (info) {
-      | InfoPat({ user_term: { term: Var(n), _ }, _ } as p)
-          when String.equal(n, name) =>
-        Some(p)
-      | _ => acc
+      | InfoHyp(h) => Some(h)
+      | InfoLabel(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => acc
       }
     );
   switch (found) {
-  | Some(p) => p
-  | None => fail("no pattern info for " ++ name)
+  | Some(h) => h
+  | None => fail("no name info in " ++ input)
   };
+};
+
+/* --- A module that is mentioned anywhere is used --- */
+
+/* A random program binds modules one after another, each of a few names, so that
+   they shadow each other, and mentions them in every place that a type or an
+   expression can stand. The model is which binding each mention is of; the
+   others are the unused ones. No expression is a hole, beside which nothing is
+   called unused. */
+module Mentions = {
+  module Gen = QCheck.Gen;
+  open Gen;
+
+  /* The modules in scope, each name with the number of its binding, the newest
+     first; and a piece of a program, with the numbers of those it mentions, a
+     number for each mention. A module that a signature declares is mentioned
+     once, after it, and has the number [declared]. */
+  type scope = list((string, int));
+  type piece = (string, list(int));
+
+  /* Only `m` can also be bound by a `let`. */
+  let names = ["A", "B", "m"];
+  let declared = (-1);
+
+  /* Pieces put together. */
+  let around = (pieces: list(piece), text: list(string) => string): piece => (
+    text(List.map(pieces, ~f=fst)),
+    List.concat_map(pieces, ~f=snd),
+  );
+
+  let mention = (scope: scope, ~member): t(piece) => {
+    let bound =
+      List.filter(names, ~f=List.Assoc.mem(scope, ~equal=String.equal));
+    switch (bound) {
+    | [] => return((String.equal(member, "T") ? "Int" : "1", []))
+    | [_, ..._] =>
+      oneof_list(bound)
+      >|= (
+        name => (
+          name ++ "." ++ member,
+          [List.Assoc.find_exn(scope, name, ~equal=String.equal)],
+        )
+      )
+    };
+  };
+
+  /* Every form of a type, around types and expressions that mention. A module `B`
+     that a signature declares hides the one outside for the items after it. */
+  let rec typ = (depth, scope: scope): t(piece) =>
+    if (depth == 0) {
+      oneof_weighted([
+        (4, mention(scope, ~member="T")),
+        (1, oneof_list([("Int", []), ("?", [])])),
+      ]);
+    } else {
+      let part = typ(depth - 1, scope);
+      let one = form =>
+        part >|= (ty => around([ty], tys => form(List.hd_exn(tys))));
+      let two = form =>
+        map2(
+          (a, b) =>
+            around([a, b], tys =>
+              form(List.nth_exn(tys, 0), List.nth_exn(tys, 1))
+            ),
+          part,
+          part,
+        );
+      oneof([
+        part,
+        one(Printf.sprintf("[%s]")),
+        one(Printf.sprintf("(a=%s)")),
+        one(Printf.sprintf("(poly a -> a -> %s)")),
+        one(Printf.sprintf("(rec a -> (a, %s))")),
+        one(Printf.sprintf("Option(%s)")),
+        one(Printf.sprintf("{ type U = %s; let y : U }")),
+        two(Printf.sprintf("(%s, %s)")),
+        two(Printf.sprintf("(%s -> %s)")),
+        two(Printf.sprintf("(+L(%s) +R(%s))")),
+        two(Printf.sprintf("Result(%s, %s)")),
+        /* two types where one is wanted: a hole that holds both */
+        two(Printf.sprintf("(%s %s)")),
+        map2(
+          ((a, used_a), (b, used_b)) =>
+            (
+              Printf.sprintf(
+                "{ let z : %s; module B : { type T = %s }; let y : B.T }",
+                a,
+                b,
+              ),
+              [declared, ...used_a @ used_b],
+            ),
+          part,
+          part,
+        ),
+      ]);
+    }
+  /* Every form of an expression with a type or a pattern in it. */
+  and exp = (depth, scope: scope): t(piece) =>
+    if (depth == 0) {
+      mention(scope, ~member="x");
+    } else {
+      let ty = typ(depth - 1, scope);
+      let of_type = form => ty >|= (((ty, used)) => (form(ty), used));
+      oneof([
+        mention(scope, ~member="x"),
+        exp(depth - 1, scope)
+        >|= (
+          ((e, used)) => (
+            Printf.sprintf("(theorem t = (%s) == 1 in 0)", e),
+            used,
+          )
+        ),
+        map2(
+          (a, b) =>
+            around([a, b], es => "(" ++ String.concat(~sep=", ", es) ++ ")"),
+          exp(depth - 1, scope),
+          exp(depth - 1, scope),
+        ),
+        of_type(Printf.sprintf("(undefined : %s)")),
+        of_type(Printf.sprintf("(fun (y : %s) -> y)")),
+        of_type(Printf.sprintf("(fun ((y : %s), z) -> (y, z))")),
+        of_type(Printf.sprintf("(fix (y : %s) -> y)")),
+        of_type(Printf.sprintf("(forall (y : %s) -> y == y)")),
+        of_type(Printf.sprintf("(typfun a -> fun (y : a) -> y)@<%s>")),
+        of_type(Printf.sprintf("(type U = %s in 1)")),
+        of_type(Printf.sprintf("(type U(a) = (a, %s) in 1)")),
+        of_type(Printf.sprintf("(type U = +K(%s) in 1)")),
+        of_type(Printf.sprintf("(let (y : %s) = undefined in y)")),
+        of_type(Printf.sprintf("(let f(y : %s) = y in f)")),
+        of_type(Printf.sprintf("(let (y, [z : %s]) = undefined in (y, z))")),
+        of_type(
+          Printf.sprintf(
+            "(case undefined | (y : %s)::_ => y | _ => undefined end)",
+          ),
+        ),
+        of_type(Printf.sprintf("(use %s in 1)")),
+        of_type(Printf.sprintf("{ type U = %s; let y = 1 }.y")),
+        of_type(Printf.sprintf("{ let y : %s = undefined }.y")),
+        of_type(
+          Printf.sprintf(
+            "(module P : { let y : %s } = { let y = undefined } in P.y)",
+          ),
+        ),
+      ]);
+    };
+
+  /* One binding, with the modules that it mentions itself. */
+  let binding = (scope, name): t(piece) => {
+    let* keyword =
+      String.equal(name, "m")
+        ? oneof_list(["let", "module"]) : return("module");
+    let bind = (~at="", ty, x) =>
+      Printf.sprintf(
+        "%s %s%s = { type T = %s; let x = %s } in ",
+        keyword,
+        name,
+        at,
+        ty,
+        x,
+      );
+    oneof([
+      typ(1, scope) >|= (((ty, used)) => (bind(ty, "1"), used)),
+      exp(1, scope) >|= (((e, used)) => (bind("Int", e), used)),
+      typ(1, scope)
+      >|= (
+        ((ty, used)) => (
+          bind(
+            ~at=Printf.sprintf(" : { type T = Int; let x : %s }", ty),
+            "Int",
+            "undefined",
+          ),
+          used,
+        )
+      ),
+    ]);
+  };
+
+  type program = {
+    text: string,
+    /* Position in the outer bindings, spelling, and mention count. */
+    mentions: list(((int, string), int)),
+  };
+  let sorted = xs => List.sort(xs, ~compare=Poly.compare);
+  let show = mentions =>
+    List.map(mentions, ~f=(((index, name), n)) =>
+      Printf.sprintf("%s[%d] %d times", name, index, n)
+    )
+    |> String.concat(~sep=", ");
+
+  let program: t(program) = {
+    let rec go = (n, scope: scope, text, used) =>
+      if (n == 4) {
+        let+ (body, used_there) = exp(3, scope);
+        let used = used_there @ used;
+        {
+          text: text ++ body,
+          mentions: {
+            let times = n => List.count(used, ~f=Int.equal(n));
+            sorted(
+              List.map(scope, ~f=((name, n)) => ((n, name), times(n)))
+              @ List.init(times(declared), ~f=_ => ((declared, "B"), 1)),
+            );
+          },
+        };
+      } else {
+        let* name = oneof_list(names);
+        let* (def, used_there) = binding(scope, name);
+        go(n + 1, [(name, n), ...scope], text ++ def, used_there @ used);
+      };
+    go(0, [], "", []);
+  };
+
+  /* The generator numbers the enclosing bindings in source order.
+     Read the ids from their patterns, independently of which binding
+     statics thinks each use refers to. Only signatures add other Bs. */
+  let key_of = program => {
+    let rec outer = (e: Exp.t) =>
+      switch (e.term) {
+      | ModuleExp(mp, _, body) => [
+          Option.value_exn(MPat.name_id(mp)),
+          ...outer(body),
+        ]
+      | Let(p, _, body) => [
+          List.hd_exn(Pat.bindings(p)).id,
+          ...outer(body),
+        ]
+      | _ => []
+      };
+    let ids = outer(program);
+    (id, name) => (
+      List.findi(ids, ~f=(_, candidate) => Id.equal(candidate, id))
+      |> Option.value_map(~f=fst, ~default=declared),
+      name,
+    );
+  };
+  let found = (key, m: Statics.Map.t) =>
+    Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info: Info.t, found) =>
+      switch (info) {
+      | InfoPat({ user_term: { term: Var(name), _ }, _ })
+      | InfoMPat({ user_term: { term: Var(name), _ }, _ })
+          when
+            Id.equal(id, Info.id_of(info))
+            && List.mem(names, name, ~equal=String.equal) =>
+        let referring =
+          Statics.Map.ids_referencing_binding(m, id)
+          |> Id.Set.to_list
+          |> List.count(~f=id' =>
+               !Id.equal(id, id')
+               && Option.exists(Id.Map.find(m, id'), ~f=info =>
+                    Id.equal(id', Info.id_of(info))
+                  )
+             );
+        [(key(id, name), referring), ...found];
+      /* Only a module has one of these names. */
+      | _ => found
+      }
+    )
+    |> sorted;
+
+  let shadowed =
+    test_case(
+      "a reference to an older module counts at that binder",
+      `Quick,
+      () => {
+        let text = "module B={let x=1} in module B={let x=B.x} in module B={let x=3} in module B={let x=4} in 0";
+        let program = parse_exp(text);
+        let m = statics_unchecked(program);
+        check(
+          Alcotest.(list(pair(string, int))),
+          text,
+          [("B", 1), ("B", 0), ("B", 0), ("B", 0)],
+          List.map(found(key_of(program), m), ~f=(((_, name), n)) =>
+            (name, n)
+          ),
+        );
+      },
+    );
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=500,
+      "what mentions a module refers to its name, and it is unused if nothing does",
+      QCheck.make(
+        ~print=({ text, mentions }) => text ++ "\n" ++ show(mentions),
+        program,
+      ),
+      ({ text, mentions }) => {
+        let exp = parse_exp(text);
+        let key = key_of(exp);
+        let m = statics_unchecked(exp);
+        let unused =
+          List.filter(unused_by(key, m), ~f=((_, name)) =>
+            List.mem(names, name, ~equal=String.equal)
+          )
+          |> sorted;
+        let unmentioned =
+          List.filter_map(mentions, ~f=((name, n)) =>
+            n == 0 ? Some(name) : None
+          );
+        if (!Poly.equal(unused, unmentioned)) {
+          QCheck.Test.fail_reportf(
+            "called unused: %s",
+            String.concat(
+              ~sep=", ",
+              List.map(unused, ~f=((i, x)) =>
+                Printf.sprintf("%s[%d]", x, i)
+              ),
+            ),
+          );
+        };
+        let actual = found(key, m);
+        Poly.equal(actual, mentions)
+        || QCheck.Test.fail_reportf("referred to: %s", show(actual));
+      },
+    );
 };
 
 let tests = (
   "Unused Variable Warnings",
   [
     check_unused(
+      "a tuple sibling names a module in a type",
+      "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",
+      [],
+    ),
+    check_unused(
+      "a list sibling names a module in a type",
+      "case ? | [m : { type T = ? }, x : m.T] => x | _ => ? end",
+      [],
+    ),
+    check_unused(
+      "a cons tail names the module at the head",
+      "case ? | (m : { type T = ? }) :: (xs : [m.T]) => xs | _ => ? end",
+      [],
+    ),
+    check_unused(
+      "a sibling type uses the inner of two modules",
+      "let m = { type T = Int } in let (m : { type T = Bool }, x : m.T) = ({ type T = Bool }, true) in x",
+      ["m"],
+    ),
+    check_unused(
+      "an earlier sibling uses the outer of two modules",
+      "let m = { type T = Int } in let (x : m.T, m : { type T = Bool }) = (1, { type T = Bool }) in x",
+      ["m"],
+    ),
+    check_unused(
+      "a module hole may use an outer variable",
+      "let x = 1 in { ? }",
+      [],
+    ),
+    check_unused(
+      "a module hole may use a shadowed member",
+      "{ let x = 1; ?; let x = 2 }",
+      [],
+    ),
+    check_unused(
+      "a module hole does not use a later binding",
+      "{ ?; let x = 1; let x = 2 }",
+      ["x"],
+    ),
+    check_unused(
+      "a type in a nested module declaration uses its module",
+      "module A = { type T = Int } in { type U = { module B : { type T = A.T } }; let y = 1 }.y",
+      [],
+    ),
+    check_unused(
       "theorem: declaration needs no reference",
       "theorem t = true in 0",
       [],
     ),
     check_unused(
-      "theorem: referenced declaration",
+      "theorem: a variable use does not refer to a fact",
       "theorem t = true in t",
       [],
     ),
@@ -64,7 +433,7 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: invalid pattern bindings are exempt too",
+      "theorem: a name that isn't a variable binds nothing",
       "theorem (x, y) = true in 0",
       [],
     ),
@@ -74,7 +443,7 @@ let tests = (
       ["x", "y"],
     ),
     check_unused(
-      "theorem: exemption does not use an outer binding",
+      "theorem: its name does not use an outer binding",
       "let t = 1 in theorem t = true in 0",
       ["t"],
     ),
@@ -84,38 +453,17 @@ let tests = (
       [],
     ),
     check_unused(
-      "theorem: statement uses outer binding (invalid pattern)",
+      "theorem: statement uses outer binding (name not a variable)",
       "let x = 1 in theorem (a, b) = x == x in 0",
       [],
     ),
-    test_case(
-      "theorem: exemption does not record its name as a use",
-      `Quick,
-      () => {
-        let t = theorem_binder("theorem t = true in 0", "t");
-        check(
-          bool,
-          "t is not in its own co_ctx",
-          false,
-          CoCtx.has_any(t.co_ctx, ["t"]),
-        );
-      },
-    ),
-    test_case(
-      "theorem: binder's info has the proof type",
-      `Quick,
-      () => {
-        let t = theorem_binder("theorem t = true in t", "t");
-        check(
-          bool,
-          "t : ProofOf(...)",
-          true,
-          switch (Typ.term_of(t.ty)) {
-          | ProofOf(_) => true
-          | _ => false
-          },
-        );
-      },
+    test_case("theorem: its name is a fact name", `Quick, () =>
+      check(
+        option(string),
+        "the name",
+        Some("t"),
+        Hyp.name(theorem_name("theorem t = true in 0").user_term),
+      )
     ),
     check_unused("forall: used binder", "forall (x : Int) -> x == x", []),
     check_unused("forall: unused binder", "forall (x : Int) -> true", ["x"]),
@@ -332,6 +680,31 @@ let tests = (
       [],
     ),
     check_unused(
+      "module: a signature's own module member is not a use",
+      "module P = { type T = Int } in let m : { module P : { type T = Bool }; let x : P.T } = { module P = { type T = Bool }; let x = true } in m",
+      ["P"],
+    ),
+    check_unused(
+      "module: a path before a same-named module member means the outer module",
+      "module P = { type T = Int } in let m : { let x : P.T; module P : { type T = Bool } } = { let x = 1; module P = { type T = Bool } } in m",
+      [],
+    ),
+    check_unused(
+      "module: used via qualified type inside a signature literal",
+      "module M = { type T = Int } in let s : { let y : M.T } = { let y = 1 } in s",
+      [],
+    ),
+    check_unused(
+      "module: used via qualified type inside a signature alias",
+      "module M = { type T = Int } in type S = { let y : M.T } in let s : S = { let y = 1 } in s",
+      [],
+    ),
+    check_unused(
+      "module: used via qualified type in a module signature's type member",
+      "module M = { type T = Int } in module N : { type U = M.T } = { type U = Int } in N",
+      [],
+    ),
+    check_unused(
       "module: used via qualified type in expression ascription",
       "module M = { type T = Int } in (5 : M.T) + 0",
       [],
@@ -452,5 +825,7 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
-  ],
+  ]
+  @ [Mentions.shadowed]
+  @ Mentions.law,
 );

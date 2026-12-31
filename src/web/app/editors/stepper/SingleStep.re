@@ -27,26 +27,34 @@ type action'('step) =
 type focus'('step) =
   |;
 
-/* A step's label. Names too long for it pop up over the steps below, on hover
-   or keyboard focus. */
+/* A step's label. The names it binds are code. If they are too long for the
+   line, they pop up over the steps below, on hover or keyboard focus. */
 let justification_view = (kind: Transition.step_kind) => {
-  let Transition.{ label, popup } = Transition.stepper_justification(kind);
-  let text = WebUtil.Node.text(label);
-  switch (popup) {
-  | [] => text
+  let Transition.{ label, names, names_fit, heading } =
+    Transition.stepper_justification(kind);
+  let text = WebUtil.Node.text;
+  switch (names) {
+  | [] => text(label)
+  | [_, ..._] when names_fit =>
+    WebUtil.Node.div([
+      text(label),
+      ...names
+         |> List.map(~f=x => WebUtil.span_c("substituted-var", [text(x)]))
+         |> List.intersperse(~sep=text(", ")),
+    ])
   | [_, ..._] =>
     WebUtil.(
       Node.div(
         ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
         [
-          span_c("substitutions-hint", [text]),
+          span_c("substitutions-hint", [text(label ++ "...")]),
           div_c(
             "substitutions-popup",
             [
-              div_c("substitutions-label", [Node.text("substituted")]),
+              div_c("substitutions-label", [text(heading)]),
               ...List.map(
-                   ~f=x => div_c("substituted-var", [Node.text(x)]),
-                   popup,
+                   ~f=x => div_c("substituted-var", [text(x)]),
+                   names,
                  ),
             ],
           ),

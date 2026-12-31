@@ -17,11 +17,13 @@ let typ = (src: string): Typ.t =>
 let push = (v: Exp.t, t: Typ.t): Exp.t =>
   Ascriptions.transition_multiple(Asc(v, t) |> DHExp.fresh);
 
-/* A program's result, printed with its ascriptions, as the CLI does. */
+/* Show every residual ascription outside the local declarations.
+   In the program's scope an alias can hide the types under test. */
 let result = (src: string): string =>
   Haz3lcore.(
     Printer.of_segment(
       ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings={
           ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
           show_ascriptions: true,
@@ -38,7 +40,8 @@ let result = (src: string): string =>
    pair like it, and a correct cast must still pass after it has said no.
    The names NPdr亿佴Ɩ and NPdr8jॽ4Pp collided under Hashtbl.hash and both
    its seeded forms, which names were hashed by before they were
-   interned. */
+   interned. When two constructors have the same spelling (including
+   the builtin L), the result also identifies their original sums. */
 let cast_case = (name, ~expect, src) =>
   test_case(name, `Quick, () =>
     check(string, "result", expect, result(src))
@@ -64,7 +67,8 @@ y|},
   ),
   cast_case(
     "a passing cast passes after a failing one, names that collided",
-    ~expect="(D(5):(NPdr亿佴Ɩ(Int) + D(Int)), D(1))",
+    ~expect=
+      "((type t = NPdr8jॽ4Pp(Int) + D(Int) in D)(5):(NPdr亿佴Ɩ(Int) + D(Int)), (type t' = NPdr亿佴Ɩ(Int) + D(Int) in D)(1))",
     {|type S = NPdr亿佴Ɩ(Int) + D(Int) in
 let f = fun (x : S) -> x in
 let v : ? = (type S = NPdr8jॽ4Pp(Int) + D(Int) in D(5)) in
@@ -74,7 +78,7 @@ let w : ? = D(1) in
   ),
   cast_case(
     "a nullary constructor: a failing cast fails after a passing one",
-    ~expect="L:(L + M)",
+    ~expect="(type t = L + K in L):(L + M)",
     {|type S = L + M in
 let warm : S = L in
 let v : ? = (type S = L + K in L) in
@@ -83,7 +87,7 @@ y|},
   ),
   cast_case(
     "a nullary constructor: a passing cast passes after a failing one",
-    ~expect="(L:(L + M), L)",
+    ~expect="((type t = L + K in L):(L + M), (type t' = L + M in L))",
     {|type S = L + M in
 let f = fun (x : S) -> x in
 let v : ? = (type S = L + K in L) in
@@ -748,6 +752,52 @@ let tests = (
           true,
           phys_equal(push(once, t), once),
         );
+      },
+    ),
+    test_case(
+      "what is stuck is not finished",
+      `Quick,
+      () => {
+        let finished = src =>
+          Ascriptions.is_finished(parse_and_evaluate(src));
+        let both = "type T = + None_ + One(Int) in let f : ? = ";
+        let apply = "let f : ? = fun (x : Int, y : Int) -> x in ";
+        List.iter(
+          ~f=
+            ((src, expected)) => check(bool, src, expected, finished(src)),
+          [
+            (both ++ "One in f(1)", true),
+            (both ++ "None_ in f", true),
+            /* None_ takes no argument */
+            (both ++ "None_ in f(1)", false),
+            (both ++ "None_ in [(f(1), 2)]", false),
+            (apply ++ "f(1, _)", true),
+            /* the label is still to be filled in */
+            (apply ++ "f(?=1, _)", false),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "what is stuck is not put into a tuple of one label",
+      `Quick,
+      () => {
+        let lifted = ctr =>
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type T = + None_ + One(Int) in let f : ? = "
+                ++ ctr
+                ++ " in (f(1) : (a=?))",
+              ),
+            )
+          ) {
+          | Tuple([_]) => true
+          /* A tuple of one entry is what is asked for. */
+          | _ => false
+          };
+        check(bool, "a value", true, lifted("One"));
+        check(bool, "None_ takes no argument", false, lifted("None_"));
       },
     ),
     test_case(

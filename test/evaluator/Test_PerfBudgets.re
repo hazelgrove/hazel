@@ -611,8 +611,8 @@ let needless_casts_test = () => {
    tables, which call builtins on small lists. */
 let builtin_casts_test = () => {
   let (_, _, steps) = work(parse_exp("length([])"));
-  /* 87 on 2026-12-24 */
-  within_budget("steps: a call of a builtin", ~budget=95, steps);
+  /* 87 on 2026-12-24, 64 without a trampoline bind after every step. */
+  within_budget("steps: a call of a builtin", ~budget=70, steps);
 };
 
 /* A tuple in a list is cast only where an entry has another type than the list
@@ -1049,7 +1049,10 @@ let middle_key_test = () => {
       ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 11900, Right, "8", [], [delete]),
+      /* The `in` that loses its opener looks back once: 13 steps, and one
+         pass over the items for the closers that have an opener. That pass
+         keeps many such searches from crossing the program each. */
+      ("a delimiter deleted", 12920, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
         23800,
@@ -1058,7 +1061,7 @@ let middle_key_test = () => {
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 11900, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 12920, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1103,15 +1106,23 @@ let moved_signature = () => {
   let before = Segment.tiles_remolded^;
   ignore(CanonicalCompletion.for_make_term(seg));
   let after = Segment.tiles_remolded^;
-  within_budget("the members", ~what=Tiles, ~budget=100 * n, after - before);
-  ignore(CanonicalCompletion.for_editor(seg));
+  let offer = CanonicalCompletion.for_editor(seg);
   ignore(CanonicalCompletion.materialize_all(~sort=Exp, seg));
+  let equals =
+    List.sum(
+      (module Int), offer.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+      List.count(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+        String.equal(d.text, "=")
+      )
+    );
+  check(int, "the module and each member need an equals sign", n + 1, equals);
   check(
     int,
     "view and All reuse the plan",
     0,
     Segment.tiles_remolded^ - after,
   );
+  within_budget("the members", ~what=Tiles, ~budget=100 * n, after - before);
 };
 
 /* What a paste remolds is linear in its size, also where it is typed key by key
@@ -1162,7 +1173,8 @@ let pasted_tests = {
     ),
     pasted(
       "an abstract type in a signature",
-      ~budget=n => 47 * n,
+      /* 146 tiles for 20 lines and 566 for 80, plus 2% rounded up. */
+      ~budget=n => (102 * (7 * n + 6) + 99) / 100,
       n =>
         "type S = { type t; "
         ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
@@ -1543,8 +1555,8 @@ let shadowed_member_test = () => {
   within_budget("edit before a shadowing binding", ~budget=120, steps);
 };
 
-/* Each successive member depends on the earlier exports. Marshal
-   counts the shared parts of their projected maps only once. */
+/* Each entry shares its remaining items with the enclosing module.
+   Marshal counts the shared parts of the program and values once. */
 let module_cache_test = () => {
   let members =
     List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
@@ -1555,7 +1567,7 @@ let module_cache_test = () => {
   within_budget(
     "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=33500,
+    ~budget=25400,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
 };

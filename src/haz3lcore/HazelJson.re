@@ -7,8 +7,44 @@ open Language;
 module JsonADT = {
   module Fresh = Language.IdTagged.FreshGrammar;
 
-  let ctr = (name: string): Language.Exp.t =>
-    Fresh.Exp.constructor(name, None);
+  /* Both keys and values use Hazel's newline spelling. Quote backslashes
+     first so a literal backslash followed by n survives a round trip. */
+  let encode =
+    Staged.unstage(
+      String.Escaping.escape_gen_exn(
+        ~escapeworthy_map=[('\n', 'n')],
+        ~escape_char='\\',
+      ),
+    );
+  let decode = s => {
+    let len = String.length(s);
+    let buf = Stdlib.Buffer.create(len);
+    let rec copy = i =>
+      if (i < len) {
+        if (Char.equal(s.[i], '\\')
+            && i
+            + 1 < len
+            && (Char.equal(s.[i + 1], '\\') || Char.equal(s.[i + 1], 'n'))) {
+          Stdlib.Buffer.add_char(
+            buf,
+            Char.equal(s.[i + 1], 'n') ? '\n' : '\\',
+          );
+          copy(i + 2);
+        } else {
+          Stdlib.Buffer.add_char(buf, s.[i]);
+          copy(i + 1);
+        };
+      };
+    copy(0);
+    Stdlib.Buffer.contents(buf);
+  };
+
+  /* A handler can return these values or match on them. Give each
+     constructor its applied type, just as elaboration would. */
+  let ctr = {
+    let annotation = BuiltinsUtil.constructor_type(BuiltinsADT.JSON.t);
+    name => Fresh.Exp.constructor(name, Some(annotation(name)));
+  };
 
   let ap_ctr = (name: string, arg: Language.Exp.t): Language.Exp.t =>
     Fresh.Exp.ap(Forward, ctr(name), arg);
@@ -21,7 +57,7 @@ module JsonADT = {
     | `Bool(b) => Ok(ap_ctr("Bool", Fresh.Exp.bool(b)))
     | `Int(i) => Ok(ap_ctr("Int", Fresh.Exp.big_int(Bigint.of_int(i))))
     | `Float(f) => Ok(ap_ctr("Float", Fresh.Exp.float(f)))
-    | `String(s) => Ok(ap_ctr("String", Fresh.Exp.string(s)))
+    | `String(s) => Ok(ap_ctr("String", Fresh.Exp.string(encode(s))))
     | `List(elements) =>
       elements
       |> List.map(~f=yojson_to_exp)
@@ -37,7 +73,7 @@ module JsonADT = {
       |> List.map(~f=((key, value)) =>
            yojson_to_exp(value)
            |> Result.map(~f=v_exp =>
-                Fresh.Exp.tuple([Fresh.Exp.string(key), v_exp])
+                Fresh.Exp.tuple([Fresh.Exp.string(encode(key)), v_exp])
               )
          )
       |> Result.all
@@ -52,30 +88,18 @@ module JsonADT = {
     | `Variant(_) => Error("Variant not supported in JsonADT")
     };
 
-  /* Convert a Hazel expression of the JSON ADT type back to Yojson */
-  /* Recursively strip evaluation wrappers (Parens, Closure, etc.)
-     to get to the underlying value term. */
-  let rec strip_wrappers = (exp: Language.Exp.t): Language.Exp.t =>
-    switch (Exp.term_of(exp)) {
-    | Parens(inner)
-    | Closure(_, inner)
-    | Filter(_, inner)
-    | Asc(inner, _)
-    | Projector(_, inner) => strip_wrappers(inner)
-    | _ => exp
-    };
-
   let cls_name = (exp: Language.Exp.t): string =>
     Exp.show_cls(Exp.cls_of_term(Exp.term_of(exp)));
 
+  /* Convert a Hazel expression of the JSON ADT type back to Yojson */
   let rec exp_to_yojson =
           (exp: Language.Exp.t): result(Yojson.Safe.t, string) => {
-    let exp = strip_wrappers(exp);
+    let exp = DHExp.strip_value_layers(~casts=false, exp);
     switch (Exp.term_of(exp)) {
     | Constructor("Null", _) => Ok(`Null)
     | Ap(_, fn_exp, arg) =>
-      let fn_exp = strip_wrappers(fn_exp);
-      let arg = strip_wrappers(arg);
+      let fn_exp = DHExp.strip_value_layers(~casts=false, fn_exp);
+      let arg = DHExp.strip_value_layers(~casts=false, arg);
       switch (Exp.term_of(fn_exp)) {
       | Constructor("Bool", _) =>
         switch (Exp.term_of(arg)) {
@@ -93,7 +117,7 @@ module JsonADT = {
             Int(Minus) | Float(Minus) | SInt(Minus) | Nat(Minus),
             neg_arg,
           ) =>
-          let neg_arg = strip_wrappers(neg_arg);
+          let neg_arg = DHExp.strip_value_layers(~casts=false, neg_arg);
           switch (Exp.term_of(neg_arg)) {
           | Atom(Int(i)) =>
             switch (Bigint.to_int(i)) {
@@ -107,6 +131,21 @@ module JsonADT = {
       | Constructor("Float", _) =>
         switch (Exp.term_of(arg)) {
         | Atom(Float(f)) => Ok(`Float(f))
+        /* Negated, as Int reads it: before evaluation, -2.5 is a minus
+           applied to 2.5. */
+        | UnOp(Int(Minus) | Float(Minus), neg_arg) =>
+          let neg_arg = DHExp.strip_value_layers(~casts=false, neg_arg);
+          switch (Exp.term_of(neg_arg)) {
+          | Atom(Float(f)) => Ok(`Float(-. f))
+          /* Only a float literal is one: every other form of term, including
+             any added later, is refused by name. */
+          | _ =>
+            Error(
+              "JsonADT: Float expects float literal, got: "
+              ++ cls_name(neg_arg),
+            )
+          };
+        /* Only a float literal or its negation can supply this payload. */
         | _ =>
           Error(
             "JsonADT: Float expects float literal, got: " ++ cls_name(arg),
@@ -114,7 +153,7 @@ module JsonADT = {
         }
       | Constructor("String", _) =>
         switch (Exp.term_of(arg)) {
-        | Atom(String(s)) => Ok(`String(StringUtil.unescape_linebreaks(s)))
+        | Atom(String(s)) => Ok(`String(decode(s)))
         | _ => Error("JsonADT: String expects a string literal")
         }
       | Constructor("List", _) =>
@@ -143,14 +182,15 @@ module JsonADT = {
   }
   and convert_assoc_pair =
       (pair_exp: Language.Exp.t): result((string, Yojson.Safe.t), string) => {
-    let pair_exp = strip_wrappers(pair_exp);
+    let pair_exp = DHExp.strip_value_layers(~casts=false, pair_exp);
     switch (Exp.term_of(pair_exp)) {
     | Tuple([Unlabeled(key_exp), Unlabeled(val_exp)]) =>
-      let key_exp = strip_wrappers(key_exp);
+      let key_exp = DHExp.strip_value_layers(~casts=false, key_exp);
       switch (Exp.term_of(key_exp)) {
+      /* Unescaped as a String value is, so one literal is one string. */
       | Atom(String(k)) =>
         switch (exp_to_yojson(val_exp)) {
-        | Ok(v) => Ok((k, v))
+        | Ok(v) => Ok((decode(k), v))
         | Error(_) as e => e
         }
       | _ => Error("JsonADT: Assoc key must be a string literal")

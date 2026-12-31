@@ -48,10 +48,9 @@ let type_text:
     ~apart: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
+    ~partner: Util.Id.t=?,
     list(string),
     Zipper.t,
     ~root: Sort.t
   ) =>
   option(Zipper.t);
-/* Brackets with only a hole between are an empty pair, one token. */
-let close_empty_pairs: Zipper.t => Zipper.t;

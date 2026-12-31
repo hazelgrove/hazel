@@ -144,12 +144,32 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
     };
-  {
-    ...z,
-    relatives,
-  }
-  |> regrout(~grout_id?, Direction.toggle(d))
-  |> keep_inside;
+  let d = Direction.toggle(d);
+  let z =
+    regrout(
+      ~grout_id?,
+      d,
+      {
+        ...z,
+        relatives,
+      },
+    );
+  /* At "type T = Int" followed by a line break, the first letter
+     typed can still be a type until regrouting puts a missing
+     operator before it. Only now can remolding see the start of
+     the next item. Removing the line break leaves the same hole
+     but makes the two sides one item again. */
+  let z =
+    switch (Ancestors.sort(root, z.relatives.ancestors)) {
+    | Mod
+    | Sig =>
+      let (l, r) = z.relatives.siblings;
+      List.exists(l, ~f=Segment.item_hole)
+      || List.exists(r, ~f=Segment.item_hole)
+        ? remold_regrout(d, z, ~root) : z;
+    | _ => z
+    };
+  keep_inside(z);
 };
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
@@ -924,20 +944,33 @@ let local_missing_shards = (z: t): list(Tile.t) =>
 let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
-let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
+let find_missing_shard =
+    (~partner: option(Id.t)=?, tok: Token.t, z: t): option(Tile.t) => {
   /* Which later delimiter it is, Expansion.is_taken says. A new opener starts
      where it stands, whatever is unfinished before it. But a closer that waits for
      its opener belongs to the last one open, so a retyped opener takes it back past
-     whatever else is missing. */
-  local_missing_shards(z)
-  |> List.findi(~f=(depth, t) =>
-       Tile.effective_label(t) == [tok]
-       && (
-         Tile.l_shard(t) == 0
-         || Form.Expansion.is_taken(~is_next=depth == 0, tok)
+     whatever else is missing. When Tab accepts an offered opener, prefer the
+     partner the offer showed. */
+  let missing = local_missing_shards(z);
+  let from_partner =
+    Option.bind(partner, ~f=id =>
+      List.find(missing, ~f=t =>
+        Id.equal(t.id, id) && Tile.effective_label(t) == [tok]
+      )
+    );
+  switch (from_partner) {
+  | Some(_) => from_partner
+  | None =>
+    missing
+    |> List.findi(~f=(depth, t) =>
+         Tile.effective_label(t) == [tok]
+         && (
+           Tile.l_shard(t) == 0
+           || Form.Expansion.is_taken(~is_next=depth == 0, tok)
+         )
        )
-     )
-  |> Option.map(~f=snd);
+    |> Option.map(~f=snd)
+  };
 };
 
 /* Put `seg` where the caret is, or in place of what is selected. */

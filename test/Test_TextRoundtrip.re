@@ -199,6 +199,68 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* A literal marker prints exactly like a hole. Check the shape and the
+   number of folds around each actual piece of grout, before and after a save. */
+let rec holes_in_folds = (depth, seg: Segment.t) =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Grout(g) => [(depth, g.shape)]
+      | Tile(t) => List.concat_map(t.children, ~f=holes_in_folds(depth))
+      | Projector(p) => holes_in_folds(depth + 1, [p.syntax])
+      | Secondary(_) => [],
+  );
+
+let check_folded_holes = (text, expected) => {
+  let load = text => PersistentZipper.from_backup_text(text, ~root=Exp);
+  let check_holes = z => {
+    check(string, "reprinted", text, MarkerParse.to_text(z));
+    check(
+      list(pair(int, testable(Grout.pp_shape, Grout.equal_shape))),
+      text,
+      expected,
+      holes_in_folds(0, Zipper.zip(z)),
+    );
+  };
+  check_holes(parse_or_fail(text));
+  let z = load(text);
+  check_holes(z);
+  check_holes(load(PersistentZipper.persist(z).backup_text));
+};
+
+let folded_holes = [
+  test_case("a hole in a fold", `Quick, () =>
+    check_folded_holes("x + ^^fold(¿)", [(1, Convex)])
+  ),
+  test_case("a hole before a call and one in a fold", `Quick, () =>
+    check_folded_holes("¿(x) + ^^fold(¿)", [(0, Convex), (1, Convex)])
+  ),
+];
+
+let folded_roundtrip = {
+  let bodies =
+    QCheck.oneof_list([
+      ("¿", Grout.Convex),
+      ("f(¿)", Convex),
+      ("[¿]", Convex),
+      ("1 ⧖ 2", Concave),
+    ]);
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "saving and loading keeps holes inside and outside folds",
+    QCheck.pair(QCheck.int_range(1, 3), bodies),
+    ((depth, (body, shape))) => {
+      let rec fold = (n, body) =>
+        n == 0 ? body : fold(n - 1, "^^fold(" ++ body ++ ")");
+      let text = "¿(x) + " ++ fold(depth, body);
+      check_folded_holes(text, [(0, Convex), (depth, shape)]);
+      true;
+    },
+  );
+};
+
 /* Render an arbitrary `Exp.t` to source text (same path
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
@@ -206,6 +268,7 @@ let sole_hole_cases = [
 let render_exp_as_text = (exp: Language.Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )
@@ -749,6 +812,7 @@ let tests = [
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.FoldedHoles", folded_holes @ folded_roundtrip),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
   ("TextRoundtrip.EditedGrout", edited_grout_cases),
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),

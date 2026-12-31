@@ -71,8 +71,8 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
 let tab_head = (z: Zipper.t): option(string) =>
   switch (CompletionQuery.next_input(z)) {
   | None => None
-  | Some((_, `Plain(text))) => Some(text)
-  | Some((_, `ProtectHoles(text, after))) => Some(text ++ after)
+  | Some((_, _, `Plain(text))) => Some(text)
+  | Some((_, _, `ProtectHoles(text, after))) => Some(text ++ after)
   };
 
 /* the completed program, whitespace and holes erased */
@@ -107,21 +107,8 @@ let show_action = (a: Action.t) =>
    - GLOBAL (~strict): the completed program is unchanged, i.e. the
      engine's plan is reachable by accepting THIS chip first.
 
-   GLOBAL does not hold in general and is NOT a display/Tab defect —
-   the quiver is a forecast of a heuristic completion and Tab is an
-   edit, so the rest of the forecast may re-derive. Left as a KNOWN
-   HOLE (andrew, 2026-09-03). What a 60-state × every-caret sweep
-   found (17 strict violations), two separate causes:
-   - stranded-closer pairing (9): with two or more stranded closers,
-     completing one changes which span another closer's opener wraps
-     (`?) x ⏎ a) ?` -> `(?) x ⏎ (a) ?`, but after the first opener
-     lands the second hoists: `((?) x ⏎ a) ?`). Genuine order
-     sensitivity in opener placement.
-   - hole-only differences (8): the engine synthesizes a hole inside
-     an empty pair (`[?]`) where typing the closer yields the empty
-     literal (`[]`). Cosmetic.
-   The first pin below tracks stranded closers. The re-indent pin
-   now requires the flush sibling to stay outside the unfinished paren. */
+   The sequence law checks the running term in addition to the text.
+   The space inside an offered pair keeps its operand hole. */
 let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
   switch (CompletionQuery.tab_action(z)) {
   | None => None
@@ -300,7 +287,9 @@ let stack =
   lazy(
     type_string(
       Zipper.init(),
-      "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
+      QuickAndSlow.is_quick_run
+        ? "let f=\ncase x\n| y =>\nif y\nthen 4"
+        : "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
     )
   );
 let stack_enter = lazy(apply(Lazy.force(stack), Insert("\n")));
@@ -361,35 +350,59 @@ let curated = [
     "if under rule with content below",
     typed("let f =\ncase 0\n| 0 =>\nif \n\n1"),
   ),
-  /* two stranded closers: a TYPED ( pairs with the most recently
-     stranded ) (backpack order), the bubble pairs positionally — so
-     an opener chip materializes instead of pasting ... */
+  /* two stranded closers: Tab routes through ApplyCompletion(Next) and
+     still pairs the offered opener with the partner the offer showed. */
   test_case(
-    "two stranded closers: opener materializes",
+    "two stranded closers: opener types and keeps shown partner",
     `Quick,
     () => {
       let z =
         type_string(Zipper.init(), "?) x\na) ?") |> positions |> List.hd_exn;
       check(
         bool,
-        "ApplyCompletion(One)",
+        "ApplyCompletion(Next)",
         true,
         switch (CompletionQuery.tab_action(z)) {
-        | Some(ApplyCompletion(One(_))) => true
+        | Some(ApplyCompletion(Next)) => true
         | _ => false
+        },
+      );
+      /* On one line, the first offered `(` pairs with the outer (second) `)`. */
+      let z2 = type_string(Zipper.init(), ") )") |> positions |> List.hd_exn;
+      let tid =
+        switch (CompletionQuery.chip_at_caret(z2)) {
+        | Some({
+            delimiters:
+              [{ of_shard: Some((tid, 0)), typed_len: None, _ }, ..._],
+            _,
+          }) => tid
+        | _ => fail("expected opener chip")
+        };
+      let z2' =
+        Test_Editing.perform(~settings, z2, [ApplyCompletion(Next)]);
+      let seg' = Zipper.unselect_and_zip(~erase_buffer=true, z2');
+      check(
+        bool,
+        "paired with outer closer",
+        true,
+        switch (Segment.find_ctx(seg', tid)) {
+        | Some((_, _, Piece.Tile(t))) =>
+          List.mem(t.shards, 0, ~equal=Int.equal)
+        | Some((_, _, Piece.Grout(_) | Secondary(_) | Projector(_)))
+        | None => false
         },
       );
     },
   ),
-  /* The stranded-closer example still changes the plan. */
-  test_case("KNOWN HOLE: stranded-closer pairing re-plans", `Quick, () =>
+  test_case(
+    "Completing one line keeps the next opener on its line", `Quick, () =>
     check(
-      bool,
-      "strict sweep still finds it",
-      true,
+      list(string),
+      "stable preview",
+      [],
       type_string(Zipper.init(), "?) x\na) ?")
       |> positions
-      |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
+      |> List.filter_map(~f=z => unfaithful(~strict=true, z)),
     )
   ),
   test_case(
@@ -523,63 +536,66 @@ let padding_case = (input, preview, expected) =>
 let padding_tests =
   [
     /* The next token can be a delimiter of the enclosing form. */
-    padding_case("let x = case(0)¦in x", "end ", "let x = case(0)end ¦in x"),
+    padding_case("let x = case(0)¦in x", "end ", "let x = case(0)end ¦ in x"),
     padding_case(
       "if case[0]¦then 2 else 3",
       "end ",
-      "if case[0]end ¦then 2 else 3",
+      "if case[0]end ¦ then 2 else 3",
     ),
     padding_case(
       "if x then case(0)¦else 3",
       "end ",
-      "if x then case(0)end ¦else 3",
+      "if x then case(0)end ¦ else 3",
     ),
-    padding_case("let x = case(0)¦ in x", "end", "let x = case(0)end¦ in x"),
-    padding_case("(case(0)¦)", "end", "(case(0)end¦)"),
+    padding_case("let x = case(0)¦ in x", "end", "let x = case(0)end ¦ in x"),
+    padding_case("(case(0)¦)", "end", "(case(0)end ¦)"),
     /* End's convex right edge needs concave grout before the next
        expression; the missing scrutinee remains a convex hole. */
     padding_case(
       "case¦\nlet y = 2 in 2",
       " ? end~",
-      "case ? end¦~\nlet y = 2 in 2",
+      "case ¦? end~\nlet y = 2 in 2",
     ),
     /* With a scrutinee, concave grout already separates the expressions.
        Tab retains it, so it must not be repeated in the preview. */
     padding_case(
       "case 0¦\nlet y = 2 in 2",
       " end",
-      "case 0 end¦~\nlet y = 2 in 2",
+      "case 0 end ¦~\nlet y = 2 in 2",
     ),
-    padding_case("case¦", " ? end", "case ? end¦"),
-    padding_case("if true then¦", " ? else ", "if true then ? else ¦?"),
-    padding_case("if true then  ¦", "? else ", "if true then  ? else ¦?"),
+    padding_case("case¦", " ? end", "case ¦? end"),
+    padding_case("if true then¦", " ? else ", "if true then ¦? else ?"),
+    padding_case("if true then  ¦", "? else ", "if true then  ¦? else ?"),
     padding_case("let x = 1¦", " in ?", "let x = 1 in ¦?"),
     padding_case("let x = 1  ¦", "in ?", "let x = 1  in ¦?"),
     padding_case("let x = 1¦  ", " in ?", "let x = 1 in ¦?  "),
-    padding_case("(¦", ")", "()¦"),
-    padding_case("[¦", "]", "[]¦"),
+    padding_case("(¦", " )", "(¦? )"),
+    padding_case("[¦", " ]", "[¦? ]"),
+    padding_case("{¦", " }", "{¦? }"),
     padding_case("if true then 1¦", " else ?", "if true then 1 else ¦?"),
     padding_case("fun x¦", " -> ?", "fun x -> ¦?"),
+    padding_case("if ¿ then a¦", " else ?", "if ? then a else ¦?"),
+    padding_case("if ? then a¦", " else ?", "if ? then a else ¦?"),
     padding_case("if true then ? ¦", "else ?", "if true then ? else ¦?"),
     padding_case(
       "let x = 1¦\nlet y = 2 in y",
       " in",
-      "let x = 1 in¦\nlet y = 2 in y",
+      "let x = 1 in ¦\nlet y = 2 in y",
     ),
-    padding_case("let x =  ¦  ", "? in", "let x =  ? in¦  ?"),
+    padding_case("let x =  ¦  ", "? in", "let x =  ¦? in  ?"),
     /* ¿ is an existing implicit hole; ? is an explicit hole. Both sides
        must agree even when the right hole is on the next line. */
-    padding_case("if true then¦\n", " ? else", "if true then ? else¦\n?"),
-    padding_case("if true then ¿ ¦\n¿", "else", "if true then ? else¦\n?"),
-    padding_case("if true then ¿¦\n", " else ?", "if true then ? else ¦?\n"),
-    padding_case("let x = 1¦\n¿", " in", "let x = 1 in¦\n?"),
-    padding_case("let x = 1¦\n?", " in", "let x = 1 in¦\n?"),
-    padding_case("let x = 1¦ ?", " in", "let x = 1 in¦ ?"),
-    padding_case("if true then ¦\n?", "? else", "if true then ? else¦\n?"),
+    padding_case("if true then¦\n", " ? else", "if true then ¦? else\n?"),
+    padding_case("if true then ¿ ¦\n¿", "else", "if true then ¦? else\n?"),
+    padding_case("if true then ¿¦\n", " else ?", "if true then ¦? else ?\n"),
+    padding_case("let x = 1¦\n¿", " in", "let x = 1 in\n¦?"),
+    padding_case("let x = 1¦\n?", " in", "let x = 1 in ¦\n?"),
+    padding_case("let x = 1¦ ?", " in", "let x = 1 in ¦?"),
+    padding_case("if true then ¦\n?", "? else", "if true then ¦? else\n?"),
     padding_case(
       "let x = ¿ ¦\nlet y = 2 in y",
       "in",
-      "let x = ? in¦\nlet y = 2 in y",
+      "let x = ¦? in\nlet y = 2 in y",
     ),
   ]
   @ List.concat_map(
@@ -591,14 +607,14 @@ let padding_tests =
             padding_case(
               "let x =" ++ spaces ++ "¦\nlet y = 2 in y",
               pad ++ "? in",
-              "let x =" ++ (n == 0 ? " " : spaces) ++ "? in¦\nlet y = 2 in y",
+              "let x =" ++ (n == 0 ? " " : spaces) ++ "¦? in\nlet y = 2 in y",
             ),
             padding_case(
               "if true then" ++ spaces ++ "¦\nlet y = 2 in y",
               pad ++ "? else",
               "if true then"
               ++ (n == 0 ? " " : spaces)
-              ++ "? else¦\nlet y = 2 in y",
+              ++ "¦? else\nlet y = 2 in y",
             ),
           ];
         },

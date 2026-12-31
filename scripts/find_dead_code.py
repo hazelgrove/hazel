@@ -123,7 +123,6 @@ EXERCISE_TEMPLATES = {
 # Reviewers asked to retain these APIs in 780d9e5b25 and #3619.
 KEPT_ON_PURPOSE = {
     # Keep constructors consistent across module patterns, modules and signatures.
-    "src/language/term/MPat.re": {"temp"},
     "src/language/term/Mod.re": {"temp"},
     "src/haz3lcore/projectors/implementations/ProbeProj.re": {
         "Debug.str",  # inspect probe samples

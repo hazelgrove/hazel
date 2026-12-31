@@ -147,12 +147,18 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
 let comparable = (text: string): string => {
   let replace = (pattern, by) =>
     Str.global_replace(Str.regexp(pattern), by);
-  text
+  /* Before removing spaces, so the dot in `1 .x` cannot become a
+     decimal point. A dot can also follow a digit in a name, as in `t1.x`. */
+  EditingPrelude.tokens_at(text)
+  |> List.map(~f=((_, token)) =>
+       Token.is_float(token)
+         ? String.filter(token, ~f=c => !Char.equal(c, '.')) : token
+     )
+  |> String.concat
   |> String.filter(~f=c => !String.mem(" `", c))
   |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…")
-  |> replace({|\([0-9][0-9.]*\)\(…\)?e-[0-9]+|}, "…\\1…")
-  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…")
-  |> String.filter(~f=c => !Char.equal(c, '.'));
+  |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
+  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…");
 };
 
 /* The first [n] characters, and the mark. Whole if they are all of them. */
@@ -167,7 +173,7 @@ let string_cut_to = (n: int, text: string): string => {
 
 /* Put the right text for each mark and you have the text of the whole value. */
 let is_a_cut_of = (~shown: string, whole: string): bool => {
-  let whole = comparable(whole);
+  let (shown, whole) = (comparable(shown), comparable(whole));
   let rec in_order = (~from, parts) =>
     switch (parts) {
     | [] => false
@@ -181,11 +187,9 @@ let is_a_cut_of = (~shown: string, whole: string): bool => {
       | None => false
       }
     };
-  switch (
-    Str.split_delim(Str.regexp({|…\(\+[0-9]+\)?|}), comparable(shown))
-  ) {
+  switch (Str.split_delim(Str.regexp({|…\(\+[0-9]+\)?|}), shown)) {
   | []
-  | [_] => String.equal(comparable(shown), whole)
+  | [_] => String.equal(shown, whole)
   | [first, ...rest] =>
     String.is_prefix(whole, ~prefix=first)
     && in_order(~from=String.length(first), rest)
@@ -933,4 +937,24 @@ let room_test =
     },
   );
 
-let tests = ("AbbreviateCuts", laws @ [names_test, room_test]);
+let projection_test =
+  Alcotest.test_case("a cut needs a mark to lose a projection dot", `Quick, () =>
+    List.iter(
+      [
+        ("tabc", "t.abc"),
+        ("t1abc", "t1.abc"),
+        ("t.abcd", "t.abc.d"),
+        ("1abc", "1 .abc"),
+        ("1.23abc", "1.23.abc"),
+        ("a + b", "a +. b"),
+        ({|"123"|}, {|"1.23"|}),
+      ],
+      ~f=((shown, whole)) =>
+      Alcotest.check(Alcotest.bool, whole, false, is_a_cut_of(~shown, whole))
+    )
+  );
+
+let tests = (
+  "AbbreviateCuts",
+  laws @ [names_test, room_test, projection_test],
+);

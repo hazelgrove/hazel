@@ -27,7 +27,20 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+/* A declaration already at signature sort starts an item, even after
+   a missing separator on the same line. */
+let starts_declaration: Piece.t => bool;
+let item_hole: Piece.t => bool;
 let is_item_gap: (array(Piece.t), int) => bool;
+let has_item_gap: t => bool;
+/* Apply f to each run between implicit item separators, flagging the runs after the first. */
+let map_item_lines: (t, ~f: (bool, t) => t) => t;
+/* Whether the next token starts another item. The pieces preceding
+   it, most recent first, can have a line break on either side of
+   a missing semicolon. */
+let at_item: (Form.Expansion.place, t) => Form.Expansion.place;
+let after_form: (Form.Expansion.place, Tile.t) => Form.Expansion.place;
+let after_item_gap: (Form.Expansion.place, t) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -70,12 +83,31 @@ let member_in: Tile.t => Tile.t;
 let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
+/* [joined] sees each token that becomes a shard of a different tile
+   when a change of sort makes the enclosing forms read differently. */
 let settle:
-  (~was: t, ~settled: t=?, ~keep_tokens: t => bool=?, t, Sort.t) => t;
+  (
+    ~was: t,
+    ~settled: t=?,
+    ~keep_tokens: t => bool=?,
+    ~joined: (Tile.t, Tile.t) => unit=?,
+    t,
+    Sort.t
+  ) =>
+  t;
 /* Also whether tokens open other forms than before, so that the pieces inside of
    some form are others. */
 let settle_reading:
-  (~was: t, ~settled: t=?, ~keep_tokens: t => bool=?, t, Sort.t) => (t, bool);
+  (
+    ~was: t,
+    ~settled: t=?,
+    ~keep_tokens: t => bool=?,
+    ~joined: (Tile.t, Tile.t) => unit=?,
+    ~keep_forms: Tile.t => bool=?,
+    t,
+    Sort.t
+  ) =>
+  (t, bool);
 let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;
@@ -83,10 +115,11 @@ let next_sort: (Sort.t, Tile.t) => Sort.t;
 
 /* Would the last delimiter come from an earlier operator? For an open
    form, `following` is the rest of the slot. */
+let is_cut_by: (~following: t=?, FormLabel.t, Tile.t) => bool;
 let is_cut_at: (~following: t=?, Form.Expansion.place, Tile.t) => bool;
 
 /* The pieces following a token that opens a different form. */
-let release_children: (~fresh: Util.Id.t => Util.Id.t, Sort.t, Tile.t) => t;
+let release_children: (Sort.t, Tile.t) => t;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;

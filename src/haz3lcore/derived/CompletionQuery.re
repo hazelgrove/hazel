@@ -6,21 +6,26 @@
 open Util;
 
 /* These gapless pairs are single atomic tokens, with no child hole. */
-let fuses_empty = (left: Segment.t, text: string): bool =>
-  List.last(left)
+let empty_pair = (a: string, b: string): bool =>
+  List.mem(
+    [
+      Token.empty_tuple,
+      Token.empty_list,
+      Token.empty_module,
+      Token.empty_string,
+    ],
+    a ++ b,
+    ~equal=String.equal,
+  );
+
+let unprobed_gap = (z: Zipper.t, p: Piece.t): bool =>
+  Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
+
+let fuses_empty_left = (z: Zipper.t, left: Segment.t, text: string): bool =>
+  List.drop_while(List.rev(left), ~f=unprobed_gap(z))
+  |> List.hd
   |> Option.bind(~f=SpaceNormalize.last_token)
-  |> Option.exists(~f=token =>
-       List.mem(
-         [
-           Token.empty_tuple,
-           Token.empty_list,
-           Token.empty_module,
-           Token.empty_string,
-         ],
-         token ++ text,
-         ~equal=String.equal,
-       )
-     );
+  |> Option.exists(~f=token => empty_pair(token, text));
 
 /* The chip is at the focus of the selection. Keep the text on its own
    side of that point when finding, displaying and accepting the offer. */
@@ -70,12 +75,7 @@ let chips_at_caret =
            && List.mem(sides, ins.side, ~equal=Direction.equal)
            && (adjacent || !is_witness(ins))
          );
-    let is_content = (p: Piece.t): bool =>
-      switch (p) {
-      | Secondary(_)
-      | Grout(_) => false
-      | _ => true
-      };
+    let is_content = p => !Segment.skip_secondary_and_grout(p);
     /* adjacent = this piece touches the caret (first step of the left
        walk only: witnesses anchor on their token's right side) */
     let rec probe = (ps: list(Piece.t), ~facing: Direction.t, ~adjacent) =>
@@ -228,7 +228,8 @@ let chips_at_caret =
                    | (Some((_, rn)), Some((_, _, Piece.Tile(t)))) =>
                      let (ln, _) = Mold.nibs(~index=shard, Tile.mold(t));
                      switch (rn.shape, ln.shape) {
-                     | (Concave(_), Concave(_)) => !fuses_empty(l, d.text)
+                     | (Concave(_), Concave(_)) =>
+                       !fuses_empty_left(z, l, d.text)
                      | _ => false
                      };
                    | _ => d.leading_hole
@@ -322,15 +323,17 @@ let accepts_right_hole = (z: Zipper.t): bool =>
   | _ => false
   };
 
+let spaced_delimiter = text =>
+  SpaceNormalize.spaced(text)
+  || List.mem(["=", "->"], text, ~equal=String.equal);
+
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
   let relatives = insertion_caret(z).relatives;
-  let word =
-    SpaceNormalize.spaced(d.text)
-    || List.mem(["=", "->"], d.text, ~equal=String.equal);
+  let word = spaced_delimiter(d.text);
   /* no space between the hole and a closer or separator: `(1, ?)`, not
      `(1, ? )` (the marker is not a token SpaceNormalize.needs_space can
      judge, so the tight-before list is consulted directly) */
@@ -357,6 +360,8 @@ let padding =
     | None => ""
     | Some(p) =>
       switch (SpaceNormalize.last_token(p)) {
+      /* Touching brackets would turn the planned operand into a literal. */
+      | Some(t) when empty_pair(t, d.text) => d.leading_hole ? "" : " "
       | Some(t) =>
         !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
         && (word || SpaceNormalize.needs_space(t, d.text))
@@ -370,6 +375,12 @@ let padding =
       Option.is_some(d.trailing_hole) && word ? " " : ""
     | Some(p) =>
       switch (SpaceNormalize.first_token(p)) {
+      | Some(t) when empty_pair(d.text, t) =>
+        /* In `) )` the first closer need not be the partner. */
+        switch (d.of_shard) {
+        | Some((id, 0)) when Id.equal(id, Piece.id(p)) => " "
+        | _ => ""
+        }
       | Some(t) => SpaceNormalize.needs_space(d.text, t) || word ? " " : ""
       | None => word ? " " : ""
       }
@@ -388,31 +399,28 @@ let next_delimiter = (~seg=?, z) =>
   | Some({ delimiters: [d, ..._], _ }) => Some(d)
   };
 
-/* Type only the rest of a witnessed delimiter. For an empty pair, the
-   placeholder disappears as its brackets join. All other insertions
-   keep any intervening holes and spaces in place. */
+/* Type only the rest of a witnessed delimiter. Insertions
+   keep any intervening holes and spaces in place. A missing opener
+   carries its shown partner id so typing pairs it with that closer. */
 let next_input = z => {
   open OptUtil.Syntax;
   let z = insertion_caret(z);
   let+ d = next_delimiter(z);
+  let partner =
+    switch (d.of_shard, d.typed_len) {
+    | (Some((tid, 0)), None) => Some(tid)
+    | (Some((_, _)) | None, Some(_) | None) => None
+    };
   let input =
     switch (d.typed_len) {
     | Some(n) => `Plain(String.drop_prefix(d.text, n))
     | None =>
       let (before, after) = padding(z, d);
       let text = before ++ d.text;
-      fuses_empty(fst(z.relatives.siblings), d.text)
-        ? `Plain(text ++ after) : `ProtectHoles((text, after));
+      `ProtectHoles((text, after));
     };
-  (z, input);
+  (z, partner, input);
 };
 
 let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (next_delimiter(~seg?, z)) {
-  | None => None
-  /* A missing opener follows the plan for the whole form. Typing it
-     could pair it with a different closer from the one shown. */
-  | Some({ of_shard: Some((tid, 0)), typed_len: None, _ }) =>
-    Some(Action.ApplyCompletion(One(tid)))
-  | Some(_) => Some(Action.ApplyCompletion(Next))
-  };
+  Option.map(next_delimiter(~seg?, z), ~f=_ => Action.ApplyCompletion(Next));
