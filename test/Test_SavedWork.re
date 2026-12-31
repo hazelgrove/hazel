@@ -1299,6 +1299,13 @@ let pending_reply = () =>
     send(Globals(SetMetaDown(true)));
     send(Globals(start));
     send(Globals(SetMetaDown(false)));
+    let result: Page.Update.t =
+      Editors(
+        Configuration(
+          CellAction(ResultAction(UpdateResult(ResultFail(Timeout)))),
+        ),
+      );
+    send(result);
     send(dispatch);
     check_queue([]);
     reported("Could not save", () => flush(~fail_open=true, ()));
@@ -1306,13 +1313,13 @@ let pending_reply = () =>
     check(
       pair(bool, int),
       "released modifier and delivered dispatch",
-      (false, 1),
+      (false, 2),
       (
         page^.current.current.globals.live.meta_down,
         List.length(scheduled^),
       ),
     );
-    check_queue([dispatch]);
+    check_queue([dispatch, result]);
     send(Globals(start));
     fire^();
     flush();

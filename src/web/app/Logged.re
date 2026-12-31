@@ -236,20 +236,33 @@ module Update = {
     | (
         Reading | Saving,
         Editors(
-          Scratch(
-            AgentAction(
-              SendMessage(_) | DispatchSend(_) | HandleLLMResponse(_) |
-              HandleCompactionLLMReply(_) |
-              HandleChatNamingResponse(_) |
-              ApiErrorResponse(_) |
-              RetryApiError(_) |
-              DoRetryApiSend(_) |
-              RetryEmptyResponse(_) |
-              FlushPendingSend(_) |
-              AppendSlashCommandOutput(_) |
-              StreamDelta(_),
+          (
+            Scratch(
+              AgentAction(
+                SendMessage(_) | DispatchSend(_) | HandleLLMResponse(_) |
+                HandleCompactionLLMReply(_) |
+                HandleChatNamingResponse(_) |
+                ApiErrorResponse(_) |
+                RetryApiError(_) |
+                DoRetryApiSend(_) |
+                RetryEmptyResponse(_) |
+                FlushPendingSend(_) |
+                AppendSlashCommandOutput(_) |
+                StreamDelta(_),
+              ) |
+              CellAction(ResultAction(_)) |
+              DrvAction(Editor(_, ResultAction(_))),
             ) |
-            CellAction(ResultAction(_)),
+            Configuration(CellAction(ResultAction(_))) |
+            Tutorial(Tutorial(Editor(_, ResultAction(_)))) |
+            Exercises(
+              Exercise(Editor(_, ResultAction(_))) |
+              Derivation(Editor(_, ResultAction(_))) |
+              TheoremExercise(
+                Prelude(ResultAction(_)) | Lemmas(ResultAction(_)) |
+                Theorem(ResultAction(_)),
+              ),
+            )
           ) as reply,
         ),
       ) =>
