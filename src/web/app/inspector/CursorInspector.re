@@ -73,7 +73,8 @@ let announcer = () => {
             && Option.equal(Util.Id.equal, term, id)
             && String.equal(message, text) =>
         ()
-      | _ =>
+      | None
+      | Some(_) =>
         write_status(text);
         last := Some((editor_key, id, text));
       };
