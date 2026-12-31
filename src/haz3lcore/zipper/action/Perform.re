@@ -1097,7 +1097,11 @@ let room_for_operand = (z: Zipper.t) => {
   let (gap, rest) =
     switch (r) {
     | [Grout({ shape: Convex, _ }) as g, ...rest] => ([g], rest)
-    | _ => ([], r)
+    | [
+        Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_) | Tile(_),
+        ..._,
+      ]
+    | [] => ([], r)
     };
   /* Even without an operand hole, a letter after 'end' must start a
      new token. Inside an empty pair the brackets already separate it. */
