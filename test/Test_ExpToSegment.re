@@ -5062,15 +5062,15 @@ let hole_operator_tests = (
             shards: [0],
             children: [],
           });
-        let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
-        /* A frame for each piece was too much for 8 MB at 16,000 pairs, so for
-           what a browser has at 2,000. */
+        let n = Test_LongSegments.n / 2;
+        let pieces = List.concat(List.init(n, ~f=_ => [x, comma]));
+        /* Leave room for a frame per open parenthesis, but not per piece. */
         List.iter(
-          [(0, 6_000), (30, 6_000)],
-          ~f=((depth, n)) => {
-            let strip = strip_open_parens(~depth, pairs(n));
+          [0, 30],
+          ~f=depth => {
+            let strip = strip_open_parens(~depth, pieces);
             let printed = ref([]);
-            Test_LongSegments.on_a_browser_s_stack(() => printed := strip());
+            Test_LongSegments.on_limited_stack(() => printed := strip());
             check(
               int,
               "every piece is printed, at one level",
