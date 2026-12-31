@@ -23,6 +23,17 @@ let settle:
     t
   ) =>
   t;
+let move_manual:
+  (
+    ~prefer: [
+      | `Source
+      | `Destination
+    ],
+    Util.Id.t,
+    Util.Id.t,
+    t
+  ) =>
+  t;
 /* Record delimiter matches, then transfer manuals on the accepted reading. */
 let joining_probes: t => ((Tile.t, Tile.t) => unit, t => t);
 let rescan: t => t;

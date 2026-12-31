@@ -172,6 +172,19 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
   keep_inside(z);
 };
 
+let move_manual = (~prefer, from_id, to_id, z: t) =>
+  switch (List.Assoc.find(z.refractors.manuals, from_id, ~equal=Id.equal)) {
+  | None => z
+  | Some(entry) =>
+    let z =
+      update_manuals(List.Assoc.remove(_, from_id, ~equal=Id.equal), z);
+    switch (prefer) {
+    | `Destination when has_manual(z, to_id) => z
+    | `Destination
+    | `Source => add_manual(~model=entry.model, to_id, entry.kind, z)
+    };
+  };
+
 /* A loose delimiter acquires its form's id. Move its manual only if
    the old id disappeared and the new id survived the chosen reading.
    Several probes on one form coalesce, with the opener's taking priority. */
@@ -187,14 +200,8 @@ let joining_probes = (z: t) => {
     } else {
       let live = Id.Set.of_list(Segment.ids(zip(z)));
       List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
-        switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
-        | Some(entry) when !Id.Set.mem(live, id) && Id.Set.mem(live, target) =>
-          let z =
-            update_manuals(List.Assoc.remove(_, id, ~equal=Id.equal), z);
-          has_manual(z, target)
-            ? z : add_manual(~model=entry.model, target, entry.kind, z);
-        | _ => z
-        }
+        !Id.Set.mem(live, id) && Id.Set.mem(live, target)
+          ? move_manual(~prefer=`Destination, id, target, z) : z
       );
     };
   (joined, restore);
