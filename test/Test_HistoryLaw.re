@@ -364,8 +364,12 @@ let copy_probes = (m: History.Model.t, expected) => {
   );
 };
 
+let deletes = QuickAndSlow.aim(~minimum=10, "forward Deletes");
+let backspaces = QuickAndSlow.aim(~minimum=10, "Backspaces");
+
 /* Only the rightmost probe on a joined line survives. Undo restores both. */
 let join_probes = ((values, row, backwards)) => {
+  QuickAndSlow.reach(backwards ? backspaces : deletes);
   let source = lines(values);
   let joined = lines(~join=row, values);
   let observe = start();
@@ -396,6 +400,7 @@ let probe_join_law =
   QuickAndSlow.law(
     ~quick=2,
     ~count=80,
+    ~aims=[deletes, backspaces],
     "joining probed rows, undo and redo keep the right probes in a copy",
     join_inputs,
     join_probes,
