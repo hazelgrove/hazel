@@ -581,7 +581,7 @@ let checked_descendants = (~dirty, ~dots, ~prev, ~root_id, ~root, cache) =>
       | Var(name) when VarMap.contains(dirty, name) =>
         whole := true;
         false;
-      | _ => false
+      | _ => false // Other nodes must still visit children for reads.
       };
     let cache =
       copy_descendant_entries(~selected, ~root_id, ~root, ~prev, cache);
