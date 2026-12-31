@@ -3790,10 +3790,10 @@ let argument_group = (slots: list(t)): t =>
 let rec typ_of = (s: Definition.scope, v: Definition.value): t =>
   switch (v) {
   | Closure({ typ: Some((scope, ty)), _ })
-      when phys_equal(scope, Ctx.normal_scope(s.ctx)) => ty
+      when phys_equal(scope, Ctx.normal_scope_key(s.ctx)) => ty
   | Closure(c) =>
     let ty = put_in(s, c);
-    c.typ = Some((Ctx.normal_scope(s.ctx), ty));
+    c.typ = Some((Ctx.normal_scope_key(s.ctx), ty));
     ty;
   | Unknown_type(_) => temp(Unknown(Internal))
   | Made(head) => typ_of_head(s, head)
@@ -4295,14 +4295,28 @@ let new_normal_forms = (~is_held=false, own) => {
   tables(Some(lazy(tables(None))));
 };
 let of_empty_scope = new_normal_forms([]);
+/* This scope outlives every program. Unlike the visits by object,
+   its table by hash keeps the types themselves alive. Evict between
+   calls so sharing within a large normalization is unaffected. */
+let trim_applications = forms =>
+  if (Hashtbl.length(forms.applied) > 1024) {
+    Hashtbl.clear(forms.applied);
+  };
 let normal_forms_in: Ctx.t => normal_forms = {
   let of_scope = ObjectTable.create();
-  ctx =>
+  ctx => {
+    trim_applications(of_empty_scope);
+    Option.iter(of_empty_scope.in_names, ~f=names =>
+      if (Lazy.is_val(names)) {
+        trim_applications(Lazy.force(names));
+      }
+    );
     switch (Ctx.normal_scope(ctx)) {
     | [] => of_empty_scope
     | [_, ..._] as scope =>
       ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
     };
+  };
 };
 /* A type that names nothing is the same in every scope, so it is made once for all
    (as Definition.facts). Not one that is held, or inside a recursive type, which it

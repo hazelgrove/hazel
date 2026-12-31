@@ -126,6 +126,9 @@ let type_scope: t => list(entry);
 /* From the newest type, possible module or maker, or binding
    that hides a root. Normal forms of resolved types depend on these. */
 let normal_scope: t => list(entry);
+/* The same comparison by identity without keeping [normal_scope] alive. */
+type scope_key;
+let normal_scope_key: t => scope_key;
 /* From the newest binding of one of these names on, none if no one is bound. What
    a binding says names only what was bound before it. So a type with these names
    means the same in two ctxs for which this is one object. */

@@ -18,7 +18,7 @@ and closure = {
   mutable found: option(seen),
   mutable needed: option((int, list(need))),
   mutable key: option((int, key)),
-  mutable typ: option((list(Ctx.entry), Typ.t)),
+  mutable typ: option((Ctx.scope_key, Typ.t)),
 }
 and seen = {
   head,
