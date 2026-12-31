@@ -222,6 +222,7 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
 
 ## Topic docs
 
+- [tylr.md](tylr.md) follows a keystroke from the zipper to the term.
 - [segments.md](segments.md): the segment data structure.
 - [ui-architecture.md](ui-architecture.md): the `Model`/`Update`/`View`
   component pattern in `src/web`.
