@@ -157,8 +157,8 @@ let keeps_neighbors = (z: Zipper.t, a, after) => {
       projector_is_kept(pr, after);
     | _ => true
     };
-  let (left, right) = z.relatives.siblings;
-  kept(List.last(left), Right) && kept(List.hd(right), Left);
+  let (left, right) = Siblings.neighbors(z.relatives.siblings);
+  kept(left, Right) && kept(right, Left);
 };
 
 let faults = (z: Zipper.t) => {
