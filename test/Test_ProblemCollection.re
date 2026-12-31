@@ -1414,22 +1414,43 @@ let table_error = () => {
     );
   check(int, "one table error", 1, List.length(messages));
   open Virtual_dom_test_helpers.Node_helpers;
-  let panel =
-    Web.ProblemSidebar.view(
-      ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
-      ~cursor=Web.Cursor.empty,
-      ~collection,
-    )
-    |> unsafe_convert_exn;
-  check(
-    list(string),
-    "the table's error survives grouping",
-    messages,
+  let rows_for = (~flat) => {
+    let settings = Web.Settings.Model.init;
+    let sidebar = settings.sidebar;
+    let settings = {
+      ...settings,
+      sidebar: {
+        ...sidebar,
+        problems: {
+          ...sidebar.problems,
+          flat,
+        },
+      },
+    };
+    let panel =
+      Web.ProblemSidebar.view(
+        ~globals=Web.Globals.Model.init(~settings, ()),
+        ~cursor=Web.Cursor.empty,
+        ~collection,
+      )
+      |> unsafe_convert_exn;
     select(
       panel,
       ~selector=".problem-row.projector-error > .problem-description",
     )
-    |> List.map(~f=inner_text),
+    |> List.map(~f=inner_text);
+  };
+  check(
+    list(string),
+    "the table's error survives grouping",
+    messages,
+    rows_for(~flat=false),
+  );
+  check(
+    list(string),
+    "the table's error appears in flat layout",
+    messages,
+    rows_for(~flat=true),
   );
   check(
     option(int),
