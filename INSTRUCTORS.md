@@ -63,14 +63,12 @@ text form yet.
    field in the file matches your exercise module name (without the
    extension).
 
-2. Add your exercise to `exercises_lazy` in
-   `src/web/exercises/settings/ExerciseSettings_base.re`, e.g.
+2. In `src/web/exercises/settings/ExerciseSettings_base.re`, extend the
+   derivation list inside `load` so the duplicate ID check includes your
+   exercise.
+
    ```reason
-   let exercises_lazy: Lazy.t(list(Exercise.t)) =
-     lazy(
-       ...
-       @ [Ex_EvaluationDerivation.exercise, Ex_MyNewExercise.exercise]
-     );
+   @ [Ex_EvaluationDerivation.exercise, Ex_MyNewExercise.exercise];
    ```
 
 3. Run `make dev`, then `make serve`. Select your exercise and turn on
