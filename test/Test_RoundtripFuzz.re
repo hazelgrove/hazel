@@ -419,13 +419,14 @@ let typed_regressions = (
 
 /* Action sequences for shrunk counterexamples that pure typing cannot
    reproduce. */
-let actions_case = (name, actions: list(Action.t)) =>
+let actions_case = (~inspect=_ => (), name, actions: list(Action.t)) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
       let z = apply_all_exn(name, actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      inspect(seg);
       Alcotest.(check(bool))(name, true, roundtrips(seg));
     },
   );
@@ -545,12 +546,36 @@ let hole_turned =
     },
   );
 
+/* Virtual completion clears the debt inside a projector only in its copy.
+   Inspect the holes directly, since print_g clears both sides itself. */
+let projector_space = seg => {
+  let owes =
+    Segment.exists_deep(
+      ~f=
+        fun
+        | Grout(g) => g.spaces > 0
+        | _ => false,
+    );
+  let debt = s =>
+    Segment.exists_deep(
+      s,
+      ~f=
+        fun
+        | Projector(p) => owes([p.syntax])
+        | _ => false,
+    );
+  let completed = CanonicalCompletion.for_make_term(seg).completed_seg;
+  Alcotest.(check(bool))("source still owes a space", true, debt(seg));
+  Alcotest.(check(bool))("completion owes none", false, debt(completed));
+};
+
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
     /* Seed 27. The space typed between 1 and a belongs to a hole,
        even after the selection becomes the syntax of a projector. */
     actions_case(
+      ~inspect=projector_space,
       "a hole that owes a space inside a projector",
       [
         Insert("a"),

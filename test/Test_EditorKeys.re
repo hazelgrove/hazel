@@ -148,7 +148,33 @@ let describe =
   /* Preserve the full printed command for every other key. Only
      variable targets above need grouping across different programs. */
   | k => show_key(k);
+/* Additional gestures can paste arbitrary text or type another grapheme.
+   Keep the minimum for every dealt key and count the extras separately. */
 let tried = counts(List.map(actions, ~f=describe));
+let other_text = QuickAndSlow.aim("Other character");
+let other_paste = QuickAndSlow.aim("Other paste");
+let attempted = key =>
+  switch (List.Assoc.find(tried, describe(key), ~equal=String.equal), key) {
+  | (Some(aim), _) => QuickAndSlow.reach(aim)
+  | (None, Edit(Insert(_))) => QuickAndSlow.reach(other_text)
+  | (None, Edit(Paste(_))) => QuickAndSlow.reach(other_paste)
+  | (None, _) =>
+    QCheck.Test.fail_reportf("uncounted command: %s", describe(key))
+  };
+
+/* A refused command returns the old page. A new model need not change text. */
+let updated =
+  List.filter_map(
+    actions,
+    ~f=
+      fun
+      | Edit(Insert(_) | Paste(_)) => None
+      | key =>
+        Some((
+          describe(key),
+          QuickAndSlow.aim("New model " ++ describe(key)),
+        )),
+  );
 let mark = (table, name) =>
   Option.iter(
     List.Assoc.find(table, name, ~equal=String.equal),
@@ -173,7 +199,10 @@ let keeps_typing = (text, z) => {
 let editable = ((name, text, edits)) => {
   let keys = type_keys(text);
   let left = ref(List.length(keys));
-  let observe = (before, key, _, after) =>
+  let observe = (before, key, _, after) => {
+    if (!phys_equal(before, after)) {
+      mark(updated, describe(key));
+    };
     if (left^ > 0) {
       if (phys_equal(before, after)) {
         QCheck.Test.fail_reportf(
@@ -188,7 +217,8 @@ let editable = ((name, text, edits)) => {
         mark(typed, "Typed " ++ name);
       };
     };
-  run(~observe, ~attempt=k => mark(tried, describe(k)), keys @ edits);
+  };
+  run(~observe, ~attempt=attempted, keys @ edits);
   true;
 };
 
@@ -267,7 +297,11 @@ let tests = (
     ~quick=1,
     ~count=1,
     ~slow_cases=cases(round),
-    ~aims=List.map(typed @ tried, ~f=snd),
+    ~aims=[
+      other_text,
+      other_paste,
+      ...List.map(typed @ tried @ updated, ~f=snd),
+    ],
     "each form keeps its text and further edits keep caret offsets and piece ids valid",
     cases(short),
     List.for_all(~f=editable),
