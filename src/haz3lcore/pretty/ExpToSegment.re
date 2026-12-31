@@ -3417,7 +3417,13 @@ let rec drv_exp_to_pretty =
       mk_form(
         ListLit,
         id,
-        [with_commas(~taken=[id], List.tl_exn(IdTagged.ids(syntax)), [x, ...xs])],
+        [
+          with_commas(
+            ~taken=[id],
+            List.tl_exn(IdTagged.ids(syntax)),
+            [x, ...xs],
+          ),
+        ],
       ),
     ]);
   | Val(v) =>

@@ -1497,7 +1497,21 @@ let other_memos_among_others_test = () => {
             let immediate = function_calls(() => run(v));
             /* A single last-result cache would miss when two editors alternate. */
             run(other);
-            (cold, immediate, function_calls(() => run(v)));
+            let alternating = function_calls(() => run(v));
+            /* Misses can be just as steady as hits. */
+            check(
+              bool,
+              Printf.sprintf(
+                "%s: hits %d and %d against %d the first time",
+                name,
+                immediate,
+                alternating,
+                cold,
+              ),
+              true,
+              max(immediate, alternating) * 5 < cold,
+            );
+            (immediate, alternating);
           },
         )
       );
@@ -1514,22 +1528,7 @@ let other_memos_among_others_test = () => {
         (most - least) * 20 <= least,
       );
     };
-    /* Misses can be just as steady. */
-    List.iter(hits, ~f=((cold, immediate, alternating)) =>
-      check(
-        bool,
-        Printf.sprintf(
-          "%s: hits %d and %d against %d the first time",
-          name,
-          immediate,
-          alternating,
-          cold,
-        ),
-        true,
-        max(immediate, alternating) * 5 < cold,
-      )
-    );
-    let (_, immediate, alternating) = List.unzip3(hits);
+    let (immediate, alternating) = List.unzip(hits);
     check_hits(name, immediate);
     check_hits(name ++ " alternating", alternating);
   };
