@@ -43,14 +43,36 @@ let cpu_seconds = () => {
   (field("user") +. field("system")) /. 1e6;
 };
 
+/* A timeout can stop every shard before JUnit is written. Flush each start
+   and finish separately so a completed test never gets blamed for the next. */
+let progress =
+  lazy(
+    Option.map(QuickAndSlow.report_file, ~f=path =>
+      Stdlib.open_out(path ++ ".progress")
+    )
+  );
+let record_progress = line =>
+  Option.iter(Lazy.force(progress), ~f=out =>
+    Stdlib.Printf.fprintf(
+      out,
+      "%s\n%!",
+      String.tr(line, ~target='\n', ~replacement=' '),
+    )
+  );
+
 let note_run = (title, (name, speed, run)) => (
   name,
   speed,
   () => {
     ran_a_case := true;
+    record_progress(title ++ " :: " ++ name);
     let before = cpu_seconds();
-    Exn.protect(~f=run, ~finally=() =>
-      times := [(title, name, cpu_seconds() -. before), ...times^]
+    Exn.protect(
+      ~f=run,
+      ~finally=() => {
+        times := [(title, name, cpu_seconds() -. before), ...times^];
+        record_progress("");
+      },
     );
   },
 );
