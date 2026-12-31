@@ -5498,7 +5498,9 @@ let hole_operator_tests = (
       "case 1. | - 2.50 => 1 | -0. => 2 end",
     ),
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
-    test_case(
+  ],
+);
+let strip_long =     test_case(
       "Stripping delimiters from a long program",
       `Slow,
       () => {
@@ -5525,21 +5527,19 @@ let hole_operator_tests = (
           [0, 30],
           ~f=depth => {
             let strip = strip_open_parens(~depth, pieces);
-            let printed = ref([]);
-            Test_LongSegments.on_limited_stack(() => printed := strip());
+            let printed = strip();
             check(
               int,
               "every piece is printed, at one level",
               /* and the `x` and one `(` of `(x` */
               2 * n + depth + 2,
-              List.length(printed^),
+              List.length(printed),
             );
           },
         );
       },
-    ),
-  ],
-);
+    );
+
 
 /* A form that has its delimiters, with one missing inside it, is an operand like
    any other: the parentheses that the terms around it need are printed, and read

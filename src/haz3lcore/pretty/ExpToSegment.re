@@ -130,8 +130,9 @@ let wrap_with_secondary =
   switch (secondary) {
   | PreserveExact =>
     let (before, after) = term.annotation.secondary;
-    /* Always emit stored secondary, even if empty ([] @ content @ [] = content) */
-    secondary_to_segment(before) @ content @ secondary_to_segment(after);
+    /* Share the printed suffix of a chain when nothing follows it. */
+    let content = List.is_empty(after) ? content : content @ secondary_to_segment(after);
+    secondary_to_segment(before) @ content;
   | AutoFormat => content
   };
 
@@ -1398,6 +1399,21 @@ let rec parenthesize =
           exp: Exp.t,
         )
         : Exp.t => {
+  let go = e => parenthesize(~parenthesization, ~show_filters, ~show_ascriptions, e);
+  let node = parenthesize_node(~parenthesization, ~show_filters, ~show_ascriptions);
+  switch (Grammar.program_body(exp)) {
+  | None => node(~already_paren, go, exp)
+  | Some(_) =>
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~enter=Fn.id,
+      ~leaf=go,
+      ~finish=(line,body)=>node(~already_paren=false, _ => body, line),
+      exp,
+    )
+  };
+}
+and parenthesize_node = (~parenthesization, ~show_filters, ~show_ascriptions, ~already_paren, map_body, exp: Exp.t): Exp.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_pat =
@@ -1452,7 +1468,7 @@ let rec parenthesize =
         pat: parenthesize(pat),
         act,
       }),
-      parenthesize(x),
+      map_body(x),
     )
     |> rewrap
   | Filter(Residue(_), x) => x |> parenthesize(~already_paren)
@@ -1557,14 +1573,14 @@ let rec parenthesize =
     Let(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e1) |> paren_at(Precedence.min),
-      parenthesize(e2) |> paren_assoc_at(Precedence.let_),
+      map_body(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Theorem(name, thm, e) =>
     Theorem(
       parenthesize_hyp(~parenthesization, ~show_filters, name),
       parenthesize(thm) |> paren_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      map_body(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | FixF(p, e, c) =>
@@ -1579,13 +1595,13 @@ let rec parenthesize =
       parenthesize_tpat(tp),
       parenthesize_typ(t)
       |> paren_closed_typ(~parenthesization, ~closer="in", exp.annotation),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      map_body(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Use(t, e) =>
     Use(
       parenthesize_typ(t) |> paren_typ_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      map_body(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
@@ -1646,7 +1662,7 @@ let rec parenthesize =
   | Seq(e1, e2) =>
     Seq(
       parenthesize(e1) |> paren_at(Precedence.semi), // tempting to make this one assoc too
-      parenthesize(e2) |> paren_assoc_at(Precedence.semi),
+      map_body(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
   | Asc(e, t) when show_ascriptions =>
@@ -1774,7 +1790,7 @@ let rec parenthesize =
         mp,
       ),
       parenthesize(def),
-      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+      map_body(body) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   };
@@ -4060,6 +4076,19 @@ let item_name =
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
+  switch (Grammar.program_body(exp)) {
+  | None => exp_to_pretty_node(~settings,exp_to_pretty(~settings),exp)
+  | Some(_) =>
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~enter=Fn.id,
+      ~leaf=exp_to_pretty(~settings),
+      ~finish=(line,body)=>exp_to_pretty_node(~settings,_ => body,line),
+      exp,
+    )
+  };
+}
+and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t):pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
       ~settings={
@@ -4081,7 +4110,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Filter(Filter({ pat, act }), e) =>
     let id = exp |> Exp.rep_id;
     let* p = go(pat);
-    let+ e = go(e);
+    let+ e = map_body(e);
     wrap(
       exp,
       settings.show_filters
@@ -4346,8 +4375,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Let(p, e1, e2) =>
     switch (MPat.of_pat(p)) {
     | Some(m) =>
-      exp_to_pretty(
-        ~settings,
+      exp_to_pretty_node(
+        ~settings,map_body,
         {
           ...exp,
           term: ModuleExp(m, e1, e2),
@@ -4358,7 +4387,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       let id = exp |> Exp.rep_id;
       let+ p = pat_to_pretty(~settings: Settings.t, p)
       and+ e1 = go(e1)
-      and+ e2 = go(e2);
+      and+ e2 = map_body(e2);
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
     }
@@ -4367,7 +4396,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ p = hyp_to_pretty(~settings: Settings.t, name)
     and+ thm = go(thm)
-    and+ e = go(e);
+    and+ e = map_body(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
   | FixF(p, e, _) =>
@@ -4388,13 +4417,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = typ_to_pretty(~settings: Settings.t, t)
-    and+ e = go(e);
+    and+ e = map_body(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(TypeAlias, id, [tp, t])] @ e);
   | Use(t, e) =>
     let id = exp |> Exp.rep_id;
     let+ t = typ_to_pretty(~settings: Settings.t, t)
-    and+ e = go(e);
+    and+ e = map_body(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Use, id, [t])] @ e);
   | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
@@ -4483,7 +4512,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     // TODO: Make newline optional
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
-    and+ e2 = go(e2);
+    and+ e2 = map_body(e2);
     let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
     wrap(exp, e1 @ [mk_form(CellJoin, id, [])] @ e2);
   | Test(e) =>
@@ -4675,7 +4704,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let mp_seg = mpat_to_seg(~settings, mp);
     let+ def = go(def)
-    and+ body = go(body);
+    and+ body = map_body(body);
     let body =
       settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
     wrap(exp, [mk_form(ModuleExp, id, [mp_seg, def])] @ body);
@@ -5723,9 +5752,13 @@ let iter_annotations =
     record(t.annotation);
     continue(t);
   };
+  let (visit, finish) = Exp.pending_lines();
   let _ =
     Any.map_term(
-      ~f_exp=f,
+      ~f_exp=(continue,e) => {
+        record(e.annotation);
+        visit(continue,e);
+      },
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
       ~f_typ=TypWalk.once_in_term(f),
@@ -5739,7 +5772,7 @@ let iter_annotations =
       ~f_any,
       any,
     );
-  ();
+  finish();
 };
 
 /* Collect masks and look for pieces of holes in the same walk. The root

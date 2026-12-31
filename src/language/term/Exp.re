@@ -1206,6 +1206,28 @@ let free_vars = free_vars_with_paths(~path=(_, _) => ());
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
+/* A read-only map_term visitor can return the node immediately. Run
+   the saved continuations outside the calls that encountered them. */
+let pending_lines = () => {
+  let pending = ref([]);
+  let visit = (continue, e:t) =>
+    switch (Grammar.program_body(e)) {
+    | None => continue(e)
+    | Some(_) =>
+      pending := [(() => ignore(continue(e):t)), ...pending^];
+      e;
+    };
+  let rec finish = () =>
+    switch (pending^) {
+    | [] => ()
+    | [next,...rest] =>
+      pending := rest;
+      next();
+      finish();
+    };
+  (visit, finish);
+};
+
 let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
   let f
       :
@@ -1224,6 +1246,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     note(tag);
     tag;
   };
+  let (visit, finish) = pending_lines();
   let drv = d => ignore(DrvGrammar.map_any_annotation(note, d));
   let rec f_exp = (continue, e: t): t => {
     switch (e.term) {
@@ -1273,7 +1296,8 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ()
     };
-    f(continue, e);
+    note(e.annotation);
+    visit(continue, e);
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
@@ -1352,4 +1376,5 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       ),
     );
   exp(e);
+  finish();
 };
