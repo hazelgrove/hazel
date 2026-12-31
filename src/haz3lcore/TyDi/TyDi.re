@@ -157,17 +157,15 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   switch (ci) {
   | InfoLabel({ dot_labels, labels_to_apply, _ })
       when !List.is_empty(Lazy.force(dot_labels)) =>
-    let (_, applied) = Indicated.around_token(z);
     List.map(
       ~f=
         label =>
           TyDiSuggestion.{
-            content:
-              applied ? label : label_completion(labels_to_apply, label),
+            content: label_completion(labels_to_apply, label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
       Lazy.force(dot_labels),
-    );
+    )
   | InfoHyp(_)
   | InfoLabel(_)
   | InfoExp({ cls: Exp(LabelLit), _ })

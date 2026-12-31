@@ -1840,9 +1840,21 @@ let applied_member_tests = (
       ~expect=Some("us"),
     ),
     tydi_loaded_test(
+      ~name="A parenthesized type path still has its argument",
+      ~code=
+        "module M = { type Pair = Int; type Param(a) = [a] } in let x : (M.Pa¦)(Int)",
+      ~expect=Some("ram"),
+    ),
+    tydi_loaded_test(
       ~name="A qualified constructor pattern already has its payload",
       ~code=
-        "module M = { type T = + Boxed(Int) } in fun x : M.T -> case x | M.Bo¦(n) => n end",
+        "module M = { type T = + Box + Boxed(Int) } in fun x : M.T -> case x | M.Bo¦(n) => n end",
+      ~expect=Some("xed"),
+    ),
+    tydi_loaded_test(
+      ~name="A parenthesized qualified constructor still has its payload",
+      ~code=
+        "module M = { type T = + Boxed(Int) } in fun x : M.T -> case x | (M.Bo¦)(n) => n end",
       ~expect=Some("xed"),
     ),
   ],
