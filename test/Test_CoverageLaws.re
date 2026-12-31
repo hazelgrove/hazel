@@ -466,8 +466,8 @@ let gen_match = (~min_arms=1, ~max_arms=6, gen_type, gen_pat) =>
     )
   );
 
-let arb_match = (gen_type, gen_pat) =>
-  matches_from(gen_match(gen_type, gen_pat));
+let arb_match = (~min_arms=1, gen_type, gen_pat) =>
+  matches_from(gen_match(~min_arms, gen_type, gen_pat));
 
 let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 
@@ -1780,18 +1780,16 @@ let literal_examples = (ty, arms) => {
   };
 };
 
-/* Nonempty literal arms leave a fresh literal of their own type. */
+/* Even zero literal arms leave a fresh literal of their own type. */
 let literal_arms_leave_a_fresh_literal = ((ty, arms)) =>
-  /* Only the shrinker can remove the last literal. */
-  List.is_empty(arms)
-  || List.for_all(literal_examples(ty, arms), ~f=(p: Pat.t) =>
-       switch (p.term) {
-       | Atom(_) =>
-         has_shape_of(ty, p) && !covered(~holes=true, arms, of_example(p))
-       /* A wildcard can witness a gap without naming a fresh literal. */
-       | _ => false
-       }
-     );
+  List.for_all(literal_examples(ty, arms), ~f=(p: Pat.t) =>
+    switch (p.term) {
+    | Atom(_) =>
+      has_shape_of(ty, p) && !covered(~holes=true, arms, of_example(p))
+    /* A wildcard can witness a gap without naming a fresh literal. */
+    | _ => false
+    }
+  );
 
 /* A case on a value of type `?` is the same case on one of the type that its
    patterns say. That type is found here from the patterns at one place at a time,
@@ -2528,7 +2526,10 @@ let tests = (
       ~quick=50,
       ~count=500,
       "literal_arms_leave_a_fresh_literal",
-      arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]), ty =>
+      arb_match(
+        ~min_arms=0,
+        QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]),
+        ty =>
         gen_own_pat(ty)
       ),
       literal_arms_leave_a_fresh_literal,
