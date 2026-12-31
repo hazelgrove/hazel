@@ -503,6 +503,31 @@ let at_boundaries =
       List.map(["let", "let foo", "type t ="], ~f=slot(tail))
     );
 
+/* A different indent before exactly the same body moves let y from
+   its outer to its inner module. Undo must put it back. */
+let moved_body = () => {
+  let (_, z, _) =
+    Boundaries.erase(
+      ~root=Exp,
+      "let a=1 in\n  {module N={let x=1§}§;\n    let y=2}",
+    );
+  let before = MakeTerm.semantic_source(z);
+  let (head, body) =
+    List.split_while(before, ~f=p => !Piece.is_linebreak(p));
+  let (lb, rest) = (List.hd_exn(body), List.tl_exn(body));
+  let after = head @ [lb, ...List.drop_while(rest, ~f=Piece.is_space)];
+  let read = source => {
+    check_read(~sort=Exp, source);
+    let actual = complete_items(~sort=Exp, source);
+    Test_CanonicalCompletion.print_seg(actual.completed_seg)
+    |> String.filter(~f=c => !Char.is_whitespace(c));
+  };
+  let sibling = "leta=1in{moduleN={letx=1};lety=2}";
+  check(string, "aligned", sibling, read(before));
+  check(string, "deeper", "leta=1in{moduleN={letx=1;lety=2}}", read(after));
+  check(string, "undo", sibling, read(before));
+};
+
 let tests = (
   "CompletionItems",
   [
@@ -529,6 +554,7 @@ let tests = (
       `Quick,
       changed_item,
     ),
+    test_case("a shared body at a new indentation", `Quick, moved_body),
     test_case("a key leaves other members alone", `Quick, siblings),
     test_case("a separator gains and loses its operand", `Quick, changed_end),
     test_case(

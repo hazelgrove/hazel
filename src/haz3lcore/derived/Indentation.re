@@ -165,14 +165,14 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
-/* On the first row of a child the partitioner counts from the child's
-   start, not from the column on the screen: a line after `( ` stays out of
-   the unfinished part only if it is no deeper than that. */
-let first_row_limit = (part: Segment.t): int => {
+/* Use the partitioner's starting level. Only a member body inherits
+   the indentation of its opening line. Elsewhere the child starts at
+   the spaces on its own first row. */
+let first_row_limit = (start, part: Segment.t): int => {
   let (spaces, rest) = Segment.split_space_run(part);
   let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
   List.for_all(row, ~f=Piece.is_complete)
-    ? Int.max_value : List.length(spaces);
+    ? Int.max_value : Option.value(start, ~default=List.length(spaces));
 };
 
 /* The walk consumes the canonical completion's partitioner — the same
@@ -203,12 +203,18 @@ let rec go =
   let members = root == Mod || root == Sig;
   /* Keep open forms for the partition. Shallow completion will indent
      a new line inside one, but leave a flush sibling out. */
+  let first =
+    members && not_top ? Some(CanonicalCompletion.member_level(base)) : None;
   let indent = (into, line) =>
-    CanonicalCompletion.partition_segment(~absorb_empty_lines=true, line)
+    CanonicalCompletion.partition_segment(
+      ~first?,
+      ~absorb_empty_lines=true,
+      line,
+    )
     |> List.fold_left(
          ~init=(into, None),
          ~f=((into, boundary), (part, incomplete)) => {
-           let first = List.hd(incomplete);
+           let opening = List.hd(incomplete);
            let (into, next) =
              go_part(
                ~not_top,
@@ -217,11 +223,11 @@ let rec go =
                ~target_id?,
                ~into,
                ~boundary,
-               ~first,
+               ~first=opening,
                base,
                part,
              );
-           (into, Option.map(next, ~f=min(first_row_limit(part))));
+           (into, Option.map(next, ~f=min(first_row_limit(first, part))));
          },
        )
     |> fst;
@@ -379,7 +385,10 @@ and go_part =
         },
       /* Even when written beside the opening brace, the first member
          has the same level as a member starting on the next line. */
-      ~init=(members && not_top ? base + 2 : base, into),
+      ~init=(
+        members && not_top ? CanonicalCompletion.member_level(base) : base,
+        into,
+      ),
       complete_trimmed_seg,
       context,
     );

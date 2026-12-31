@@ -1,7 +1,34 @@
 open Alcotest;
 open Haz3lcore;
 open Test_CompletionBoundaries;
+open Test_ItemCompletionLaw;
 module Order = Test_TypingOrder;
+module Print = Test_CanonicalCompletion;
+
+/* A line break before an operand or a variant needs no completion.
+   At an expression root the text grammar must read it the same way. */
+let as_written = (root, text) =>
+  test_case(
+    "as written " ++ name(text),
+    `Quick,
+    () => {
+      let z = loaded(~root, text);
+      after_key(~root, z);
+      let source = MakeTerm.semantic_source(z);
+      let result = CanonicalCompletion.complete_items(~sort=root, source);
+      check(int, "no repair", 0, List.length(result.shard_records));
+      check(
+        string,
+        "as written",
+        Print.print_seg(source),
+        Print.print_seg(result.completed_seg),
+      );
+      if (Sort.equal(root, Exp)) {
+        ignore(Test_MenhirFuzz.parses_the_printed_program(text));
+      };
+    },
+  );
+
 /* Type in the marked gap with indentation on. A refused key or a
    move to a different gap cannot count as a successful edit. */
 let type_here = (~each=(_, _) => (), root, marked, keys) => {
@@ -439,9 +466,162 @@ let examples = gen =>
     Sort.show(root) ++ " " ++ source
   );
 
+/* Chips at the line break before the next member. */
+let chips = (root, marked, expected, at_root) =>
+  test_case(
+    "chips at " ++ Sort.show(root) ++ " " ++ name(marked),
+    `Quick,
+    () => {
+      let (z, point) = Test_TabDispatch.marked_point(~root, marked);
+      let at = move(~root, z, point);
+      let tokens = suggestions =>
+        suggestions
+        |> List.concat_map(~f=(c: CanonicalCompletion.insertion) =>
+             List.map(
+               c.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+               d.text
+             )
+           );
+      /* The editor always previews an expression. Compare the body
+         completion separately, at the declared sort of the pieces. */
+      check(
+        list(string),
+        "editor",
+        expected,
+        tokens(CompletionQuery.chips_at_caret(at)),
+      );
+      let source = MakeTerm.semantic_source(at);
+      let r = CanonicalCompletion.complete_items(~sort=root, source);
+      check(
+        list(string),
+        "root",
+        at_root,
+        tokens(
+          CanonicalCompletion.derive_insertions(
+            ~original=source,
+            ~records=r.shard_records,
+            r.completed_seg,
+          ),
+        ),
+      );
+    },
+  );
+
+/* Deleting the inner brace keeps both siblings at their original levels.
+   Compare the terms too. A single lost member can change M.c's meaning. */
+let brace = (root, marked) =>
+  test_case(
+    "nested brace " ++ name(marked),
+    `Quick,
+    () => {
+      let (z, erased, _) = erase(~root, marked);
+      placement(~root, erased, Order.print(MakeTerm.semantic_source(z)));
+      check(
+        bool,
+        "same members",
+        true,
+        Language.Printed.equal.exp(
+          completed_term(~root, z),
+          completed_term(~root, erased),
+        ),
+      );
+    },
+  );
+
+/* Reindenting an unfinished nested body must leave the next member
+   in its own column, even if its predecessor shared the brace line. */
+let format_sibling = () => {
+  let (_, z, _) = erase(~root=Exp, "{module N={let a=1§}§;\n  let b=2}");
+  let proposed = Perform.reindent_zipper(~root=Exp, z);
+  check(
+    string,
+    "sibling",
+    Order.print(MakeTerm.semantic_source(z)),
+    Order.print(MakeTerm.semantic_source(proposed)),
+  );
+};
+let boundaries = [
+  test_case(
+    "Format a sibling after the missing inner brace",
+    `Quick,
+    format_sibling,
+  ),
+  brace(Exp, "{module N={module P={let x=1§}§;\n    let y=2};\n  let z=3}"),
+  brace(Exp, "let a=1 in\n    {module N={let x=1§}§;\n      let y=2}"),
+  brace(
+    Exp,
+    "let a=1 in\n  {module N={let x=1;\n      let y=2§}§;\n    let z=3}",
+  ),
+  brace(
+    Mod,
+    "module M = {module N = {let a = 1;\n    let b = 2\n  §}§;\n  let c = 3\n};\nM.c",
+  ),
+  brace(
+    Mod,
+    "module M = {\n  module N = {let a = 1;\n    let b = 2\n  §}§;\n  let c = 3\n};\nM.c",
+  ),
+  brace(Exp, "{module N={let a=1\n  §}§;\n  let b=2}"),
+  brace(Exp, "1:{module N:{let a:Int\n  §}§;\n  let b:Int}"),
+  brace(
+    Exp,
+    "module M = {module N = {let a = 1;\n    let b = 2§}§;\n  let c = 3\n} in M.c",
+  ),
+  brace(
+    Exp,
+    "module M = {\n  module N = {let a = 1;\n    let b = 2§}§;\n  let c = 3\n} in M.c",
+  ),
+  unfinished(
+    Mod,
+    "module M = {let q = (1\n  let next = 1;\n  let after = 2\n};\nM.next",
+    "module M={let q=(1);let next=1;let after=2};M.next",
+  ),
+  unfinished(
+    Exp,
+    "module M = {let q = (1\n  let next = 1;\n  let after = 2\n} in M.next",
+    "module M={let q=(1);let next=1;let after=2} in M.next",
+  ),
+  unfinished(
+    Mod,
+    "module M = {let q = (1 +\n    2\n  let next = 1\n};\nM.next",
+    "module M={let q=(1+2);let next=1};M.next",
+  ),
+  unfinished(
+    Mod,
+    "module M = {let q = (1 +\n               2\n  let next = 1\n};\nM.next",
+    "module M={let q=(1+2);let next=1};M.next",
+  ),
+  unfinished(
+    Mod,
+    "module M = {let q = (1\n    let next = 1;\n    let after = 2\n};\nM.next",
+    "module M={let q=(1);let next=1;let after=2};M.next",
+  ),
+  unfinished(
+    Exp,
+    "module M = { let a = 1 M.a",
+    "module M = { let a = 1 }in M.a",
+  ),
+  unfinished(
+    Exp,
+    "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after",
+    "module Counter = { let start=0; let q=1+?; let next=start+1; let after=next+1 } in Counter.after",
+  ),
+  chips(Mod, "f(1¦\nlet y = 2", [")"], [")", ";"]),
+  chips(Exp, "f(1¦\nlet y = 2", [")"], [")", "in"]),
+  chips(Mod, "test 1 ==¦\nlet y = 2", ["end"], ["end", ";"]),
+  chips(Exp, "{f(1¦\nlet y = 2}", [")", ";"], [")", ";"]),
+  as_written(
+    Exp,
+    "module M = {\n  let f =\n  fun x -> x;\n  let g = f(1)\n} in\nM.g",
+  ),
+  as_written(Mod, "let total = 1 +\n2;\ntotal"),
+  as_written(Mod, "type T =\n+ A\n+ B;\nlet t : T = A;\nt"),
+  as_written(Exp, "let m = ({ type U = (); type V =\n+ Gx }) in [1]"),
+];
+
 let tests = (
   "MemberLines",
-  formatted
+  boundaries
+  @ formatted
   @ open_forms
   @ QuickAndSlow.law(
       ~quick=1,

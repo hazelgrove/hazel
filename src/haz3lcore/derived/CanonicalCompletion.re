@@ -1270,7 +1270,12 @@ let across_blank = (~indent, incomplete, rest) => {
    After the first incomplete tile, a blank line or a line no deeper
    than that tile can start a new partition. */
 let partition_segment =
-    (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
+    (
+      ~use_indent_heuristic=true,
+      ~absorb_empty_lines=false,
+      ~first=?,
+      seg: Segment.t,
+    )
     : list((Segment.t, list(Tile.t))) => {
   /* [parts], the partitions before, last one first, keeps the recursion a tail
      call: each line of a paste can be a partition. */
@@ -1405,7 +1410,16 @@ let partition_segment =
     };
   };
   List.for_all(seg, ~f=Piece.is_complete)
-    ? [(seg, [])] : go([], seg, [], [], 0, false, None);
+    ? [(seg, [])]
+    : go(
+        [],
+        seg,
+        [],
+        [],
+        Option.value(first, ~default=0),
+        Option.is_some(first),
+        None,
+      );
 };
 
 /* === Orphaned rule chains ===
@@ -2276,15 +2290,43 @@ let member_lines = (~sort, seg) =>
     seg,
   );
 
+/* A module starting on its parent's brace line has the same level as
+   one on the next line. Carry the line across items while visiting
+   their pieces. Only breaks at this level end the line. */
+let member_level = base => base + 2;
+type line =
+  | Spaces(int)
+  | Content(int);
+let level =
+  fun
+  | Spaces(n)
+  | Content(n) => n;
+let next_line = (line, p) =>
+  Piece.is_linebreak(p)
+    ? Spaces(0)
+    : (
+      switch (line) {
+      | Spaces(n) => Piece.is_space(p) ? Spaces(n + 1) : Content(n)
+      | Content(_) => line
+      }
+    );
+
 /* At either scale, finish the children at the sorts of their slots, in
    order. A parent with the same children is still the input piece. */
-let complete_children = (~complete, seg: Segment.t) => {
-  let inside = (p: Piece.t) =>
+let complete_children = (~line, ~complete, seg: Segment.t) => {
+  let current = ref(line);
+  let inside = (p: Piece.t) => {
+    current := next_line(current^, p);
     switch (p) {
     | Tile({ children: [_, ..._], _ } as t) =>
       let results =
         Tile.sorted_children(t)
-        |> List.map(~f=((sort, child)) => complete(~sort, child));
+        |> List.map(~f=((sort, child)) => {
+             let line =
+               has_members(sort)
+                 ? Content(member_level(level(current^))) : current^;
+             complete(~line, ~sort, child);
+           });
       let children = List.map(~f=r => r.completed_seg, results);
       let same = List.equal(phys_equal, children, t.children);
       (
@@ -2301,14 +2343,28 @@ let complete_children = (~complete, seg: Segment.t) => {
     | Secondary(_)
     | Projector(_) => (p, [])
     };
+  };
   let (pieces, results) = List.unzip(List.map(seg, ~f=inside));
-  (Segment.ptr_eq(seg, pieces) ? seg : pieces, List.concat(results));
+  (
+    Segment.ptr_eq(seg, pieces) ? seg : pieces,
+    List.concat(results),
+    current^,
+  );
 };
 
 /* The whole pass always descends from scratch. An open level of the
    preview makes the same decisions, but may reuse its children's work. */
 let complete_level =
-    (~reserve_id, ~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
+    (
+      ~line,
+      ~reserve_id,
+      ~only_tile,
+      ~completed,
+      ~complete,
+      ~finish,
+      sort,
+      seg,
+    ) => {
   let seg = Segment.take_back(seg);
   let members = has_members(sort);
   let read = (~after_gap, seg) => {
@@ -2329,7 +2385,7 @@ let complete_level =
             && !Tile.is_complete(t)
           | _ => false,
       );
-    let child = (~sort, seg) =>
+    let child = (~line, ~sort, seg) =>
       if (outer_first && has_unfinished_item(seg)) {
         {
           completed_seg: seg,
@@ -2337,15 +2393,16 @@ let complete_level =
           shard_records: [],
         };
       } else {
-        complete(~sort, seg);
+        complete(~line, ~sort, seg);
       };
-    let (pieces, results) = complete_children(~complete=child, seg);
+    let (pieces, results, _) =
+      complete_children(~line, ~complete=child, seg);
     let records = List.concat_map(results, ~f=r => r.shard_records);
     let completed =
       List.fold(records, ~init=completed, ~f=(ids, r: shard_record) =>
         Id.Set.add(ids, r.tile_id)
       );
-    let top = finish(~completed, sort, pieces);
+    let top = finish(~line, ~completed, sort, pieces);
     {
       ...top,
       insertions:
@@ -2376,6 +2433,7 @@ let complete_level =
    `completed` are the tiles in `seg` that have added delimiters already. */
 let rec complete_segment =
         (
+          ~line,
           ~reserve_id,
           ~use_indent_heuristic,
           ~only_tile,
@@ -2384,7 +2442,12 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let partitioned = partition_segment(~use_indent_heuristic, seg);
+  let first =
+    switch (line) {
+    | Content(n) when has_members(sort) => Some(n)
+    | _ => None
+    };
+  let partitioned = partition_segment(~use_indent_heuristic, ~first?, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
     List.length(partitioned) <= 1
@@ -2845,6 +2908,7 @@ let rec complete_segment =
     | Some((was_incomplete, completed)) =>
       let rest =
         complete_deep(
+          ~line,
           ~reserve_id,
           ~use_indent_heuristic,
           ~only_tile,
@@ -2979,6 +3043,7 @@ let rec complete_segment =
  * Collects insertions from all levels for visualization. */
 and complete_deep =
     (
+      ~line,
       ~reserve_id,
       ~use_indent_heuristic,
       ~only_tile,
@@ -2988,6 +3053,7 @@ and complete_deep =
     )
     : completion_result => {
   complete_level(
+    ~line,
     ~reserve_id,
     ~only_tile,
     ~completed,
@@ -3024,6 +3090,7 @@ let reserve_ids = seg => {
 let complete_segment_deep =
     (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
   complete_deep(
+    ~line=Spaces(0),
     ~reserve_id=reserve_ids(seg),
     ~use_indent_heuristic,
     ~only_tile,
@@ -3340,33 +3407,38 @@ let rec project = (~original, ~records, completed) => {
    ; or the in of a definition ends in a concave nib, just like the left
    boundary of a segment. The next item owns all trim after it, including
    any missing operand. Only the last item needs a right boundary hole. */
-let closed_item = (~complete, ~last, item) => {
-  let (pieces, children) = complete_children(~complete, item);
+let closed_item = (~line, ~complete, ~last, item) => {
+  let (pieces, children, next) = complete_children(~line, ~complete, item);
   let right = last ? Nib.Shape.concave() : Nib.Shape.Convex;
   let pieces = Segment.without_owed_spaces_here(pieces);
   let made =
     Segment.regrout(~deep=false, (Nib.Shape.concave(), right), pieces);
-  {
-    completed_seg:
-      phys_equal(pieces, made) ? pieces : EditIdentity.restore(pieces, made),
-    shard_records: List.concat_map(children, ~f=r => r.shard_records),
-    insertions: List.concat_map(children, ~f=r => r.insertions),
-  };
+  (
+    next,
+    {
+      completed_seg:
+        phys_equal(pieces, made)
+          ? pieces : EditIdentity.restore(pieces, made),
+      shard_records: List.concat_map(children, ~f=r => r.shard_records),
+      insertions: List.concat_map(children, ~f=r => r.insertions),
+    },
+  );
 };
 
 /* A weak key finds a candidate. Only the very same input objects in the
    same context permit reuse. Reloading the same ids gives new objects. */
 let memoize = () => {
   let memo = PhysMemo.create();
-  (~sort, ~last, ~requests, pieces, ~read) =>
+  (~line, ~sort, ~last, ~requests, pieces, ~read) =>
     switch (pieces) {
     | [] => read()
     | [first, ..._] =>
       let slot = PhysMemo.find_or_add(memo, first, ~compute=() => ref(None));
       switch (slot^) {
-      | Some((root, was_last, old, result))
+      | Some((start, root, was_last, old, result))
           when
-            Sort.equal(root, sort)
+            Poly.equal(line, start)
+            && Sort.equal(root, sort)
             && Bool.equal(was_last, last)
             && Segment.ptr_eq(old, pieces) => result
       | _ =>
@@ -3375,29 +3447,32 @@ let memoize = () => {
         let before = requests^;
         let result = read();
         if (requests^ == before) {
-          slot := Some((sort, last, pieces, result));
+          slot := Some((line, sort, last, pieces, result));
         };
         result;
       };
     };
 };
 
-let by_item = (~read, seg) => {
+let by_item = (~line, ~read, seg) => {
   let items = List.group(seg, ~break=(p, _) => Segment.ends_item(p));
   switch (items) {
   | []
-  | [_] => read(~last=true, seg)
+  | [_] => snd(read(~line, ~last=true, seg))
   | [_, _, ..._] =>
     let last = List.length(items) - 1;
-    let results =
-      List.mapi(items, ~f=(i, item) => read(~last=i == last, item));
+    let (_, results) =
+      List.fold_mapi(items, ~init=line, ~f=(i, line, item) =>
+        read(~line, ~last=i == last, item)
+      );
     join_items(seg, results);
   };
 };
 
-let open_level = (~reserve_id, ~complete, ~sort, seg) => {
+let open_level = (~line, ~reserve_id, ~complete, ~sort, seg) => {
   let result =
     complete_level(
+      ~line,
       ~reserve_id,
       ~only_tile=None,
       ~completed=Id.Set.empty,
@@ -3426,9 +3501,10 @@ let make_completer = (~on_read=_ => (), ()) => {
       incr(requests);
       reserve(base);
     };
-    let rec complete = (~sort, seg: Segment.t) => {
-      let read = (~last, item, f) =>
+    let rec complete = (~line, ~sort, seg: Segment.t) => {
+      let read = (~line, ~last, item, f) =>
         cached(
+          ~line,
           ~requests,
           ~sort,
           ~last,
@@ -3439,17 +3515,23 @@ let make_completer = (~on_read=_ => (), ()) => {
           },
         );
       if (needs_level(~sort, seg)) {
-        read(~last=true, seg, open_level(~reserve_id, ~complete, ~sort));
+        /* No later item follows a whole-level read. */
+        snd(
+          read(~line, ~last=true, seg, item =>
+            (line, open_level(~line, ~reserve_id, ~complete, ~sort, item))
+          ),
+        );
       } else {
         by_item(
+          ~line,
           ~read=
-            (~last, item) =>
-              read(~last, item, closed_item(~complete, ~last)),
+            (~line, ~last, item) =>
+              read(~line, ~last, item, closed_item(~line, ~complete, ~last)),
           seg,
         );
       };
     };
-    complete(~sort, seg);
+    complete(~line=Spaces(0), ~sort, seg);
   };
 };
 
