@@ -112,9 +112,8 @@ let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
    itself rather than a copy of it: no new nodes, and the same objects for
-   anything downstream that keeps values by identity. Only a recursive
-   push (transition_multiple) can give a part back unchanged; a stepwise
-   one wraps each part in a new ascription. */
+   anything downstream that keeps values by identity. A part that already
+   carries the cast can come back unchanged even in a single step. */
 let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
@@ -536,9 +535,8 @@ let member_cast_type = (items, own_types) => {
 };
 
 /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
-let cast_member =
-    (~recur, ~ascribe=(v, ty) => Asc(v, ty) |> DHExp.fresh, s, x, ty, v) =>
-  ClosedSig.keeps(Sig.closed(s), x) ? v : recur(ascribe(v, ty));
+let cast_member = (~cast, s, x, ty, v) =>
+  ClosedSig.keeps(Sig.closed(s), x) ? v : cast(v, ty);
 
 /* The module of [items], which is [e], at the signature [s], or
    just its [select] member while a later item is still pending.
@@ -566,8 +564,7 @@ let cast_member =
    the holes is known. */
 let seal =
     (
-      ~recur: DHExp.t => DHExp.t,
-      ~ascribe: option((DHExp.t, Typ.t) => DHExp.t)=?,
+      ~cast: (DHExp.t, Typ.t) => DHExp.t,
       ~known: option(list(Sig.member)),
       ~assumed=[],
       ~select: option(string)=?,
@@ -756,7 +753,7 @@ let seal =
       ? Mod.with_exports([(x, ty)], raw) : raw;
   };
   let cast_member = (x, ty, v) =>
-    cast_member(~recur, ~ascribe?, s, x, private_cast(ty), v);
+    cast_member(~cast, s, x, private_cast(ty), v);
   /* Substitution keeps each item's kind. Only visit the contents of
      a pending module if a selection asks for an earlier binding. */
   let bindings = Mod.value_bindings(items);
@@ -776,11 +773,7 @@ let seal =
                   let d =
                     switch (lookup(x)) {
                     | Some(v) => cast_member(x, ty, v)
-                    | None =>
-                      recur(
-                        Asc(DHExp.fresh(EmptyHole), private_cast(ty))
-                        |> DHExp.fresh,
-                      )
+                    | None => cast(DHExp.fresh(EmptyHole), private_cast(ty))
                     };
                   checked(x, ty, ModVal(x, d));
                 });
@@ -1276,85 +1269,35 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | _ => false
   };
 
-let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
-  let recur = (d: DHExp.t): DHExp.t =>
-    if (recursive) {
-      transition(~recursive, d) |> Option.value(~default=d);
-    } else {
-      d;
+/* A push joins just the two adjacent casts. A lift or seal changes the
+   value itself and needs its own step. Only an evaluated operand can be
+   cast recursively, since its probes have already fired. */
+type mode =
+  | Push
+  | Single
+  | Recursive;
+
+let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
+  let (pushing, recursive) =
+    switch (mode) {
+    | Push => (true, false)
+    | Single => (false, false)
+    | Recursive => (false, true)
     };
-  /* A cast pushed onto a part that is itself a cast composes with it, one
-     level, as a cast on a cast does here, so the result doesn't depend on
-     which cast arrives first, and the stepper and the evaluator agree. */
-  let ascribe = (part: DHExp.t, ty: Typ.t): DHExp.t => {
-    let d = Asc(part, ty) |> DHExp.fresh;
-    let is_guarded_seal =
-      Option.is_some(guarded(part))
-      && {
-        let t = head_of(ty);
-        switch (Typ.term_of(t)) {
-        | Sig(_) => !Typ.is_any_module(t)
-        /* Only a concrete signature seals a guarded module; Unknown and
-           any_module compose via forget(). */
-        | _ => false
-        };
-      };
-    switch (DHExp.term_of(part)) {
-    | Asc(_)
-        when !is_guarded_seal && !(is_lifted_at(ty) && is_function(part)) =>
-      transition(d) |> Option.value(~default=d)
-    /* Guarded module seals, one-field lifts of cast functions, and non-cast
-       forms keep the cast in front, to be handled by recur or a step of its
-       own. */
-    | Asc(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Parens(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => d
+  let recur = d =>
+    recursive ? step(Recursive, d) |> Option.value(~default=d) : d;
+  let ascribe = (part: DHExp.t, ty) => {
+    let cast = Asc(part, ty) |> DHExp.fresh;
+    switch (part.term) {
+    | Asc(_) => step(Push, cast) |> Option.value(~default=cast)
+    /* With no cast to join, the pushed cast stays on the part. */
+    | _ => cast
     };
   };
-  /* A part of a value under its part of the cast, as [cast] does it. */
-  let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
-    recursive && has_type(d, t) ? d : recur(ascribe(d, t));
+  let cast_part = (part, ty) =>
+    !recursive
+      ? ascribe(part, ty)
+      : has_type(part, ty) ? part : recur(Asc(part, ty) |> DHExp.fresh);
   switch (DHExp.term_of(d)) {
   /* A fixpoint can carry the marker for synthesis on its body.
      It requests no cast, even if substitution has already exposed a
@@ -1366,10 +1309,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* The tuple is new, and the value keeps its id as the entry's. */
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
-      Some(
-        Tuple([TupleEntry.labeled(name, recur(ascribe(e, ty)))])
-        |> DHExp.fresh,
-      )
+      pushing
+        ? None
+        : Some(
+            Tuple([TupleEntry.labeled(name, cast_part(e, ty))])
+            |> DHExp.fresh,
+          )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
       let* (raw, items, known, assumed) = guarded(e);
       let forget = () => {
@@ -1385,9 +1330,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       switch (Typ.term_of(t_head)) {
       | Unknown(_) => forget()
       | Sig(_) when Typ.is_any_module(t_head) => forget()
+      | Sig(_) when pushing => None
       | Sig(s) =>
-        seal(~recur, ~ascribe, ~known=Some(known), ~assumed, e, items, s)
-      | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
+        seal(~cast=cast_part, ~known=Some(known), ~assumed, e, items, s)
+      | Parens(t) => step(mode, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
       };
@@ -1433,7 +1379,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Some(one) => merged(one)
       | None when !recursive => None
       | None =>
-        switch (transition(~recursive, e)) {
+        switch (step(mode, e)) {
         | Some(e) => Some(recur(Asc(e, t) |> DHExp.fresh))
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None =>
@@ -1447,11 +1393,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e
          that already has the type comes back as itself. */
-      transition(~recursive, Asc(e, t) |> DHExp.fresh)
+      step(mode, Asc(e, t) |> DHExp.fresh)
     /* At the type as written too: unrolled, the function would be put into a
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
-      transition(~recursive, Asc(d, t) |> DHExp.fresh)
+      step(mode, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d' =>
            phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
          )
@@ -1473,7 +1419,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       switch (guard(t_head)) {
       | Some([]) when !Mod.has_hole_item(items) => Some(e)
       | Some(_) => None
-      | None => seal(~recur, ~ascribe, ~known=None, e, items, s)
+      | None => seal(~cast=cast_part, ~known=None, e, items, s)
       }
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
@@ -1565,7 +1511,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          If(recur(cond), recur(ascribe(e1, t)), recur(ascribe(e2, t)))
+          If(recur(cond), cast_part(e1, t), cast_part(e2, t))
           |> DHExp.fresh,
         ),
       )
@@ -1704,8 +1650,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          ListConcat(recur(ascribe(d1, t)), recur(ascribe(d2, t)), ty)
-          |> DHExp.fresh,
+          ListConcat(cast_part(d1, t), cast_part(d2, t), ty) |> DHExp.fresh,
         ),
       )
     | (Let(p, e1, e2), _) =>
@@ -1779,12 +1724,19 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
+let transition = (~recursive=false, d) =>
+  step(recursive ? Recursive : Single, d);
+
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
   };
 };
+
+/* The value `d`, cast to `t`. */
+let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
+  has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
 
 /* A guard already cast its declared values. A hole can still bind
    any of the others. An ordinary signature may be waiting on an item. */
@@ -1803,14 +1755,7 @@ let module_member = (d: DHExp.t, name) => {
             ? Mod.member(items, name)
             : Mod.member_through_unknown(items, name);
         } else {
-          seal(
-            ~select=name,
-            ~recur=transition_multiple,
-            ~known=None,
-            e,
-            items,
-            s,
-          );
+          seal(~select=name, ~cast, ~known=None, e, items, s);
         };
       (members, items, v);
     /* Going through the unknown module guard forgets even the
@@ -1844,7 +1789,7 @@ let module_member = (d: DHExp.t, name) => {
         | None => Option.some_if(keeps.values, v)
         | Some(ty) =>
           let wanted = member_cast_type(items, Mod.type_bindings(items), ty);
-          Some(cast_member(~recur=transition_multiple, s, name, wanted, v));
+          Some(cast_member(~cast, s, name, wanted, v));
         };
       let retained =
         if (keeps.types || keeps.values) {
@@ -1866,10 +1811,6 @@ let module_member = (d: DHExp.t, name) => {
   | _ => None
   };
 };
-
-/* The value `d`, cast to `t`. */
-let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
-  has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
 
 /* The elements `ds` of a list that carries `from`, cast to `ty`. */
 let cast_elements =

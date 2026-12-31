@@ -183,19 +183,18 @@ let rec evaluate =
     } else {
       (None, None);
     };
-  /* When a pushed cast composed directly with this ascription (Ascriptions.ascribe),
-     its type replaced the source term's type without going through an intermediate
-     Ascription step on this id; record the resulting type in `ascribed` so the
-     incremental cache invalidates whenever the outer cast changes. */
+  /* A cast pushed onto another can replace its type at the same id
+     without a step there. Include that type in the same cache key as
+     a cast pushed by an explicit step (Transition.pushed_ascription). */
   let ascribed =
     switch (exp.term, program) {
     | (
         Asc(_, ty),
-        Some(({ program_term: { term: Asc(_, t_prog), _ }, _ }, _)),
+        Some(({ program_term: { term: Asc(_, written), _ }, _ }, _)),
       )
-        when !phys_equal(ty, t_prog) =>
+        when !phys_equal(ty, written) =>
       Some(ty)
-    /* Only a composed Asc replaces the type at its own id without a step. */
+    /* Only a replaced ascription adds a type without a step. */
     | _ => ascribed
     };
   /* Outbox publication keys only on proper program nodes.

@@ -457,26 +457,9 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
-/* Pushing a cast through parentheses composes with an inner cast in place
-   (Ascriptions.ascribe): editing the outer type must invalidate the inner
-   ascription's cached entry even though its own type did not change. */
-let test_composed_pushed_cast_edit = () => {
-  let program = t =>
-    Test_Evaluator_Prelude.parse_exp(Printf.sprintf("(1 : ?) : (%s)", t));
-  let none = Test_Evaluator_Prelude.no_probes;
-  let exp = program("Float -> Int");
-  let edited = with_types_of(program("Float -> ?"), exp);
-  check_runs(
-    ~require_comparison=true,
-    ~may_diverge=false,
-    [(none, exp), (none, edited)],
-  );
-};
-
-/* The written value stays put. Its type changes the cast inside the
-   inserted tuple or the fixpoint around it. Check results and samples
-   after the edit and again after undoing it. */
-let test_edit_lift = () => {
+/* The written value stays put. Check results and samples after editing
+   the type around it and again after undoing the edit. */
+let test_edit_cast = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
     own: [],
@@ -492,6 +475,10 @@ let test_edit_lift = () => {
       [(probes, exp), (probes, edited), (probes, exp)],
     );
   };
+  /* The outer cast replaces the type at the inner cast's id without
+     an ascription step there. */
+  edit("(1 : ?) : (%s)", "Float -> Int", "Float -> ?");
+  /* A lift changes the cast inside the tuple or the enclosing fixpoint. */
   edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
   edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
   edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");
@@ -626,14 +613,9 @@ let tests = (
       test_ascribed_fixpoint,
     ),
     Alcotest.test_case(
-      "An outer cast edited after composing with an inner cast through parens",
+      "Editing a cast pushed through parentheses or a lift",
       `Quick,
-      test_composed_pushed_cast_edit,
-    ),
-    Alcotest.test_case(
-      "Editing the type that gives a value a label",
-      `Quick,
-      test_edit_lift,
+      test_edit_cast,
     ),
     Alcotest.test_case(
       "The reports of a test that a type gives a label",
