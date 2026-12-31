@@ -269,39 +269,125 @@ let last_slide_stays_without_a_new_name = () => {
   check(int, "nothing to undo", 0, Test_Undo.undo_len(after));
 };
 
-let rejected_log = () => {
+let log_file = (file, log) =>
+  Export.yojson_of_all({
+    ...file,
+    log,
+  })
+  |> Yojson.Safe.to_string;
+
+let replay = (file, log, page) => {
+  let data = log_file(file, log);
+  Logged.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    Globals(Log(FinishImport(Some(data)))),
+    page,
+  ).
+    model;
+};
+
+/* The Node stub never completes the asynchronous write. We can observe
+   whether import started replacing the old log by its synchronous count. */
+let import_log = data => {
   let previous = LogCount.get();
   Exn.protect(
     ~finally=() => LogCount.set(previous),
     ~f=
       () => {
         LogCount.set(3);
-        reported("action log", () => Log.import("("));
-        check(int, "log intact", 3, LogCount.get());
+        Log.import(data);
+        LogCount.get();
       },
   );
-  let file = {
-    ...Test_LivePage.small_export(Off),
-    log: "(",
-  };
+};
+
+let rejected_log = () => {
+  let file = Test_LivePage.small_export(Off);
   save("scratch", 0, [("A", "1")]);
   Editors.StoreMode.save(Scratch);
   let page = Logged.Model.load();
   let before = HazelDB.cache^;
-  let data = file |> Export.yojson_of_all |> Yojson.Safe.to_string;
-  let after =
-    reported("action log", () =>
-      Logged.Update.update(
-        ~import_log=_ => (),
-        ~get_log_and=_ => (),
-        ~schedule_action=_ => (),
-        Globals(Log(FinishImport(Some(data)))),
-        page,
-      ).
-        model
+  List.iter(
+    ["(", "atom"],
+    ~f=log => {
+      let count = reported("action log", () => import_log(log));
+      check(int, "log intact", 3, count);
+      let after = reported("action log", () => replay(file, log, page));
+      check(bool, "page intact", true, phys_equal(page, after));
+      check(bool, "no reset", true, phys_equal(before, HazelDB.cache^));
+    },
+  );
+};
+
+let mixed_log = () => {
+  let first: Log.Entry.t = (1., Globals(Undo));
+  let last: Log.Entry.t = (2., Globals(Redo));
+  let log =
+    Sexplib.Sexp.List([
+      Log.Entry.sexp_of_t(first),
+      Atom("unreadable"),
+      Log.Entry.sexp_of_t(last),
+    ])
+    |> Sexplib.Sexp.to_string;
+  (log, [first, last]);
+};
+
+let one_omission = [
+  "Left out 1 entry of the action log that could not be read.",
+];
+let check_actions = (expected, entries) =>
+  check(
+    string,
+    "actions in order",
+    Log.Entry.show_s(expected),
+    Log.Entry.show_s(entries),
+  );
+
+let import_mixed_log = () => {
+  let (log, actions) = mixed_log();
+  let (count, said) = with_alerts(() => import_log(log));
+  check(list(string), "one omission on import", one_omission, said);
+  check(int, "replacing log", 0, count);
+  let (parsed, _) = with_alerts(() => Log.read(log));
+  check_actions(actions, Result.ok_or_failwith(parsed));
+};
+
+let replay_mixed_log = () => {
+  let file = Test_LivePage.small_export(Off);
+  let (log, actions) = mixed_log();
+  let (page, said) =
+    with_alerts(() => replay(file, log, Logged.Model.load()));
+  check(list(string), "one omission on replay", one_omission, said);
+  check_actions(actions, page.future_log);
+};
+
+let nested_log = () => {
+  let file = Test_LivePage.small_export(Off);
+  let (log, actions) = mixed_log();
+  let previous = data =>
+    Log.Entry.sexp_of_t((3., Globals(FinishImportAll(Some(data)))));
+  let last: Log.Entry.t = (4., Globals(Undo));
+  let outer =
+    Sexplib.Sexp.List([
+      previous(log_file(file, log)),
+      Atom("unreadable"),
+      previous("invalid file"),
+      Log.Entry.sexp_of_t(last),
+    ])
+    |> Sexplib.Sexp.to_string;
+  let (parsed, said) =
+    with_alerts(() =>
+      Log.read(~from_export=Export.import_just_log, log_file(file, outer))
     );
-  check(bool, "page intact", true, phys_equal(page, after));
-  check(bool, "no reset", true, phys_equal(before, HazelDB.cache^));
+  check(
+    list(string),
+    "one total",
+    ["Left out 3 entries of the action log that could not be read."],
+    said,
+  );
+  check_actions(actions @ [last], Result.ok_or_failwith(parsed));
 };
 
 /* A settings record cut off just after the API key. Keep this fixture
@@ -762,6 +848,13 @@ let tests = (
     ),
     row("damaged settings leave no copy of an API key", private_settings),
     row("damaged preferences quietly use defaults", quiet_defaults),
+    row("import keeps actions around an unreadable entry", import_mixed_log),
+    row(
+      ~speed=`Slow,
+      "replay keeps actions around an unreadable entry",
+      replay_mixed_log,
+    ),
+    row("replay counts omissions across previous imports", nested_log),
   ]
   @ Law.tests,
 );

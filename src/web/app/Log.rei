@@ -15,12 +15,8 @@ module Entry: {
 };
 let get_and: (string => unit) => unit;
 let sync_count: unit => unit;
+let read:
+  (~from_export: string => string=?, string) => Result.t(Entry.s, string);
 let import: string => unit;
 let update: (Page.Update.t, Updated.t('a)) => unit;
 let to_actions: unit => list(Page.Update.t);
-let flatten_imports:
-  (
-    ~of_data: string => list((float, Page.Update.t)),
-    list((float, Page.Update.t))
-  ) =>
-  list((float, Page.Update.t));

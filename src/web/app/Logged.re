@@ -54,12 +54,9 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let of_data = (data: string): list((float, History.Update.t)) =>
-          Export.import_just_log(data)
-          |> Sexplib.Sexp.of_string
-          |> Log.Entry.s_of_sexp;
-        let parse = data => data |> of_data |> Log.flatten_imports(~of_data);
-        switch (Store.decode("the action log", parse, data) |> Store.accept) {
+        switch (
+          Log.read(~from_export=Export.import_just_log, data) |> Store.accept
+        ) {
         | None => model |> return_quiet
         | Some(actions) =>
           let previous = model.current.current;
@@ -111,7 +108,7 @@ module Update = {
             ],
           }
           |> Updated.return_quiet;
-        };
+        }
       | NextLog =>
         switch (model.future_log) {
         | [] =>
