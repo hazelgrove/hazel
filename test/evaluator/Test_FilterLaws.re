@@ -588,6 +588,33 @@ let rejects_incomplete_list = ((before, after)) => {
   };
 };
 
+/* Insert the filter before statics so the let must discover the same
+   recursive name and implicit type parameters on both sides. */
+let source_binding = ((action, n)) => {
+  let prefix = "debug " ++ FilterAction.string_of_t(action) ++ "($e) in ";
+  let check = (definition, call) => {
+    let analyze = wrapper => {
+      let source = "let f = " ++ wrapper ++ definition ++ " in " ++ call;
+      let (info, elab, map) =
+        Statics.uexp_to_info_map(
+          ~ancestors=[],
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          Programs.parse(source),
+          Statics.Map.empty,
+        );
+      require(source, elab, List.is_empty(Statics.Map.error_ids(map)));
+      (info.syn_ty, last_result(elab));
+    };
+    let (ty, result) = analyze("");
+    let (filtered_ty, filtered_result) = analyze(prefix);
+    Equality.semantic.typ(ty, filtered_ty)
+    && same_result(result, filtered_result);
+  };
+  let arg = Int.to_string(n);
+  check("fun (x : a) -> x", "f@<Int>(" ++ arg ++ ")")
+  && check("fun n -> if n < 1 then 1 else n * f(n-1)", "f(" ++ arg ++ ")");
+};
+
 let tests = (
   "FilterLaws",
   [
@@ -600,6 +627,16 @@ let tests = (
       )
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=20,
+      "filters preserve source bindings",
+      QCheck.pair(
+        QCheck.oneof_list(FilterAction.all),
+        QCheck.int_range(0, 3),
+      ),
+      source_binding,
+    )
   @ law("filters preserve running programs", false)
   @ law("filters preserve programs with stuck parts", true)
   @ QuickAndSlow.law(
