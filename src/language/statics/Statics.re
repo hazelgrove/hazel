@@ -3565,20 +3565,12 @@ and uexp_to_info_map_core =
           let (elab_syn_ty, known, label_marks) =
             switch (l.term) {
             | Label(name) =>
-              switch (Typ.project_type(ts, name)) {
-              | Some(typ) =>
-                let place =
-                  List.findi(ts, ~f=(_, entry) =>
-                    phys_equal(TupleEntry.value(entry), typ)
-                  );
-                (
+              switch (Typ.project_type_at(ts, name)) {
+              | Some((place, typ)) => (
                   projected(typ),
-                  Option.value_map(
-                    place, ~default=Known.nothing, ~f=((i, _)) =>
-                    known(i)
-                  ),
+                  Option.value_map(place, ~default=Known.nothing, ~f=known),
                   [],
-                );
+                )
               | None => (
                   unknown,
                   Known.nothing,
@@ -4865,6 +4857,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
+          /* Replacing a reference requires proof of the same exported binding.
+             Keep it intact without that proof. */
           | _ => t
           };
         };
@@ -4987,6 +4981,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
+            /* Only a distinct declaration with an owner can supply another
+               local spelling. */
             | _ => Some(resolved)
             };
           };
@@ -5350,6 +5346,8 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a single variable checked at an equivalent type can take that
+             spelling without changing its meaning. */
           | _ => b
           };
         let (f, m) =

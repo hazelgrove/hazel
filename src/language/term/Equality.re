@@ -1084,6 +1084,8 @@ let equality_with =
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
         List.equal(receiver, xs, ys)
+      /* Only matching tuple shapes need the value correspondence entry by
+         entry. General type equality handles everything else. */
       | _ =>
         /* In syntactic comparisons both correspondences are identities.
            Do not rebuild the value correspondence for every path on

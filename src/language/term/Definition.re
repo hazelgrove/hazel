@@ -968,17 +968,15 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
       List.for_all(entries, ~f=e => TupleEntry.value(e).in_scope);
     at_root(~in_scope, Tuple(entries), lazy(None));
   }
-/* Only descend into entries that are known. For a tuple with a name
-   each labeled entry has a path even if nothing else is known of it.
-   These projections are leaves, so recursive tuple types end here too. */
-and as_argument = (s, p: path) =>
+/* Only a tuple with known entries supplies their paths here. Compare
+   asks about projections when it meets a written tuple and a name. */
+and as_argument = (s, ~expand, p: path, parts) =>
   switch (type_at(s, p)) {
   | Some(Prod({ entries, _ })) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+    let leaf = x => Option.map(path_of_known(s, ~this=p, x), ~f=expand);
     let project = name => field(s, p, name);
     switch (
-      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
+      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
     ) {
     | Some(tuple) => {
         ...tuple,
@@ -986,6 +984,7 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
+  /* Only product types give the entries labels and types. */
   | _ => p
   }
 and arguments
@@ -997,44 +996,60 @@ and arguments
           ~tuple: list(TupleEntry.t('a)) => 'a,
           ~project: string => 'a=?,
           Lazy.t(list(Part.entry(value))),
-          Known.t
+          list(Known.t)
         ) =>
         option('a)
        =
-    (s, ~leaf, ~tuple, ~project=?, entries, k) => {
+    (s, ~leaf, ~tuple, ~project=?, entries, parts) => {
   let entries =
     List.map(Lazy.force(entries), ~f=({ value, _ }: Part.entry(value)) =>
       value
     );
-  let entry = (i, e) => {
-    let part = Known.entry(k, i);
+  let entry = (e, part: Known.t) => {
     let found =
+      /* A nested tuple needs a product type of its own. */
       switch (part.at, part.parts) {
       | (Some(x), _) => leaf(x)
-      | (None, Entries(_)) =>
+      | (None, Entries(parts)) =>
         switch (head_of(s, TupleEntry.value(e))) {
-        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
         | _ => None
         }
+      /* Neither a known path nor indexed entries are available. */
       | _ => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
+    /* Project only a missing entry from a named tuple. */
     | _ => found
     };
   };
-  Option.all(List.mapi(entries, ~f=entry))
-  |> Option.map(~f=xs => tuple(TupleEntry.with_values(entries, xs)));
+  switch (List.map2(entries, parts, ~f=entry)) {
+  | Ok(xs) =>
+    Option.map(Option.all(xs), ~f=xs =>
+      tuple(TupleEntry.with_values(entries, xs))
+    )
+  | Unequal_lengths => None
+  };
 }
-/* A path by its first name. One object of it is read once. */
+/* Read each path once by its first name. Names without indexed
+   entries stay intact for comparison. */
 and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
-  let rec argument = p =>
-    ObjectTable.find_or_add(Lazy.force(seen), p, () =>
-      as_argument(s, read(p))
-    )
+  let named = lazy(ObjectTable.create());
+  /* Distinct written arguments can lead to the same named tuple. */
+  let rec expand = (p: path) =>
+    switch (p.about.parts) {
+    | Entries(parts) =>
+      ObjectTable.find_or_add(Lazy.force(named), p, () =>
+        as_argument(s, ~expand, p, parts)
+      )
+    | _ => p
+    }
+  and argument = p =>
+    ObjectTable.find_or_add(Lazy.force(seen), p, () => expand(read(p)))
   and read = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
@@ -1225,7 +1240,7 @@ and known_of_field = (s, p: path, name) =>
 
 let argument = (ctx, ty, k: Known.t) =>
   switch (k.at, k.parts) {
-  | (None, Entries(_)) =>
+  | (None, Entries(parts)) =>
     let s = scope(ctx);
     switch (head_of(s, of_typ(s, ty))) {
     | Prod({ entries, _ }) =>
@@ -1239,10 +1254,12 @@ let argument = (ctx, ty, k: Known.t) =>
               annotation: IdTagged.IdTag.temp(),
             },
         entries,
-        k,
+        parts,
       )
+    /* Only a product type supplies the missing labels. */
     | _ => None
     };
+  /* Only an anonymous tuple needs a path built from entries. */
   | _ => k.at
   };
 

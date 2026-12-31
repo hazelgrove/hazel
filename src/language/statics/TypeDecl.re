@@ -215,6 +215,8 @@ let needs_closing =
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
+    /* This pass only closes open signatures and resolves calls and integer
+       literals. The traversal visits children independently. */
     | _ => false
     }
   );
@@ -223,6 +225,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Strip only transparent wrappers. Every underlying argument needs the same
+     label check. */
   | _ =>
     let lift =
       switch (
@@ -234,6 +238,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* For a nonliteral path only its type can tell us the supplied
+             labels. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
@@ -255,6 +261,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
+      /* Without a unique labeled field there is no label to insert. */
       | _ => None
       };
     switch (lift) {
@@ -288,6 +295,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* Only tuples and overloaded integer literals get a new spelling from the
+         parameter type. */
       | _ => x
       }
     };
