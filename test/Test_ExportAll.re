@@ -29,9 +29,9 @@ let exported_lessons = (all: Export.all): TutorialsMode.Store.exercise_export =>
   |> TutorialsMode.Store.exercise_export_of_sexp;
 
 /* ... and this imports only what has programs. */
-let import = (all: Export.all) => {
+let with_programs = (all: Export.all) => {
   let lessons = exported_lessons(all);
-  let all = {
+  {
     ...all,
     tutorial:
       {
@@ -44,6 +44,10 @@ let import = (all: Export.all) => {
       |> TutorialsMode.Store.sexp_of_exercise_export
       |> Sexplib.Sexp.to_string,
   };
+};
+
+let import = all => {
+  let all = with_programs(all);
   Export.prepare_import(
     ~prepare_log=(_, ()) => (),
     all |> Export.to_json |> Yojson.Safe.to_string |> Export.parse_all,

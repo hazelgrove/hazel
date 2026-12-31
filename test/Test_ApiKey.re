@@ -544,10 +544,16 @@ let refuses_each = (model, slide, file) => {
   );
 };
 
-/* The outer file may be complete even when one serialized field isn't. */
+/* Refuse a damaged field or a selection that cannot be opened. */
 let refuses_components = (model, all: Export.all) => {
   let cut = s => String.drop_suffix(s, 1);
-  let config = ConfigurationMode.StoreConfig.export();
+  let config = configuration => (
+    "configuration",
+    {
+      ...all,
+      configuration,
+    },
+  );
   List.iter(
     [
       (
@@ -578,11 +584,22 @@ let refuses_components = (model, all: Export.all) => {
           documentation: cut(all.documentation),
         },
       ),
+      config(cut(all.configuration)),
+      config("(0())"),
+      config("(1((Colors())))"),
+      config("(-1((Colors())))"),
       (
-        "configuration",
+        "empty scratch",
         {
           ...all,
-          configuration: cut(config),
+          scratch: "(0())",
+        },
+      ),
+      (
+        "empty documentation",
+        {
+          ...all,
+          documentation: "(0())",
         },
       ),
       (
@@ -633,61 +650,120 @@ let nested_replay = (model, all: Export.all, file) => {
     |> Yojson.Safe.to_string;
   };
   log_round_trip(text(Log.read(file) @ [after]), outer(file));
-  List.iter(damaged(file), ~f=((fault, bad)) =>
-    refuses(
-      model,
-      "nested " ++ fault,
-      Globals(Log(FinishImport(Some(outer(bad))))),
-    )
+  List.iter(
+    damaged(file),
+    ~f=((fault, bad)) => {
+      let data = Some(outer(bad));
+      refuses(
+        model,
+        "nested replay " ++ fault,
+        Globals(Log(FinishImport(data))),
+      );
+      refuses(
+        model,
+        "nested submission " ++ fault,
+        Globals(FinishImportAll(data)),
+      );
+    },
   );
 };
 
-/* A slide without a chat replaces any previous chat under that name. */
-let empty_chat_round_trip = scratch => {
-  open ScratchMode.Persist;
-  save_agent(
-    "scratch",
-    "empty",
-    Agent.Persistent.persist(Agent.Utils.init()),
-  );
-  import_all("scratch", decode(scratch));
-  let saved = export_all("scratch", ~default_names=[], ~default_current=0);
-  if (!String.equal(saved, scratch)) {
-    QCheck.Test.fail_report("empty_chat_round_trip");
-  };
+let stores = {
+  open QCheck;
+  let config =
+    oneof_list(
+      ~print=
+        fun
+        | `Broken => "unreadable"
+        | `Empty => "empty"
+        | `Edited => "edited"
+        | `Default => "default",
+      [`Broken, `Empty, `Edited, `Default],
+    );
+  let store = pair(option(nat_small), config);
+  pair(store, store);
 };
 
-let exercise_export = () =>
-  ExercisesMode.Store.export(
-    ~settings=Language.CoreSettings.on,
-    ~instructor_mode=false,
-  );
-
-/* The exercise from a submission survives import into an empty store. */
-let exercise_round_trip = (exercise, file) => {
+let set_store = ((program, config)) => {
   HazelDB.kv_clear();
-  let all = Export.parse_all(file);
-  Export.prepare_import(
-    ~prepare_log=Log.prepare_import,
-    all,
-    ~exercise_specs=ExerciseSettings.exercises,
-    ~tutorial_lessons=TutorialSettings.lessons,
-    (),
+  Log.DB.clear_and(() => ());
+  Editors.StoreMode.save(Scratch);
+  let but =
+    QuickAndSlow.is_quick_run
+      ? [] : [List.hd_exn(TutorialSettings.lessons).id];
+  Test_ExportAll.leave_out_lessons(~but, ());
+  Option.iter(
+    program,
+    ~f=n => {
+      let text = Int.to_string(n);
+      TestStore.save_code_slide("scratch", "Scratchpad 1", text);
+      TestStore.save_code_slide(
+        "doc",
+        List.hd_exn(Init.documentation_drv_slide_names()),
+        Int.to_string(n + 1),
+      );
+    },
   );
-  if (!String.equal(exercise, exercise_export())) {
-    QCheck.Test.fail_report("exercise_round_trip");
+  switch (config) {
+  | `Broken => HazelDB.kv_save(ConfigurationMode.StoreConfig.key_string, "(")
+  | `Empty => ConfigurationMode.StoreConfig.save((0, []))
+  | `Edited => Test_SidebarDefaults.small_config(~use_small=true, ())
+  | `Default => ()
   };
 };
+
+let export_store = () =>
+  Export.mk_all(
+    ~core_settings=Language.CoreSettings.on,
+    ~instructor_mode=false,
+    ~log=log_text(),
+  )
+  |> Test_ExportAll.with_programs;
+
+/* The only new entry is the action that imported this file. */
+let before_import = (file, log) =>
+  switch (log |> Sexplib.Sexp.of_string |> Log.Entry.s_of_sexp |> List.rev) {
+  | [(_, Globals(FinishImportAll(Some(data)))), ...rest]
+      when String.equal(data, file) =>
+    List.rev(rest) |> Log.Entry.sexp_of_s |> Sexplib.Sexp.to_string
+  | _ => QCheck.Test.fail_report("before_import: missing import log entry")
+  };
+
+/* Import over another store restores every included field. */
+let store_round_trip = ((source, destination)) =>
+  in_browser(() => {
+    set_store(source);
+    Log.Entry.save((1., insert("1")));
+    let all = export_store();
+    check(
+      string,
+      "store_round_trip: loaded configuration",
+      ConfigurationMode.StoreConfig.(serialize(load())),
+      all.configuration,
+    );
+    let file = Export.to_json(all) |> Yojson.Safe.to_string;
+    set_store(destination);
+    let _ = apply(reload(), Globals(FinishImportAll(Some(file))));
+    check(string, "store_round_trip: accepted", "", ask_browser("alert"));
+    let saved = export_store();
+    let restored = {
+      ...saved,
+      log: before_import(file, saved.log),
+    };
+    if (!Poly.equal(all, restored)) {
+      QCheck.Test.fail_report("store_round_trip: re-export");
+    };
+    true;
+  });
 
 let files_round_trip = n =>
   in_browser(() => {
     let all = Test_LivePage.small_export(Off);
     Editors.StoreMode.save(Scratch);
     let model = apply(reload(), insert(Int.to_string(n)));
-    let exercise = exercise_export();
     let all = {
       ...all,
-      exercise,
+      configuration: ConfigurationMode.StoreConfig.export(),
       log: log_text(),
     };
     check(bool, "actions to replay", true, String.length(all.log) > 2);
@@ -707,8 +783,6 @@ let files_round_trip = n =>
     refuses_each(undone, slide, file);
     refuses_components(undone, all);
     nested_replay(undone, all, file);
-    empty_chat_round_trip(all.scratch);
-    exercise_round_trip(exercise, file);
     source_round_trip(model);
     true;
   });
@@ -725,6 +799,17 @@ let tests = (
     QCheck.nat_small,
     files_round_trip,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=25,
+      ~slow_cases=stores,
+      "import over another store reproduces the exported data",
+      QCheck.map(
+        n => ((None, `Broken), (Some(n), `Edited)),
+        QCheck.nat_small,
+      ),
+      store_round_trip,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=30,

@@ -197,30 +197,22 @@ module Store = {
   let prepare_import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    let save =
-      List.map(
-        ~f=
-          ((key, value)) => {
-            let lesson =
-              List.find_exn(tutorial_lessons, ~f=(l: TutorialText.lesson) =>
-                l.id == key
-              );
-            let exercise =
-              value
-              |> TutorialMode.Model.unpersist(
-                   ~settings,
-                   ~instructor_mode,
-                   _,
-                   Lazy.force(lesson.spec),
-                 );
-            prepare_exercise(exercise);
-          },
-        exercise_export.exercise_data,
-      );
-    () => {
-      StoreTutorialKey.save(exercise_export.cur_exercise);
-      List.iter(save, ~f=write => write());
-    };
+    Store.prepare_items(
+      ~items=tutorial_lessons,
+      ~id=(lesson: TutorialText.lesson) => lesson.id,
+      ~prepare=
+        (lesson, value) =>
+          TutorialMode.Model.unpersist(
+            ~settings,
+            ~instructor_mode,
+            value,
+            Lazy.force(lesson.spec),
+          )
+          |> prepare_exercise,
+      ~save_selection=StoreTutorialKey.save,
+      exercise_export.cur_exercise,
+      exercise_export.exercise_data,
+    );
   };
 
   let reset = (~settings, ~instructor_mode) => {

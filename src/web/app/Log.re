@@ -57,8 +57,22 @@ let sync_count = (): unit => HazelDB.log_count(LogCount.set);
 
 let decode = data => data |> Sexplib.Sexp.of_string |> Entry.s_of_sexp;
 
+/* Check every nested submission. An import replaces the history up to
+   that entry for replay, but the stored log keeps the original actions. */
+let rec replay_rev = (entries: Entry.s) =>
+  List.fold(entries, ~init=[], ~f=(acc, entry) =>
+    switch (entry) {
+    | (_, Globals(FinishImportAll(Some(file)))) => read_rev(file)
+    | _ => [entry, ...acc]
+    }
+  )
+and read_rev = file => Export.read(file, all => replay_rev(decode(all.log)));
+
+let read = file => List.rev(read_rev(file));
+
 let prepare_import = data => {
   let entries = decode(data);
+  ignore(replay_rev(entries));
   () =>
     DB.clear_and(() => {
       List.iter(entries, ~f=Entry.save);
@@ -70,17 +84,3 @@ let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {
     Entry.save(Entry.mk(action));
   };
-
-/* An imported submission already contains the preceding actions. Follow
-   that file through the same reader, before resetting for replay. */
-let read = file => {
-  let entries = data => Export.read(data, all => decode(all.log));
-  let rec inner = (log: Entry.s, acc: Entry.s) =>
-    switch (log) {
-    | [] => acc
-    | [(_, Globals(FinishImportAll(Some(data)))), ..._] =>
-      inner(List.rev(entries(data)), acc)
-    | [x, ...rest] => inner(rest, [x, ...acc])
-    };
-  inner(List.rev(entries(file)), []);
-};

@@ -145,14 +145,26 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  let load_meta = (prefix: string): option(slide_meta) =>
-    switch (HazelDB.kv_get(meta_key(prefix))) {
+  /* Import clears an absent editor or chat with the empty string. */
+  let load_optional = (key, decode) =>
+    switch (HazelDB.kv_get(key)) {
+    | None
+    | Some("") => None
     | Some(data) =>
-      try(Some(data |> Sexplib.Sexp.of_string |> slide_meta_of_sexp)) {
+      try(Some(data |> Sexplib.Sexp.of_string |> decode)) {
       | _ => None
       }
-    | None => None
     };
+
+  let load_meta = (prefix: string): option(slide_meta) =>
+    load_optional(
+      meta_key(prefix),
+      sexp => {
+        let meta = slide_meta_of_sexp(sexp);
+        ignore(Store.check_selection((meta.current, meta.names)));
+        meta;
+      },
+    );
 
   let save_slide_kind =
       (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit => {
@@ -162,15 +174,10 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  let load_slide_kind =
-      (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-    Option.bind(HazelDB.kv_get(slide_key(prefix, name)), ~f=data =>
-      switch (
-        data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp
-      ) {
-      | kind => Some(kind)
-      | exception _ => None
-      }
+  let load_slide_kind = (prefix, name) =>
+    load_optional(
+      slide_key(prefix, name),
+      Scratchpad.kind_persistent_of_sexp,
     );
 
   let save_agent =
@@ -181,15 +188,8 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
-    switch (HazelDB.kv_get(agent_key(prefix, name))) {
-    | Some("") => None
-    | Some(data) =>
-      try(Some(data |> Sexplib.Sexp.of_string |> Agent.Persistent.t_of_sexp)) {
-      | _ => None
-      }
-    | None => None
-    };
+  let load_agent = (prefix, name) =>
+    load_optional(agent_key(prefix, name), Agent.Persistent.t_of_sexp);
 
   /* Change-gate for agent saves: serializing a long conversation on
      every editor autosave is the expensive part, so skip when the agent
@@ -446,14 +446,11 @@ module Persist = {
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
-  let decode = data => {
-    let (current, slides) =
-      data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
-    if (current < 0 || current >= List.length(slides)) {
-      raise(ExportFormat.Refused);
-    };
-    (current, slides);
-  };
+  let decode = data =>
+    data
+    |> Sexplib.Sexp.of_string
+    |> Model.persistent_of_sexp
+    |> Store.check_selection;
 
   let import_all =
       (prefix: string, (current, scratchpads): Model.persistent): unit => {
@@ -481,7 +478,7 @@ module Persist = {
                   agent: None,
                 }),
               )
-            | None => ()
+            | None => HazelDB.kv_save(slide_key(prefix, sp.name), "")
             };
             switch (agent) {
             | Some(chat) => save_agent(prefix, sp.name, chat)

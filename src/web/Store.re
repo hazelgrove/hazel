@@ -39,6 +39,31 @@ let off_screen_unsaved =
   );
 };
 
+/* Both file and browser decoders must be able to open the selected slide. */
+let check_selection = ((current, slides) as saved) => {
+  if (current < 0 || current >= List.length(slides)) {
+    raise(ExportFormat.Refused);
+  };
+  saved;
+};
+
+/* Resolve and prepare every item before saving even the selection. */
+let prepare_items = (~items, ~id, ~prepare, ~save_selection, current, data) => {
+  let writes =
+    List.map(
+      data,
+      ~f=((key, value)) => {
+        let item =
+          List.find_exn(items, ~f=item => Haz3lcore.Id.equal(id(item), key));
+        prepare(item, value);
+      },
+    );
+  () => {
+    save_selection(current);
+    List.iter(writes, ~f=write => write());
+  };
+};
+
 module F =
        (
          STORE_KIND: {
@@ -85,9 +110,5 @@ module F =
     | None => default()
     };
 
-  let export = () =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => data
-    | None => serialize(default())
-    };
+  let export = () => serialize(load());
 };
