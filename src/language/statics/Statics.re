@@ -3609,7 +3609,11 @@ and uexp_to_info_map_core =
           );
         switch (MatchedTyp.head(ctx, info_e1.elab_syn_ty).term) {
         | Prod(ts) =>
-          project(ts, ~projected=Fun.id, ~known=Known.entry(info_e1.known))
+          project(
+            ts,
+            ~projected=Fun.id,
+            ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
+          )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {
           | Prod(ts) =>

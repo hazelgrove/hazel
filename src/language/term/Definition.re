@@ -380,16 +380,12 @@ let symbolic = (s, part: Part.t): value => {
   };
 };
 
-let step_into = (p: path, step, typ) => {
+/* [about]: what is known of what is there. */
+let step_into = (p: path, step, ~about, typ) => {
   root: p.root,
   steps: [step, ...p.steps],
   typ,
-  about:
-    switch (step) {
-    | Field(name) => Known.member(p.about, name)
-    | Argument(_)
-    | Types(_) => Known.result_of(p.about)
-    },
+  about,
   base:
     switch (step) {
     | Field(_) => Some(Option.value(p.base, ~default=p))
@@ -982,7 +978,13 @@ and path = (s, p: Part.path, env: env): path => {
           | None => None
           }
         );
-      step_into(f, Argument(argument(x)), typ) |> by_first_name(s, typ);
+      step_into(
+        f,
+        Argument(argument(x)),
+        ~about=Known.result_of(f.about),
+        typ,
+      )
+      |> by_first_name(s, typ);
     | Instantiate(p, args) =>
       let p = read(p);
       let args = List.map(args, ~f=part);
@@ -996,7 +998,8 @@ and path = (s, p: Part.path, env: env): path => {
           | None => None
           }
         );
-      step_into(p, Types(args), typ) |> by_first_name(s, typ);
+      step_into(p, Types(args), ~about=Known.result_of(p.about), typ)
+      |> by_first_name(s, typ);
     };
   read(p);
 }
@@ -1071,6 +1074,7 @@ and path_of_part = (s, part, env) =>
   | { form: Name(x), _ } => Some(module_named(s, x))
   | _ => None
   }
+/* A member of a module, or an entry of a tuple by its label. */
 and field = (s, p: path, name) => {
   let typ =
     lazy(
@@ -1084,13 +1088,42 @@ and field = (s, p: path, name) => {
       | None =>
         switch (type_at(s, p)) {
         | Some(Unknown(_) as head) => Some(Made(head))
+        | Some(Prod({ named, _ })) =>
+          Some(Option.value(named(name), ~default=Made(unknown)))
         | Some(_)
         | None => None
         }
       }
     );
-  step_into(p, Field(name), typ) |> by_first_name(s, typ);
-};
+  step_into(p, Field(name), ~about=known_of_field(s, p, name), typ)
+  |> by_first_name(s, typ);
+}
+/* What is known of the entries of a tuple has them by their places, which its type says. */
+and known_of_field = (s, p: path, name) =>
+  switch (p.about.parts) {
+  | Entries(_) =>
+    let place =
+      switch (type_at(s, p)) {
+      | Some(Prod({ entries, _ })) =>
+        List.findi(
+          Lazy.force(entries), ~f=(_, { value, _ }: Part.entry(value)) =>
+          Option.exists(
+            TupleEntry.known_label_name(value),
+            ~f=String.equal(name),
+          )
+        )
+      | Some(_)
+      | None => None
+      };
+    switch (place) {
+    | Some((i, _)) => Known.entry(p.about, i)
+    | None => Known.nothing
+    };
+  | Members(_)
+  | Result(_)
+  | Elements(_)
+  | Nothing => Known.member(p.about, name)
+  };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
 

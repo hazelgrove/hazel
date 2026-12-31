@@ -195,7 +195,7 @@ let places_by = (~is_new: ((option(typ), place), parts) => bool, k: t) => {
         )
         |> List.map(~f=((name, k)) => ([name, ...way], k))
       | Members(_)
-      /* No path leads to a part of these. */
+      /* Only a module has a name for itself, by which its types speak of its members. */
       | Nothing
       | Entries(_)
       | Result(_)
