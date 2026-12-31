@@ -1980,14 +1980,24 @@ let filter_docs_case =
     "filter docs select matching action and handle unresolved filters",
     `Quick,
     () => {
-      let top_doc = (src: string): ET.doc => {
+      let top_doc = (~call=false, src: string): ET.doc => {
         let exp =
           switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
           | Some(e) => e
           | None => Alcotest.fail("Failed to parse: " ++ src)
           };
         let info_map = statics(exp);
-        let info = Id.Map.find_exn(info_map, Exp.rep_id(exp));
+        let target =
+          if (call) {
+            switch (exp.term) {
+            | Filter(Unresolved(cond), _) => cond
+            /* The call in the fixture must be the source condition. */
+            | _ => Alcotest.fail("Expected a debug condition")
+            };
+          } else {
+            exp;
+          };
+        let info = Id.Map.find_exn(info_map, Exp.rep_id(target));
         switch (doc_of(~docs, info)) {
         | Some(d) =>
           Alcotest.(check(list(string)))(
@@ -1999,6 +2009,12 @@ let filter_docs_case =
         | None => Alcotest.fail("Expected Doc for: " ++ src)
         };
       };
+      let call = top_doc(~call=true, "debug ^^fold(hide)($e) in 1");
+      Alcotest.(check(string))(
+        "folded action call",
+        Web.ExplainThisForm.show_form_id(FilterAction),
+        Web.ExplainThisForm.show_form_id(call.group.id),
+      );
       List.iter(
         ~f=
           ((src, expected_id)) => {

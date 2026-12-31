@@ -1424,7 +1424,7 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let arg_id = IdTagged.rep_id(arg);
         let basic = group => get_message(group);
-        switch (x.term, Exp.ctr_name(x)) {
+        switch (Exp.strip_wrappers(x).term, Exp.ctr_name(x)) {
         | (FilterAction(act), _) =>
           get_message(FilterExp.filter_action_exps(act))
         | (_, Some(v)) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
