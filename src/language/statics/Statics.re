@@ -1080,7 +1080,7 @@ and uexp_to_info_map_core =
     let settled =
       switch (mismatch, met) {
       | (Some(_), _) when !Typ.is_syn_plus(ana) =>
-        Some(Typ.match_synswitch(ana, elab_syn_ty))
+        Some(Typ.match_synswitch(~ctx, ana, elab_syn_ty))
       | (None, Some(met)) when refined_by_ana => Some(met)
       | (Some(_), _)
       | (None, _) => None
