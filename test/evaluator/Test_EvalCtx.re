@@ -1,9 +1,8 @@
 /* EvalCtx.compose plugs an expression into the hole (Mark) of an
-   evaluation context, rebuilding each frame around it. These tests pin
-   down, frame by frame, where the plugged expression ends up, that each
-   rebuilt node carries its frame's ids, and that the zipper-style frames
-   (Tuple, ListLit, DeferredAp2) store the elements left of the hole
-   in reverse order. */
+   evaluation context. These tests check placement and ids for the
+   frames below. Tuple, ListLit, DeferredAp2 and ModuleVal store the
+   elements left of the hole in reverse order. The module frames are
+   not tested here. */
 open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
