@@ -2215,52 +2215,42 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         };
         open Web.StepperEditor.View;
         open Poly;
+        let syntax = editor.editor.syntax;
+        let range =
+          TermData.extreme_measures(
+            real_step_id,
+            syntax.term_data,
+            syntax.measured,
+          )
+          |> Option.value_exn(~message="missing step range");
+        check(bool, "the step spans text", true, fst(range) != snd(range));
+        let select = [
+          `Edit(Web.CodeSelectable.Update.Select(PointToPoint(range))),
+        ];
+        let step = [`Signal(TakeStep(1))];
+        let ordinary = clicked(~proof=false);
+        let proof = clicked(~proof=true);
+        let presses = [
+          ("ordinary", ordinary(~selected=false, ()), step),
+          ("ordinary selected", ordinary(~selected=true, ()), step),
+          ("middle", ordinary(~selected=false, ~button=1, ()), []),
+          ("right", ordinary(~selected=false, ~button=2, ()), []),
+          ("proof", proof(~selected=false, ()), select),
+          ("proof selected", proof(~selected=true, ()), step),
+          ("reflexivity", proof(~selected=false, ~refl=true, ()), select),
+          (
+            "reflexivity selected (2955/F13)",
+            proof(~selected=true, ~refl=true, ()),
+            [`Signal(Refl(1))],
+          ),
+        ];
         check(
-          bool,
-          "first click steps outside proofs",
-          true,
-          clicked(~proof=false, ~selected=false, ())
-          == [`Signal(TakeStep(1))],
-        );
-        check(
-          bool,
-          "right click does not step",
-          true,
-          clicked(~proof=false, ~selected=false, ~button=2, ()) == [],
-        );
-        check(
-          bool,
-          "first click selects in proofs",
-          true,
-          switch (clicked(~proof=true, ~selected=false, ())) {
-          | [`Edit(Web.CodeSelectable.Update.Select(PointToPoint(_)))] =>
-            true
-          | _ => false
-          },
-        );
-        check(
-          bool,
-          "selected step keeps its index",
-          true,
-          clicked(~proof=true, ~selected=true, ())
-          == [`Signal(TakeStep(1))],
-        );
-        check(
-          bool,
-          "reflexivity selects first",
-          true,
-          switch (clicked(~proof=true, ~selected=false, ~refl=true, ())) {
-          | [`Edit(Web.CodeSelectable.Update.Select(PointToPoint(_)))] =>
-            true
-          | _ => false
-          },
-        );
-        check(
-          bool,
-          "selected reflexivity keeps its index (2955/F13)",
-          true,
-          clicked(~proof=true, ~selected=true, ~refl=true, ())
-          == [`Signal(Refl(1))],
+          list(string),
+          "presses that sent the wrong action",
+          [],
+          List.filter_map(presses, ~f=((name, actual, expected)) =>
+            actual == expected ? None : Some(name)
+          ),
         );
       },
     ),
