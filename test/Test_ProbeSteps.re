@@ -585,33 +585,65 @@ let reaches = (statics: CachedStatics.t, original: EvaluatorState.t, id) => {
      );
 };
 
-/* Select among evaluated sites, including occurrences under a call.
-   Replay *all* samples of the chosen site with the stepper's actions. */
-let calls = ((src, mask, k)) => {
-  let openSites = Test_TailProbe.zipper(src);
-  let ids = Test_RoundtripFuzz.drawer_sites(openSites);
-  let z = Test_RoundtripFuzz.probes(openSites, ids);
+/* Every program calls f with different arguments. In a quick run choose
+   a site where using the first sample twice would change the answer. */
+let step_cases = groups => {
+  let name =
+    fun
+    | `Any => "any sample"
+    | `Repeated => "several calls"
+    | `Different => "different values";
+  QCheck.(
+    triple(
+      Test_RoundtripFuzz.drawer_programs,
+      oneof_list(~print=name, groups),
+      int_bound(255),
+    )
+  );
+};
+
+let eligible = (group, samples: Sample.Map.t, id) =>
+  switch (Id.Map.find(samples, id)) {
+  | Some([first, ...rest]) =>
+    switch (group) {
+    | `Any => true
+    | `Repeated => rest != []
+    | `Different =>
+      List.exists(
+        (s: Sample.t) =>
+          !Equality.ignoring_ascriptions.exp(first.value, s.value),
+        rest,
+      )
+    }
+  | _ => false
+  };
+
+/* Replay every sample at the chosen site, using the stepper's actions. */
+let calls = ((src, group, k)) => {
+  let program = AtOnce.zipper(src);
+  let ids = Test_RoundtripFuzz.drawer_sites(program);
+  let z = Test_RoundtripFuzz.probes(program, ids);
   let (statics, (_, original)) = Test_TailProbe.run(z);
-  let samples = EvaluatorState.get_probes(original);
-  let live = List.filter(id => Id.Map.mem(samples, id), ids);
-  let repeated =
-    List.filter(id => List.length(Id.Map.find_exn(samples, id)) > 1, live);
   let choices =
-    if (mask mod 3 != 0 && repeated != []) {
-      repeated;
-    } else {
-      live;
-    };
-  let id = List.nth(choices, k mod List.length(choices));
-  reaches(statics, original, id);
+    List.filter(eligible(group, EvaluatorState.get_probes(original)), ids);
+  switch (choices) {
+  | [] => fail("no eligible sample in " ++ src)
+  | _ =>
+    reaches(
+      statics,
+      original,
+      List.nth(choices, k mod List.length(choices)),
+    )
+  };
 };
 let tests = (
   "ProbeSteps",
   QuickAndSlow.law(
     ~quick=1,
     ~count=60,
+    ~slow_cases=step_cases([`Any, `Repeated, `Different]),
     "stepping reaches the sample",
-    Test_RoundtripFuzz.drawer_cases,
+    step_cases([`Different]),
     calls,
   )
   @ [
