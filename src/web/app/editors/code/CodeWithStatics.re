@@ -76,18 +76,40 @@ module Model = {
      projectors. Show that term's own error and count only the rest. */
   let inspect_fold = (info_map, inspected: option(Language.Info.t), folded) => {
     open Language;
+    /* A type wrapper can carry the marks of its inner type. Compare
+       both the site and the marks: a constructor position can give
+       the wrapper a different error, and two sites can say the same thing. */
+    let error_at = id =>
+      switch (Statics.Map.lookup_typ(id, info_map)) {
+      | Some({ user_term, marks, _ }) => (
+          Typ.rep_id(Typ.strip_wrappers(user_term)),
+          marks,
+        )
+      | None => (id, [])
+      };
+    let show = info => {
+      let (site, marks) = error_at(Info.id_of(info));
+      let hidden =
+        List.filter(
+          folded,
+          ~f=id => {
+            let (other, other_marks) = error_at(id);
+            !Id.equal(site, other)
+            || !List.equal(Poly.equal, marks, other_marks);
+          },
+        );
+      (Some(info), hidden);
+    };
     let show_error = id =>
       switch (Id.Map.find(info_map, id)) {
       | Some(info)
-          when Info.is_error(info) && List.mem(folded, id, ~equal=Id.equal) => (
-          Some(info),
-          List.filter(folded, ~f=other => !Id.equal(id, other)),
-        )
+          when Info.is_error(info) && List.mem(folded, id, ~equal=Id.equal) =>
+        show(info)
       | Some(_)
       | None => (inspected, folded)
       };
     switch (inspected) {
-    | Some(info) when Info.is_error(info) => (inspected, folded)
+    | Some(info) when Info.is_error(info) => show(info)
     | Some(InfoExp({ user_term: { term: Projector(_, e), _ }, _ })) =>
       show_error(Exp.rep_id(Exp.strip_wrappers(e)))
     | Some(InfoPat({ user_term: { term: Projector(_, p), _ }, _ })) =>

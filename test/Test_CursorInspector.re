@@ -327,8 +327,14 @@ let editor_statics =
   );
 
 /* The inspector's bar with the caret at the ¦ in [code]. */
-let fold_bar = (~projector_error: option(string)=?, code: string): H.t => {
-  let z = Test_TabDispatch.padding_zipper(code);
+let fold_bar =
+    (
+      ~projector_error: option(string)=?,
+      ~zipper=Test_TabDispatch.padding_zipper,
+      code,
+    )
+    : H.t => {
+  let z = zipper(code);
   let statics = editor_statics(z);
   let model =
     Web.CodeWithStatics.Model.mk(
@@ -376,8 +382,8 @@ let is_error = (bar: H.t): bool =>
     ~cls="error",
   );
 
-let check_fold = (~projector_error=?, code, expected) => {
-  let bar = fold_bar(~projector_error?, code);
+let check_fold = (~projector_error=?, ~zipper=?, code, expected) => {
+  let bar = fold_bar(~projector_error?, ~zipper?, code);
   check(bool, "marked as an error", true, is_error(bar));
   check(
     list(string),
@@ -870,6 +876,34 @@ let tests = (
       check_fold(
         {|let a : ¦^^fold((Int, Nope)) = ? in a|},
         ["1 hidden error"],
+      )
+    ),
+    test_case("a folded type shows its copied error only once", `Quick, () =>
+      check_fold({|let a : ¦^^fold(Nope) = ? in a|}, ["Nope not found"])
+    ),
+    test_case(
+      "parentheses do not add copies of a folded type error", `Quick, () =>
+      check_fold({|let a : ¦^^fold((Nope)) = ? in a|}, ["Nope not found"])
+    ),
+    test_case(
+      "the signature name error shown after a fold is not hidden", `Quick, () =>
+      check_fold(
+        ~zipper=code => Test_Editing.parse_zipper(code),
+        {|type S = { let start : Int; let ^^fold(3)¦ : Int } in 1|},
+        ["Expected a variable name in a signature"],
+      )
+    ),
+    test_case("two uses of the same unknown type are two errors", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold((Nope, Nope)) = ? in a|},
+        ["2 hidden errors"],
+      )
+    ),
+    test_case(
+      "a constructor error differs from the unknown type inside", `Quick, () =>
+      check_fold(
+        {|type T = A + ¦^^fold(Nope) in 1|},
+        ["Expected a constructor", "(+1 hidden error)"],
       )
     ),
     test_case("a fold's type error precedes one hidden error", `Quick, () =>
