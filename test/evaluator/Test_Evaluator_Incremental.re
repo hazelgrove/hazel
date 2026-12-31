@@ -3712,7 +3712,7 @@ let test_member_call = () => {
     let call =
       switch (elab.term) {
       | Let(_, _, { term: Let(_, _, call), _ }) => Exp.rep_id(call)
-      | _ => fail("expected f and M")
+      | _ => fail("expected f and M") // Only these lets locate the call.
       };
     let ((result, state), work) =
       Evaluator.evaluate_counting_work(
