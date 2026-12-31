@@ -13,13 +13,26 @@ module Delims = {
     Form.delims
     |> List.filter_map(~f=token => {
          let (lbl, _) = Form.Expansion.get(sort, token);
-         Form.remold_candidates(lbl, sort) != []
+         !List.is_empty(Form.remold_candidates(lbl, sort))
          && List.length(lbl) > 1
          && token == List.hd_exn(lbl)
            ? Some(token ++ leading_expander) : None;
        })
     |> Token.sort_uniq;
 
+  /* Items that are one keyword and what follows it, `let x : Int` and
+     `module M : S` in a signature. */
+  let prefix_keywords = (sort: Sort.t): list(Token.t) =>
+    Form.delims
+    |> List.filter(~f=token =>
+         Form.compound_defs([token])
+         |> List.exists(~f=((_, m): (Form.family, Mold.t)) =>
+              m.out == sort && Mold.is_prefix_op(m)
+            )
+       )
+    |> List.map(~f=token => token ++ leading_expander);
+
+  let leading_sig = Token.sort_uniq(leading(Sig) @ prefix_keywords(Sig));
   let leading_exp = leading(Exp);
   let leading_pat = leading(Pat);
   let leading_typ = leading(Typ);
@@ -36,6 +49,7 @@ module Delims = {
     | Exp => leading_exp
     | Pat => leading_pat
     | Typ => leading_typ
+    | Sig => leading_sig
     | Drv(Jdmt | Ctx | Prop | Exp) => leading_drv_exp
     | Drv(Typ) => leading_drv_typ
     | Drv(Pat) => leading_drv_pat
@@ -75,7 +89,9 @@ module Delims = {
 
   let const_mono = (sort: Sort.t): list(Token.t) =>
     Token.const_mono_delims
-    |> List.filter(~f=token => Form.remold_candidates([token], sort) != [])
+    |> List.filter(~f=token =>
+         !List.is_empty(Form.remold_candidates([token], sort))
+       )
     |> Token.sort_uniq;
 
   /* base_typs (String, Int, Float, Bool, Nat, SInt) have Exp/Pat-sort
@@ -121,11 +137,15 @@ module Typ = {
   /* Consumers ignore Unknown provenance (is_consistent); normalize
    * for stable, deterministic table entries */
   let normalize_unknowns: Typ.t => Typ.t =
-    Typ.map_term(~f_typ=(continue, ty) =>
-      switch (Typ.term_of(ty)) {
-      | Unknown(_) => Typ.temp(Unknown(Internal))
-      | _ => continue(ty)
-      }
+    Typ.map_term(
+      ~f_typ=
+        TypWalk.once((continue, ty) =>
+          switch (Typ.term_of(ty)) {
+          | Unknown(_) => Typ.temp(Unknown(Internal))
+          /* Any other form is gone through for the unknown types in it. */
+          | _ => continue(ty)
+          }
+        ),
     );
 
   let derive_self_ty = (token: Token.t): option(Typ.t) =>
@@ -133,14 +153,19 @@ module Typ = {
       switch (Parser.to_term(token, ~root=Exp)) {
       | None => None
       | Some(term) =>
-        let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, term);
+        /* The holes in a suggested form are still editable. In particular,
+           either operand of a comma can acquire a label. */
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Ctx.empty_pre_elaboration, term);
         switch (Id.Map.find(info_map, Exp.rep_id(term))) {
-        | Some(InfoExp({elab_syn_ty, _})) =>
+        | Some(InfoExp({ elab_syn_ty, _ })) =>
           Some(normalize_unknowns(elab_syn_ty))
         | Some(
             InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
             InfoSig(_) |
             InfoMPat(_) |
+            InfoLabel(_) |
+            InfoHyp(_) |
             Secondary(_),
           )
         | None => None
@@ -155,13 +180,8 @@ module Typ = {
    * typed entry would suppress the suggestion exactly where it is
    * wanted. "=" (labeled-tuple element) and "{" (module literal)
    * derive singleton/empty products, inconsistent with the n-ary
-   * products in use; "proof_object" derives ProofOf(<hole>), and
-   * ProofOf consistency requires semantic exp equality. */
-  let deliberately_untyped: list(Token.t) = [
-    "=",
-    "{" ++ leading_expander,
-    "proof_object" ++ leading_expander,
-  ];
+   * products in use. */
+  let deliberately_untyped: list(Token.t) = ["=", "{" ++ leading_expander];
 
   let derive_table = (tokens: list(Token.t)): list((Token.t, Typ.t)) =>
     tokens
@@ -198,16 +218,36 @@ module Typ = {
       )
     );
 
-  let expected: Info.t => Typ.t =
-    fun
-    | InfoExp({ana, _})
-    | InfoPat({ana, _}) => ana
-    | _ => Unknown(Internal) |> Typ.fresh;
+  /* Whether a form of type [self_ty] fits at [ci]. Where a `poly` is
+     expected, an operand may also fit under the implicit typfuns that an
+     introduction form gets there: `fun ` where `poly a -> a -> a` is. */
+  let fits = (~is_operand: bool, ci: Info.t): (Typ.t => bool) =>
+    switch (ci) {
+    | InfoExp({ ana, ctx, _ }) when is_operand =>
+      let (ctx_intro, ana_intro) =
+        ImplicitQuantification.under_typfuns(ctx, ana);
+      (
+        self_ty =>
+          Typ.is_consistent(ctx, ana, self_ty)
+          || Typ.is_consistent(ctx_intro, ana_intro, self_ty)
+      );
+    | InfoExp({ ana, ctx, _ })
+    | InfoPat({ ana, ctx, _ }) => Typ.is_consistent(ctx, ana)
+    /* nothing says what is expected */
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoLabel(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => (_ => true)
+    };
 
   let filter_by =
       (
-        ctx: Ctx.t,
-        expected_ty: Typ.t,
+        ~fits: Typ.t => bool,
         self_tys: list((Token.t, Typ.t)),
         delims: list(string),
       )
@@ -218,8 +258,7 @@ module Typ = {
           switch (List.Assoc.find(self_tys, delim, ~equal=Poly.equal)) {
           | _ when Form.is_annoying_delim(delim) => None
           | None => Some((delim, unk))
-          | Some(self_ty) when Typ.is_consistent(ctx, expected_ty, self_ty) =>
-            Some((delim, self_ty))
+          | Some(self_ty) when fits(self_ty) => Some((delim, self_ty))
           | Some(_) => None
           },
       delims,
@@ -227,18 +266,17 @@ module Typ = {
 };
 
 let suggest_form =
-    (ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~is_operand, ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
   let sort = Info.sort_of(ci);
   let delims = delims_of_sort(sort);
   let filtered =
     Typ.filter_by(
-      Info.ctx_of(ci),
-      Typ.expected(ci),
+      ~fits=Typ.fits(~is_operand, ci),
       Lazy.force(ty_map),
       delims,
     );
-  switch (sort) {
-  | Exp =>
+  switch (ci) {
+  | InfoExp(_) =>
     List.map(
       ~f=
         ((content, ty)) =>
@@ -248,7 +286,7 @@ let suggest_form =
           },
       filtered,
     )
-  | Pat =>
+  | InfoPat(_) =>
     List.map(
       ~f=
         ((content, ty)) =>
@@ -258,7 +296,35 @@ let suggest_form =
           },
       filtered,
     )
-  | _ =>
+  | InfoTyp({ expects, _ }) =>
+    let typ_delims =
+      switch (expects) {
+      | ConstructorExpected(_)
+      | VariantExpected(_)
+      | ProjectionExpected => []
+      | TypeExpected
+      | ProductExpected
+      | EntryExpected =>
+        List.filter(delims, ~f=d =>
+          !String.equal(d, "abs" ++ leading_expander)
+        )
+      | AnyKindExpected => delims
+      };
+    typ_delims
+    |> List.map(~f=content =>
+         TyDiSuggestion.{
+           content,
+           strategy: Typ(NewForm),
+         }
+       );
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | InfoDrv(_)
+  | Secondary(_) =>
     delims
     |> List.map(~f=content =>
          TyDiSuggestion.{
@@ -270,10 +336,10 @@ let suggest_form =
 };
 
 let suggest_operator: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(Typ.of_infix_delim, Delims.infix);
+  suggest_form(~is_operand=false, Typ.of_infix_delim, Delims.infix);
 
 let suggest_operand: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(Typ.of_const_mono_delim, Delims.const_mono);
+  suggest_form(~is_operand=true, Typ.of_const_mono_delim, Delims.const_mono);
 
 let suggest_leading: Info.t => list(TyDiSuggestion.t) =
-  suggest_form(Typ.of_leading_delim, Delims.leading);
+  suggest_form(~is_operand=true, Typ.of_leading_delim, Delims.leading);
