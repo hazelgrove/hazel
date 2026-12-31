@@ -1171,6 +1171,7 @@ let go =
                  ~f=room_for_operand,
                )
            )
+         /* Only Next accepts a single displayed chip. All other actions own their final caret position. */
          | _ => Fun.id
          }
        )
