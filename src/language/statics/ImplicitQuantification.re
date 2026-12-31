@@ -858,40 +858,57 @@ let example_instantiation =
      It looks into the forms whose parts have places of their own. Not into the
      types under a binder, those of a signature and the arguments of a type that
      is not known: a wrong example is still given where only these disagree. */
-  let rec said_of =
-          (~ctx, ~vars, ~unfolded=[], body: Typ.t, ana: Typ.t)
-          : list((TyVar.t, Typ.t)) => {
-    let site = Typ.recursive_site(ctx, body);
-    let unfolded' = Option.to_list(site) @ unfolded;
-    let parts = said_of(~ctx, ~vars, ~unfolded=unfolded');
-    switch (Typ.head(ctx, body).term, Typ.head(ctx, ana).term) {
-    | (Var(x), _) when List.mem(vars, x, ~equal=TyVar.equal) => [(x, ana)]
-    | _ when Option.exists(site, ~f=List.mem(unfolded, ~equal=Id.equal)) =>
-      []
-    | (List(body), List(ana)) => parts(body, ana)
-    | (Arrow(arg, result), Arrow(ana_arg, ana_result)) =>
-      parts(arg, ana_arg) @ parts(result, ana_result)
-    | (Prod(entries), Prod(ana_entries)) =>
-      List.zip_exn(entries, ana_entries)
-      |> List.concat_map(~f=((entry, ana_entry)) =>
-           parts(TupleEntry.value(entry), TupleEntry.value(ana_entry))
-         )
-    | (Sum(ctrs), Sum(ana_ctrs)) =>
-      List.concat_map(
-        ctrs,
-        ~f=
-          fun
-          | Variant(name, _, Some(arg)) =>
-            ConstructorMap.get_entry(name, ana_ctrs)
-            |> Option.join
-            |> Option.value_map(~default=[], ~f=parts(arg))
-          | Variant(_, _, None)
-          | BadEntry(_) => [],
-      )
-    /* Two forms that are consistent have parts in common only above, or in
-       what is not looked into. */
-    | _ => []
-    };
+  let said_of = (~ctx, ~vars, body, ana) => {
+    /* The same pair makes the same demand once, even if it occurs in both
+       halves of a tuple at every level. Unfolding changes where we stop. */
+    let found = ref([]);
+    let rec go = (seen, unfolded, body, ana) =>
+      TypWalk.visit_pair(
+        seen,
+        body,
+        ana,
+        () => {
+          let site = Typ.recursive_site(ctx, body);
+          let parts =
+            switch (site) {
+            | None => go(seen, unfolded)
+            | Some(id) => go(TypWalk.beside(seen), [id, ...unfolded])
+            };
+          switch (Typ.head(ctx, body).term, Typ.head(ctx, ana).term) {
+          | (Var(x), _) when List.mem(vars, x, ~equal=TyVar.equal) =>
+            found := [(x, ana), ...found^]
+          | _
+              when
+                Option.exists(site, ~f=List.mem(unfolded, ~equal=Id.equal)) =>
+            ()
+          | (List(body), List(ana)) => parts(body, ana)
+          | (Arrow(arg, result), Arrow(ana_arg, ana_result)) =>
+            parts(arg, ana_arg);
+            parts(result, ana_result);
+          | (Prod(entries), Prod(ana_entries)) =>
+            List.iter2_exn(entries, ana_entries, ~f=(entry, ana_entry) =>
+              parts(TupleEntry.value(entry), TupleEntry.value(ana_entry))
+            )
+          | (Sum(ctrs), Sum(ana_ctrs)) =>
+            List.iter(
+              ctrs,
+              ~f=
+                fun
+                | Variant(name, _, Some(arg)) =>
+                  ConstructorMap.get_entry(name, ana_ctrs)
+                  |> Option.join
+                  |> Option.iter(~f=parts(arg))
+                | Variant(_, _, None)
+                | BadEntry(_) => (),
+            )
+          /* Two consistent forms share parts only above or under a binder,
+             in a signature or in an application with unknown head. */
+          | _ => ()
+          };
+        },
+      );
+    go(TypWalk.visits_keeping(~after=0), [], body, ana);
+    List.rev(found^);
   };
   /* Whether types for [binders] make [body] fit. As it fits with `?` for each of
      them, what is left to ask is that one type can be all that is said of one. */
