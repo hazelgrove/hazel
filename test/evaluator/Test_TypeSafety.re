@@ -2646,6 +2646,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       quotations,
     ),
     Alcotest.test_case("what omit_labels leaves", `Quick, omission),
+    holds_of(~speed=`Quick, "[y].(a,b)"),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), b) : (a=Int)"),
     holds_of(~speed=`Quick, "project_labels(`b`, a)"),

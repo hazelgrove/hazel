@@ -1454,23 +1454,24 @@ module Transition = (EV: EV_MODE) => {
           };
           let mapped =
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
-          let entries = Typ.tuple_type(MatchedTyp.head(Ctx.empty, row));
-          let field = name =>
-            switch (entries, name) {
-            | (Entries(es), Some(name)) =>
-              Typ.project_type(es, name)
-              |> Option.value(~default=Typ.temp(Unknown(Internal)))
-            | _ => Typ.temp(Unknown(Internal))
-            };
+          /* As in statics, a row of unknown shape may be a table
+             itself. Give the result fields only for a known tuple. */
+          let unknown = Typ.temp(Unknown(Internal));
           let ty =
-            switch (l.term) {
-            | Many(ls) =>
-              LabelOperations.(
-                type_(
-                  List.map(ls, ~f=l => selected(l, field(Label.name(l)))),
+            switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+            | MayBeTuple
+            | NoTuple => unknown
+            | Entries(entries) =>
+              let field = label =>
+                Option.bind(Label.name(label), ~f=Typ.project_type(entries))
+                |> Option.value(~default=unknown);
+              switch (l.term) {
+              | Many(ls) =>
+                LabelOperations.(
+                  type_(List.map(ls, ~f=l => selected(l, field(l))))
                 )
-              )
-            | _ => field(Label.name(l))
+              | _ => field(l)
+              };
             };
           let ls = generated(ListLit((mapped, ty)));
           Step({
