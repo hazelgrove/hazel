@@ -25,6 +25,9 @@ let is_a_hole: typ => bool;
    where there is none of a name, and it is the first by the names. */
 let any_name: string;
 
+/* A thing without a path, of whose parts this is known. */
+let of_parts: Grammar.known_parts(IdTagged.IdTag.t) => t;
+
 /* Nothing is kept of parts of which nothing is known. */
 let entries: list(t) => t;
 let members: list((string, t)) => t;
@@ -57,8 +60,11 @@ let paths: t => list(typ);
 type place = list(string);
 let compare_places: (place, place) => int;
 
-/* The modules in a thing of which it is known which they are, by their places. */
-let places: t => list((typ, place));
+/* The modules in a thing of which it is known which they are, by their places in order.
+   They can be many more than there are things, and are found as they are asked for. */
+let places: t => Sequence.t((typ, place));
 /* The same without the parts of what is at an earlier place already: each thing is at
-   its first place, and what is known of a module is gone through once. */
-let first_places: t => list((typ, place));
+   its first place, and what is known of a module is gone through once. [goes_below]:
+   whether the parts of what is at a place are looked at. */
+let first_places:
+  (~goes_below: ((typ, place)) => bool=?, t) => list((typ, place));

@@ -143,6 +143,9 @@ let known: list(exception_) = {
     /* What is known of a module is one object for each that is in it, and all of
        them are gone through where it gets a name (Path.bind). */
     hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* The same where the function ends (Path.result), and an edit runs statics again. */
+    hold(2., Statics, ["functor of two parameters holds twice"]),
+    hold(2., Edit, ["functor of two parameters holds twice"]),
     /* The edit of nested signatures no longer doubles back through the
        signatures. Statics still repairs every inner context. */
     hold(2., Statics, ["nested signatures", ...nested]),

@@ -263,6 +263,23 @@ let module_held_twice = (~first, n: int): string =>
   ++ repeat(n - 1, _ => "A.")
   ++ "x";
 
+/* let f = fun (m : { type T; let x : T }) -> fun (k : Int) ->
+     { module M0 = m; module M1 = { module A = M0; module B = M0; let y = 1001 }; ...;
+       let z = m.x } in 0
+   The same below an arrow, where the name m ends. */
+let functor_holds_twice = (n: int): string =>
+  "let f = fun (m : { type T; let x : T }) -> fun (k : Int) -> {\nmodule M0 = m;\n"
+  ++ repeat(n - 1, i =>
+       Printf.sprintf(
+         "module M%d = { module A = M%d; module B = M%d; let y = %s };\n",
+         i + 1,
+         i,
+         i,
+         lit(i + 1),
+       )
+     )
+  ++ "let z = m.x } in 0";
+
 /* module M = { type T = Int; let x : T = 999 } in
    module N0 = M in let y0 : N0.T = N0.x + 1000 in
    module N1 = M in let y1 : N1.T = N1.x + 1001 in ... y{n-1} */
@@ -305,6 +322,19 @@ let module_of_many_members = (n: int): string =>
   ++ "["
   ++ String.concat(", ", List.init(n, Printf.sprintf("M.x%d")))
   ++ "]";
+
+/* The module of many members, and n modules that each use one of them. */
+let users_of_a_module = (n: int): string =>
+  members_in_turn(n)
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "module U%d = { type T = M.T%d; let y : T = M.x%d + 1 } in\n",
+         i,
+         i,
+         i,
+       )
+     )
+  ++ Printf.sprintf("U%d.y", n - 1);
 
 /* n modules beside each other. Each uses the one before, one halfway to the
    first, and the first. */
@@ -932,6 +962,14 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    name: "functor of two parameters holds twice",
+    text: functor_holds_twice,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "module of many names",
     text:
       module_of_many_names(~first="module M = { type T = Int; let x : T = "),
@@ -956,6 +994,22 @@ let editor_families: list(t) = [
     text: module_of_many_members,
     edit_after: middle_lit,
     largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "users of a module",
+    text: users_of_a_module,
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "modules beside each other",
+    text: modules_beside(~signature=""),
+    edit_after: middle_lit,
+    largest: 128,
     by_typing: false,
     probed: false,
   },

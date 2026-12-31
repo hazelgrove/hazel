@@ -139,6 +139,8 @@ let substitution_vars: t => list(TyVar.t);
    can be that the type itself has not, as in `Tag(c)` where
    `type Tag(a) = Int`. */
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+/* The same in all that is known of a thing. */
+let mentioned_vars_in_known: Known.t => list(TyVar.t);
 /* Those of [free_vars], [types_only], each with its first use. */
 let first_uses: t => list((TyVar.t, t));
 
