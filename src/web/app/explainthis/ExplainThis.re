@@ -507,6 +507,8 @@ let definition_header = (written: Pat.t) =>
     switch (Pat.unannotated(written).term) {
     | Ap(x, arg) when Option.is_some(Pat.ctr_name(x)) =>
       `Constructor((Pat.rep_id(x), Pat.rep_id(arg)))
+    /* Both callers pass only Ap or TypeParams headers. Once function
+       sugar is ruled out, only a constructor application can bind here. */
     | _ => `Invalid
     }
   };
