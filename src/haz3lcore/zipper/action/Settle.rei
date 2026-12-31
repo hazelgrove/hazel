@@ -37,6 +37,9 @@ let trigger:
     ~root: Sort.t
   ) =>
   Zipper.t;
+/* A closing quote or the end of a probe invocation separates the
+ * next key in a text from the preceding operand. */
+let ended_operand: (~last: string, Zipper.t) => bool;
 /* Type the characters `cs` one by one, as the user would. `was` is the settled
  * code before, if some of it is gone since. */
 let type_text:

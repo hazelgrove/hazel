@@ -146,23 +146,6 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Whether the key typed last ended an operand that the next one would go on
-   with, or be taken for the end of. A `)` did if it is gone from the left of the
-   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
-   part of the `1`. A quote did if the caret is not between quotes: another one
-   opens the `"b"` of `"a""b"`. */
-let ended = (~last: string, z: Zipper.t): bool =>
-  z.caret == Outer
-  && (
-    Token.is_string_or_comment_delim(last)
-    || String.equal(last, ")")
-    && !
-         Option.exists(
-           Zipper.neighbor_token(Left, z),
-           ~f=String.is_suffix(~suffix=")"),
-         )
-  );
-
 /* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
    Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
 let starts_trigger = cs =>
@@ -180,7 +163,10 @@ let starts_trigger = cs =>
 
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+  Settle.ended_operand(~last, z)
+  || loading
+  && z.caret == Outer
+  && starts_trigger(cs);
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
