@@ -5,9 +5,9 @@
    binding of the same written name is ever read for it, whatever is written
    above or around it.
 
-   A binder inside a type (`poly`, `rec`, `abs`) keeps the name it was written
-   with. Substituting under one, or reading it where that name is already
-   bound, renames it, as does a second copy of one binder inside the first. */
+   A binder inside a type (`poly`, `rec`, `abs`) can keep its written name
+   unless it shadows another binder. Capture-avoiding substitution and
+   reading inside an earlier copy of a binder can also rename it. */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;

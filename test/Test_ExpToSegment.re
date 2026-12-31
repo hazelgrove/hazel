@@ -36,13 +36,7 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t = () => {
-      ids: [Id.invalid],
-      secondary: IdTagged.IdTag.empty_secondary,
-      incomplete: [],
-      lexeme: None,
-      called: Names([]),
-    };
+    let default_value: unit => IdTagged.IdTag.t = () => IdTagged.IdTag.temp();
   });
 /* What the result of [program] prints as. */
 let shown_result = (program: string): string =>
@@ -323,10 +317,10 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
-    /* A later member's BuiltinFun prints as its bare name, so an earlier
-       ModVal of the same name must step aside to avoid reading as capture. */
+    /* A later member's BuiltinFun prints as its bare name, so save it
+       before a ModVal of the same name can capture it. */
     test_case(
-      "An evaluated module member shadowing a builtin used later prints renamed",
+      "Save a shadowed builtin before the evaluated module",
       `Quick,
       () => {
         open IdTagged.FreshGrammar;
@@ -352,7 +346,7 @@ let tests = (
         check(
           string,
           "printed without capture",
-          "{ let (string_length=string_length') = 1; let y = fun s -> string_length(s) }",
+          "let string_length' = string_length in { let string_length = 1; let y = fun s -> string_length'(s) }",
           print_seg(exp_to_segment(m)),
         );
         /* In its own function it would be the function. */
@@ -377,7 +371,7 @@ let tests = (
         check(
           string,
           "printed without calling itself",
-          "{ let (string_length=string_length') = fun s -> string_length(s) }",
+          "let string_length' = string_length in { let string_length = fun s -> string_length'(s) }",
           print_seg(exp_to_segment(own)),
         );
       },
@@ -717,6 +711,121 @@ let tests = (
         check(string, "preserves grouping", "1:{ (1 + 2) * 3 }", printed);
       },
     ),
+    test_case(
+      "Malformed module, mpat, and signature items parenthesize pieces and = names",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let strip_grouping_parens =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e) =>
+                switch (continue(e)) {
+                | { term: Parens(inner), annotation }
+                    when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+                | e => e
+                },
+            ~f_typ=
+              (continue, t) =>
+                switch (continue(t)) {
+                | { term: Parens(inner), annotation }
+                    when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+                | t => t
+                },
+            ~f_tpat=
+              (continue, tp) =>
+                switch (continue(tp)) {
+                | { term: Parens(inner), annotation }
+                    when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+                | tp => tp
+                },
+          );
+        let check_reads_back = (label, e: Language.Exp.t) => {
+          let printed =
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                e,
+              ),
+            );
+          let reread =
+            Option.value_exn(
+              ~message="re-parse failed: " ++ printed,
+              Parser.to_term(printed, ~root=Exp),
+            );
+          check(
+            bool,
+            label ++ " (" ++ printed ++ ")",
+            true,
+            Printed.equal.exp(e, reread),
+          );
+        };
+        /* 1. Mod.MultiHole juxtaposing an open `if` before a `let` item */
+        let mod_hole =
+          Language.Exp.fresh(
+            Module([
+              Language.Mod.fresh(
+                MultiHole([
+                  Exp(Exp.if_(Exp.bool(true), Exp.int(1), Exp.int(2))),
+                  Mod(
+                    Language.Mod.fresh(ModLet(Pat.var("x"), Exp.int(3))),
+                  ),
+                ]),
+              ),
+            ]),
+          );
+        check(
+          string,
+          "Mod.MultiHole paren_juxtaposed prints parens",
+          "{ (if true then 1 else 2)  let x = 3 }",
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              mod_hole,
+            ),
+          ),
+        );
+        check_reads_back(
+          "Mod.MultiHole with unknown operator",
+          Option.value_exn(
+            Parser.to_term(
+              "{ (if true then 1 else 2) === let x = 3 }",
+              ~root=Exp,
+            ),
+          )
+          |> strip_grouping_parens,
+        );
+        /* 2. MPat.MultiHole juxtaposing an open `if` before `x` */
+        check_reads_back(
+          "MPat.MultiHole paren_juxtaposed",
+          Option.value_exn(
+            Parser.to_term(
+              "module (if true then 1 else 2) x = 1 in 2",
+              ~root=Exp,
+            ),
+          )
+          |> strip_grouping_parens,
+        );
+        /* 3. SigType item_name quoting `===` before `=` */
+        check_reads_back(
+          "SigType item_name",
+          Option.value_exn(
+            Parser.to_term("1 : { type (a === b) = Int }", ~root=Exp),
+          )
+          |> strip_grouping_parens,
+        );
+        /* 4. MPat.Asc propagating ~in_module to nested Asc */
+        check_reads_back(
+          "MPat.Asc ~in_module",
+          Option.value_exn(
+            Parser.to_term("{ module M : (a === b) : Int = 1 }", ~root=Exp),
+          )
+          |> strip_grouping_parens,
+        );
+      },
+    ),
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
@@ -771,7 +880,6 @@ let tests = (
               "C",
               "`a b`",
               "^lit",
-              "proof_object 1 end",
               "x.a",
               "f(1)",
               "f@<A>",
@@ -1414,10 +1522,9 @@ let tests = (
         );
       },
     ),
-    /* What the settings hide in an expression is hidden also in the types that
-       hold one, wherever the type stands. */
+    /* A malformed type can hold an expression. The same print settings apply. */
     test_case(
-      "An expression in a type prints as it does alone",
+      "An expression in a type hole prints as it does alone",
       `Quick,
       () => {
         let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
@@ -1438,11 +1545,11 @@ let tests = (
             ),
           );
         let in_type = e => [
-          "type t = proof_of " ++ e ++ " end in 1",
-          "type s = { type t = proof_of " ++ e ++ " end } in 1",
-          "type s = { let x : proof_of " ++ e ++ " end } in 1",
-          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
-          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+          "type t = test " ++ e ++ " end in 1",
+          "type s = { type t = test " ++ e ++ " end } in 1",
+          "type s = { let x : test " ++ e ++ " end } in 1",
+          "type s = { let (x : test " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : test " ++ e ++ " end } } in 1",
         ];
         List.iter(
           [
@@ -1600,7 +1707,7 @@ let tests = (
             "f((1 + 2) * 3=4, _)",
             "((1 + 2) * 3=x, y)",
             "((1 + 2) * 3=Int, Int)",
-            "(a=Int, Int). ((1 + 2) * 3)",
+            "(a=Int, Int).. ((1 + 2) * 3)",
           ],
           [
             print_seg(
@@ -2358,7 +2465,7 @@ let tests = (
         [
           ("{ let x = 1 }.x", "{ let x = 1 }.x"),
           ("{}.x", "{}.x"),
-          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+          ("1 : { type T = Int }..T", "1:{ type T = Int }..T"),
         ],
       )
     ),
@@ -2896,6 +3003,26 @@ in f(42)|},
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
+    roundtrip_text_test({|Drv: of_ctx L|}, {|of_ctx L(x) end|}),
+    roundtrip_text_test({|Drv: of_ctx comment L|}, {|of_ctx#note#L(x) end|}),
+    roundtrip_text_test(
+      {|Drv: of_alfa_exp R snd|},
+      {|of_alfa_exp R(1).snd end|},
+    ),
+    roundtrip_text_test(
+      {|Drv: of_alfa_exp fst comment|},
+      {|of_alfa_exp x. #note# fst end|},
+    ),
+    roundtrip_text_test(
+      {|Drv: of_alfa_exp roll/unroll|},
+      {|of_alfa_exp unroll(roll(1)) end|},
+    ),
+    roundtrip_text_test({|Drv: of_alfa_pat L|}, {|of_alfa_pat L(x) end|}),
+    roundtrip_text_test({|Drv: of_alfa_pat R|}, {|of_alfa_pat R(x) end|}),
+    roundtrip_text_test(
+      {|Drv: surrounding comments|},
+      {|#before# of_ctx L(x) end #after#|},
+    ),
     roundtrip_test(
       {|QuotedLabel: label needing quotes (has dash)|},
       {|(`the-answer`=42)|},
@@ -2939,6 +3066,10 @@ end|}),
     roundtrip_test({|Fix: with body|}, {|fix f -> f(1)|}),
     roundtrip_test({|Fix: spaced|}, {|fix f  ->  f|}),
     roundtrip_test({|Fix: compact|}, {|fix f->f|}),
+    roundtrip_test(
+      "parameterized module with spaces",
+      "module M  @< a , b >(X : S(a)) (x:b) : R = x in M",
+    ),
     /* TypFun expressions (typfun ... ->) */
     roundtrip_test({|TypFun: simple|}, {|typfun a -> 1|}),
     /* TypFun with typed body has defensive parens issue (type after :) - same as rec/poly */
@@ -2961,13 +3092,6 @@ end|}),
     roundtrip_test({|Use: simple|}, {|use Nat in 1|}),
     roundtrip_test({|Use: spaced|}, {|use Nat  in  1|}),
     roundtrip_test({|Use: compact|}, {|use Nat in 1|}),
-    /* ProofOf (proof_of ... end) - type-level */
-    roundtrip_test({|ProofOf: simple|}, {|1 : proof_of 1 end|}),
-    roundtrip_test({|ProofOf: spaced|}, {|1 : proof_of  1  end|}),
-    /* ProofObject (proof_object ... end) - expression-level */
-    roundtrip_test({|ProofObject: simple|}, {|proof_object 1 end|}),
-    roundtrip_test({|ProofObject: spaced|}, {|proof_object  1  end|}),
-    roundtrip_test({|ProofObject: with expr|}, {|proof_object 1 + 2 end|}),
     /* Theorem expressions (theorem ... = ... in) */
     roundtrip_test({|Theorem: simple|}, {|theorem x = 1 in x|}),
     roundtrip_test({|Theorem: spaced|}, {|theorem x  =  1  in  x|}),
@@ -3004,6 +3128,18 @@ end|}),
     roundtrip_text_test(
       {|Module: parenthesized binder|},
       {|{ module (M) = 1 }|},
+    ),
+    roundtrip_text_test(
+      {|Module expression: parenthesized binder|},
+      {|module (M) = 1 in M|},
+    ),
+    roundtrip_text_test(
+      {|Module: unit in place of a binder|},
+      {|{ module () = 1 }|},
+    ),
+    roundtrip_text_test(
+      {|Module: parenthesized parameter with an explicit hole for its name|},
+      {|{ module ?(M) = 1 }|},
     ),
     roundtrip_test(
       {|Module expression: LLM hole binder|},
@@ -3077,6 +3213,10 @@ end|}),
       {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
     ),
     roundtrip_test(
+      {|Sig: abstract type member|},
+      {|type S = { type T(a); let x : T(Int); type U } in 1|},
+    ),
+    roundtrip_test(
       {|Sig: module member|},
       {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
@@ -3138,6 +3278,11 @@ let roundtrip_defensive_paren_tests = (
     /* What can't be a label is molded with what is around it. */
     roundtrip_test("Braces as a label in a type", "x @<? . {}>"),
     roundtrip_test("Number as a label in a pattern", "fun (3=x) -> x"),
+    roundtrip_test("Number as a fact's name", "theorem - 007 = true in 0"),
+    roundtrip_test(
+      "Whitespace around a misplaced pattern",
+      "theorem  # a # - # b # 1.50 # c # = true in 0",
+    ),
     roundtrip_test("String as a label in a pattern", {|fun ("s"=x) -> x|}),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */
@@ -3547,6 +3692,15 @@ let roundtrip_incomplete_tests = (
   "Round-Trip: Incomplete (completion provenance)",
   [
     result_display_test,
+    roundtrip_incomplete_test("type parameters missing closer", "let id@<"),
+    roundtrip_incomplete_test(
+      "module parameter missing closer",
+      "module M@<a>(",
+    ),
+    roundtrip_incomplete_test(
+      "broken parameter list",
+      "let f@<a b>(x) = x in f",
+    ),
     roundtrip_incomplete_test({|Let missing in|}, {|let x = 1 |}),
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),
@@ -3583,9 +3737,12 @@ let roundtrip_incomplete_tests = (
       {|Module: type item missing = keeps every token|},
       {|{ type ? x Nat w }|},
     ),
+    /* A signature's `type ?` is an item as it is, so what comes after is
+       items of their own, here of a sort no item has. */
     roundtrip_incomplete_test(
-      {|Sig: type item missing = keeps every token|},
-      {|1 : { type ? x Nat w }|},
+      ~mold_sorts=false,
+      {|Sig: what follows a hidden type keeps every token|},
+      {|1 : { type ? ;x ;Nat ;w }|},
     ),
     /* a stranded prefix operator in the type-pattern position */
     roundtrip_incomplete_test(
@@ -3598,10 +3755,7 @@ let roundtrip_incomplete_tests = (
       {|Sig: type item with prefix op and definition|},
       {|1 : { type !x = Nat }|},
     ),
-    roundtrip_incomplete_test(
-      {|Sig: incomplete SigType|},
-      {|1 : { type T }|},
-    ),
+    roundtrip_incomplete_test({|Sig: hidden type|}, {|1 : { type T }|}),
     roundtrip_incomplete_test(
       {|Sig: module, no signature after its colon|},
       {|1 : { module M : ; let x : Int }|},
@@ -4066,10 +4220,10 @@ let evaluated_binding_tests = (
   "ExpToSegment: Evaluated bindings",
   [
     test_case(
-      "Evaluating a proof in a binder keeps one pair of parentheses",
+      "Evaluating a test in a binder keeps one pair of parentheses",
       `Quick,
       () => {
-        let src = "typfun (proof_object x end) -> x";
+        let src = "typfun (test x end) -> x";
         check(
           string,
           "binder",
@@ -4154,23 +4308,6 @@ let hidden_fixpoint_tests = (
           let expected =
             show_ascriptions ? "let f = fun x:? -> f(x) in f" : src;
           check(string, "whole recursive definition", expected, printed);
-          let proof = Typ.fresh(ProofOf(elab));
-          check(
-            string,
-            "the type printer hides the same fixpoint in a proposition",
-            ExpToSegment.any_to_segment(
-              ~ctx=ExpToSegment.in_scope_everywhere,
-              ~settings,
-              Typ(proof),
-            )
-            |> print_seg,
-            TypToSegment.typ_to_segment(
-              ~ctx=ExpToSegment.in_scope_everywhere,
-              ~settings,
-              proof,
-            )
-            |> print_seg,
-          );
         },
       );
     },
@@ -4474,6 +4611,98 @@ let pad_ids_tests = (
         );
       },
     ),
+    /* A parsed declaration carries one id, so its commas take theirs from it.
+       Print the two apart, as two pastes do: in one print
+       uniquify_repeated_tiles would give a repeated id anew. */
+    Alcotest.test_case(
+      "comma ids differ between type declarations printed apart",
+      `Quick,
+      () => {
+        let ids = name =>
+          Exp.fresh(
+            TyAlias(
+              TPat.fresh(
+                Param(
+                  TPat.fresh(Var(TyVar.of_written(name))),
+                  [
+                    TPat.fresh(Var(TyVar.of_written("x"))),
+                    TPat.fresh(Var(TyVar.of_written("y"))),
+                  ],
+                ),
+              ),
+              Typ.fresh(Atom(Int)),
+              Exp.fresh(Atom(Int(Util.Bigint.of_int(0)))),
+            ),
+          )
+          |> exp_to_segment
+          |> tile_ids;
+        let ids = ids("A") @ ids("B");
+        Alcotest.(check(int))(
+          "no duplicate tile ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "ids of derivation terms are theirs alone, and the same at each print",
+      `Quick,
+      () => {
+        let rec ids = seg =>
+          List.concat_map(
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) => [
+                  t.id,
+                  ...List.concat_map(t.children, ~f=ids),
+                ]
+              | Grout({ id, _ })
+              | Projector({ id, _ }) => [id]
+              | Secondary(_) => [],
+          );
+        /* Each form that prints as several tiles, on its own */
+        List.iter(
+          [
+            "x.fst",
+            "x.snd",
+            "L(x)",
+            "R(x)",
+            "roll(x)",
+            "unroll(x)",
+            "fun a -> (x, y)",
+            "fun a -> [x, y, z]",
+            "let (a, b) = x in a",
+            "case x | L(a) => a | R(b) => b end",
+            /* holes with several parts, of each sort */
+            "x y z",
+            "fun a b c -> a",
+            "fun a : T U V -> a",
+            "fun a : rec s t -> T -> a",
+          ],
+          ~f=text => {
+            let parse = () =>
+              Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)));
+            let printed = term => ids(exp_to_segment(term));
+            let term = parse();
+            Alcotest.(check(bool))(
+              text ++ ", parsed twice",
+              false,
+              List.contains_dup(
+                printed(term) @ printed(parse()),
+                ~compare=Id.compare,
+              ),
+            );
+            /* The printer gives a repeated id's second tile a new one. */
+            Alcotest.(check(list(string)))(
+              text ++ ", printed twice",
+              List.map(printed(term), ~f=Id.to_string),
+              List.map(printed(term), ~f=Id.to_string),
+            );
+          },
+        );
+      },
+    ),
   ],
 );
 
@@ -4560,6 +4789,43 @@ let prints_as = (expected, exp) =>
     print_seg(exp_to_segment(parse_renaming([], expected))),
     print_seg(exp_to_segment(exp)),
   );
+
+/* A result shows a function as a fold that has the function's id. The hidden
+   function is parsed, too, but is not on the page: the marks and the arms of a
+   term look for the piece that is. */
+let folded_function_tests = (
+  "ExpToSegment.FoldedFunction",
+  [
+    test_case("a folded function's id leads to the fold", `Quick, () =>
+      List.iter(
+        ["fun x -> x", "typfun a -> 1"],
+        ~f=code => {
+          let exp = Option.value_exn(Parser.to_term(code, ~root=Exp));
+          let folded =
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings={
+                ...exp_to_segment_settings,
+                fold_fn_bodies: `Fold,
+              },
+              exp,
+            );
+          let term_data = MakeTerm.go_impl(folded).term_data;
+          check(int, code ++ " is one piece", 1, List.length(folded));
+          List.iter(folded, ~f=fold =>
+            check(
+              option(segment),
+              code,
+              Some([fold]),
+              TermData.root_piece(Piece.id(fold), term_data)
+              |> Option.map(~f=piece => [piece]),
+            )
+          );
+        },
+      )
+    ),
+  ],
+);
 
 let renamed_binder_tests = (
   "ExpToSegment.RenamedBinder",
@@ -4709,7 +4975,7 @@ let renamed_binder_tests = (
       )
     ),
     test_case(
-      "a site-named typfun around a proof_of keeps its name and round-trips",
+      "a site-named typfun around a theorem keeps its name and round-trips",
       `Quick,
       () => {
         let roundtrip_well_typed = src => {
@@ -4727,10 +4993,10 @@ let renamed_binder_tests = (
           check(list(string), printed, [], ErrorPrint.all(info_map));
         };
         roundtrip_well_typed(
-          "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+          "typfun a -> theorem t = (fun (x : a) -> true)(?) in ()",
         );
         roundtrip_well_typed(
-          "typfun a -> fun (x : a) -> typfun a -> fun (p : proof_of (fun (y : a) -> true)(?) end) -> (x, p)",
+          "typfun a -> fun (x : a) -> typfun a -> theorem t = (fun (y : a) -> true)(?) in x",
         );
       },
     ),
@@ -5252,15 +5518,15 @@ let hole_operator_tests = (
             shards: [0],
             children: [],
           });
-        let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
-        /* A frame for each piece was too much for 8 MB at 16,000 pairs, so for
-           what a browser has at 2,000. */
+        let n = Test_LongSegments.n / 2;
+        let pieces = List.concat(List.init(n, ~f=_ => [x, comma]));
+        /* Leave room for a frame per open parenthesis, but not per piece. */
         List.iter(
-          [(0, 6_000), (30, 6_000)],
-          ~f=((depth, n)) => {
-            let strip = strip_open_parens(~depth, pairs(n));
+          [0, 30],
+          ~f=depth => {
+            let strip = strip_open_parens(~depth, pieces);
             let printed = ref([]);
-            Test_LongSegments.on_a_browser_s_stack(() => printed := strip());
+            Test_LongSegments.on_limited_stack(() => printed := strip());
             check(
               int,
               "every piece is printed, at one level",
@@ -5758,17 +6024,15 @@ let operator_hole_operand_tests = {
         ("1 : (fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
         ("1 : (f 1) -> Bool", "1:(f ⧖1) -> Bool"),
         ("1 : Int -> (f 1)", "1:Int -> (f ⧖1)"),
-        (
-          "1 : (rec t -> fun x -> x) -> Bool",
-          "1:(rec t -> fun x -> x) -> Bool",
-        ),
+        ("1 : (rec t -> fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
         ("1 : (f === 1) -> Bool", "1:(f === 1) -> Bool"),
         ("1 : f === 1", "1:f === 1"),
         ("fun x : (f 1) -> x", "fun x:(f ⧖1):? -> x"),
         ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):? -> x"),
         (
           "fun x : (rec t -> (f 1)) -> x",
-          "fun ((x:rec t -> f ⧖1):rec t -> f ⧖1) -> x",
+          /* It does not come back to itself, so it is its body. */
+          "fun x:(f ⧖1):(f ⧖1) -> x",
         ),
         (
           "fun x : (Int -> (fun y -> y)) -> x",
@@ -6429,6 +6693,42 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
         -. f,
       ),
     ),
+    /* NaN has no float literal syntax, so pattern and shadowing contexts
+       substitute 0.0 for NaN while still covering both infinities. */
+    (
+      "in a case pattern",
+      (f, _) => {
+        let f = Float.is_nan(f) ? 0.0 : f;
+        (
+          Exp.match(
+            Exp.float(0.0),
+            [
+              (Pat.float(f), Exp.float(1.0)),
+              (Pat.wild(), Exp.float(2.0)),
+            ],
+          ),
+          Util.FloatUtil.same(f, 0.0) ? 1.0 : 2.0,
+        );
+      },
+    ),
+    (
+      "under a shadowing binder",
+      (f, _) => {
+        let f = Float.is_nan(f) ? 0.0 : f;
+        (
+          Exp.let_(
+            Pat.var("infinity"),
+            Exp.float(0.0),
+            Exp.let_(
+              Pat.var("neg_infinity"),
+              Exp.float(0.0),
+              Exp.float(f),
+            ),
+          ),
+          f,
+        );
+      },
+    ),
   ];
 
 /* `text` parsed and elaborated, as a program is read */
@@ -6952,6 +7252,7 @@ let all = [
   idempotence_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
+  folded_function_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,

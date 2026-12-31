@@ -45,7 +45,7 @@
    The inserted `poly` binders, `typfun`s and type applications carry
    implicit ids (`Id.derive_implicit`), which is how the display tells them
    apart from written ones. With the "Implicit quantifiers" setting off it
-   hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
+   hides inserted `typfun` and `@<...>` in a term where the binder is recoverable, and an implicit `poly`
    where it is outermost in a type ([leave_out_poly]), in the inspector and in
    messages. Where it is the reason for an error, the message says so after the
    type ([type_arguments_message]), or shows it, if two types would read the same
@@ -76,8 +76,7 @@ let quantify_pat:
 
 /* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
    a signature quantifies its own names. */
-let resolve_written:
-  (~close: (Ctx.t, Typ.t) => Typ.t=?, Ctx.t, Typ.t) => Typ.t;
+let resolve_written: (Ctx.t, Typ.t) => Typ.t;
 
 /* What rule 3 lets a place name: the variables of the annotation of the
    innermost definition around it, up to where something written binds the name
@@ -176,7 +175,17 @@ let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
    type applications elaboration inserted at any depth. */
 let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
-let strip_any: Any.t => Any.t;
+let strip_any: (~keep: TPat.t => bool=?, Any.t) => Any.t;
+/* Name first, then omit only quantifiers the displayed context can
+   supply. Exposed function headers need their names when types show. */
+let as_written:
+  (
+    ~ctx: Ctx.t,
+    ~show_ascriptions: bool,
+    ~show_implicit_quantifiers: bool,
+    Any.t
+  ) =>
+  Any.t;
 
 /* Remove just the inserted wrappers at the head, for a bounded display
    that need not visit the whole value. */

@@ -225,19 +225,18 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
-    semantic("nonrec on a family", "type nonrec T(a) = [T(a)] in 1"),
-    semantic("a nonrec module item", "{ type A = T; type nonrec T = Int }"),
-    semantic(
-      "a nonrec signature item",
-      "type S = { type nonrec T = [T] } in 1",
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
     ),
-    semantic(
-      "nonrec as a value and label",
-      "let nonrec = 1 in (nonrec=nonrec, y=0)",
-    ),
-    verbatim("nonrec around grouped names", "type nonrec (T) = [(T)] in 0"),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

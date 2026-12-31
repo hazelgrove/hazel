@@ -231,6 +231,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
             String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         ),
@@ -312,17 +313,7 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-/* The inspector's text with the caret at ¦ in [code] */
-let at_caret = (code: string): string => {
-  let z = Test_Editing.parse_zipper(code);
-  let { info_map, _ }: Haz3lcore.CachedStatics.t =
-    Haz3lcore.CachedStatics.init(
-      ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      z,
-    );
+let inspector_text = (z, info_map) => {
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
     {
@@ -336,6 +327,95 @@ let at_caret = (code: string): string => {
   |> String.split_on_chars(~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
   |> String.concat(~sep=" ");
+};
+
+let editor_statics =
+    (~settings=CoreSettings.on, ~is_dynamic_term=false, ~stitch=Fn.id, z) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings,
+    ~is_dynamic_term,
+    ~stitch,
+    ~root=Exp,
+    z,
+  );
+
+/* The inspector's text with the caret at ¦ in [code] */
+let at_caret = (code: string): string => {
+  let z = Test_Editing.parse_zipper(code);
+  inspector_text(z, editor_statics(z).info_map);
+};
+
+/* Inspect the ids actually printed in the name slot, including its children. */
+let check_name = (~wrong, code, z, cs: Haz3lcore.CachedStatics.t, cls, count) => {
+  open Haz3lcore;
+  let map = cs.info_map;
+  let theorem =
+    find(infos_in(map), ~f=info =>
+      switch (Info.cls_of(info)) {
+      | Exp(Theorem) => true
+      | _ => false
+      }
+    );
+  let name =
+    switch (Segment.find_ctx(Zipper.zip(z), Info.id_of(theorem))) {
+    | Some((_, _, Tile({ children: [name, _], _ }))) => name
+    | _ => failf("missing theorem in %s", code)
+    };
+  let ids = Segment.IDs.all(name) |> List.filter(~f=Id.Map.mem(map));
+  check(int, code ++ " name pieces", count, List.length(ids));
+  check(bool, code ++ " theorem marked", false, Info.is_error(theorem));
+  let root = Segment.root_id(Segment.skel(~sort=Hyp, name), name);
+  let sort = Info.sort_of(Id.Map.find_exn(map, root));
+  check(string, code ++ " name sort", "Hyp", Sort.to_string(sort));
+  let marked = List.mem(cs.error_ids, root, ~equal=Id.equal);
+  check(bool, code ++ " name marked", wrong, marked);
+  let message = wrong ? "Not a valid theorem name" : cls;
+  let expected = "Hyp / " ++ cls ++ " " ++ message;
+  List.iter(
+    ids,
+    ~f=id => {
+      let at = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
+      check(string, code, expected, inspector_text(at, map));
+    },
+  );
+};
+
+let theorem_name = (~prefix="", ~wrong=false, name, cls, count) => {
+  let code = prefix ++ "theorem " ++ name ++ " = true in 1";
+  test_case(
+    "code and result of " ++ code,
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_text(code);
+      let settings = {
+        ...CoreSettings.on,
+        evaluation: {
+          ...CoreSettings.on.evaluation,
+          show_fn_bodies: true,
+        },
+      };
+      let cs = editor_statics(~settings, z);
+      let (result, _) =
+        Evaluator.evaluate(~env=Builtins.env_init, cs.elaborated);
+      let display =
+        Web.CodeWithStatics.Model.mk_from_exp(
+          ~settings,
+          ~root=Exp,
+          ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+          result,
+        );
+      let out = display.editor.state.zipper;
+      let dynamic =
+        editor_statics(
+          ~settings,
+          ~is_dynamic_term=true,
+          ~stitch=_ => result,
+          out,
+        );
+      check_name(~wrong, "result " ++ code, out, dynamic, cls, count);
+      check_name(~wrong, code, z, cs, cls, count);
+    },
+  );
 };
 
 /* The inspector's text for the one expression or pattern of [code] that
@@ -496,6 +576,104 @@ let broken_signature_items =
     )
   );
 
+let binding_spellings =
+  test_case("a definition shows the names in its binding", `Quick, () =>
+    List.iter(
+      [
+        (
+          "module M = { type Point = (Int, Int); le¦t origin : Point = (0, 0) } in M.origin",
+          "origin : Point",
+        ),
+        (
+          "module M = { type Point = (Int, Int); le¦t (x : Point, y) = ((0, 0), true) } in M",
+          "( Point , Bool )",
+        ),
+        (
+          "type I = Int in type J = Int in module M = { le¦t x : I = (1:J) } in M",
+          "x : I",
+        ),
+        (
+          "module M = { type I = Int; mo¦dule N : {let x:I} = {let x=1} } in M",
+          "N : { let x : I }",
+        ),
+        ("module M : {let x:Int} = {le¦t x = ?} in M", "x : Int"),
+      ],
+      ~f=((code, expected)) => {
+        let shown = at_caret(code);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring=expected),
+        );
+      },
+    )
+  );
+
+let path_signature_spellings =
+  test_case(
+    "viewing a module path keeps the names within its signature", `Quick, () =>
+    List.iter(
+      [
+        "module M = { type Point = (Int, Int); let origin : Point = (0, 0) } in let p : M¦.Point = M.origin in p",
+        "module M = { module I = { type Point = (Int, Int); let origin : Point = (0, 0) } } in let p : M.I¦.Point = M.I.origin in p",
+        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦..Point = (0,0) in p",
+        "module M : {type Point = (Int, Int); let origin : Point} = {type Point=(Int,Int); let origin=(0,0)} in module N=M in let p : N¦.Point = N.origin in p",
+      ],
+      ~f=code => {
+        let shown = at_caret(code);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="let origin : Point"),
+        );
+      },
+    )
+  );
+
+let expected_member_labels =
+  test_case(
+    "a tuple pattern leaves its unwritten labels to the definition", `Quick, () =>
+    List.iter(
+      [
+        (
+          {|module P : {let a : Int; let b : Int} = {let (a, b) = ¦(1, "s")} in P|},
+          "( Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (a, b) = ¦1} in P",
+          "( Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (a,b)=¦(x=1,y=true)} in P",
+          "( x = Int , y = Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (?=a,b)=¦1} in P",
+          "( = Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (_=a,b)=¦1} in P",
+          "( _ = Int , Int )",
+        ),
+        (
+          "module M : {let a : (?=Int, ?=Int); let b:Int}={let (a,b)=¦1} in M",
+          "( ( ? = Int , ? = Int ) , Int )",
+        ),
+      ],
+      ~f=((source, expected)) => {
+        let shown = at_caret(source);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="expected type " ++ expected),
+        );
+      },
+    )
+  );
+
 let module_member_views =
   test_case(
     "module and signature members render their types",
@@ -637,6 +815,7 @@ let left_out_names =
                  switch (info) {
                  | InfoExp(_)
                  | InfoPat(_)
+                 | InfoHyp(_)
                  | InfoMPat(_)
                  | InfoTyp(_)
                  | InfoSig(_)
@@ -655,6 +834,7 @@ let left_out_names =
                      String.equal(TyVar.written(name), "Gone")
                    | VarEntry(_)
                    | ConstructorEntry(_)
+                   | TheoremEntry(_)
                    | LivelitEntry(_) => false
                    }
                  )
@@ -773,6 +953,7 @@ let module_path_links =
           | VarEntry(_)
           | TVarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => None
           }
         );
@@ -816,24 +997,17 @@ let without_warnings = (info: Info.t): Info.t =>
       ...i,
       warnings: [],
     })
-  | InfoTPat(i) =>
-    InfoTPat({
-      ...i,
-      warnings: [],
-    })
-  | InfoTyp(i) =>
-    InfoTyp({
-      ...i,
-      warnings: [],
-    })
   | InfoExp(i) =>
     InfoExp({
       ...i,
       warnings: [],
     })
+  | InfoTPat(_)
+  | InfoTyp(_)
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => fail("unexpected warning")
@@ -953,8 +1127,96 @@ let tests = (
   "CursorInspector",
   warning_law
   @ [
+    theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
+    theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "_", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "t : Int", "Invalid theorem name", 3),
+    theorem_name("?", "Theorem name hole", 1),
+    /* A valid theorem survives evaluation in a function body. */
+    theorem_name(~prefix="fun _ -> ", "t", "Theorem name", 1),
+    test_case(
+      "a module path distinguishes an unknown alias from a known signature",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("?", "may be a module"),
+          ("{ type T = Int }", "is a module with signature"),
+        ],
+        ~f=((s, expected)) => {
+          let shown =
+            at_caret(
+              "type S = " ++ s ++ " in let m : S = ? in let x : m¦.T = ? in x",
+            );
+          check(
+            bool,
+            shown,
+            true,
+            String.is_substring(shown, ~substring=expected),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a call in a path shows the result signature",
+      `Quick,
+      () => {
+        let program = "let make : poly a -> Int -> { type Item = a } = ? in let x : make@<Bool>(1).Item = true in x";
+        let info =
+          find(
+            infos(program),
+            ~f=
+              fun
+              | InfoTyp({ user_term: { term: Path(Call(_)), _ }, _ }) =>
+                true
+              | _ => false,
+          );
+        let shown = ref("");
+        ignore(inspect(~text_out=shown, info));
+        check(
+          bool,
+          shown^,
+          true,
+          in_order(
+            [
+              "make",
+              "Bool",
+              "1",
+              "is a module with signature",
+              "Item",
+              "Bool",
+            ],
+            shown^,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "type parameters at both the delimiters and the name", `Quick, () =>
+      List.iter(
+        ["let id@<a>(x:a) = x in id", "module M@<a>(x:a) = x in M"],
+        ~f=code => {
+          let is_param: Info.t => bool =
+            fun
+            | InfoTPat({ user_term: { term: Var(_), _ }, _ })
+            | InfoPat({ user_term: { term: TypeParams(_), _ }, _ }) => true
+            | _ => false;
+          check(
+            list(string),
+            code,
+            ["Type parameter", "Type parameter"],
+            List.filter(infos(code), ~f=is_param)
+            |> List.map(~f=Info.cls_label),
+          );
+        },
+      )
+    ),
     module_path_links,
     module_member_views,
+    binding_spellings,
+    expected_member_labels,
+    path_signature_spellings,
     left_out_names,
     broken_signature_items,
     ...module_diagnostic_tests,
@@ -1015,6 +1277,15 @@ let tests = (
           ["inconsistent with expected type", "Int", "Bool"],
         );
         shows(
+          "module A = { type T = Int; let x = 1 } in let f = fun (m : { type T; let x : T }) -> 0 in f(A)",
+          ~is_at=
+            fun
+            | InfoExp({ user_term: { term: Constructor("A", _), _ }, _ }) =>
+              true
+            | _ => false,
+          ["f(A : { ... })", "module B : S = A", "call f(B)"],
+        );
+        shows(
           "let w = { let x = 1; let z = 2 } in let f = fun (m : { let x : Int }) -> m.x in f(w)",
           ~is_at=
             info =>
@@ -1053,14 +1324,6 @@ let tests = (
           ("let (x, _) = (1, true) in 2", ": Int x is unused"),
           ("let (x) = 1 in 2", ": Int x is unused"),
           ("let x : [Int] = [] in 2", ": [Int] x is unused"),
-          (
-            "type Id(a) = a in type T = Id(T) in 1",
-            "T has kind Type Type T is defined as itself",
-          ),
-          (
-            "let x : rec a -> a = ? in x",
-            "rec a -> a is a type Recursive type rec a is defined as itself",
-          ),
         ],
         ~f=((code, expected)) => {
           let info = find(infos(code), ~f=Info.is_warning);
@@ -1197,6 +1460,26 @@ let tests = (
           | InfoSig({ user_term, _ }) => is_it(user_term.term)
           | _ => false
           };
+        shows(
+          "let m : { type T(a) } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigType(_, None) => true
+              | _ => false,
+            ),
+          "Hidden type T(a)",
+        );
+        shows(
+          "let m : { type T(a, b) } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigType(_, None) => true
+              | _ => false,
+            ),
+          "Hidden type T(a, b)",
+        );
         shows(
           "let m : { let x : Int; ? } = ? in m",
           ~is_at=
@@ -1511,29 +1794,6 @@ let tests = (
         )
         |> subject,
       )
-    ),
-    test_case(
-      "a re-export links to the alias in scope before it",
-      `Quick,
-      () => {
-        let infos = infos("type T = Int in type T = T in 1");
-        check(
-          token,
-          "re-export",
-          {
-            text: "T",
-            jumps_to: Some(binder(infos, "T", ~shadows=false)),
-            tag: None,
-          },
-          find(infos, ~f=info =>
-            switch (info) {
-            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
-            | _ => false
-            }
-          )
-          |> subject,
-        );
-      },
     ),
     test_case(
       "a type variable links to the binding it refers to",
@@ -1875,7 +2135,10 @@ let tests = (
         let ml_proj =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
               true
             /* Only the info of the projection `M.L` is sought. */
             | _ => false
@@ -1929,7 +2192,10 @@ let tests = (
         let projection_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
               true
             /* Only the info of the projection M.L is sought. */
             | _ => false
@@ -2059,7 +2325,8 @@ let tests = (
             ("(x=1)", named("x"), "Label x"),
             (
               "(a=1, b=2).b",
-              l => named("b", l) && !List.is_empty(l.dot_labels),
+              l =>
+                named("b", l) && !List.is_empty(Lazy.force(l.dot_labels)),
               "Label b of a tuple with labels: a, b",
             ),
             (
@@ -2149,7 +2416,8 @@ let tests = (
             ("(c=1)", named("c"), "Label", ["c"]),
             (
               "(a=1, b=2).a",
-              l => named("a", l) && !List.is_empty(l.dot_labels),
+              l =>
+                named("a", l) && !List.is_empty(Lazy.force(l.dot_labels)),
               "Label",
               ["a", "a", "b"],
             ),
@@ -2423,9 +2691,19 @@ let tests = (
             "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
             "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
           ),
+          /* At the function the label has yet to be added, also inside
+             an implicit type function. */
+          (
+            "let g : (l=Int -> ?) = fun¦ x -> x in g",
+            "Int -> Int consistent with expected type Int -> ? lifted to ( l = Int -> Int ) by automatically adding label l",
+          ),
           (
             "let g : (l=a -> ?) = fun¦ x -> x in g",
-            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+            "a -> a consistent with expected type a -> ? lifted to ( l = a -> a ) by automatically adding label l",
+          ),
+          (
+            "let v : (poly p -> (x=Int)) = 1¦ in v",
+            "Int equals expected type lifted to ( x = Int ) by automatically adding label x",
           ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
@@ -2768,6 +3046,13 @@ let tests = (
             | _ => None
             }
           );
+        check(
+          list(pair(string, string)),
+          "An abstract type and its parameter",
+          [("T", "Type alias"), ("a", "Type parameter")],
+          names("let x : { type T(a) } = ? in x")
+          |> List.sort(~compare=Poly.compare),
+        );
         check(
           list(pair(string, string)),
           "T and its parameter",
@@ -3231,6 +3516,107 @@ let tests = (
         );
         shows("[a, a, 3]", is_list, ["Age"], ~note=false);
         shows("[1, 2]", is_list, ["Int"], ~note=false);
+      },
+    ),
+    test_case(
+      "Dynamic unmatched-value mark renders rejected value message",
+      `Quick,
+      () => {
+        let render_unmatched = code => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(code));
+          let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let cs =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=true,
+              result,
+            );
+          let marked =
+            List.filter_map(cs.error_ids, ~f=id =>
+              switch (Id.Map.find(cs.info_map, id)) {
+              | Some(
+                  (InfoExp({ marks, _ }) | InfoMod({ marks, _ })) as info,
+                )
+                  when
+                    List.exists(
+                      marks,
+                      ~f=
+                        fun
+                        | InexhaustiveMatch(_, Exp(_)) => true
+                        | _ => false,
+                    ) =>
+                Some(info)
+              | _ => None
+              }
+            );
+          switch (marked) {
+          | [info] =>
+            view_of(~inject_global=_ => Ui_effect.Ignore, info)
+            |> H.inner_text
+          | found =>
+            failf(
+              "expected one dynamic unmatched mark in %s, got %d",
+              code,
+              List.length(found),
+            )
+          };
+        };
+        let types = "type T = + C(?) in type U = + K in type V = + L(Int) in ";
+        let plain_msg = render_unmatched(types ++ "(fun K : ? -> 3)(L(2))");
+        check(
+          bool,
+          "plain dynamic unmatched message: " ++ plain_msg,
+          true,
+          String.is_substring(
+            plain_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(plain_msg, ~substring="2"),
+        );
+        let member = render_unmatched(types ++ "{ let C(K) = C(L(2)) }");
+        check(
+          bool,
+          "a module item displays the rejected value " ++ member,
+          true,
+          String.is_substring(
+            member,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(member, ~substring="2"),
+        );
+        let ctr_msg =
+          render_unmatched(types ++ "case C(L(2)) | C(K) => 0 end");
+        check(
+          bool,
+          "constructor dynamic unmatched message: " ++ ctr_msg,
+          true,
+          String.is_substring(
+            ctr_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(ctr_msg, ~substring="C"),
+        );
+        let static_nomeet =
+          find(
+            infos("case 1 | 2 => 0 | 3 => true end"),
+            ~f=
+              fun
+              | InfoExp({ cls: Exp(Match), _ }) => true
+              | _ => false,
+          )
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          "static inexhaustive with NoMeet: " ++ static_nomeet,
+          true,
+          String.is_substring(
+            static_nomeet,
+            ~substring=
+              ". Case expression is inexhaustive. An example of a missing pattern is",
+          ),
+        );
       },
     ),
   ],

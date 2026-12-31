@@ -318,6 +318,7 @@ let other_marks_on_a_typ =
              | InfoTPat(_)
              | InfoMod(_)
              | InfoSig(_)
+             | InfoHyp(_)
              | InfoMPat(_)
              | InfoLabel(_)
              | Secondary(_) => false
@@ -349,7 +350,6 @@ let other_marks_on_a_typ =
           LabelNotFound("a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
-          BadTheorem(ty),
           IsLivelitName({
             name: "x",
             exp_t: ty,
@@ -373,6 +373,7 @@ let other_marks_on_a_typ =
           Redundant,
           ExpectedConstructor,
           ExpectedSignatureName,
+          ExpectedTheoremName,
           IsMulti,
           DuplicateVar("x", ty),
           ModuleMissingMembers(["x"]),
@@ -480,6 +481,10 @@ let fixes = [
 let tests = (
   "Statics.Settling",
   [
+    self_typed(
+      "A call keeps the dot in its argument when a manifest member unfolds",
+      "type H={type T;type V=T} in fun (a:{let i:H}, f:H->H) -> let _=([]:[f(a.i).V]) in 0",
+    ),
     test_case(
       "A ? expected to be a function counts as one for auto-probing",
       `Quick,
@@ -783,13 +788,13 @@ let tests = (
     ),
     one_mark_on_typ(
       "A projected tuple type that is expected is stepped into to find the part that does not fit",
-      "type P = (a=(Int, Int), b=Int) in let x : P.a = (? : (Int, String)) in x",
+      "type P = (a=(Int, Int), b=Int) in let x : P..a = (? : (Int, String)) in x",
       ~on="String",
       "Expecting type Int but got inconsistent type String",
     ),
     marks_by_sort(
       "A tuple is matched with a projected type whose field is an alias",
-      {|type I = (Int, Bool) in type P = (a=I, b=Int) in let x : P.a = (1, "no") in x|},
+      {|type I = (Int, Bool) in type P = (a=I, b=Int) in let x : P..a = (1, "no") in x|},
       ["Exp: Expecting type Bool but got inconsistent type String"],
     ),
     one_mark_on_typ(
@@ -1006,13 +1011,12 @@ let tests = (
     ),
     marks_by_sort(
       "A base-type binder renamed under another of that name is still marked whole",
-      "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
+      "let x : poly Int -> Bool = (? : poly Int -> poly Int -> Int) in x",
       [
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f:(poly a -> a) = (?:(poly Int -> Int)) in\ntrue end",
-        "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> poly Int -> Int",
       ],
     ),
     one_mark_on_typ(
@@ -1071,6 +1075,7 @@ let tests = (
                     ana: { term: Var(ana_var), _ },
                     syn: { term: Atom(String), _ },
                     written_size: None,
+                    is_undecided: false,
                   }),
                 ],
               _,
@@ -1166,10 +1171,10 @@ let tests = (
     ),
     marks_by_sort(
       "A recursive type whose binder is named after a base type is marked whole",
-      "let x : rec u -> u = (? : rec Int -> Int) in x",
+      "let x : rec u -> [u] = (? : rec Int -> Int) in x",
       [
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type rec u -> u but got inconsistent type rec Int -> Int",
+        "Typ: Expecting type rec u -> [u] but got inconsistent type rec Int -> Int",
       ],
     ),
     one_mark_on_typ(
@@ -1186,9 +1191,9 @@ let tests = (
     ),
     one_mark_on_typ(
       "A type projection that does not fit is marked whole",
-      "let x : Int = (? : (a=String, b=Int).a) in x",
-      ~on="(a=String, b=Int).a",
-      "Expecting type Int but got inconsistent type (a=String, b=Int).a",
+      "let x : Int = (? : (a=String, b=Int)..a) in x",
+      ~on="(a=String, b=Int)..a",
+      "Expecting type Int but got inconsistent type (a=String, b=Int)..a",
     ),
     marked_with(
       "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
@@ -1302,6 +1307,31 @@ let tests = (
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
       "type T = A(Int) + B in case B | B(x) => 1 | A(y) => y end",
       ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+    ),
+    marks_by_sort(
+      "A constructor in the scrutinee's module is known even with an extra argument",
+      "module M = { type T = + B } in case (? : M.T) | B(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "An outer constructor with a payload cannot take a nullary pattern's place",
+      "type U = + B(Int) in module M = { type T = + B } in case (? : M.T) | (B)(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "An outer constructor with a payload cannot take a nullary expression's place",
+      "type U = + B(Int) in module M = { type T = + B } in let x : M.T = B(1) in x",
+      ["Exp: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "A folded constructor of an anonymous sum is known even with an extra argument",
+      "case (? : (+ B)) | ^^fold(B)(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type (+ B)"],
+    ),
+    marks_by_sort(
+      "A nullary constructor in an expected result type is known even at an arrow",
+      "module M = { type T = + B } in let f : Int -> M.T = B in f",
+      ["Exp: Expecting type Int -> M.T but got inconsistent type M.T"],
     ),
     marks_by_sort(
       "An applied free constructor pattern is marked on its head and matches as a hole",
@@ -1540,7 +1570,7 @@ let tests = (
       {|type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) -> A("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Typ: Expecting type T but got inconsistent type + A(String, ?) + B(?)",
+        "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
     marks_by_sort(
@@ -1554,7 +1584,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder where a projected tuple type is expected keeps ana for the rest",
-      {|type P = (a=(Int, Bool), b=Int) in let x : P.a = fix (x : (String, ?)) -> ("s", "no") in x|},
+      {|type P = (a=(Int, Bool), b=Int) in let x : P..a = fix (x : (String, ?)) -> ("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1837,6 +1867,7 @@ let tests = (
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoLabel(_)
       | Secondary(_) => None
@@ -1919,10 +1950,10 @@ let tests = (
       T.(poly(TP.var("b"), prod([bool(), var("b")]))),
     ),
     refines(
-      "Refinement reaches the body of a recursive type, under the binder syn is written with",
+      "Refinement goes through a recursive type by its head",
       ~ana=T.(rec_(TP.var("a"), prod([int(), var("a")]))),
       ~syn=T.(rec_(TP.var("b"), prod([bool(), unknown(Internal)]))),
-      T.(rec_(TP.var("b"), prod([bool(), var("b")]))),
+      T.(prod([bool(), rec_(TP.var("a"), prod([int(), var("a")]))])),
     ),
     refines_written(
       "Refinement pairs a sum's arguments by constructor, in the order syn is written in",
@@ -2008,8 +2039,28 @@ let tests = (
       ~syn="poly a -> (a, ?)",
       "poly a -> (a, ?)",
     ),
+    test_case(
+      "Growth is reachable through the first call",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        let grows = text =>
+          Typ.grows(ctx, Typ.resolve_vars(ctx, parse_typ(text)));
+        check(
+          bool,
+          "a new argument",
+          true,
+          grows("(rec P -> abs a -> (a, P([a])))(Int)"),
+        );
+        check(
+          bool,
+          "the same argument",
+          false,
+          grows("(rec P -> abs a -> (a, P(a)))(Int)"),
+        );
+      },
+    ),
     refines_written(
-      ~speed_level=`Slow,
       "Refinement ends where a type function calls itself at a growing argument",
       ~ana="(rec P -> abs a -> + E + C(Int, a, P((a, a))))(Int)",
       ~syn="(rec Q -> abs a -> + E + C(Bool, a, Q((a, a))))(Int)",

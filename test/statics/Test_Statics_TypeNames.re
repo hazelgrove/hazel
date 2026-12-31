@@ -31,6 +31,7 @@ let types_of = (map: Statics.Map.t, exp: string): list(string) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | InfoDrv(_)
@@ -224,7 +225,7 @@ let design_tests =
           )
           ++ bind(c, "make(1)")
           ++ sprintf(" in (%s.read(%s.start), make(1).start)", c, c),
-          [(c ++ ".start", c ++ ".T"), ("make(1).start", "Int")],
+          [(c ++ ".start", c ++ ".T"), ("make(1).start", "make(1).T")],
           ~whole="(Int, Int)",
           ~value="(1, 1)",
         ),
@@ -323,25 +324,25 @@ let agreement_tests = [
     ],
   ),
   check(
-    "A module in a labeled tuple has no path, so its members stand alone",
+    "A module in a labeled tuple has a path, as one in a module has",
     "let p = (a={ type T = Int; let x : T = 1 }) in p.a.x",
-    [("p.a.x", "Int")],
+    [("p.a.x", "p.a.T")],
     ~whole="Int",
   ),
   check(
     "A path through an earlier type member, in a module",
-    "module M = { type S = { type U = Int }; let y : S.U = 1 } in M.y",
-    [("M.y", "M.S.U")],
+    "module M = { type S = { type U = Int }; let y : S..U = 1 } in M.y",
+    [("M.y", "M.S..U")],
   ),
   check(
     "A path through an earlier type member, in a signature",
-    "fun (m : { type A = Int; type S = { type U = [A] }; let x : S.U }) -> m.x",
-    [("m.x", "m.S.U")],
+    "fun (m : { type A = Int; type S = { type U = [A] }; let x : S..U }) -> m.x",
+    [("m.x", "m.S..U")],
   ),
   check(
     "A field of an earlier type member",
-    "fun (m : { type R = (a=Int, b=Bool); let x : R.a }) -> m.x",
-    [("m.x", "m.R.a")],
+    "fun (m : { type R = (a=Int, b=Bool); let x : R..a }) -> m.x",
+    [("m.x", "m.R..a")],
   ),
   check(
     "An extension of an earlier type member",
@@ -368,30 +369,27 @@ let print_tests = {
       },
     );
   [
+    /* A type member starts at its declaration. A mention of the
+       outer T before that point still reads as the outer T. */
     test(
-      "A later type member already binds a mention in a definition",
+      "An earlier use of the outer variable keeps its name",
       "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
       "typfun T -> (?:{ type U = T; type T = Int; let y:U; let z:T })",
     ),
     test(
-      "A nonrec definition can refer to the outer variable instead",
-      "typfun T -> (? : { type nonrec U = T; type T = Int; let y : U; let z : T })",
-      "typfun T1 -> (?:{ type nonrec U = T1; type T = Int; let y:U; let z:T })",
-    ),
-    test(
-      "Not where a binder inside has that name too",
+      "A binder inside can have that name too",
       "typfun T -> (? : { type U = (poly T -> T); type T = Int; let x : T })",
       "typfun T -> (?:{ type U = poly T -> T; type T = Int; let x:T })",
     ),
     test(
       "Where it is used in a signature in another",
       "typfun T -> (? : { let m : { let x : T }; type T = Int; let y : T })",
-      "typfun T1 -> (?:{ let m:{ let x:T1 }; type T = Int; let y:T })",
+      "typfun T -> (?:{ let m:{ let x:T }; type T = Int; let y:T })",
     ),
     test(
       "Where the member is a type function with a parameter of its name",
       "typfun T -> (? : { let a : T; type T(T) = [T]; let x : T(Bool) })",
-      "typfun T1 -> (?:{ let a:T1; type T = abs T -> [T]; let x:T(Bool) })",
+      "typfun T -> (?:{ let a:T; type T = abs T -> [T]; let x:T(Bool) })",
     ),
   ];
 };

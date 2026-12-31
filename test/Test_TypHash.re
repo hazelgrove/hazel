@@ -164,10 +164,7 @@ let twin = (ty: Typ.t): Typ.t =>
   );
 /* consistent_by_hash's question, asked with no memo */
 let consistent_directly = (x, y) =>
-  switch (Ascriptions.unroll(y)) {
-  | Some(y) => Ascriptions.unrolled_consistent(x, y)
-  | None => false
-  };
+  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
 
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
@@ -186,11 +183,17 @@ let remembered_is_direct =
         let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
         let (a, b) = (closed(a), closed(b));
         let memo = Ascriptions.consistent_by_hash;
-        List.for_all(
-          ~f=
-            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
-          [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-        );
+        /* With an argument left out it is a type function, and no value is cast
+           to one. */
+        let is_function = Typ.somewhere(TypDeferral.is_deferral);
+        is_function(a)
+        || is_function(b)
+        || List.for_all(
+             ~f=
+               ((x, y)) =>
+                 Bool.equal(memo(x, y), consistent_directly(x, y)),
+             [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+           );
       },
     ),
   );
@@ -222,6 +225,16 @@ let family = arg => {
 let tests = (
   "TypHash",
   [
+    differ(
+      "a type and a module with the same label select different slots",
+      Typ.project(variable("M"), ["T"]),
+      Typ.project(~last=ModuleStep, variable("M"), ["T"]),
+    ),
+    differ(
+      "a projection from a type and a projection from a module",
+      t(ProdProjection(variable("M"), Label.temp(Label("T")))),
+      Typ.project(variable("M"), ["T"]),
+    ),
     same("type abstraction", abs(binder("a")), abs(binder("a"))),
     differ("application argument", applied(ty_int()), applied(ty_bool())),
     differ(
@@ -570,16 +583,6 @@ let tests = (
           Ascriptions.consistent_by_hash(a, sum([("A", None)])),
         );
       },
-    ),
-    test_case("a type holding an expression gets no hash", `Quick, () =>
-      check(
-        bool,
-        "None, so callers compute",
-        true,
-        Option.is_none(
-          TypHash.hash(t(ProofOf(Exp.fresh(Atom(Bool(true)))))),
-        ),
-      )
     ),
   ],
 );

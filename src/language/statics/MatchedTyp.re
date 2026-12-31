@@ -1,18 +1,12 @@
 /*
-   Matched type judgements (▷): extract expected shapes from types after WHNF,
-   with a recursive type unfolded until its shape shows (unfold_recursive).
+   Matched type judgements (▷): extract expected shapes from the heads of types.
    Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
  */
 
 open Typ;
 
-/* A loop has no shape, and stays the type it is. */
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  is_own_head(ty)
-    ? ty
-    : Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
-        weak_head_normalize(ctx, ty)
-      );
+  is_own_head(ty) ? ty : Typ.head(ctx, ty);
 
 let rec atom = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
@@ -134,11 +128,11 @@ type ana_ctr_decl =
    the result of a recursive arrow can itself be an arrow forever. */
 let constructor = (ctx, name, ana) => {
   let exposed = head(ctx, ana);
-  let (takes_arg, result, sums) =
+  let (result, sums) =
     switch (exposed.term) {
-    | Arrow(_, out) => (true, out, get_sum_constructors(ctx, out))
+    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
     /* Only an arrow can supply a separate result type. */
-    | _ => (false, ana, get_sum_constructors(ctx, exposed))
+    | _ => (ana, get_sum_constructors(ctx, ana))
     };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
@@ -151,10 +145,10 @@ let constructor = (ctx, name, ana) => {
         };
       let typ =
         switch (payload) {
-        | Some(ty) => Some(Arrow(ty, result) |> temp)
-        | None => takes_arg ? None : Some(result)
+        | Some(ty) => Arrow(ty, result) |> temp
+        | None => result
         };
-      Some((DeclaredInAna(id), typ));
+      Some((DeclaredInAna(id), Some(typ)));
     | Variant(_)
     | BadEntry(_) => None
     };

@@ -10,20 +10,25 @@ open Language;
 let settings = CoreSettings.on;
 
 /* A refused action leaves the state alone. One that raises is a fault. */
-let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (Test_Editing.perform_one(~settings, a, z)) {
-  | Ok(z) => z
-  | Error(_) => z
-  | exception e =>
-    failwith(
-      Printf.sprintf(
-        "%s raised %s at %s",
-        Action.show(a),
-        Exn.to_string(e),
-        Test_Editing.printer(z),
-      ),
-    )
-  };
+let apply_from = (z: Zipper.t) => {
+  let perform = lazy(Test_Editing.perform_from(~settings, z));
+  a =>
+    switch (Lazy.force(perform, a)) {
+    | Ok(z) => z
+    | Error(_) => z
+    | exception e =>
+      failwith(
+        Printf.sprintf(
+          "%s raised %s at %s",
+          Action.show(a),
+          Exn.to_string(e),
+          Test_Editing.printer(z),
+        ),
+      )
+    };
+};
+
+let apply = (z, a) => apply_from(z, a);
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
   List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
@@ -237,8 +242,10 @@ let label_programs = [|
   "(a=1, b=2)",
   "e.a",
   "f(a=x).b",
+  "let f@<a>(v=x:a) = x in f",
+  "module M@<a>(X:S) = X.v in M",
   "a=1",
-  "let t : T.a = ? in t",
+  "let t : T..a = ? in t",
   "let (a=x, b=y) : (a=Int, b=T) = e in x",
   "case x | (a=y) => y | A => 1 end",
   "{ let a = 1; .b }",
@@ -419,9 +426,11 @@ let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
 let two_forms_lacking = () =>
   QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
+/* Asks for the text itself, to the blank, which no print promises. */
 let fuzz_roundtrip = {
   let left_out = two_forms_lacking();
   QuickAndSlow.law(
+    ~fixed=true,
     ~aims=[left_out],
     ~quick=2,
     ~count=200,
@@ -860,7 +869,8 @@ module Written = {
         "a.b",
       |]
     | TPat => [|"t", "u"|]
-    /* the generator asks for these four sorts only */
+    | Hyp => [|"t", "t2", "?", "_", "1"|]
+    /* The remaining sort here is Exp. */
     | _ => [|
         "x",
         "x…",
@@ -879,6 +889,9 @@ module Written = {
         "A",
         "x.a",
         "x.`a b`",
+        "of_ctx L(x) end",
+        "of_alfa_exp R(1).snd end",
+        "of_alfa_pat L(x) end",
       |]
     };
 
@@ -954,7 +967,7 @@ module Written = {
         (["forall", "->"], [Pat]),
         (["typfun", "->"], [TPat]),
         (["let", "=", "in"], [Pat, Exp]),
-        (["theorem", "=", "in"], [Pat, Exp]),
+        (["theorem", "=", "in"], [Hyp, Exp]),
         (["type", "=", "in"], [TPat, Typ]),
         (["use", "in"], [Typ]),
         (["module M =", "in"], [Exp]),
@@ -1059,6 +1072,7 @@ module Written = {
       };
       switch (sort) {
       | _ when depth >= 3 => atom
+      | Hyp => atom
       | TPat => oneof_weighted([(3, atom), (1, closed)])
       /* the others have prefix forms */
       | _ =>
@@ -1201,17 +1215,42 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* An entry of a sum with a space before its argument, `A (Int)`. The term does
-   not say that the space was there, so an exact print lacks it. */
+/* An entry of a sum with a space before its argument, `A (Int)`.
+   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
+   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
+   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
+   that secondary and must still round-trip exactly. */
 let rec has_spaced_entry = (seg: Segment.t): bool => {
+  let is_sum_plus = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let is_name_tile = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [], shards: [0], _ } as t) =>
+      let tok = Tile.token(t, 0);
+      Token.is_ctr(tok) || Token.is_var(tok);
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
   let rec has_spaced_argument = (seg: Segment.t) =>
     switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
+    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
+      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
+      | _ => has_spaced_argument(rest)
+      }
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  has_spaced_argument(seg)
+  List.exists(seg, ~f=is_sum_plus)
+  && has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
@@ -1330,24 +1369,31 @@ module Promise = {
 };
 
 /* What the laws below do not ask, and how often. Each is known to fail: see
-   `known_to_fail`. */
+   `known_to_fail`. Each has a maximum, well above what is seen: of 150 programs
+   about 32 are printed only with their own parentheses, and up to 6 are excused
+   for one of the others. */
 module Excused = {
   let called =
     QuickAndSlow.aim(
+      ~maximum=15,
       "prints excused for a ( after a missing operator reads as a call",
     );
   let labeled =
     QuickAndSlow.aim(
+      ~maximum=15,
       "prints excused for added parentheses before a label's =",
     );
   let spaced =
-    QuickAndSlow.aim("exact prints excused for lacking a sum entry's space");
+    QuickAndSlow.aim(
+      ~maximum=15,
+      "exact prints excused for lacking a sum entry's space",
+    );
   let ungrouped =
     QuickAndSlow.aim(
+      ~maximum=60,
       "printed only with their own parentheses, for what is no type in a type",
     );
   let aims = [called, labeled, spaced, ungrouped];
-  let unfinished = QuickAndSlow.aim(~minimum=80, "with something unfinished");
   let two_lacking = two_forms_lacking();
 };
 /* Counts a case that is one, and says so. */
@@ -1383,6 +1429,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
         (continue, item) => {
           switch (item.term) {
           | MultiHole(_) => found := true
+          | SigHole(_)
           | SigLet(_)
           | SigType(_)
           | SigModule(_)
@@ -1525,6 +1572,25 @@ let nested_signs =
     )
   );
 
+let spaced_type_ap_not_excused =
+  Alcotest.test_case(
+    "spaced type application outside a sum is not excused and keeps its space",
+    `Quick,
+    () => {
+      let seg = typed("1 : F (Int)");
+      Alcotest.(check(bool))(
+        "not excused as spaced sum entry",
+        false,
+        has_spaced_entry(seg),
+      );
+      Alcotest.(check(option(string)))(
+        "passes all promises without excuses",
+        None,
+        broken_promise(~excusing=false, seg),
+      );
+    },
+  );
+
 let printed_programs =
   QuickAndSlow.law(
     ~quick=4,
@@ -1572,24 +1638,46 @@ let unfinished_text: QCheck.arbitrary(string) = {
   QCheck.make(~print=Fn.id, gen);
 };
 
-let unfinished_programs =
+/* What is typed so far can be a finished program too. */
+let finished_beginnings = {
+  let count = 220;
+  let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
   QuickAndSlow.law(
-    ~quick=5,
-    ~count=400,
-    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.two_lacking],
+    ~quick=3,
+    ~count,
+    ~aims=[compared, ...Excused.aims],
+    "a finished beginning of a program keeps its words and its meaning when printed",
+    unfinished_text,
+    text => {
+      let seg = typed(text);
+      QCheck.assume(Segment.deep_tile_complete(seg));
+      QuickAndSlow.reach(compared);
+      keeps_promises(seg);
+    },
+  );
+};
+let unfinished_programs = {
+  let count = 180;
+  let compared = QuickAndSlow.aim(~minimum=count / 5, "compared");
+  QuickAndSlow.law(
+    ~fixed=true,
+    ~quick=2,
+    ~count,
+    ~aims=[compared, ...Excused.aims] @ [Excused.two_lacking],
     "an unfinished program keeps its words and its meaning when printed",
     unfinished_text,
     text => {
       let seg = typed(text);
+      QCheck.assume(!Segment.deep_tile_complete(seg));
       assume_one_lacking(Excused.two_lacking, seg);
-      let is_finished = Segment.deep_tile_complete(seg);
-      let _: bool = counted(Excused.unfinished, !is_finished);
-      /* An unfinished one as it is written only: where a delimiter is missing,
-         parentheses can be all that says what is in them. The `u` of
-         `type u + (u)` is a type, and that of `type u + u` is not. */
-      keeps_promises(~regrouped=is_finished, seg);
+      QuickAndSlow.reach(compared);
+      /* As it is written only: where a delimiter is missing, parentheses can be
+         all that says what is in them. The `u` of `type u + (u)` is a type, and
+         that of `type u + u` is not. */
+      keeps_promises(~regrouped=false, seg);
     },
   );
+};
 
 /* A type whose parentheses the term lacks gets them back where the text needs
    them. */
@@ -1606,6 +1694,12 @@ let needed_parentheses =
           )
         ),
     [
+      /* A name would bind where an expression stood. */
+      "{ module (M) = 1 }",
+      "module (M)(X) = 1 in M",
+      "1 : { module (M) }",
+      "1 : { module M : Int () }",
+      "{ module (A : Int) = 1 }",
       /* A literal that would read as a term after the operator. */
       "1 : !: (^lit)",
       ": Bool === (\"s\")",
@@ -1700,6 +1794,7 @@ let kept_promises =
       "1:{type T;module N:S}",
       "1:{x,(y;let z}",
       "1:{x,(y;module N}",
+      "1:{x,(y;type T}",
       /* Moving an item out of a signature can join its equals sign
          to it. Both pieces keep their ids, even after a missing one. */
       "use Int\n{ let x = 1",
@@ -1765,6 +1860,12 @@ let kept_promises =
       "{ type u = a |> rec u -> a }",
       "{ let x = 1 let y = 2 }",
       ": { type t = 1 b ; let x : Int let y : Int }",
+      "1:{let a let b}",
+      "1:{type T let x:T}",
+      "1:{let x:Int type U=Bool}",
+      "1:{let x:Int module M:{}}",
+      "1:{type T let x:T module N:{}}",
+      "1:{let a let b;let c let d}",
       /* The `in` that is missing leaves the braces an expression's, and `rec`
          takes them for a type. */
       "type t = Int ; rec {",
@@ -1990,6 +2091,7 @@ module Unfinished = {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
     let left_out = two_forms_lacking();
     QuickAndSlow.law(
+      ~fixed=true,
       ~quick,
       ~count,
       ~aims=[compared, left_out],
@@ -2144,8 +2246,9 @@ let tests = [
     [stray_operators, ...needed_parentheses @ kept_promises]
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
-    @ [nested_signs, ...sign_runs]
+    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs
+    @ finished_beginnings
     @ unfinished_programs,
   ),
   (

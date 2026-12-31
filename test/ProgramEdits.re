@@ -247,7 +247,6 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
         let term: Exp.term =
           switch (e.term) {
           | Let(p, d, b) => Let(pat(p), d, b)
-          | Theorem(p, d, b) => Theorem(pat(p), d, b)
           | ModuleExp(p, d, b) =>
             ModuleExp(TermBase.MPat.map_term(~f_typ, p), d, b)
           | Parens(b) => Parens(definitions(b))
@@ -303,7 +302,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   /* For a signed module the path refers to its declaration. */
   let f_sig = (continue, item: Sig.t) => {
     switch (item.term) {
-    | SigType(p, t) => remember(p, t)
+    | SigType(p, Some(t)) => remember(p, t)
     | _ => ()
     };
     continue(item);
@@ -312,6 +311,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {
+    | Path(Select(_, TypeStep, _))
     | ProdProjection(_) =>
       let map = Lazy.force(statics);
       /* Shadowed modules can have the same written type name. Check
@@ -327,7 +327,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
       Statics.Map.lookup(Typ.rep_id(t), map)
       |> Option.bind(~f=Statics.Map.binding_site_of(map))
       |> Option.bind(~f=Id.Map.find(types^))
-      /* free_vars skips names inside signatures and proofs. */
+      /* Move a plain type only when its free names keep their sites. */
       |> Option.filter(~f=ty =>
            !TermBase.holds_other_terms(ty)
            && List.for_all(Typ.free_vars(ty), ~f=x =>
@@ -893,7 +893,10 @@ let probes_of =
           ids := [Exp.rep_id(e), ...ids^];
           switch (e.term) {
           | Module(_)
-          | Asc(_, { term: ProdProjection(_), _ }) =>
+          | Asc(
+              _,
+              { term: Path(Select(_, TypeStep, _)) | ProdProjection(_), _ },
+            ) =>
             at_modules := [Exp.rep_id(e), ...at_modules^]
           /* Any other form is only among all of them. */
           | _ => ()

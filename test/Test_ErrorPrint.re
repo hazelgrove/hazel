@@ -642,9 +642,9 @@ let tests = [
             tree
             ++ "type IntTree = Tree(Int) in let t : IntTree = Node(Leaf, 1, 5) in t",
           );
-          /* The name written, where it is another alias for the family. */
+          /* As the definition writes it, also by another alias for the family. */
           expects(
-            "T(Int)",
+            "Tree(Int)",
             tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, 5) in t",
           );
           expects("T", "type T = + A(T) + B in let t : T = A(5) in t");
@@ -664,13 +664,12 @@ let tests = [
         `Quick,
         () => {
           let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
-          /* Shadowed where the payload is used: tagged, as any such type. */
+          /* A hidden recursive alias can spell itself out with a local
+             binder. The text has to read back as the original type. */
           reports(
             tree
             ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
-            "Expecting type Bool but got inconsistent type Tree"
-            ++ tag
-            ++ "(Int)$",
+            "Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (\\+ Leaf \\+ Node(Tree(a), a, Tree(a))))(Int)$",
           );
           /* Out of its scope: the type itself. */
           reports(
@@ -688,9 +687,7 @@ let tests = [
           reports(
             tree
             ++ "let t : M.Tree(Int) = Leaf in module M = { type Tree(a) = Int } in (t : Bool)",
-            "Expecting type Bool but got inconsistent type M"
-            ++ tag
-            ++ ".Tree(Int)$",
+            "Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (\\+ Leaf \\+ Node(Tree(a), a)))(Int)$",
           );
         },
       ),
@@ -932,7 +929,7 @@ let tests = [
         () =>
         check_has(
           "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in type T = M.G in (K : Bool)",
-          "got inconsistent type (+ N + C(Int)) -> T",
+          "got inconsistent type M.F(Int) -> T",
         )
       ),
       /* Matches the cursor inspector's message, without the dropped
@@ -955,25 +952,73 @@ let tests = [
   (
     "ErrorPrint module in a signature",
     [
+      test_case(
+        "inconsistent branches and lists report the same member order",
+        `Quick,
+        () => {
+          let program = expr =>
+            "let f = fun (a : { let x : Int; let y : Bool }, b : { let y : Bool; let x : Int }) -> ("
+            ++ expr
+            ++ " : Int) in 0";
+          let test = expr => {
+            let messages = errors_of(program(expr));
+            let all = String.concat(~sep="\n", messages);
+            check(
+              bool,
+              all,
+              true,
+              contains("{ let x:Int; let y:Bool }", all),
+            );
+            check(
+              bool,
+              all,
+              false,
+              contains("{ let y:Bool; let x:Int }", all),
+            );
+          };
+          List.iter(
+            [
+              "if true then a else b",
+              "if true then b else a",
+              "(if true then a else b)",
+              "(if true then b else a)",
+              "[a,b]",
+              "[b,a]",
+            ],
+            ~f=test,
+          );
+        },
+      ),
+      test_case(
+        "a tuple expected through its pattern reports only written labels",
+        `Quick,
+        () => {
+          says(
+            "module P : {let a : Int; let b : Int} = {let (a, b) = 1} in P",
+            "Expecting type (Int, Int) but got inconsistent type Int",
+          );
+          says(
+            "module P : {let a : Int; let b : Int} = {let (?=a,b)=1} in P",
+            "Expecting type (?=Int, Int) but got inconsistent type Int",
+          );
+          says(
+            "module P : {let a : Int; let b : Int} = {let (_=a,b)=1} in P",
+            "Expecting type (_=Int, Int) but got inconsistent type Int",
+          );
+          says(
+            "module P : {let a : Int; let b : Int} = {let (a,(b,c))=1} in P",
+            "Expecting type (Int, (Int, ?)) but got inconsistent type Int",
+          );
+          says(
+            "module M : {let a : (?=Int, ?=Int); let b:Int}={let (a,b)=1} in M",
+            "Expecting type ((?=Int, ?=Int), Int) but got inconsistent type Int",
+          );
+        },
+      ),
       test_case("a wildcard declares no field", `Quick, () =>
         check_has(
           "type S = { let _ : Int } in 1",
           "Expected a variable name in a signature",
-        )
-      ),
-      test_case("a value before a type item", `Quick, () =>
-        List.iter(
-          [
-            "{ let x : Forest = 0; type Forest = Int }",
-            "type S = { let x : Forest; type Forest = Int } in 0",
-            "{ let x : Forest.T = 0; type Forest = { type T = Int } }",
-            "{ module M = { let x : Forest(Int) = 0 }; type Forest(a) = a }",
-          ],
-          ~f=program =>
-          check_has(
-            program,
-            "Forest is not in scope here. It is defined further down",
-          )
         )
       ),
       module_in_signature(
@@ -1010,7 +1055,7 @@ let tests = [
     "ErrorPrint shadowed types",
     [
       test_case(
-        "a shadowed type is written out in a message of one type, and in a proposition",
+        "a shadowed type is written out in a message and in a theorem statement",
         `Quick,
         () => {
           check_has(
@@ -1022,19 +1067,8 @@ let tests = [
             "Function argument type \"Int\"",
           );
           check_has(
-            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
-            "id @< Int >",
-          );
-          /* The two propositions differ in the type of `z` alone: one is the `n` in
-             scope, and the other is written out. */
-          check_has(
-            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
-            "z:Int",
-          );
-          /* A module's name is not the type that has the same name. */
-          check_has(
-            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
-            "id @< M.T >",
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in theorem t = f == f in ()",
+            "Values of type Int -> Int cannot be compared",
           );
         },
       ),
@@ -1072,8 +1106,8 @@ let tests = [
               ctx: Builtins.ctx_init(Some(Operators.default_mode)),
               ancestors: [],
               marks: [IsMulti],
-              dot_labels: [],
-              labels_to_apply: [],
+              dot_labels: lazy([]),
+              labels_to_apply: lazy([]),
             });
           check(
             string,
@@ -1088,6 +1122,20 @@ let tests = [
   (
     "ErrorPrint.Modules",
     [
+      test_case(
+        "Comparison names the offending function inside a member",
+        `Quick,
+        () => {
+          check_has(
+            "let m={let f=fun x:Int -> x} in m == m",
+            "member f includes the function type Int -> Int",
+          );
+          check_has(
+            "let m={module N={let fs=[fun x:Int -> x]}} in m == m",
+            "member N.fs includes the function type Int -> Int",
+          );
+        },
+      ),
       test_case(
         "members inside a compound expression survive in its diagnostic",
         `Quick,
@@ -1157,11 +1205,42 @@ let tests = [
             "Expecting type S but got inconsistent type { let h:Int; let x:Int }"
             ++ help,
           );
+          let pre = "type S = { type T; let x : T } in let f = fun (m : S) -> 0 in ";
+          let named = pre ++ "module A = { type T = Int; let x = 1 } in ";
+          reports(named ++ "f(A)", "module B : S = A and call f(B)");
+          List.iter(
+            ["f(A : { type T; let x : T })", "module B : S = A in f(B)"],
+            ~f=edit =>
+            check(list(string), edit, [], errors_of(named ++ edit))
+          );
+          /* Hiding T would leave a value of the wrong type. */
+          reports(
+            pre ++ "module A = { type T = Int; let x = true } in f(A)",
+            "let x:Bool }$",
+          );
           /* It would lack a member all the same. */
           reports(
             "type S = { let x : Int } in let w = { let h = 1 } in (fun (m : S) -> 0)(w)",
             "Expecting type S but got inconsistent type { let h:Int }$",
           );
+        },
+      ),
+      test_case(
+        "a result that needs the parameter's type",
+        `Quick,
+        () => {
+          reports(
+            "fun (m : { type T; let x : T }) -> { type T = m.T; let x = m.x }",
+            "Type m.T is hidden.*poly a -> { type T = a; let x : a } -> a",
+          );
+          let first = "let first : poly a -> { type T = a; let x : a } -> a = typfun a -> fun m -> m.x in ";
+          let copy = "type S(a) = { type T = a; let x : a } in let copy : poly a -> S(a) -> S(a) = typfun a -> fun m -> { type T = m.T; let x = m.x } in ";
+          let program =
+            "module A : { type T; let x : T } = { type T = Int; let x = 1 } in "
+            ++ first
+            ++ copy
+            ++ "first@<A.T>(copy@<A.T>(A))";
+          check(list(string), program, [], errors_of(program));
         },
       ),
       /* The missing member is reported on the module. The mismatch
@@ -1182,16 +1261,16 @@ let tests = [
         `Quick,
         () => {
           reports(
-            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
-            "Expecting type M\\.T but got inconsistent type Int",
+            "type M = { type T = Int } in let x : M..T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type M\\.\\.T",
           );
           check_has(
             "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
             "Expecting type Bool but got inconsistent type M.T",
           );
           check_has(
-            "type m = { type T = Int } in let v : m.T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
-            "{ type R = (a=Int); let m:R; let y:m.T }",
+            "type m = { type T = Int } in let v : m..T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
+            "{ type R = (a=Int); let m:R; let y:m..T }",
           );
         },
       ),

@@ -45,9 +45,9 @@ let typ_constructors = {
       "ParenTyp SumTyp UnknownType UnknownType(Internal) "
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
-      ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat ParamTPat NonrecTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
-      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
+      ++ "ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
+      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemTypeAbstract SigItemModule ParenPat AscPat AtomPat VarPat "
+      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat TypeParamsPat ArgumentsMPat TypeParamsMPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
     ),
   nullary:
@@ -83,10 +83,7 @@ let exp_constructors = {
 };
 
 let switched_off = {
-  applied:
-    words(
-      "ProofObject ProofOfType BinHole BinHolePat BinHoleTyp BinHoleTPat",
-    ),
+  applied: words("BinHole BinHolePat BinHoleTyp BinHoleTPat"),
   nullary: [],
 };
 
@@ -263,7 +260,6 @@ let full_exp_coverage = (~quick, ()) =>
         ),
   );
 
-/* A type holds expressions only in `ProofOfType`, which is switched off. */
 let full_typ_coverage = (~until_reached, ()) =>
   check_generator_coverage(
     ~reached=[typ_constructors],
@@ -343,8 +339,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
       | Let => let_(Pat.empty_hole(), empty_hole(), empty_hole())
-      | Theorem => theorem(Pat.empty_hole(), empty_hole(), empty_hole())
-      | ProofObject => proof_object(Exp.empty_hole())
+      | Theorem => theorem(Hyp.empty_hole(), empty_hole(), empty_hole())
       | Forall => forall(Pat.empty_hole(), empty_hole())
       | FixF => fix_f(Pat.empty_hole(), empty_hole(), None)
       | TyAlias =>
@@ -448,7 +443,6 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Parens => parens(unknown(Hole(EmptyHole)))
       | Rec => rec_(TPat.var("x"), unknown(Hole(EmptyHole)))
       | Poly => poly(TPat.var("x"), unknown(Hole(EmptyHole)))
-      | ProofOf => proof_of(Exp.var("x"))
       | EmptyHole => unknown(Hole(EmptyHole))
       | SynSwitch => unknown(SynSwitch)
       | Internal => unknown(Internal)
@@ -462,7 +456,10 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Constructor => assert(false) // Excluded because there is no Typ constructor
       | Deferral => deferral()
       | ModuleRef => var("M")
-      | ModuleProjection => prod_projection(var("M"), Label.label("T"))
+      | ModuleProjection => {
+          term: Path(Select(var("M"), TypeStep, Label.label("T"))),
+          annotation: (),
+        }
       | ModuleMember => label("T")
       | Projector =>
         projector(

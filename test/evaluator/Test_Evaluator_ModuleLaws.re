@@ -66,14 +66,6 @@ let type_named = (scope, name) =>
       | Value(_)
       | Type(_) => None,
   );
-let newest_named = (scope, name) =>
-  List.find(
-    scope,
-    ~f=
-      fun
-      | Value(x, _)
-      | Type(x, _) => String.equal(x, name),
-  );
 
 /* Each expression in scope that is a leaf, as written, with what it is. */
 let leaves_in = (scope): list((string, leaf)) => {
@@ -111,8 +103,8 @@ let leaves_in = (scope): list((string, leaf)) => {
 
 let type_names = ["T", "M", "U"];
 
-/* Each type in scope, by its name or a path. Of a module and a type of one name,
-   the later is where a path starts. */
+/* Either namespace can supply a path. Generate both spellings when
+   a module and a signature share a name. */
 let types_in = (scope): list((string, ty)) => {
   let named = (~prefix, entries) =>
     List.filter_map(type_names, ~f=t =>
@@ -123,14 +115,22 @@ let types_in = (scope): list((string, ty)) => {
       }
     );
   named(~prefix="", scope)
-  @ List.concat_map(type_names, ~f=name =>
-      switch (newest_named(scope, name)) {
-      | Some(Value(_, Module(entries))) =>
-        named(~prefix=name ++ ".", entries)
-      | Some(Type(_, Has_T(ty))) => [(name ++ ".T", ty)]
-      | Some(Value(_, Leaf(_)) | Type(_, Is(_)))
-      | None => []
-      }
+  @ List.concat_map(
+      type_names,
+      ~f=name => {
+        let projected =
+          switch (type_named(scope, name)) {
+          | Some(Has_T(ty)) => [(name ++ "..T", ty)]
+          | Some(Is(_))
+          | None => []
+          };
+        switch (value_named(scope, name)) {
+        | Some(Module(entries)) =>
+          named(~prefix=name ++ ".", entries) @ projected
+        | Some(Leaf(_))
+        | None => projected
+        };
+      },
     );
 };
 
@@ -312,31 +312,7 @@ and gen_items = (~sep="; ", ~depth, scope): Gen.t((string, list(entry))) => {
       go(n - 1, [text, ...texts], added @ entries);
     };
   let* n = int_range(1, QuickAndSlow.is_quick_run ? 2 : 5);
-  let* group = String.equal(sep, "; ") ? int_bound(3) : return(1);
-  if (group == 0) {
-    let* ty = oneof_list([Int, Bool]);
-    let text = ty_value(ty);
-    let ty = ty_text(ty);
-    let pair =
-      "type Link = (item=" ++ ty ++ ", more=Links); type Links = [Link]";
-    let use = "let first = ((item=" ++ text ++ ", more=[]) : Link).item";
-    go(
-      n,
-      [use, pair],
-      [
-        Value(
-          "first",
-          Leaf({
-            text,
-            ty,
-            called: false,
-          }),
-        ),
-      ],
-    );
-  } else {
-    go(n, [], []);
-  };
+  go(n, [], []);
 };
 
 /* A module among other bindings, and the leaves that it has. */
@@ -465,9 +441,7 @@ let is_as_modeled = drawn => {
 };
 
 /* What is printed of the module's value is a module of the same members: a name
-   in a function there means what it did, and not a member of its name. Where a
-   member had to be renamed for that, it prints as `let (x=x') = …`, which no
-   program can say. */
+   in a function there still means what it did, even at a member of its name. */
 let reads_back = drawn => {
   /* With no free variable, few are renamed. */
   let z = "5";
@@ -479,7 +453,6 @@ let reads_back = drawn => {
         ),
       ),
     );
-  QCheck.assume(!String.is_substring(printed, ~substring="let ("));
   let program = leaves_of(drawn, printed);
   let source = parse_exp(program);
   check(list(string), "errors of " ++ program, [], errors(source));
@@ -588,6 +561,130 @@ let show_cast = c => {
 
 /* It goes through where each member is there, after the hole item if there is one,
    which could be another item of its name, and no type member is another type. */
+let cast_results = program => {
+  let exp = elaborate(parse_exp(program));
+  let stepped =
+    switch (full_small_step_reduction(exp)) {
+    | LimitedCompleted((exp, _)) => exp
+    | StepLimitExceeded => fail("too many steps: " ++ program)
+    };
+  [
+    printed_with_ascriptions(evaluate(exp)),
+    printed_with_ascriptions(stepped),
+  ];
+};
+
+let check_view = (fits, program) => {
+  let results = cast_results(program);
+  List.iter(results, ~f=result =>
+    if (fits) {
+      check(string, program, "1", result);
+    } else {
+      check(
+        bool,
+        program ++ " gave " ++ result,
+        true,
+        String.is_suffix(result, ~suffix=").x"),
+      );
+    }
+  );
+};
+
+/* Scalar, unary and binary declarations. A hidden member gives up
+   its definition but still takes the same number of parameters. */
+let hidden_arity = () => {
+  let shapes = [("T", "Int"), ("T(a)", "[a]"), ("T(a,b)", "(a,b)")];
+  List.iteri(shapes, ~f=(i, (own, def)) =>
+    List.iteri(
+      shapes,
+      ~f=(j, (wanted, other)) => {
+        let apply = (seal, show) => {
+          let before = seal ? ":{type " ++ own ++ ";let x:Int}" : "";
+          let after = show ? wanted ++ "=" ++ other : wanted;
+          check_view(
+            i == j,
+            Printf.sprintf(
+              "module A%s={type %s=%s;let x=1} in ((A:?):{type %s;let x:Int}).x",
+              before,
+              own,
+              def,
+              after,
+            ),
+          );
+        };
+        apply(false, false);
+        apply(true, false);
+        apply(true, true);
+      },
+    )
+  );
+  /* Selecting a ready member of a pending seal checks the same kind. */
+  check_view(
+    false,
+    "let r : {type T(a);let x:Int;let y:Int} = {type T(a)=[a];let x=1;let y=2;let ?=0} in (r:{type T;let x:Int}).x",
+  );
+};
+
+/* Hiding a sibling erases only the positions that depend on
+   it. A later view still has to agree with every public refinement,
+   in the evaluator and after every step. */
+let partial_equations = () => {
+  List.iter(
+    /* The programs below have a tuple. */
+
+      [Printf.sprintf("+ Entry(%s, %s) + Next(V)")]
+      @ QuickAndSlow.in_full_run([
+          Printf.sprintf("(%s, %s)"),
+          Printf.sprintf("[%s -> %s]"),
+          Printf.sprintf("(a=%s, label=%s)"),
+          Printf.sprintf("poly a -> (%s, %s)"),
+          Printf.sprintf("{ let a:%s; let b:%s }"),
+          Printf.sprintf("+ A(%s) + B(%s)"),
+        ]),
+      ~f=shape => {
+        let view = shape("T", "?");
+        let own = shape("Int", "String");
+        let ask = (fits, ty) =>
+          check_view(
+            fits,
+            Printf.sprintf(
+              "type S1={type T;type V=%s;let x:Int} in type S2={type T;type V=%s;let x:Int} in module A:S1={type T=Int;type V=%s;let x=1} in let d:?=A in let b:S2=d in b.x",
+              view,
+              shape("T", ty),
+              own,
+            ),
+          );
+        ask(true, "String");
+        ask(false, "Bool");
+      },
+    );
+  List.iter(
+    [
+      {|module M : { type T; type U = (T, ?); let x : Int } = { type T = Int; type U = (T, Int); let x = 1 } in
+((M : ?) : { type T = ?; type U = (?, Bool); let x : Int }).x|},
+      {|type S1 = { type T(a); type V = (T(Int), ?); let x : Int } in
+type S2 = { type T(a); type V = (T(Int), Bool); let x : Int } in
+module A : S1 = { type T(a) = a; type V = (Int, String); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+      {|type S1 = { type T; type V(a) = (T, ?); let x : Int } in
+type S2 = { type T; type V(a) = (T, Bool); let x : Int } in
+module A : S1 = { type T = Int; type V(b) = (Int, b); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+    ]
+    @ QuickAndSlow.in_full_run([
+        {|type S1 = { module I:{type T}; type V = (I.T, ?); let x : Int } in
+type S2 = { module I:{type T}; type V = (I.T, Bool); let x : Int } in
+module A : S1 = { module I = {type T=Int}; type V = (Int, String); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+        {|type S1 = { type T; type V = {let w:T;let x:?}; let x : Int } in
+type S2 = { type T; type V = {let x:Bool;let w:T}; let x : Int } in
+module A : S1 = { type T = Int; type V = {let x:String;let w:Int}; let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+      ]),
+    ~f=check_view(false),
+  );
+};
+
 let cast_is_as_modeled = c => {
   let (m, s) = cast_program(~module_=true, c);
   let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
@@ -607,18 +704,7 @@ let cast_is_as_modeled = c => {
        );
   /* The cast to `{ ? }` stays with a hole item, and shows. */
   let shown_module = Option.is_some(c.hole) ? m ++ ":{ ? }" : m;
-  let results = program => {
-    let exp = elaborate(parse_exp(program));
-    let stepped =
-      switch (full_small_step_reduction(exp)) {
-      | LimitedCompleted((exp, _)) => exp
-      | StepLimitExceeded => fail("too many steps: " ++ program)
-      };
-    [
-      printed_with_ascriptions(evaluate(exp)),
-      printed_with_ascriptions(stepped),
-    ];
-  };
+  let results = cast_results;
   let both = expected => [expected, expected];
   let member = (x, ty) =>
     switch (has(c.members, x)) {
@@ -764,6 +850,7 @@ let through_unknown_around = [
   "(let f = fun m -> * in f($))",
   "(case ([$] : [?]) | [m] => * | _ => (0 : ?) end)",
   "(case ((0, $) : ?) | (_, m) => * end)",
+  "(case (0, $) | ((_, m) : ?) => * end)",
   "(type S = + A(?) + B in case (A($) : S) | A(m) => * | B => (0 : ?) end)",
   "(type S = + A(?) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => (0 : ?) end)",
   "(type S = + A(?) + B(?) in let s : ? = (A($) : S) in case (s : S) | A(m) => * | B(_) => (0 : ?) end)",
@@ -1045,7 +1132,7 @@ let gen_stuck: Gen.t(string) = {
       (2, "let (" ++ x ++ ", b) = ?"),
       (1, "let (" ++ x ++ ", b) = (" ++ y ++ ", 4)"),
       (1, "let " ++ x ++ " = ? + " ++ y),
-      (3, "type " ++ ty ++ " = proof_of " ++ y ++ " == 1 end"),
+      (3, "type " ++ ty ++ " = Int"),
       (2, y),
       (1, "?"),
       (2, "module M = { " ++ inner ++ " }"),
@@ -1100,9 +1187,9 @@ let first_types = List.take(own_types, 5);
 type declaration =
   | A_module(string)
   | A_type(string);
-/* An outer alias may have the same name as a type inside. Where the
-   declarations are a group this can change the meaning of a type line.
-   With [faulty], some declarations are wrong. */
+/* An alias [outer] to all of them can have the name of one: a type among them
+   means the alias before that one, and the declared type after it. With [faulty],
+   some are wrong. */
 type declarations = {
   outer: list(declaration),
   declared: list(declaration),
@@ -1157,14 +1244,10 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
     from > 0 && List.is_empty(outer) && String.equal(first, "B = M")
       ? [A_type("M = " ++ type_T(3))] : outer;
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
-  let* grouped = int_bound(3);
-  let rest =
-    grouped == 0
-      ? [A_type("Linked = [Next]"), ...rest] @ [A_type("Next = [Linked]")]
-      : rest;
   let* asked =
     oneof_list(
-      String.is_prefix(first, ~prefix="B") ? ["B.T", "M.T"] : ["M.T"],
+      String.is_prefix(first, ~prefix="B")
+        ? ["B..T", "M.T", "M..T"] : ["M.T", "M..T"],
     );
   return({
     outer,
@@ -1199,41 +1282,6 @@ let are_members = ds =>
       ),
       ~compare=String.compare,
     );
-/* Only a reference to a name first declared later can distinguish
-   sequential aliases from type items. Compute that condition from the
-   source, without asking the checker how it resolved a name. */
-let same_scope = declared => {
-  let defs =
-    switch (parse_exp("{ " ++ as_items(declared) ++ "0 }").term) {
-    | Module(items) =>
-      List.filter_map(items, ~f=(item: Mod.t) =>
-        switch (item.term) {
-        | ModType(tp, ty) =>
-          Option.map(TPat.alias_head(tp), ~f=((name, _, params)) =>
-            (
-              name,
-              Typ.free_vars(
-                ~bound=[name, ...List.concat_map(params, ~f=TPat.tyvars_of)],
-                ty,
-              ),
-            )
-          )
-        | _ => None
-        }
-      )
-    | _ => fail("expected a module")
-    };
-  let names = List.map(defs, ~f=fst);
-  let has = (names, x) => List.mem(names, x, ~equal=TyVar.equal);
-  let rec go = (before, defs) =>
-    switch (defs) {
-    | [] => true
-    | [(name, uses), ...rest] =>
-      List.for_all(uses, ~f=x => has(before, x) || !has(names, x))
-      && go([name, ...before], rest)
-    };
-  go([], defs);
-};
 let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   /* The types that [asked] is, of those there are. */
   let meanings = program =>
@@ -1247,31 +1295,20 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   if (!List.is_empty(expected)) {
     QuickAndSlow.reach(checked);
   };
-  let same = (expected, what, program) =>
+  let same = (what, program) => {
+    let program = (ty, v) => in_program(outer) ++ program(ty, v);
     check(
       list(string),
       what ++ " " ++ program("$", "$"),
       expected,
       meanings(program),
     );
-  let block = v =>
-    "{ " ++ as_items(declared) ++ "let r : " ++ asked ++ " = " ++ v ++ " }";
-  let module_ = (_, v) => in_program(outer) ++ block(v);
-  let group = meanings(module_);
-  same(group, "in a module inside a proof", (_, v) =>
-    in_program(outer)
-    ++ "type P = proof_of "
-    ++ block(v)
-    ++ ".r == "
-    ++ v
-    ++ " end in 0"
-  );
-  if (same_scope(declared)) {
-    check(list(string), module_("$", "$"), expected, group);
   };
-  same(expected, "in a type's expression", (_, v) =>
-    in_program(outer)
-    ++ "type P = proof_of "
+  same("in a module", (_, v) =>
+    "{ " ++ as_items(declared) ++ "let r : " ++ asked ++ " = " ++ v ++ " }"
+  );
+  same("in a theorem", (_, v) =>
+    "theorem t = "
     ++ in_program(declared)
     ++ "(("
     ++ v
@@ -1279,12 +1316,11 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
     ++ asked
     ++ "), 0) == ("
     ++ v
-    ++ ", 0) end in 0"
+    ++ ", 0) in 0"
   );
   if (are_members(declared)) {
-    same(group, "in a signature", (ty, _) =>
-      in_program(outer)
-      ++ "type S = { "
+    same("in a signature", (ty, _) =>
+      "type S = { "
       ++ as_members(declared)
       ++ "let r : "
       ++ asked
@@ -1296,28 +1332,10 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   true;
 };
 
-/* The errors, and the warnings about types. */
 let reported = program => {
   let (map, _) =
     Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(program));
-  let warned =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      List.filter_map(Info.warnings_of(info), ~f=w =>
-        switch (w) {
-        | TPat(_)
-        | Typ(_) =>
-          Some(
-            Haz3lcore.ErrorPrint.term_string_of(info)
-            ++ ": "
-            ++ Warning.show_list_item(w),
-          )
-        /* The names of values differ in what uses them. */
-        | Pat(_) => None
-        }
-      )
-      @ acc
-    );
-  List.sort(Haz3lcore.ErrorPrint.all(map) @ warned, ~compare=String.compare);
+  List.sort(Haz3lcore.ErrorPrint.all(map), ~compare=String.compare);
 };
 /* The type of the expression that [program] puts something around, as an error
    shows it. */
@@ -1335,8 +1353,8 @@ let shown_type = (program: (string => string) => string): option(string) =>
     },
   );
 
-/* Type definitions are allowed to name a later member. The value
-   annotations drawn here only use preceding members. */
+/* The types that a signature, as shown, names before it declares a member of that
+   name: they are others, which nobody can see. */
 let names_of_later_members = (shown: string): list(string) =>
   switch (parse_exp("(? : " ++ shown ++ ")") |> Exp.strip_wrappers) {
   | { term: Asc(_, { term: Sig(s), _ }), _ } =>
@@ -1351,9 +1369,7 @@ let names_of_later_members = (shown: string): list(string) =>
     List.concat_mapi(
       items,
       ~f=(i, item) => {
-        let later =
-          Sig.declares_type(item)
-            ? [] : List.filter_map(List.drop(items, i + 1), ~f=declares);
+        let later = List.filter_map(List.drop(items, i + 1), ~f=declares);
         Sig.typ_of_item(item)
         |> Option.value_map(~default=[], ~f=Typ.free_vars)
         |> List.map(~f=TyVar.written)
@@ -1370,24 +1386,21 @@ let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   if (!List.is_empty(expected)) {
     QuickAndSlow.reach(checked);
   };
-  let module_ = in_program(outer) ++ "{ " ++ as_items(declared) ++ "0 }";
-  let group = reported(module_);
-  let proof =
-    in_program(outer)
-    ++ "type P = proof_of { "
-    ++ as_items(declared)
-    ++ "let r = 0 }.r == 0 end in 0";
-  check(list(string), proof, group, reported(proof));
-  if (same_scope(declared)) {
-    check(list(string), module_, expected, group);
+  let same = (what, body) => {
+    let program = in_program(outer) ++ body;
+    check(
+      list(string),
+      what ++ " " ++ program,
+      expected,
+      reported(program),
+    );
   };
+  same("in a module", "{ " ++ as_items(declared) ++ "0 }");
   if (are_members(declared)) {
-    let signature =
-      in_program(outer)
-      ++ "fun (m : { "
-      ++ as_members(declared)
-      ++ "let r : Int }) -> 0";
-    check(list(string), signature, group, reported(signature));
+    same(
+      "in a signature",
+      "fun (m : { " ++ as_members(declared) ++ "let r : Int }) -> 0",
+    );
     let shown =
       shown_type(around =>
         in_program(outer)
@@ -1402,13 +1415,16 @@ let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   true;
 };
 
-let declarations_reported = {
-  let unbound = reported("type U = T in 1");
+let only_itself = [
+  "Error in term:\n  T\nNature of error: "
+  ++ Haz3lcore.ErrorPrint.only_itself("T"),
+];
+let declarations_reported =
   List.map(
     [
-      ("type T = T in 1", unbound),
-      ("{ type T = T; let x = 1 }", unbound),
-      ("fun (m : { type T = T; let x : Int }) -> m.x", unbound),
+      ("type T = T in 1", only_itself),
+      ("{ type T = T; let x = 1 }", only_itself),
+      ("fun (m : { type T = T; let x : Int }) -> m.x", only_itself),
       (
         "type Int(a) = (a, a) in 1",
         ["Error in term:\n  Int\nNature of error: Can't shadow type Int"],
@@ -1419,27 +1435,35 @@ let declarations_reported = {
       check(list(string), program, expected, reported(program))
     )
   );
-};
 
-/* Both Bs name the same M, so rechecking alone cannot tell whether
-   the printer confused them. Naming writes out the hidden B.T. */
+/* Both Bs name the same M. Rechecking alone cannot tell whether
+   the printer confused them. The type M is still in scope beside
+   module M. Only a second type M hides the last name. */
 let same_definition =
   test_case(
     "A shadowed alias of the same type is written out",
     `Quick,
     () => {
-      let program = around =>
+      let with_member = (extra, around) =>
         "type M = { type T = Float } in type B = M in "
         ++ "module M = { type T = Int } in module M = { type T = Bool } in "
-        ++ "let v : B.T = 1.5 in "
-        ++ "let bad = { type B = M; module M = { type T = [Bool] }; let r = v } in "
+        ++ "let v : B..T = 1.5 in "
+        ++ "let bad = { type B = M; module M = { type T = [Bool] }; "
+        ++ extra
+        ++ "let r = v } in "
         ++ around("bad");
-      let shown = Option.value_exn(shown_type(program));
+      let program = with_member("");
       check(
         string,
-        "The hidden B.T is written out",
-        "{ type B = M; module M:{ type T = [Bool] }; let r:Float }",
-        shown,
+        "The type M is available beside the module M",
+        "{ type B = M; module M:{ type T = [Bool] }; let r:M..T }",
+        Option.value_exn(shown_type(program)),
+      );
+      check(
+        string,
+        "When B and M are both hidden, the type is written out",
+        "{ type B = { type T = Float }; module M:{ type T = [Bool] }; type M = Bool; let r:Float }",
+        Option.value_exn(shown_type(with_member("type M=Bool; "))),
       );
       check(
         list(string),
@@ -1450,7 +1474,7 @@ let same_definition =
             program(e =>
               "("
               ++ e
-              ++ " : { type B = M; module M : { type T = [Bool] }; let r : B.T })"
+              ++ " : { type B = M; module M : { type T = [Bool] }; let r : B..T })"
             ),
           ),
         ),
@@ -1459,8 +1483,11 @@ let same_definition =
   );
 
 /* A type is printed as it would be written where it is shown: read there, it is the
-   same type, and what would be read as another has a tag. */
-let prints_as_it_reads = (checked, ((ds, values), ds', in_module)) => {
+   same type, and what would be read as another has a tag. Try the
+   same declarations both around the use and as members of its module.
+   Naming the type at the use and naming it in a signature can require
+   different paths, even under the same shadowing. */
+let check_shown_type = (checked, ((ds, values), ds'), in_module) => {
   let around = program_text(ds) ++ "let v : " ++ ds.asked ++ " = $ in ";
   let here = e =>
     in_module
@@ -1501,6 +1528,10 @@ let prints_as_it_reads = (checked, ((ds, values), ds', in_module)) => {
       };
     },
   );
+};
+
+let prints_as_it_reads = (checked, draw) => {
+  List.iter([false, true], ~f=check_shown_type(checked, draw));
   true;
 };
 
@@ -1550,7 +1581,6 @@ let gen_wide: Gen.t(wide) = {
           oneof_weighted([
             (4, return(`Value)),
             (2, return(`Type)),
-            (1, return(`Group)),
             (depth > 0 ? 2 : 0, return(`Module)),
             /* A name bound again: the last counts. */
             (1, return(`Twice)),
@@ -1585,16 +1615,6 @@ let gen_wide: Gen.t(wide) = {
               ),
               ...own,
             ],
-          );
-        | `Group =>
-          let (a, b) = (name("Even"), name("Odd"));
-          let line = (x, y) => "type " ++ x ++ " = [" ++ y ++ "]";
-          let pair = (x, y) => line(x, y) ++ "; " ++ line(y, x);
-          go(
-            i + 1,
-            values,
-            types,
-            [item(pair(a, b), pair(b, a), pair(a, b)), ...own],
           );
         | `Type =>
           let t = name("T");
@@ -1858,7 +1878,11 @@ let shown_cases = (~short) => {
           {
             outer: [],
             declared: [member],
-            asked: "M.T",
+            asked:
+              switch (member) {
+              | A_module(_) => "M.T"
+              | A_type(_) => "M..T"
+              },
           },
           [value],
         );
@@ -1869,14 +1893,8 @@ let shown_cases = (~short) => {
     );
   };
   QCheck.make(
-    Gen.triple(group(0), Gen.map(fst, group(5)), Gen.bool),
-    ~print=(((ds, _), ds', in_module)) =>
-    program_text(ds)
-    ++ "let v : "
-    ++ ds.asked
-    ++ " in "
-    ++ program_text(ds')
-    ++ (in_module ? "in a module" : "")
+    Gen.pair(group(0), Gen.map(fst, group(5))), ~print=(((ds, _), ds')) =>
+    program_text(ds) ++ "let v : " ++ ds.asked ++ " in " ++ program_text(ds')
   );
 };
 
@@ -1894,6 +1912,16 @@ let tests = (
             hole: None,
           }),
         )
+      ),
+      test_case(
+        "A seal preserves the arity of a hidden member",
+        `Quick,
+        hidden_arity,
+      ),
+      test_case(
+        "An unknown beside a hidden type keeps its refinement",
+        `Quick,
+        partial_equations,
       ),
       test_running_is_linear,
       same_definition,

@@ -369,7 +369,7 @@ module LetPatternLabels = {
     marks(
       "A rule after one that ascribes a label is still marked, as on dev",
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
-      ["Redundant"],
+      ["Match is not exhaustive", "Redundant"],
     ),
     /* 2782/F127: true was put at a, and 1 at the Bool */
     marks(
@@ -674,6 +674,7 @@ module ProbesInLabels = {
             | InfoTPat(_)
             | InfoMod(_)
             | InfoSig(_)
+            | InfoHyp(_)
             | InfoMPat(_)
             | InfoLabel(_)
             | Secondary(_) => acc
@@ -814,7 +815,7 @@ module OpenEntries = {
     ),
     typed(
       "A field type may be behind a label hole",
-      "? : (?=Int).a",
+      "? : (?=Int)..a",
       unknown(Internal),
     ),
     typed(
@@ -931,6 +932,7 @@ module InferredLabels = {
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | Secondary(_) => found
           }
@@ -1064,12 +1066,12 @@ module ProductProjection = {
   let tests = [
     fully_consistent_typecheck(
       "Consistent Type-level product projection",
-      {|type T = (a=Int, String) in 1 : T.a |},
+      {|type T = (a=Int, String) in 1 : T..a |},
       Some(int()),
     ),
     test_case("Inconsistent Type-level product projection", `Quick, () => {
       annotated_tree_test(
-        {|type T = (a=Int, String) in "" : T.a |},
+        {|type T = (a=Int, String) in "" : T..a |},
         int(),
         FIError.(
           Exp.(
@@ -1092,6 +1094,7 @@ module ProductProjection = {
                               ),
                             syn: string(),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ]),
                       )
@@ -1108,7 +1111,7 @@ module ProductProjection = {
     test_case("Missing label projection", `Quick, () => {
       FIError.(
         annotated_tree_test(
-          {|type T = (a=Int, String) in 1 : T.b |},
+          {|type T = (a=Int, String) in 1 : T..b |},
           unknown(Internal),
           FIError.Exp.(
             ty_alias(
@@ -1181,6 +1184,7 @@ module ExplicitlyUnlabeledTuples = {
                               ana: string(),
                               syn: int(),
                               written_size: None,
+                              is_undecided: false,
                             }),
                           ])
                         ),
@@ -1218,8 +1222,8 @@ let tests = (
           "(a=1)._",
           "[(a=1)]._",
           "[?]._",
-          {|let x : (a=Int)._ = "wrong" in x|},
-          "let x : ?._ = 1 in x",
+          {|let x : (a=Int).._ = "wrong" in x|},
+          "let x : ?.._ = 1 in x",
         ],
         ~f=program =>
         check(
@@ -1338,6 +1342,7 @@ let tests = (
                               ),
                             syn: prod([int(), int()]),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ])
                       ),
@@ -1386,6 +1391,7 @@ let tests = (
                           ana: string(),
                           syn: int(),
                           written_size: None,
+                          is_undecided: false,
                         }),
                       ])
                     ),
@@ -1699,6 +1705,7 @@ let tests = (
                     prod_entries([labeled("a", int()), labeled("b", int())])
                   ),
                 written_size: Some(2),
+                is_undecided: false,
               }),
             ]),
           );
@@ -1955,7 +1962,7 @@ let tests = (
     reports_errors(
       0,
       "A labeled pattern against a tuple whose label is a hole has no invalid label",
-      "case (?=?) | (a=1) => ? end",
+      "case (?=?) | (a=1) => ? | _ => ? end",
     ),
     reports_errors(
       0,

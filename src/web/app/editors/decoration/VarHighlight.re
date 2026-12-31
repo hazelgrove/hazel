@@ -14,7 +14,14 @@ let ids_from_info =
   let current_id =
     switch (ci) {
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+    | InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }) =>
       Language.Label.rep_id(label)
     | InfoTyp(_)
     | InfoExp(_)
@@ -23,6 +30,7 @@ let ids_from_info =
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => Language.Info.id_of(ci)

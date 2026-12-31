@@ -44,6 +44,8 @@ type exp = {
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
   disputed: option((Typ.t, Typ.t)),
+  /* Which thing it is, and which its parts are (Path). */
+  known: Known.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
   marks: list(Mark.t),
@@ -88,8 +90,7 @@ type typ = {
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TypOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
@@ -99,8 +100,7 @@ type tpat = {
   co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
-  warnings: list(Warning.list_item),
+  message: option(Message.t) /* Some(TPatOk(_)) when marks = [] */
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
@@ -128,10 +128,22 @@ type sig_ = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
+  in_signature: bool,
   id: Util.Id.t,
   user_term: MPat.t,
   cls: Cls.t,
   sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
+
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Util.Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
@@ -143,11 +155,12 @@ type label = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  /* Available labels when in dot-access position */
-  dot_labels: list(string),
+  /* Available labels when in dot-access position. Made when they are shown: each
+     dot after a module can offer all that is in it. */
+  dot_labels: lazy_t(list(string)),
   /* Those of them that name a type function where a type is expected, and so
      are to be applied */
-  labels_to_apply: list(string),
+  labels_to_apply: lazy_t(list(string)),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
@@ -165,6 +178,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);
@@ -201,7 +215,6 @@ let is_typable_term: option(t) => bool;
 let exp_co_ctx: exp => CoCtx.t;
 let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
-let pat_ctx: pat => Ctx.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let is_label: t => bool;

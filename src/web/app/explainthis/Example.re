@@ -32,6 +32,7 @@ let operator = (sort, v) =>
   Piece.mk_tile(Form.classify_label(sort, [v]), []);
 let exp = v => operand(Sort.Exp, v);
 let pat = v => operand(Sort.Pat, v);
+let hyp = v => operand(Sort.Hyp, v);
 let typ = t => operand(Sort.Typ, t);
 let tpat = v => operand(Sort.TPat, v);
 let mk_list_exp = mk_tile(ListLit, Exp);
@@ -102,7 +103,6 @@ let mk_pause = mk_tile(FilterPause, Exp);
 let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
-let mk_proof_of = mk_tile(ProofOf, Typ);
 let linebreak = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 

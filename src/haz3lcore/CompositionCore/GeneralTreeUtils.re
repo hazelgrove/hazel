@@ -1,7 +1,5 @@
-open Util;
 open Language;
 open Language.Statics;
-open HighLevelNodeMap.Utils;
 
 /* The infos of the wanted parts of a binding, out of those of the program. A
    part is not checked again by itself: what it means can depend on where it
@@ -60,7 +58,6 @@ let subtree_of =
       | LivelitName(_)
       | Var(_)
       | Theorem(_)
-      | ProofObject(_)
       | Forall(_)
       | FixF(_)
       | Use(_)
@@ -95,6 +92,7 @@ let subtree_of =
     | InfoTPat(_)
     | InfoLabel(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => raise(Failure("Current node is not an expression"))
@@ -107,206 +105,19 @@ let subtree_of =
   );
 };
 
-let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
-  /*
-   Returns the CoCtx containing exclusively references to the given let/tyalis expression
-   */
-
-  let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
-
-  switch (curr) {
-  | InfoExp(info) =>
-    let entire_coctx = info.co_ctx;
-    let body_coctx =
-      switch (Exp.term_of(info.user_term)) {
-      | Let(_, _, body)
-      | TyAlias(_, _, body)
-      | ModuleExp(_, _, body) =>
-        switch (exp_to_info(body)) {
-        | InfoExp({ co_ctx, _ }) => co_ctx
-        | _ =>
-          raise(
-            Failure("Body of let/type alias/module is not an expression"),
-          )
-        }
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let, type alias, or module expression",
-          ),
-        )
-      };
-    // Find variables that appear in body_coctx but not in entire_coctx
-    // Effectively takes the set difference of body_coctx and entire_coctx
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
-      body_coctx,
-    );
-  | InfoMod({ co_ctx, scope_co_ctx, _ }) =>
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(co_ctx, var_name),
-      scope_co_ctx,
-    )
-  | _ =>
-    raise(
-      Failure("Current node is not a let, type alias, or module expression"),
-    )
-  };
-};
-
-let rec var_names_of_pat = (pat: Pat.t): list(string) => {
-  switch (pat.term) {
-  | Var(name) => [name]
-  | Ap(pat1, pat2)
-  | Cons(pat1, pat2) => var_names_of_pat(pat1) @ var_names_of_pat(pat2)
-  | Parens(pat)
-  | Asc(pat, _) => var_names_of_pat(pat)
-  | ListLit(pats) => List.concat_map(~f=var_names_of_pat, pats)
-  | Tuple(entries) =>
-    List.concat_map(
-      ~f=entry => var_names_of_pat(TupleEntry.value(entry)),
-      entries,
-    )
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | Constructor(_, _)
-  | LabelLit(_)
-  | Projector(_, _) => []
-  };
-};
-
-/** After a pattern edit, the post-edit [[Let]]'s [[co_ctx]] can already treat
-    stale body spellings (old pattern name) as outer/free, so they wrongly
-    survive the [[entire_coctx]] filter in [[get_refs_to]]. Use the pre-edit
-    [[Let]]'s [[co_ctx]] for that filter, while still taking the body from the
-    post-edit term and resolving it in the current [[info_map]]. */
-let get_refs_to_after_pattern_edit =
-    (
-      ~pre_edit_let_info: Info.t,
-      ~post_edit_let_info: Info.t,
-      info_map: Id.Map.t(Info.t),
-    )
-    : CoCtx.t => {
-  let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
-  /* Fn-sugar (`let f(x) = def`) scopes f AND the params over the def (it
-     desugars to a recursive `let f = fun x -> def`), so recursive calls
-     and param uses live in the def's co_ctx; over the body only f is
-     bound. Applied only when old and new patterns are both sugar — for
-     plain lets the pattern does not scope over the def. Note the
-     whole-let co_ctx unions in the def's co_ctx unfiltered, so for
-     recursive bindings the pre-edit co_ctx filter below would wrongly
-     drop the body's refs to f. */
-  let is_sugar = (p: Pat.t) => Option.is_some(SugaredLet.detect(p));
-  let refs_after_sugar_edit = (~p_old: Pat.t, ~def: Exp.t, ~body_coctx) => {
-    let old_names = var_names_of_pat(p_old);
-    let head_names = var_names_of_pat(SugaredLet.binder(p_old));
-    let def_refs =
-      switch (exp_to_info(def)) {
-      | InfoExp({ co_ctx, _ }) =>
-        VarMap.filter(
-          ((n, _)) => List.mem(old_names, n, ~equal=String.equal),
-          co_ctx,
-        )
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => []
-      };
-    let body_refs =
-      VarMap.filter(
-        ((n, _)) => List.mem(head_names, n, ~equal=String.equal),
-        body_coctx,
-      );
-    def_refs @ body_refs;
-  };
-  switch (pre_edit_let_info, post_edit_let_info) {
-  | (InfoExp(pre_let), InfoExp(term_after)) =>
-    let entire_coctx = pre_let.co_ctx;
-    let body_coctx =
-      switch (Exp.term_of(term_after.user_term)) {
-      | Let(_, _, body)
-      | TyAlias(_, _, body)
-      | ModuleExp(_, _, body) =>
-        switch (exp_to_info(body)) {
-        | InfoExp({ co_ctx, _ }) => co_ctx
-        | _ =>
-          raise(
-            Failure("Body of let/type alias/module is not an expression"),
-          )
-        }
-      | _ =>
-        raise(
-          Failure(
-            "Current node is not a let, type alias, or module expression",
-          ),
-        )
-      };
-    switch (
-      Exp.term_of(pre_let.user_term),
-      Exp.term_of(term_after.user_term),
-    ) {
-    | (Let(p_old, _, _), Let(p_new, def, _))
-        when is_sugar(p_old) && is_sugar(p_new) =>
-      refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
-    | _ =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
-        body_coctx,
-      )
+/* Match names in the order they occur on the two sides of a pattern
+   edit. A function definition also binds its arguments in the definition. */
+let pattern_bindings = (curr: Info.t): Binding.s => {
+  let p =
+    switch (curr) {
+    | InfoPat({ user_term: p, _ }) => p
+    | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
+    | _ => raise(Failure("Expected a value or module pattern"))
     };
-  | (InfoMod(pre_item), InfoMod(item_after)) =>
-    let body_coctx = item_after.scope_co_ctx;
-    let unaffected = () =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(pre_item.co_ctx, var_name),
-        body_coctx,
-      );
-    switch (pre_item.user_term.term) {
-    | ModLet(p_old, _) when is_sugar(p_old) =>
-      switch (item_after.user_term.term) {
-      | ModLet(p_new, def) when is_sugar(p_new) =>
-        refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | ModLet(_)
-      | ModRenamed(_)
-      | ModType(_)
-      | ModExp(_)
-      | ModuleMod(_)
-      | ModVal(_) => unaffected()
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ModLet(_)
-    | ModRenamed(_)
-    | ModType(_)
-    | ModExp(_)
-    | ModuleMod(_)
-    | ModVal(_) => unaffected()
-    };
-  | _ =>
-    raise(
-      Failure(
-        "get_refs_to_after_pattern_edit: expected expression infos for both arguments",
-      ),
-    )
-  };
-};
-
-let get_var_names_from_pat = (curr: Info.t): list(string) => {
-  switch (curr) {
-  | InfoPat({ user_term: term, _ }) => var_names_of_pat(term)
-  | _ => raise(Failure("Pat is not a pattern"))
+  switch (SugaredLet.detect(p)) {
+  | Some((f, args, _)) =>
+    List.concat_map([f, ...SugaredLet.value_params(args)], ~f=Pat.bindings)
+  | None => Pat.bindings(p)
   };
 };
 
@@ -332,8 +143,10 @@ let name_occurs_within =
   let occurs = (info: Info.t) =>
     switch (info) {
     | InfoExp({ user_term: { term: Var(n) | Constructor(n, _), _ }, _ })
+    | InfoMPat({ user_term: { term: Var(n), _ }, _ })
     | InfoPat({ user_term: { term: Var(n), _ }, _ }) =>
       String.equal(n, name)
+    | InfoTPat({ user_term: { term: Var(n), _ }, _ })
     | InfoTyp({
         user_term: { term: Var(n), _ },
         expects: ProjectionExpected,
@@ -347,6 +160,7 @@ let name_occurs_within =
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => false
@@ -363,74 +177,34 @@ let name_occurs_within =
      );
 };
 
-let update_use_sites_of_var =
-    (z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
-    : Zipper.t => {
-  /*
-   Updates the use sites of the given variables in the co-context.
-   */
-  // Iterate through all variables in the co-context
-  List.fold_left(
-    ~f=
-      (acc_z, (var_name, entries)) =>
-        // Only update variables that match the old_name
-        if (String.equal(var_name, old_name)) {
-          // Iterate through all entries (IDs) for this variable
-          List.fold_left(
-            ~f=
-              (acc_z', entry) => {
-                let id = entry.CoCtx.id;
-                switch (Select.tile(id, acc_z')) {
-                | Some(z') =>
-                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
-                  |> Option.value(~default=z')
-                | None => acc_z'
-                };
-              },
-            ~init=acc_z,
-            entries,
-          );
-        } else {
-          acc_z;
-        },
-    ~init=z,
-    co_ctx,
+/* Resolve each use in the original program. Once the binder is gone
+   the same token may name an outer variable or a constructor, or cease
+   to be a path. Only edit lexical references. A selected label (M.x)
+   belongs to the interface of the module. */
+let update_use_sites_of_pat =
+    (~z, ~info_map: Statics.Map.t, ~old_bindings: Binding.s, ~new_names) => {
+  let changes =
+    List.map2_exn(old_bindings, new_names, ~f=(binding: Binding.t, name) =>
+      (binding.id, (binding.name, name))
+    )
+    |> Id.Map.of_list;
+  Id.Map.fold(info_map, ~init=z, ~f=(~key as id, ~data as info, z) =>
+    switch (info) {
+    | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ })
+    | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
+      switch (
+        Option.bind(Info.get_binding_site(info), ~f=Id.Map.find(changes))
+      ) {
+      | Some((before, after)) when !String.equal(before, after) =>
+        switch (Select.tile(id, z)) {
+        | Some(selected) =>
+          Parser.to_zipper(~root=Exp, ~zipper_init=selected, after)
+          |> Option.value(~default=z)
+        | None => z
+        }
+      | _ => z
+      }
+    | _ => z
+    }
   );
 };
-
-let update_use_sites_of_pat =
-    (
-      ~z: Zipper.t,
-      ~co_ctx: CoCtx.t,
-      ~old_names: list(string),
-      ~new_names: list(string),
-    )
-    : Zipper.t =>
-  /*
-   Updates the use sites of the given variables in the co-context.
-
-   When old/new bind different numbers of names (e.g. (x, y, z) -> (a, b)) we
-   cannot determine which new var maps to which old var; callers must reject
-   that case up front (see the Update(Pattern) arm in [[CompositionGo]]), so
-   hitting it here is a hard error rather than a silent no-op.
-   */
-  switch (ListUtil.combine_opt(old_names, new_names)) {
-  | None =>
-    raise(
-      Failure(
-        "Cannot rewrite use sites: the old pattern binds "
-        ++ string_of_int(List.length(old_names))
-        ++ " name(s), the new pattern binds "
-        ++ string_of_int(List.length(new_names))
-        ++ ".",
-      ),
-    )
-  | Some(pairs) =>
-    List.fold_left(
-      ~f=
-        (acc_z, (old_name, new_name)) =>
-          update_use_sites_of_var(acc_z, co_ctx, old_name, new_name),
-      ~init=z,
-      pairs,
-    )
-  };

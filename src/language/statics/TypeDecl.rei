@@ -15,39 +15,24 @@ type t = {
      alias. Ill-kinded parts of [def], which are marked where they are
      written, are the unknown type. */
   meaning: Typ.alias_def,
-  /* The reduced and written operands that need the alias's own entries to determine its head,
-     as A in type A = (a=A.b).a. */
-  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
+  /* If it is not, it only leads back to itself, which is an error, and [def]
+     means `?` (Definition.is_contractive). */
+  is_contractive: bool,
+  /* The operands that need the alias's own entries to determine its head, as A in
+     type A = (a=A.b).a. */
+  needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
-  /* As written in the signature, before tying any forward references. */
-  equation: Typ.t,
-  /* The context in which [typ] is closed, shared by its component, and
-     the scope of its right hand side before binding the parameters. */
-  at: Ctx.t,
-  group: option(Ctx.t),
-  /* A literal re-export changes no constructor binding. */
-  reexport: bool,
-  circle: bool,
-};
-
-type items = {
-  ctx: Ctx.t,
-  siblings: Ctx.TyVarMap.t(Grammar.member_root),
-  resolve: (Ctx.t, TPat.t, Typ.t) => option(t),
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
-/* As [resolve], with the other type definitions of this module. */
-let with_items: (Ctx.t, TypeItems.definitions, items => 'a) => 'a;
-
 /* The name is abstract in ctx while its definition is checked. */
-let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
+let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list(list(Typ.t));
 
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
@@ -56,7 +41,7 @@ let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 /* [ctx] extended with what the declaration's own definition may mention:
    the alias, abstract unless the written definition refers to it, and
    the parameters. */
-let bind_in_def: t => Ctx.t;
+let bind_in_def: (Ctx.t, t) => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to
@@ -131,3 +116,9 @@ let annotation:
 let read:
   (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
   Typ.t;
+
+/* [read], in the syntax of types that have been read. A signature as written
+   cannot be in the answer, whatever [ty] is. */
+let part:
+  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
+  Part.t;

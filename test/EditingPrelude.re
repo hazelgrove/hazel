@@ -5,10 +5,28 @@ open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* The tokens of a text and where they start, as Menhir's lexer has them, and a
+   character of which it makes none as it is. */
+let tokens_at = (text: string): list((int, string)) => {
+  open MenhirParser;
+  Lexer.reset();
+  let lexbuf = Lexing.from_string(text);
+  let rec go = tokens =>
+    switch (Lexer.raw_token(lexbuf)) {
+    | EOF => List.rev(tokens)
+    /* Every other token, one added later too, is kept as its text. */
+    | _
+    | exception (Failure(_)) =>
+      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
+    };
+  go([]);
+};
+
 /* Where a hole stands among spaces is not part of what was typed, nor is
    whether it stands in for one of them: a space typed between two operators
    makes the hole there, and one typed before the second does not. */
 let rec holes_first_at = (sort, seg: Segment.t): Segment.t => {
+  let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
   /* Between two items either side of the line break denotes the
      very same missing semicolon. Keep its shape and all the secondary
      in order, and compare it before the whole run. */
@@ -28,7 +46,6 @@ let rec holes_first_at = (sort, seg: Segment.t): Segment.t => {
     } else {
       seg;
     };
-  let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {

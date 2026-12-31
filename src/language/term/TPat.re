@@ -22,7 +22,6 @@ let rec rename = (x: TyVar.t, tp: t): t => {
   let (term, rewrap) = IdTagged.unwrap(tp);
   switch (term) {
   | Var(_) => (Var(x): term) |> rewrap
-  | Nonrec(inner) => (Nonrec(rename(x, inner)): term) |> rewrap
   | Parens(inner) => (Parens(rename(x, inner)): term) |> rewrap
   | Param(_)
   | Tuple(_)
@@ -37,7 +36,6 @@ let rec to_written = (tp: t): t => {
   let (term, rewrap) = IdTagged.unwrap(tp);
   switch (term) {
   | Var(x) => (Var(TyVar.of_written(TyVar.written(x))): term) |> rewrap
-  | Nonrec(inner) => (Nonrec(to_written(inner)): term) |> rewrap
   | Parens(inner) => (Parens(to_written(inner)): term) |> rewrap
   | Tuple(tps) => (Tuple(List.map(~f=to_written, tps)): term) |> rewrap
   | Param(head, params) =>
@@ -67,7 +65,6 @@ let rec cls_of_term: Grammar.tpat_term('a) => cls =
      the inner node's cls so the cursor inspector shows the
      underlying binder's info (e.g. "Type binder tuple" on the parens
      around `(a, b)`) instead of a standalone "Parenthesized" label. */
-  | Nonrec(inner)
   | Parens(inner) => cls_of_term(inner.term);
 
 let show_cls: cls => string =
