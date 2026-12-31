@@ -633,17 +633,17 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
 
 /* A binding with an error, usable in a module too. Repeat a name at
    distinct sites as well as putting parentheses around a single site. */
-let mistaken_binding = (x, part, rs) => {
+let mistaken_binding = (~projectors, x, part, rs) => {
   let pick = choices => Gen.oneof_list(choices, rs);
   let sp = Printf.sprintf;
   let wrong = pick(["true", {|"s"|}, "false"]);
   let bad_sum = () => sp("(%s) + %s", part(), wrong);
-  switch (Gen.int_bound(4, rs)) {
-  | 0 => sp("let (%s, %s) : (Int, Int) = (%s, 1)", x, wrong, part())
+  switch (Gen.int_bound(projectors ? 4 : 2, rs)) {
+  | 0 => sp("let (%s, %s) : (Int, Int) = ((%s), 1)", x, wrong, part())
   | 1 =>
     let name = pick(["Nope", "Missing"]);
     let other = pick([name, "Int", "UnknownName"]);
-    sp("let %s : ((%s), %s) = (%s, 1)", x, name, other, part());
+    sp("let %s : ((%s), %s) = ((%s), 1)", x, name, other, part());
   | 2 => sp("let %s = (%s)(%s)", x, bad_sum(), part())
   | _ =>
     let wrap = pick(["fold", "probe"]);
@@ -656,8 +656,8 @@ let mistaken_binding = (x, part, rs) => {
    definitions, functions and modules, casts to and from `?`, and what leaves
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
    holes, unbound names, divisions by zero, a cast that fails and mistakes
-   in bindings. With [mistake], start with such a binding. */
-let int_program = (~stuck, ~mistake, fuel): Gen.t(string) => {
+   in bindings. */
+let int_program = (~stuck, ~projectors, fuel): Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
     let names = ref(0);
@@ -716,7 +716,7 @@ let int_program = (~stuck, ~mistake, fuel): Gen.t(string) => {
       };
       let mistaken = () => {
         let x = fresh("v");
-        (mistaken_binding(x, def, rs), [x]);
+        (mistaken_binding(~projectors, x, def, rs), [x]);
       };
       let function_ = () => {
         let (f, x) = (fresh("f"), fresh("x"));
@@ -742,19 +742,19 @@ let int_program = (~stuck, ~mistake, fuel): Gen.t(string) => {
             (2, module_),
           ]);
     };
-    if (mistake) {
-      let item = mistaken_binding("x", () => exp([], fuel), rs);
-      Gen.bool(rs)
-        ? sp("module M = { %s } in M.x", item)
-        : sp("(%s in x)", item);
-    } else {
-      exp([], fuel);
-    };
+    exp([], fuel);
   };
 };
 
+/* EditorWork reads plain text without materializing projector triggers. */
 let gen_program = (~stuck: bool): Gen.t(string) =>
-  Gen.bind(Gen.int_range(4, 12), int_program(~stuck, ~mistake=false));
+  Gen.bind(Gen.int_range(4, 12), int_program(~stuck, ~projectors=false));
 
-let gen_program_with_errors = fuel =>
-  int_program(~stuck=true, ~mistake=true, fuel);
+/* For editor laws, require at least one error and include folds and probes. */
+let gen_program_with_errors = (fuel, rs) => {
+  let part = () => int_program(~stuck=true, ~projectors=true, fuel, rs);
+  let item = mistaken_binding(~projectors=true, "x", part, rs);
+  Gen.bool(rs)
+    ? Printf.sprintf("module M = { %s } in M.x", item)
+    : Printf.sprintf("(%s in x)", item);
+};
