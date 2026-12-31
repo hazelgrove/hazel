@@ -211,6 +211,7 @@ let run = (z: Zipper.t): (Language.Exp.t, Language.Sample.Map.t) => {
 let int_value = (e: Language.Exp.t): option(int) =>
   switch (e.term) {
   | Atom(Int(n)) => Util.Bigint.to_int(n)
+  /* Only a literal integer can satisfy the result and sample checks. */
   | _ => None
   };
 
@@ -295,6 +296,13 @@ let grouping_tests = [
       check_sum(load(code));
       check_sum(Test_Editing.perform(Zipper.init(), [Paste(code)]));
     },
+  ),
+  test_load(
+    ~name=
+      "An optional leading plus inside statics keeps a later probe grouped",
+    ~code="let f : ^^statics(+ A + B) -> Int = ? in ^^probe(1+2)*3",
+    ~term="let f : ( + A + B) -> Int = ? in (1+2)*3",
+    ~printed="let f : (^^statics(+ A + B)) -> Int = ? in (^^probe(1+2))*3",
   ),
   test_load_unchanged(
     ~name="A probe between commas is already grouped",

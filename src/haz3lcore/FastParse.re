@@ -455,49 +455,55 @@ let weave =
     annotation := outer;
     (child, rest);
   };
-  let rec weave_seg = (~sort, targets, seg: Segment.t): Segment.t => {
+  let rec weave_seg = (~sort, ~inside_trigger=false, targets, seg: Segment.t) => {
     /* A flat segment, such as a long list in a module member, can have
        many more pieces than fit on the JS stack. Consume tokens in order,
        recursing on the stack only to enter a child. */
     let rec loop = (acc, seg) =>
-      switch (weave_trigger(targets, seg)) {
-      | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
-      | None =>
-        switch (seg) {
-        | [] => List.rev(acc)
-        | [Tile(pt), ...rest]
-            when
-              Tile.has_label(pt, ["+"])
-              && Tile.mold(pt).out == Sort.Typ
-              && peek(0) != Some("+") =>
-          /* the printer emits a leading + on sums; the source may not have
-             one (both spellings read as the same Sum) — skip the piece */
-          loop(acc, rest)
-        | [Tile(t), ..._] as seg
-            when
-              Tile.mold(t).out == Sort.Typ
-              && !Tile.has_label(t, ["+"])
-              && peek(0) == Some("+") =>
-          /* the mirror case: the source spells the optional leading + on a
-             sum the printer omitted (menhir terms lose the leading-plus id
-             evidence this branch's printer reads) — land the prefix tile
-             the typing parser would make */
-          let (gap, _) = expect("+");
-          operator();
-          let plus =
-            Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
-          loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
-        | [p, ...rest] => loop(List.rev_append(weave_piece(p), acc), rest)
-        }
+      if (inside_trigger && peek(0) == Some(")")) {
+        (List.rev(acc), seg);
+      } else {
+        switch (weave_trigger(targets, seg)) {
+        | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
+        | None =>
+          switch (seg) {
+          | [] => (List.rev(acc), [])
+          | [Tile(pt), ...rest]
+              when
+                Tile.has_label(pt, ["+"])
+                && Tile.mold(pt).out == Sort.Typ
+                && peek(0) != Some("+") =>
+            /* the printer emits a leading + on sums; the source may not have
+               one (both spellings read as the same Sum) — skip the piece */
+            loop(acc, rest)
+          | [Tile(t), ..._] as seg
+              when
+                Tile.mold(t).out == Sort.Typ
+                && !Tile.has_label(t, ["+"])
+                && peek(0) == Some("+") =>
+            /* the mirror case: the source spells the optional leading + on a
+               sum the printer omitted (menhir terms lose the leading-plus id
+               evidence this branch's printer reads) — land the prefix tile
+               the typing parser would make */
+            let (gap, _) = expect("+");
+            operator();
+            let plus =
+              Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+            loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
+          | [p, ...rest] =>
+            loop(List.rev_append(weave_piece(p), acc), rest)
+          }
+        };
       };
-    let woven = loop([], seg);
-    List.is_empty(targets^)
-      ? woven
-      : group_targets(~sort=sort(), targets^, woven)
-        |> Option.value(~default=woven);
+    let (woven, rest) = loop([], seg);
+    let grouped =
+      List.is_empty(targets^)
+        ? woven
+        : group_targets(~sort=sort(), targets^, woven)
+          |> Option.value(~default=woven);
+    (grouped, rest);
   }
-  /* Trigger at the head of a segment, shared by weave_seg and by the
-     grab inside consume_trigger — so triggers nest (^^probe(^^slider(1))).
+  /* Trigger at the head of a segment, possibly inside another trigger.
      Returns the pieces the trigger contributes and the segment left over;
      None when the next source token is not a trigger this parse handles. */
   and weave_trigger =
@@ -593,7 +599,7 @@ let weave =
                 weave_child(
                   sort,
                   () => {
-                    let child = weave_seg(~sort, ref([]), child_seg);
+                    let (child, _) = weave_seg(~sort, ref([]), child_seg);
                     (child, expect(label_tok));
                   },
                 );
@@ -649,29 +655,13 @@ let weave =
         Mismatch /* triggers are written ^^kind( adjacent */
       );
     };
-    let targets = ref([]);
-    let rec grab = (ps: Segment.t, acc: Segment.t) =>
-      if (peek(0) == Some(")")) {
-        (List.rev(acc), ps);
-      } else {
-        switch (weave_trigger(targets, ps)) {
-        | Some((head, rest)) => grab(rest, List.rev(head) @ acc)
-        | None =>
-          switch (ps) {
-          | [] => raise(Mismatch)
-          | [q, ...qs] => grab(qs, List.rev(weave_piece(q)) @ acc)
-          }
-        };
-      };
-    let (wrapped, rest) = grab(seg, []);
-    let wrapped =
-      group_targets(~sort=Sort.Exp, targets^, wrapped)
-      |> Option.value(~default=wrapped);
+    let (wrapped, rest) =
+      weave_seg(~sort=() => Sort.Exp, ~inside_trigger=true, ref([]), seg);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
   let targets = ref([]);
-  let woven = weave_seg(~sort=() => Sort.Exp, targets, seg);
+  let (woven, _) = weave_seg(~sort=() => Sort.Exp, targets, seg);
   if (idx^ != Array.length(toks)) {
     note(
       "segment ended with "

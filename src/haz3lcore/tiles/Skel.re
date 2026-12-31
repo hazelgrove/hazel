@@ -220,10 +220,16 @@ let rec has_range = ((first, last) as wanted, skel: t): bool => {
   | Post(l, _) when last < start => has_range(wanted, l)
   | Bin(_, _, r)
   | Pre(_, r) when first > stop => has_range(wanted, r)
-  | _ when first <= start && stop <= last => range(skel) == wanted
-  | _ =>
-    first > start
-    && last < stop
-    && List.exists(Aba.get_bs(op), ~f=has_range(wanted))
+  | Op(_)
+  | Pre(_, _)
+  | Post(_, _)
+  | Bin(_, _, _) =>
+    if (first <= start && stop <= last) {
+      range(skel) == wanted;
+    } else {
+      first > start
+      && last < stop
+      && List.exists(Aba.get_bs(op), ~f=has_range(wanted));
+    }
   };
 };
