@@ -498,7 +498,13 @@ module Update = {
       switch (action) {
       | UpdateResult(ResultOk({ result, _ })) =>
         perform_side_effect(~schedule_global, model, ct, result)
-      | _ => ()
+      | UpdateResult(ResultFail(_) | ResultPending(_))
+      | ToggleStepper
+      | StepperAction(_)
+      | EvalEditorAction(_)
+      | TheoremsAction(_)
+      | StartStreamingEval
+      | MergeStreamingEval(_) => ()
       };
       let* slide =
         AgentSlide.result(
