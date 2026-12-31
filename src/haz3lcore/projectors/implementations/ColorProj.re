@@ -17,13 +17,14 @@ module Literal = {
 
   let byte_of = (v): option(int) => Bigint.to_int(v);
 
-  let same_kind = (a: literal, b: literal): bool =>
-    switch (a, b) {
-    | (LOklch(_), LOklch(_))
-    | (LRgb(_), LRgb(_)) => true
-    | (LOklch(_), LRgb(_))
-    | (LRgb(_), LOklch(_)) => false
-    };
+  type form =
+    | AsOklch
+    | AsRgb;
+
+  let form_of_literal =
+    fun
+    | LOklch(_) => AsOklch
+    | LRgb(_) => AsRgb;
 
   /* The literal `e` holds, and how to write another in its place. Same kind
      rewrites only the three leaves, under their wrappers, so every id and any
@@ -60,7 +61,8 @@ module Literal = {
           | _ => None
           };
         let write = (current: literal, l: literal): Language.Exp.t => {
-          let kept = same_kind(current, l);
+          let kept =
+            Poly.equal(form_of_literal(current), form_of_literal(l));
           let (name, v1, v2, v3) =
             switch (l) {
             | LOklch(l, c, h) =>
@@ -168,13 +170,6 @@ module Literal = {
    canvas: each plane is one or two CSS gradients, so the browser interpolates
    and there is nothing to redraw imperatively. */
 module M: Projector = {
-  /* Read off the term, not held in the model, so the lit tab and the
-     constructor on screen cannot disagree. */
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type form =
-    | AsOklch
-    | AsRgb;
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type target =
     | Plane /* Oklch: lightness x chroma.  Rgb: saturation x value */
@@ -245,11 +240,6 @@ module M: Projector = {
   /* --- reading and writing the literal --- */
 
   open Literal;
-
-  let form_of_literal =
-    fun
-    | LOklch(_) => AsOklch
-    | LRgb(_) => AsRgb;
 
   let literal_of_info = (info: info): literal =>
     switch (
