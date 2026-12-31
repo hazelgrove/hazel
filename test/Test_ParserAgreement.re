@@ -316,6 +316,7 @@ let rec same_words = (parsed, edited) =>
       }
     )
   | ([x, ...xs], [y, ...ys]) => String.equal(x, y) && same_words(xs, ys)
+  /* With just one list exhausted, a word would be lost or added. */
   | _ => false
   };
 
