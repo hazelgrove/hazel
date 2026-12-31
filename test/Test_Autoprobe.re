@@ -984,11 +984,73 @@ let pending_after_cut = line => {
   );
 };
 
+/* Caret autoprobe must not keep a deleted definition id in autoprobe_target
+   when statics is deferred after deleting the definition body. */
+let caret_autoprobe_deleted_deferred = () => {
+  let at = (row, col) => Util.Point.mk(~row, ~col);
+  let settings = probe_all_settings(false).core;
+  let z =
+    Test_Indication.(mk("let x = ¦1 + 2 in\n3") |> perform(Zipper.init()));
+  let editor =
+    Web.CodeEditable.Model.mk(Editor.Model.mk(z, ~root=Exp))
+    |> Web.CodeEditable.Update.calculate(
+         ~settings,
+         ~autoprobe_mode=AutoProbe.Caret,
+         ~is_edited=true,
+         ~statics_mode=Normal,
+         ~stitch=Fn.id,
+         ~dynamics=Dynamics.Map.empty,
+         ~is_dynamic_term=false,
+       );
+  check(
+    int,
+    "autoprobe target placed",
+    1,
+    List.length(editor.editor.state.zipper.refractors.autoprobe_target),
+  );
+  let cell: Web.CellEditor.Model.t = {
+    editor,
+    result: Web.EvalResult.Model.init,
+  };
+  let cell =
+    cell
+    |> perform_cell(
+         ~probe_all=false,
+         Select(PointToPoint((at(0, 8), at(0, 13)))),
+       )
+    |> perform_cell(~probe_all=false, Destruct(Local(Left, ByChar)));
+  let after =
+    Web.CodeEditable.Update.calculate(
+      ~settings,
+      ~autoprobe_mode=AutoProbe.Caret,
+      ~is_edited=true,
+      ~statics_mode=Defer,
+      ~stitch=Fn.id,
+      ~dynamics=Dynamics.Map.empty,
+      ~is_dynamic_term=false,
+      cell.editor,
+    );
+  let r = after.editor.state.zipper.refractors;
+  let live_ids =
+    Segment.IDs.all(Zipper.unselect_and_zip(after.editor.state.zipper));
+  let dead =
+    List.filter(r.autoprobe_target, ~f=id =>
+      !List.mem(live_ids, id, ~equal=Id.equal)
+    );
+  check(int, "no dead autoprobe_target", 0, List.length(dead));
+  check(int, "no multis.ids", 0, Id.Map.length(r.multis.ids));
+};
+
 let deletion_tests = {
   let at = (row, col) => Util.Point.mk(~row, ~col);
   let line = Action.Select(PointToPoint((at(0, 0), at(1, 0))));
   let backspace = Action.Destruct(Local(Left, ByChar));
   [
+    test_case(
+      "caret autoprobe drops deleted target during deferred statics",
+      `Quick,
+      caret_autoprobe_deleted_deferred,
+    ),
     test_case("cut one of two pending targets", `Quick, () =>
       pending_after_cut(line)
     ),
