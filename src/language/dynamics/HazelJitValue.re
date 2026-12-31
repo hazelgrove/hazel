@@ -721,7 +721,7 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   };
 
 /* (^ticket(715), ^report(45)'s next step 2) The definition's update, compiled, on a model and an action: when it answers
-   Pure(new model), the new model carried back as a diff against the model it was given (patch: every part it did not
+   Pure(new model) or the JS monad’s pure(new model), the new model carried back as a diff against the model it was given (patch: every part it did not
    change is that model's own, the same Hazel value), read by the definition's Model type when it names one. Any other
    command, or a diff that does not fit, is Error: the caller runs the update on the interpreter, as before. */
 let call_update =
@@ -746,7 +746,13 @@ let call_update =
         if (typeof(cmd) == "object"
             && !is_null(cmd)
             && has(cmd, "c")
-            && Js.to_string(Js.Unsafe.coerce(get(cmd, "c"))) == "Pure"
+            && (
+              switch (Js.to_string(Js.Unsafe.coerce(get(cmd, "c")))) {
+              | "Pure"
+              | "%Pure" => true
+              | _ => false
+              }
+            )
             && has(cmd, "v")) {
           let ty =
             Option.map(
@@ -756,7 +762,7 @@ let call_update =
             );
           patch(v.types, ty, model, diff(before, get(cmd, "v")));
         } else {
-          /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
+          /* Effectful commands and continuations (%Bind, %Get, ...): the
              update then runs on the interpreter, whose runner walks them
              (UserLivelitEval.walk) */
           unsupported(

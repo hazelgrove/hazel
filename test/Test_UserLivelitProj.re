@@ -1601,6 +1601,29 @@ let jit_tests = {
       },
     ),
     test_case(
+      "the JS monad's pure returns the compiled model",
+      `Quick,
+      () => {
+        let program =
+          def(
+            ~name="step",
+            ~init="pure(0)",
+            ~update="fun m -> fun a -> pure(m + a)",
+            ~view={|fun m -> Pure(Button([OnClick(1)], [Text("step")]))|},
+            "^^livelit(^step(3))",
+          );
+        let v = compile_definition(program, "step");
+        let result =
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(v, an_int(3), an_int(1))
+          );
+        switch (Exp.term_of(require_ok(result))) {
+        | Atom(Int(n)) => check(string, "model", "4", Bigint.to_string(n))
+        | _ => fail("expected Int")
+        };
+      },
+    ),
+    test_case(
       "compiled update preserves signed zero",
       `Quick,
       () => {

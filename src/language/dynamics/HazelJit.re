@@ -170,6 +170,7 @@ const R = {
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },
   fn(f, k, e) { f.$k = k; f.$e = e; return f; },
   b: {
+    pure: v => ({ c: "%Pure", v }),
     /* (^ticket(722)) %splice_value((model, id)): the value inside the model's SpliceRef((id, v)), found as the
        interpreter's BuiltinsADT.splice_value finds it, first in a walk from the root, left to right */
     "%splice_value": ([model, id]) => {
@@ -293,6 +294,7 @@ return R;
   /* the builtins Runtime.source has, by name: the keys of its b, which the compile must know before any JS runs, to
      leave a definition that uses another builtin to the interpreter (builtin, below) */
   let builtins = [
+    "pure",
     "%splice_value",
     "string_of_int",
     "string_of_sint",
