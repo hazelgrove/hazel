@@ -11,6 +11,7 @@
 type typ = Grammar.typ_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Grammar.known(IdTagged.IdTag.t);
+type parts = Grammar.known_parts(IdTagged.IdTag.t);
 
 let nothing: t;
 let is_nothing: t => bool;
@@ -46,11 +47,14 @@ let element_of: t => t;
    module is in what is known of each around it. */
 type made;
 let made: unit => made;
-let map: (~made: made=?, ~f: typ => option(typ), t) => t;
+/* [through]: which parts to go into, all if it is not given. The others stay as they
+   are: it says no only where [f] would change nothing. */
+let map:
+  (~through: parts => bool=?, ~made: made=?, ~f: typ => option(typ), t) => t;
 
 /* [f] of the path of the thing and of those of its members, which are all that can
    start with its [This]. */
-let map_members: (~f: typ => typ, t) => t;
+let map_members: (~through: parts => bool=?, ~f: typ => typ, t) => t;
 
 /* All paths in it, those of a part that is in many places once. */
 let paths: t => list(typ);

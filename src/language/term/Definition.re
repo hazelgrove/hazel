@@ -520,6 +520,12 @@ let through = (step, f) => {
   Exn.protect(~f, ~finally=after);
 };
 
+/* VALID for the life of the written extension. In two tuple literals
+   the labels and open slots do not depend on the arguments. Keep just
+   the parts, never the values that their parameters stand for. */
+let literal_extensions: ObjectTable.t(Part.t, option(Part.tuple(Part.t))) =
+  ObjectTable.create();
+
 /* RULE. `τ ⇓ ω`: reduce until no rule applies at the head,
 
      D(σ̄) → τ[σ̄/ā]     (λā.τ)(σ̄) → τ[σ̄/ā]     (…, l=τ, …)..l → τ
@@ -792,17 +798,29 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
     | None => nothing_of([e])
     };
   | Extend(a, b) =>
-    let (a, b) = (operand(a), operand(b));
-    switch (a.head, b.head) {
-    | (Prod({ entries: left, _ }), Prod({ entries: right, _ })) =>
-      switch (extension(Lazy.force(left), Lazy.force(right))) {
-      | Some(entries) => give(Prod(Part.tuple(entries)))
+    let (left, right) = (operand(a), operand(b));
+    switch (left.head, right.head) {
+    | (Prod(l), Prod(r)) =>
+      let product =
+        switch (a.form, b.form) {
+        | (Prod(l), Prod(r)) =>
+          /* As for Prod, taking one field need not instantiate its siblings.
+             A(t) can ask for a different one at every A([t]). */
+          ObjectTable.find_or_add(literal_extensions, part, () =>
+            extension(l, r)
+          )
+          |> Option.map(~f=Part.map_tuple(~f=here))
+        /* The labels themselves may have come from other definitions. */
+        | _ => extension(l, r)
+        };
+      switch (product) {
+      | Some(tuple) => give(Prod(tuple))
       /* A label that is a hole could be one of the other's. */
       | None => nothing
-      }
+      };
     /* Only tuples extend each other: an error where it is written
        (Mark.TypWantProduct). */
-    | _ => nothing_of([a, b])
+    | _ => nothing_of([left, right])
     };
   | Member(p, name) => member(s, c, path(s, p, env), name)
   | Type_of(p) =>
@@ -845,10 +863,16 @@ and entry = (s, e: seen, name): option(value) =>
     };
   | _ => None
   }
-and extension = (left, right) => {
-  let entries = List.map(~f=({ value, _ }: Part.entry(value)) => value);
+and extension
+    : 'a. (Part.tuple('a), Part.tuple('a)) => option(Part.tuple('a)) =
+    (left, right) => {
+  let (left, right) = (
+    Lazy.force(left.entries),
+    Lazy.force(right.entries),
+  );
+  let entries = List.map(~f=({ value, _ }: Part.entry('a)) => value);
   let is_open_entry = entry =>
-    List.exists(left @ right, ~f=(e: Part.entry(value)) =>
+    List.exists(left @ right, ~f=(e: Part.entry('a)) =>
       phys_equal(e.value, entry) && Part.is_open(e)
     );
   let (l, r) = (entries(left), entries(right));
@@ -863,22 +887,24 @@ and extension = (left, right) => {
         }
       );
     Some(
-      switch (entries) {
-      | []
-      | [_] => entries
-      | [_, _, ..._] =>
-        List.map(entries, ~f=({ value, closed }) =>
-          TupleEntry.is_explicit_nonlabel(value)
-            ? {
-              Part.value: Unlabeled(TupleEntry.value(value)),
-              closed: true,
-            }
-            : {
-              value,
-              closed,
-            }
-        )
-      },
+      Part.tuple(
+        switch (entries) {
+        | []
+        | [_] => entries
+        | [_, _, ..._] =>
+          List.map(entries, ~f=({ value, closed }) =>
+            TupleEntry.is_explicit_nonlabel(value)
+              ? {
+                Part.value: Unlabeled(TupleEntry.value(value)),
+                closed: true,
+              }
+              : {
+                value,
+                closed,
+              }
+          )
+        },
+      ),
     );
   };
 }
