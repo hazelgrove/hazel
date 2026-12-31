@@ -10,6 +10,8 @@ type t = {
   needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
+  previous: bool,
+  reexport: bool,
 };
 
 let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
@@ -26,7 +28,7 @@ let bind_params = (ctx, params) =>
 
 let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
   bind_params(
-    switch (decl.meaning) {
+    decl.previous ? ctx : switch (decl.meaning) {
     /* Erasing a bad application can remove the only reference to self.
        The written callee still needs the alias to explain that error. */
     | Plain
@@ -255,10 +257,11 @@ let rec resolve_in =
            head,
            Abstract,
          );
+       let previous = TPat.in_previous_scope(tpat,def);
        let (ctx_def, rev_params) =
          List.fold_left(
            params,
-           ~init=(ctx_self, []),
+           ~init=(previous ? ctx : ctx_self, []),
            ~f=((ctx, acc), p) => {
              let (ctx, p) =
                Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, p);
@@ -286,7 +289,7 @@ let rec resolve_in =
            ~bind=
              typ_kind =>
                bind_params(
-                 Typ.bind_named(ctx, ~name, ~typ_kind, binder, Abstract),
+                 previous ? ctx : Typ.bind_named(ctx, ~name, ~typ_kind, binder, Abstract),
                  params,
                ),
            ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
@@ -307,6 +310,8 @@ let rec resolve_in =
        let typ = Typ.unbound_to_unknown(ctx, typ);
        {
          written,
+         previous,
+         reexport: TPat.reexports(tpat,def),
          name,
          binder,
          params,
@@ -552,7 +557,7 @@ let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
   Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
 
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (
+  decl.reexport ? ctx : switch (
     ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
   ) {
   | Some((param_groups, ctrs)) =>

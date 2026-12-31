@@ -918,6 +918,7 @@ let rec avoid_capture
     let (tps, body) = each(~before=[], tps, body);
     ((Tuple(tps): TPat.term) |> rewrap, body);
   | Var(_)
+  | Nonrec(_)
   | Param(_)
   | Invalid(_)
   | EmptyHole
@@ -1617,6 +1618,7 @@ let rec bind_tpat_abstract =
         ~f=bind_tpat_abstract(~site, ~skip_base),
       );
     (ctx, (Tuple(tps): TPat.term) |> rewrap);
+  | Nonrec(_)
   | Param(_, _)
   | Invalid(_)
   | EmptyHole
@@ -1775,6 +1777,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
         );
       (ctx, (Tuple(List.rev(rev_tps)): TPat.term) |> rewrap, body);
     | Var(_)
+    | Nonrec(_)
     | Param(_, _)
     | Invalid(_)
     | EmptyHole
@@ -1961,6 +1964,7 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   let rec go = (tp: TPat.t): (Ctx.t, TPat.t) => {
     let (term, rewrap) = IdTagged.unwrap(tp);
     switch (term) {
+    | Nonrec(inner) => let (ctx, inner) = go(inner); (ctx, (Nonrec(inner): TPat.term) |> rewrap);
     | Parens(inner) =>
       let (ctx, inner) = go(inner);
       (ctx, (Parens(inner): TPat.term) |> rewrap);
@@ -2057,8 +2061,9 @@ let keep_written =
   );
 
 /* The parameters of the declaration that [tp] is the head of, and its name. */
-let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+let rec head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   switch (TPat.unwrap_parens(tp).term) {
+  | Nonrec(inner) => head_and_params(inner)
   | Param(head, params) => (head, params)
   | Var(_)
   | Tuple(_)
@@ -5225,12 +5230,13 @@ and resolve_vars_in_decl =
       TPat.unwrap_parens(head),
     );
   let (def_ctx, params) =
-    List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
+    List.fold_map(params, ~init=TPat.in_previous_scope(tp, def) ? ctx : bound_as(Abstract), ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let def = resolve_vars(~in_hole=true, ~on_line, def_ctx, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
+    | Nonrec(inner) => {...tp, term: Nonrec(with_params(inner))}
     | Parens(inner) => {
         ...tp,
         term: Parens(with_params(inner)),
@@ -5255,19 +5261,34 @@ and resolve_vars_in_decl =
     };
   (below, with_params(tp), def);
 }
-/* Written items scope sequentially. A type member is in scope in its own
-   definition; a value member roots the paths after it. Each is bound by its
+/* Type equations see all the type names. A value member roots the paths
+   after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
    signature knows its mentions (to_member_refs). In a type hole the
    signature is still source. Like the other local binders, its items
    must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
-    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
-  Sig.declarations(items)
+    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
+  let declarations = Sig.declarations(items);
+  let types = List.fold(declarations, ~init=Ctx.TyVarMap.empty, ~f=(types, (item, declares)) =>
+    switch (item.term, declares) {
+    | (SigType(tp, _), Some((label, name))) when !Ctx.is_base_typ(name) =>
+       Ctx.TyVarMap.set(types, ~key=TyVar.of_written(label), ~data=(name,tp))
+    | _ => types
+    });
+  let forward = (ctx, tp, def) =>
+    TPat.in_previous_scope(tp,def) ? ctx :
+    List.fold(free_vars(def), ~init=ctx, ~f=(ctx,x) =>
+      switch (Ctx.TyVarMap.find(types,x)) {
+      | Some((name,head)) when Option.is_none(Ctx.lookup_tvar(ctx,name)) =>
+        bind_named(ctx, ~name=in_hole ? x : name, head, Abstract)
+      | _ => ctx
+      });
+  declarations
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
        | SigType(tp, Some(def)) when in_hole && Option.is_some(declares) =>
-         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
+         let (_, tp, def) = resolve_vars_in_decl(~on_line, forward(ctx,tp,def), tp, def); let ctx = keep_written(ctx, fst(head_and_params(tp)));
          (
            ctx,
            {
@@ -5281,7 +5302,8 @@ and resolve_vars_in_items =
            | Some((_, name)) => bind_named(ctx, ~name, tp, Abstract)
            | None => ctx
            };
-         let (ctx_def, tp') = bind_member_params(outer, tp);
+         let previous = Option.exists(def, ~f=TPat.in_previous_scope(tp));
+         let inside = Option.value_map(def,~default=outer,~f=forward(outer,tp)); let (ctx_def, tp') = bind_member_params(previous ? ctx : inside, tp);
          let def =
            Option.map(def, ~f=resolve_vars(~in_hole, ~on_line, ctx_def));
          let item: Sig.t = {
@@ -5325,7 +5347,8 @@ and resolve_vars_in_items =
            };
          (below, item');
        }
-     )
+     );
+}
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it
@@ -6847,6 +6870,7 @@ let rec needs_parens = (ty: t): bool =>
 let rec pretty_print_tvar = (tv: TPat.t): string =>
   switch (IdTagged.term_of(tv)) {
   | Var(x) => TyVar.written(x)
+  | Nonrec(inner) => "nonrec " ++ pretty_print_tvar(inner)
   | Param(head, params) =>
     pretty_print_tvar(head)
     ++ "("

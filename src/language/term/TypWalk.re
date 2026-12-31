@@ -465,11 +465,16 @@ let free_vars_by =
       },
     );
   }
-  /* Items as written scope sequentially, and a type's name is in scope in its
-     own definition too. */
-  and of_items = (items: list(Sig.t)): list('x) =>
+  and of_items = (items: list(Sig.t)): list('x) => {
+    let declarations = Sig.declarations(items);
+    let types = List.concat_map(declarations, ~f=((item, declares)) =>
+      switch (declares) {
+      | Some((label, name)) when Sig.declares_type(item) =>
+        [TyVar.of_written(label), name]
+      | _ => []
+      });
     List.fold_right(
-      Sig.declarations(items),
+      declarations,
       ~init=[],
       ~f=((item, declares), after) => {
         let names =
@@ -479,14 +484,14 @@ let free_vars_by =
           };
         let in_type =
           switch (item.term) {
-          | SigType(tp, _) =>
+          | SigType(tp, def) =>
             let params =
               switch (TPat.alias_head(tp)) {
               | Some((_, _, params)) =>
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
-            names @ params;
+            Option.exists(def, ~f=TPat.in_previous_scope(tp)) ? params : types @ params;
           | SigLet(_)
           | SigModule(_)
           | SigHole(_)
@@ -498,6 +503,7 @@ let free_vars_by =
         union(without(in_type, own), without(names, after));
       },
     );
+  };
   (free, of_known);
 };
 let (first_uses, _) =

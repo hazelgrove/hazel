@@ -1203,6 +1203,10 @@ and TPat: {
       )
       |> multi_hole
     | VarTPat(s) => var(s)
+    | NonrecTPat(tp) => {
+        term: Nonrec(of_menhir_ast(tp)),
+        annotation: false,
+      }
     | ParamTPat(name, params) =>
       param(var(name), List.map(~f=of_menhir_ast, params))
     | TupleTPat(tps) => tuple(List.map(~f=of_menhir_ast, tps))
@@ -1216,6 +1220,7 @@ and TPat: {
     switch (head.term) {
     | Var(x) => Language.TyVar.written(x)
     | Invalid(s) => s
+    | Nonrec(inner)
     | Parens(inner)
     /* The Menhir AST has no curried heads, so a `Param` head's own
        parameters are dropped. */
@@ -1232,6 +1237,7 @@ and TPat: {
     | Param(head, params) =>
       ParamTPat(head_name(head), List.map(~f=of_core, params))
     | Tuple(tps) => TupleTPat(List.map(~f=of_core, tps))
+    | Nonrec(inner) => NonrecTPat(of_core(inner))
     | Parens(inner) => ParenTPat(of_core(inner))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>

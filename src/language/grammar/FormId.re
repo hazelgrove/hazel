@@ -136,6 +136,7 @@ type family =
   | Let
   | Theorem
   | TypeAlias
+  | Nonrec
   | ModBody
   | ModLet
   /* Form.Expansion takes the first family that matches. A signature's
@@ -257,6 +258,7 @@ let label_of_family: family => FormLabel.t =
   | Let => ["let", "=", "in"]
   | Theorem => ["theorem", "=", "in"]
   | TypeAlias => ["type", "=", "in"]
+  | Nonrec => ["nonrec"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
   | SigTypeAbstract => ["type"]

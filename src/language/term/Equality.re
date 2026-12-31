@@ -661,6 +661,7 @@ let equality_with =
       | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
       | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
       | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
+      | (Nonrec(a), Nonrec(b)) => head(a, b)
       | (Param(name1, ps1), Param(name2, ps2)) =>
         open OptUtil.Syntax;
         let* name = tpat(~type_alpha=name_alpha, name1, name2);
@@ -668,7 +669,8 @@ let equality_with =
         (name, params);
       /* Without a parameter list on both sides, the whole head is the name. */
       | (
-          Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
+          Nonrec(_) | Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) |
+          EmptyHole |
           MultiHole(_),
           _,
         ) =>
@@ -679,7 +681,8 @@ let equality_with =
     | Some((name, params)) =>
       typ_under(
         equal_to,
-        Alphas.combine(params, name),
+        TPat.in_previous_scope(tp1, t1) || TPat.in_previous_scope(tp2, t2)
+          ? params : Alphas.combine(params, name),
         alphas_exp,
         alphas_typ,
         t1,
@@ -1527,6 +1530,8 @@ let equality_with =
     | (Var(_), _) => None
     /* A head with parameters on its own, away from its definition
        ([type_def]), which is what scopes them. */
+    | (Nonrec(a), Nonrec(b)) => tpat'(a, b)
+    | (Nonrec(_), _) => None
     | (Param(h1, ps1), Param(h2, ps2)) =>
       open OptUtil.Syntax;
       let* head = tpat'(h1, h2);

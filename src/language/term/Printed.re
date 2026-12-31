@@ -391,6 +391,7 @@ let form = (any: Any.t): Any.t => {
       };
     | Invalid(_)
     | Var(_)
+    | Nonrec(_)
     | Param(_)
     | Tuple(_) =>
       continue({

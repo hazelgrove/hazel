@@ -73,6 +73,7 @@ let gap_matters ~is_potential_token ~gap last next =
    name. *)
 let ident_or_keyword = function
   | "undefined" -> UNDEF
+  | "nonrec" -> NONREC
   | "theorem" -> THEOREM
   | "forall" -> FORALL
   (* Menhir has no derivation syntax, and the editor expands these words as

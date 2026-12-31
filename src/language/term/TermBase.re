@@ -201,6 +201,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Invalid(_)
     | EmptyHole
     | Var(_) => false
+    | Nonrec(head) => in_tpat(head)
     | Param(head, tps) => List.exists([head, ...tps], ~f=in_tpat)
     | Tuple(tps) => List.exists(tps, ~f=in_tpat)
     | Parens(tp) => in_tpat(tp)
@@ -1357,6 +1358,12 @@ and TPat: {
      binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
      None when it names no alias. */
   let alias_head: t => option((TyVar.t, t, list(t)));
+
+  /* A literal re-export: T = T or T(a,b) = T(a,b). Its right hand side
+     sees the previous binding, as in an ordinary use of T here. */
+  let reexports: (t, typ_t) => bool;
+  let explicit_nonrec: t => bool;
+  let in_previous_scope: (t, typ_t) => bool;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
@@ -1417,6 +1424,7 @@ and TPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Nonrec(inner) => Nonrec(tpat_map_term(inner))
         | Param(head, params) =>
           Param(tpat_map_term(head), List.map(~f=tpat_map_term, params))
         | Tuple(tps) => Tuple(List.map(~f=tpat_map_term, tps))
@@ -1445,6 +1453,7 @@ and TPat: {
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
+    | Nonrec(_)
     | Param(_, _) => [tpat]
     };
 
@@ -1455,6 +1464,7 @@ and TPat: {
     switch (tp.term) {
     | Parens(inner) => unwrap_parens(inner)
     | Var(_)
+    | Nonrec(_)
     | Param(_, _)
     | Tuple(_)
     | Invalid(_)
@@ -1466,6 +1476,7 @@ and TPat: {
     switch (tpat.term) {
     | Var(name) => Some(name)
     | Param(head, _) => head_name_of(head)
+    | Nonrec(inner)
     | Parens(inner) => head_name_of(inner)
     | Invalid(_)
     | EmptyHole
@@ -1473,9 +1484,10 @@ and TPat: {
     | Tuple(_) => None
     };
 
-  let alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
+  let rec alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
     let tpat = unwrap_parens(tpat);
     switch (tpat.term) {
+    | Nonrec(inner) => alias_head(inner)
     | Var(name) => Some((name, tpat, []))
     | Param(head, params) =>
       let head = unwrap_parens(head);
@@ -1487,6 +1499,47 @@ and TPat: {
     | MultiHole(_) => None
     };
   };
+
+  let explicit_nonrec = tp =>
+    switch (unwrap_parens(tp).term) {
+    | Nonrec(_) => true
+    | _ => false
+    };
+  let reexports = (tp, def) => {
+    let rec strip = (ty: typ_t): typ_t =>
+      switch (ty.term) {
+      | Parens(t)
+      | Projector(_, t) => strip(t)
+      | _ => ty
+      };
+    let names = (x, ty) =>
+      switch (strip(ty).term) {
+      | Var(y) => String.equal(TyVar.written(x), TyVar.written(y))
+      | _ => false
+      };
+    switch (alias_head(tp), strip(def).term) {
+    | (Some((x, _, [])), _) => names(x, def)
+    | (Some((x, _, params)), TypParamAp(fn, args)) =>
+      let args =
+        switch (args.term) {
+        | TypTuple(args) => args
+        | _ => [args]
+        };
+      names(x, fn)
+      && !
+           List.contains_dup(
+             List.filter_map(params, ~f=tyvar_of_utpat),
+             ~compare=TyVar.compare,
+           )
+      && List.length(params) == List.length(args)
+      && List.for_all2_exn(params, args, ~f=(p, arg) =>
+           Option.exists(tyvar_of_utpat(p), ~f=y => names(y, arg))
+         );
+    | _ => false
+    };
+  };
+  let in_previous_scope = (tp, def) =>
+    explicit_nonrec(tp) || reexports(tp, def);
 }
 and Rul: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

@@ -25,6 +25,8 @@ type t = {
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
+  previous: bool,
+  reexport: bool,
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
