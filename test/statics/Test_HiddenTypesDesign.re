@@ -1869,6 +1869,20 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         Errors(["r.y: Expecting type r.Z.T but got inconsistent type r.X.T"]),
       ),
       row(
+        "a module that shows none of what it is",
+        two
+        ++ "let mk = fun (n : Int) -> (module L : Counter = { type T = Int; let start = n; let next(k) = k; let read(k) = k } in module M = { module I = L } in { module B = (M : {}); let v = M.I.start }) in mk(1).v + 1",
+        Errors([
+          "{ module B = (M:{}); let v = M.I.start }: Type L.T is hidden and L goes out of scope here. Return it in a module together with L",
+        ]),
+      ),
+      row(
+        "the same at the end of a module",
+        two
+        ++ "module W = { module Q = (module L : Counter = { type T = Int; let start = 1; let next(k) = k; let read(k) = k } in module M = { module I = L } in { module B = (M : {}); let v = M.I.start }) } in W.Q.v + 1",
+        Errors(["W.Q.v: Expecting type Int but got inconsistent type L~.T"]),
+      ),
+      row(
         "no member is the first",
         two
         ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { let y = m.start } in 1",

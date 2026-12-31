@@ -998,6 +998,12 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     };
   };
   let lost = ref([]);
+  /* Whether the type of what is at [place] has what is [below]. More can be known of a
+     thing than its type says: `B = (M : {})` is M, and has no member. */
+  let has_place = (part, place, below) =>
+    List.for_alli(below, ~f=(i, name) =>
+      has(name, part, place @ List.take(below, i))
+    );
   /* The first place of a thing in the nearest signature that is not a no, as it is
      called there. */
   let nearest = (around, ~typ=?, ~is, path) =>
@@ -1005,7 +1011,10 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       around.namers, ~f=({ at: { part, place, _ }, near, _ } as namer) =>
       Sequence.find_map(places_of(namer, path), ~f=((below, choice)) =>
         Option.bind(name_at(around, namer, ~typ?, below), ~f=name =>
-          switch (and_(choice, () => is(part, place @ below))) {
+          switch (
+            has_place(part, place, below)
+              ? and_(choice, () => is(part, place @ below)) : Is_not
+          ) {
           | Is => Some((near, name))
           | Is_not => None
           | Open => Some((near, hole))
