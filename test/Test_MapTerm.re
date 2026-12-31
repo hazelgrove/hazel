@@ -67,7 +67,10 @@ let expected = (~wrapped, sexp) => {
         add(Node(id));
         switch (id) {
         | List([Atom("exports"), _, entries]) => walk(entries)
-        | _ => ()
+        | List([Atom("tag"), _]) => ()
+        /* Refuse unknown encodings so the oracle never skips new children. */
+        | List(_)
+        | Atom(_) => failwith("Unexpected annotation")
         };
         walk(term);
       }
