@@ -2453,9 +2453,10 @@ let hidden_in_scope = ctx =>
     }
   );
 
-/* For reading the same path back: by the first names of the modules in it that
-   are in scope, with the views that its arguments need to be passed. */
-let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
+/* Give the first names of the modules selected by [resolve] and keep the
+   views needed to pass the arguments. When leaving a scope, only names
+   ending there need to be replaced. */
+let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
     | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
@@ -2480,17 +2481,19 @@ let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
             ...p,
             term: Path(Call(f, arg)),
           };
-      | Var(x) =>
+      | Var(x) when resolve(x) =>
         Ctx.lookup_var_named(ctx, x)
         |> Option.bind(~f=(entry: Ctx.var_entry) => entry.known.at)
         |> by(p)
       | Path(Select(_, ModuleStep, _)) =>
         long_path_root(p)
+        |> Option.filter(~f=resolve)
         |> Option.bind(~f=Ctx.lookup_var_named(ctx))
         |> Option.bind(~f=entry =>
              List.Assoc.find(aliases_of(entry), p, ~equal)
            )
         |> by(p)
+      /* No other step supplies a name to replace. */
       | _ => p
       };
     },
@@ -2499,6 +2502,9 @@ let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
   |> hidden_in_scope(ctx)
   |> (spelled => equal(spelled, path) ? path : spelled);
 };
+
+let spelled_path = (~at, ctx, path) =>
+  spell_path(~at, ~resolve=_ => true, ctx, path);
 
 type shown_var = {
   var: TyVar.t,
@@ -3931,6 +3937,14 @@ and typ_of_head = (s, head: Definition.head): t => {
   };
 };
 
+/* A call can need the view that was written on an argument to be read back. */
+let has_arguments_or_view = ty =>
+  switch (term_of(ty)) {
+  | Path(Call(_) | Instantiate(_) | Narrow(_)) => true
+  /* A root or a selection has no arguments of its own. */
+  | _ => false
+  };
+
 /* The one path to a thing (Definition.path), whatever names lead to it. */
 let canonical_path = {
   let is_first = (s, path) =>
@@ -3972,15 +3986,14 @@ let canonical_path = {
          )
     ) {
     | Some(it) when !equal(it, path) =>
-      switch (path.term) {
-      /* It can have views that its arguments need to be passed (spelled_path). */
-      | Path(Call(_) | Instantiate(_) | Narrow(_)) =>
+      if (has_arguments_or_view(path)) {
         let called: IdTagged.IdTag.called = {
           name: path,
           args: [],
         };
         first(s, IdTagged.with_called([called], it));
-      | _ => it
+      } else {
+        it;
       }
     | Some(_) => first(s, path)
     | None => path
@@ -5635,15 +5648,22 @@ let leave_scope =
         List.mem(bound, x, ~equal=TyVar.equal) || !is_bound(inner, x)
       );
     let one = (continue, ty) => {
+      /* A simple alias ends with its name. A call can keep its spelling
+         by replacing just the names that end, including in its views. */
+      let ends = x => !keep(x) && has_ended(x);
       let ty =
         map_names(
           ~paths=true,
           ~keep=
             (name, _) =>
-              List.for_all(free_vars(name), ~f=x =>
-                keep(x) || !has_ended(x)
+              has_arguments_or_view(name)
+              || !List.exists(free_vars(name), ~f=ends),
+          ~f=
+            name =>
+              go(
+                has_arguments_or_view(name) && changes(name)
+                  ? spell_path(~at=inner, ~resolve=ends, inner, name) : name,
               ),
-          ~f=go,
           ty,
         );
       let written_out = (ty, definition) =>
@@ -5994,7 +6014,7 @@ let meet_of =
     )
   /* `D(σ̄) ⊓ D(τ̄)` is `D(σ̄ ⊓ τ̄)`, unless an argument that goes into a path is
      not the same. */
-  and by_arguments = (~making, ~bound, ctx, a, b) =>
+  and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
     switch (term_of(a), term_of(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
       let uses =
@@ -6020,6 +6040,18 @@ let meet_of =
         |> Option.map(~f=args => at_args(f, [argument_group(args)]))
       | Unequal_lengths => None
       };
+    /* Compare can see one family through projections and aliases.
+       Take its arguments there too, before unfolding a growing call. */
+    | _ when through && !is_own_head(a) && !is_own_head(b) =>
+      by_arguments(
+        ~making,
+        ~bound,
+        ~through=false,
+        ctx,
+        last_call(ctx, a),
+        last_call(ctx, b),
+      )
+    /* No common application. The heads have to meet by parts. */
     | _ => None
     }
   and by_question = (~making, ~bound, ctx, a, b) => {
@@ -6896,8 +6928,9 @@ let in_message_order = ty =>
       );
 
 /* [met], the meet of [a] and [b], by the names that both were written by. [args]:
-   what the arguments of names have been found to share, as those of a name are
-   in its type again, with names of their own. */
+   what the arguments of names have been found to share. As in
+   normal_forms.in_names, names inside those arguments keep their own
+   arguments as written. An unused argument can name the type itself. */
 let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
   /* Without how a token was spelled, which `::` does not keep. */
   let written = ty => all_ids_temp(strip_wrappers(ty));
@@ -6961,7 +6994,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
       | Some((shared, y, x)) =>
         let xs = TPat.tyvars_of(shared);
         let visits = TypWalk.under(xs, visits);
-        let args = TypWalk.under(xs, args);
+        let args = Option.map(args, ~f=TypWalk.under(xs));
         let body = together(~visits, ~args, bind_apart(ctx, shared), x, y);
         let (term, rewrap) = unwrap(a);
         switch (term) {
@@ -7022,15 +7055,23 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   };
   let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
     let arg = (x, y) =>
-      TypWalk.visit_pair(args, x, y, () =>
-        meet(ctx, x, y)
-        |> Option.map(~f=met => shared_names_with(~args, ctx, ~met, x, y))
-      );
-    switch (List.map2(x.args, y.args, ~f=arg)) {
-    | Ok(args) when fast_equal(x.name, y.name) =>
-      Option.all(args) |> Option.map(~f=called(x.name))
-    | Ok(_)
-    | Unequal_lengths => None
+      switch (args) {
+      | None => meet(ctx, x, y)
+      | Some(visits) =>
+        TypWalk.visit_pair(visits, x, y, () =>
+          meet(ctx, x, y)
+          |> Option.map(~f=met =>
+               shared_names_with(~args=None, ctx, ~met, x, y)
+             )
+        )
+      };
+    if (!fast_equal(x.name, y.name)) {
+      None;
+    } else {
+      switch (List.map2(x.args, y.args, ~f=arg)) {
+      | Ok(args) => Option.all(args) |> Option.map(~f=called(x.name))
+      | Unequal_lengths => None
+      };
     };
   };
   let last = (names: IdTagged.IdTag.names): list(t) =>
@@ -7072,7 +7113,8 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   IdTagged.with_names(names, ty);
 };
 
-let shared_names = shared_names_with(~args=TypWalk.visits());
+let shared_names = (ctx, ~met, a, b) =>
+  shared_names_with(~args=Some(TypWalk.visits()), ctx, ~met, a, b);
 
 /* RULE (the page, §6, branches). The entry of z has the join of the two. Its name
    is made from theirs, so that the same two are the same z. */

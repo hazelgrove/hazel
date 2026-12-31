@@ -344,8 +344,8 @@ let at_root = (~in_scope=true, root, typ) => {
   open_: None,
   path_key: None,
 };
-/* What stands for the binders around a part, where nothing is known of them. */
-let around = (s, part: Part.t): env => {
+/* Number parameters from this part, including those its siblings refer to. */
+let around = (s, part: Part.t, ~self): env => {
   let rec go = (up, binders: list(Part.binder)): env =>
     switch (binders) {
     | [] => []
@@ -357,15 +357,8 @@ let around = (s, part: Part.t): env => {
       ]
     | [Members(signature), ...rest] =>
       let rest = go(up + 1, rest);
-      [
-        Self(
-          at_root(
-            The(Self_around(up)),
-            lazy(Some(value(s, Lazy.force(signature), rest))),
-          ),
-        ),
-        ...rest,
-      ];
+      let typ = lazy(Some(value(s, Lazy.force(signature), rest)));
+      [Self(self(up, typ)), ...rest];
     };
   go(0, part.around);
 };
@@ -376,7 +369,8 @@ let symbolic = (s, part: Part.t): value => {
   switch (facts.symbolic) {
   | Some(v) => v
   | None =>
-    let v = Closure(closure(part, around(s, part)));
+    let self = (up, typ) => at_root(The(Self_around(up)), typ);
+    let v = Closure(closure(part, around(s, part, ~self)));
     facts.symbolic = Some(v);
     v;
   };
@@ -1377,15 +1371,18 @@ let nearest_that_says =
       found,
       (q, part.id, places(env)),
       ~default=() => {
-        let env =
-          List.mapi(env, ~f=up =>
-            fun
-            | Args(args) =>
-              Args(
-                Array.mapi(args, ~f=(i, _) => Unknown_type(Around(up, i))),
-              )
-            | Self(_) as self => self
-          );
+        /* A sibling in an anonymous signature can name a parameter. Its
+           signature must use the same numbering as the part itself. */
+        let self = (up, typ) =>
+          switch (List.nth_exn(env, up)) {
+          | Self({ root: The(_) | Nobody, _ } as p) => {
+              ...p,
+              typ,
+            }
+          | Self(p) => p
+          | Args(_) => Part.impossible("a signature without its binder")
+          };
+        let env = around(s, part, ~self);
         asked :=
           [((q, part.id, places(env)), q, value(s, part, env)), ...asked^];
         changed := true;

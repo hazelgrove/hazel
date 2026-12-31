@@ -479,13 +479,16 @@ let run = (~of_branches=_ => false, s, question): answer => {
         if (equal_key(key1, key2)) {
           same(a);
           go();
+        } else if (!is_new(judgment, key1, key2)) {
+          go();
         } else {
+          /* Two arguments can contain the same question twice at each
+             step. Remember it before decomposing either kind of pair. */
           switch (one(s, judgment, a, b)) {
           | Some(questions) =>
             same(a);
             ask(questions);
-          | None =>
-            is_new(judgment, key1, key2) ? by_heads(judgment, a, b) : go()
+          | None => by_heads(judgment, a, b)
           };
         };
       }

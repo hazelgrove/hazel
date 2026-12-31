@@ -1980,10 +1980,51 @@ let tests = {
       true,
     ),
     stopped(
+      "a nested recursive call carries both parameters",
+      "type A(a,b) = (A(?,A(b,a)), (?,b)) in type B(a,b) = (B(?,B(b,a)), (Int,b)) in",
+      "A(?, Int)",
+      "B(?, ?)",
+    ),
+    stopped(
+      "a growing argument used twice in the next call",
+      "type A(a, b) = (a, Int, A(b, b -> a)) in type B(a, b) = (a, ?, B(b, b -> a)) in",
+      "A(?, ?)",
+      "B(?, Int)",
+    ),
+    stopped(
       "definitions that grow alike, one with a hole",
       "type A(a) = + N + C(a, A([a])) in type B(a) = + N + C(?, B([a])) in",
       "A(Int)",
       "B(Int)",
+    ),
+    test_case(
+      "branches at aliases that name themselves in an argument nothing uses",
+      `Quick,
+      () =>
+      check(
+        int,
+        "errors",
+        0,
+        "type F(a) = Int in type A = F(A) in type B = F(B) in if true then (1 : A) else (1 : B)"
+        |> Test_Statics_Prelude.parse_exp
+        |> Test_Statics_Prelude.statics
+        |> Test_Statics_Prelude.errors
+        |> List.length,
+      )
+    ),
+    test_case(
+      "the meet sees a growing family through a projection",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            "type T(a) = ((x=T([a]))..x, a) in let x : ((x=T((Int, ?)))..x, T((?, Bool))) = ? in 0",
+          );
+        let combines = (a, b) =>
+          Option.exists(Typ.meet(ctx, a, b), ~f=is_meet(ctx, a, b));
+        check(bool, "both arguments", true, combines(left, right));
+        check(bool, "swapped", true, combines(right, left));
+      },
     ),
     test_case(
       "the meet keeps an argument that matters to one of the two only",
