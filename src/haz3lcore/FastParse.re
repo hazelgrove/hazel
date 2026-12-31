@@ -22,7 +22,8 @@ open Poly;
    The weave is the safety argument: any token mismatch (unsupported
    form, printer divergence, exotic lexeme) returns None and the caller
    falls back to the typing parser. On success the landed tokens are
-   the source's own; MakeTerm re-reads the segment as usual, and the
+   the source's own, with parentheses where erasing a trigger would
+   change the grouping. MakeTerm re-reads the segment as usual, and the
    differential suites (corpus, fuzz, roundtrip) pin menhir-parse ≡
    editor-parse. Source formatting survives verbatim. */
 
@@ -235,8 +236,10 @@ type target = (Id.t, Id.t);
    but keep them inside any new parentheses. */
 let wrap_target = (tree, i, target) => {
   let solid = p => !Piece.is_secondary(p);
-  switch (List.findi(target, ~f=(_, p) => solid(p)),
-          List.findi(List.rev(target), ~f=(_, p) => solid(p))) {
+  switch (
+    List.findi(target, ~f=(_, p) => solid(p)),
+    List.findi(List.rev(target), ~f=(_, p) => solid(p)),
+  ) {
   | (Some((a, first)), Some((b, _))) =>
     let range = (i + a, i + List.length(target) - b - 1);
     if (Skel.has_range(range, Lazy.force(tree))) {
@@ -246,7 +249,8 @@ let wrap_target = (tree, i, target) => {
          or parentheses into application. Restore the standalone mold. */
       let target =
         switch (Piece.shapes(first)) {
-        | Some((Concave(_), _)) => Segment.remold(target, fst(Piece.sort(first)))
+        | Some((Concave(_), _)) =>
+          Segment.remold(target, fst(Piece.sort(first)))
         | Some((Convex, _))
         | None => target
         };
@@ -256,28 +260,40 @@ let wrap_target = (tree, i, target) => {
   };
 };
 
-/* Disjoint targets can share a skel. Replacing from the right keeps the
-   earlier indices valid. An unfinished paste context may have no skel. */
+/* Disjoint targets can share a skel. Consume the original indices
+   in source order, keeping a reversed prefix. An unfinished paste
+   context may have no skel. */
 let group_targets = (~sort, targets, seg) =>
   switch (targets) {
   | [] => None
   | _ =>
-    let index = List.foldi(seg, ~init=Id.Map.empty, ~f=(i, m, p) =>
-      Id.Map.set(m, ~key=Piece.id(p), ~data=i));
+    let index =
+      List.foldi(seg, ~init=Id.Map.empty, ~f=(i, m, p) =>
+        Id.Map.set(m, ~key=Piece.id(p), ~data=i)
+      );
     let tree = lazy(Segment.skel(~sort, seg));
-    List.fold(targets, ~init=None, ~f=(changed, (first, last)) =>
-      switch (Id.Map.find(index, first), Id.Map.find(index, last)) {
-      | (Some(i), Some(j)) when i <= j =>
-        let current = Option.value(changed, ~default=seg);
-        let (before, target, after) = ListUtil.split_sublist(i, j + 1, current);
-        switch (wrap_target(tree, i, target)) {
-        | Some(p) => Some(before @ [p, ...after])
-        | None
-        | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary | Failure(_)) => changed
-        };
-      | _ => changed
-      }
-    );
+    let rec go = (changed, pos, rev, rest, todo) =>
+      switch (todo) {
+      | [] => changed ? Some(List.rev_append(rev, rest)) : None
+      | [(first, last), ...todo] =>
+        switch (Id.Map.find(index, first), Id.Map.find(index, last)) {
+        | (Some(i), Some(j)) when pos <= i && i <= j =>
+          let (before, target, after) =
+            ListUtil.split_sublist(i - pos, j + 1 - pos, rest);
+          let rev = List.rev_append(before, rev);
+          switch (wrap_target(tree, i, target)) {
+          | Some(p) => go(true, j + 1, [p, ...rev], after, todo)
+          | None
+          | exception (
+                        Skel.Nonconvex_segment | Skel.Input_contains_secondary |
+                        Failure(_)
+                      ) =>
+            go(changed, j + 1, List.rev_append(target, rev), after, todo)
+          };
+        | _ => go(changed, pos, rev, rest, todo)
+        }
+      };
+    go(false, 0, [], seg, List.rev(targets));
   };
 
 /* Weave the source's tokens and gaps into the printed scaffold.
@@ -495,13 +511,17 @@ let weave =
         }
       };
     let woven = loop([], seg);
-    List.is_empty(targets^) ? woven : group_targets(~sort=sort(), targets^, woven) |> Option.value(~default=woven);
+    List.is_empty(targets^)
+      ? woven
+      : group_targets(~sort=sort(), targets^, woven)
+        |> Option.value(~default=woven);
   }
   /* Trigger at the head of a segment, shared by weave_seg and by the
      grab inside consume_trigger — so triggers nest (^^probe(^^slider(1))).
      Returns the pieces the trigger contributes and the segment left over;
      None when the next source token is not a trigger this parse handles. */
-  and weave_trigger = (targets, seg: Segment.t): option((list(Piece.t), Segment.t)) =>
+  and weave_trigger =
+      (targets, seg: Segment.t): option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
     | [_, ..._] when !is_trigger_next() => None
@@ -510,7 +530,11 @@ let weave =
       /* refractor decoration: consume the trigger, splice the wrapped
          pieces bare, and record the target for the caller to re-pin */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      targets := [(Piece.id(List.hd_exn(inner)), Piece.id(List.last_exn(inner))), ...targets^];
+      targets :=
+        [
+          (Piece.id(List.hd_exn(inner)), Piece.id(List.last_exn(inner))),
+          ...targets^,
+        ];
       refractors :=
         [
           (Segment.root_id(Segment.skel(inner), inner), trigger),
@@ -569,7 +593,8 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
-              let sort = () => Mold.child_sort(Tile.mold(t), List.length(children_acc));
+              let sort = () =>
+                Mold.child_sort(Tile.mold(t), List.length(children_acc));
               let (child, (gap, tok)) =
                 weave_child(
                   sort,
@@ -645,7 +670,9 @@ let weave =
         };
       };
     let (wrapped, rest) = grab(seg, []);
-    let wrapped = group_targets(~sort=Sort.Exp, targets^, wrapped) |> Option.value(~default=wrapped);
+    let wrapped =
+      group_targets(~sort=Sort.Exp, targets^, wrapped)
+      |> Option.value(~default=wrapped);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };

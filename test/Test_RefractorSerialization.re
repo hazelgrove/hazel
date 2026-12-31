@@ -197,7 +197,7 @@ let run = (z: Zipper.t): (Language.Exp.t, Language.Sample.Map.t) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term_of(z));
   let targets =
     List.fold(z.refractors.manuals, ~init=Id.Map.empty, ~f=(acc, (id, _)) =>
-      Id.Map.set(acc, ~key=id, ~data=Sample.{refs: []})
+      Id.Map.set(acc, ~key=id, ~data=Sample.{ refs: [] })
     );
   let (result, state) =
     Evaluator.evaluate(
@@ -226,21 +226,28 @@ let probed_operand = {
     map3(
       (inner, outer, left) => {
         let probe = "^^probe(1 " ++ inner ++ " 2)";
-        let code =
-          left ? probe ++ " " ++ outer ++ " 3" : "3 " ++ outer ++ " " ++ probe;
-        (code, probe);
+        let place = x =>
+          left ? x ++ " " ++ outer ++ " 3" : "3 " ++ outer ++ " " ++ x;
+        (place(probe), place("§(x)¦"), probe);
       },
-      op, op, bool,
+      op,
+      op,
+      bool,
     );
-  QCheck.make(~print=fst, gen);
+  QCheck.make(~print=((code, _, _)) => code, gen);
 };
 
-/* Loading keeps both the grouping Menhir read and the exact operand probed. */
-let keeps_operand = ((code, probe)) => {
-  let z = load(code);
+/* The editor keeps both the grouping Menhir read and the exact operand probed. */
+let keeps_operand = (code, probe, z) => {
   let expected = Test_MenhirFuzz.menhir_parse(code) |> Option.value_exn;
   Test_MenhirFuzz.equal_terms(expected, term_of(z))
   && String.is_substring(Printer.of_zipper(z), ~substring=probe);
+};
+
+/* Replacing the selected operand with a probe reads like the whole program. */
+let paste_keeps_operand = ((code, context, probe)) => {
+  let pasted = Test_Editing.(perform(mk_zipper(context), [Paste(probe)]));
+  keeps_operand(code, probe, pasted);
 };
 
 let grouping_law =
@@ -249,8 +256,16 @@ let grouping_law =
     ~count=300,
     "loading keeps the probed operand and the grouping",
     probed_operand,
-    keeps_operand,
-  );
+    ((code, _, probe)) =>
+    keeps_operand(code, probe, load(code))
+  )
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=100,
+      "pasting keeps the probed operand and the grouping",
+      probed_operand,
+      paste_keeps_operand,
+    );
 
 let grouping_tests = [
   test_case(

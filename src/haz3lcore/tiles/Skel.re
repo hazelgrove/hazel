@@ -209,15 +209,21 @@ let rec range = (skel: t): (int, int) =>
 /* Does some subtree of the skel span exactly the pieces first..last?
    Chained roots (commas, case rules) carry subtrees between their
    tokens, so those count too. */
-let rec has_range = ((first, last): (int, int), skel: t): bool =>
-  range(skel) == (first, last)
-  || List.exists(Aba.get_bs(root(skel)), ~f=has_range((first, last)))
-  || (
-    switch (skel) {
-    | Op(_) => false
-    | Pre(_, s)
-    | Post(s, _) => has_range((first, last), s)
-    | Bin(l, _, r) =>
-      has_range((first, last), l) || has_range((first, last), r)
-    }
-  );
+let rec has_range = ((first, last) as wanted, skel: t): bool => {
+  let op = root(skel);
+  let start = Aba.first_a(op);
+  let stop = Aba.last_a(op);
+  /* Only a subtree containing the whole operator can span it. Avoid
+     computing every ancestor's range on the way down a long chain. */
+  switch (skel) {
+  | Bin(l, _, _)
+  | Post(l, _) when last < start => has_range(wanted, l)
+  | Bin(_, _, r)
+  | Pre(_, r) when first > stop => has_range(wanted, r)
+  | _ when first <= start && stop <= last => range(skel) == wanted
+  | _ =>
+    first > start
+    && last < stop
+    && List.exists(Aba.get_bs(op), ~f=has_range(wanted))
+  };
+};

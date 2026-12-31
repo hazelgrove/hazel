@@ -854,7 +854,7 @@ let group_pasted_targets = (~root, targets, z) =>
     | Some(seg) =>
       let siblings = List.split_n(seg, List.length(seg) - List.length(r));
       Zipper.update_siblings(_ => siblings, settled)
-      |> Zipper.remold_regrout(Left, ~root)
+      |> Zipper.remold_regrout(Left, ~root);
     };
   };
 
@@ -884,7 +884,11 @@ let fast_paste =
       switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
-        Ok(splice(z, segment) |> group_pasted_targets(~root, targets) |> Triggers.apply_refractors(refractors))
+        Ok(
+          splice(z, segment)
+          |> group_pasted_targets(~root, targets)
+          |> Triggers.apply_refractors(refractors),
+        )
       }
     }
   };
