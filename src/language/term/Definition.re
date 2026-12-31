@@ -1261,6 +1261,7 @@ let in_one_order = (members: list((string, Part.member))) =>
    order. */
 let rec parts_of = (~casts, head: head): (string, list(child)) =>
   switch (head) {
+  | Unknown(Dynamic) => ("dynamic", [])
   | Unknown(_) => ("?", [])
   | Atom(c) => ("a" ++ Atom.show_cls(c), [])
   | DrvQuoteTy(q) => ("d" ++ DrvSort.show(q), [])

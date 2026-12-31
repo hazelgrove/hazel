@@ -18,11 +18,11 @@ let atom_token: Atom.cls => string =
   | Float => "Float"
   | String => "String";
 
-/* Token text of the empty sum type */
+let dynamic_token = "Any";
 let void_token = "Void";
 
 /* token -> term rows, in Token.base_typs order: atoms sorted
- * alphabetically, then Void, then Drv quote types in DrvSort.all
+ * alphabetically, then the dynamic type, Void, then Drv quote types in DrvSort.all
  * order. */
 let table: list((string, TermBase.Typ.term)) =
   (
@@ -32,7 +32,7 @@ let table: list((string, TermBase.Typ.term)) =
        )
     |> List.sort(~compare=((s, _), (s', _)) => String.compare(s, s'))
   )
-  @ [(void_token, Sum([]): TermBase.Typ.term)]
+  @ [(dynamic_token, Unknown(Dynamic): TermBase.Typ.term), (void_token, Sum([]): TermBase.Typ.term)]
   @ (
     DrvSort.all
     |> List.map(~f=(s: DrvSort.t) =>

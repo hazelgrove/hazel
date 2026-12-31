@@ -4,6 +4,7 @@ open OptUtil.Syntax;
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
+  | DynamicType
   | DrvQuoteTy
   | Invalid
   | EmptyHole
@@ -258,6 +259,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(Invalid(_))) => Invalid
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
+  | Unknown(Dynamic) => DynamicType
   | Unknown(SynSwitch) => SynSwitch
   | Unknown(Erased(_) | Internal) => Internal
   | Atom(c) => Atom(c)
@@ -290,6 +292,7 @@ let show_cls: cls => string =
   | SynSwitch => "Synthetic type"
   | Internal => "Internal type"
   | Atom(_) => "Base type"
+  | DynamicType => "Dynamic Type"
   | DrvQuoteTy => "Derivation-Mode Quotation Type"
   | Var => "Type variable"
   | Constructor => "Sum constructor"
@@ -379,14 +382,13 @@ let add_source = (ids, tys) =>
 
 let of_source = List.map(~f=(source: source) => source.ty);
 
-/* How type provenance information should be collated when
-   meeting unknown types. This probably requires more thought,
-   but right now TypeHole strictly predominates over Internal
-   which strictly predominates over SynSwitch. */
+/* An explicit dynamic annotation answers a hole. More_precise in Compare
+   keeps that answer when a meet reuses a whole type. */
 let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
+  | (Dynamic, _) | (_, Dynamic) => Dynamic
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -444,6 +446,7 @@ let rec strip_wrappers = (ty: t): t =>
 let module_root_name = (term: term) =>
   switch (term) {
   | Var(name) => Some(name)
+  | Unknown(Dynamic) => Some(TyVar.of_written(BaseAtom.dynamic_token))
   | Atom(cls) => Some(TyVar.of_written(BaseAtom.atom_token(cls)))
   | Sum([]) => Some(TyVar.of_written(BaseAtom.void_token))
   | DrvQuoteTy(s) => Some(TyVar.of_written(DrvSort.to_string(s)))
@@ -758,12 +761,17 @@ let has_open_sig: t => bool =
     }
   );
 
-/* An item of a signature that is a hole could declare anything, and one written
-   without a type has the type `?`. */
-let has_unknown =
+let is_dynamic: TermBase.type_provenance => bool =
+  fun
+  | Dynamic => true
+  | Internal | Erased(_) | Hole(_) | SynSwitch => false;
+
+/* A signature hole could declare anything. An item written without a type
+   has the type `?`. */
+let contains_unknown = include_dynamic =>
   somewhere(ty =>
     switch (written_term(ty)) {
-    | Unknown(_) => true
+    | Unknown(p) => include_dynamic || !is_dynamic(p)
     | Sig(s) =>
       List.exists(Sig.items(s), ~f=item =>
         Sig.is_hole(item) || Sig.has_unknown_type(item)
@@ -772,6 +780,9 @@ let has_unknown =
     | _ => false
     }
   );
+
+let has_unknown = contains_unknown(true);
+let has_hole = contains_unknown(false);
 
 let has_hole_item =
   somewhere(ty =>

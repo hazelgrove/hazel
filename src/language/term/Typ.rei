@@ -6,6 +6,7 @@
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
+  | DynamicType
   | DrvQuoteTy
   | Invalid
   | EmptyHole
@@ -179,7 +180,10 @@ let labeled_entry: (LabeledTuple.label, t) => TupleEntry.t(t);
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
-/* Whether a `?` is in the type. */
+/* Unknown(Dynamic) is an explicit answer, never a variable to solve. */
+let is_dynamic: TermBase.type_provenance => bool;
+let has_hole: t => bool;
+/* Includes dynamic types, for consistency and runtime checks. */
 let has_unknown: t => bool;
 
 /* As free_vars, with those in the arguments of names (TypWalk). */

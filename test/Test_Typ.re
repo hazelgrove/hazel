@@ -2046,7 +2046,7 @@ let references = (ty: Typ.t): list(reference) => {
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Erased(_) |
+        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | Dynamic | SynSwitch | Erased(_) |
         Internal,
       )
     | Atom(_)

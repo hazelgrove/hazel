@@ -425,6 +425,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
     Typ.(
       switch (cls_typ) {
       | Invalid => unknown(Hole(Invalid("invalid")))
+      | DynamicType => unknown(Dynamic)
       | Atom(Bool) => bool()
       | Atom(Int) => int()
       | Atom(SInt) => sint()
