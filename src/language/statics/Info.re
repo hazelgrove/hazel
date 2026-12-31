@@ -755,7 +755,7 @@ let get_binding_site = (info: t): option(Id.t) => {
     | DeclaredInAna(id) => id
     | NotInAna =>
       let* entry = Ctx.lookup_ctr(ctx, name);
-      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id)
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
     };
   };
   let variable = (ctx, name) => {
@@ -767,11 +767,25 @@ let get_binding_site = (info: t): option(Id.t) => {
      but none for the metavariables in a filter. */
   | InfoExp({
       user_term: { term: Var(name) | Constructor(name, _), _ },
-      co_ctx, ctx, _
-    }) when CoCtx.has_any(co_ctx, [name]) => variable(ctx, name)
-  | InfoExp({user_term: {term: Var(_) | Constructor(_, Some(None)), _}, _}) => None
-  | InfoDrv({term: Exp({term: Quote(name), _}) | Pat({term: Quote(name), _})
-      | Typ({term: Quote(name), _}) | TPat({term: Quote(name), _}), ctx, _}) =>
+      co_ctx,
+      ctx,
+      _,
+    })
+      when CoCtx.has_any(co_ctx, [name]) =>
+    variable(ctx, name)
+  | InfoExp({
+      user_term: { term: Var(_) | Constructor(_, Some(None)), _ },
+      _,
+    }) =>
+    None
+  | InfoDrv({
+      term:
+        Exp({ term: Quote(name), _ }) | Pat({ term: Quote(name), _ }) |
+        Typ({ term: Quote(name), _ }) |
+        TPat({ term: Quote(name), _ }),
+      ctx,
+      _,
+    }) =>
     variable(ctx, name)
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
@@ -864,7 +878,9 @@ let get_binding_site = (info: t): option(Id.t) => {
             Cons(_) |
             Var(_) |
             Tuple(_) |
-            LabelLit(_) | Qualified(_) | TypeParams(_) |
+            LabelLit(_) |
+            Qualified(_) |
+            TypeParams(_) |
             Parens(_) |
             Projector(_) |
             Ap(_) |
@@ -884,7 +900,12 @@ let get_binding_site = (info: t): option(Id.t) => {
             Projector(_) |
             Rec(_) |
             Poly(_) |
-            TypAbs(_) | TypParamAp(_) | TypTuple(_) | Deferral | TypeMember(_) | Path(_) |
+            TypAbs(_) |
+            TypParamAp(_) |
+            TypTuple(_) |
+            Deferral |
+            TypeMember(_) |
+            Path(_) |
             ProdProjection(_) |
             ProdExtension(_) |
             Sig(_),

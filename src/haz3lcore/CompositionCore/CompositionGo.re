@@ -1376,11 +1376,10 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_bindings = GeneralTreeUtils.pattern_bindings(old_pat);
-            let names = List.map(~f=(b: Binding.t) => b.name);
-            let old_names = names(old_bindings);
-            let new_names =
-              names(GeneralTreeUtils.pattern_bindings(new_pat));
+            let old_bindings = BindingRename.bindings(old_pat);
+            let new_bindings = BindingRename.bindings(new_pat);
+            let old_names = Binding.variable_names(old_bindings);
+            let new_names = Binding.variable_names(new_bindings);
             /* Old pattern binding no names (hole/wild) has no use sites to
                rewrite; any other bound-name count change makes old→new use
                site mapping ambiguous, so reject rather than silently leaving
@@ -1401,48 +1400,25 @@ module Local = {
                 ),
               );
             } else {
-              /* Capture pre-check: statics won't flag capture (the reference
-                 still resolves), so reject genuinely-new names that already
-                 occur anywhere in this binding's scope. Conservative:
-                 over-rejects some shadow-safe cases. */
-              let added_names =
-                List.filter(
-                  ~f=n => !List.mem(old_names, n, ~equal=Poly.equal),
-                  new_names,
-                );
-              let scope_root = id_of(initial_node);
-              let taken_name =
-                List.find(
-                  ~f=
-                    GeneralTreeUtils.name_occurs_within(
-                      ~root_id=scope_root,
-                      ~info_map=initial_info_map,
-                    ),
-                  added_names,
-                );
-              switch (taken_name) {
-              | Some(name) =>
-                Error(
-                  Action.Failure.Composition_action_failure(
-                    "Not renaming to \""
-                    ++ name
-                    ++ "\": that name already occurs as a binder or variable reference within this binding's scope, so the rename could silently change which binding existing references point to. Choose a name that is unused in this scope.",
-                  ),
+              let changes =
+                List.is_empty(old_bindings)
+                  ? List.map(new_bindings, ~f=b => (None, b))
+                  : List.map2_exn(old_bindings, new_bindings, ~f=(a, b) =>
+                      (Some(a), b)
+                    );
+              switch (
+                BindingRename.apply(
+                  ~before=initial_info_map,
+                  ~recheck=mk_statics,
+                  changes,
+                  new_z,
                 )
-              | None =>
-                let final_z =
-                  List.is_empty(old_names)
-                    ? new_z
-                    : GeneralTreeUtils.update_use_sites_of_pat(
-                        ~z=new_z,
-                        ~info_map=initial_info_map,
-                        ~old_bindings,
-                        ~new_names,
-                      );
-                /* Belt-and-suspenders: re-validate after the use-site rewrite;
-                   anything the pre-checks missed must not grow the error count. */
+              ) {
+              | Error(reason) =>
+                Error(Action.Failure.Composition_action_failure(reason))
+              | Ok((final_z, final_info_map)) =>
                 let initial_errors = ErrorPrint.all(initial_info_map);
-                let final_errors = ErrorPrint.all(mk_statics(final_z));
+                let final_errors = ErrorPrint.all(final_info_map);
                 if (List.length(final_errors) > List.length(initial_errors)) {
                   Error(
                     Action.Failure.Composition_action_failure(

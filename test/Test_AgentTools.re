@@ -4453,6 +4453,84 @@ let rename_and_path_safety_tests = (
       },
     ),
     test_case(
+      "a recursive type alias is renamed in its definition too", `Quick, () =>
+      check_rendered(
+        "rename_recursive_type_alias",
+        "type U = +A +B(U) in let a : U = B(A) in a",
+        apply_and_render(
+          "type T = +A +B(T) in let a : T = B(A) in a",
+          Update(Pattern, "T", "U"),
+        ),
+      )
+    ),
+    test_case(
+      "a name that is bound inside but hides no use is allowed", `Quick, () =>
+      check_rendered(
+        "rename_to_harmless_name",
+        "let y = 1 in y + (let y = 2 in y)",
+        apply_and_render(
+          "let x = 1 in x + (let y = 2 in y)",
+          Update(Pattern, "x", "y"),
+        ),
+      )
+    ),
+    test_case("a type alias and its parameter", `Quick, () =>
+      check_rendered(
+        "parameterized",
+        "type U(b) = +A(b) in let x : U(Int) = A(1) in x",
+        apply_and_render(
+          "type T(a) = +A(a) in let x : T(Int) = A(1) in x",
+          Update(Pattern, "T", "U(b)"),
+        ),
+      )
+    ),
+    test_case("naming a type hole", `Quick, () =>
+      check_rendered(
+        "type hole",
+        "type T = Int in 1",
+        apply_and_render(
+          "type ? = Int in 1",
+          Update(Pattern, "{empty type pattern hole}", "T"),
+        ),
+      )
+    ),
+    test_case("a use inside a projector", `Quick, () =>
+      check_rendered(
+        "fold",
+        "let y = 1 in ^^fold(y + 1) + ?",
+        apply_and_render(
+          "let x = 1 in ^^fold(x + 1) + ?",
+          Update(Pattern, "x", "y"),
+        ),
+      )
+    ),
+    test_case("a quote is a use and a filter metavariable is not", `Quick, () =>
+      check_rendered(
+        "quote",
+        "let $v = 0 in pause $v in of_alfa_exp $v end + $v",
+        apply_and_render(
+          "let $w = 0 in pause $v in of_alfa_exp $w end + $w",
+          Update(Pattern, "$w", "$v"),
+        ),
+      )
+    ),
+    test_case("a filter use cannot become a metavariable", `Quick, () =>
+      expect_failure_mentioning(
+        "let $x = 0 in pause $x in 1",
+        Update(Pattern, "$x", "$v"),
+        ["use"],
+        "filter",
+      )
+    ),
+    test_case("swapping two names would capture the second", `Quick, () =>
+      expect_failure_mentioning(
+        "let (x,y) = (1,2) in let x = 5 in x + y",
+        Update(Pattern, "(x, y)", "(y,x)"),
+        ["use"],
+        "swap",
+      )
+    ),
+    test_case(
       "rename to a name shadowed later in scope is rejected", `Quick, ()
       /* Renaming x -> y would make the rewritten use of x in [x + y] be
          captured by the inner [let y = 2]; statics would not flag this. */
@@ -4460,7 +4538,7 @@ let rename_and_path_safety_tests = (
         expect_failure_mentioning(
           "let x = 1 in let y = 2 in x + y",
           Update(Pattern, "x", "y"),
-          ["already occurs", "\"y\""],
+          ["use", "\"y\""],
           "rename_to_shadowing_name",
         )
       ),
@@ -4472,7 +4550,7 @@ let rename_and_path_safety_tests = (
         expect_failure_mentioning(
           "let a = 1 in let b = 2 in a + b",
           Update(Pattern, "b", "a"),
-          ["already occurs", "\"a\""],
+          ["use", "\"a\""],
           "rename_captures_outer_reference",
         )
       ),
@@ -5711,11 +5789,6 @@ let module_member_tests = (
               "k",
               "m",
             ),
-            (
-              "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
-              "k",
-              "m",
-            ),
             (code, "M/x", "y"),
             (code, "M/y", "x"),
             ("let x = 100 in { let y = 2; let z = x + y }", "y", "x"),
@@ -5741,11 +5814,21 @@ let module_member_tests = (
           expect_failure_mentioning(
             code,
             Update(Pattern, path, pattern),
-            ["already occurs"],
+            ["Not renaming"],
             code,
           )
         );
       },
+    ),
+    test_case("a type cannot capture a value at a single dot", `Quick, () =>
+      check_rendered(
+        "path root",
+        "let m = { type T = Int } in type m = { type T = Bool } in let x : m.T = 1 in x",
+        apply_and_render(
+          "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
+          Update(Pattern, "k", "m"),
+        ),
+      )
     ),
     test_case(
       "locals in earlier member definitions cannot capture a rename",
@@ -5797,26 +5880,42 @@ let module_member_tests = (
       },
     ),
     test_case(
-      "renaming an exported member used outside is rejected", `Quick, () => {
-      switch (
-        run_agent_action(
-          "module M = { let x = 1; let y = 2 } in M.x",
+      "a member selected directly or through an unknown type", `Quick, () =>
+      List.iter(
+        [
+          "M.x",
+          "let m : ? = M in m.x",
+          "let m : ? = M in m.z",
+          "let m : ? = M in (m : { let x : Int })",
+        ],
+        ~f=read =>
+        expect_failure_mentioning(
+          "module M = { let x = 1; let y = 2 } in " ++ read,
           Update(Pattern, "M/x", "z"),
+          ["member"],
+          read,
         )
-      ) {
-      | Ok(_) =>
-        Alcotest.fail("expected rename breaking external M.x to be rejected")
-      | Error(Action.Failure.Composition_action_failure(msg)) =>
-        check(
-          bool,
-          "member_rename_external_rejected",
-          true,
-          StringUtil.match(StringUtil.regexp("static error"), msg),
+      )
+    ),
+    test_case("a type member in a projection or signature", `Quick, () =>
+      List.iter(
+        ["let a : M.T = 1 in a", "fun (m : { type T = Int }) -> 1"], ~f=read =>
+        expect_failure_mentioning(
+          "module M = { type T = Int } in " ++ read,
+          Update(Pattern, "M/T", "U"),
+          ["member"],
+          read,
         )
-      | Error(e) =>
-        Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
-      }
-    }),
+      )
+    ),
+    test_case("renaming a repeated member would expose the first", `Quick, () =>
+      expect_failure_mentioning(
+        "module M = { let x = 1; let x = 2 } in M.x",
+        Update(Pattern, "M/x#2", "y"),
+        ["another member"],
+        "repeated",
+      )
+    ),
     test_case(
       "oversized chunk on the fast path succeeds",
       `Slow,
