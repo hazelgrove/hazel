@@ -306,6 +306,7 @@ type attr =
   | Pairs(list((string, string)) => Attr.t)
   /* (name, present) */
   | NamedFlag
+  | Surface
   /* the argument is the handler */
   | Handler((t, DHExp.t) => Attr.t);
 
@@ -350,6 +351,7 @@ let attrs: list((string, attr)) = [
   ),
   ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
   /* No payload: the handler IS the msg. */
+  ("Surface", Surface),
   ("OnClick", Handler((dom, h) => Attr.on_click(_ => dispatch(dom, h)))),
   (
     "OnDoubleClick",
@@ -412,7 +414,7 @@ let attr_names: list(string) = List.map(~f=fst, attrs);
 let lookup = (table, name) =>
   List.Assoc.find(table, ~equal=String.equal, name);
 
-let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
+let read_attr = (~compiled, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
@@ -440,13 +442,38 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
+  | Surface =>
+    let* parts = unbox(Tuple(4), arg);
+    switch (parts) {
+    | [driver, protocol, snapshot, handler] =>
+      let* driver = str(driver);
+      let* version = unbox(Atom(Int), protocol);
+      let+ protocol = Bigint.to_int(version);
+      switch (compiled) {
+      | None => Attr.create("data-surface-error", "compiled view required")
+      | Some(view) =>
+        HazelSurface.attr({
+          driver,
+          protocol,
+          view,
+          snapshot,
+          emit: s =>
+            Bonsai.Effect.Expert.handle(
+              ~on_exn=raise,
+              on_payload(dom, "surface", handler, Exp.string(s)),
+            ),
+        })
+      };
+    /* Tuple(4) unboxes only to four parts. */
+    | _ => None
+    };
   | Handler(mk) => Some(mk(dom, arg))
   };
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let render_attr = (dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(dom, d)) {
+let render_attr = (~compiled, dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(~compiled, dom, d)) {
   | Some(attr) => attr
   | None =>
     prerr_endline(
@@ -576,14 +603,15 @@ let error_node = (~reason="Expected a value of type HTML", ()): Node.t =>
 
 /* ~parent is the namespace d's parent makes its children in. */
 let rec read_elem =
-        (dom: t, ~editors, ~parent: namespace, d: DHExp.t): option(Node.t) => {
+        (dom: t, ~compiled, ~editors, ~parent: namespace, d: DHExp.t)
+        : option(Node.t) => {
   let attrs_of = d =>
     Option.map(unbox(ListLit, d), ~f=((attrs, _)) =>
-      List.map(attrs, ~f=render_attr(dom))
+      List.map(attrs, ~f=render_attr(~compiled, dom))
     );
   let kids_of = (~parent, d) =>
     Option.map(unbox(ListLit, d), ~f=((kids, _)) =>
-      List.map(kids, ~f=render_in(dom, ~editors, ~parent))
+      List.map(kids, ~f=render_in(dom, ~compiled, ~editors, ~parent))
     );
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
@@ -658,18 +686,31 @@ let rec read_elem =
   | (Break, Some(_)) => None
   };
 }
-and render_in = (dom: t, ~editors, ~parent: namespace, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~editors, ~parent, d)) {
+and render_in =
+    (dom: t, ~compiled, ~editors, ~parent: namespace, d: DHExp.t): Node.t =>
+  switch (read_elem(dom, ~compiled, ~editors, ~parent, d)) {
   | Some(node) => node
   | None => error_node()
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t =>
-  render_in(dom, ~editors=Hash_set.create((module String)), ~parent=Html, d);
+let render = (~compiled=?, dom: t, d: DHExp.t): Node.t =>
+  render_in(
+    dom,
+    ~compiled,
+    ~editors=Hash_set.create((module String)),
+    ~parent=Html,
+    d,
+  );
 
 let read = (dom: t, d: DHExp.t): option(Node.t) =>
-  read_elem(dom, ~editors=Hash_set.create((module String)), ~parent=Html, d);
+  read_elem(
+    dom,
+    ~compiled=None,
+    ~editors=Hash_set.create((module String)),
+    ~parent=Html,
+    d,
+  );
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly

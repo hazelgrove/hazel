@@ -339,13 +339,11 @@ module M: Projector = {
         None;
       };
     };
-  /* The compiled view's command on a model, carried back as Hazel and
-     walked to its HTML */
-  /* A mounted surface can reinstall its callback when the compiled
-     definition changes, including an undo that reuses a cached definition. */
-  let revisions = Stdlib.Hashtbl.create(8);
+  /* Keep a compiled drawing and its definition together. A cache hit,
+     including undo, must supply the exact code that drew this HTML. */
+  type compiled_html = result((Exp.t, HazelJitValue.view), string);
   let compiled_view_html =
-      (~use, closed: Exp.t, model: Exp.t): option(result(Exp.t, string)) =>
+      (closed: Exp.t, model: Exp.t): option(compiled_html) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
     | Error(why) =>
       jit_warn("a livelit's view runs on the interpreter: " ++ why);
@@ -368,14 +366,13 @@ module M: Projector = {
       | Ok(js) =>
         switch (HazelJitValue.answer_of(v, js)) {
         | Ok(cmd) =>
-          UserLivelitEval.remember(
-            revisions,
-            use,
-            HazelJitValue.revision(v),
-          );
           HazelJitValue.count("view compiled");
           Some(
-            UserLivelitEval.view_of_command(~handlers=view_handlers, cmd),
+            Result.map(
+              UserLivelitEval.view_of_command(~handlers=view_handlers, cmd),
+              ~f=html =>
+              (html, v)
+            ),
           );
         | Error(why) =>
           HazelJitValue.give_up(closed, why);
@@ -391,18 +388,17 @@ module M: Projector = {
      the answer is reused while both read the same (Exp.fast_equal). At most
      64 uses are kept; one past that empties the table. */
   let compiled_viewed:
-    Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(result(Exp.t, string)))) =
+    Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(compiled_html))) =
     Stdlib.Hashtbl.create(8);
   let lookup_compiled = UserLivelitEval.view_lookup(compiled_viewed);
   let compiled_view_once =
-      (~use: Id.t, closed: Exp.t, model: Exp.t)
-      : option(result(Exp.t, string)) =>
+      (~use: Id.t, closed: Exp.t, model: Exp.t): option(compiled_html) =>
     switch (lookup_compiled(use)) {
     | Some((c, m, html))
         when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
     | Some(_)
     | None =>
-      let html = compiled_view_html(~use, closed, model);
+      let html = compiled_view_html(closed, model);
       UserLivelitEval.remember(compiled_viewed, use, (closed, model, html));
       html;
     };
@@ -443,7 +439,15 @@ module M: Projector = {
         def: option(Exp.t),
         model: Exp.t,
       )
-      : result((Lazy.t(result(Exp.t, string)), Exp.t, Exp.t), string) =>
+      : result(
+          (
+            Lazy.t(result(Exp.t, string)),
+            Exp.t,
+            Exp.t,
+            option(HazelJitValue.view),
+          ),
+          string,
+        ) =>
     switch (def) {
     /* The statics' own message for the definition: it gives no members to
        run. */
@@ -487,14 +491,16 @@ module M: Projector = {
           );
         let html =
           switch (compiled) {
-          | Some(Ok(_) as html) => html
+          | Some(Ok((html, v))) => Ok((html, Some(v)))
           | Some(Error(_))
           | None =>
             Result.bind(Lazy.force(fallback), ~f=value =>
-              view(value, viewed)
+              Result.map(view(value, viewed), ~f=html => (html, None))
             )
           };
-        Result.map(html, ~f=html => (fallback, model_elab, html));
+        Result.map(html, ~f=((html, compiled)) =>
+          (fallback, model_elab, html, compiled)
+        );
       /* Only an application carries the argument of expand. Refuse
          any other form instead of guessing which term is the model. */
       | _ =>
@@ -574,7 +580,7 @@ module M: Projector = {
               model,
             )
           ) {
-          | Ok((_, _, html)) =>
+          | Ok((_, _, html, _)) =>
             let size =
               Option.value(HazelDOM.block_size(html), ~default=size);
             switch (failure) {
@@ -743,7 +749,7 @@ module M: Projector = {
               def,
               model,
             )
-            |> Result.map(~f=((fallback, model_elab, html)) => {
+            |> Result.map(~f=((fallback, model_elab, html, compiled)) => {
                  /* The model an update answers, with the splices it makes
                     or sets written into the use (SpliceStore). */
                  let existing =
@@ -816,6 +822,7 @@ module M: Projector = {
                  (
                    "defined-livelit",
                    HazelDOM.render(
+                     ~compiled?,
                      {
                        HazelDOM.inject,
                        check_handler: _ => None,
@@ -838,11 +845,6 @@ module M: Projector = {
               ~attrs=[
                 Attr.class_(cls),
                 Attr.id(Id.cls(info.id)),
-                switch (Stdlib.Hashtbl.find_opt(revisions, info.id)) {
-                | Some(n) =>
-                  Attr.create("data-livelit-revision", Int.to_string(n))
-                | None => Attr.empty
-                },
                 HazelDOM.keep_keys,
               ],
               [node],

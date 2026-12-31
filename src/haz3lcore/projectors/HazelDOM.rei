@@ -49,7 +49,7 @@ let namespace_of: (~parent: namespace, string) => namespace;
 let kids_namespace: (namespace, string) => namespace;
 
 /* Anything that is not a value of type HTML draws as a marked hole. */
-let render: (t, DHExp.t) => Node.t;
+let render: (~compiled: HazelJitValue.view=?, t, DHExp.t) => Node.t;
 
 /* What render draws, or None where it draws only the marked hole: the
    whole value is not of type HTML. */

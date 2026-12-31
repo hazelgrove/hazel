@@ -150,6 +150,12 @@ symbols and wires, including moves that interrupt a previous animation.
 saves each frame's poses. `Sketch.align` uses those positions as the start
 of the next move.
 
+To change what each input does, find `Interaction.subscriptions`. Set
+`pointerover` in the diagram to `IgnoreEvent` and try hovering in each
+panel. Only 3D hover should preview the path. Restore
+`Listen(PointerOver)` to bring diagram hover back. `Pointer.listeners`
+maps the separate 3D gestures.
+
 Follow a keyboard move from `Interaction.navigate` to `Keys.press` and
 `Network.jump`. The first decides when to consume a key. The second
 combines arrows into chords. The third chooses the neighboring ID.
@@ -160,45 +166,50 @@ branch, `Pointer.project` converts its endpoints to pixels so the click
 can select a nearby joint. A miss takes the slower path through
 `Pointer.nearby`, which searches the nodes index. `Network.path`
 traces the selected ID back to the trunk base. `Highlight.trace`
-builds the overlay. `Lighting.overlay` controls whether other geometry
-can hide it. The examples marked `test` exercise these choices in Hazel.
+builds the markers. `Highlight.separate` puts the first marker into the
+`Cursor` layer and the remainder into `Trail`. The `Hover` layer paints
+the preview independently. Try changing the three brushes in
+`Lighting.studio`. `Lighting.overlay` controls whether other geometry
+can hide a marker. The examples marked `test` exercise these choices in Hazel.
 
-`Graphics.install` uses the JS monad to register the JIT-compiled callback
-with the experimental Graphics host. A one-use ticket links it to the
-mounted element. Editing a definition installs the new callback. A speed
+The `Surface` attribute in `^tree.view` connects the named browser driver to
+`^tree.surface`, the compiled `Graphics.respond` function. Hazel sends a
+`Viewer.Snapshot` directly to the driver. A pick returns a string through
+the attribute's `Focus` handler. An edit replaces the compiled function.
+A speed
 change updates the existing element without regenerating the tree.
 Temporary state such as a held arrow, pointer contact or active zoom
 lives in a typed slot on that surface. `Viewer.update` compares control
 snapshots to decide which layers need work.
 
+### Editing the camera
+
+`Viewer.resize` uses `host("Camera")` to obtain an `Obj(Projection)`
+handle. It writes the aspect ratio, field of view and clipping planes
+with `set(field(...), ...)`, then calls `updateProjectionMatrix`.
+`Viewer.camera` moves the `Eye` and `Target` vectors and saves the
+home pose. `Viewer.spin` sets the automatic orbit speed. Try changing
+`rotate = 1.` in `Pointer.controls` to `0.5` to slow manual dragging
+while keeping the same RPM.
+
 ## What still lives in JavaScript
 
-The outer update calls `install`. The host passes a `SurfaceEvent` to the
-callback and receives a `SurfaceReply`. In the callback, `Viewer.camera`
-sets the home pose with `setCamera`. `Viewer.update` uses `resetCamera`
-and `setOrbit` when the corresponding controls change. The browser applies
-these [scoped operations](js-to-hazel.md#which-operations-can-the-js-monad-run)
-only after the callback completes successfully.
+The browser supplies the objects behind the
+[device bindings](js-to-hazel.md#which-operations-can-the-js-monad-run).
+A handle lasts for one callback. The JIT checks each requested write
+and method call against the mounted viewer’s permissions. The browser
+receives the ordered batch after the callback succeeds.
 
-Graph traversal and animation can read records by ID through
-a lookup function scoped to the event. `Tessellate` returns vertices and
-triangle indices. The browser has to allocate the GPU buffers.
-A callback cannot fetch an arbitrary browser global, install another
-callback or hold a WebGL resource in a Hazel value.
-
-- `part9b.js` connects the element to the compiled callback and handles
-  trusted fullscreen gestures.
+- `part9b.js` connects the element to the compiled callback, discards stale
+  loads and restricts fullscreen to a trusted click.
 - `plant.mjs` validates indexed buffers and uploads them to Three.js.
-- `tree.js` manages the renderer, camera and frame loop.
-- `pick.mjs` reports pointer events, ray intersections and the camera matrix.
-- `diagram.mjs` creates DOM elements from the slide’s SVG tags, attributes
-  and text. It forwards input to Hazel, applies the returned focus and
-  cancellation decisions, and schedules animation frames.
-
-To replace these adapters, the host needs operations for resource
-creation and disposal, event subscription and cancellation, and drawing.
-Each resource needs an owner and cleanup on source replacement or unmount.
-The current ticket scopes installation and camera operations to one revision of a mounted element.
+- `tree.js` owns the renderer, device bindings, materials and shared
+  frame loop for both panels.
+- `pick.mjs` attaches the listeners requested by Hazel to supported
+  targets. It scopes keyboard events to this panel, applies focus and
+  cancellation decisions, and supplies ray intersections and the camera matrix.
+- `diagram.mjs` creates DOM elements from the slide's SVG tags, attributes
+  and text, then applies the changes computed for each frame.
 
 New instances allocate with `foreign_new`. The sample explicitly names
 its ref `part9b-tree`. Copies using that same ID share the controls in

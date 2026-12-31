@@ -7,108 +7,90 @@ import {runInNewContext} from "node:vm";
 const source = readFileSync(new URL("../../language/dynamics/HazelJit.re", import.meta.url), "utf8")
   .match(/module Runtime = \{\s*let source = \{\|([\s\S]*?)\|\};/)[1];
 
-function fixture(receive) {
-  const published = [], batches = [];
-  const runtime = runInNewContext(source, {
-    performance, hazelInstallSurface:(...args) => {
-      published.push(args);
-      return effects => receive ? receive(args[0], effects) : batches.push(effects);
-    }
-  });
-  const {bind, host, call, callback, pure} = runtime.b;
-  const install = (f, method = "install", ticket = "ticket") => bind([host("Graphics"), surface =>
-    call([surface, method, [ticket, callback(f)]])]);
-  return {published, batches, runtime, install, bind, host, call, pure};
+function fixture(devices) {
+  const runtime = runInNewContext(source, {performance});
+  const batches = [];
+  const install = (f, name) => runtime.bindSurface(f, Object.assign(
+    effects => devices ? effects.forEach(f => f()) : batches.push(effects),
+    {bindings: () => devices ? devices.get(name) ?? null : undefined}
+  ));
+  return {batches, runtime, install, ...runtime.b};
 }
 
-test("installation commits once and a failed continuation publishes nothing", () => {
-  const {published, runtime, install, bind, host, pure} = fixture();
-  const command = install(x => pure(x + 1));
-  assert.throws(() => runtime.stageJS(bind([command, () => host("window")])), /unknown graphics host/);
-  const staged = runtime.stageJS(command);
-  assert.equal(published.length, 0);
-  staged.commit();
-  staged.commit();
-  assert.equal(published.length, 1);
-  const [[ticket, respond]] = published;
-  assert.equal(ticket, "ticket");
-  assert.equal(respond(2), 3);
-});
-
-test("untrusted receivers, methods and nested installations are rejected", () => {
-  const {published, runtime, install, call, pure} = fixture();
+test("only a host can bind a callback and it cannot be reinstalled by a program", () => {
+  const {runtime, install, bind, host, call, pure} = fixture();
+  assert.throws(() => runtime.bindSurface(pure, {}), /unavailable graphics/);
   assert.throws(() => runtime.stageJS(call([{}, "install", []])), /unsupported graphics/);
-  assert.throws(() => runtime.stageJS(install(pure, "other")), /unsupported graphics/);
-  runtime.stageJS(install(() => install(pure))).commit();
-  const [[, respond]] = published;
+  const respond = install(() => bind([host("Graphics"), h => call([h,"install",[]])]));
   const before = [runtime.fuel, runtime.deadline, runtime.depth];
   assert.throws(() => respond(0), /unsupported graphics/);
   assert.deepEqual([runtime.fuel, runtime.deadline, runtime.depth], before);
-  assert.equal(published.length, 1);
 });
 
-test("camera calls commit in order only after a successful surface callback", () => {
-  const {published, batches, runtime, install, bind, host, call, pure} = fixture();
-  const effect = (name, args) => bind([host("Graphics"), surface => call([surface, name, args])]);
-  const eye = {x:1,y:2,z:3}, target = {x:0,y:0,z:0};
-  const pose = effect("setCamera", [eye,target]);
-  assert.throws(() => runtime.stageJS(pose), /unsupported graphics/);
-  runtime.stageJS(install(next => bind([pose, () => next]))).commit();
-  const respond = published[0][1];
-  for (const bad of [host("window"), effect("setCamera", [eye,{...target,y:NaN}]),
-    effect("setOrbit", [true,Infinity]), effect("resetCamera", [1]), effect("dispose", [])]) {
-    assert.throws(() => respond(bad), /graphics|camera/);
-    assert.equal(batches.length, 0);
+// Deliberately use a device unrelated to Three. The JIT must not know which
+// objects, writable fields and unit-returning methods a host will publish.
+function player() {
+  const log = [];
+  const devices = new Map();
+  const {runtime, install, host, bind, pure, call} = fixture(devices);
+  const {field, set} = runtime.b;
+  const callbacks = [];
+  for (const name of ["first","second"]) {
+    const target = {speed:1, min:1, max:4, play(song) { log.push([name,song,this.speed]); }};
+    const positive = n => Number.isFinite(n) && n > 0;
+    const resource = {target, fields:{speed:positive,min:positive,max:positive},
+      methods:{play:[x => typeof x === "string"]},
+      valid:p => (p.min ?? target.min) <= (p.max ?? target.max)};
+    devices.set(name, {Player:resource});
+    callbacks.push(install(action => action,name));
   }
-  const orbit = effect("setOrbit", [true,2]);
-  assert.equal(respond(bind([effect("resetCamera", []), () => bind([orbit, () => pure(7)])])), 7);
-  eye.x = 9;
-  assert.deepEqual(JSON.parse(JSON.stringify(batches)), [[
-    {method:"setCamera", eye:{x:1,y:2,z:3}, target},
-    {method:"resetCamera"}, {method:"setOrbit", enabled:true, speed:2}
-  ]]);
+  function withPlayer(f) { return bind([host("Player"), f]); }
+  const speed = n => withPlayer(h => set([field([h,"speed"]),n]));
+  const play = song => withPlayer(h => call([h,"play",song]));
+  const seq = (a,b) => bind([a,() => b]);
+  const current = name => devices.get(name).Player.target;
+  return {runtime,log,devices,callbacks,current,withPlayer,speed,play,seq,host,pure,call,field,set};
+}
+
+test("each callback stages checked writes and calls against its own devices", () => {
+  const {log,callbacks:[a,b],current,speed,play,seq,pure} = player();
+  assert.equal(a(seq(speed(2),seq(play("one"),pure(7)))),7);
+  b(play("two"));
+  assert.deepEqual(log,[["first","one",2],["second","two",1]]);
+  assert.equal(current("first").speed,2);
+  assert.equal(current("second").speed,1);
 });
 
-test("interleaved callbacks retain their own surface", () => {
-  const calls = [];
-  const {published, runtime, install, bind, host, call} = fixture((ticket, batch) =>
-    calls.push([ticket, batch[0].speed]));
-  const spin = speed => bind([host("Graphics"), surface => call([surface, "setOrbit", [true, speed]])]);
-  for (const ticket of ["first", "second"]) runtime.stageJS(install(spin, "install", ticket)).commit();
-  const [[, first], [, second]] = published;
-  second(3);
-  first(1);
-  second(2);
-  assert.deepEqual(calls, [["second", 3], ["first", 1], ["second", 2]]);
+test("a later invalid call or setting rolls back the whole batch", () => {
+  const {log,callbacks:[run],current,withPlayer,speed,play,seq,host,call,set,field} = player();
+  for (const bad of [host("window"),host("__proto__"),speed(Infinity),speed("1"),play(3),
+      withPlayer(h=>call([h,"constructor",[]])),withPlayer(h=>call([h,"play",["x",1]])),
+      withPlayer(h=>set([field([h,"__proto__"]),2])),withPlayer(h=>set([field([h,"min"]),5]))]) {
+    assert.throws(()=>run(seq(speed(2),seq(play("one"),bad))), /graphics|host/);
+    assert.equal(current("first").speed,1);
+    assert.deepEqual(log,[]);
+  }
 });
 
-test("controls and projection commit together only for valid numeric inputs", () => {
-  const {published, batches, runtime, install, bind, host, call, pure} = fixture();
-  const command = (method, args) => bind([host("Graphics"), surface => call([surface, method, args])]);
-  const controls = command("setControls", [1,2,3,true,2,36]);
-  const lens = command("setPerspective", [1.5,45,0.1,90]);
-  runtime.stageJS(install(next => bind([controls, () => next]))).commit();
-  const respond = published[0][1];
-  for (const [method, args] of [
-    ["setControls", [Infinity,2,3,true,2,36]], ["setControls", [1,2,3,1,2,36]],
-    ["setControls", [1,2,3,false,36,2]], ["setControls", [1,2,3,true,0,3]],
-    ["setPerspective", [0,45,0.1,90]], ["setPerspective", [1,180,0.1,90]],
-    ["setPerspective", [1,45,2,2]], ["setPerspective", [1,45,0.1,NaN]]
-  ]) assert.throws(() => respond(command(method, args)), /unsupported graphics/);
-  assert.equal(batches.length, 0);
-  assert.equal(respond(bind([lens, () => pure("ok")])), "ok");
-  assert.deepEqual(JSON.parse(JSON.stringify(batches)), [[
-    {method:"setControls", rotate:1, zoom:2, pan:3, focus:true, closest:2, farthest:36},
-    {method:"setPerspective", aspect:1.5, degrees:45, near:0.1, far:90}
-  ]]);
+test("host objects and fields expire at the callback boundary", () => {
+  const {runtime,devices,callbacks:[a,b],withPlayer,pure,speed,call,field,set} = player();
+  const old = a(withPlayer(pure));
+  const cell = a(withPlayer(h => pure(field([h,"speed"]))));
+  for (const run of [a,b]) {
+    assert.throws(()=>run(call([old,"play","late"])),/unsupported/);
+    assert.throws(()=>run(set([cell,3])),/host field/);
+  }
+  assert.throws(()=>runtime.stageJS(speed(5)),/unknown graphics host/);
+  devices.delete("first");
+  assert.equal(a(speed(5)),undefined);
 });
 
 function surfaces() {
-  const {published, runtime, install, bind, host, call, pure, batches} = fixture();
+  const {install, bind, host, call, pure, batches} = fixture();
   const op = (name, args) => bind([host("Graphics"), h => call([h,name,args])]);
   const seq = (a,b) => bind([a, () => b]);
-  for (const ticket of ["a","b"]) runtime.stageJS(install(action => action, "install", ticket)).commit();
-  return {a:published[0][1], b:published[1][1], op, bind, pure, batches, seq};
+  const mount = () => install(action => action);
+  return {a:mount(), b:mount(), op, bind, pure, batches, seq};
 }
 
 test("local slots are private to one installation and revert on failure", () => {
@@ -166,9 +148,8 @@ test("host conversions use JavaScript syntax without coercing references", () =>
 });
 
 test("callback data uses the compiler's escaping for reserved tuple labels", () => {
-  const {runtime, install, published, pure} = fixture();
-  runtime.stageJS(install(pure)).commit();
-  const send = published[0][1];
+  const {install, pure} = fixture();
+  const send = install(pure);
   const value = {length:42, "$l":9, ["__proto__"]:5, "01":2, c:"a component"};
   const row = send({c:"Rows", v:{h:value,t:null}}).v.h;
   assert.equal(row.length,5);

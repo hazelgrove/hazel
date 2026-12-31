@@ -1,5 +1,3 @@
-import { modifiers } from "./pick.mjs";
-
 const names = new Set(("x y r rx ry x1 x2 width height transform fill stroke stroke-width stroke-dasharray " +
   "text-anchor font-size font-weight class role tabindex aria-label aria-pressed aria-hidden " +
   "pointer-events data-id data-pick data-moving d opacity").split(" "));
@@ -57,33 +55,4 @@ export function diagram(root, ask) {
     }
     return draw(performance.now()) ? draw : undefined;
   };
-}
-
-// Scope captured keys before they reach the slide, even for a custom callback.
-export function navigation(root, ask, signal) {
-  const panel = root.parentElement;
-  const area = root.querySelector("section");
-  const svg = area.querySelector("svg");
-  let focus = false;
-  function listen(node, events, capture = false) {
-    for (const [name, kind] of Object.entries(events)) node.addEventListener(name, e => {
-      if (node === window && capture && !panel.contains(document.activeElement)) return;
-      const target = node === svg && e.target.closest?.("[data-id],[data-pick]");
-      const tag = target && svg.contains(target) ? target.dataset : {};
-      const reply = ask("Input", {c:"Navigate", v:{kind:{c:kind}, focus,
-        id:tag.id ?? tag.pick ?? "", key:e.key ?? "", repeated:!!e.repeat, modifiers:modifiers(e),
-        device:e.pointerType ?? "", inside:node === panel && panel.contains(e.relatedTarget)}});
-      if (reply?.focus) area.focus({preventScroll:true});
-      if (!reply?.cancel) return;
-      e.preventDefault();
-      if (reply.immediate) e.stopImmediatePropagation();
-      else e.stopPropagation();
-    }, {signal, capture});
-  }
-  listen(svg, {click:"Click", keydown:"KeyDown", pointerover:"PointerOver", pointerleave:"PointerLeave"});
-  listen(window, {keydown:"PressKey", keyup:"ReleaseKey"}, true);
-  listen(window, {blur:"WindowBlur"});
-  listen(panel, {focusout:"PanelExit"});
-  listen(root, {pointerdown:"SurfacePress"}, true);
-  return {configure(enabled) { focus = enabled; }};
 }

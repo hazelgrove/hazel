@@ -94,10 +94,10 @@ const project = (t, lab) => {
   if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab);
   return t[lab];
 };
-/* A host binding is a capability, never a lookup on window. A surface
-   issues a fresh ticket for an installation. Publish only on commit. */
+/* A host binding is a capability, never a lookup on window. Its lifetime is one surface configuration. */
 const graphics = Object.freeze(Object.create(null));
 const callbacks = new WeakMap();
+const cells = new WeakMap();
 /* Host callbacks receive data in the same representation as a compiled
    literal. Keep tuples already returned by Hazel intact, including their
    labels. Only the two exact wire shapes denote variants and list cells. */
@@ -120,39 +120,52 @@ function surfaceEffect(method, args) {
     return {method, role:args[0], visible:args[1]};
   if (method === "paint" && Array.isArray(args) && args.length === 2)
     return {method, overlay:args[0], markers:args[1]};
-  const point = p => {
-    const {x, y, z} = p || {};
-    if (![x,y,z].every(n => Number.isFinite(n) && Math.abs(n) <= 10000))
-      invalid("invalid camera position");
-    return {x, y, z};
-  };
-  if (Array.isArray(args)) {
-    if (method === "setCamera" && args.length === 2)
-      return {method, eye:point(args[0]), target:point(args[1])};
-    if (method === "setPerspective" && args.length === 4) {
-      const [aspect, degrees, near, far] = args;
-      if (args.every(Number.isFinite) && aspect > 0 && degrees > 0 && degrees < 180 && near > 0 && far > near)
-        return {method, aspect, degrees, near, far};
-    }
-    if (method === "setControls" && args.length === 6) {
-      const [rotate, zoom, pan, focus, closest, farthest] = args;
-      if ([rotate, zoom, pan].every(n => Number.isFinite(n) && Math.abs(n) <= 100)
-          && typeof focus === "boolean" && Number.isFinite(closest) && Number.isFinite(farthest)
-          && closest > 0 && farthest >= closest)
-        return {method, rotate, zoom, pan, focus, closest, farthest};
-    }
-    if (method === "resetCamera" && args.length === 0) return {method};
-    if (method === "setOrbit" && args.length === 2 &&
-        typeof args[0] === "boolean" && Number.isFinite(args[1]))
-      return {method, enabled:args[0], speed:args[1]};
-  }
   invalid("unsupported graphics operation");
 }
 /* A surface keeps its own local values across calls. An invocation can
    read its own writes. Undo individual entries on failure instead of
    cloning a potentially large index for every pointer or frame event. */
 const snapshots = new WeakMap();
-function transaction(slots, indexes, effects) {
+function transaction(slots, indexes, effects, bindings) {
+  /* A host lends only named methods and writable fields. A handle contains
+     no object or property access and expires when its callback returns. */
+  const resources = new WeakMap(), edits = new Map();
+  const own = (o, k) => typeof k === "string" && o && Object.hasOwn(o, k) ? o[k] : undefined;
+  const host = k => {
+    const resource = own(bindings, k);
+    if (!resource) invalid("unknown graphics host");
+    const handle = Object.freeze(Object.create(null));
+    resources.set(handle, resource);
+    return handle;
+  };
+  const stage = action => {
+    if (effects.length >= 256) invalid("graphics effect capacity exceeded");
+    effects.push(action);
+    return [];
+  };
+  const validate = () => {
+    for (const [resource, changes] of edits)
+      if (resource.valid && !resource.valid(changes)) invalid("invalid host settings");
+  };
+  const set = (cell, value) => {
+    if (!cells.has(cell)) invalid("unsupported host cell");
+    const [handle,k] = cells.get(cell);
+    const resource = resources.get(handle);
+    const check = own(resource?.fields, k);
+    if (!check || !check(value)) invalid("invalid host field");
+    if (!edits.has(resource)) edits.set(resource, Object.create(null));
+    edits.get(resource)[k] = value;
+    return stage(() => { resource.target[k] = value; });
+  };
+  const call = (handle,k,args) => {
+    const resource = resources.get(handle);
+    const checks = own(resource?.methods, k);
+    const vs = Array.isArray(args) ? args : [args];
+    if (!checks || checks.length !== vs.length || !checks.every((check,i) => check(vs[i])))
+      invalid("unsupported graphics operation");
+    validate();
+    return stage(() => resource.target[k](...vs));
+  };
   const undo = [];
   let active = true;
   const name = k => {
@@ -218,17 +231,16 @@ function transaction(slots, indexes, effects) {
         };
       }
       default:
-        effects.push(surfaceEffect(method, args));
-        return [];
+        return stage(surfaceEffect(method, args));
     }
   }
-  return {invoke, close(commit) {
+  return {invoke, host, set, call, validate, close(commit) {
     active = false;
     if (!commit) while (undo.length) undo.pop()();
     undo.length = 0;
   }};
 }
-function runJS(cmd, publish, invoke) {
+function runJS(cmd, scope) {
   const stack = [];
   for (;;) {
     if (--R.fuel < 0 || performance.now() > R.deadline) R.out();
@@ -237,43 +249,21 @@ function runJS(cmd, publish, invoke) {
       case "%Pure": value = cmd.v; break;
       case "%Bind": stack.push(cmd.v[1]); cmd = cmd.v[0]; continue;
       case "%Host":
-        if (cmd.v !== "Graphics") invalid("unknown graphics host");
-        value = graphics;
+        if (cmd.v === "Graphics") value = graphics;
+        else if (scope) value = scope.host(cmd.v);
+        else invalid("unknown graphics host");
+        break;
+      case "%Set":
+        if (!scope) invalid("unsupported host cell");
+        value = scope.set(cmd.v[0],cmd.v[1]);
         break;
       case "%Call": {
         const [receiver, method, args] = cmd.v;
-        if (receiver !== graphics) invalid("unsupported graphics operation");
-        if (invoke) {
-          value = invoke(method, args);
+        if (scope) {
+          value = receiver === graphics ? scope.invoke(method,args) : scope.call(receiver,method,args);
           break;
         }
-        if (!publish || method !== "install") invalid("unsupported graphics operation");
-        const [ticket, handle] = args;
-        const f = callbacks.get(handle);
-        if (typeof ticket !== "string" || !f || typeof globalThis.hazelInstallSurface !== "function")
-          invalid("unavailable graphics surface");
-        publish.push(() => {
-          const slots = new Map(), indexes = new Map();
-          const deliver = globalThis.hazelInstallSurface(ticket, input => {
-            const effects = [];
-            const tx = transaction(slots, indexes, effects);
-            let commit = false;
-            const {fuel, deadline, depth} = R;
-            try {
-              R.limit(50000000, 50);
-              const answer = runJS(f(fromHost(input)), null, tx.invoke);
-              if (effects.length && typeof deliver !== "function") invalid("unavailable graphics surface");
-              commit = true;
-              return answer;
-            } finally {
-              tx.close(commit);
-              Object.assign(R, {fuel, deadline, depth});
-              if (commit && effects.length) deliver(effects);
-            }
-          });
-        });
-        value = [];
-        break;
+        invalid("unsupported graphics operation");
       }
       default: invalid("unsupported host command");
     }
@@ -283,9 +273,31 @@ function runJS(cmd, publish, invoke) {
 }
 const R = {
   stageJS(cmd) {
-    const pending = [];
-    const v = runJS(cmd, pending);
-    return {v, commit() { for (const publish of pending.splice(0)) publish(); }};
+    return {v:runJS(cmd), commit() {}};
+  },
+  bindSurface(f, deliver) {
+    if (typeof f !== "function" || typeof deliver !== "function" || typeof deliver.bindings !== "function")
+      invalid("unavailable graphics surface");
+    const slots = new Map(), indexes = new Map();
+    return input => {
+      const effects = [];
+      const devices = deliver.bindings();
+      if (devices === null) return;
+      const tx = transaction(slots, indexes, effects, devices);
+      let commit = false;
+      const {fuel, deadline, depth} = R;
+      try {
+        R.limit(50000000, 50);
+        const answer = runJS(f(fromHost(input)), tx);
+        tx.validate();
+        commit = true;
+        return answer;
+      } finally {
+        tx.close(commit);
+        Object.assign(R, {fuel, deadline, depth});
+        if (commit && effects.length) deliver(effects);
+      }
+    };
   },
   append(a, b) { if (a === null) return b; const xs = []; for (let p = a; p !== null; p = p.t) xs.push(p.h);
     let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {h: xs[i], t: r}; return r; },
@@ -365,6 +377,12 @@ const R = {
     bind: v => ({c: "%Bind", v}),
     host: v => ({c: "%Host", v}),
     call: v => ({c: "%Call", v}),
+    field: ([receiver,k]) => {
+      const cell = Object.freeze(Object.create(null));
+      cells.set(cell, [receiver,k]);
+      return cell;
+    },
+    set: v => ({c:"%Set", v}),
     js_string: n => typeof n === "number" ? String(n) : invalid("expected a number"),
     js_number: s => typeof s === "string" ? Number(s) : invalid("expected a string"),
     callback: f => {
@@ -502,6 +520,8 @@ return R;
     "host",
     "call",
     "callback",
+    "field",
+    "set",
     "js_string",
     "js_number",
     "%splice_value",

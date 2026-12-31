@@ -75,6 +75,12 @@ let typing_table: list((string, bool)) = [
     true,
   ),
   ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr|}, true),
+  (
+    {|Surface("Example", 1, (x = 2, paused = false), fun id : String -> id) : Attr|},
+    true,
+  ),
+  ({|Surface("Example", "1", (), fun id : String -> id) : Attr|}, false),
+  ({|Surface("Example", 1, (), fun n : Int -> n + 1) : Attr|}, false),
   ({|Text(1) : HTML|}, false),
   ({|Div([], [Class("x")]) : HTML|}, false),
   ({|Input([Text("x")]) : HTML|}, false),

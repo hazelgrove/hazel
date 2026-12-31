@@ -19,6 +19,10 @@ type call_failure =
   | Call(string);
 let call_view_why: (view, Exp.t) => result(Js.Unsafe.any, call_failure);
 let answer_of: (view, Js.Unsafe.any) => result(Exp.t, string);
+/* Bind the compiled surface member to a mount's delivery function.
+   Snapshots carry ordinary Hazel data only, in the compiled representation. */
+let surface: (view, Js.Unsafe.any) => result(Js.Unsafe.any, string);
+let surface_snapshot: Exp.t => result(Js.Unsafe.any, string);
 /* A compiled update through Pure, Bind, GetForeign and SetForeign.
    Only a successful answer commits the pending foreign writes. */
 let prepare_update:

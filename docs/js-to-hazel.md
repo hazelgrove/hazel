@@ -47,12 +47,14 @@ tests. The `Keys` example above stands alone.
 | `querySelectorAll`, `dataset` | Which object is next? | [Navigation](#navigation) |
 | `Map.get`, `??` | What happens when an item appears or disappears? | [Animation](#animation) |
 | `createElementNS`, `setAttribute` | Who chooses the shapes, styles and click targets? | [SVG drawings](#svg-drawings) |
+| `addEventListener` | What message should an event send? | [Subscriptions](#subscriptions) |
 | `keydown`, `preventDefault` | Which keys activate a diagram item? | [Activation](#activation) |
 | `MeshBasicMaterial` | Can a branch hide the cursor? | [Highlights](#highlights) |
 | `colors.push` | What color reaches each vertex? | [Shading](#shading) |
 | `pointerId`, `Math.hypot` | Is this a click or a drag? | [Gestures](#gestures) |
 | `point.project(camera)` | Where is a point on the screen? | [Projection](#projection) |
 | `let chord` | Which state should survive a callback? | [Remembering a gesture](#remembering-a-gesture) |
+| `camera.fov = …` | Which fields can the slide change? | [Device bindings](#which-operations-can-the-js-monad-run) |
 | `ResizeObserver`, `.fov` | What fits in the viewport? | [Camera](#camera) |
 | Repeated property assignments | Which layers actually changed? | [Updates](#updates) |
 | `indices.push`, `% width` | Which vertices share a face? | [Geometry](#geometry) |
@@ -197,6 +199,40 @@ The browser translates a fixed vocabulary of tags and attributes into
 DOM calls. `Svg.markup` converts `Words` into `Literal` text nodes. This keeps markup, event
 handlers and browser objects out of the slide's data.
 
+### Subscriptions
+
+**Before** — The adapter chooses both the browser event and the message.
+
+```js
+listen(svg, {click:"Click", keydown:"KeyDown", pointerover:"PointerOver", pointerleave:"PointerLeave"});
+```
+
+**After** — Give each supported event a typed binding. The type parameter
+allows the diagram to send a navigation trigger and the canvas to send
+a pointer phase. Neither binding contains a JavaScript function.
+
+```hazel
+type Binding(a) = + Listen(a) + IgnoreEvent in
+```
+
+```hazel
+type Subscriptions = (panel = PanelKeys, diagram = DiagramKeys, canvas = Pointer.Listeners);
+let subscriptions : Subscriptions = (
+  panel = (keydown = Listen(PressKey), keyup = Listen(ReleaseKey), blur = Listen(WindowBlur),
+    focusout = Listen(PanelExit), pointerdown = if Pointer.controls.focus_on_press then Listen(SurfacePress) else IgnoreEvent),
+  diagram = (click = Listen(Click), keydown = Listen(KeyDown), pointerover = Listen(PointerOver),
+    pointerleave = Listen(PointerLeave)),
+  canvas = Pointer.listeners);
+```
+
+Try changing `pointerover = Listen(PointerOver)` to
+`pointerover = IgnoreEvent`. Diagram hover stops previewing a path.
+Click selection and 3D hover still work. `Graphics.respond` returns these
+subscriptions with `Appearance`. On each installation, the renderer aborts
+the previous listeners. [The input adapter](../src/web/three/pick.mjs)
+controls which targets and events are available. It forwards captured
+keys only while focus is inside the panel.
+
 ### Activation
 
 **Before** — The SVG listener checks the key and calls the action directly.
@@ -246,11 +282,16 @@ else if released then answer(Free, a.target, Preserve) else answer(previous, "",
 
 Collect expensive browser measurements before entering the callback.
 The browser intersects the mesh before entering the time-limited Hazel
-callback. `Pointer.phase` pairs a press with exactly one ray. On release
-the saved target still wins if the orbit has moved the tree.
+callback. `Pointer.listeners` maps a press to `Press`. `Pointer.update`
+requires one ray before arming a press. On release the saved target
+still wins if the orbit has moved the tree.
 
 ```hazel
-type Phase = + Press(Ray) + MovePointer + Release + Cancel + Leave;
+type Phase = + Press + MovePointer + Release + Cancel + Leave;
+type Listeners = (pointerdown = Binding(Phase), pointermove = Binding(Phase), pointerup = Binding(Phase),
+  pointercancel = Binding(Phase), pointerleave = Binding(Phase));
+let listeners : Listeners = (pointerdown = Listen(Press), pointermove = Listen(MovePointer),
+  pointerup = Listen(Release), pointercancel = Listen(Cancel), pointerleave = Listen(Leave));
 type Session = + Free + Armed((contact = Contact, target = String));
 ```
 
@@ -311,7 +352,7 @@ controls.autoRotateSpeed = rpm;
 ```
 
 **After** — `Viewer.update` compares the previous and current snapshots.
-When only RPM changes, `spin` calls `setOrbit` through the JS monad.
+When only RPM changes, `spin` sets two fields on the orbit controls.
 The camera, selection and geometry stay mounted. An unchanged home pose or orbit speed
 contributes `pure(())`, so the same bind chain works for every update.
 
@@ -320,6 +361,16 @@ let home = case old | [] => false | last :: _ => last.home != m.home end in
 let speed = changed(fun last -> last.rpm != m.rpm) in
 let reset_view = if home then reset else pure(()) in
 let orbit = if speed then spin(enabled = m.rpm > 0, speed = m.rpm) else pure(()) in
+```
+
+`bind` gives `spin` a handle to this viewer’s controls. Each `set`
+describes one write. `sequence` runs the two writes in order.
+
+```hazel
+let spin = fun speed : Orbit -> bind(controls, fun orbit -> sequence([
+  set(field(orbit, "autoRotate"), speed.enabled),
+  set(field(orbit, "autoRotateSpeed"), float_of_int(speed.speed))
+]));
 ```
 
 ### Geometry
@@ -382,12 +433,30 @@ new MeshBasicMaterial({depthTest:false, depthWrite:false, side:DoubleSide})
 **After** — `Lighting.overlay` specifies whether other geometry can hide
 a marker and whether the marker writes to the depth buffer. Try setting
 `depth_test` to `true` and orbiting until a branch crosses the cursor.
-The host applies the settings to existing materials and disposes of them
-when the viewer closes.
+Each layer gets a material when the scene is configured. Repainting a
+layer replaces its geometry and keeps that material.
 
 ```hazel
 let overlay = fun color : String ->
   ((color = color, depth_test = false, depth_write = false) : Brush);
+```
+
+To choose **what gets painted**, separate the first item of a path from
+its ancestors. `Cursor` stays bright blue when **Hide path** hides
+`Trail`. `Hover` has a separate purple brush. Change these colors in
+`Lighting.studio`. Returning to the base paints an empty trail, clearing
+the previous path.
+
+```hazel
+let separate = fun path : [Marker] -> case path
+  | [] => (cursor = [], trail = [])
+  | first :: rest => (cursor = [first], trail = rest)
+end;
+let paint = fun role : HighlightRole -> fun markers : [Marker] ->
+  bind(host("Graphics"), fun h -> call(h, "paint", (role, markers)));
+let selection = fun path : [Marker] ->
+  let layers = separate(path) in
+  bind(paint(Cursor)(layers.cursor), fun _ -> paint(Trail)(layers.trail))
 ```
 
 A second choice hides in `new SphereGeometry(...)`. What should the
@@ -397,7 +466,7 @@ the first tube radius and watch the selected branch.
 
 ```hazel
 let form = fun ball : SurfaceMesh -> fun target : Tree.Entry -> fun first : Bool -> case target.geometry
-  | LeafMesh(buffer) => (shape = Surface, buffer = buffer, center = zero, scale = 1.)
+  | LeafMesh(buffer) => (shape = LeafSurface, buffer = buffer, center = zero, scale = 1.)
   | BranchLine =>
     let points = case target.position | Along(ps) => ps | At(_) => [] end in
     (shape = Tube, buffer = tube(points)(if first then 0.066 else 0.038), center = zero, scale = 1.)
@@ -517,8 +586,45 @@ ID is still stored. Clicking the base must commit the new ID.
 
 ## Keep the host small
 
-In Part 9-B, `Graphics.install` uses the JS monad to register a compiled
-callback with a one-use ticket. Pass typed events in and return typed
+### Pass a typed snapshot to a mounted surface
+
+**Before** — To connect a rendered panel to its definition, JavaScript
+wrote a ticket into a hidden input and listened for HTML attribute
+changes. Even booleans needed a spelling shared by both languages.
+
+```js
+field.value = ticket;
+field.dispatchEvent(new Event("input", {bubbles:true}));
+const {rpm, home, focus, up, down, trace} = element.dataset;
+```
+
+**After** — Export the JS monad handler from the livelit module.
+
+```hazel
+let surface = Graphics.respond;
+```
+
+Build the snapshot in the view. Put a `Surface` attribute on the element
+that owns the drawing. Its last argument turns a string from the driver
+into an ordinary action.
+
+```hazel
+let snapshot : Viewer.Snapshot =
+  (rpm = if m.moving then m.rpm else 0, home = m.home, focus = m.focus,
+   up = m.up, down = m.down, trace = m.trace) in
+```
+
+```hazel
+Surface("Tree", Tree.protocol, snapshot, fun id : String -> Focus(id)),
+```
+
+The driver name and protocol must match a trusted mounted driver.
+The virtual DOM hook replaces the handler on edits, revokes the old
+handler and sends the latest snapshot. A speed change reuses the mounted
+camera. Only the compiled view can attach a surface. Provide an accessible
+fallback for an absent driver or unavailable renderer.
+
+Pass typed events in and return typed
 drawing descriptions. For example, Hazel chooses a leaf surface and the
 [renderer](../src/web/three/tree.js) reuses its triangles. Keep browser
 objects inside the host. Keep raw JavaScript out of Hazel strings.
@@ -565,47 +671,82 @@ owner ID, so changing the draw order preserves picking.
 
 ### Which operations can the JS monad run?
 
-The [JIT runtime](../src/language/dynamics/HazelJit.re) exposes a small
-set of effects on the mounted surface. For example, `Viewer.spin` changes
-the orbit directly.
+Look for assignments and method calls on a browser object. A renderer
+can lend the slide a handle to that object for the duration of a callback.
+The slide describes its intended fields with `Obj`. The actual permissions
+come from the device bindings in [tree.js](../src/web/three/tree.js).
 
-```hazel
-let spin = fun orbit : Orbit -> bind(host("Graphics"), fun surface ->
-  call(surface, "setOrbit", (orbit.enabled, orbit.speed)));
+**Before** — A resize handler writes the camera settings and refreshes
+the projection.
+
+```js
+camera.aspect = view.aspect;
+camera.fov = view.degrees;
+camera.near = studio.near;
+camera.far = studio.far;
+camera.updateProjectionMatrix();
 ```
 
-The current surface supplies the destination. The program supplies only
-values. The basic operations are `setCamera(eye, target)` with two labeled
-points, `resetCamera()` with no arguments, and `setOrbit(enabled, speed)`
-with a Boolean and a finite number.
+**After** — In `Viewer`, `host("Camera")` describes how to obtain this
+surface's camera. The value of `projection` is a JS computation, so it
+can be reused on every resize. Each run obtains a fresh handle.
 
-`Viewer.resize` sends the aspect ratio, field of view and clipping planes
-to `setPerspective`. `Viewer.configure` sends three interaction speeds,
-the focus policy and the zoom range to `setControls`. To slow rotation
-without changing the orbit, halve `rotate` in `Pointer.controls`.
+```hazel
+type Projection = (aspect = Float, fov = Float, near = Float, far = Float);
+type OrbitSettings = (rotateSpeed = Float, zoomSpeed = Float, panSpeed = Float,
+  minDistance = Float, maxDistance = Float, autoRotateSpeed = Float, autoRotate = Bool);
+let projection : JS(Obj(Projection)) = host("Camera");
+let controls : JS(Obj(OrbitSettings)) = host("Orbit");
+```
+
+`field(camera, "fov")` identifies a writable cell. `set` supplies its
+value. `call` invokes an allowed method, with `()` for no arguments.
+The order matters here. The projection matrix must reflect all four
+new values.
 
 ```hazel
 let resize = fun size : Size ->
   let view = lens(size) in let studio = Lighting.studio in
-  bind(host("Graphics"), fun surface ->
-    call(surface, "setPerspective", (view.aspect, view.degrees, studio.near, studio.far)));
-let configure = fun studio : Lighting.Studio ->
-  let c = Pointer.controls in
-  bind(host("Graphics"), fun surface ->
-    call(surface, "setControls", (c.rotate, c.zoom, c.pan, c.focus_on_press, studio.closest, studio.farthest)));
+  bind(projection, fun camera -> sequence([
+    set(field(camera, "aspect"), view.aspect),
+    set(field(camera, "fov"), view.degrees),
+    set(field(camera, "near"), studio.near),
+    set(field(camera, "far"), studio.far),
+    call(camera, "updateProjectionMatrix", ())
+  ]));
 ```
 
-These camera operations return unit. `paint` replaces one overlay,
-`visibility` shows or hides a material, `requestDraw` schedules a frame
-and `select` sends the chosen ID to the livelit. Only the outer update
-can install a callback. The callback can then act on its own surface.
+The viewer exposes four device names.
 
-The runtime validates camera parameters and delivers the batch in
-order when the callback succeeds. If a later bind fails, the whole batch
-is discarded. The browser checks the installation ticket again at delivery.
-A callback saved before a live edit or disconnect loses camera access.
-See the [runtime tests](../src/web/three/graphics.test.mjs) and the stale
-callback check in the [browser test](../scripts/tree-smoke.cjs).
+| Device | What the slide can do |
+| --- | --- |
+| `Camera` | Set aspect, field of view and clipping planes, then call `updateProjectionMatrix`. |
+| `Orbit` | Set rotation, zoom, pan, distance limits and automatic orbit. Call `update`, `saveState` or `reset`. |
+| `Eye`, `Target` | Call the vector method `set` with three coordinates. |
+
+For example, moving a vector uses the method named `"set"`, which takes
+three coordinates together. This differs from writing an individual
+field with the Hazel operation `set`.
+
+```hazel
+let move = fun vector : JS(Obj(Point)) -> fun p : Point ->
+  bind(vector, fun v -> call(v, "set", (p.x, p.y, p.z)));
+```
+
+The [JIT runtime](../src/language/dynamics/HazelJit.re) checks the
+receiver, field or method name, argument count and values. It also
+checks related settings together, such as `far > near`, before a device
+method runs and at the end of the callback. If validation fails, the
+browser receives none of the queued effects. Keep the plain values you
+need for later frames. Handles and cells expire with the callback.
+
+The separate `Graphics` host handles surface operations. In a callback,
+`paint`
+replaces a layer, `visibility` shows or hides it, `requestDraw` schedules
+a frame and `select` sends the chosen ID to the livelit. An old callback
+cannot change the current viewer after a live edit or disconnect. See the
+[runtime tests](../src/web/three/graphics.test.mjs) and the stale callback
+check in the [browser test](../scripts/tree-smoke.cjs).
 
 The `panels` definition in the livelit view builds the canvas, captions,
 section, header, SVG viewport and footer with Hazel HTML constructors.
@@ -630,10 +771,9 @@ The render loop needs just the next chunk of work and its buffers.
 position. Keep both kinds of lookup inside the callback. Save plain
 records in slots when later frames need them.
 
-The adapter still owns the Three.js objects, buffers, animated SVG elements, event
-listeners and animation frames. Moving more orchestration into Hazel will
-require similarly scoped operations for allocating and releasing resources
-and cancelling subscriptions. Keep fullscreen tied to a trusted click.
+The adapter owns the Three.js objects, buffers, SVG elements, event
+listeners and animation frames. Keep allocation and cleanup together
+so a source edit cannot leave old resources attached to a new view.
 
 ## Verify both paths
 

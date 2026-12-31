@@ -403,6 +403,18 @@ module HTML = {
       ("Style", Some(list(prod([string(), string()])))),
       /* data-{name}={value} */
       ("Data", Some(prod([string(), string()]))),
+      /* A mounted driver receives a snapshot; its messages carry text. */
+      (
+        "Surface",
+        Some(
+          prod([
+            string(),
+            int(),
+            unknown(Internal),
+            arrow(string(), unknown(Internal)),
+          ]),
+        ),
+      ),
       /* Events with no payload: the handler IS the msg. */
       ("OnClick", Some(unknown(Internal))),
       ("OnDoubleClick", Some(unknown(Internal))),

@@ -5,18 +5,21 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { draw as geometry, list, overlayGeometry } from "./plant.mjs";
-import { rayAt, onPick } from "./pick.mjs";
-import { diagram, navigation } from "./diagram.mjs";
+import { rayAt, subscribe } from "./pick.mjs";
+import { diagram } from "./diagram.mjs";
 
-// A layer owns its geometries. Materials belong to the viewer and survive edits.
+// The scene owns each material once. Repainting a group releases only its geometry.
 function clear(group) {
-  for (const child of group.children) child.geometry?.dispose();
+  for (const child of group.children) {
+    if (child.isGroup) clear(child);
+    if (group.isScene) child.material?.dispose();
+    child.geometry?.dispose();
+  }
   group.clear();
 }
 
-export function mount(root, source) {
-  const events = new AbortController();
-  const {signal} = events;
+export function mount(root, source, emit) {
+  let events;
   const canvas = root.querySelector("canvas");
   const {alpha, antialias, density} = source.display;
   const renderer = new WebGLRenderer({canvas, alpha:!!alpha, antialias:!!antialias});
@@ -24,72 +27,61 @@ export function mount(root, source) {
   const scene = new Scene();
   const camera = new PerspectiveCamera();
   const controls = new OrbitControls(camera, canvas);
-  const lights = new Group(), model = new Group();
-  const layers = new Map();
-  const materials = new Map();
-  scene.add(lights, model);
-
-  let request, pose, frame, previous, visible, animate;
+  const layer = role => scene.children.find(g => g.isGroup && g.name === role.c);
+  let model, request, pose, frame, previous, visible, animate;
   const ask = (name, input) => request(name, input);
   const show = diagram(root, ask);
-  const keys = navigation(root, ask, signal);
   const targetAt = ({x,y}) => {
     const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
-    return rayAt(camera, model.children[0], x-rect.left, y-rect.top, rect.width, rect.height);
+    return rayAt(camera, model, x-rect.left, y-rect.top, rect.width, rect.height);
   };
-  onPick(canvas, signal, targetAt, ask);
-  for (const name of ["pointerdown","mousedown","wheel","contextmenu"])
-    canvas.addEventListener(name, e => e.stopPropagation(), {signal});
 
   // Never share geometry between the drawing and a removable overlay.
   function paint({overlay, markers}) {
-    if (!layers.has(overlay.c)) throw Error("Unknown overlay");
-    const group = layers.get(overlay.c);
+    const group = layer(overlay);
+    if (!group) throw Error("Unknown layer");
     clear(group);
-    for (const {form, paint, layer} of list(markers, 128)) {
-      if (!materials.has(paint.c) || !Number.isInteger(layer)) throw Error("Invalid mesh style");
+    for (const {form, order} of list(markers, 128)) {
+      if (!Number.isInteger(order)) throw Error("Invalid render order");
       const {geometry, position, scale} = overlayGeometry(form);
-      const mesh = new Mesh(geometry, materials.get(paint.c));
+      const mesh = new Mesh(geometry, group.material);
       mesh.position.copy(position);
       mesh.scale.setScalar(scale);
-      mesh.renderOrder = layer;
+      mesh.renderOrder = order;
       group.add(mesh);
     }
   }
-  const bark = new MeshStandardMaterial({vertexColors:true, side:DoubleSide});
-  const line = new LineBasicMaterial({transparent:true});
   function configure(callback, source) {
     request = callback;
-    const studio = ask("Appearance");
+    const {studio:{surface, outline, layers, lights}, subscriptions} = ask("Appearance");
+    events?.abort();
+    events = new AbortController();
+    subscribe(root, subscriptions, targetAt, ask, events.signal);
+    for (const name of ["pointerdown","mousedown","wheel","contextmenu"])
+      canvas.addEventListener(name, e => e.stopPropagation(), {signal:events.signal});
     const {body,ring} = geometry(source, ask);
     ask("Camera", {before:pose ? {h:pose,t:null} : null, after:source.camera});
     pose = source.camera;
-    for (const group of layers.values()) clear(group);
-    layers.clear();
-    scene.clear();
-    clear(model);
-    lights.clear();
-    scene.add(lights, model);
-    for (const role of list(studio.layers, 8)) {
+    clear(scene);
+    model = new Mesh(body, new MeshStandardMaterial({side:DoubleSide,
+      vertexColors:surface.vertex_colors, roughness:surface.roughness}));
+    scene.add(model, new LineLoop(new BufferGeometry().setFromPoints(ring),
+      new LineBasicMaterial({color:outline.color, transparent:outline.transparent, opacity:outline.opacity})));
+    for (const {role,brush} of list(layers, 8)) {
+      if (layer(role)) throw Error("Duplicate layer");
       const group = new Group();
-      layers.set(role.c, group);
+      group.name = role.c;
+      group.material = new MeshBasicMaterial({side:DoubleSide, color:brush.color,
+        depthTest:brush.depth_test, depthWrite:brush.depth_write});
       scene.add(group);
     }
-    for (const {c,v} of list(studio.lights, 16)) {
+    for (const {c,v} of list(lights, 16)) {
       const light = c === "Directional" ? new DirectionalLight(v.color,v.power)
         : new HemisphereLight(v.sky,v.earth,v.power);
       if (v.position) light.position.copy(v.position);
-      lights.add(light);
+      scene.add(light);
     }
-    for (const paint of materials.values()) paint.dispose();
-    materials.clear();
-    for (const {role,brush} of list(studio.palette, 32))
-      materials.set(role.c, new MeshBasicMaterial({side:DoubleSide,
-        color:brush.color, depthTest:brush.depth_test, depthWrite:brush.depth_write}));
-    bark.roughness = studio.roughness;
-    line.setValues({color:studio.ring, opacity:studio.opacity});
-    model.add(new Mesh(body,bark), new LineLoop(new BufferGeometry().setFromPoints(ring), line));
     animate = undefined;
     resizeCanvas();
   }
@@ -126,35 +118,33 @@ export function mount(root, source) {
   observer.observe(root);
 
   const effects = {
-    select({id}) {
-      const field = root.parentElement.querySelector(".tree-focus");
-      field.value = id;
-      field.dispatchEvent(new Event("input", {bubbles:true}));
-    },
-    visibility: v => { materials.get(v.role.c).visible = v.visible; },
-    paint, requestDraw,
-    resetCamera: () => controls.reset(),
-    setPerspective({aspect,degrees,near,far}) {
-      Object.assign(camera,{aspect,fov:degrees,near,far});
-      camera.updateProjectionMatrix();
-    },
-    setControls(v) {
-      Object.assign(controls, {rotateSpeed:v.rotate, zoomSpeed:v.zoom, panSpeed:v.pan,
-        minDistance:v.closest, maxDistance:v.farthest});
-      keys.configure(v.focus);
-    },
-    setOrbit: v => Object.assign(controls,{autoRotate:v.enabled, autoRotateSpeed:v.speed}),
-    setCamera({eye,target}) {
-      camera.position.copy(eye);
-      controls.target.copy(target);
-      controls.update();
-      controls.saveState();
-    }
+    select({id}) { emit(id); },
+    visibility: v => { layer(v.role).visible = v.visible; },
+    paint, requestDraw
+  };
+  const positive = x => Number.isFinite(x) && x > 0;
+  const speed = x => Number.isFinite(x) && Math.abs(x) <= 100;
+  const coordinate = x => Number.isFinite(x) && Math.abs(x) <= 10000;
+  const boolean = x => typeof x === "boolean";
+  const vector = target => ({target, methods:{set:[coordinate,coordinate,coordinate]}});
+  // Only explicitly granted settings and methods are reachable from the slide.
+  const bindings = {
+    Eye:vector(camera.position), Target:vector(controls.target),
+    Camera:{target:camera, methods:{updateProjectionMatrix:[]},
+      fields:{aspect:positive, fov:x=>positive(x) && x<180, near:positive, far:positive},
+      valid:patch=>(patch.far ?? camera.far) > (patch.near ?? camera.near)},
+    Orbit:{target:controls, methods:{update:[], saveState:[], reset:[]},
+      fields:{rotateSpeed:speed, zoomSpeed:speed, panSpeed:speed, minDistance:positive,
+        maxDistance:positive, autoRotate:boolean, autoRotateSpeed:speed},
+      valid:patch=>(patch.maxDistance ?? controls.maxDistance) >= (patch.minDistance ?? controls.minDistance)}
   };
   return {
-    configure,
+    bindings, configure,
     surfaceEffects(batch) {
-      for (const v of batch) effects[v.method](v);
+      for (const v of batch) {
+        if (typeof v === "function") v();
+        else effects[v.method](v);
+      }
       requestDraw();
     },
     update(after) {
@@ -168,11 +158,9 @@ export function mount(root, source) {
       cancelAnimationFrame(frame);
       resize.disconnect();
       observer.disconnect();
-      events.abort();
+      events?.abort();
       controls.dispose();
-      clear(model);
-      for (const group of layers.values()) clear(group);
-      for (const material of [bark, line, ...materials.values()]) material.dispose();
+      clear(scene);
       renderer.dispose();
     }
   };

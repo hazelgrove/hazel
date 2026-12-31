@@ -876,6 +876,47 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   | exception exn => Error(message(exn))
   };
 
+/* Use the same compiled module as the view. The driver receives only
+   the bound callback, never the module or a member chosen by the slide.
+   Each mount gets its own binding, even when its view came from cache. */
+let surface =
+    (v: view, deliver: Js.Unsafe.any): result(Js.Unsafe.any, string) =>
+  try({
+    let fn = get(v.members, "surface");
+    if (!has(v.members, "surface") || typeof(fn) != "function") {
+      Error("the definition has no surface function");
+    } else if (has(fn, "$missing")) {
+      Error(
+        "its surface did not compile: "
+        ++ Js.to_string(Js.Unsafe.coerce(get(fn, "$missing"))),
+      );
+    } else if (typeof(deliver) != "function"
+               || typeof(get(deliver, "bindings")) != "function") {
+      Error("invalid surface delivery binding");
+    } else {
+      let respond =
+        Js.Unsafe.meth_call(
+          Lazy.force(runtime),
+          "bindSurface",
+          [|fn, deliver|],
+        );
+      typeof(respond) == "function"
+        ? Ok(respond) : Error("invalid surface callback");
+    };
+  }) {
+  | HazelJit.Unsupported(why) => Error(why)
+  | exn => Error(message(exn))
+  };
+
+/* The same data boundary as a model preserves tuple labels, lists and
+   integer precision. Closures and external handles cannot pass through. */
+let surface_snapshot = (value: Exp.t): result(Js.Unsafe.any, string) =>
+  switch (to_js(value)) {
+  | data => Ok(data)
+  | exception (HazelJit.Unsupported(why)) => Error(why)
+  | exception exn => Error(message(exn))
+  };
+
 /* A replacement can change type even when the JS value is identical.
    For foreign_modify use the callback's result annotation or a known
    arithmetic result. Without evidence, of_js rejects ambiguous numbers. */
