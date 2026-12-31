@@ -7882,7 +7882,7 @@ and resolved_utyp_to_info_map_once =
             let message =
               Message.WHNormalizedTo({
                 unnormalized: ty,
-                whnormalized: Typ.folded_head(ctx, projection),
+                whnormalized: Typ.head(ctx, projection),
               });
             ok_of_kind(message);
           | (Some(_), [_, ..._]) => circular(sites)
