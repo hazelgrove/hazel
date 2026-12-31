@@ -1653,7 +1653,33 @@ let jit_tests = {
       },
     );
   };
-  [
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=30,
+    "compiled foreign changes become visible only at commit",
+    QCheck.(pair(int_bound(100), int_bound(100))),
+    ((start, delta)) =>
+    with_game((v, model) => {
+      ForeignStore.set("jit-game", an_int(start));
+      let before = ForeignStore.version^;
+      let (result, commit) =
+        HazelJitValue.with_budget(() =>
+          HazelJitValue.prepare_update(v, model, an_int(delta + 1))
+        )
+        |> require_ok;
+      check(P.dhexp_typ, "same reference", model, result);
+      check(int, "no early publication", before, ForeignStore.version^);
+      commit();
+      check(
+        option(P.dhexp_typ),
+        "committed change",
+        Some(an_int(start + delta + 1)),
+        ForeignStore.find("jit-game"),
+      );
+      true;
+    })
+  )
+  @ [
     test_case(
       "a click that only modifies foreign data sends no syntax edit",
       `Quick,
