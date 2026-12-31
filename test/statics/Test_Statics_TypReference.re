@@ -337,7 +337,7 @@ let tests = (
       () => {
         let (a, b) = in_two_orders(["c", "b", "a"], 7);
         check(
-          bool,
+          Alcotest.bool,
           "stopped",
           true,
           switch (Typ.compare(Ctx.empty, to_typ(a), to_typ(b))) {
