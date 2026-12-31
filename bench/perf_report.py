@@ -809,6 +809,14 @@ class Tables:
             if body:
                 lines.extend([*header, *body, ""])
 
+    def not_compared(self, m, harness):
+        """Why m was not compared: above everything else if the head broke it."""
+        if "base" in m and head_failed_where_base_ran(m["base"], m["head"]):
+            self.worse.extend([unavailable(m, harness), ""])
+            self.details.extend(["The failure is at the top.", ""])
+        else:
+            self.details.extend([unavailable(m, harness), ""])
+
     def render(self):
         lines = self.worse.copy()
         if self.better:
@@ -824,7 +832,7 @@ def render_blocks(blocks, tables, full, harness):
                    blocks["skipped"], lambda r:
                    f"{code(r['name'])} | {md(r['base'] or '—')} | {md(r['head'] or '—')}")
     if not blocks["available"]:
-        lines.extend([unavailable(blocks, harness), ""])
+        tables.not_compared(blocks, harness)
         return  # the base has no pass to show
     note = harness_note(harness)
     if note:
@@ -857,8 +865,7 @@ def render_work(work, tables, full, harness):
     lines.append("### Evaluator work (steps)")
     lines.append("")
     if not work["available"]:
-        lines.append(unavailable(work, harness))
-        lines.append("")
+        tables.not_compared(work, harness)
         if "base" in work:
             return
     note = harness_note(harness)
@@ -953,8 +960,7 @@ def render_incr(incr, tables, full, harness):
     if "stale" in incr:
         render_stale(incr["stale"], tables.worse if wrong_results(incr) else lines)
     if not incr["available"]:
-        lines.append(unavailable(incr, harness))
-        lines.append("")
+        tables.not_compared(incr, harness)
         if "base" in incr:
             return
     note = harness_note(harness)

@@ -1023,6 +1023,27 @@ class Rendering(unittest.TestCase):
             self.assertNotIn("⚠️", folded)
             self.assertIn("`c`", below)
 
+    def test_failure_leads_the_improvements(self):
+        better = pr.compare_blocks(block_side(a=100), block_side(a=80))
+        ok = {"blocks": block_side(a=100), "work": work_side(a=100),
+              "incr": incr_side([incr_program("a.hz", [5], [1])])}
+        compare = {"blocks": pr.compare_blocks, "work": pr.compare_work, "incr": pr.compare_incr}
+        for key, noun in pr.NOUN.items():
+            parts = {"blocks": better, key: compare[key](ok[key], failed())}
+            if key == "blocks":
+                parts["work"] = pr.compare_work(work_side(a=100), work_side(a=10))
+            for full in (True, False):
+                with self.subTest(key=key, full=full):
+                    text = pr.render(report(**parts), full)
+                    why = f"The head's {noun} "
+                    self.assertEqual(text.count(why), 1)
+                    self.assertLess(text.index(why), text.index("<summary>Better"))
+            # What the base could not measure is no finding, and stays below.
+            parts[key] = compare[key](failed(), NOT_RUN)
+            text = pr.render(report(**parts))
+            self.assertGreater(text.index(f"Not compared:** the {noun}"),
+                               text.index("<summary>Better"))
+
     def test_only_improvements(self):
         rep = report(blocks=pr.compare_blocks(block_side(a=100), block_side(a=90)))
         self.assertEqual(pr.verdict(rep), "true")
