@@ -16,6 +16,8 @@ let erase = (e: Exp.t): Exp.t =>
         let rec body = (e: Exp.t) =>
           switch (e.term) {
           | Filter(_, inner) => body(inner)
+          /* Only Filter nodes carry actions or residues. Every other node
+             must survive erasure. */
           | _ => e
           };
         continue(body(e));
