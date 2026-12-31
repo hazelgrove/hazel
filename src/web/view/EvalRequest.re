@@ -1,37 +1,36 @@
-type t = {
-  mutable request_id: option(int),
-  mutable batch: WorkerServer.Request.batch,
-};
+type t = ref(option(WorkerServer.Request.t));
 
-let mk = (): t => {
-  request_id: None,
-  batch: [],
-};
+let mk = (): t => ref(None);
 
-let queue = (t, key, value) => {
-  let request_id =
-    switch (t.request_id) {
-    | Some(request_id) => request_id
-    | None => WorkerClient.new_request_id()
+let queue = (t: t, key, value) => {
+  let (request_id, batch) =
+    switch (t^) {
+    | Some({ request_id, batch }) => (request_id, batch)
+    | None => (WorkerClient.new_request_id(), [])
     };
-  t.request_id = Some(request_id);
   /* The last pass over a cell owns its entry. */
-  t.batch = List.Assoc.add(t.batch, ~equal=String.equal, key, value);
+  t :=
+    Some({
+      request_id,
+      batch: List.Assoc.add(batch, ~equal=String.equal, key, value),
+    });
   request_id;
 };
 
-let send = (t, ~pos_of_key, ~dispatch) =>
-  switch (t.request_id) {
+let send = (t: t, ~pos_of_key, ~dispatch) =>
+  switch (t^) {
   | None => ()
-  | Some(request_id) =>
+  | Some({ request_id, batch }) =>
     let answer = (key, action) =>
       dispatch(
         pos_of_key(key),
         EvalResult.Update.Answer(request_id, action),
       );
     WorkerClient.request(
-      ~request_id,
-      List.rev(t.batch),
+      {
+        request_id,
+        batch: List.rev(batch),
+      },
       ~on_result=
         List.iter(~f=((key, result)) =>
           answer(

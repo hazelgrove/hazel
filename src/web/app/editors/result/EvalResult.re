@@ -381,6 +381,7 @@ module Update = {
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
+          asked := None;
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
@@ -396,7 +397,7 @@ module Update = {
               },
             )
           | Error(e) => ProgramResult.ResultFail(e)
-          }
+          };
         };
       };
 

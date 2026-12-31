@@ -298,18 +298,16 @@ let map_cells = (f, editors: Editors.Model.t): Editors.Model.t => {
     });
   | Tutorial(m) =>
     let tutorial = TutorialsMode.Model.get_current(m);
-    let { user_impl, hidden_tests }: Tutorial.stitched(CellEditor.Model.t) =
-      tutorial.cells;
     Tutorial(
       TutorialsMode.Model.put_current(
         m,
         {
           ...tutorial,
-          cells: {
-            user_impl: f(Tutorial.key_for_statics(YourImpl), user_impl),
-            hidden_tests:
-              f(Tutorial.key_for_statics(HiddenTests), hidden_tests),
-          },
+          cells:
+            Tutorial.map_stitched(
+              (pos, c) => f(Tutorial.key_for_statics(pos), c),
+              tutorial.cells,
+            ),
         },
       ),
     );

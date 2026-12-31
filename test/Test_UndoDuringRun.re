@@ -233,7 +233,7 @@ let tests = (
        returning to it asks again instead of staying pending forever. */
     test_case(
       "A config slide left while it runs gets its result on coming back",
-      `Quick,
+      `Slow,
       () =>
       with_page((page, ~run, ~finish) => {
         let config_status = () =>

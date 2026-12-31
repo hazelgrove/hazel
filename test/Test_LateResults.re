@@ -417,399 +417,394 @@ let settled = page =>
 /* There are two queues. A message can arrive after a newer request,
    or be received on time and wait in the action queue over an edit.
    In particular the client clears latest_request BEFORE a final action. */
+let schedule = (page: page, timeout, source) => {
+  let edits = ref(0);
+  let injected = ref([]);
+  let jobs: ref(list(job)) = ref([]);
+  let waiting: ref(list(message)) = ref([]);
+  let delivered: ref(list(message)) = ref([]);
+  let latest = ref(0);
+  let settings = () => history(page).current.globals.settings.core;
+  let posted = () => {
+    Option.iter(
+      page.request^,
+      ~f=wire => {
+        page.request := None;
+        let here = cells(page);
+        if (List.contains_dup(
+              List.map(wire.batch, ~f=fst),
+              ~compare=String.compare,
+            )) {
+          failwith("two programs for one cell in the worker request");
+        };
+        let owners =
+          List.map(wire.batch, ~f=((key, _)) =>
+            switch (lookup(here, key)) {
+            | None => failwith("worker asked for an absent cell " ++ key)
+            | Some(c) => (key, c.result.asked)
+            }
+          );
+        let answers =
+          lazy(List.map(wire.batch, ~f=((key, v)) => (key, evaluate(v))));
+        jobs :=
+          [
+            {
+              wire,
+              owners,
+              sent: edits^,
+              origin: origin(page),
+              expiry: timeout^,
+              answers,
+              settings: settings(),
+            },
+            ...jobs^,
+          ];
+      },
+    );
+  };
+  let rec apply = (~after_update=?, action) => {
+    apply_one(~after_update?, ~on_edit=() => incr(edits), page, action);
+    posted();
+    check_view(page);
+    Option.iter(Queue.dequeue(page.scheduled), ~f=a => apply(a));
+  };
+  let check = () =>
+    if (CodeWithStatics.StaticsDebounce.pending()) {
+      apply(refresh_statics(page));
+    };
+  /* Leaving a slide does not by itself count as deleting it. */
+  let missing = (job, key) => {
+    let here = history(page).current.editors;
+    switch (job.origin, here) {
+    | (Scratchpad(mode, name), Scratch(m) | Documentation(m))
+        when Poly.equal(mode, Editors.Model.mode_of(here)) =>
+      !List.exists(m.scratchpads, ~f=p => String.equal(name, p.name))
+    | (ExerciseAt(n), Exercises(m)) when n == m.current =>
+      Option.is_none(lookup(cells(page), key))
+    | _ => false
+    };
+  };
+  let deliver = (msg, ~duplicate) => {
+    let id = msg.job.wire.request_id;
+    List.iter(
+      msg.keys,
+      ~f=key => {
+        count(
+          switch (msg.reply) {
+          | Ack => starts
+          | Partial => partials
+          | Final => successes
+          | Timeout => timeouts
+          | Failure => failures
+          },
+        );
+        if (edits^ > msg.job.sent) {
+          count(late);
+        };
+        if (id < latest^) {
+          count(crossed);
+        };
+        if (duplicate) {
+          count(twice);
+        };
+        if (missing(msg.job, key)) {
+          count(gone);
+        };
+      },
+    );
+    latest := max(latest^, id);
+    List.iter(
+      msg.actions,
+      ~f=action => {
+        let before = cells(page);
+        apply(
+          ~after_update=
+            after =>
+              List.iter2_exn(
+                before, cells(after), ~f=((key, old), (_, now)) =>
+                if (!phys_equal(old.result, now.result)) {
+                  belongs_to_cell(settings(), msg, key, old);
+                  let r = Util.Calc.get_value(now.result.result);
+                  switch (msg.reply, r) {
+                  | (Timeout, ResultFail(Timeout as err))
+                  | (
+                      Failure,
+                      ResultFail(UnknownException("played failure") as err),
+                    ) =>
+                    injected := [(r, err), ...injected^]
+                  | (Ack | Partial, ResultPending(Evaluating))
+                  | (Final, ResultOk(_) | ResultFail(_)) => ()
+                  | _ =>
+                    failwith("wrong phase after " ++ show_reply(msg.reply))
+                  };
+                }
+              ),
+          action,
+        );
+      },
+    );
+    if (!duplicate && !List.is_empty(msg.actions)) {
+      delivered := [msg, ...delivered^];
+    };
+  };
+  let hear = (reply, n, job) => {
+    let { request_id, batch }: WorkerServer.Request.t = job.wire;
+    let keys = List.map(batch, ~f=fst);
+    let send = response =>
+      receive(
+        Result({
+          request_id,
+          response,
+          eval_time: Time_ns.Span.zero,
+        }),
+      );
+    let keys =
+      switch (reply) {
+      | Ack =>
+        receive(Ack({ request_id: request_id }));
+        keys;
+      | Timeout =>
+        job.expiry();
+        keys;
+      | Final =>
+        send(
+          List.map(Lazy.force(job.answers), ~f=((key, (_, result))) =>
+            (key, result)
+          ),
+        );
+        keys;
+      | Failure =>
+        send(
+          List.map(keys, ~f=key =>
+            (
+              key,
+              Error(
+                Language.ProgramResult.UnknownException("played failure"),
+              ),
+            )
+          ),
+        );
+        keys;
+      | Partial =>
+        let streams =
+          List.concat_map(
+            Lazy.force(job.answers), ~f=((key, (updates, _))) =>
+            List.rev_map(updates, ~f=update => (key, update))
+          );
+        let sent = ref([]);
+        nth(
+          streams,
+          n,
+          ((key, update)) => {
+            receive(
+              Stream({
+                request_id,
+                key,
+                update,
+              }),
+            );
+            sent := [key];
+          },
+        );
+        sent^;
+      };
+    let msg = {
+      reply,
+      job,
+      actions: Queue.to_list(page.scheduled),
+      keys,
+    };
+    Queue.clear(page.scheduled);
+    if (terminal(reply)) {
+      jobs := remove(job, jobs^);
+    };
+    if (List.is_empty(msg.actions)) {
+      deliver(msg, ~duplicate=false);
+    } else {
+      waiting := [msg, ...waiting^];
+    };
+  };
+  let take = msg => {
+    waiting := remove(msg, waiting^);
+    deliver(msg, ~duplicate=false);
+  };
+  let lose = job => {
+    List.iter(job.wire.batch, ~f=_ => count(never));
+    /* A lost reply to the live request has a real consequence. */
+    if (active(job)) {
+      hear(Timeout, 0, job);
+    } else {
+      jobs := remove(job, jobs^);
+    };
+  };
+  /* Never request a refresh just to make the law pass. A check can
+     only fire if the page set its timer. */
+  let rec drain = fuel => {
+    if (fuel == 0) {
+      failwith("the page does not settle");
+    };
+    check();
+    switch (waiting^, jobs^) {
+    | ([msg, ..._], _) =>
+      take(msg);
+      drain(fuel - 1);
+    | ([], [job, ..._]) =>
+      hear(Final, 0, job);
+      drain(fuel - 1);
+    | ([], []) =>
+      if (Option.is_some(WorkerClient.latest_request^)) {
+        failwith("a request was not posted");
+      };
+      settled(page);
+    };
+  };
+  let finish = () => {
+    drain(4 * (List.length(jobs^) + List.length(waiting^)) + 20);
+    let errors =
+      List.filter_map(
+        cells(page),
+        ~f=((key, c)) => {
+          let result = Util.Calc.get_value(c.result.result);
+          List.find_map(injected^, ~f=((r, err)) =>
+            phys_equal(result, r) ? Some((key, err)) : None
+          );
+        },
+      );
+    FreshPage.compare(~errors, page);
+    if (!List.is_empty(errors)) {
+      /* Also compare with a successful run after a played outage.
+         The preceding checks come first, before retrying anything. */
+      apply(Globals(Set(Dynamics)));
+      apply(Globals(Set(Dynamics)));
+      drain(20);
+      FreshPage.compare(~errors=[], page);
+    };
+  };
+  let clipboard = ref("");
+  let instructor = a =>
+    apply(Editors(Exercises(Exercise(Instructor(a)))));
+  let focus = n =>
+    switch (history(page).current.editors) {
+    | Exercises(m) =>
+      let e = ExercisesMode.Model.get_current(m);
+      let selection: Page.Update.t =
+        switch (e) {
+        | Code(_) when Int.rem(n, 2) == 1 =>
+          MakeActive(Exercises(Code(Cell(YourTestsTesting, MainEditor))))
+        | _ => Test_SaveLeft.answer(Test_SaveLeft.kind_of(e))
+        };
+      apply(selection);
+    | _ => ()
+    };
+  let change = add =>
+    switch (history(page).current.editors) {
+    | Exercises(m) =>
+      switch (ExercisesMode.Model.get_current(m)) {
+      | Code(c) =>
+        if (add) {
+          instructor(AddBuggyImplementation);
+        } else if (!List.is_empty(c.cells.hidden_bugs)) {
+          instructor(
+            DeleteBuggyImplementation(List.length(c.cells.hidden_bugs) - 1),
+          );
+        }
+      | _ => ()
+      }
+    | Scratch(_)
+    | Documentation(_) =>
+      apply(Editors(Scratch(add ? AddSlide : DeleteSlide)))
+    | _ => ()
+    };
+  let counted_undo = ref(false);
+  let run =
+    fun
+    | Key(Undo) => {
+        /* Undo of an edit arms a check. Count the harder case, when
+           the restored snapshot already had no reply left and there
+           is no edit to help. Observe it before Calculate can reask. */
+        let before = edits^;
+        let live = can_finish(jobs^, waiting^);
+        let restored = after =>
+          if (edits^ == before
+              && ! counted_undo^
+              && List.exists(cells(after), ~f=((key, c)) =>
+                   Option.exists(c.result.asked, ~f=id => !live(key, id))
+                 )) {
+            count(interrupted);
+            counted_undo := true;
+          };
+        apply(~after_update=restored, Globals(Undo));
+      }
+    | Key(k) => apply(Edit.action(clipboard, history(page), k))
+    | Pin => apply(Test_Undo.pin)
+    | Slider(n) => Option.iter(drag(page, n), ~f=a => apply(a))
+    | Auto(mode) => apply(Globals(Set(SetAutoprobe(mode))))
+    | Dynamics => apply(Globals(Set(Dynamics)))
+    | Mode(m) => apply(Editors(SwitchMode(m)))
+    | Slide(n) =>
+      switch (history(page).current.editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        apply(
+          Editors(
+            Scratch(SwitchSlide(Int.rem(n, List.length(m.scratchpads)))),
+          ),
+        )
+      | Exercises(m) =>
+        apply(
+          Editors(
+            Exercises(
+              SwitchExercise(Int.rem(n, List.length(m.exercises))),
+            ),
+          ),
+        );
+        focus(n);
+      | _ => ()
+      }
+    | Add => change(true)
+    | Delete => change(false)
+    | Cell(n) => focus(n)
+    | Check => check()
+    | Hear(kind, n) => nth(jobs^, n, hear(kind, n))
+    | Apply(n) => nth(waiting^, n, take)
+    | Again(n) => nth(delivered^, n, msg => deliver(msg, ~duplicate=true))
+    | Lose(n) => nth(jobs^, n, lose)
+    | Drain => finish();
+  switch (source) {
+  | Scratch => ()
+  | Documentation(i) =>
+    count(docs);
+    apply(Editors(SwitchMode(Documentation)));
+    run(Slide(i));
+  | Exercise =>
+    count(exercises);
+    apply(Globals(Set(InstructorMode)));
+    apply(Editors(SwitchMode(Exercises)));
+    focus(0);
+  };
+  apply(refresh_statics(page));
+  (run, finish, () => can_finish(jobs^, waiting^));
+};
+
+/* Each step preserves a way to finish. Draining the queues leaves the
+   same observations as evaluating the current source on a fresh page. */
 let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
   with_timers(timeout =>
     with_page((page, ~run as _, ~finish as _) => {
-      let edits = ref(0);
-      let injected = ref([]);
-      let jobs: ref(list(job)) = ref([]);
-      let waiting: ref(list(message)) = ref([]);
-      let delivered: ref(list(message)) = ref([]);
-      let latest = ref(0);
-      let settings = () => history(page).current.globals.settings.core;
-      let posted = () => {
-        Option.iter(
-          page.request^,
-          ~f=wire => {
-            page.request := None;
-            let here = cells(page);
-            if (List.contains_dup(
-                  List.map(wire.batch, ~f=fst),
-                  ~compare=String.compare,
-                )) {
-              failwith("two programs for one cell in the worker request");
-            };
-            let owners =
-              List.map(wire.batch, ~f=((key, _)) =>
-                switch (lookup(here, key)) {
-                | None => failwith("worker asked for an absent cell " ++ key)
-                | Some(c) => (key, c.result.asked)
-                }
-              );
-            let answers =
-              lazy(
-                List.map(wire.batch, ~f=((key, v)) => (key, evaluate(v)))
-              );
-            jobs :=
-              [
-                {
-                  wire,
-                  owners,
-                  sent: edits^,
-                  origin: origin(page),
-                  expiry: timeout^,
-                  answers,
-                  settings: settings(),
-                },
-                ...jobs^,
-              ];
-          },
-        );
-      };
-      let rec apply = (~after_update=?, action) => {
-        apply_one(~after_update?, ~on_edit=() => incr(edits), page, action);
-        posted();
-        check_view(page);
-        Option.iter(Queue.dequeue(page.scheduled), ~f=a => apply(a));
-      };
-      let check = () =>
-        if (CodeWithStatics.StaticsDebounce.pending()) {
-          apply(refresh_statics(page));
-        };
-      /* Leaving a slide does not by itself count as deleting it. */
-      let missing = (job, key) => {
-        let here = history(page).current.editors;
-        switch (job.origin, here) {
-        | (Scratchpad(mode, name), Scratch(m) | Documentation(m))
-            when Poly.equal(mode, Editors.Model.mode_of(here)) =>
-          !List.exists(m.scratchpads, ~f=p => String.equal(name, p.name))
-        | (ExerciseAt(n), Exercises(m)) when n == m.current =>
-          Option.is_none(lookup(cells(page), key))
-        | _ => false
-        };
-      };
-      let deliver = (msg, ~duplicate) => {
-        let id = msg.job.wire.request_id;
-        List.iter(
-          msg.keys,
-          ~f=key => {
-            count(
-              switch (msg.reply) {
-              | Ack => starts
-              | Partial => partials
-              | Final => successes
-              | Timeout => timeouts
-              | Failure => failures
-              },
-            );
-            if (edits^ > msg.job.sent) {
-              count(late);
-            };
-            if (id < latest^) {
-              count(crossed);
-            };
-            if (duplicate) {
-              count(twice);
-            };
-            if (missing(msg.job, key)) {
-              count(gone);
-            };
-          },
-        );
-        latest := max(latest^, id);
-        List.iter(
-          msg.actions,
-          ~f=action => {
-            let before = cells(page);
-            apply(
-              ~after_update=
-                after =>
-                  List.iter2_exn(
-                    before, cells(after), ~f=((key, old), (_, now)) =>
-                    if (!phys_equal(old.result, now.result)) {
-                      belongs_to_cell(settings(), msg, key, old);
-                      let r = Util.Calc.get_value(now.result.result);
-                      switch (msg.reply, r) {
-                      | (Timeout, ResultFail(Timeout as err))
-                      | (
-                          Failure,
-                          ResultFail(
-                            UnknownException("played failure") as err,
-                          ),
-                        ) =>
-                        injected := [(r, err), ...injected^]
-                      | (Ack | Partial, ResultPending(Evaluating))
-                      | (Final, ResultOk(_) | ResultFail(_)) => ()
-                      | _ =>
-                        failwith(
-                          "wrong phase after " ++ show_reply(msg.reply),
-                        )
-                      };
-                    }
-                  ),
-              action,
-            );
-          },
-        );
-        if (!duplicate && !List.is_empty(msg.actions)) {
-          delivered := [msg, ...delivered^];
-        };
-      };
-      let hear = (reply, n, job) => {
-        let { request_id, batch }: WorkerServer.Request.t = job.wire;
-        let keys = List.map(batch, ~f=fst);
-        let send = response =>
-          receive(
-            Result({
-              request_id,
-              response,
-              eval_time: Time_ns.Span.zero,
-            }),
-          );
-        let keys =
-          switch (reply) {
-          | Ack =>
-            receive(Ack({ request_id: request_id }));
-            keys;
-          | Timeout =>
-            job.expiry();
-            keys;
-          | Final =>
-            send(
-              List.map(Lazy.force(job.answers), ~f=((key, (_, result))) =>
-                (key, result)
-              ),
-            );
-            keys;
-          | Failure =>
-            send(
-              List.map(keys, ~f=key =>
-                (
-                  key,
-                  Error(
-                    Language.ProgramResult.UnknownException("played failure"),
-                  ),
-                )
-              ),
-            );
-            keys;
-          | Partial =>
-            let streams =
-              List.concat_map(
-                Lazy.force(job.answers), ~f=((key, (updates, _))) =>
-                List.rev_map(updates, ~f=update => (key, update))
-              );
-            let sent = ref([]);
-            nth(
-              streams,
-              n,
-              ((key, update)) => {
-                receive(
-                  Stream({
-                    request_id,
-                    key,
-                    update,
-                  }),
-                );
-                sent := [key];
-              },
-            );
-            sent^;
-          };
-        let msg = {
-          reply,
-          job,
-          actions: Queue.to_list(page.scheduled),
-          keys,
-        };
-        Queue.clear(page.scheduled);
-        if (terminal(reply)) {
-          jobs := remove(job, jobs^);
-        };
-        if (List.is_empty(msg.actions)) {
-          deliver(msg, ~duplicate=false);
-        } else {
-          waiting := [msg, ...waiting^];
-        };
-      };
-      let take = msg => {
-        waiting := remove(msg, waiting^);
-        deliver(msg, ~duplicate=false);
-      };
-      let lose = job => {
-        List.iter(job.wire.batch, ~f=_ => count(never));
-        /* A lost reply to the live request has a real consequence. */
-        if (active(job)) {
-          hear(Timeout, 0, job);
-        } else {
-          jobs := remove(job, jobs^);
-        };
-      };
-      /* Never request a refresh just to make the law pass. A check can
-         only fire if the page set its timer. */
-      let rec drain = fuel => {
-        if (fuel == 0) {
-          failwith("the page does not settle");
-        };
-        check();
-        switch (waiting^, jobs^) {
-        | ([msg, ..._], _) =>
-          take(msg);
-          drain(fuel - 1);
-        | ([], [job, ..._]) =>
-          hear(Final, 0, job);
-          drain(fuel - 1);
-        | ([], []) =>
-          if (Option.is_some(WorkerClient.latest_request^)) {
-            failwith("a request was not posted");
-          };
-          settled(page);
-        };
-      };
-      let finish = () => {
-        drain(4 * (List.length(jobs^) + List.length(waiting^)) + 20);
-        let errors =
-          List.filter_map(
-            cells(page),
-            ~f=((key, c)) => {
-              let result = Util.Calc.get_value(c.result.result);
-              List.find_map(injected^, ~f=((r, err)) =>
-                phys_equal(result, r) ? Some((key, err)) : None
-              );
-            },
-          );
-        FreshPage.compare(~errors, page);
-        if (!List.is_empty(errors)) {
-          /* Also compare with a successful run after a played outage.
-             The preceding checks come first, before retrying anything. */
-          apply(Globals(Set(Dynamics)));
-          apply(Globals(Set(Dynamics)));
-          drain(20);
-          FreshPage.compare(~errors=[], page);
-        };
-      };
-      let clipboard = ref("");
-      let instructor = a =>
-        apply(Editors(Exercises(Exercise(Instructor(a)))));
-      let focus = n =>
-        switch (history(page).current.editors) {
-        | Exercises(m) =>
-          let e = ExercisesMode.Model.get_current(m);
-          let selection: Page.Update.t =
-            switch (e) {
-            | Code(_) when Int.rem(n, 2) == 1 =>
-              MakeActive(
-                Exercises(Code(Cell(YourTestsTesting, MainEditor))),
-              )
-            | _ => Test_SaveLeft.answer(Test_SaveLeft.kind_of(e))
-            };
-          apply(selection);
-        | _ => ()
-        };
-      let change = add =>
-        switch (history(page).current.editors) {
-        | Exercises(m) =>
-          switch (ExercisesMode.Model.get_current(m)) {
-          | Code(c) =>
-            if (add) {
-              instructor(AddBuggyImplementation);
-            } else if (!List.is_empty(c.cells.hidden_bugs)) {
-              instructor(
-                DeleteBuggyImplementation(
-                  List.length(c.cells.hidden_bugs) - 1,
-                ),
-              );
-            }
-          | _ => ()
-          }
-        | Scratch(_)
-        | Documentation(_) =>
-          apply(Editors(Scratch(add ? AddSlide : DeleteSlide)))
-        | _ => ()
-        };
-      let counted_undo = ref(false);
-      let run =
-        fun
-        | Key(Undo) => {
-            /* Undo of an edit arms a check. Count the harder case, when
-               the restored snapshot already had no reply left and there
-               is no edit to help. Observe it before Calculate can reask. */
-            let before = edits^;
-            let live = can_finish(jobs^, waiting^);
-            let restored = after =>
-              if (edits^ == before
-                  && ! counted_undo^
-                  && List.exists(cells(after), ~f=((key, c)) =>
-                       Option.exists(c.result.asked, ~f=id => !live(key, id))
-                     )) {
-                count(interrupted);
-                counted_undo := true;
-              };
-            apply(~after_update=restored, Globals(Undo));
-          }
-        | Key(k) => apply(Edit.action(clipboard, history(page), k))
-        | Pin => apply(Test_Undo.pin)
-        | Slider(n) => Option.iter(drag(page, n), ~f=a => apply(a))
-        | Auto(mode) => apply(Globals(Set(SetAutoprobe(mode))))
-        | Dynamics => apply(Globals(Set(Dynamics)))
-        | Mode(m) => apply(Editors(SwitchMode(m)))
-        | Slide(n) =>
-          switch (history(page).current.editors) {
-          | Scratch(m)
-          | Documentation(m) =>
-            apply(
-              Editors(
-                Scratch(
-                  SwitchSlide(Int.rem(n, List.length(m.scratchpads))),
-                ),
-              ),
-            )
-          | Exercises(m) =>
-            apply(
-              Editors(
-                Exercises(
-                  SwitchExercise(Int.rem(n, List.length(m.exercises))),
-                ),
-              ),
-            );
-            focus(n);
-          | _ => ()
-          }
-        | Add => change(true)
-        | Delete => change(false)
-        | Cell(n) => focus(n)
-        | Check => check()
-        | Hear(kind, n) => nth(jobs^, n, hear(kind, n))
-        | Apply(n) => nth(waiting^, n, take)
-        | Again(n) => nth(delivered^, n, msg => deliver(msg, ~duplicate=true))
-        | Lose(n) => nth(jobs^, n, lose)
-        | Drain => finish();
-      switch (source) {
-      | Scratch => ()
-      | Documentation(i) =>
-        count(docs);
-        apply(Editors(SwitchMode(Documentation)));
-        run(Slide(i));
-      | Exercise =>
-        count(exercises);
-        apply(Globals(Set(InstructorMode)));
-        apply(Editors(SwitchMode(Exercises)));
-        focus(0);
-      };
-      apply(refresh_statics(page));
+      let (run, finish, live) = schedule(page, timeout, source);
       List.iter(
         steps,
         ~f=step => {
           let before = page.model;
           run(step);
-          running_can_finish(page, can_finish(jobs^, waiting^));
+          running_can_finish(page, live());
           if (phys_equal(before, page.model)) {
             check_view(page);
           };
         },
       );
       finish();
-      if (!settings().dynamics) {
+      if (!history(page).current.globals.settings.core.dynamics) {
         run(Dynamics);
         finish();
       };

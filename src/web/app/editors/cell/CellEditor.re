@@ -163,7 +163,9 @@ module Update = {
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
-          ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */
+          ~is_edited=false,
+          /* A forced check already ran. An explicit deferral still holds. */
+          ~statics_mode=statics_mode == StaticsMode.Defer ? Defer : Normal,
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),

@@ -399,7 +399,13 @@ module Update = {
               ~is_dynamic_term=false,
               editor,
             ),
-          result,
+          /* No result calculation here to revoke a reply for the old goal.
+             When the goal returns a pending run will ask again. */
+          result: {
+            ...result,
+            asked: None,
+            pending_eval_ids: Id.Map.empty,
+          },
         };
       };
 
