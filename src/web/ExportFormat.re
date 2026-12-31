@@ -34,6 +34,8 @@ let read = (decode, file) =>
     |> unwrap
     |> decode
   ) {
+  /* Exceptions are open. Any failure decoding the file must stop import
+     before the first write, regardless of which decoder raised it. */
   | _ => raise(Refused)
   };
 
