@@ -5736,6 +5736,14 @@ let tests = [
     @ kept
     @ space_after_case
     @ single_edits
+    @ [
+      no_fault_case(~speed=`Quick, "case ()-.[]|[] @< ? >=>test A end end", Key(17, Left)),
+      no_fault_case(~speed=`Quick, "case ()-.[]|[] @< ? >=>test A end end", Key(16, Left)),
+      no_fault_case(~speed=`Quick, "case x | y @< ? >=> 1 end", Key(13, Left)),
+      no_fault_case(~speed=`Quick, "theorem ?< = ()@[] in { ?. A", Complete(26)),
+      no_fault_case(~speed=`Quick, "let x = 1 in { ?. A", Complete(17)),
+      no_fault_case(~speed=`Quick, "{ ?. A", Complete(4)),
+    ]
     @ tokens_as_typed
     @ [word_for_an_operator]
     @ members_with_in
