@@ -15,6 +15,7 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_UndoDuringRun.tests,
+      Test_LateResults.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,

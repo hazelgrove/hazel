@@ -298,6 +298,7 @@ module Update = {
     };
   };
 
+  let same_program = Equality.for_evaluation(~remember=false).exp;
 
   let calculate =
       (
@@ -332,11 +333,11 @@ module Update = {
       && Calc.get_value(settings).dynamics
       && Model.must_ask_again(model);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
+      Calc.set(~eq=same_program, statics.elaborated, elab)
       |> (reask ? Calc.make_new : Fn.id);
     let targets =
       Calc.set(
-        ~eq=Id.Map.equal(Sample.equal_capture_spec),
+        ~eq=Sample.equal_targets,
         statics.targets,
         cached_targets,
       );
