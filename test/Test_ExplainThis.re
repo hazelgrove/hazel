@@ -2001,6 +2001,7 @@ let arrow_style = (col_width, row_height) => {
         cursor,
         deduction: None,
         indicated: None,
+        projector: None,
       },
     );
   switch (
