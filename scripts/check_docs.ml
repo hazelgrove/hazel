@@ -558,6 +558,8 @@ let rec read_cap_path acc = function
   | Ident name :: Dot :: rest when is_upper name.[0] ->
       read_cap_path (name :: acc) rest
   | Ident name :: rest when is_upper name.[0] -> (List.rev (name :: acc), rest)
+  (* Only a capitalized identifier extends the path. Any other token
+     belongs to the enclosing declaration and must be returned unchanged. *)
   | rest -> (List.rev acc, rest)
 
 let skip_paren_group = function
@@ -569,6 +571,8 @@ let skip_paren_group = function
         | (Ident _ | Pipe | Eq | Dot | Other) :: tl -> loop depth tl
       in
       loop 1 rest
+  (* Only an opening parenthesis starts a group. Preserve every other
+     input for the caller, including future token kinds. *)
   | toks -> toks
 
 let scan_decls ~reason text =
@@ -627,12 +631,17 @@ let scan_decls ~reason text =
         walk rest
     | Ident "type" :: rest -> (
         let rest =
-          match rest with Ident ("nonrec" | "rec") :: tl -> tl | tl -> tl
+          match rest with
+          | Ident ("nonrec" | "rec") :: tl -> tl
+          (* Only those literal modifiers may be discarded before parameters. *)
+          | tl -> tl
         in
         (* Skip OCaml-style type parameters before the type name. *)
         let rec skip_tparams = function
           | Other :: Ident _ :: tl -> skip_tparams tl
           | LParen :: _ as tl -> skip_tparams (skip_paren_group tl)
+          (* Anything outside the two parameter forms must remain available
+             as the start of the type name. *)
           | tl -> tl
         in
         match skip_tparams rest with
@@ -644,6 +653,8 @@ let scan_decls ~reason text =
         | Ident name :: tl when is_lower name.[0] || name.[0] = '_' ->
             add_val name;
             walk tl
+        (* Resume at the first unrecognized token so the main walk sees it,
+           even if it starts a new kind of declaration. *)
         | tl -> walk tl)
     | (Ident _ | Pipe | Eq | Dot | LParen | RParen | Other) :: rest -> walk rest
   in
@@ -1306,13 +1317,13 @@ let () =
     match Array.to_list Sys.argv with
     | [ _ ] -> "."
     | [ _; dir ] -> dir
-    | _ ->
+    | [] | _ :: _ :: _ :: _ ->
         prerr_endline "usage: check_docs [ROOT]";
         exit 2
   in
   match check_repo root with
   | [] -> ()
-  | errs ->
+  | _ :: _ as errs ->
       List.iter prerr_endline errs;
       prerr_endline
         "Update the listed links, names or diagram to match the tree, then run \
