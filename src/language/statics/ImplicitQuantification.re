@@ -544,7 +544,38 @@ and names_from_module = (mp, def, after) =>
 and names_in = (part: Any.t): Names.t =>
   switch (part) {
   | Exp(e) =>
-    ObjectTable.find_or_add(names_in_parts, e, () => compute_names_in(part))
+    /* The condition of an annotated definition can itself be a program.
+       Remember each suffix as we leave its scope. */
+    let remember = (e, names) => {
+      ObjectTable.set(names_in_parts, e, names);
+      names;
+    };
+    let finish = (e: Exp.t, after) =>
+      remember(
+        e,
+        switch (e.term) {
+        | TyAlias(tp, def, _) => names_from_type(tp, Some(def), after)
+        | Let(p, def, _) => names_from_let(p, def, after)
+        | ModuleExp(mp, def, _) => names_from_module(mp, def, after)
+        | Theorem(h, def, _) =>
+          Names.union(
+            names_in(Hyp(h)),
+            Names.union(names_in(Exp(def)), after),
+          )
+        | Use(t, _) => Names.union(names_in(Typ(t)), after)
+        | Filter(Filter({ pat, _ }), _)
+        | Seq(pat, _) => Names.union(names_in(Exp(pat)), after)
+        | _ => assert(false)
+        },
+      );
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~find=ObjectTable.find(names_in_parts),
+      ~enter=Fn.id,
+      ~leaf=e => remember(e, compute_names_in(Exp(e))),
+      ~finish,
+      e,
+    );
   /* Any other is as small as a line. */
   | _ => compute_names_in(part)
   }
@@ -554,12 +585,13 @@ and compute_names_in = (part: Any.t): Names.t => {
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
-    | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, Some(def), names_in(Exp(body))))
-    | Let(p, def, body) =>
-      add(names_from_let(p, def, names_in(Exp(body))))
-    | ModuleExp(mp, def, body) =>
-      add(names_from_module(mp, def, names_in(Exp(body))))
+    | TyAlias(_)
+    | Let(_)
+    | ModuleExp(_)
+    | Theorem(_)
+    | Use(_)
+    | Filter(Filter(_), _)
+    | Seq(_) => add(names_in(Exp(e)))
     | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
@@ -594,18 +626,15 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Dot(_)
     | LivelitName(_)
     | Var(_)
-    | Theorem(_)
     | Forall(_)
     | FixF(_)
-    | Use(_)
     | Ap(_)
     | TypAp(_)
     | DeferredAp(_)
     | If(_)
-    | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(_)
+    | Filter(Residue(_), _)
     | Closure(_)
     | Cons(_)
     | ListConcat(_)

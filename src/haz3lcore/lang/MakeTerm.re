@@ -1282,13 +1282,15 @@ let rec go_s =
     Trampoline.return(make(node));
   };
   switch (s) {
-  | Drv(Jdmt | Ctx | Prop | Exp) => read(Drv(Exp), x => Drv(Exp(drv_exp(x))))
+  | Drv(Jdmt | Ctx | Prop | Exp) =>
+    read(Drv(Exp), x => Drv(Exp(drv_exp(x))))
   | Drv(Pat) => read(Drv(Pat), x => Drv(Pat(drv_pat(x))))
   | Drv(Typ) => read(Drv(Typ), x => Drv(Typ(drv_typ(x))))
   | Drv(TPat) => read(Drv(TPat), x => Drv(TPat(drv_tpat(x))))
   | Pat => read(Pat, x => Pat(pat(x)))
   | TPat => read(TPat, x => TPat(tpat(x)))
-  | Typ => read(~inside, Typ,x => Typ(typ(~in_argument=inside == `Argument,x)))
+  | Typ =>
+    read(~inside, Typ, x => Typ(typ(~in_argument=inside == `Argument, x)))
   | Exp => read(Exp, x => Exp(exp(x)))
   | Rul => read(Rul, x => Rul(rul(x)))
   | Mod => read(Mod, x => Mod(mod_(x)))
@@ -1303,8 +1305,8 @@ let rec go_s =
       | Any => Sort.Exp
       | sort => sort
       };
-    read(root,x => Label(label(root,x)));
-  | Hyp => read(Hyp,x => Hyp(hyp(x)))
+    read(root, x => Label(label(root, x)));
+  | Hyp => read(Hyp, x => Hyp(hyp(x)))
   | Any =>
     switch (
       sort_of(skel, level),
@@ -1316,9 +1318,9 @@ let rec go_s =
       switch (Id.Map.find(Lazy.force(holes), id)) {
       | Some(sort) when sort != Any => go_s(~holes, sort, skel, level)
       | Some(_)
-      | None => read(Exp,x => Exp(exp(x)))
+      | None => read(Exp, x => Exp(exp(x)))
       }
-    | (Any, _) => read(Exp,x => Exp(exp(x)))
+    | (Any, _) => read(Exp, x => Exp(exp(x)))
     | (sort, _) => go_s(~holes, sort, skel, level)
     }
   };
@@ -2793,7 +2795,10 @@ and unsorted =
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
       let holes = lazy(sorts_of_holes(sort, seg));
-      let inner = Trampoline.run(go_s(~holes, sort, skel_of(~sort=Exp, level), level));
+      let inner =
+        Trampoline.run(
+          go_s(~holes, sort, skel_of(~sort=Exp, level), level),
+        );
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -2856,7 +2861,9 @@ and unsorted =
              | (Compound(Parens), _) => `Parens
              | _ => `Other
              };
-           Trampoline.run(go_s(~holes, ~inside, s, skel_of(~sort=s, level), level));
+           Trampoline.run(
+             go_s(~holes, ~inside, s, skel_of(~sort=s, level), level),
+           );
          })
     };
 
@@ -2919,25 +2926,33 @@ and unsorted =
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
-  let operand = (sort, child) => Trampoline.Next(() => go_s(~holes, sort, child, level));
+  let operand = (sort, child) =>
+    Trampoline.Next(() => go_s(~holes, sort, child, level));
   switch (skel) {
   | Op(_) => Trampoline.return(Op(tiles))
   | Pre(_, r) =>
-    let.trampoline right = operand(r_sort,r);
-    Trampoline.return(Pre(tiles,right));
+    let.trampoline right = operand(r_sort, r);
+    Trampoline.return(Pre(tiles, right));
   | Post(l, _) =>
-    let.trampoline left = operand(l_sort,l);
-    Trampoline.return(Post(left,tiles));
+    let.trampoline left = operand(l_sort, l);
+    Trampoline.return(Post(left, tiles));
   | Bin(l, _, r) =>
     /* Preserve the evaluation order of the constructor arguments. */
-    let.trampoline right = operand(operand_sort(r_sort,r),r);
-    let.trampoline left = operand(operand_sort(l_sort,l),l);
-    Trampoline.return(Bin(left,tiles,right));
+    let.trampoline right = operand(operand_sort(r_sort, r), r);
+    let.trampoline left = operand(operand_sort(l_sort, l), l);
+    Trampoline.return(Bin(left, tiles, right));
   };
 };
 
 let unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted =>
-  Trampoline.run(unsorted(~holes=lazy(sorts_of_holes(sort, seg)), sort, skel, level_of(seg)));
+  Trampoline.run(
+    unsorted(
+      ~holes=lazy(sorts_of_holes(sort, seg)),
+      sort,
+      skel,
+      level_of(seg),
+    ),
+  );
 
 /* Consolidate term_data for adopted IDs (see adopted_ids comment above).
  * Updates each adopted ID's term_data entry to match the rep_id's entry,

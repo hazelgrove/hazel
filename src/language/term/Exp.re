@@ -1210,17 +1210,17 @@ let free_vars = free_vars_with_paths(~path=(_, _) => ());
    the saved continuations outside the calls that encountered them. */
 let pending_lines = () => {
   let pending = ref([]);
-  let visit = (continue, e:t) =>
+  let visit = (continue, e: t) =>
     switch (Grammar.program_body(e)) {
     | None => continue(e)
     | Some(_) =>
-      pending := [(() => ignore(continue(e):t)), ...pending^];
+      pending := [(() => ignore(continue(e): t)), ...pending^];
       e;
     };
   let rec finish = () =>
     switch (pending^) {
     | [] => ()
-    | [next,...rest] =>
+    | [next, ...rest] =>
       pending := rest;
       next();
       finish();

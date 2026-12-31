@@ -392,11 +392,7 @@ module rec Exp: {
       typ_fun(TPat.of_menhir_ast(t), of_menhir_ast(e), None)
     | Undefined => undefined()
     | TyAlias(tp, ty, e) =>
-      ty_alias(
-        TPat.of_menhir_ast(tp),
-        Typ.of_menhir_ast(ty),
-        map_body(e),
-      )
+      ty_alias(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(ty), map_body(e))
     | Use(t, e) => use(Typ.of_menhir_ast(t), map_body(e))
     | BuiltinFun(s) => builtin_fun(s)
     | Fun(p, e, name_opt) =>
@@ -592,11 +588,7 @@ module rec Exp: {
       }
     | Module(items) => module_(List.map(~f=ModItem.of_menhir_ast, items))
     | ModuleExp(mp, e1, e2) =>
-      module_exp(
-        MPat.of_menhir_ast(mp),
-        of_menhir_ast(e1),
-        map_body(e2),
-      )
+      module_exp(MPat.of_menhir_ast(mp), of_menhir_ast(e1), map_body(e2))
     };
   }
   and entry_of_menhir_ast =

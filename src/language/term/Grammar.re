@@ -399,12 +399,15 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       ~body_of=program_body,
       ~enter=e => (e.term, f(e.annotation)),
       ~leaf=map_exp_annotation(f),
-      ~finish=((term, annotation), body) => map_exp_node(f, _ => body, term, annotation),
+      ~finish=
+        ((term, annotation), body) =>
+          map_exp_node(f, _ => body, term, annotation),
       e,
     )
   }
-and map_exp_node: type a b. (a => b, exp_t(a) => exp_t(b), exp_term(a), b) => exp_t(b) =
-    (f,map_body,term,new_annotation) => {
+and map_exp_node
+    : type a b. (a => b, exp_t(a) => exp_t(b), exp_term(a), b) => exp_t(b) =
+    (f, map_body, term, new_annotation) => {
   let term: exp_term(b) =
     switch (term) {
     | Invalid(s) => Invalid(s)
@@ -483,16 +486,12 @@ and map_exp_node: type a b. (a => b, exp_t(a) => exp_t(b), exp_term(a), b) => ex
         map_exp_annotation(f, e2),
         map_exp_annotation(f, e3),
       )
-    | Seq(e1, e2) =>
-      Seq(map_exp_annotation(f, e1), map_body(e2))
+    | Seq(e1, e2) => Seq(map_exp_annotation(f, e1), map_body(e2))
     | Test(e) => Test(map_exp_annotation(f, e))
     | HintedTest(e1, h) =>
       HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h))
     | Filter(k, e) =>
-      Filter(
-        map_stepper_filter_kind_annotation(f, k),
-        map_body(e),
-      )
+      Filter(map_stepper_filter_kind_annotation(f, k), map_body(e))
     | Closure(env, e) =>
       Closure(
         Environment.map(map_exp_annotation(f), env),

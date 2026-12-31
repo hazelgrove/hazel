@@ -131,7 +131,8 @@ let wrap_with_secondary =
   | PreserveExact =>
     let (before, after) = term.annotation.secondary;
     /* Share the printed suffix of a chain when nothing follows it. */
-    let content = List.is_empty(after) ? content : content @ secondary_to_segment(after);
+    let content =
+      List.is_empty(after) ? content : content @ secondary_to_segment(after);
     secondary_to_segment(before) @ content;
   | AutoFormat => content
   };
@@ -1399,8 +1400,10 @@ let rec parenthesize =
           exp: Exp.t,
         )
         : Exp.t => {
-  let go = e => parenthesize(~parenthesization, ~show_filters, ~show_ascriptions, e);
-  let node = parenthesize_node(~parenthesization, ~show_filters, ~show_ascriptions);
+  let go = e =>
+    parenthesize(~parenthesization, ~show_filters, ~show_ascriptions, e);
+  let node =
+    parenthesize_node(~parenthesization, ~show_filters, ~show_ascriptions);
   switch (Grammar.program_body(exp)) {
   | None => node(~already_paren, go, exp)
   | Some(_) =>
@@ -1408,12 +1411,21 @@ let rec parenthesize =
       ~body_of=Grammar.program_body,
       ~enter=Fn.id,
       ~leaf=go,
-      ~finish=(line,body)=>node(~already_paren=false, _ => body, line),
+      ~finish=(line, body) => node(~already_paren=false, _ => body, line),
       exp,
     )
   };
 }
-and parenthesize_node = (~parenthesization, ~show_filters, ~show_ascriptions, ~already_paren, map_body, exp: Exp.t): Exp.t => {
+and parenthesize_node =
+    (
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      ~already_paren,
+      map_body,
+      exp: Exp.t,
+    )
+    : Exp.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_pat =
@@ -4077,18 +4089,18 @@ let item_name =
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   switch (Grammar.program_body(exp)) {
-  | None => exp_to_pretty_node(~settings,exp_to_pretty(~settings),exp)
+  | None => exp_to_pretty_node(~settings, exp_to_pretty(~settings), exp)
   | Some(_) =>
     Grammar.fold_program(
       ~body_of=Grammar.program_body,
       ~enter=Fn.id,
       ~leaf=exp_to_pretty(~settings),
-      ~finish=(line,body)=>exp_to_pretty_node(~settings,_ => body,line),
+      ~finish=(line, body) => exp_to_pretty_node(~settings, _ => body, line),
       exp,
     )
   };
 }
-and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t):pretty => {
+and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
       ~settings={
@@ -4376,7 +4388,8 @@ and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t):pretty =>
     switch (MPat.of_pat(p)) {
     | Some(m) =>
       exp_to_pretty_node(
-        ~settings,map_body,
+        ~settings,
+        map_body,
         {
           ...exp,
           term: ModuleExp(m, e1, e2),
@@ -5755,10 +5768,11 @@ let iter_annotations =
   let (visit, finish) = Exp.pending_lines();
   let _ =
     Any.map_term(
-      ~f_exp=(continue,e) => {
-        record(e.annotation);
-        visit(continue,e);
-      },
+      ~f_exp=
+        (continue, e) => {
+          record(e.annotation);
+          visit(continue, e);
+        },
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
       ~f_typ=TypWalk.once_in_term(f),

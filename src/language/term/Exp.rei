@@ -120,4 +120,4 @@ let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
 let each_tag: (IdTagged.IdTag.t => unit, t) => unit;
 /* For read-only map_term visitors. In place of continue(e), call
    visit(continue, e). Call finish() after walking the root. */
-let pending_lines: unit => (((t => t, t) => t), unit => unit);
+let pending_lines: unit => ((t => t, t) => t, unit => unit);

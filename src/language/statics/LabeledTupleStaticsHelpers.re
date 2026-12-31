@@ -311,6 +311,15 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Module(_) => []
   };
 
+/* A program has one value position per line. Keep the search through
+   those positions in tail position, branching only at an if or case. */
+let rec exists_in_value_positions = (~f, e) =>
+  switch (value_positions(e)) {
+  | [body] => f(body) || exists_in_value_positions(~f, body)
+  | branches =>
+    List.exists(branches, ~f=b => f(b) || exists_in_value_positions(~f, b))
+  };
+
 /* The entries of a tuple literal */
 let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   switch (e.term) {
@@ -511,9 +520,10 @@ let type_of_unlabeled =
 
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
-let rec gives_labeled_literal = (e: Exp.t): bool =>
-  Option.is_some(labeled_literal(e))
-  || List.exists(value_positions(e), ~f=gives_labeled_literal);
+let gives_labeled_literal = (e: Exp.t): bool => {
+  let literal = e => Option.is_some(labeled_literal(e));
+  literal(e) || exists_in_value_positions(~f=literal, e);
+};
 
 /* The labels that are missing around a literal with these entries for it to be
    of type `ana`, outermost first, and the type expected within them: `c` and `d`
