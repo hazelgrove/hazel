@@ -8866,13 +8866,82 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
+/* End comes after the whole rendering, including wrappers. */
+let check_printed_end = (~projector_to_segment=?, z) => {
+  let text = Printer.of_zipper(~projector_to_segment?, z);
+  check(
+    string,
+    "caret after rendered text",
+    text ++ caret_char,
+    Printer.of_zipper(~projector_to_segment?, ~caret=caret_char, z),
+  );
+};
+
 let fold_tests = [
+  test_case(
+    "End after a renderer returns another fold",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1 + §2¦"),
+          [fold, Select(All), fold, Move(End)],
+        );
+      check_printed_end(
+        ~projector_to_segment=pr => Piece.unparenthesize(pr.syntax),
+        z,
+      );
+    },
+  ),
+  test_case(
+    "End after a probe and a fold",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1¦ + 2"),
+          [Probe(ToggleManual), Move(End), fold, Move(End)],
+        );
+      check_printed_end(z);
+    },
+  ),
+  test_case(
+    "Selection inside a token after a probe",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1¦ + 234"),
+          [Probe(ToggleManual), Move(End)] @ mv_l(1) @ sel_l(1),
+        );
+      check(string, "inside", "^^probe(1) + 2¦3§4", printer(z));
+    },
+  ),
   test_case(
     "Print the caret and selection around a fold",
     `Quick,
     () => {
       let z = perform(parse_zipper("1 + §2¦"), [fold, Move(End)]);
-      check(bool, "folded", true, has_fold(z));
+      check(
+        string,
+        "anchor only",
+        "1 + ^^fold(2)§",
+        Printer.of_zipper(
+          ~selection_anchor=selection_char,
+          perform(z, sel_l(1)),
+        ),
+      );
+      check(
+        string,
+        "both boundaries of an empty rendering",
+        "1 + ¦§",
+        Printer.of_zipper(
+          ~caret=caret_char,
+          ~selection_anchor=selection_char,
+          ~projector_to_segment=_ => [],
+          perform(z, sel_l(1)),
+        ),
+      );
       check(string, "after", "1 + ^^fold(2)¦", printer(z));
       check(
         string,

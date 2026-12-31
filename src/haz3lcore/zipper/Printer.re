@@ -97,6 +97,52 @@ let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
   };
 };
 
+/* A marker between pieces is itself printable secondary text. Put it
+   outside the selected pieces before any probe or projector renders them.
+   Only a marker inside a token needs a measured point. */
+let mark_boundaries = (caret, anchor, z: Zipper.t) => {
+  let z = Zipper.clear_unparsed_buffer(z);
+  let sel = z.selection;
+  let order = (a, b) =>
+    switch (sel.focus) {
+    | Left => (a, b)
+    | Right => (b, a)
+    };
+  let marker = (text, offset) =>
+    switch (text, offset) {
+    | (Some(s), None) => ([Piece.mk_secondary(Id.mk(), s)], None)
+    | _ => ([], text)
+    };
+  let (l, r) = Zipper.char_selection_offsets(z);
+  let (focus, other) = order(l, r);
+  let (focus, caret) = marker(caret, focus);
+  let (other, anchor) =
+    Selection.is_empty(sel) ? ([], None) : marker(anchor, other);
+  let (left, right) = order(focus, other);
+  let marked =
+    Zipper.replace_selection(sel.focus, left @ sel.content @ right, z);
+  (Zipper.unselect_and_zip(marked), caret, anchor);
+};
+
+/* Inner positions use the original token ids. Expand wrappers once,
+   including projectors returned directly by the renderer. */
+let rec render = (projector_to_segment, remaining, seg) => {
+  let (remaining, seg) = Triggers.refractor_seg_to_seg(remaining, seg);
+  List.concat_map(seg, ~f=(piece: Piece.t) =>
+    switch (piece) {
+    | Projector(pr) =>
+      render(projector_to_segment, remaining, projector_to_segment(pr))
+    | Tile(t) => [
+        Piece.Tile(
+          Tile.map_children(render(projector_to_segment, remaining), t),
+        ),
+      ]
+    | Grout(_)
+    | Secondary(_) => [piece]
+    }
+  );
+};
+
 /* Use this to pretty-print zippers. See above comments on holes */
 let of_zipper =
     (
@@ -108,46 +154,41 @@ let of_zipper =
       z: Zipper.t,
     )
     : string => {
-  /* The caret and anchor look up their neighbours by id. Expand projectors
-     in the zipper itself so both points refer to the pieces we print. */
-  let z =
+  let refractors = z.refractors.manuals;
+  let (segment, caret, selection_anchor) =
     switch (caret, selection_anchor) {
-    | (None, None) => z
-    | _ =>
-      ZipperBase.MapPiece.go(
-        fun
-        | Projector(pr) => projector_to_segment(pr)
-        | p => [p],
-        z,
+    | (None, None) => (
+        Zipper.unselect_and_zip(~erase_buffer=true, z),
+        None,
+        None,
       )
+    | _ => mark_boundaries(caret, selection_anchor, z)
     };
-  let segment = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let measured =
-    lazy(
+  switch (caret, selection_anchor) {
+  | (None, None) =>
+    of_segment(
+      ~holes?,
+      ~concave_holes?,
+      ~projector_to_segment,
+      ~refractors,
+      segment,
+    )
+  | _ =>
+    let segment = render(projector_to_segment, refractors, segment);
+    let measured =
       Measured.of_segment(
         segment,
         ProjectorCore.Shape.Map.empty,
         Id.Map.empty,
-      )
-    );
-  let caret =
-    Option.map(
-      ~f=char => (char, Zipper.Caret.point(Lazy.force(measured), z)),
-      caret,
-    );
-  let selection_anchor =
-    Option.bind(selection_anchor, ~f=char =>
-      Zipper.selection_anchor_point(Lazy.force(measured), z)
-      |> Option.map(~f=pt => (char, pt))
-    );
-
-  of_segment(
-    ~holes?,
-    ~concave_holes?,
-    ~projector_to_segment,
-    ~refractors=z.refractors.manuals,
-    ~caret,
-    ~selection_anchor,
-    segment,
-  );
+      );
+    let caret =
+      Option.map(caret, ~f=char => (char, Zipper.Caret.point(measured, z)));
+    let selection_anchor =
+      Option.bind(selection_anchor, ~f=char =>
+        Option.map(Zipper.selection_anchor_point(measured, z), ~f=pt =>
+          (char, pt)
+        )
+      );
+    of_segment(~holes?, ~concave_holes?, ~caret, ~selection_anchor, segment);
+  };
 };

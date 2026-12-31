@@ -3685,6 +3685,16 @@ let shrink_and_convert_group = {
           );
         },
       ),
+      test_case(
+        "A singleton type multi-hole cannot form a chain",
+        `Quick,
+        () => {
+          let item = Grammar.Typ(IdTagged.FreshGrammar.Typ.int());
+          check_raises("singleton", Failure("MultiHole not supported"), () =>
+            ignore(of_core(Typ.fresh(Unknown(Hole(MultiHole([item]))))))
+          );
+        },
+      ),
       /* Only a gap after an annotation has a spelling here. */
       test_case("An empty module multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
