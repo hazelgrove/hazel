@@ -241,19 +241,26 @@ let align_to_indicated_probe =
    retire calls that this edit removed. The term map includes folded syntax
    and is current even when statics and the worker are still catching up. */
 let after_edit = (~before, ~after, z: Zipper.t) => {
+  /* Cutting just the head of f(2) can leave the application ID on (2). */
+  let is_call = (terms: TermMap.t, id) =>
+    switch (Id.Map.find(terms, id)) {
+    | Some(Exp({ term: Ap(_) | TypAp(_) | DeferredAp(_), _ })) => true
+    | _ => false
+    };
   let removed =
     List.exists(~f=(frame: CallStack.frame) =>
-      Id.Map.mem(before, frame.id) && !Id.Map.mem(after, frame.id)
+      is_call(before, frame.id) && !is_call(after, frame.id)
     );
   let focus = z.refractors.sample_focus;
-  let lost_focus = removed(focus.call_stack);
-  let lost_pin = Option.exists(focus.pinned_stack, ~f=removed);
-  if (lost_focus || lost_pin) {
+  let z =
+    Option.exists(focus.pinned_stack, ~f=removed)
+      ? SampleFocusPerform.update_pinned_call(z, _ => None) : z;
+  if (removed(focus.call_stack)) {
     SampleFocusPerform.update(z, f =>
       {
-        ...lost_focus ? Sample.Focus.init : f,
-        pinned_stack: lost_pin ? None : f.pinned_stack,
-        pinned_span: lost_pin ? None : f.pinned_span,
+        ...Sample.Focus.init,
+        pinned_stack: f.pinned_stack,
+        pinned_span: f.pinned_span,
       }
     );
   } else {
