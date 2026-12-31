@@ -499,6 +499,9 @@ let stop_agentic_loop =
           ...
             Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
           awaiting_response: None,
+          /* A tool round keeps the request busy while its next send waits
+             for evaluation. Stop cancels that follow-up too. */
+          pending_dispatch_send: None,
           last_empty_retry_attempt: None,
           last_active_task_nudge_attempt: None,
           pending_ignore_main_reply_seq: Some(model.main_llm_seq),
