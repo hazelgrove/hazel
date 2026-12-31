@@ -27,8 +27,6 @@ import time
 # See docs/performance.md for the calibration.
 BLOCK_PCT = 1
 COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
-# These filters select disjoint benchmark families in hazel_bench.re.
-FAMILIES = ("let100", "let500", "rich", "type-name", "paste/list", "paste/tuple")
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an
@@ -115,14 +113,14 @@ def block_runs(js, scratch, side, timeout, eval_bench, families):
         yield family, data, failure
         programs = data.get("editor_programs", ["let100", "let500"])
         # Each worker needs its own filter and output file.
-        reserved = {"rich", "eval-bench", "paste-list", "paste-tuple"}
+        reserved = {"rich", "eval-bench", "type-name", "paste-list", "paste-tuple"}
         if (not isinstance(programs, list) or not programs
                 or not all(isinstance(p, str) and p and "/" not in p and "\0" not in p
                            for p in programs)
                 or len(set(programs) - reserved) != len(programs)):
             yield family, None, {"kind": "invalid", "last_line": "invalid editor program list"}
             return
-        families = (*programs, "paste/list", "paste/tuple")
+        families = (*programs, "type-name", "paste/list", "paste/tuple")
     if eval_bench:
         families = ("eval-bench", *families)
     # Like scaling/run.js, overlap independent counters only.

@@ -295,8 +295,8 @@ class BlockFailure(unittest.TestCase):
             self.assertEqual(pr.measure_blocks("a.js", "scratch", "base", 1)["status"], "ok")
             commands = [call.args[0] for call in run.call_args_list]
             self.assertCountEqual([cmd[cmd.index("--filter") + 1] for cmd in commands],
-                                  ["let100", "let500", "rich", "paste/list", "paste/tuple"])
-            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"], ["paste-list"]):
+                                  ["let100", "let500", "rich", "type-name", "paste/list", "paste/tuple"])
+            for names in ([], "oops", [None], ["x", "x"], ["eval-bench"], ["type-name"], ["paste-list"]):
                 data["editor_programs"] = names
                 self.assertEqual(pr.measure_blocks("a.js", "scratch", "head", 1)["status"], "failed")
 
