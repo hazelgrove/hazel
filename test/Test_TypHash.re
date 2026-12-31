@@ -260,37 +260,33 @@ let twin = (ty: Typ.t): Typ.t =>
 let consistent_directly = (x, y) =>
   Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
 
-let remembered_is_direct =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the remembered consistency answer is the direct one, both ways",
-      ~count=500,
-      QCheck.pair(
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-      ),
-      ((a, b)) => {
-        /* Closed, as a type reaching a runtime check always is: an open
-           signature is written syntax only. */
-        let ctx = Builtins.ctx_init(None);
-        let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
-        let (a, b) = (closed(a), closed(b));
-        let memo = Ascriptions.consistent_by_hash;
-        /* With an argument left out it is a type function, and no value is cast
-           to one. */
-        let is_function = Typ.somewhere(TypDeferral.is_deferral);
-        is_function(a)
-        || is_function(b)
-        || List.for_all(
-             ~f=
-               ((x, y)) =>
-                 Bool.equal(memo(x, y), consistent_directly(x, y)),
-             [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-           );
-      },
-    ),
+/* Cached consistency agrees with a direct check in either direction,
+   even when unknowns have a different provenance. */
+let remembered_is_direct = ((a, b)) => {
+  let ctx = Builtins.ctx_init(None);
+  let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
+  let (a, b) = (closed(a), closed(b));
+  List.for_all(
+    ~f=
+      ((x, y)) =>
+        Bool.equal(
+          Ascriptions.consistent_by_hash(x, y),
+          consistent_directly(x, y),
+        ),
+    [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
   );
+};
+
+let consistency_law = {
+  let ty = QCheck_Util.arb_typ(~minimal_idents=true, 5);
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "the remembered consistency answer is the direct one, both ways",
+    QCheck.pair(ty, ty),
+    remembered_is_direct,
+  );
+};
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
 let abs = p => t(TypAbs(p, variable("a")));
@@ -312,6 +308,45 @@ let family = arg => {
     ]);
   let head = t(Rec(binder("R"), t(TypAbs(binder("a"), body))));
   t(TypParamAp(head, arg));
+};
+
+/* A surviving type and a fresh copy must still share a key after the
+   name tables turn over, including at cast sites. */
+let same_after_release = steps => {
+  let site = Sig.fresh(EmptyHole);
+  let copy = () =>
+    arrow(
+      QCheck_Util.shared_typ(steps),
+      t(Sig(Closed(ClosedSig.of_items([site])))),
+    );
+  let live = copy();
+  let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
+  ignore(keys(live));
+  () => Poly.equal(keys(live), keys(copy()));
+};
+
+/* Share one release across a batch of types. */
+let release_law = {
+  let batch =
+    QCheck.list_size(
+      QCheck.Gen.pure(50),
+      QCheck_Util.arb_shared_typ(~steps=8),
+    );
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=20,
+    ~parts=1,
+    "live types and fresh copies agree after name release",
+    batch,
+    cases => {
+      let checks = List.map(cases, ~f=same_after_release);
+      for (i in 0 to TypHash.names_kept) {
+        ignore(TypHash.of_string("fill" ++ Int.to_string(i)));
+      };
+      TypHash.start_over();
+      TypHash.names_known() == 0 && List.for_all(checks, ~f=check => check());
+    },
+  );
 };
 
 let tests = (
@@ -503,12 +538,6 @@ let tests = (
       sum([("A", Some(ty_int())), ("B", None)]),
       sum([("A", None), ("B", None)]),
     ),
-    remembered_is_direct,
-    same(
-      "two copies of a type",
-      arrow(ty_int(), ty_bool()),
-      arrow(ty_int(), ty_bool()),
-    ),
     same(
       "a copy with every id replaced",
       prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
@@ -684,5 +713,6 @@ let tests = (
         );
       },
     ),
+    ...release_law @ consistency_law,
   ],
 );
