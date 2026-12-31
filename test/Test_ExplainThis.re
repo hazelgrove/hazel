@@ -2026,6 +2026,8 @@ let reference = src =>
              _,
            }) =>
            true
+         /* Only that exact source reference is under test. Binders and
+            all other pieces of the program are irrelevant. */
          | _ => false,
      );
 
