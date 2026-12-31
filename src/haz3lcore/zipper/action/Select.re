@@ -3,6 +3,23 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
+/* Starting a range inside a token, the first step takes that token into
+   the selection and keeps the starting offset. The unit of movement
+   determines how far the focus goes, never where the anchor was. */
+let start_inside = (d, z: t) => {
+  let anchor_caret = z.caret;
+  let z = Zipper.Caret.set(Outer, z);
+  let* z = d == Direction.Left ? Zipper.move(Right, z) : Some(z);
+  Zipper.grow_selection({
+    ...z,
+    selection: {
+      ...z.selection,
+      focus: d,
+      anchor_caret,
+    },
+  });
+};
+
 let local = (d: Direction.t, z: t): option(t) => {
   /* An inner anchor belongs to one token. Keep it separate when growing.
      After formatting, even a single piece can contain several delimiters. */
@@ -23,13 +40,8 @@ let local = (d: Direction.t, z: t): option(t) => {
        Moving first would collapse the range onto its anchor. */
     let z = Zipper.Caret.set(Outer, z);
     growing ? Some(z) : Zipper.select(d, z);
-  } else if (d == Left) {
-    z
-    |> Zipper.Caret.set(Outer)
-    |> Zipper.move(Right)
-    |> Option.bind(~f=Zipper.select(d));
   } else {
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+    start_inside(d, z);
   };
 };
 
@@ -128,50 +140,14 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
 
   switch (z.caret) {
   | Inner(n) when is_empty =>
-    /* Starting from inside a token: pop it into selection and set
-     * anchor_caret. max_idx must be read post-grow via focus_max_idx;
-     * Siblings.neighbor pre-grow returns the whole multi-shard tile
-     * (token_of=None, defaults to 0), which would force Outer here
-     * and over-select. */
+    let+ z = start_inside(d, z);
+    /* Read the length after the grow, which exposes the actual shard. */
     switch (d) {
-    | Right =>
-      let+ z =
-        Zipper.grow_selection({
-          ...z,
-          caret: Outer,
-        });
-      let z = {
-        ...z,
-        selection: {
-          ...z.selection,
-          anchor_caret: CaretBase.Inner(n),
-        },
-      };
-      let max_idx = focus_max_idx(z);
-      n < max_idx
-        ? Zipper.Caret.set(Inner(n + 1), z) : Zipper.Caret.set(Outer, z);
-    | Left =>
-      let+ z =
-        {
-          ...z,
-          caret: Outer,
-          selection: {
-            ...z.selection,
-            focus: Left,
-          },
-        }
-        |> Zipper.move(Right)
-        |> Option.bind(~f=z => Zipper.grow_selection(z));
-      let z = {
-        ...z,
-        selection: {
-          ...z.selection,
-          anchor_caret: CaretBase.Inner(n),
-        },
-      };
-      n > 0
-        ? Zipper.Caret.set(Inner(n - 1), z) : Zipper.Caret.set(Outer, z);
-    }
+    | Right when n < focus_max_idx(z) => Zipper.Caret.set(Inner(n + 1), z)
+    | Left when n > 0 => Zipper.Caret.set(Inner(n - 1), z)
+    | Left
+    | Right => z
+    };
 
   | Inner(n) =>
     /* Already have a selection; caret is inside the focus-side
@@ -235,28 +211,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     };
 
     if (at_crossover) {
-      let anchor_caret = z.selection.anchor_caret;
-      switch (anchor_caret) {
-      | CaretBase.Outer =>
-        let anchor_dir = Direction.toggle(z.selection.focus);
-        Some(
-          Zipper.Caret.set(
-            Outer,
-            Zipper.directional_unselect(anchor_dir, z),
-          ),
-        );
-      | CaretBase.Inner(an) =>
-        let locator =
-          Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
-        let z = Zipper.directional_unselect(Left, z);
-        Some(
-          Move.canonicalize_inner_unselect(
-            ~locator,
-            ~target_caret=Inner(an),
-            z,
-          ),
-        );
-      };
+      Some(Zipper.directional_unselect(d, z));
     } else {
       switch (d) {
       | Left when n > 0 => Some(Zipper.Caret.set(Inner(n - 1), z))
@@ -306,16 +261,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           | _ => false
           };
         if (crossover_at_edge) {
-          let locator =
-            Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
-          let z = Zipper.directional_unselect(Left, z);
-          Some(
-            Move.canonicalize_inner_unselect(
-              ~locator,
-              ~target_caret=Inner(entry_idx),
-              z,
-            ),
-          );
+          Some(Zipper.directional_unselect(d, z));
         } else {
           Some(enter_token_edge(d, max_idx, z));
         };
@@ -538,6 +484,10 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
     }
   );
 
+/* A click or term lookup identifies a piece. Its selection starts at
+   the edge even when the caret that identified it was inside. */
+let whole_piece = z => Zipper.select(Right, Zipper.Caret.set(Outer, z));
+
 /* Select the (inclusive) range between two shards */
 let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let pl = neighbors =>
@@ -553,7 +503,7 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let* z =
     pl(Zipper.generalized_neighbors(z))
       ? Some(z) : Zipper.do_until(Move.local(ByToken, Left), pl, z);
-  Zipper.do_until(local(Right), pr, z);
+  Zipper.do_until(whole_piece, pr, z);
 };
 
 /* Select a term by its id using term_data extremes, without
@@ -664,7 +614,7 @@ let containing_secondary_run = (z: t): option(t) => {
     | (Some(piece), _) => not_comment_or_space(piece)
     | (None, _) => true;
   let grow_right_until_not_comment_or_space =
-    Zipper.do_until(local(Right), not_comment_or_space_to_right);
+    Zipper.do_until(whole_piece, not_comment_or_space_to_right);
   let move_left_until_not_comment_or_space = z =>
     not_comment_or_space_to_left(Zipper.generalized_neighbors(z))
       ? Some(z)
@@ -699,25 +649,28 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
-    local(Right, z);
-  | (Some(_), _) => local(Right, z)
+    whole_piece(z);
+  | (Some(_), _) => whole_piece(z)
   | (None, _) => None
   };
 };
 
-/* See `select_as_parent` */
-let def_body_indicated =
-    (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
-  let* id = Indicated.index(z);
-  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
-  let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
-  switch (ci_parent) {
-  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
-    let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
-  | _ => None
+/* Escalation from the body must keep it selected. Both keyboard
+   selection and a click on a one-token body ask the same question. */
+let is_def_body = (id, parent_id, info_map) =>
+  switch (Language.Statics.Map.lookup_exp(parent_id, info_map)) {
+  | Some({
+      user_term:
+        {
+          term:
+            Let(_, _, body) | TyAlias(_, _, body) | ModuleExp(_, _, body),
+          _,
+        },
+      _,
+    }) =>
+    Id.equal(Language.IdTagged.rep_id(body), id)
+  | _ => false
   };
-};
 
 /* Rules aren't treated as terms in the syntax model, but we
  * do want to treat them as possible parents for selection */
@@ -765,19 +718,6 @@ let is_rule_tile =
   | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
-/* Check if from_id is the body of the definition at parent_id. */
-let is_def_body = (from_id, parent_id, info_map) =>
-  switch (Language.Statics.Map.lookup(parent_id, info_map)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-        _,
-      }),
-    ) =>
-    Language.IdTagged.rep_id(body) == from_id
-  | _ => false
-  };
-
 /* Select a term as a parent. In general we use
  * defs_exclude_bodies=true so definitions are treated as
  * pseudo-terms (header only). But if the indicated piece
@@ -788,7 +728,11 @@ let is_def_body = (from_id, parent_id, info_map) =>
  * or def terms. */
 let select_as_parent =
     (parent_id: Id.t, z: t, term_data: TermData.t, info_map) => {
-  let defs_exclude_bodies = Option.is_none(def_body_indicated(z, info_map));
+  let defs_exclude_bodies =
+    !
+      Option.exists(Indicated.index(z), ~f=id =>
+        is_def_body(id, parent_id, info_map)
+      );
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 
@@ -967,7 +911,7 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+let all = (z: t): t => z |> Move.unselect_at_focus |> Move.to_start |> to_end;
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

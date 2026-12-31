@@ -196,8 +196,7 @@ let payloads = (src, m) =>
       switch (MatchedTyp.arrow(ctx, syn_ty)) {
       | Some((payload, _)) =>
         let typ = Typ.normalize(ctx, payload);
-        if (Typ.has_unknown(typ)
-            || Typ.has_unknown(Typ.weak_head_normalize(ctx, payload))) {
+        if (Typ.has_unknown(typ) || Typ.has_unknown(Typ.head(ctx, payload))) {
           QCheck.Test.fail_reportf(
             "unknown payload at %s\n%s",
             Typ.pretty_print(payload),
@@ -349,7 +348,7 @@ let uses_argument = ((graph: E.t, index) as case) => {
   QuickAndSlow.reach(matters ? used : unused);
   let (ctx, ty) =
     Test_Statics_TypeLoops.annotation(arguments_program(case));
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  switch (Typ.head(ctx, ty).term) {
   | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h), Unlabeled(other)]) =>
     Typ.equal_up_to_aliases(ctx, a, other)
     && Typ.equal_up_to_aliases(ctx, other, a)

@@ -15,9 +15,12 @@ type t = {
      alias. Ill-kinded parts of [def], which are marked where they are
      written, are the unknown type. */
   meaning: Typ.alias_def,
-  /* The reduced and written operands that need the alias's own entries to determine its head,
-     as A in type A = (a=A.b).a. */
-  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
+  /* If it is not, it only leads back to itself, which is an error, and [def]
+     means `?` (Definition.is_contractive). */
+  is_contractive: bool,
+  /* The operands that need the alias's own entries to determine its head, as A in
+     type A = (a=A.b).a. */
+  needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
@@ -29,7 +32,7 @@ type t = {
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
 /* The name is abstract in ctx while its definition is checked. */
-let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
+let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list(list(Typ.t));
 
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
@@ -113,3 +116,9 @@ let annotation:
 let read:
   (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
   Typ.t;
+
+/* [read], in the syntax of types that have been read. A signature as written
+   cannot be in the answer, whatever [ty] is. */
+let part:
+  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
+  Part.t;
