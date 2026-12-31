@@ -66,8 +66,8 @@ let assistant_tab =
   tab_of(
     ~panel=HelpfulAssistant,
     ~cls=["assistant-button"],
-    ~icon=Icons.hazelnut_agent,
-    ~tooltip="Open Hazel Coding Agent",
+    ~icon=Icons.filbert,
+    ~tooltip="Open Filbert, Hazel’s coding agent",
     ~globals,
     ~state,
   );
