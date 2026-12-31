@@ -12,7 +12,7 @@ let exercise : DerivationExercise.spec =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              cd34f700-a3dc-4c19-9101-b183ef19a43e)(shape Convex)(spaces \
-             0))))))(ancestors())))(caret \
+             0)(written false))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -155,7 +155,7 @@ let exercise : DerivationExercise.spec =
              75687838-4b0e-43c7-845f-34843d88205d)(content(Whitespace\" \
              \"))))))))))((Grout((id \
              905fd5cf-e3b2-478f-95c6-aa2989721336)(shape Convex)(spaces \
-             0))))))(ancestors())))(caret \
+             0)(written false))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
