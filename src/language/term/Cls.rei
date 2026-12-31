@@ -9,5 +9,7 @@ type t =
   | Secondary(Secondary.cls)
   | Mod(Mod.cls)
   | Sig(Sig.cls)
-  | MPat(MPat.cls);
+  | MPat(MPat.cls)
+  | Label(Label.cls)
+  | Hyp(Hyp.cls);
 let elements_noun: t => string;

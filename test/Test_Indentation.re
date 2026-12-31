@@ -81,12 +81,10 @@ let indentation_tests = [
     check(
       testable(Fmt.string, String.equal),
       "flush repro 2",
-      /* NOTE vs artifact-grout: there the same gesture suggests 2
-         (level_of derives the let's def hole fresh, so the fresh
-         line reads as the def slot); this branch's stored-grout
-         channel has no hole here, so the suggestion is flat. Both
-         are NON-ADDITIVE, which is the pinned property. */
-      "let a =\nlet b =\nlet c =\nlet d =\n9",
+      /* The caret is before the hole of the last definition, as when its
+         `let` is typed, so the new line is the definition's. That it is
+         one level in and not four is the pinned property. */
+      "let a =\nlet b =\nlet c =\nlet d =\n  9",
       [Action.Paste("let a =\nlet b =\nlet c =\nlet d =")]
       @ string_to_ltr_actions("\n9")
       |> perform(Zipper.init())
@@ -278,8 +276,25 @@ Var("bro")))
   ),
   test_indent(
     ~name="Case rules with and without linebreaks after `=>`",
-    ~init=
-      {|let length : [Int] -> Int =
+    ~init={|fun x ->
+case x
+| 0 => 1
+| _ =>
+2
+end|},
+    ~goal={|fun x ->
+  case x
+  | 0 => 1
+  | _ =>
+    2
+  end|},
+  ),
+  /* Typing the whole recursive function checks it after every character. */
+  slow(
+    test_indent(
+      ~name="Case rules in the definition of length",
+      ~init=
+        {|let length : [Int] -> Int =
 fun xs ->
 case xs
 | [] => 0
@@ -287,8 +302,8 @@ case xs
 1 + length(tl)
 end
 in 1|},
-    ~goal=
-      {|let length : [Int] -> Int =
+      ~goal=
+        {|let length : [Int] -> Int =
   fun xs ->
     case xs
     | [] => 0
@@ -296,6 +311,7 @@ in 1|},
       1 + length(tl)
     end
 in 1|},
+    ),
   ),
   /* Slow: it types 284 characters, each keystroke rebuilding the term and
      statics of the whole program with three cases open */
@@ -1261,7 +1277,9 @@ let deleted_opener_tests = [
       check(
         string,
         "no extra indent",
-        "let go =\n   x ->\n    x\nin\ngo(1)",
+        /* The flush x starts a new partition in the binding child.
+           The leftover arrow no longer indents it as a function body. */
+        "let go =\n   x ->\n  x\nin\ngo(1)",
         Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },

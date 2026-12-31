@@ -70,7 +70,7 @@ module M:
       | Impl(exp_t('a), exp_t('a))
       | Truth
       | Falsity
-      | NumLit(int)
+      | NumLit(Bigint.t)
       | Neg(exp_t('a))
       | BinOp(op_bin, exp_t('a), exp_t('a))
       | True
@@ -162,7 +162,7 @@ module M_Annotated: {
       | Impl(exp_t('a), exp_t('a))
       | Truth
       | Falsity
-      | NumLit(int)
+      | NumLit(Bigint.t)
       | Neg(exp_t('a))
       | BinOp(op_bin, exp_t('a), exp_t('a))
       | True
