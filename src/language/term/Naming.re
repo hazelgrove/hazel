@@ -789,6 +789,29 @@ let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   called(~definitions, new_scope(ctx), ty);
 };
 
+/* A signature already named for display, with its sibling references
+   opened by Typ.members_as_written. A manifest declaration supplies the
+   definition that subsequent rows can open. Abstract members and values
+   bind exactly as they do when the type is read. */
+let in_signature = (ctx, items, ~f) =>
+  List.folding_map(
+    items,
+    ~init=ctx,
+    ~f=(ctx, item: Sig.t) => {
+      let next =
+        switch (item.term) {
+        | SigType(tp, Some(definition)) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((name, head, _)) =>
+            Typ.bind_named(ctx, ~name, head, Singleton(definition))
+          | None => ctx
+          }
+        | _ => Typ.bind_sig_item(ctx, item)
+        };
+      (next, f(ctx, item));
+    },
+  );
+
 /* ctx for showing the definition of the alias [name] in it, which is not to be
    shown as that alias, and where the name can still mean the type itself. */
 let defining = (ctx: Ctx.t, name: TyVar.t): Ctx.t =>

@@ -51,7 +51,7 @@ let fragment = seg =>
 let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
   let print = t =>
     TypToSegment.named_to_segment(~already_paren, ~settings, t);
-  let child = (~already_paren=false, t) =>
+  let child = (~ctx=ctx, ~already_paren=false, t) =>
     make(~already_paren, ~settings, ~ctx, t);
   let inline = limit =>
     Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
@@ -61,11 +61,11 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
     group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
   let one = t => ("", child(t));
   let enclosed = t => ("", child(~already_paren=true, t));
-  let entry = (item: Sig.t) =>
+  let entry = (ctx, item: Sig.t) =>
     switch (Sig.typ_of_item(item)) {
     | Some(t) when !Sig.has_unknown_type(item) => (
         prefix(~settings, item),
-        child(t),
+        child(~ctx, t),
       )
     | _ => (
         "",
@@ -115,12 +115,13 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
   let node =
     switch (ty.term) {
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
-      parts(
+      group_by(
+        ~inline,
         ~opener="{",
         ~closer="}",
         ~separator=";",
         ~noun="member",
-        ~child=entry,
+        ~children=items => Naming.in_signature(ctx, items, ~f=entry),
         Sig.items(s),
       )
     | Prod([_, ...rest] as xs) =>
@@ -166,11 +167,19 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
           ~closer="",
           ~separator="",
           ~child=
-            t => ("", child(Naming.called_applied(ctx, Lazy.force(t)))),
+            t =>
+              (
+                "",
+                child(
+                  Naming.called_applied(ctx, Lazy.force(t))
+                  |> Typ.members_as_written,
+                ),
+              ),
           [def],
         );
       }
     };
-  already_paren ? node : from(ty, node);
+  already_paren ? node : from((ctx, ty), node);
 };
-let make = (~settings, ~ctx, ty) => make(~settings, ~ctx, ty);
+let make = (~settings, ~ctx, ty) =>
+  make(~settings, ~ctx, Typ.members_as_written(ty));
