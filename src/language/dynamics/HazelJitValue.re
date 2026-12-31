@@ -282,8 +282,10 @@ let rec of_js =
     | Some(Atom(SInt)) => G.Exp.sint(int_of_float(f))
     | Some(Atom(Nat)) => G.Exp.nat(whole(f))
     | Some(Atom(Int)) => G.Exp.big_int(whole(f))
-    /* Reconstructed handlers have no type metadata for captures.
-       Guessing Int for a whole Float changes how the handler evaluates. */
+    /* Only the numeric cases above have decoding rules. Any other type,
+       including a future one, supplies no evidence to distinguish a whole
+       Float from an Int. Reject ambiguous writes and captures until a
+       decoder exists. Ordinary models retain the untyped number rule. */
     | _ when foreign && Float.is_integer(f) =>
       unsupported("foreign number needs its Hazel type")
     | _ when !List.is_empty(seen) && Float.is_integer(f) =>
