@@ -1944,16 +1944,62 @@ let labeled_entry_docs = () => {
     singleton_ap(~indicate=_ => None),
   );
 };
-let expand_arrow_fits_one_column = () => {
-  let font_metrics: Web.FontMetrics.t = {
-    row_height: 20.,
-    col_width: 9.,
+
+/* Read the actual expander under the let pattern at the current font size. */
+let arrow_style = (col_width, row_height) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let exp = AtOnce.exp("let x = 1 in x");
+  let cursor = Some(Id.Map.find_exn(statics(exp), Exp.rep_id(exp)));
+  let live = {
+    ...globals.live,
+    font_metrics: {
+      col_width,
+      row_height,
+    },
   };
-  Alcotest.(check(string))(
-    "arrow base is exactly one column wide",
-    "position: absolute; top: 20.000000px; border-left-width: 4.500000px; border-right-width: 4.500000px; border-top-width: 4.500000px;",
-    ET.expand_arrow_style(font_metrics),
-  );
+  let sidebar =
+    ET.view(
+      ~globals={
+        ...globals,
+        live,
+      },
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=docs,
+      {
+        cursor,
+        deduction: None,
+        indicated: None,
+      },
+    );
+  switch (
+    sidebar
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".expandable-target .arrow")
+  ) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find_exn(attributes, "style", ~equal=String.equal)
+  | Text(_)
+  | Widget => Alcotest.fail("expected the expand arrow")
+  };
+};
+
+let expand_arrow_fits_one_column = () => {
+  let check = (width, height, half) => {
+    let style = arrow_style(width, height);
+    let has = declaration =>
+      Alcotest.(check(bool))(
+        declaration ++ " in " ++ style,
+        true,
+        String.is_substring(style, ~substring=declaration),
+      );
+    has("border-style: solid solid none;");
+    has(Printf.sprintf("top: %fpx;", height));
+    List.iter(["left", "right", "top"], ~f=side =>
+      has(Printf.sprintf("border-%s-width: %fpx;", side, half))
+    );
+  };
+  check(9., 20., 4.5);
+  check(12., 24., 6.);
 };
 
 /* An explanation spells a float as the editor does, so a small one isn't

@@ -17,7 +17,6 @@ let mk_explanation:
     ExplainThisModel.t
   ) =>
   (Util.WebUtil.Node.t, ColorSteps.t);
-let expand_arrow_style: FontMetrics.t => string;
 type doc = {
   group: ExplainThisForm.group,
   form: ExplainThisForm.form,

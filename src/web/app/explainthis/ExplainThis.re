@@ -330,7 +330,7 @@ let below_pattern_pos = (font_metrics: FontMetrics.t): string =>
 let expand_arrow_style = (font_metrics: FontMetrics.t): string => {
   let half = font_metrics.col_width /. 2.;
   sprintf(
-    "%s border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
+    "%s border-style: solid solid none; border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
     below_pattern_pos(font_metrics),
     half,
     half,
