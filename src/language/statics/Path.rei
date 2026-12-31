@@ -1,7 +1,7 @@
 /* RULES (the page, §5). Which thing an expression is, `σ@P`, found from what is
    known of its parts and never from its text:
 
-     x : σ/x      a literal n : Int@n      (Σ@P).m : …@P.m
+     x : σ/x      a literal n : Int@n      (Σ@P).m : …@P.m      ((…, l=σ, …)@P).l : σ/P.l
      e : (ρ → τ)@P and e′ : σ@Q  ⟹  e(e′) : τ/P(Q)
      e : (∀ā.τ)@P  ⟹  e@<σ̄> : τ[σ̄/ā]/P@<σ̄>
      e : ρ@P, S without an abstract type  ⟹  (e : S) : S@P
@@ -13,6 +13,7 @@
 let of_var: Ctx.var_entry => Known.t;
 let of_literal: Atom.t => Known.t;
 let member: (Known.t, string) => Known.t;
+let entry: (Ctx.t, Typ.t, Known.t, int) => Known.t;
 let call: (Ctx.t, Known.t, Known.t) => Known.t;
 let instantiate: (Ctx.t, Known.t, Typ.t) => Known.t;
 let ascribed: (Ctx.t, Typ.t, Known.t) => Known.t;

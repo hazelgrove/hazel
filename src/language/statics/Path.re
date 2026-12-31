@@ -90,6 +90,30 @@ let element_in = (ctx, ty) =>
   | _ => None
   };
 
+/* RULE (the page, §5). An entry with a label is one thing of a thing at P, as a member
+   is: it has the path `P.l`, or that of what it is known to be. One by its position has
+   none, and nor has an entry of a tuple that has no path. [ty]: the tuple's. */
+let entry = (ctx, ty, k: Known.t, i): Known.t => {
+  let it = Known.entry(k, i);
+  switch (k.at, it.at) {
+  | (Some(this), None) =>
+    let label =
+      switch (Typ.term_of(Typ.head(ctx, ty))) {
+      | Prod(entries) =>
+        Option.bind(List.nth(entries, i), ~f=TupleEntry.known_label_name)
+      /* Only tuples have entries. */
+      | _ => None
+      };
+    {
+      ...it,
+      at:
+        Option.map(label, ~f=l => Typ.project(~last=ModuleStep, this, [l])),
+    };
+  | (None, _)
+  | (_, Some(_)) => it
+  };
+};
+
 /* What is known of the parts of a thing of type [ty] that are a [This] of their own,
    in the form that [parts] has: [f] of the type of each, in its scope, and of how to
    find it in what is known of such a thing. */
@@ -111,7 +135,7 @@ let own_parts =
     switch (entries_of(ctx, ty)) {
     | Some(tys) =>
       Known.entries(
-        List.mapi(tys, ~f=(i, ty) => f(ctx, ty, Known.entry(_, i))),
+        List.mapi(tys, ~f=(i, typ) => f(ctx, typ, entry(ctx, ty, _, i))),
       )
     | None => Known.nothing
     }
@@ -551,7 +575,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
           [List.rev(way), ...places_in(way, k)];
         },
       )
-    /* No path leads to a part of these. */
+    /* Only a module has a name for itself, by which its types speak of its members. */
     | Nothing
     | Entries(_)
     | Result(_)
