@@ -27,6 +27,7 @@ let rescan: t => t;
 let clear_buffer: t => t;
 let clear_unparsed_buffer: t => t;
 let destroy_selection: t => t;
+let visible_anchor: Selection.t => CaretBase.t;
 let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
 let place: (t, ~root: Sort.t) => Form.Expansion.place;
@@ -108,5 +109,6 @@ let do_towards_point:
     t
   ) =>
   option(t);
+let drag_anchor_point: (Measured.t, t) => Util.Point.t;
 let selection_anchor_point: (Measured.t, t) => option(Util.Point.t);
 let set_buffer: (t, ~mode: Selection.buffer, ~content: Segment.t) => t;

@@ -23,7 +23,7 @@ let start_inside = (d, z: t) => {
 let local = (d: Direction.t, z: t): option(t) => {
   /* An inner anchor belongs to one token. Keep it separate when growing.
      After formatting, even a single piece can contain several delimiters. */
-  let inner = !z.selection.smart_rounded && z.selection.anchor_caret != Outer;
+  let inner = Zipper.visible_anchor(z.selection) != Outer;
   let growing = d == z.selection.focus;
   let one_token =
     fun
@@ -31,7 +31,12 @@ let local = (d: Direction.t, z: t): option(t) => {
     | []
     | [_, _, ..._] => false;
   if (inner && !growing && one_token(z.selection.content)) {
-    Some(Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer));
+    /* Cross the fixed anchor to the opposite edge of its token. */
+    Some({
+      ...z,
+      caret: Outer,
+      selection: Selection.toggle_focus(z.selection),
+    });
   } else if (z.caret == Outer) {
     inner && growing ? Zipper.grow_selection_raw(z) : Zipper.select(d, z);
   } else if (!Selection.is_empty(z.selection)) {
@@ -242,6 +247,22 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           selection,
         },
       );
+    | Some(Tile({ shards: [_, _, ..._], _ })) =>
+      /* Select All can reassemble several delimiters. Expose the one
+         under the focus before entering it, as grow_by_char does. */
+      let* (edge, rest) = Selection.pop(z.selection);
+      let content = Selection.push_raw(edge, rest).content;
+      let selection = {
+        ...z.selection,
+        content,
+      };
+      shrink_by_char(
+        d,
+        {
+          ...z,
+          selection,
+        },
+      );
     | Some(p) =>
       switch (piece_max_idx(p)) {
       | None =>
@@ -343,20 +364,7 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
      * preserved from prior step. */
     let z = decompose_multi_shard_neighbor(d, z);
     Zipper.grow_selection_raw(z);
-  | (_, _, false) =>
-    /* Multi-piece shrinking: pop focus-side whole piece. If this pop
-     * brings us back to single-piece content, clear smart_rounded so
-     * the original (partial-token) anchor re-displays. */
-    let+ z' = Zipper.shrink_selection(z);
-    List.length(z'.selection.content) == 1
-      ? {
-        ...z',
-        selection: {
-          ...z'.selection,
-          smart_rounded: false,
-        },
-      }
-      : z';
+  | (_, _, false) => Zipper.shrink_selection(z)
   };
 };
 
@@ -894,7 +902,7 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  let anchor = z |> toggle_focus |> Zipper.Caret.point(measured);
+  let anchor = Zipper.drag_anchor_point(measured, z);
   let step =
     switch (chunkiness) {
     | ByChar => local_by_char

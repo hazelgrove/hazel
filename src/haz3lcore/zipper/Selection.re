@@ -132,28 +132,29 @@ let push_raw =
 };
 
 let pop = (sel: t): option((Piece.t, t)) => {
-  let reset_anchor = (content: Segment.t, sel: t): t =>
-    List.is_empty(content)
-      ? {
-        ...sel,
-        content,
-        anchor_caret: CaretBase.Outer,
-        smart_rounded: false,
-      }
-      : {
-        ...sel,
-        content,
-      };
+  /* Rounding ends on returning to the starting token, whatever the
+     unit of the last step. Only an empty range forgets the offset. */
+  let without = content => {
+    ...sel,
+    content,
+    anchor_caret: List.is_empty(content) ? CaretBase.Outer : sel.anchor_caret,
+    smart_rounded:
+      switch (content) {
+      | []
+      | [_] => false
+      | [_, _, ..._] => sel.smart_rounded
+      },
+  };
   switch (sel.focus, sel.content, ListUtil.split_last_opt(sel.content)) {
   | (_, [], _)
   | (_, _, None) => None
   | (Left, [p, ...content], _) =>
     let (p, rest) = Piece.pop_l(p);
     let content = rest @ content;
-    Some((p, reset_anchor(content, sel)));
+    Some((p, without(content)));
   | (Right, _, Some((content, p))) =>
     let (rest, p) = Piece.pop_r(p);
     let content = content @ rest;
-    Some((p, reset_anchor(content, sel)));
+    Some((p, without(content)));
   };
 };
