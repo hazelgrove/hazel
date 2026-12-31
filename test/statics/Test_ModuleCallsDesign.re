@@ -525,6 +525,13 @@ f@<{ type T; ? }>(1).v + 1|},
         int("7"),
       ),
       row(
+        "an annotated name for the argument in a type path",
+        make_ids
+        ++ "type Key = { let n : Int } in module A = { let n = 1 } in module B : Key = A in "
+        ++ "let m = make_id@<Key>(A) in let t : make_id@<Key>(B).T = m.of_int(7) in make_id@<Key>(A).show(t)",
+        int("7"),
+      ),
+      row(
         "two types",
         make_ids
         ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Int>(1) in\na.show(b.of_int(7))",

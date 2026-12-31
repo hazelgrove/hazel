@@ -1716,6 +1716,16 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         }),
       ),
       row(
+        "a stepper takes and returns the reader's hidden type",
+        a
+        ++ "type Reader(t) = { let read : t -> Int } in type Stepper(t) = { let next : t -> t } in "
+        ++ "module Read : Reader(A.T) = A in module Step : Stepper(A.T) = A in Read.read(Step.next(A.start))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
         "the parameter is still hidden",
         views ++ "Read.get(3)",
         Errors(["3: Expecting type Db.T but got inconsistent type Int"]),
