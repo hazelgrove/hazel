@@ -147,9 +147,63 @@ let conversions =
     },
   );
 
+/* Small integer operators agree with exact arithmetic. Named division and
+   power outside their domains leave the call in place. */
+let arithmetic = (kind, make, x, y) => {
+  let args = tuple([make(x), make(y)]);
+  let name = op => kind ++ "_" ++ op;
+  let gives = (op, z) => expect(name(op), args, make(z));
+  gives("plus", x + y);
+  gives("times", x * y);
+  if (!String.equal(kind, "nat")) {gives("minus", x - y);};
+  if (y == 0) {
+    stopped(name("divide"), args);
+  } else {
+    let q = int_of_float(Float.of_int(x) /. Float.of_int(y));
+    gives("divide", q);
+    if (!String.equal(kind, "int")) {gives("mod", x - q * y);};
+  };
+  if (y < 0) {
+    stopped(name("power"), args);
+  } else {
+    gives("power", List.fold(List.init(y, ~f=_ => x), ~init=1, ~f=( * )));
+  };
+};
+
+/* Each order test is determined by the sign of the difference. */
+let order = (kind, make, x, y) => {
+  let args = tuple([make(x), make(y)]);
+  let difference = x - y;
+  let gives = (op, b) => expect(kind ++ "_" ++ op, args, bool(b));
+  gives("lt", difference < 0);
+  gives("lte", difference <= 0);
+  gives("gt", difference > 0);
+  gives("gte", difference >= 0);
+};
+
+let small = QCheck.int_range(-6,6);
+let small_operations =
+  QuickAndSlow.law(
+    ~quick=5, ~count=80,
+    "Small powers, quotients, sums, differences, products and order agree with integer arithmetic",
+    QCheck.pair(small, small),
+    ((x, y)) => {
+      let numbers = (kind, make, x, y) => {
+        arithmetic(kind, make, x, y);
+        order(kind, make, x, y);
+      };
+      numbers("int", int, x, y);
+      numbers("sint", sint, x, y);
+      numbers("nat", n => nat(Bigint.of_int(n)), Int.abs(x), Int.abs(y));
+      order("float", n => float(Float.of_int(n)), x, y);
+      true;
+    },
+  );
+
 let tests = (
   "Builtins.Numbers",
   signed_arithmetic
+  @ small_operations
   @ conversions
   @ QuickAndSlow.law(~quick=20, ~count=200,
       "sint_of_float only converts in-range truncations", Test_Atom.any_float, small_integer)
