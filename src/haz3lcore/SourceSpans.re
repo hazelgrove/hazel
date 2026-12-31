@@ -1,0 +1,52 @@
+open Util;
+
+type t = Id.Map.t(Measured.measurement);
+let empty = Id.Map.empty;
+let find = (id, spans) => Id.Map.find(spans, id);
+
+/* The end of the last line, even when an earlier line was wider. */
+let advance = (point: Point.t, text: string): Point.t =>
+  switch (String.rsplit2(text, ~on='\n')) {
+  | None => {
+      ...point,
+      col: point.col + Token.columns(text),
+    }
+  | Some((before, line)) => {
+      row: point.row + StringUtil.num_linebreaks(before) + 1,
+      col: Token.columns(line),
+    }
+  };
+
+/* A tile spans its first through last shard. Recovery can see the same
+   inserted hole again on each key of a word, always at its first point. */
+let extend = (origin, last, token, previous) =>
+  switch (previous) {
+  | None =>
+    Some(
+      Measured.{
+        origin,
+        last,
+      },
+    )
+  | Some(_) when String.is_empty(token) => previous
+  | Some(span) =>
+    Some({
+      ...span,
+      last,
+    })
+  };
+
+/* Each attempt starts at the beginning, including retries with a trailing
+   hole and the switch to recovery. */
+let start = (spans: ref(t)) => {
+  spans := empty;
+  let point = ref(Point.zero);
+  (~gap="", ~id=?, token) => {
+    let origin = advance(point^, gap);
+    let last = advance(origin, token);
+    point := last;
+    Option.iter(id, ~f=id =>
+      spans := Id.Map.change(spans^, id, ~f=extend(origin, last, token))
+    );
+  };
+};

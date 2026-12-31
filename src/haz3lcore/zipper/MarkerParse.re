@@ -93,19 +93,14 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t => {
   List.map(seg, ~f=Base.map_piece(~f_piece=replace));
 };
 
-/* Keep the reading before marker replacement for file positions.
-   Here every Grout is unwritten and every marker is still a tile. */
-let of_text_with_source = (~implicit_hole=default_implicit_hole, ~root, text) =>
-  Parser.to_zipper(~loading=true, ~root, text)
-  |> Option.map(~f=z => {
-       let source = Zipper.zip(z);
-       let loaded =
-         source
-         |> replace_markers(~implicit_hole)
-         |> Zipper.unzip
-         |> ZipperBase.update_refractors(_, _ => z.refractors);
-       (source, loaded);
-     });
+let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
+  Zipper.zip(z)
+  |> replace_markers(~implicit_hole)
+  |> Zipper.unzip
+  |> ZipperBase.update_refractors(_, _ => z.refractors);
 
-let of_text = (~implicit_hole=?, ~root, text) =>
-  of_text_with_source(~implicit_hole?, ~root, text) |> Option.map(~f=snd);
+let of_text =
+    (~spans=?, ~implicit_hole=default_implicit_hole, ~root, text: string)
+    : option(Zipper.t) =>
+  Parser.to_zipper(~spans?, ~loading=true, ~root, text)
+  |> Option.map(~f=strip_implicit_holes(~implicit_hole));

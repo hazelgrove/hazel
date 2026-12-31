@@ -55,7 +55,7 @@ the unbound variable named in the diagnostic.
   > const lines = read("program").split("\n");
   > const errors = read("errors");
   > for (const name of read("program").match(/missing\d+/g)) {
-  >   const line = lines.findIndex(s => s.includes(name + ";") || s.includes(name + ")"));
+  >   const line = lines.findIndex(s => s.match(/missing\d+/)?.[0] === name);
   >   const col = lines[line].indexOf(name);
   >   const n = line + 1;
   >   const pad = " ".repeat(String(n).length);
@@ -71,6 +71,8 @@ the unbound variable named in the diagnostic.
   > for (const form of forms)
   >   for (const gap of [" ", "\n  ", "\n\n"])
   >     console.log("let a = " + form + " in" + gap + "missing" + n++ + ";");
+  > for (const form of ["X+^^probe(1+2)", "^^probe(1+2)*X", "^^probe(^^probe(X))"])
+  >   console.log(form.replace("X", "missing" + n++) + ";");
   > console.log("0");' >program
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
   [124]
@@ -97,8 +99,7 @@ A hole before a test leaves its first letter intact.
   $ grep '^FAIL' results
   FAIL [line 1]: test false end
 
-Restoring the gaps around a probe also keeps the missing operator's
-position. The error belongs between the operands, before the second one.
+The missing operator has a position before the second operand.
 
   $ printf '1 2; ^^probe(1)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
   [124]
@@ -107,7 +108,17 @@ position. The error belongs between the operands, before the second one.
   1 | 1 2; ^^probe(1)
     |   ^
 
-A missing last operand must not hide an earlier probe.
+An unfinished comment after a probe cannot move a missing operator inside it.
+
+  $ printf '^^probe(\n1 2)#' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:3
+  2 | 1 2)#
+    |   ^
+
+A missing last operand must not hide an earlier probe or shift the text
+on its second line.
 
   $ printf '^^probe(x);' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
   [124]
@@ -115,6 +126,17 @@ A missing last operand must not hide an earlier probe.
     --> -:1:9
   1 | ^^probe(x);
     |         ^
+
+  $ printf '^^probe(\nx);' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:1
+  2 | x);
+    | ^
+  $ printf '^^probe(\ntest false end);' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test - >results 2>errors
+  [124]
+  $ grep '^FAIL' results
+  FAIL [line 2]: test false end
 
 The opening parenthesis and the newline can be on either side of each
 other. The caret belongs under x in both files.

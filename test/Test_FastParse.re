@@ -222,6 +222,75 @@ let reads_what_is_written =
     },
   );
 
+/* A probe can have another probe on the same term. Vary the gaps inside
+   each pair of parentheses and leave the following expression unfinished
+   in some programs. */
+let probed_tests = {
+  open QCheck.Gen;
+  let gen = {
+    let* depth = int_range(1, 3);
+    let* prefix = oneof_list(["", "#日本#"]);
+    let* choices = array_size(pure(2 * depth + 2), int_bound(5));
+    let+ suffix = oneof_list(["", ";", ";0"]);
+    let text =
+      String.concat(List.init(depth, ~f=_ => "^^probe( "))
+      ++ "test false end"
+      ++ String.concat(List.init(depth, ~f=_ => " )"));
+    prefix ++ QCheck_Util.fuzz_whitespace(choices, text) ++ suffix;
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+/* The span of a probed test starts at its 'test' and ends just after its 'end'. */
+let test_span_is_written = (text, spans, z) => {
+  let point = n => {
+    let lines = String.split(String.prefix(text, n), ~on='\n');
+    Util.Point.mk(
+      ~row=List.length(lines) - 1,
+      ~col=Util.Unicode.Width.columns_of_string(List.last_exn(lines)),
+    );
+  };
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let term =
+    switch (term.term) {
+    | Seq(test, _) => test
+    | _ => term
+    };
+  let id = Language.Exp.rep_id(term);
+  let origin = point(String.substr_index_exn(text, ~pattern="test"));
+  let last = point(String.substr_index_exn(text, ~pattern="end") + 3);
+  switch (term.term) {
+  | Test(_) =>
+    SourceSpans.find(id, spans)
+    == Some(
+         Measured.{
+           origin,
+           last,
+         },
+       )
+  /* Probes are metadata. The first expression must still be the test. */
+  | _ => false
+  };
+};
+
+let written_spans =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "a test spans exactly its written text through nested probes",
+    probed_tests,
+    text => {
+      let spans = ref(SourceSpans.empty);
+      let (_, fast) =
+        PersistentZipper.fast_load(~spans, ~root=Exp, text)
+        |> Result.ok_or_failwith;
+      let first = test_span_is_written(text, spans^, fast);
+      let slow =
+        MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
+      first && test_span_is_written(text, spans^, slow);
+    },
+  );
+
 let tests = (
   "FastParse",
   [
@@ -676,6 +745,34 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "a missing operator has zero width after the written spaces",
+      `Quick,
+      () => {
+        let spans = ref(SourceSpans.empty);
+        let z =
+          MarkerParse.of_text(~spans, ~root=Exp, "^^probe(\n1    22)#")
+          |> Option.value_exn;
+        switch (Segment.holes(Zipper.zip(z))) {
+        | [hole] =>
+          let point = Util.Point.mk(~row=1, ~col=5);
+          check(
+            bool,
+            "insertion point before 22",
+            true,
+            SourceSpans.find(hole.id, spans^)
+            == Some(
+                 Measured.{
+                   origin: point,
+                   last: point,
+                 },
+               ),
+          );
+        | _ => fail("expected one missing operator")
+        };
+      },
+    ),
   ]
-  @ reads_what_is_written,
+  @ reads_what_is_written
+  @ written_spans,
 );

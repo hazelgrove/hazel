@@ -15,8 +15,10 @@ let read_input = path => {
    (PersistentZipper.parse_text); the difference is failure policy —
    a CLI caller wants a reported error (None → failwith below), where
    persistence loads an empty buffer rather than brick boot. */
-let parse_to_zipper = (s: string): option(Haz3lcore.Zipper.t) =>
-  Haz3lcore.(PersistentZipper.parse_text(~source="cli", ~root=Exp, s));
+let parse_to_zipper = (~spans=?, s: string): option(Haz3lcore.Zipper.t) =>
+  Haz3lcore.(
+    PersistentZipper.parse_text(~spans?, ~source="cli", ~root=Exp, s)
+  );
 
 let parse_program = (s: string) =>
   switch (parse_to_zipper(s)) {
@@ -66,12 +68,14 @@ let format_hazel = (implicit_hole: string, width, path) => {
   };
 };
 
-let parse_with_positions = source =>
-  Haz3lcore.PersistentZipper.parse_text_with_positions(
-    ~source="cli",
-    ~root=Exp,
-    source,
-  );
+let parse_with_positions = source => {
+  open Haz3lcore;
+  let spans = ref(SourceSpans.empty);
+  parse_to_zipper(~spans, source)
+  |> Option.map(~f=z =>
+       (MakeTerm.from_zip_for_sem(z, ~root=Exp).term, spans^)
+     );
+};
 
 let analyze_hazel =
     (show_warnings: bool, path: string)
@@ -80,15 +84,13 @@ let analyze_hazel =
         | `Ok(unit)
       ] => {
   let program = read_input(path);
-  /* Parse to zipper to preserve structure for measurement */
   switch (parse_with_positions(program)) {
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
-  | Some((zipper, measured)) =>
+  | Some((term, spans)) =>
     open Language;
     open Util;
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
 
     /* Run static analysis */
     let (static_map, _) =
@@ -114,7 +116,7 @@ let analyze_hazel =
           ~source=program,
           ~path,
           ~info_map=static_map,
-          measured,
+          spans,
         ),
       );
 
@@ -125,7 +127,7 @@ let analyze_hazel =
               ~source=program,
               ~path,
               ~info_map=static_map,
-              measured,
+              spans,
             ),
           )
         : [];
@@ -207,7 +209,7 @@ let extract_source_text =
 let format_test_result =
     (
       ~source: string,
-      ~measured: Haz3lcore.Measured.t,
+      ~spans: Haz3lcore.SourceSpans.t,
       ~verbose: bool,
       id: Util.Id.t,
       reports: list(Language.TestMap.instance_report),
@@ -232,7 +234,7 @@ let format_test_result =
       | Indet => "INDET"
       };
 
-    let position = Haz3lcore.Measured.find_opt_by_id(id, measured);
+    let position = Haz3lcore.SourceSpans.find(id, spans);
     let location =
       switch (position) {
       | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
@@ -267,9 +269,8 @@ let test_hazel =
   | None =>
     prerr_endline("Failed to parse program");
     `Error((false, "Parse error"));
-  | Some((zipper, measured)) =>
+  | Some((term, spans)) =>
     open Language;
-    let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
 
     /* Evaluate and get test results */
     let (_, test_results) = Run.evaluate_with_tests(term);
@@ -287,7 +288,7 @@ let test_hazel =
           ((id, reports)) =>
             format_test_result(
               ~source=program,
-              ~measured,
+              ~spans,
               ~verbose,
               id,
               reports,

@@ -108,10 +108,11 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
 /* The segment before and the zipper after load-time molding. */
-let fast_load = (~root, text) =>
+let fast_load = (~spans=?, ~root, text) =>
   FastParse.parsed_of_text(
     ~materialize=Triggers.invoked_projector,
     ~loading=true,
+    ~spans?,
     ~collect_refractors=true,
     ~root,
     text,
@@ -143,47 +144,20 @@ let fast_load = (~root, text) =>
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
-let parse_with_recovery = (~source, ~root, text) => {
+let parse_text =
+    (~spans=?, ~source: string, ~root, text: string): option(Zipper.t) => {
   let text = StringUtil.strip_final_newline(text);
-  switch (fast_load(~root, text)) {
-  | Ok((_, z)) => Some((None, z))
+  switch (fast_load(~spans?, ~root, text)) {
+  | Ok((_, z)) => Some(z)
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
     prerr_endline(slow_parse_note(~source, ~why, text));
-    switch (MarkerParse.of_text_with_source(~root, text)) {
+    switch (MarkerParse.of_text(~spans?, ~root, text)) {
     | None => None
-    | Some((raw, z)) => Some((Some(raw), Zipper.caret_to_start(z)))
+    | Some(z) => Some(Zipper.caret_to_start(z))
     };
   };
-};
-
-let parse_text = (~source, ~root, text) =>
-  parse_with_recovery(~source, ~root, text) |> Option.map(~f=snd);
-
-/* Measure invocations as written. The fast reader needs its loaded
-   segment so that a missing final operand does not prevent a probe
-   from finding its target. During recovery only the reading before
-   marker replacement distinguishes inserted holes from written ones. */
-let parse_text_with_positions = (~source, ~root, text) => {
-  open Util.OptUtil.Syntax;
-  let+ (recovered, z) = parse_with_recovery(~source, ~root, text);
-  let refractors = z.refractors.manuals;
-  let expanded =
-    switch (recovered) {
-    | None =>
-      Zipper.unselect_and_zip(~erase_buffer=true, z)
-      |> Printer.invocations(~refractors)
-    | Some(raw) =>
-      Printer.invocations(~unwritten_grout=true, ~refractors, raw)
-    };
-  let segment =
-    List.is_empty(refractors)
-      ? expanded : FastParse.with_source_gaps(text, expanded);
-  (
-    z,
-    Measured.of_segment(segment, ProjectorCore.Shape.Map.empty, Id.Map.empty),
-  );
 };
 
 /* Persistence never hard-fails: boot has no error channel, and one

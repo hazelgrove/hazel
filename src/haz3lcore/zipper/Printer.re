@@ -1,32 +1,14 @@
 open Util;
 open Poly;
 
-let expand_piece = (~unwritten_grout, p: Piece.t): Segment.t =>
-  switch (p) {
-  | Grout(g) when unwritten_grout =>
-    /* The spaces were typed, the hole was not. Keep its ID at the
-       insertion point even when there are no spaces. */
-    List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
-    @ [Piece.mk_secondary(g.id, "")]
+let remove_projector: Piece.t => Segment.t =
+  fun
   | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x]
-  };
+  | x => [x];
 
-/* Restore the invocation text with the original term IDs. As in
-   Base.segment_to_string, restore manual triggers before descending
-   into children. Each pin wraps its target only once. */
-let invocations = (~unwritten_grout=false, ~refractors=[], segment: Segment.t) => {
-  let pending = ref(refractors);
+let measured_no_projectors = (segment: Segment.t) =>
   segment
-  |> Segment.map_deep(seg => {
-       let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
-       pending := rest;
-       List.concat_map(seg, ~f=expand_piece(~unwritten_grout));
-     });
-};
-
-let measured_no_projectors = segment =>
-  invocations(segment)
+  |> ZipperBase.MapPiece.of_segment(remove_projector)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
