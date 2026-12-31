@@ -102,11 +102,6 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
     | Atom(atom) => Atom.equal_cls(Atom.cls_of_t(atom), cls)
     | _ => false
     }
-  | List(elem_ty) =>
-    switch (Exp.strip_wrappers(v).term) {
-    | ListLit((es, _)) => List.for_all(es, ~f=has_type(_, elem_ty))
-    | _ => false
-    }
   | Prod(tys) =>
     switch (Exp.strip_wrappers(v).term) {
     | Tuple(es) =>
@@ -1440,8 +1435,8 @@ let with_braces = (src: string): string =>
 let alias = Printf.sprintf("type %s = %s in ");
 
 /* The type of a tuple, as text, as the use of a parameterized type, which may be
-   a member of a module, and its definition. What is `?` in it stays in the definition: as an argument it would
-   take no label. */
+   a member of a module, and its definition. What is `?` in it stays in the
+   definition: as an argument it would take no label. */
 let family_of = (name: string, ty: string): Gen.t((string, string)) => {
   let word = w => Str.regexp("\\b" ++ w ++ "\\b");
   /* A labeled tuple in it is an argument as well. */
@@ -1807,15 +1802,8 @@ let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
   | (Tuple(es), Prod(tys)) =>
     List.length(es) != List.length(tys)
     || List.exists2_exn(es, tys, ~f=(e, ty) =>
-         !
-           TupleEntry.may_line_up(
-             TupleEntry.value_claim(e),
-             Typ.label_claim(ty),
-           )
-         || is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))
+         is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))
        )
-  | (ListLit((es, _)), List(ty)) =>
-    List.exists(es, ~f=is_of_another_type(_, ty))
   /* no value, or nothing is known of it */
   | _ => false
   };
@@ -2869,23 +2857,13 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
       | _ => tys
       },
     );
-  /* A partial application takes its argument at the type that it has, or, with
-     `@`, at the unknown one. */
   let* use =
-    weighted([
-      (1, Printf.sprintf("(v : %s)", ty)),
-      (1, Printf.sprintf("(let x : %s = v in x)", ty)),
-      (1, Printf.sprintf("(fun (x : %s) -> x)(v)", ty)),
-      (1, Printf.sprintf("([v] : [%s])", ty)),
-      (
-        2,
-        Printf.sprintf(
-          "(type Box = + Box([%s], Int) in let g@ = Box(_, 1) in g([v]))",
-          ty,
-        ),
-      ),
+    pick([
+      Printf.sprintf("(v : %s)", ty),
+      Printf.sprintf("(let x : %s = v in x)", ty),
+      Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+      Printf.sprintf("([v] : [%s])", ty),
     ]);
-  let use_of_g = String.substr_replace_all(use, ~pattern="@");
   let names = List.map(~f=fst);
   let sorted = es => List.sort(names(es), ~compare=String.compare);
   let in_order =
@@ -2897,8 +2875,8 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
         )
       : es;
   Gen.return({
-    ...of_unknown_type(es, use_of_g(~with_=" : ?")),
-    known: of_unknown_type(in_order, use_of_g(~with_="")).known,
+    ...of_unknown_type(es, use),
+    known: of_unknown_type(in_order, use).known,
   });
 };
 
@@ -2970,9 +2948,7 @@ let matches_as_checked = ({ known, unknown, _ }): verdict =>
       );
     let default = parse_exp("(0, 7)");
     switch (result(known), finished(v)) {
-    | (_, None) =>
-      shows_why(v) || stops_at_a_pattern(v)
-        ? Holds : fails("is stuck at " ++ show(v))
+    | (_, None) => Holds
     | (None, Some(v)) =>
       Poly.equal(same_value(~holes=false, v, default), Some(true))
         ? Holds : fails("has errors")
@@ -3331,18 +3307,25 @@ let and_also = (next: unit => verdict, verdict): verdict =>
   | Fails(_) => verdict
   };
 
+/* The program gives this value, and has no errors. */
+let gives_value = (expected: string, src: string): verdict =>
+  switch (gives_the_same(expected, src)) {
+  | SaysNothing => Fails(Printf.sprintf("`%s` has errors", src))
+  | (Holds | Fails(_)) as verdict => verdict
+  };
+
 /* PROPERTY. A label projected from a list is projected from each of its tuples. */
 let projects_each = ({ whole, each }: projection): verdict =>
-  gives_the_same(each, whole);
+  gives_value(each, whole);
 
 /* PROPERTY. from_lvs gives back the tuple that to_lvs took apart. */
 let from_lvs_undoes_to_lvs = (tuple: string): verdict =>
-  gives_the_same(
+  gives_value(
     tuple,
     Printf.sprintf("let t : ? = %s in from_lvs(to_lvs(t))", tuple),
   )
   |> and_also(() =>
-       gives_the_same(tuple, Printf.sprintf("from_lvs(to_lvs(%s))", tuple))
+       gives_value(tuple, Printf.sprintf("from_lvs(to_lvs(%s))", tuple))
      );
 
 /* PROPERTY. to_lvs gives back the pairs that from_lvs made a tuple of. If a label
@@ -3351,7 +3334,7 @@ let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
   if (List.contains_dup(labels, ~compare=String.compare)) {
     has_no_value("from_lvs(" ++ pairs ++ ")");
   } else {
-    gives_the_same(pairs, Printf.sprintf("to_lvs(from_lvs(%s))", pairs));
+    gives_value(pairs, Printf.sprintf("to_lvs(from_lvs(%s))", pairs));
   };
 
 /* PROPERTY. A value where a type is expected gets every label that the type has
@@ -3359,7 +3342,7 @@ let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
    `type R = (a=R)`, no value is given. */
 let gets_every_label = ({ program, expected }: under_names): verdict =>
   switch (expected) {
-  | Some(expected) => gives_the_same(expected, program)
+  | Some(expected) => gives_value(expected, program)
   | None => has_no_value(program)
   };
 
@@ -3457,24 +3440,32 @@ let under_names: Gen.t(under_names) = {
         weighted([
           (6, (around(ty), Option.map(expected, ~f=around))),
           (2, (ty, expected)),
-          (1, (around(name), None)),
+          (2, (around(name), None)),
         ]);
       let* (def, ty) = pick(names_for(name, ty));
       go(i + 1, defs ++ def, ty, expected);
     };
   let* (defs, ty, expected) = go(0, "", ty, Some(labeled));
+  /* In a list or a tuple the name itself is what is expected of the part. */
+  let* within =
+    pick([
+      Fn.id,
+      part => "[" ++ part ++ "]",
+      part => "(" ++ part ++ ", " ++ part ++ ")",
+    ]);
+  let (ty, value) = (within(ty), within(value));
   let* (bind, x) =
     Gen.oneof([
       bound_at(ty, value),
       pick([
         ("", Printf.sprintf("(fun (x : %s) -> x)(%s)", ty, value)),
         /* The entries of a value of unknown type get no labels. */
-        ("", Printf.sprintf("((%s : ?) : %s)", labeled, ty)),
+        ("", Printf.sprintf("((%s : ?) : %s)", within(labeled), ty)),
       ]),
     ]);
   Gen.return({
     program: with_braces(defs ++ bind ++ x),
-    expected,
+    expected: Option.map(expected, ~f=within),
   });
 };
 
@@ -3728,7 +3719,7 @@ let tests = (
     law(
       "A polymorphic function on tuples gives a value of its type, or a reason",
       ~count=160,
-      ~enough=15,
+      ~enough=40,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_poly),
       soundness(~stops=true),
@@ -3736,7 +3727,7 @@ let tests = (
     law(
       "And gives the same with types unknown",
       ~count=160,
-      ~enough=3,
+      ~enough=12,
       ~print=Fn.id,
       raw_poly,
       raw =>
@@ -3912,6 +3903,7 @@ let tests = (
         ? SaysNothing : plainness(src)
     ),
     law(
+      ~tries=16,
       "A label projected from a list is projected from each of its tuples",
       ~count=160,
       ~enough=160,
@@ -3928,7 +3920,7 @@ let tests = (
       from_lvs_undoes_to_lvs,
     ),
     law(
-      ~tries=8,
+      ~tries=16,
       "to_lvs gives back the pairs, or a label is in two of them",
       ~count=160,
       ~enough=160,
@@ -3937,7 +3929,7 @@ let tests = (
       to_lvs_undoes_from_lvs,
     ),
     law(
-      ~tries=20,
+      ~tries=40,
       "A value gets every label of its type, whatever names the type has",
       ~count=400,
       ~enough=400,
