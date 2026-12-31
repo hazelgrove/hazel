@@ -3,17 +3,17 @@
 open Util;
 
 module DB = {
-  let add = (key: string, value: string): unit => {
-    LogCount.increment();
-    HazelDB.log_add(key, value);
-  };
-
   let get_all = HazelDB.log_get_all;
-
-  let clear_and = (callback): unit => {
-    LogCount.clear();
-    HazelDB.log_clear(~callback, ());
-  };
+  let clear_and = callback =>
+    HazelDB.log_replace(
+      ~failed=() => Store.report("Could not clear the action log."),
+      ~committed=
+        () => {
+          LogCount.clear();
+          callback();
+        },
+      [],
+    );
 };
 
 module Entry = {
@@ -31,15 +31,11 @@ module Entry = {
   };
 
   let serialize = entry => entry |> sexp_of_t |> Sexplib.Sexp.to_string;
-  let save = ((ts, _) as entry: t) =>
-    DB.add(sprintf("%.0f", ts), serialize(entry));
-
-  /* IndexedDB orders by string key and rejects duplicates. An imported
-     history precedes new actions (decimal millisecond keys), even if
-     clocks differed or two actions had the same timestamp. */
-  let write_import = (~add, entries) =>
-    List.iteri(entries, ~f=(i, entry) =>
-      add(sprintf("!%010d", i), serialize(entry))
+  let save = entry =>
+    HazelDB.log_append(
+      ~failed=() => Store.report("Could not save the latest action."),
+      ~committed=LogCount.increment,
+      serialize(entry),
     );
 };
 
@@ -114,10 +110,15 @@ let import = (data: string): unit =>
   switch (read(data)) {
   | Error(reason) => Store.report(reason ++ " Kept the existing log.")
   | Ok(entries) =>
-    DB.clear_and(() => {
-      Entry.write_import(~add=DB.add, entries);
-      sync_count();
-    })
+    HazelDB.log_replace(
+      ~failed=
+        () =>
+          Store.report(
+            "Could not replace the action log. Kept the existing log.",
+          ),
+      ~committed=() => LogCount.set(List.length(entries)),
+      List.map(entries, ~f=Entry.serialize),
+    )
   };
 
 let update = (action: Page.Update.t, result: Updated.t('a)): unit =>

@@ -1,5 +1,4 @@
 module DB: {
-  let add: (string, string) => unit;
   let get_all: (list(string) => unit) => unit;
   let clear_and: (unit => unit) => unit;
 };
@@ -12,7 +11,6 @@ module Entry: {
   type s = list(t);
   let mk: Page.Update.t => t;
   let save: t => unit;
-  let write_import: (~add: (string, string) => unit, s) => unit;
 };
 let get_and: (string => unit) => unit;
 let sync_count: unit => unit;

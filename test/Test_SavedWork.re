@@ -329,38 +329,46 @@ let replay = (file, log, page) => {
     model;
 };
 
-/* The Node stub never completes the asynchronous write. We can observe
-   whether import started replacing the old log by its synchronous count. */
-let import_log = data => {
-  let previous = LogCount.get();
-  Exn.protect(
-    ~finally=() => LogCount.set(previous),
-    ~f=
-      () => {
-        LogCount.set(3);
-        Log.import(data);
-        LogCount.get();
-      },
+let check_actions = (expected, entries) =>
+  check(
+    string,
+    "actions in order",
+    Log.Entry.show_s(expected),
+    Log.Entry.show_s(entries),
   );
+
+let stored_actions = (~flush: (~fail_at: int=?, unit) => unit, expected) => {
+  let data = ref(None);
+  Log.get_and(log => data := Some(log));
+  flush();
+  check_actions(
+    expected,
+    data^ |> Option.value_exn |> Sexplib.Sexp.of_string |> Log.Entry.s_of_sexp,
+  );
+  check(int, "committed count", List.length(expected), LogCount.get());
 };
 
-let rejected_log = () => {
-  let file = Test_LivePage.small_export(Off);
-  save("scratch", 0, [("A", "1")]);
-  Editors.StoreMode.save(Scratch);
-  let page = Logged.Model.load();
-  let before = HazelDB.cache^;
-  List.iter(
-    ["(", "atom"],
-    ~f=log => {
-      let count = reported("action log", () => import_log(log));
-      check(int, "log intact", 3, count);
-      let after = reported("action log", () => replay(file, log, page));
-      check(bool, "page intact", true, phys_equal(page, after));
-      check(bool, "no reset", true, phys_equal(before, HazelDB.cache^));
-    },
-  );
-};
+let rejected_log = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let file = Test_LivePage.small_export(Off);
+    save("scratch", 0, [("A", "1")]);
+    Editors.StoreMode.save(Scratch);
+    let page = Logged.Model.load();
+    let before = HazelDB.cache^;
+    let old: Log.Entry.s = [(5., Globals(Undo))];
+    Log.import(Log.Entry.sexp_of_s(old) |> Sexplib.Sexp.to_string);
+    flush();
+    List.iter(
+      ["(", "atom"],
+      ~f=log => {
+        reported("action log", () => Log.import(log));
+        stored_actions(~flush, old);
+        let after = reported("action log", () => replay(file, log, page));
+        check(bool, "page intact", true, phys_equal(page, after));
+        check(bool, "no reset", true, phys_equal(before, HazelDB.cache^));
+      },
+    );
+  });
 
 let mixed_log = () => {
   let first: Log.Entry.t = (1., Globals(Undo));
@@ -378,22 +386,13 @@ let mixed_log = () => {
 let one_omission = [
   "Left out 1 entry of the action log that could not be read.",
 ];
-let check_actions = (expected, entries) =>
-  check(
-    string,
-    "actions in order",
-    Log.Entry.show_s(expected),
-    Log.Entry.show_s(entries),
-  );
-
-let import_mixed_log = () => {
-  let (log, actions) = mixed_log();
-  let (count, said) = with_alerts(() => import_log(log));
-  check(list(string), "one omission on import", one_omission, said);
-  check(int, "replacing log", 0, count);
-  let (parsed, _) = with_alerts(() => Log.read(log));
-  check_actions(actions, Result.ok_or_failwith(parsed));
-};
+let import_mixed_log = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let (log, actions) = mixed_log();
+    let ((), said) = with_alerts(() => Log.import(log));
+    check(list(string), "one omission on import", one_omission, said);
+    stored_actions(~flush, actions);
+  });
 
 let replay_mixed_log = () => {
   let file = Test_LivePage.small_export(Off);
@@ -963,22 +962,109 @@ let conflicting_names = () => {
   );
 };
 
-let log_storage_order = () => {
-  let actions: Log.Entry.s = [
-    (2., Globals(Undo)),
-    (10., Globals(Redo)),
-    (10., Globals(Undo)),
-  ];
-  let stored = ref(String.Map.empty);
-  Log.Entry.write_import(
-    ~add=(key, data) => {stored := Map.add_exn(stored^, ~key, ~data)},
-    actions,
-  );
-  let restored =
-    Map.data(stored^)
-    |> List.map(~f=data => Log.Entry.t_of_sexp(Sexplib.Sexp.of_string(data)));
-  check_actions(actions, restored);
-};
+let log_transactions = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let store = entries =>
+      Log.import(Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string);
+    let old: Log.Entry.s = [(5., Globals(Undo))];
+    let actions: Log.Entry.s = [
+      (2., Globals(Undo)),
+      (10., Globals(Redo)),
+      (10., Globals(Undo)),
+    ];
+    store(old);
+    flush();
+    store(actions);
+    let ((), said) = with_alerts(() => flush(~fail_at=2, ()));
+    stored_actions(~flush, old);
+    check(int, "failed replacement reported once", 1, List.length(said));
+    store(old);
+    store(actions);
+    let next: Log.Entry.t = (1., Globals(Redo));
+    Log.Entry.save(next);
+    Log.Entry.save(next);
+    stored_actions(~flush, actions @ [next, next]);
+  });
+
+let failed_file = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    let file = Test_LivePage.small_export(Off);
+    let key = Settings.Store.key_string;
+    Settings.Store.save({
+      ...Settings.Model.init,
+      autoprobe_mode: All,
+    });
+    let old: Log.Entry.s = [(5., Globals(Undo))];
+    Log.import(Log.Entry.sexp_of_s(old) |> Sexplib.Sexp.to_string);
+    flush();
+    let before = get(key);
+    check(
+      bool,
+      "file would change settings",
+      false,
+      Option.equal(String.equal, before, Some(file.settings)),
+    );
+    import(~import_log=Log.import, file);
+    reported("Could not save", () => flush(~fail_at=2, ()));
+    check(option(string), "kept settings", before, get(key));
+    stored_actions(~flush, old);
+    import(~import_log=Log.import, file);
+    flush();
+    check(
+      option(string),
+      "second import saved",
+      Some(file.settings),
+      get(key),
+    );
+    stored_actions(~flush, []);
+  });
+
+let file_log = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let file = Test_LivePage.small_export(Off);
+    Editors.StoreMode.save(Scratch);
+    let (log, actions) = mixed_log();
+    let data = log_file(file, log);
+    ignore(
+      reported("Left out 1 entry", () =>
+        Logged.Update.update(
+          ~import_log=Log.import,
+          ~get_log_and=Log.get_and,
+          ~schedule_action=_ => (),
+          Globals(FinishImportAll(Some(data))),
+          Logged.Model.load(),
+        )
+      ),
+    );
+    stored_actions(~flush, actions);
+  });
+
+let replay_copies = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    let key = "recovery:1:scratch:A";
+    let other = "recovery:2:scratch:A";
+    let pending = "recovery:3:scratch:A";
+    HazelDB.kv_save(other, "another tab");
+    flush();
+    Test_HazelDB.fresh();
+    HazelDB.kv_save(key, "ours");
+    HazelDB.kv_save("scratch:A", "live");
+    HazelDB.kv_journal(() => HazelDB.kv_save(pending, "pending"));
+    Store.clear_live();
+    Store.clear_live();
+    flush();
+    check(option(string), "only live data cleared", None, get("scratch:A"));
+    check(option(string), "cached copy", Some("ours"), get(key));
+    check(
+      option(string),
+      "uncached copy",
+      Some("another tab"),
+      get(other),
+    );
+    HazelDB.recover_journal();
+    flush();
+    check(option(string), "journaled copy", Some("pending"), get(pending));
+  });
 
 let rejected_position = () => {
   let file = Test_LivePage.small_export(Off);
@@ -1037,11 +1123,14 @@ let row = (~speed=`Quick, name, f) =>
 let tests = (
   "Saved work",
   [
-    row("conflicting slide keys reject the entire file", conflicting_names),
     row(
-      "log keys preserve file order even when timestamps repeat",
-      log_storage_order,
+      "an aborted log import keeps the old log and a new import replaces it",
+      log_transactions,
     ),
+    row("Import All stores exactly the readable actions", file_log),
+    row("replay never deletes recovery data", replay_copies),
+    row("a failed file write commits neither work nor log", failed_file),
+    row("conflicting slide keys reject the entire file", conflicting_names),
     row("a rejected file makes no selection announcement", rejected_position),
     row("an empty chat map gets a usable selection", empty_chats),
     row(

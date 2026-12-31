@@ -99,7 +99,7 @@ module Model = {
   };
 };
 
-let accept_import = Store.accept;
+let accept_import = Store.accept_import;
 module Store = {
   let load = (): Model.t => {
     let globals = Globals.Model.load();
@@ -401,7 +401,9 @@ module Update = {
            caught up. */
         Store.load()
         |> Model.keep_environment(~live_rows=false, ~from=model)
-        |> return;
+        /* The file supplied the replacement log. Appending this action
+           would also copy the entire file back into its own history. */
+        |> return(~logged=false);
       }
     | ExportForInit =>
       let (filename, contents) =

@@ -26,6 +26,7 @@ let read:
 let selected: (string, int, list('a)) => option((int, 'a));
 type prepared = Result.t(unit => unit, string);
 let accept: Result.t('a, string) => option('a);
+let accept_import: prepared => option(unit => unit);
 let commit: prepared => unit;
 let known_id:
   (list('a), 'a => Haz3lcore.Id.t, Haz3lcore.Id.t) => Haz3lcore.Id.t;

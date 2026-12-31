@@ -55,7 +55,11 @@ let report = message => {
    A later failure of the same key must not overwrite an earlier copy. */
 let recovery_prefix = "recovery:";
 let clear_live = () =>
-  HazelDB.kv_clear(~keep=String.is_prefix(~prefix=recovery_prefix), ());
+  HazelDB.kv_clear(
+    ~keep=String.is_prefix(~prefix=recovery_prefix),
+    ~failed=() => report("Could not clear previous work for replay."),
+    (),
+  );
 
 let preserve = (key, data, reason) => {
   let rec keep = n => {
@@ -120,8 +124,20 @@ let accept = result =>
     None;
   };
 
-let commit = (writes: prepared) =>
-  Option.iter(accept(writes), ~f=write => write());
+let accept_import = (writes: prepared) =>
+  Option.map(accept(writes), ~f=(write, ()) =>
+    HazelDB.with_import(
+      ~failed=
+        () =>
+          report(
+            "Could not save the import. The previous data remains in the database. Export your open work before reloading.",
+          ),
+      write,
+    )
+  );
+
+let commit = writes =>
+  Option.iter(accept_import(writes), ~f=write => write());
 
 let lookup = (specs, id_of, id) =>
   List.find(specs, ~f=spec => Haz3lcore.Id.equal(id_of(spec), id));

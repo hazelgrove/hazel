@@ -42,14 +42,13 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
-let with_db = (f): unit => {
-  let error = _: unit => print_endline("ERROR: HazelDB.open");
+let with_db = (~error=() => print_endline("ERROR: HazelDB.open"), f): unit => {
   let upgrade = (db: db, e: db_upgrade): unit =>
     if (e.new_version >= 1 && e.old_version == 0) {
       ignore(IDBStore.create(db, log_table));
       ignore(IDBStore.create(db, kv_table));
     };
-  openDB(~upgrade, ~error, ~version=1, db_name, db => f(db));
+  openDB(~upgrade, ~error=_ => error(), ~version=1, db_name, db => f(db));
 };
 
 /* === In-memory cache (private) === */
@@ -86,12 +85,93 @@ let settled = (key: string): bool =>
 
 /* `committed` runs once the transaction commits; `aborted` if it fails. */
 let on_settle =
-    (st: IDBStore.store, ~aborted: unit => unit, committed: unit => unit)
+    (
+      tx: Ezjs_min.t(Types.iDBTransaction),
+      ~aborted: unit => unit,
+      committed: unit => unit,
+    )
     : unit => {
-  st##.transaction##.oncomplete :=
+  tx##.oncomplete :=
     Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => committed()));
-  st##.transaction##.onabort :=
+  tx##.onabort :=
     Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => aborted()));
+};
+
+/* An import uses the same writers as an edit, but all their requests
+   must be submitted together, before the transaction can commit. */
+type write = {
+  table: string,
+  queue: IDBStore.store => unit,
+  committed: unit => unit,
+  aborted: unit => unit,
+};
+
+let run_writes = (~failed, writes) => {
+  let abort = () => {
+    List.iter(writes, ~f=w => w.aborted());
+    failed();
+  };
+  let tables =
+    List.map(writes, ~f=w => w.table)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.map(~f=Js_of_ocaml.Js.string)
+    |> Array.of_list
+    |> Js_of_ocaml.Js.array;
+  with_db(~error=abort, db =>
+    switch (
+      Result.try_with(() =>
+        db##transaction(tables, Ezjs_min.AOpt.def(str_of_mode(READWRITE)))
+      )
+    ) {
+    | Error(_) => abort()
+    | Ok(tx) =>
+      on_settle(tx, ~aborted=abort, () =>
+        List.iter(writes, ~f=w => w.committed())
+      );
+      /* A failed request aborts IndexedDB automatically. A synchronous
+         exception while queuing requests requires an explicit abort. */
+      try(
+        List.iter(writes, ~f=w =>
+          w.queue(tx##objectStore(Js_of_ocaml.Js.string(w.table)))
+        )
+      ) {
+      | _ => tx##abort
+      };
+    }
+  );
+};
+
+let collecting: ref(option(list(write))) = ref(None);
+
+let schedule = (~failed, ~aborted=() => (), ~committed, table, queue) => {
+  let write = {
+    table,
+    queue,
+    committed,
+    aborted,
+  };
+  switch (collecting^) {
+  | None => run_writes(~failed, [write])
+  | Some(writes) => collecting := Some([write, ...writes])
+  };
+};
+
+let with_import = (~failed, write) => {
+  let before = cache^;
+  collecting := Some([]);
+  let result = Result.try_with(write);
+  let writes = Option.value_exn(collecting^);
+  collecting := None;
+  switch (result) {
+  | Error(exn) =>
+    cache := before;
+    List.iter(writes, ~f=w => w.aborted());
+    raise(exn);
+  | Ok () =>
+    if (!List.is_empty(writes)) {
+      run_writes(~failed, List.rev(writes));
+    }
+  };
 };
 
 /* Set by clear_all, which every caller follows with a reload: a later
@@ -187,9 +267,9 @@ let kv_committed = (key: string, value: string): unit => {
 };
 
 /* Rebase journal entries written during a clear onto what it kept. */
-let kv_cleared = (~kept=Util.Maps.StringMap.empty, ()) => {
+let kv_cleared = (~keep=_ => false, ()) => {
   decr(pending_clears);
-  committed := kept;
+  committed := Util.Maps.StringMap.filter_keys(committed^, ~f=keep);
   Util.Maps.StringMap.iteri(journaled^, ~f=(~key, ~data) =>
     journal_set(key, data)
   );
@@ -218,15 +298,13 @@ let kv_save = (key: string, value: string): unit =>
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
     pend(key, 1);
-    with_db(db => {
-      let st = kv_store(db);
-      on_settle(
-        st,
-        ~aborted=() => pend(key, -1),
-        () => kv_committed(key, value),
-      );
-      IDBStore.put(~key, ~callback=_ => (), st, value);
-    });
+    schedule(
+      ~failed=() => print_endline("Could not save " ++ key),
+      ~aborted=() => pend(key, -1),
+      ~committed=() => kv_committed(key, value),
+      kv_table,
+      st => IDBStore.put(~key, st, value),
+    );
   };
 
 /* Runs `save` (which calls kv_save) with its writes going to the journal.
@@ -285,28 +363,49 @@ let kv_keys = () => Util.Maps.StringMap.keys(cache^);
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
 
-let kv_clear = (~callback=() => (), ~keep=_ => false, ()): unit => {
-  /* Any tab's pending entries would replay into the cleared store */
+let kv_clear =
+    (
+      ~callback=() => (),
+      ~keep=?,
+      ~failed=() => print_endline("ERROR: HazelDB.kv_clear"),
+      (),
+    )
+    : unit => {
+  let retained = Option.value(keep, ~default=_ => false);
   Option.iter(local_storage(), ~f=ls =>
     List.iter(journal_items(ls), ~f=k =>
-      ls##removeItem(Js_of_ocaml.Js.string(k))
+      if (!retained(String.drop_prefix(k, String.length(journal_prefix)))) {
+        ls##removeItem(Js_of_ocaml.Js.string(k));
+      }
     )
   );
-  journaled := Util.Maps.StringMap.empty;
-  let kept = Util.Maps.StringMap.filter_keys(cache^, ~f=keep);
-  cache := kept;
+  journaled := Util.Maps.StringMap.filter_keys(journaled^, ~f=retained);
+  cache := Util.Maps.StringMap.filter_keys(cache^, ~f=retained);
   incr(pending_clears);
-  let error = _ => print_endline("ERROR: HazelDB.kv_clear");
-  with_db(db => {
-    let st = kv_store(db);
-    on_settle(st, ~aborted=() => decr(pending_clears), kv_cleared(~kept));
-    IDBStore.clear(~error, ~callback, st);
-    /* Restore the retained keys in the same transaction so that a reload
-       during replay initialization cannot lose recovery copies. */
-    Util.Maps.StringMap.iteri(kept, ~f=(~key, ~data) =>
-      IDBStore.put(~key, ~callback=_ => (), st, data)
-    );
-  });
+  schedule(
+    ~failed,
+    ~aborted=() => decr(pending_clears),
+    ~committed=
+      () => {
+        kv_cleared(~keep=retained, ());
+        callback();
+      },
+    kv_table,
+    st =>
+      switch (keep) {
+      | None => IDBStore.clear(st)
+      | Some(keep) =>
+        /* Another tab may have added a recovery copy since this tab loaded.
+           Delete only live keys, using the database's own view of them. */
+        IDBStore.get_all_keys(st, keys =>
+          List.iter(keys, ~f=key =>
+            if (!keep(key)) {
+              IDBStore.delete(st, K(key));
+            }
+          )
+        )
+      },
+  );
 };
 
 /* Load all KV entries at once via cursor fold. Populates the cache
@@ -331,18 +430,39 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
 
 /* === Log operations === */
 
-let log_add = (key: string, value: string): unit =>
-  with_db(db => IDBStore.add(~key, ~callback=_ => (), log_store(db), value));
+/* Timestamps are payload, never keys. The dense positions of a replacement
+   and subsequent appends sort in insertion order, including equal times. */
+let log_entry = (st, index, value) =>
+  IDBStore.add(~key=Printf.sprintf("!%010d", index), st, value);
+
+let log_append = (~failed, ~committed, value) =>
+  schedule(~failed, ~committed, log_table, st
+    /* Count and append in one read-write transaction. A concurrent append
+       or replacement cannot take this position in between. */
+    => IDBStore.count(st, n => log_entry(st, n, value)));
+
+let log_replace = (~failed, ~committed, entries) =>
+  schedule(
+    ~failed,
+    ~committed,
+    log_table,
+    st => {
+      IDBStore.clear(st);
+      List.iteri(entries, ~f=log_entry(st));
+    },
+  );
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
   with_db(db => IDBStore.get_all(~error, log_store(db), f));
 };
 
-let log_clear = (~callback=() => (), ()): unit => {
-  let error = _ => print_endline("ERROR: HazelDB.log_clear");
-  with_db(db => IDBStore.clear(~error, ~callback, log_store(db)));
-};
+let log_clear = (~callback=() => (), ()): unit =>
+  log_replace(
+    ~failed=() => print_endline("ERROR: HazelDB.log_clear"),
+    ~committed=callback,
+    [],
+  );
 
 /* === Database-level operations === */
 

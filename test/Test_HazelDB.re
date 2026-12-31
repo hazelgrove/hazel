@@ -58,6 +58,102 @@ let fresh = () => {
   HazelDB.saves_suspended := false;
 };
 
+/* Drain opens in order, with all requests from one transaction working
+   on a private snapshot until commit. A request failure rolls it back. */
+let transactions = () =>
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    {|
+    (() => {
+      const opens = [], tables = {kv: new Map(), log: new Map()};
+      let fail = 0;
+      function transaction(names) {
+        const copies = {}, requests = [];
+        let aborted = false;
+        const tx = {
+          abort() { aborted = true; },
+          objectStore(name) {
+            if (!names.includes(name)) throw Error("outside transaction");
+            const rows = copies[name] ??= new Map(tables[name]);
+            const keys = () => [...rows.keys()].sort();
+            function request(run) {
+              const r = {};
+              requests.push(() => { r.result = run(); if (!aborted) r.onsuccess?.(); });
+              return r;
+            }
+            function write(key, value, add) {
+              return request(() => {
+                if (--fail === 0 || (add && rows.has(key))) {
+                  aborted = true;
+                  return;
+                }
+                rows.set(key, value);
+                return key;
+              });
+            }
+            return {
+              transaction: tx,
+              count: () => request(() => rows.size),
+              getAll: () => request(() => keys().map(k => rows.get(k))),
+              getAllKeys: () => request(keys),
+              clear: () => request(() => rows.clear()),
+              delete: k => request(() => rows.delete(k)),
+              put: (v,k) => write(k,v,false),
+              add: (v,k) => write(k,v,true)
+            };
+          },
+          finish() {
+            for (const run of requests) if (!aborted) run();
+            if (aborted) return tx.onabort?.();
+            Object.assign(tables, copies);
+            tx.oncomplete?.();
+          }
+        };
+        return tx;
+      }
+      return {
+        open() {
+          const pending = [];
+          const r = {result: {transaction(names) {
+            const tx = transaction(names);
+            pending.push(tx);
+            return tx;
+          }}};
+          opens.push(() => { r.onsuccess(); pending.forEach(tx => tx.finish()); });
+          return r;
+        },
+        get(k) { return tables.kv.get(k); },
+        flush(n) { fail = n; while (opens.length) opens.shift()(); }
+      };
+    })()
+    |},
+  );
+
+let with_transactions = f => {
+  open Js_of_ocaml;
+  let db = transactions();
+  let flush = (~fail_at=0, ()): unit =>
+    Js.Unsafe.meth_call(db, "flush", [|Js.Unsafe.inject(fail_at)|]);
+  let get = key =>
+    Js.Optdef.to_option(
+      Js.Unsafe.meth_call(db, "get", [|Js.Unsafe.inject(Js.string(key))|]),
+    )
+    |> Option.map(~f=Js.to_string);
+  let count = LogCount.get();
+  fresh();
+  Exn.protect(
+    ~finally=
+      () => {
+        fresh();
+        LogCount.set(count);
+      },
+    ~f=
+      () =>
+        FakePage.with_props(FakePage.window, [("indexedDB", db)], () =>
+          f(~flush, ~get)
+        ),
+  );
+};
+
 /* (This test library has no js_of_ocaml ppx, so no `##`.) */
 let storage = () =>
   Js_of_ocaml.Js.Unsafe.get(Js_of_ocaml.Js.Unsafe.global, "localStorage");
