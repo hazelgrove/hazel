@@ -380,12 +380,8 @@ let arguments_of = (~several, kind: Atom.cls): list(string) => {
 
 /* Each builtin that takes atoms, whichever there are */
 let calls_of_builtins = () => {
-  let kind_of = (t: Typ.t): option(Atom.cls) =>
-    switch (t.term) {
-    | Atom(kind) => Some(kind)
-    /* Only an atom can be written down by its kind. */
-    | _ => None
-    };
+  let ctx = Builtins.ctx_init(Some(Int));
+  let kind_of = MatchedTyp.atom(ctx);
   let rec products =
     fun
     | [] => [[]]
@@ -393,18 +389,16 @@ let calls_of_builtins = () => {
         let rest = products(rest);
         List.concat_map(choices, ~f=x => List.map(rest, ~f=xs => [x, ...xs]));
       };
-  Ctx.get_var_entries(Builtins.ctx_init(Some(Int)))
+  Ctx.get_var_entries(ctx)
   |> List.concat_map(~f=({ name, typ, _ }: Ctx.var_entry) => {
        let kinds =
          switch (typ.term) {
          | Arrow({ term: Prod([_, ..._] as entries), _ }, _) =>
-           List.map(entries, ~f=entry =>
-             switch (entry) {
-             | Unlabeled(t) => kind_of(t)
-             | _ => None
-             }
+           Util.OptUtil.traverse(
+             entry =>
+               Option.bind(TupleEntry.unlabeled_value(entry), ~f=kind_of),
+             entries,
            )
-           |> Option.all
          | Arrow(t, _) => Option.map(kind_of(t), ~f=k => [k])
          /* A constant takes nothing. */
          | _ => None
