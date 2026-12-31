@@ -178,7 +178,7 @@ let after_edit =
       if (enabled || Id.Map.is_empty(changed)) {
         changed;
       } else {
-        switch (LocalReformat.governing_lb(z)) {
+        switch (LocalReformat.governing_lb(Zipper.unselect(z))) {
         | None => Id.Map.empty
         | Some(id) =>
           Id.Map.filteri(changed, ~f=(~key, ~data as _) => Id.equal(key, id))

@@ -1280,6 +1280,19 @@ let first_expression = (~typed, ~expected, ~completed) =>
 
 let pending_delimiter_tests = [
   test_case(
+    "Wrapping through a linebreak aligns the closer at the selection focus",
+    `Quick,
+    () => {
+      let z = parse_zipper("  §1\n¦");
+      check(
+        string,
+        "wrapped selection",
+        "  (§1\n  ¦)",
+        perform(z, [Insert("(")]) |> printer,
+      );
+    },
+  ),
+  test_case(
     "A pasted newline leaves the existing spaces and closer after the caret",
     `Quick,
     () => {
