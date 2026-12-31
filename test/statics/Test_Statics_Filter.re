@@ -37,7 +37,9 @@ let filter_preserves_type = (name, src) =>
           body_ty,
           filter_ty,
         )
-      | _ => Alcotest.fail("missing type info for filter or body")
+      | (None, _)
+      | (Some(_), None) =>
+        Alcotest.fail("missing type info for filter or body")
       };
     },
   );
