@@ -153,7 +153,11 @@ let declarations = (term, add) => {
     | ModuleMod(_)
     | ModType(_) => add(Mod.rep_id(m), Exp.temp(Module([m])), None)
     | ModExp(e) => items := Id.Set.add(items^, Exp.rep_id(e))
-    | _ => ()
+    | ModVal(_)
+    | ModRenamed(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => ()
     };
     go(m);
   };
