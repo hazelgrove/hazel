@@ -457,6 +457,8 @@ let refuses_lines = (src, a, b, action) =>
       Token.is_quoted_label(src)
       || Token.is_string(src)
       && (edge(src, a) || String.contains(s, '"'))
+    /* This predicate only models line breaks in typed or pasted text.
+       All other edits use the ordinary selection checks. */
     | _ => false
     }
   );
