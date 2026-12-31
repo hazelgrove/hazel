@@ -139,6 +139,8 @@ let matches = (env, x: EvalObj.t) => {
       /* With no active patterns lookup cannot add a residue or change
          visibility, regardless of the frame. */
       | _ when List.is_empty(flt) => (s, None)
+      /* After excluding filter wrappers and cleanup, each ancestor including
+         the redex itself is a candidate. */
       | _ => lookup(env, flt, EvalCtx.compose(ctx, exp), s)
       };
     let map = ((s, ctx), f) => (s, f(ctx));
