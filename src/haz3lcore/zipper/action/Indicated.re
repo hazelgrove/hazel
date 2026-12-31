@@ -434,12 +434,10 @@ let complete_binder = (info_map, id, pat: Language.Info.pat) => {
     Pat.bindings(enclosing(pat.user_term, pat.ancestors))
     |> List.filter_map(~f=(b: Binding.t) =>
          Id.equal(b.id, id) ? None : Some(b.name)
-       );
+       )
+    |> String.Set.of_list;
   let co_ctx =
-    VarMap.filter(
-      ((name, _)) => !List.mem(siblings, name, ~equal=String.equal),
-      pat.co_ctx,
-    );
+    VarMap.filter(((name, _)) => !Set.mem(siblings, name), pat.co_ctx);
   Info.InfoPat({
     ...pat,
     co_ctx,
