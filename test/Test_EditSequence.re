@@ -198,6 +198,35 @@ let shown_result = (m: History.Model.t): option(Zipper.t) =>
   | None => None
   };
 
+let evaluate_program =
+    (~settings: Language.CoreSettings.t, ~prev, statics: CachedStatics.t)
+    : Language.ProgramResult.t(Language.ProgramResult.inner) => {
+  let eval_info_map =
+    Language.EvalInfo.of_info_map(
+      ~targets=statics.targets,
+      ~probe_all=settings.probe_all,
+      statics.info_map,
+    );
+  switch (
+    Language.Evaluator.evaluate_and_limit(
+      ~step_limit=20_000,
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Language.Builtins.env_init,
+      statics.elaborated,
+    )
+  ) {
+  | LimitedCompleted((result, state)) =>
+    ResultOk({
+      result,
+      state: Language.EvaluatorState.clear_transient(state),
+    })
+  | StepLimitExceeded => ResultFail(Timeout)
+  | exception (Language.EvaluatorError.Exception(reason)) =>
+    ResultFail(EvaulatorError(reason))
+  };
+};
+
 let eval_result_of_scratch =
     (m: History.Model.t)
     : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
@@ -208,30 +237,7 @@ let eval_result_of_scratch =
       let statics = CodeEditable.Model.get_statics(cell.editor);
       let prev =
         cell.result.incr_eval |> Util.Calc.get_saved(Language.IncrEval.empty);
-      let eval_info_map =
-        Language.EvalInfo.of_info_map(
-          ~targets=statics.targets,
-          ~probe_all=settings.probe_all,
-          statics.info_map,
-        );
-      switch (
-        Language.Evaluator.evaluate_and_limit(
-          ~step_limit=20_000,
-          ~prev,
-          ~eval_info=eval_info_map,
-          ~env=Language.Builtins.env_init,
-          statics.elaborated,
-        )
-      ) {
-      | LimitedCompleted((result, state)) =>
-        ResultOk({
-          result,
-          state: Language.EvaluatorState.clear_transient(state),
-        })
-      | StepLimitExceeded => ResultFail(Timeout)
-      | exception (Language.EvaluatorError.Exception(reason)) =>
-        ResultFail(EvaulatorError(reason))
-      };
+      evaluate_program(~settings, ~prev, statics);
     },
   );
 
@@ -1387,22 +1393,120 @@ let put_down_over_partial_string =
     },
   );
 
+/* Rebuild from the visible pieces, bypassing both semantic parse caches. */
+let same_term = (z, cached: CachedStatics.t) => {
+  let source = MakeTerm.semantic_source(z);
+  let (masks, completed) = Test_RoundtripFuzz.complete(source);
+  let fresh = MakeTerm.go_impl(~masks, completed).term;
+  if (!Language.Equality.syntactic_with_annotations.exp(cached.term, fresh)) {
+    wrong("fresh", "semantic term", Test_Editing.printer(z));
+  };
+};
+
+/* Recheck the verified term with its own ids. A second completion of
+   `:[2`, for instance, gives its missing pieces different ids. */
+let recheck = (~settings, z, term) =>
+  CachedStatics.init_from_term(
+    ~settings,
+    ~is_dynamic_term=false,
+    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+    term,
+  );
+
+/* A fresh check produces the same marks at each site and the same elaboration. */
+let same_statics = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
+  let marks = Test_Statics_Prelude.collect_errors;
+  if (!
+        Language.Id.Map.equal(
+          List.equal(Test_Statics_Prelude.equal_mark),
+          marks(cached.info_map),
+          marks(fresh.info_map),
+        )) {
+    wrong("fresh", "marks", "different marks or sites");
+  };
+  if (!List.equal(Util.Id.equal, cached.warning_ids, fresh.warning_ids)) {
+    wrong("fresh", "warnings", "different warning sites");
+  };
+  if (!
+        Language.Equality.syntactic_with_annotations.exp(
+          cached.elaborated,
+          fresh.elaborated,
+        )) {
+    wrong("fresh", "elaboration", "different from fresh statics");
+  };
+};
+
+/* A result delivered to the cell must agree with evaluation without reuse. */
+let same_result = (cached, fresh) => {
+  Language.ProgramResult.(
+    switch (cached, fresh) {
+    | (ResultOk(a), ResultOk(b))
+        when
+          Test_Evaluator_Prelude.value_comparison().equal(a.result, b.result) =>
+      ()
+    | (ResultFail(Timeout), ResultFail(Timeout)) => ()
+    | _ =>
+      wrong("fresh", "evaluation", "the cell and a new evaluation disagree")
+    }
+  );
+};
+
+let agrees_after_key = (_, _, _, m: History.Model.t) => {
+  let cell = Option.value_exn(scratch_cell(m));
+  let settings = m.current.globals.settings.core;
+  let z = zipper(m);
+  let syntax = cell.editor.editor.syntax;
+  if (!Poly.equal(syntax.segment, Zipper.unselect_and_zip(z))
+      || !
+           List.equal(
+             Util.Id.equal,
+             syntax.selection_ids,
+             Selection.selection_ids(z.selection),
+           )) {
+    wrong("fresh", "syntax", Test_Editing.printer(z));
+  };
+  let cached = CodeEditable.Model.get_statics(cell.editor);
+  same_term(z, cached);
+  let fresh = recheck(~settings, z, cached.term);
+  same_statics(cached, fresh);
+  same_result(
+    Util.Calc.get_value(cell.result.result),
+    evaluate_program(~settings, ~prev=Language.IncrEval.empty, fresh),
+  );
+};
+
 let evaluates =
   Alcotest.test_case(
-    "the player evaluates the program that it plays", `Quick, () =>
-    run(
-      ~evaluate=evaluate_scratch,
-      ~attempt=_ => (),
-      ~observe=
-        (_, _, _, m) =>
-          switch (shown_value(m)) {
-          | Some({ term: Atom(Int(n)), _ }) =>
-            Alcotest.(check(string))("1 + 2", "3", Util.Bigint.to_string(n))
-          | Some(_)
-          | None => Alcotest.fail("the cell does not show the value of 1 + 2")
+    "an edit after a move agrees with a fresh check",
+    `Quick,
+    () => {
+      let expected = ref(["3", "3", "33"]);
+      run(
+        ~evaluate=evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=
+          (before, key, text, after) => {
+            agrees_after_key(before, key, text, after);
+            switch (shown_value(after)) {
+            | Some({ term: Atom(Int(n)), _ }) =>
+              Alcotest.(check(string))(
+                "shown value",
+                List.hd_exn(expected^),
+                Util.Bigint.to_string(n),
+              );
+              expected := List.tl_exn(expected^);
+            | Some(_)
+            | None => Alcotest.fail("the cell should show an integer")
+            };
           },
-      [Edit(Paste("1 + 2"))],
-    )
+        [
+          Edit(Paste("1 + 2")),
+          Edit(Move(Line(Left))),
+          Edit(Insert("3")),
+        ],
+      );
+      Alcotest.(check(int))("all steps", 0, List.length(expected^));
+    },
   );
 
 /* The function stands where the point's label should be, so the point's error
@@ -1577,20 +1681,26 @@ let tests = (
     recut_caret,
     livelit_comment,
     shows_ended_constructors,
-    ...law(
-         ~quick=2,
-         ~parts=20,
-         ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           ),
-         ~slow_cases=histories_of(~slide=slide_source, ()),
-         ~max_shrinks=60,
-         ~evaluate=evaluate_scratch,
-         ~start=((), _, _, _, after) => view_page(after),
-         "No sequence of edits raises",
-       ),
-  ],
+  ]
+  @ law(
+      ~quick=0,
+      ~count=75,
+      ~parts=5,
+      ~max_shrinks=20,
+      ~kinds=["fresh"],
+      ~evaluate=evaluate_scratch,
+      ~start=() => agrees_after_key,
+      "every key agrees with a fresh check and evaluation",
+    )
+  @ law(
+      ~quick=2,
+      ~parts=20,
+      ~cases=
+        histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ()),
+      ~slow_cases=histories_of(~slide=slide_source, ()),
+      ~max_shrinks=60,
+      ~evaluate=evaluate_scratch,
+      ~start=((), _, _, _, after) => view_page(after),
+      "No sequence of edits raises",
+    ),
 );
