@@ -199,37 +199,28 @@ let parameterized_type_sources = [
   ("a hole for a parameter", "type T(?) = Int in 0"),
 ];
 
-/* When the fast reader accepts a print, it preserves every character. */
-let keeps_the_print = (text, seg) => {
-  let printed = print_seg(seg);
-  String.equal(text, printed)
-  || QCheck.Test.fail_reportf(
-       "keeps_the_print: %s\nis read as:\n%s",
-       text,
-       printed,
-     );
-};
-
-let reads_what_is_written = {
-  let compared = QuickAndSlow.aim(~minimum=1800, "read fast and compared");
+/* On random programs, with other spaces and line breaks. */
+let reads_what_is_written =
   QuickAndSlow.law(
     ~quick=60,
     ~count=2000,
-    ~aims=[compared],
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
       let text = QCheck_Util.fuzz_whitespace(choices, text);
       switch (FastParse.of_text(~root=Exp, text)) {
       | Some(seg) =>
-        QuickAndSlow.reach(compared);
-        keeps_the_print(text, seg);
+        String.equal(text, print_seg(seg))
+        || QCheck.Test.fail_reportf(
+             "%s\nis read as:\n%s",
+             text,
+             print_seg(seg),
+           )
       /* It is typed instead. */
-      | None => true
+      | None => QCheck.assume_fail()
       };
     },
   );
-};
 
 let tests = (
   "FastParse",

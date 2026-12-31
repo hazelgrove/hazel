@@ -61,6 +61,7 @@ let check_extents = (expected, z) =>
          (r.row_num, r.left_col, r.right_col)
        ),
   );
+
 /* A syntax error immediately after a quoted token or comment is on the
    line and at the byte column given by the source up to that error. */
 let error_at_end = text => {
@@ -74,7 +75,7 @@ let error_at_end = text => {
   switch (Test_ParserAgreement.parse(() => FastParse.parse_program(text))) {
   | Ok(_) => QCheck.Test.fail_reportf("error_at_end: accepted %S", text)
   | Error(why) =>
-    String.is_suffix(why, ~suffix=expected)
+    String.is_suffix(why, ~suffix=" at: " ++ expected)
     || QCheck.Test.fail_reportf(
          "error_at_end: %S, expected %s, got %s",
          text,

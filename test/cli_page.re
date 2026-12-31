@@ -21,12 +21,7 @@ let page_format = text => {
 };
 
 let () = {
-  let text =
-    switch (Stdlib.Sys.argv) {
-    | [|_|] => program()
-    | [|_, text|] => text
-    | _ => failwith("expected at most one Hazel program")
-    };
+  let text = program();
   Out_channel.write_all("program", ~data=text);
   Out_channel.write_all("page", ~data=page_format(text) ++ "\n");
 };
