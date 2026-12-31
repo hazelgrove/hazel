@@ -447,11 +447,12 @@ let named = n =>
   );
 
 /* PROPERTY. Label inference says that a tuple is reordered exactly if arranging it
-   moved an entry, and lists the labels that its entries got, in their order. */
-let says_what_changed = (~order, ~inferred, info): bool =>
+   moved an entry, and lists the matched values and new labels in field order. */
+let says_what_changed = (~order, ~ids, ~inferred, info): bool =>
   switch (info) {
-  | Info.MultiLabelInference({ reordered, introduced_labels, matched: _ }) =>
+  | Info.MultiLabelInference({ reordered, introduced_labels, matched }) =>
     Bool.equal(reordered, !List.is_sorted(order, ~compare=Int.compare))
+    && List.equal(Id.equal, matched, ids)
     && List.equal(String.equal, introduced_labels, inferred)
   | SingletonLabelInference(_) => false
   };
@@ -465,9 +466,10 @@ let label_inference_law = every => {
       List.map2_exn(places, arranged, ~f=(place, (_, l)) =>
         String.is_empty(l) ? name(place) : None
       );
+    let ids = List.map(arranged, ~f=_ => Id.mk());
     let info =
       LabeledTupleHelpers.derive_label_inference_info(
-        ~matched=[],
+        ~matched=ids,
         List.map(entries, ~f=name),
         List.map2_exn(arranged, inferred, ~f=((_, l), inferred) =>
           Option.first_some(name(l), inferred)
@@ -476,6 +478,7 @@ let label_inference_law = every => {
     if (!
           says_what_changed(
             ~order=List.map(arranged, ~f=fst),
+            ~ids,
             ~inferred=List.filter_opt(inferred),
             info,
           )) {
