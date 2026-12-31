@@ -516,6 +516,51 @@ let boundaries =
     },
   );
 
+/* Both the reference and the editor must reach the end without growing the stack. */
+let long = members => {
+  let lines =
+    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
+  let src =
+    members
+      ? "module M = {\n"
+        ++ String.concat(~sep=";\n", lines)
+        ++ "\n} in M.x3999"
+      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
+  let z = EditorWork.zipper_of(src);
+  let current =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let (whole, _) = Statics.whole(WholeCheck.ctx, current.term);
+  check(int, "no errors", 0, List.length(current.error_ids));
+  check(
+    int,
+    "all infos",
+    Id.Map.length(whole),
+    Id.Map.length(current.info_map),
+  );
+  check(
+    bool,
+    "all bindings",
+    true,
+    Id.Map.length(current.info_map) >= 12001,
+  );
+  let info =
+    Option.value_exn(
+      Statics.Map.lookup_exp(Exp.rep_id(current.term), current.info_map),
+    );
+  check(
+    bool,
+    "body type",
+    true,
+    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+  );
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -526,5 +571,9 @@ let tests = (
   @ neighbors(Mod)
   @ histories
   @ edited_programs
-  @ clients,
+  @ clients
+  @ [
+    test_case("4000 lets", `Slow, () => long(false)),
+    test_case("4000 members", `Slow, () => long(true)),
+  ],
 );
