@@ -770,17 +770,17 @@ module Shortcut = {
 
   /* Canonical modifier order so a rendered chord is stable; hotkeys-js
      compares sorted key codes, so the order is display only. */
-  let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        all_key_mods,
-      );
+  let ordered_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.filter(
+      ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
+      all_key_mods,
+    );
+
+  let string_of_chord = (mods: list(key_mod), key: string): string =>
     String.concat(
       ~sep="+",
-      List.map(~f=string_of_key_mod, ordered) @ [key],
+      List.map(~f=string_of_key_mod, ordered_mods(mods)) @ [key],
     );
-  };
 
   let string_of_binding = (b: binding): option(string) =>
     switch (b) {
