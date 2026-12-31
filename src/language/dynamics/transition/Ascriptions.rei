@@ -33,3 +33,7 @@ let says_nothing_new: (DHExp.t, Typ.t) => bool;
 
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;
+
+/* Whether an expression is a constructor that can take a value argument
+   (neither nullary nor waiting for type arguments). */
+let takes_value_arg: DHExp.t => bool;
