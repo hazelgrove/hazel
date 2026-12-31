@@ -350,7 +350,7 @@ let projection_postfix =
 let is_projection = (any_term: Language.Any.t) =>
   switch (any_term) {
   | Language.Grammar.Exp({ term: Dot(_, _), _ })
-  | Typ({ term: ProdProjection(_, _), _ }) => true
+  | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
   | Exp(_)
   | Pat(_)
   | Typ(_)

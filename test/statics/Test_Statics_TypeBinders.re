@@ -117,13 +117,25 @@ let holds = (faults: list(string)): bool =>
   List.is_empty(faults)
   || QCheck.Test.fail_report(String.concat(~sep="\n", faults));
 
-/* The name each type variable in [exp] has, by its id. */
-let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
+/* The name each type variable in [exp] has, by its id, and that each path of
+   types starts at, which may be a module's. */
+type names_found = {
+  variables: list((Id.t, TyVar.t)),
+  roots: list((Id.t, TyVar.t)),
+};
+let names_in = (exp: Exp.t): names_found => {
   let found = ref([]);
+  let roots = ref([]);
   /* Typ.map_term goes to a constructor of a sum as to a type of its name. */
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
+    | Path(Select(base, _, _)) =>
+      let root = Typ.strip_wrappers(base);
+      switch (root.term) {
+      | Var(_) => roots := [Typ.rep_id(root), ...roots^]
+      | _ => ()
+      };
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
     | Sum(ctrs) =>
       constructors :=
@@ -141,9 +153,12 @@ let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
     continue(ty);
   };
   ignore(Exp.map_term(~f_typ, exp): Exp.t);
-  List.filter(found^, ~f=((id, _)) =>
-    !List.mem(constructors^, id, ~equal=Id.equal)
-  );
+  let is_in = (ids, (id, _)) => List.mem(ids, id, ~equal=Id.equal);
+  let (roots, variables) = List.partition_tf(found^, ~f=is_in(roots^));
+  {
+    variables: List.filter(variables, ~f=one => !is_in(constructors^, one)),
+    roots,
+  };
 };
 
 /* An expression left in a type hole can have its own binders. Compare
@@ -163,27 +178,43 @@ let misread_in_holes = (map: Statics.Map.t): list(string) =>
           Unknown(Hole(MultiHole([Exp(resolved)]))),
         ) =>
         let resolved = names_in(resolved);
-        List.filter_map(
-          names_in(written),
-          ~f=((id, x)) => {
-            let x = TyVar.of_written(TyVar.written(x));
-            let expected =
-              switch (Id.Map.find(map, id)) {
-              | Some(InfoTyp({ ctx, _ })) =>
-                Ctx.lookup_in_term(ctx, x)
-                |> Option.filter(~f=y =>
-                     Option.is_some(Ctx.lookup_tvar(outside, y))
-                   )
-                |> Option.value(~default=x)
-              /* Statics has an info for every type. */
-              | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
-              };
-            let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
-            TyVar.equal(is, expected)
-              ? None
-              : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
-          },
+        let misread = (~meant, written, resolved) =>
+          List.filter_map(
+            written,
+            ~f=((id, x)) => {
+              let x = TyVar.of_written(TyVar.written(x));
+              let expected =
+                switch (Id.Map.find(map, id)) {
+                | Some(InfoTyp({ ctx, _ })) =>
+                  meant(ctx, x)
+                  |> Option.filter(~f=y =>
+                       Option.is_some(Ctx.lookup_tvar(outside, y))
+                       || Option.is_some(Ctx.lookup_var_named(outside, y))
+                     )
+                  |> Option.value(~default=x)
+                /* Statics has an info for every type. */
+                | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
+                };
+              let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
+              TyVar.equal(is, expected)
+                ? None
+                : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
+            },
+          );
+        let written = names_in(written);
+        misread(
+          ~meant=Ctx.lookup_in_term,
+          written.variables,
+          resolved.variables,
         )
+        @ misread(
+            ~meant=
+              (ctx, x) =>
+                Ctx.lookup_module_root(ctx, TyVar.written(x))
+                |> Option.map(~f=(v: Ctx.var_entry) => v.name),
+            written.roots,
+            resolved.roots,
+          )
         @ acc;
       | _ => acc
       }

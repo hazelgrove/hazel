@@ -16,15 +16,15 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A module declaration in a signature specifies the signature of a module inside the module, whose name may be capitalized.",
+  explanation: "A module declaration in a signature declares a sub-module member with its own signature: a module matching the signature must define the sub-module, matching that signature. Paths reach its members, as `Outer.M.T`.",
   examples: [
     {
       sub_id: SigModule1,
       term:
         mk_example(
-          "module Outer : {\nmodule Inner : { let x : Int }\n} = {\nmodule Inner = { let x = 1 }\n} in\nOuter.Inner.x",
+          "module Outer : {\nmodule Inner : { type T = Int; let x : T }\n} = {\nmodule Inner = { type T = Int; let x = 1 }\n} in\nlet y : Outer.Inner.T = Outer.Inner.x in y",
         ),
-      message: "Outer's signature declares a module Inner with a field x.",
+      message: "Outer's signature declares a sub-module Inner. The path Outer.Inner.T reaches its type member T.",
     },
   ],
 };

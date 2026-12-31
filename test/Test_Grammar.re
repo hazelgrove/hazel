@@ -45,15 +45,15 @@ let typ_constructors = {
       "ParenTyp SumTyp UnknownType UnknownType(Internal) "
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
-      ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
-      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
+      ++ "ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
+      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemTypeAbstract SigItemModule ParenPat AscPat AtomPat VarPat "
+      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat TypeParamsPat ArgumentsMPat TypeParamsMPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
     ),
   nullary:
     words(
       "IntType SIntType StringType FloatType BoolType NatType VoidType "
-      ++ "EmptyHoleMPat "
+      ++ "EmptyHoleMPat SigItemHole "
       ++ "ExplicitNonlabelType EmptyHoleTPat EmptyHolePat WildPat "
       ++ "ExplicitNonlabelPat",
     ),
@@ -301,7 +301,10 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | LabelLit => label_lit("label")
       | Tuple => tuple([])
       | TupleExtension => tuple_extension(empty_hole(), empty_hole())
-      | Dot => dot(empty_hole(), Label.empty_hole())
+      | Dot
+      | ModuleProjection
+      | TupleProjection => dot(empty_hole(), Label.empty_hole())
+      | ModuleMember => label_lit("label")
       | LivelitName => livelit_name("^slider")
       | LivelitAp => livelit_ap(Forward, livelit_name("^slider"), int(1))
       | Var => var("x")
@@ -422,6 +425,12 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
         prod_extension(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Constructor => assert(false) // Excluded because there is no Typ constructor
       | Deferral => deferral()
+      | ModuleRef => var("M")
+      | ModuleProjection => {
+          term: Path(Select(var("M"), TypeStep, Label.label("T"))),
+          annotation: (),
+        }
+      | ModuleMember => label("T")
       | Projector =>
         projector(
           {
@@ -431,6 +440,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
           unknown(Hole(EmptyHole)),
         )
       | Sig => assert(false) /* Excluded: Sig is surface syntax only */
+      | TypeMember => type_member(TypeRoot("T"))
       }
     )
   );
@@ -555,6 +565,9 @@ let tests = (
               switch (cls) {
               | Projector // Excluding projectors from cls
               | Parens => () // Parens and projectors are transparent (return inner cls)
+              | ModuleProjection
+              | TupleProjection
+              | ModuleMember => () // Given by statics from the left side's type, not by the term
               | _ =>
                 check(
                   cls_testable,
@@ -600,6 +613,9 @@ let tests = (
               switch (cls) {
               | Constructor
               | Deferral
+              | ModuleRef
+              | ModuleProjection
+              | ModuleMember // Given by statics from where the term sits in a path
               | Sig => ()
               | _ =>
                 check(

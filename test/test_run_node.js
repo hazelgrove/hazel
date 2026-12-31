@@ -23,6 +23,10 @@ const STAND_IN = `
   const env = process.env;
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
+  if (env.SHOW_STACK) {
+    const soft = require('child_process').execFileSync('bash', ['-c', 'ulimit -Ss']).toString().trim();
+    console.log('limit', soft, process.execArgv.find(a => a.startsWith('--stack-size=')));
+  }
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
   if (env.KILLED === String(i)) {
     if (env.PARTIAL) {
@@ -468,6 +472,19 @@ test('quick runs are split, runs of named tests are not', () => {
   }
   const { stdout } = run({ HAZEL_TEST_SHARDS, HAZEL_TEST_SHARD: '1/5' });
   assert.ok(stdout.startsWith('args [] shard 1 5'));
+});
+
+test('a named group has room for skipped cases within the native stack', t => {
+  const { status, stdout, stderr } = run({ SHOW_STACK: '1' }, ['test', 'A'], {
+    command: ['bash', '-c', `
+      ulimit -Ss 8192 && ulimit -Hs 32768 || exit 77
+      exec bash "$@"
+    `, 'limit', RUN_NODE],
+  });
+  if (status === 77) return t.skip('The host cannot offer a 32 MiB stack');
+  assert.equal(status, 0, stderr);
+  const [, soft, v8] = stdout.match(/limit (\d+) --stack-size=(\d+)/);
+  assert.ok(8192 < Number(v8) && Number(v8) < Number(soft) && Number(soft) <= 32768, stdout);
 });
 
 test('runs that are not split ignore HAZEL_TEST_SHARDS', () => {
