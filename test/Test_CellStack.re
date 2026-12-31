@@ -1459,11 +1459,13 @@ module Mixed = {
       let point = Zipper.Caret.point(layout, z);
       let col = Option.value(snd(site(v.plain)), ~default=point.col);
       switch (dir) {
-      | _ when !Selection.is_empty(z.selection) => None
+      | Up
+      | Down when !Selection.is_empty(z.selection) => None
       | Up when point.row == 0 => across(~col, v, hidden, Left)
       | Down when point.row + 1 == Measured.total_rows(layout) =>
         across(~col, v, hidden, Right)
-      | _ => None
+      | Up
+      | Down => None
       };
     | (None, _)
     | (
