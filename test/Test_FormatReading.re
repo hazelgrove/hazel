@@ -799,18 +799,18 @@ let tests = [
         "intact tiles count spaces at configured and explicit widths",
         `Quick,
         () => {
-          let input = "1 + (x          = 1).x";
+          let input = "case 1\n| (x          ) => 1\nend";
           let seg = Option.value_exn(Parser.to_segment(~root=Exp, input));
           let settings = {
             ...PrettySegment.default_settings,
-            width: 20,
+            width: 18,
           };
           let show = seg => Printer.of_segment(~holes="", seg);
           let once = PrettySegment.prettify(~settings, seg);
           check(
             string,
             "configured width",
-            "1\n+ (x          = 1).x",
+            "case 1\n| (x          ) =>\n  1\nend",
             show(once),
           );
           check(
@@ -823,7 +823,7 @@ let tests = [
             string,
             "explicit override",
             input,
-            show(PrettySegment.prettify(~width=30, ~settings, seg)),
+            show(PrettySegment.prettify(~width=25, ~settings, seg)),
           );
         },
       ),

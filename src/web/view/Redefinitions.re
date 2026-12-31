@@ -8,20 +8,27 @@ let redefined = (~given: Ctx.t, after: Ctx.t): list(string) =>
     ~f=entry => {
       let (name, is_other) =
         switch (entry) {
-        | VarEntry({ name, _ }) => (
-            name,
-            Option.is_some(Ctx.lookup_value(given, name)),
-          )
-        /* `type V = T` declares the constructors of T again, the same ones. */
-        | ConstructorEntry({ name, typ, _ }) => (
-            name,
-            switch (Ctx.lookup_value(given, name)) {
-            | None => false
-            | Some(Variable(_)) => true
-            | Some(Constructor(c)) =>
-              !Typ.equal_up_to_aliases(after, c.typ, typ)
-            },
-          )
+        /* A later alias can restore the prelude's constructor. A module
+           of that name remains visible in paths even behind a constructor. */
+        | VarEntry({ name, _ })
+        | ConstructorEntry({ name, _ }) =>
+          let name = TyVar.written(name);
+          let changed =
+            switch (
+              Ctx.lookup_value(given, name),
+              Ctx.lookup_value(after, name),
+            ) {
+            | (None, _) => false
+            | (Some(Constructor(c)), Some(Constructor(d))) =>
+              !Typ.equal_up_to_aliases(after, c.typ, d.typ)
+            | (Some(_), _) => true
+            };
+          let path =
+            switch (entry) {
+            | VarEntry(_) => Option.is_some(Ctx.lookup_var(given, name))
+            | _ => false
+            };
+          (name, changed || path);
         | TVarEntry({ in_term, _ }) => (
             TyVar.written(in_term),
             Option.is_some(Ctx.lookup_in_term(given, in_term)),
@@ -47,7 +54,7 @@ let defined = (given: Ctx.t): list(string) =>
     ~f=
       fun
       | VarEntry({ name, _ })
-      | ConstructorEntry({ name, _ }) => Some(name)
+      | ConstructorEntry({ name, _ }) => Some(TyVar.written(name))
       | TVarEntry({ in_term, _ }) => Some(TyVar.written(in_term))
       | LivelitEntry({ name, _ }) => Some(name)
       | TheoremEntry(_) => None,
