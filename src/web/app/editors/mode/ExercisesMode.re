@@ -1,5 +1,4 @@
 open Util;
-open Poly;
 
 /* This file handles the pagenation of Exercise Mode, and switching between
    exercises. CodeExerciseMode.re / DerivationExerciseMode.re /
@@ -186,6 +185,8 @@ module StoreExerciseKey =
     let default = () =>
       List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
+    let t_of_sexp = data =>
+      Store.known_id(ExerciseSettings.exercises, Model.id_of_spec, t_of_sexp(data));
   });
 
 module Store = {
@@ -299,28 +300,25 @@ module Store = {
     |> Sexplib.Sexp.to_string;
   };
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
-    let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreExerciseKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let n =
-            List.findi(exercise_specs, ~f=(_, spec) =>
-              Model.id_of_spec(spec) == key
-            )
-            |> Option.value_exn
-            |> fst;
-          let spec = List.nth_exn(exercise_specs, n);
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        },
-      exercise_export.exercise_data,
-    );
-  };
+  let prepare_import = (data, ~exercise_specs, ~settings, ~instructor_mode) =>
+    Store.sexp("exercise",
+      sexp => {
+        let data = exercise_export_of_sexp(sexp);
+        Store.prepare_exercises(
+          ~name="exercise",
+          ~specs=exercise_specs,
+          ~id_of=Model.id_of_spec,
+          ~save_current=StoreExerciseKey.save,
+          ~restore=Model.unpersist_exercise(~settings, ~instructor_mode),
+          ~save=save_exercise,
+          data.cur_exercise,
+          data.exercise_data,
+        );
+      }, data);
+
+  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) =>
+    prepare_import(~settings, data, ~exercise_specs, ~instructor_mode)
+    |> Store.commit;
 
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreExerciseKey.reset();

@@ -16,6 +16,19 @@ let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
 let report: string => unit;
 let read: (~legacy: bool=?, string, Sexplib.Sexp.t => 'a) => option('a);
 let selected: (string, int, list('a)) => option((int, 'a));
+type prepared = Result.t(unit => unit, string);
+let commit: prepared => unit;
+let known_id: (list('a), 'a => Haz3lcore.Id.t, Haz3lcore.Id.t) => Haz3lcore.Id.t;
+let prepare_exercises: (
+  ~name: string,
+  ~specs: list('a),
+  ~id_of: 'a => Haz3lcore.Id.t,
+  ~save_current: Haz3lcore.Id.t => unit,
+  ~restore: ('a, 'b) => 'c,
+  ~save: 'c => unit,
+  Haz3lcore.Id.t,
+  list((Haz3lcore.Id.t, 'b))
+) => unit => unit;
 /* The items of the second page (current index, all items) that are off screen
    and may not be stored, given that all those off screen in `~from` are. */
 let off_screen_unsaved:

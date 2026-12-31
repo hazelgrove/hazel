@@ -90,6 +90,7 @@ module Model = {
       m.exercises,
     );
 };
+let lesson_id = (lesson: TutorialText.lesson) => lesson.id;
 module StoreTutorialKey =
   Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -97,6 +98,8 @@ module StoreTutorialKey =
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () => List.hd_exn(TutorialSettings.lessons).id;
     let key = Store.CurrentTutorial;
+    let t_of_sexp = data =>
+      Store.known_id(TutorialSettings.lessons, lesson_id, t_of_sexp(data));
   });
 module Store = {
   let save_exercise = (exercise: TutorialMode.Model.t) => {
@@ -192,30 +195,25 @@ module Store = {
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
 
-  let import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
-    let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreTutorialKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let lesson =
-            List.find_exn(tutorial_lessons, ~f=(l: TutorialText.lesson) =>
-              l.id == key
-            );
-          save_exercise(
-            value
-            |> TutorialMode.Model.unpersist(
-                 ~settings,
-                 ~instructor_mode,
-                 _,
-                 Lazy.force(lesson.spec),
-               ),
-          );
-        },
-      exercise_export.exercise_data,
-    );
-  };
+  let prepare_import = (~settings, data, ~tutorial_lessons, ~instructor_mode) =>
+    Store.sexp("tutorial",
+      sexp => {
+        let data = exercise_export_of_sexp(sexp);
+        Store.prepare_exercises(
+          ~name="lesson",
+          ~specs=tutorial_lessons,
+          ~id_of=lesson_id,
+          ~save_current=StoreTutorialKey.save,
+          ~restore=(lesson: TutorialText.lesson, value) => TutorialMode.Model.unpersist(~settings, ~instructor_mode, value, Lazy.force(lesson.spec)),
+          ~save=save_exercise,
+          data.cur_exercise,
+          data.exercise_data,
+        );
+      }, data);
+
+  let import = (~settings, data, ~tutorial_lessons, ~instructor_mode) =>
+    prepare_import(~settings, data, ~tutorial_lessons, ~instructor_mode)
+    |> Store.commit;
 
   let reset = (~settings, ~instructor_mode) => {
     List.iter(

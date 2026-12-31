@@ -106,6 +106,50 @@ let selected = (key, index, items) =>
     None;
   };
 
+/* A file can span several stores. Prepare each write first, including
+   resolution of exercise ids, then commit only a complete set. */
+type prepared = Result.t(unit => unit, string);
+
+let commit = (writes: prepared) =>
+  switch (writes) {
+  | Ok(write) => write()
+  | Error(reason) => report(reason ++ " Nothing imported.")
+  };
+
+let lookup = (specs, id_of, id) =>
+  List.find(specs, ~f=spec => Haz3lcore.Id.equal(id_of(spec), id));
+
+let known_id = (specs, id_of, id) =>
+  switch (lookup(specs, id_of, id)) {
+  | Some(_) => id
+  | None => failwith("Unknown exercise id")
+  };
+
+let prepare_exercises =
+    (~name, ~specs, ~id_of, ~save_current, ~restore, ~save, current, rows) => {
+  let (missing, restored) =
+    List.partition_map(rows, ~f=((id, value)) =>
+      switch (lookup(specs, id_of, id)) {
+      | None => Either.First(id)
+      | Some(spec) => Either.Second(restore(spec, value))
+      }
+    );
+  () => {
+    List.iter(restored, ~f=save);
+    let missing =
+      switch (lookup(specs, id_of, current)) {
+      | Some(_) =>
+        save_current(current);
+        missing;
+      | None => [current, ...missing]
+      };
+    List.stable_dedup(missing, ~compare=Haz3lcore.Id.compare)
+    |> List.iter(~f=id =>
+         report("Skipped unavailable " ++ name ++ " " ++ Haz3lcore.Id.to_string(id) ++ ".")
+       );
+  };
+};
+
 /* The items of `to_` (the current index and all items) that are off screen
    and that the store may lack, given that everything off screen in `from`
    is stored: the one that just left the screen, and any that `from` holds
@@ -154,8 +198,7 @@ module F =
   let export = () => serialize(load());
 
   let import = data =>
-    switch (sexp(key_string, t_of_sexp, data)) {
-    | Ok(value) => save(value)
-    | Error(reason) => report(reason ++ " Nothing imported.")
-    };
+    sexp(key_string, t_of_sexp, data)
+    |> Result.map(~f=value => () => save(value))
+    |> commit;
 };

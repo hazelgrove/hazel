@@ -65,6 +65,14 @@ module Store: {
   type exercise_export = Model.persistent;
   let load: unit => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
+  let prepare_import:
+    (
+      ~settings: 'a,
+      string,
+      ~tutorial_lessons: list(TutorialText.lesson),
+      ~instructor_mode: bool
+    ) =>
+    Store.prepared;
   let import:
     (
       ~settings: 'a,

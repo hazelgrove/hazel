@@ -123,6 +123,10 @@ module Update = {
           action,
           model.current,
         );
+      if (!current.historic) {
+        /* A rejected file left the page and its history alone. */
+        return_quiet(model);
+      } else {
       print_endline("Import All cannot be undone: undo history cleared");
       {
         ...current,
@@ -131,6 +135,7 @@ module Update = {
           undo_stack: [],
           redo_stack: [],
         },
+      };
       };
     | action =>
       let current =

@@ -14,16 +14,6 @@ type all = {
   log: string,
 };
 
-// fallback for saved state prior to release of lang doc in 490F22
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
-  log: string,
-};
-
 let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let settings = Settings.Store.export();
   let explainThisModel = ExplainThisModel.Store.export();
@@ -64,49 +54,44 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
   mk_all(~core_settings=settings, ~instructor_mode, ~log) |> yojson_of_all;
 };
 
-let parse_all = (data: string): all =>
-  try(data |> Yojson.Safe.from_string |> all_of_yojson) {
-  | _ =>
-    let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-    {
-      settings: all_public.settings,
-      scratch: all_public.scratch,
-      documentation: "",
-      configuration: "",
-      exercise: all_public.exercise,
-      tutorial: all_public.tutorial,
-      log: all_public.log,
-      explainThisModel: "",
-    };
-  };
+let parse_all = data => data |> Yojson.Safe.from_string |> all_of_yojson;
 
-let import_all =
-    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {
-  let all = parse_all(data);
-  Settings.Store.import(all.settings);
-  let settings = Settings.Store.load();
-  ExplainThisModel.Store.import(all.explainThisModel);
+let prepare_import =
+    (~import_log, data, ~exercise_specs, ~tutorial_lessons): Store.prepared => {
+  open Result.Syntax;
+  let* all = Store.decode("the export file", parse_all, data);
+  let* settings = Store.sexp("settings", Settings.Store.t_of_sexp, all.settings);
+  let* explain = Store.sexp("Explain This", ExplainThisModel.Store.t_of_sexp, all.explainThisModel);
+  let* scratch = ScratchMode.Persist.prepare_import("scratch", all.scratch);
+  let* doc = ScratchMode.Persist.prepare_import("doc", all.documentation);
+  let* config =
+    if (String.is_empty(all.configuration)) {
+      Ok(None);
+    } else {
+      Store.sexp("configuration", ConfigurationMode.StoreConfig.t_of_sexp, all.configuration)
+      |> Result.map(~f=Option.some);
+    };
   let instructor_mode = settings.instructor_mode;
-  ScratchMode.Persist.import_all("scratch", all.scratch);
-  if (!String.equal(all.documentation, "")) {
-    ScratchMode.Persist.import_all("doc", all.documentation);
-  };
-  if (!String.equal(all.configuration, "")) {
-    ConfigurationMode.StoreConfig.import(all.configuration);
-  };
-  ExercisesMode.Store.import(
-    ~settings,
-    all.exercise,
-    ~exercise_specs,
-    ~instructor_mode,
+  let* exercises = ExercisesMode.Store.prepare_import(
+    ~settings, all.exercise, ~exercise_specs, ~instructor_mode,
   );
-  TutorialsMode.Store.import(
-    ~settings=settings.core,
-    all.tutorial,
-    ~tutorial_lessons,
-    ~instructor_mode,
+  let+ lessons = TutorialsMode.Store.prepare_import(
+    ~settings=settings.core, all.tutorial, ~tutorial_lessons, ~instructor_mode,
   );
-  import_log(all.log);
+  () => {
+    Settings.Store.save(settings);
+    ExplainThisModel.Store.save(explain);
+    scratch();
+    doc();
+    Option.iter(config, ~f=ConfigurationMode.StoreConfig.save);
+    exercises();
+    lessons();
+    import_log(all.log);
+  };
 };
+
+let import_all = (~import_log, data, ~exercise_specs, ~tutorial_lessons) =>
+  prepare_import(~import_log, data, ~exercise_specs, ~tutorial_lessons)
+  |> Store.commit;
 
 let import_just_log = (data: string) => parse_all(data).log;

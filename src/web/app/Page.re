@@ -99,6 +99,7 @@ module Model = {
   };
 };
 
+module WebStore = Store;
 module Store = {
   let load = (): Model.t => {
     let globals = Globals.Model.load();
@@ -378,14 +379,19 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
-      /* A file need not replace everything that is open. */
-      Store.save(model);
-      Export.import_all(
+      switch (Export.prepare_import(
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_lessons=TutorialSettings.lessons,
-      );
+      )) {
+      | Error(reason) =>
+        WebStore.report(reason ++ " Nothing imported.");
+        model |> return_quiet;
+      | Ok(write) =>
+        /* A file need not replace everything that is open. */
+        Store.save(model);
+        write();
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
@@ -395,6 +401,7 @@ module Update = {
       Store.load()
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
+      };
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

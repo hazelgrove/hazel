@@ -164,13 +164,14 @@ module Persist = {
     );
   };
 
+  let checked_current = (prefix, current, names) =>
+    Store.selected(meta_key(prefix), current, names)
+    |> Option.value_map(~default=0, ~f=fst);
+
   let roster = (prefix, ~default_current, ~default_names) =>
     switch (load_meta(prefix)) {
     | Some({current, names: [_, ..._] as names}) =>
-      let current =
-        Store.selected(meta_key(prefix), current, names)
-        |> Option.value_map(~default=0, ~f=fst);
-      (current, names);
+      (checked_current(prefix, current, names), names)
     | Some({names: [], _})
     | None =>
       let names = recover_names(prefix, default_names);
@@ -317,67 +318,46 @@ module Persist = {
     };
   };
 
-  let load_scratchpad =
-      (~settings, prefix: string, name: string): Scratchpad.t => {
-    switch (load_slide_kind(prefix, name)) {
-    | Some(CodePersist({ editor: e, agent })) =>
-      let agent = Option.value(load_agent(prefix, name), ~default=agent);
-      Scratchpad.{
-        name,
-        kind:
+  /* Export and lazy hydration read exactly the same pair of keys. An
+     untouched slide has no editor, so its name determines its built-in
+     source and whether it is a derivation. */
+  let load_persistent = (prefix, name): Scratchpad.persistent => {
+    let code = (editor, fallback) =>
+      Scratchpad.CodePersist({
+        editor,
+        agent: Option.value_or_thunk(load_agent(prefix, name), ~default=fallback),
+      });
+    let kind =
+      switch (load_slide_kind(prefix, name)) {
+      | Some(DrvPersist(_) as kind) => kind
+      | Some(CodePersist({editor, agent})) => code(editor, () => agent)
+      | None => code(None, () => Agent.Persistent.persist(Agent.Utils.init()))
+      };
+    {name, kind};
+  };
+
+  let load_scratchpad = (~settings, prefix, name): Scratchpad.t => {
+    let kind: Scratchpad.kind =
+      switch (load_persistent(prefix, name).kind) {
+      | CodePersist({editor, agent}) =>
+        switch (editor, Init.find_documentation_drv_spec(name)) {
+        | (None, Some(spec)) => Scratchpad.mk_drv(~settings, name, spec).kind
+        /* An edited code slide always supplies its own source. */
+        | (editor, _) =>
           Code({
             editor:
-              (
-                switch (e) {
-                | Some(e) => e
-                | None => Init.default_documentation_slide_name(name)
-                }
-              )
+              Option.value_or_thunk(editor, ~default=() => Init.default_documentation_slide_name(name))
               |> CellEditor.Model.unpersist(~settings),
             agent: Agent.Persistent.unpersist(agent),
-          }),
-        dormant: false,
+          })
+        }
+      | DrvPersist(p) =>
+        Drv(DerivationExerciseMode.Model.unpersist(
+          ~settings, ~instructor_mode=false, p,
+          DerivationExercise.blank_spec(~title=name, ~module_name=name),
+        ))
       };
-    | Some(DrvPersist(p)) =>
-      Scratchpad.{
-        name,
-        kind:
-          Drv(
-            DerivationExerciseMode.Model.unpersist(
-              ~settings,
-              ~instructor_mode=false,
-              p,
-              DerivationExercise.blank_spec(~title=name, ~module_name=name),
-            ),
-          ),
-        dormant: false,
-      }
-    | None =>
-      /* No persisted data for this slide. If the name matches a Drv
-         documentation slide, seed it as a derivation scratchpad from the
-         registered spec. Otherwise fall back to a code slide (either the
-         named documentation slide, or an empty code scratchpad). */
-      switch (Init.find_documentation_drv_spec(name)) {
-      | Some(spec) => Scratchpad.mk_drv(~settings, name, spec)
-      | None =>
-        let agent =
-          switch (load_agent(prefix, name)) {
-          | Some(p) => Agent.Persistent.unpersist(p)
-          | None => Agent.Utils.init()
-          };
-        Scratchpad.{
-          name,
-          kind:
-            Code({
-              editor:
-                Init.default_documentation_slide_name(name)
-                |> CellEditor.Model.unpersist(~settings),
-              agent,
-            }),
-          dormant: false,
-        };
-      }
-    };
+    {name, kind, dormant: false};
   };
 
   let load_all =
@@ -428,88 +408,41 @@ module Persist = {
       : string => {
     let (current, names) =
       roster(prefix, ~default_current, ~default_names);
-    let scratchpads: list(Scratchpad.persistent) =
-      List.map(
-        ~f=
-          name =>
-            switch (load_slide_kind(prefix, name)) {
-            | Some(CodePersist({ editor, agent })) =>
-              let agent =
-                Option.value(load_agent(prefix, name), ~default=agent);
-              Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor,
-                    agent,
-                  }),
-              };
-            | Some(DrvPersist(_) as k) =>
-              Scratchpad.{
-                name,
-                kind: k,
-              }
-            | None =>
-              let agent =
-                switch (load_agent(prefix, name)) {
-                | Some(a) => a
-                | None => Agent.Persistent.persist(Agent.Utils.init())
-                };
-              Scratchpad.{
-                name,
-                kind:
-                  CodePersist({
-                    editor: None,
-                    agent,
-                  }),
-              };
-            },
-        names,
-      );
+    let scratchpads = List.map(names, ~f=load_persistent(prefix));
     let persistent: Model.persistent = (current, scratchpads);
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
-  /* Deserialize monolithic export format and distribute to per-slide keys. */
-  let import_all = (prefix: string, data: string): unit =>
-    try({
-      let persistent: Model.persistent =
-        data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
-      let (current, scratchpads) = persistent;
-      let names =
-        List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
-      save_meta(
-        prefix,
-        {
-          current,
-          names,
-        },
-      );
-      List.iter(
-        ~f=
-          (sp: Scratchpad.persistent) =>
-            switch (sp.kind) {
-            | CodePersist({ editor, agent }) =>
-              switch (editor) {
-              | Some(_) =>
-                save_slide_kind(
-                  prefix,
-                  sp.name,
-                  CodePersist({
-                    editor,
-                    agent,
-                  }),
-                )
-              | None => ()
-              };
-              save_agent(prefix, sp.name, agent);
-            | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
-        scratchpads,
-      );
-    }) {
-    | _ => print_endline("ScratchMode.Persist.import_all: error")
+  let import_slide = (prefix, slide: Scratchpad.persistent) => {
+    let key = slide_key(prefix, slide.name);
+    Hashtbl.remove(last_saved_agent, key);
+    Hashtbl.remove(last_agent_save_ts, key);
+    switch (slide.kind) {
+    | CodePersist({editor, agent}) =>
+      save_agent(prefix, slide.name, agent);
+      save_slide_kind(prefix, slide.name, CodePersist({
+        editor,
+        agent: Agent.Persistent.persist(Agent.Utils.init()),
+      }));
+    | DrvPersist(_) as kind => save_slide_kind(prefix, slide.name, kind)
     };
+  };
+
+  let prepare_import = (prefix, data) =>
+    Store.sexp(prefix, sexp => {
+      let (current, slides) = Model.persistent_of_sexp(sexp);
+      let names = List.map(slides, ~f=(s: Scratchpad.persistent) => s.name);
+      if (List.is_empty(names)) {
+        failwith("Empty slide list");
+      };
+      () => {
+        save_meta(prefix, {current: checked_current(prefix, current, names), names});
+        List.iter(slides, ~f=import_slide(prefix));
+      };
+    }, data);
+
+  let import_all = (prefix, data) =>
+    prepare_import(prefix, data) |> Store.commit;
 };
 
 /* A link never writes over a scratchpad. Its text goes to the first of
