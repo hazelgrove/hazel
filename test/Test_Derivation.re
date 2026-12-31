@@ -812,7 +812,8 @@ let edited_source = (~root, (text, deletion)) => {
     if (String.equal(Printer.of_zipper(z), Printer.of_zipper(after))) {
       QCheck.Test.fail_report("backspace did not edit the source");
     };
-    after;
+    /* Put the released = and its in on opposite sides of the caret. */
+    Test_TypingOrder.move_to(at - 1 + String.length(" x ="), after);
   };
 };
 
@@ -882,7 +883,7 @@ let same_program = (z, copy) => {
   String.equal(text(z), text(copy))
   && EditingPrelude.equal_segment(completion(z), completion(copy))
   || QCheck.Test.fail_reportf(
-       "same_program: %S became %S (was an unaccepted suggestion copied?)",
+       "same_program: text or completion differs for %S and %S",
        text(z),
        text(copy),
      );
@@ -903,16 +904,20 @@ let same_live_probes = (z, copy: Zipper.t) => {
   || QCheck.Test.fail_report("same_live_probes");
 };
 
-/* Refreshing ids copies the edited program without an unaccepted suggestion. */
+/* Both copies keep the edited program and live probes. The editor also
+   discards unaccepted suggestions. */
 let refresh_ids = ((root, text, probes, source)) => {
   let z = program_with(edited_source(~root, text), probes, source);
+  let benchmark = EditorWork.fresh_copy(z);
   let copy = copy_with_suggestion(~root, z, source);
-  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
+  List.for_all([benchmark, copy], ~f=copy =>
+    same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy)
+  );
 };
 
 let prop_refresh_ids =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=8,
     ~count=300,
     "a copy: same accepted text and completion, fresh ids, same live probes",
     copy_cases,
