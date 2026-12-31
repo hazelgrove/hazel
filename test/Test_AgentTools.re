@@ -6439,6 +6439,14 @@ module RenameLaw = {
     );
   };
 
+  let preserved = (undo, z, after) => {
+    let (v, t, errors) = observe(z);
+    let (v2, t2, errors2) = observe(after);
+    value_preserved(undo, v, v2)
+    && type_preserved(undo, t, t2)
+    && errors_preserved(undo, errors, errors2);
+  };
+
   /* Renaming a declaration preserves the program or explains the refusal. */
   let keeps_meaning = (((code, comparison), index, collide)) => {
     let z =
@@ -6462,12 +6470,41 @@ module RenameLaw = {
     ) {
     | Error(e) => refused(edit, e)
     | Ok(after) =>
-      let (v, t, errors) = observe(z);
-      let (v2, t2, errors2) = observe(after);
-      renamed(edit, z, after, undo)
-      && value_preserved(undo, v, v2)
-      && type_preserved(undo, t, t2)
-      && errors_preserved(undo, errors, errors2);
+      renamed(edit, z, after, undo) && preserved(undo, z, after)
+    };
+  };
+
+  /* Put the parameter at any position. Only its type argument is String,
+     so following a neighbour or the outer Int alias changes the result. */
+  let type_parameter = ((left, right)) => {
+    let arguments = (here, other) =>
+      List.init(left + 1 + right, ~f=i => i == left ? here : other(i))
+      |> String.concat(~sep=", ");
+    let pattern = name =>
+      Printf.sprintf(
+        "f@<%s>(x : %s)",
+        arguments(name, i => "t" ++ Int.to_string(i)),
+        name,
+      );
+    let program = alias =>
+      Printf.sprintf(
+        {|type %s = Int in let %s = fun (y : %s) -> y in f@<%s>("s")|},
+        alias,
+        pattern("a"),
+        alias,
+        arguments("String", _ => "Bool"),
+      );
+    let action: Action.Structural.t = Update(Pattern, "f", pattern("b"));
+    expect_failure_mentioning(
+      program("b"),
+      action,
+      ["use"],
+      "alias capture",
+    );
+    let z = mk_zipper(program("a"));
+    switch (run_agent_action_on(z, action)) {
+    | Error(e) => QCheck.Test.fail_report(Action.Failure.show(e))
+    | Ok(after) => preserved(Fn.id, z, after)
     };
   };
 
@@ -6495,7 +6532,14 @@ module RenameLaw = {
         quotations: false,
       }),
       keeps_meaning,
-    ),
+    )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming any type parameter preserves meaning or refuses capture",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        type_parameter,
+      ),
   );
 };
 
