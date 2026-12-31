@@ -1160,6 +1160,8 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
            };
          | (Select(_) | Move(_) | Unselect, Some((`Close | `Hash, original))) =>
            keep(`Close, original)
+         /* An inverse belongs only to its recorded edit and the
+            navigation above. Any intervening action invalidates it. */
          | _ when Option.is_none(after.reversal) => after
          | _ => {
              ...after,
