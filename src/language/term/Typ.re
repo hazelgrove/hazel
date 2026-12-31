@@ -4250,6 +4250,81 @@ let normal_forms_in: Ctx.t => normal_forms = {
     };
 };
 
+/* [map(f)] where [f] takes steps (Trampoline), one type after the other. What [map] asks
+   [f] of may not depend on what [f] says: all that it asks for is made first, and put in
+   if any of it is another type. */
+let map_in_steps =
+    (map: (t => t) => 'a, f: t => Trampoline.t(t)): Trampoline.t('a) => {
+  let asked = ref([]);
+  let as_it_is =
+    map(ty => {
+      asked := [ty, ...asked^];
+      ty;
+    });
+  let put_in = made => {
+    let rest = ref(made);
+    map(ty =>
+      switch (rest^) {
+      | [made, ...others] =>
+        rest := others;
+        made;
+      /* It asks for as many as before. */
+      | [] => ty
+      }
+    );
+  };
+  let rec go = (~is_other=false, made, tys) =>
+    switch (tys) {
+    | [] => Trampoline.return(is_other ? put_in(List.rev(made)) : as_it_is)
+    | [ty, ...tys] =>
+      Trampoline.Syntax.(
+        let.trampoline ty' = Trampoline.Next(() => f(ty));
+        go(~is_other=is_other || !phys_equal(ty, ty'), [ty', ...made], tys);
+      )
+    };
+  go([], List.rev(asked^));
+};
+let concat_in_steps = (f: 'a => Trampoline.t(list('b)), xs: list('a)) => {
+  let rec go = (made, xs) =>
+    switch (xs) {
+    | [] => Trampoline.return(List.concat(List.rev(made)))
+    | [x, ...xs] =>
+      Trampoline.Syntax.(
+        let.trampoline ys = Trampoline.Next(() => f(x));
+        go([ys, ...made], xs);
+      )
+    };
+  go([], xs);
+};
+/* TypWalk.visit, and what a table has of a key, for what is found in steps. */
+let visit_in_steps =
+    (visits: TypWalk.visits(t), ty: t, find: unit => Trampoline.t(t))
+    : Trampoline.t(t) =>
+  if (TypWalk.is_long(visits)) {
+    let table = TypWalk.table_for([ty], visits);
+    switch (ObjectTable.find(table, ty)) {
+    | Some(found) => Trampoline.return(found)
+    | None =>
+      Trampoline.Syntax.(
+        let.trampoline found = find();
+        ObjectTable.set(table, ty, found);
+        Trampoline.return(found);
+      )
+    };
+  } else {
+    find();
+  };
+let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
+  switch (Hashtbl.find(table, key)) {
+  | Some(found) => Trampoline.return(found)
+  | None =>
+    Trampoline.Syntax.(
+      let.trampoline found = find();
+      Hashtbl.set(table, ~key, ~data=found);
+      Trampoline.return(found);
+    )
+  };
+
 /* RULE. [ty] written out, with no name of ctx for a type: by its head, with its
    parts written out, unless a call of it comes back to itself
    (Question.recursive_call). Then it stays the first that does, with its arguments
@@ -4261,9 +4336,16 @@ let normal_forms_in: Ctx.t => normal_forms = {
    come back is a finite tree. No judgment asks for this form. It is for a program
    that runs, which has no names of types, and for what is shown.
 
-   What it was called on the way, it still is (IdTagged.called). */
+   What it was called on the way, it still is (IdTagged.called).
+
+   A type can be as deep as a program is long, and this is asked for where statics is
+   as deep in the program already. So it goes in steps (Trampoline), with nothing on
+   the stack for a type that waits for its parts. */
 let normalize = (ctx: Ctx.t, ty: t): t => {
-  let rec out = (forms, ctx, ty: t): t =>
+  open Trampoline.Syntax;
+  let return = Trampoline.return;
+  let typ = (ty: t) => return(ty);
+  let rec out = (forms, ctx, ty: t): Trampoline.t(t) =>
     switch (ty.term) {
     | Parens(ty)
     | Projector(_, ty) => out(forms, ctx, ty)
@@ -4272,50 +4354,49 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | Label(_)
     | Deferral
     | TypeMember(_)
-    | Unknown(Internal | SynSwitch | Erased(_)) => ty
+    | Unknown(Internal | SynSwitch | Erased(_)) => return(ty)
     | _ =>
-      TypWalk.visit(
+      visit_in_steps(
         forms.made,
         ty,
         () => {
-          let made = by_term(forms, ctx, ty);
+          let.trampoline made = by_term(forms, ctx, ty);
           /* It is written out already. */
           ObjectTable.set(
             TypWalk.table_for([made], forms.made),
             made,
             made,
           );
-          made;
+          return(made);
         },
       )
     }
-  and by_term = (forms, ctx, ty: t): t =>
+  and by_term = (forms, ctx, ty: t): Trampoline.t(t) =>
     switch (ty.term) {
     | Var(x)
-        when List.mem(forms.own, x, ~equal=TyVar.equal) || !is_bound(ctx, x) => ty
+        when List.mem(forms.own, x, ~equal=TyVar.equal) || !is_bound(ctx, x) =>
+      return(ty)
     | Var(x) =>
-      Hashtbl.find_or_add(forms.named, x, ~default=() =>
-        by_head(forms, ctx, ty)
-      )
+      find_or_add_in_steps(forms.named, x, () => by_head(forms, ctx, ty))
     /* Held (ill_kinded), so its names leave their scope as others do. Once: in
        `type F(a) = {let x : F}` the F that has no argument holds itself. */
     | Unknown(Hole(MultiHole([Typ(_)]))) when forms.is_held =>
-      temp(Unknown(Internal))
+      return(temp(Unknown(Internal)))
     | Unknown(Hole(MultiHole([Typ(held)]))) =>
       let forms = new_normal_forms(~is_held=true, forms.own);
-      {
+      let.trampoline held = Trampoline.Next(() => out(forms, ctx, held));
+      typ({
         ...ty,
-        term: Unknown(Hole(MultiHole([Typ(out(forms, ctx, held))]))),
-      };
-    | Unknown(_) => ty
-    | TypTuple(_) => TypWalk.map_parts(out(forms, ctx), ty)
+        term: Unknown(Hole(MultiHole([Typ(held)]))),
+      });
+    | Unknown(_) => return(ty)
+    | TypTuple(_) => out_parts(forms, ctx, ty)
     /* What it is of is said by the signature around it. */
     | Path(_) when needs_owner(ty) =>
-      TypWalk.map_path_types(out(forms, ctx), ty)
+      map_in_steps(TypWalk.map_path_types(_, ty), out(forms, ctx))
     | TypParamAp(_)
     | ProdProjection(_)
-    | ProdExtension(_) when needs_owner(ty) =>
-      TypWalk.map_parts(out(forms, ctx), ty)
+    | ProdExtension(_) when needs_owner(ty) => out_parts(forms, ctx, ty)
     | TypParamAp(_)
     | Path(_)
     | ProdProjection(_) =>
@@ -4328,39 +4409,37 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
                ~f=List.mem(forms.own, ~equal=TyVar.equal),
              );
         let table = has_own ? forms.applied_to_own : forms.applied;
-        Hashtbl.find_or_add(table, hash, ~default=() =>
-          by_head(forms, ctx, ty)
-        );
+        find_or_add_in_steps(table, hash, () => by_head(forms, ctx, ty));
       | None => by_head(forms, ctx, ty)
       }
     | _ => by_head(forms, ctx, ty)
     }
-  and by_head = (forms, ctx, ty: t): t => {
+  and out_parts = (forms, ctx, ty: t): Trampoline.t(t) =>
+    map_in_steps(TypWalk.map_parts(_, ty), out(forms, ctx))
+  and by_head = (forms, ctx, ty: t): Trampoline.t(t) => {
     let (s, seen) = look(ctx, ty);
-    let made =
+    let.trampoline made =
       switch (own_name(forms, ctx, seen), recursive_call(s, seen)) {
-      | (Some(x), _) => temp(Var(x))
+      | (Some(x), _) => return(temp(Var(x)))
       | (None, Some(c)) => call(forms, ctx, typ_of(s, Closure(c)))
       | (None, None) =>
         /* One object, whatever led to it. */
         let head = head(ctx, ty);
-        TypWalk.visit(forms.made, head, () => parts(forms, ctx, head));
+        visit_in_steps(forms.made, head, () => parts(forms, ctx, head));
       };
-    also_called(
-      IdTagged.called(ty)
-      @ List.concat_map(seen.calls, ~f=called(forms, ctx, s)),
-      made,
-    );
+    let.trampoline names =
+      concat_in_steps(called(forms, ctx, s), seen.calls);
+    return(also_called(IdTagged.called(ty) @ names, made));
   }
   /* The names of what was reduced, at the arguments that they are given there. A
      type function has those of all that it stands for: `C(Int)` is also `A(Int)`
      for `type B = A in type C = B`. */
   and called =
       (forms, ctx, s, ~args=[], c: Definition.closure)
-      : list(IdTagged.IdTag.called) => {
+      : Trampoline.t(list(IdTagged.IdTag.called)) => {
     switch (c.part.form) {
     | Apply(fn, xs) =>
-      let typ = part => typ_of(s, Definition.value(s, part, c.env));
+      let typ_at = part => typ_of(s, Definition.value(s, part, c.env));
       /* An argument that is not needed is not gone through. */
       let uses =
         Definition.uses_of_parameters(
@@ -4368,16 +4447,26 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
           ctx,
           ~params=List.length(xs),
           ~entry=[],
-          typ(fn),
+          typ_at(fn),
         );
-      let arg = (i, x) =>
+      let arg = (i, x) => {
+        let ty = typ_at(x);
         switch (forms.in_names, List.nth(uses, i)) {
         | (Some(forms), Some(Compatible | Exact)) =>
-          out(Lazy.force(forms), ctx, typ(x))
+          Trampoline.Next(() => out(Lazy.force(forms), ctx, ty))
         | (Some(_), Some(Idle) | None)
-        | (None, _) => typ(x)
+        | (None, _) => return(ty)
         };
-      let args = [argument_group(List.mapi(xs, ~f=arg)), ...args];
+      };
+      let.trampoline xs =
+        concat_in_steps(
+          ((i, x)) => {
+            let.trampoline x = arg(i, x);
+            return([x]);
+          },
+          List.mapi(xs, ~f=Tuple2.create),
+        );
+      let args = [argument_group(xs), ...args];
       let { calls, at, _ }: Definition.seen =
         Definition.look(s, Definition.value(s, fn, c.env));
       let itself =
@@ -4386,14 +4475,14 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         | Unknown_type(_)
         | Made(_) => []
         };
-      List.concat_map(calls @ itself, ~f=called(forms, ctx, s, ~args));
+      concat_in_steps(called(forms, ctx, s, ~args), calls @ itself);
     | _ =>
       switch (name_of(typ_of(s, Closure(c)))) {
-      | None => []
+      | None => return([])
       /* It has no such name further out. */
       | Some({ term: Var(x), _ })
           when List.mem(forms.own, x, ~equal=TyVar.equal) =>
-        []
+        return([])
       | Some(name) =>
         List.map(called_by(ctx, name), ~f=called =>
           {
@@ -4401,34 +4490,38 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
             args,
           }
         )
+        |> return
       }
     };
   }
   /* A call that comes back to itself. */
-  and call = (forms, ctx, ty: t): t =>
+  and call = (forms, ctx, ty: t): Trampoline.t(t) =>
     switch (ty.term) {
     | Parens(ty)
     | Projector(_, ty) => call(forms, ctx, ty)
     | Var(x) =>
       Ctx.lookup_alias(ctx, x)
-      |> Option.value_map(~default=ty, ~f=call(forms, ctx))
+      |> Option.value_map(~default=return(ty), ~f=call(forms, ctx))
     | Rec(tp, body) => recursive(forms, ctx, ty, tp, body)
     | TypParamAp(fn, arg) =>
-      apply_written_abs({
+      let.trampoline fn = Trampoline.Next(() => out(forms, ctx, fn));
+      let.trampoline arg =
+        map_in_steps(f => TypDeferral.map_slots(~f, arg), out(forms, ctx));
+      return(
+        apply_written_abs({
+          ...ty,
+          term: TypParamAp(fn, arg),
+        }),
+      );
+    | ProdProjection(of_, label) =>
+      let.trampoline of_ = Trampoline.Next(() => out(forms, ctx, of_));
+      typ({
         ...ty,
-        term:
-          TypParamAp(
-            out(forms, ctx, fn),
-            TypDeferral.map_slots(~f=out(forms, ctx), arg),
-          ),
-      })
-    | ProdProjection(of_, label) => {
-        ...ty,
-        term: ProdProjection(out(forms, ctx, of_), label),
-      }
-    | ProdExtension(_) => TypWalk.map_parts(out(forms, ctx), ty)
+        term: ProdProjection(of_, label),
+      });
+    | ProdExtension(_) => out_parts(forms, ctx, ty)
     /* A member that comes back to itself through its module. */
-    | _ => ty
+    | _ => return(ty)
     }
   /* The name of a recursive type around this one that it is, by any call. */
   and own_name = (forms, ctx, { calls, _ }: Definition.seen) =>
@@ -4437,7 +4530,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         List.exists(calls, ~f=c => phys_equal(c.part, Part.of_typ(ty)))
       )
     )
-  and recursive = (forms, ctx, ty: t, tp, body): t => {
+  and recursive = (forms, ctx, ty: t, tp, body): Trampoline.t(t) => {
     let (_, tp, body) = under_binder(ctx, tp, body);
     /* Its body is read where the name is its own, so that `T..a` is an entry
        and not one of a variable. */
@@ -4459,21 +4552,23 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
           lazy(inside(Lazy.force(forms)))
         ),
     };
-    let body = out(forms, ctx, body);
+    let.trampoline body = Trampoline.Next(() => out(forms, ctx, body));
     let is_used =
       List.exists(names, ~f=x =>
         List.mem(free_vars(body), x, ~equal=TyVar.equal)
       );
     /* Question.recursive_call can say yes where no part has the name in the end. */
-    is_used
-      ? {
-        ...ty,
-        term: Rec(tp, body),
-      }
-      : body;
+    typ(
+      is_used
+        ? {
+          ...ty,
+          term: Rec(tp, body),
+        }
+        : body,
+    );
   }
   /* The parts of a head. */
-  and parts = (forms, ctx, ty: t): t => {
+  and parts = (forms, ctx, ty: t): Trampoline.t(t) => {
     let under = (tp, body) => {
       let (inner, tp, body) = under_binder(ctx, tp, body);
       let names = TPat.tyvars_of(tp);
@@ -4488,43 +4583,48 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
             lazy(under(Lazy.force(forms)))
           ),
       };
-      (tp, out(forms, inner, body));
+      let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
+      return((tp, body));
     };
     switch (ty.term) {
     | TypAbs(tp, body) =>
-      let (tp, body) = under(tp, body);
-      {
+      let.trampoline (tp, body) = under(tp, body);
+      typ({
         ...ty,
         term: TypAbs(tp, body),
-      };
+      });
     | Poly(tp, body) =>
-      let (tp, body) = under(tp, body);
-      {
+      let.trampoline (tp, body) = under(tp, body);
+      typ({
         ...ty,
         term: Poly(tp, body),
-      };
+      });
     /* An item that declares no member is dropped, except a hole, which could
        declare any. A reference to a sibling stays, so this shows `let x : T` as
        written. */
     | Sig(s) =>
-      let items =
+      let kept =
         Sig.closed(s)
         |> ClosedSig.filter(item =>
              Option.is_some(Sig.member_of_item(item)) || Sig.is_hole(item)
-           )
-        |> ClosedSig.map(Sig.map_typ(out(forms, ctx)));
-      {
+           );
+      let.trampoline items =
+        map_in_steps(
+          f => ClosedSig.map(Sig.map_typ(f), kept),
+          out(forms, ctx),
+        );
+      typ({
         ...ty,
         term: Sig(Closed(items)),
-      };
+      });
     /* An abstract type, by the name of its module. */
     | Path(_)
     | Var(_)
-    | Unknown(_) => ty
-    | _ => TypWalk.map_parts(out(forms, ctx), ty)
+    | Unknown(_) => return(ty)
+    | _ => out_parts(forms, ctx, ty)
     };
   };
-  out(normal_forms_in(ctx), ctx, ty);
+  Trampoline.run(out(normal_forms_in(ctx), ctx, ty));
 };
 
 /* The type of the module at a path, unreduced. A maker is never run to find it:
