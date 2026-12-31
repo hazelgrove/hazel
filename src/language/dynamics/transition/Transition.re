@@ -480,11 +480,15 @@ module Transition = (EV: EV_MODE) => {
      expressions: it is limited to (1) resolving variable references and
      (2) context [cons]/[concat] operations. Everything else is left as-is. */
 
-  let drv_transition = (env, d: t): t => {
+  let normalize_drv = (drv: Drv.Any.t): Drv.Any.t => {
+    /* A malformed quotation is also source. Check once, since walking
+       each parenthesized subtree would revisit nested sums repeatedly. */
+    let malformed = Drv.Any.contains_hole(drv);
     /* Strip grouping only around a term. A hole needs its own annotation
        (including the operator), as well as every pair of enclosing parens. */
     let keep_grouping = (d: Drv.Any.t) =>
       switch (d) {
+      | Exp({ term: BinOp(_), _ }) => malformed
       | Exp({ term: Parens(_), _ })
       | Typ({ term: Parens(_), _ })
       | Pat({ term: Parens(_), _ }) => true
@@ -607,18 +611,22 @@ module Transition = (EV: EV_MODE) => {
         };
       term |> rewrap;
     };
+    switch (drv) {
+    | Exp(e) => Exp(go_exp(e))
+    | Typ(t) => Typ(go_typ(t))
+    | Pat(p) => Pat(go_pat(p))
+    | TPat(tp) => TPat(go_tpat(tp))
+    };
+  };
+
+  let drv_transition = (env, d: t): t => {
     let (term, rewrap) = IdTagged.unwrap(d);
     let term: term =
       switch (term) {
       | DrvQuote(drv, s) =>
         /* As the stepper does when it comes to the definition. What is still
            quoted after it has no definition. */
-        switch (Substitution.in_drv(env, drv)) {
-        | Exp(e) => DrvQuote(Exp(go_exp(e)), s)
-        | Typ(t) => DrvQuote(Typ(go_typ(t)), s)
-        | Pat(p) => DrvQuote(Pat(go_pat(p)), s)
-        | TPat(t) => DrvQuote(TPat(go_tpat(t)), s)
-        }
+        DrvQuote(normalize_drv(Substitution.in_drv(env, drv)), s)
       | _ => term
       };
     term |> rewrap;
