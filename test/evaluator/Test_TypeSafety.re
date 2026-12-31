@@ -2141,6 +2141,7 @@ let undefined_marks = {
     );
   let zero = "Division by zero has no result";
   let says = (src, message) => check(src, [(src, message)]);
+  let invalid_escape = "This text has an invalid escape sequence or an unescaped double quote";
   [
     /* Only the operation, not what is around it. */
     check("[1 / 0, 2]", [("1 / 0", zero)]),
@@ -2169,9 +2170,10 @@ let undefined_marks = {
     says({|bool_of_string("a")|}, "This text is neither true nor false"),
     says({|string_sub("abc", 5, 9)|}, "This range goes outside the text"),
     says({|string_match("[", "a")|}, "This search pattern is malformed"),
-    says(
-      {|string_unescaped("\q")|},
-      "This text has a backslash that starts no escape sequence",
+    says({|string_unescaped("\q")|}, invalid_escape),
+    check(
+      {|string_unescaped(string_unescaped("\034"))|},
+      [({|string_unescaped(""")|}, invalid_escape)],
     ),
     says("nat_of_int(-1)", "This number is negative, and a Nat is 0 or more"),
     says("int_of_float(nan)", "nan and the infinities are not whole numbers"),

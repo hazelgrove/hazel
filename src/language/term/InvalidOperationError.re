@@ -21,7 +21,7 @@ let err_msg = (err: t): string =>
   switch (err) {
   | InvalidOfString => "This text cannot be read as a number of this type"
   | InvalidBoolOfString => "This text is neither true nor false"
-  | InvalidEscape => "This text has a backslash that starts no escape sequence"
+  | InvalidEscape => "This text has an invalid escape sequence or an unescaped double quote"
   | InvalidPattern => "This search pattern is malformed"
   | IndexOutOfBounds => "This range goes outside the text"
   | DivideByZero => "Division by zero has no result"
@@ -41,7 +41,7 @@ let short_msg = (err: t): string =>
   switch (err) {
   | InvalidOfString => "invalid number"
   | InvalidBoolOfString => "not a Bool"
-  | InvalidEscape => "bad escape"
+  | InvalidEscape => "bad escaped text"
   | InvalidPattern => "bad pattern"
   | IndexOutOfBounds => "out of range"
   | DivideByZero => "division by 0"
