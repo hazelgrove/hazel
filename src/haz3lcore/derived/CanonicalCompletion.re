@@ -227,8 +227,10 @@ let sort_fits = (out: Sort.t, s: Sort.t): bool =>
  * only grows, so the scan is permissive rightward: over-absorbing
  * falls back to the status quo (no clip), never to a wrong clip.
  * Returns the index (relative to the given pieces) of the first
- * unfittable tile, or None. */
-let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
+ * unfittable tile, or None. When looking for a delimiter,
+ * the first operator that would end the form is also a boundary. */
+let scan_frontier =
+    (~delimiter=?, ~start: Sort.t, pieces: list(Piece.t)): option(int) => {
   let rec go = (j, sorts: list(Sort.t), ps) =>
     switch (ps) {
     | [] => None
@@ -237,6 +239,17 @@ let scan_frontier = (~start: Sort.t, pieces: list(Piece.t)): option(int) => {
       | Secondary(_)
       | Grout(_)
       | Projector(_) => go(j + 1, sorts, rest)
+      /* A delimiter must come before an operator that would
+         supply it, even when the operator itself has no mold. */
+      | Tile(t)
+          when
+            Option.exists(delimiter, ~f=delimiter =>
+              Option.exists(
+                Tile.single_token(t),
+                ~f=Token.operator_extends(~delimiter),
+              )
+            ) =>
+        Some(j)
       | Tile(t) =>
         switch (Form.base_molds(Tile.label(t))) {
         | [] => go(j + 1, sorts, rest) /* no evidence: don't clip */
@@ -360,6 +373,169 @@ let prefix_of_witness =
   | _ => None
   };
 
+/* An added delimiter can hold a form together. When the only
+   forms with partners here are brackets, their partners cannot
+   change. Read the words around them at the new sort. */
+let has_completed = (completed, seg) => {
+  let contains = f =>
+    Segment.exists_deep(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => f(t)
+        | _ => false,
+    );
+  !Id.Set.is_empty(completed)
+  && contains(t => Id.Set.mem(completed, t.id))
+  && contains(t =>
+       Tile.is_multidelimiter(t)
+       && !Token.is_opening_bracket(Tile.token(t, 0))
+     );
+};
+
+/* Would the brackets that change sort across this split still read
+   the way completion uses them? In a type the `let` of `type{let`
+   no longer opens a definition. In a module the `let` of
+   `module:a{let x == b = 1}` would take the first half of the `==`.
+   The delimiter can go after the brackets instead. */
+let keeps_forms =
+    (~completed, ~around=[], outer: Tile.t, shard, seg: Segment.t, sort) => {
+  let spare_in =
+    lazy(
+      List.exists(
+        around,
+        ~f=
+          fun
+          | Piece.Tile(t) => Tile.has_label(t, ["in"])
+          | _ => false,
+      )
+    );
+  let takes_in = before => Option.is_some(Segment.take_in(before));
+  let finishes =
+    Tile.has_end(Right, outer) || shard == Tile.arity(outer) - 1;
+  /* complete_middle_shards settles a moved expression before the
+     general pass that protects the owners of added delimiters. */
+  let reads_again = shard < Tile.r_shard(outer) && Sort.equal(sort, Exp);
+  let rec check = (owner, place: Form.Expansion.place, before, seg: Segment.t) =>
+    switch (seg) {
+    /* While the closer is still an offer, an inner definition
+       can take the outer `in` only if another one can replace it.
+       Otherwise typing just the split leaves the outer form intact. */
+    | [] =>
+      !(
+        Tile.ends_with_in(outer)
+        && Id.Set.mem(completed, owner)
+        && takes_in(before)
+        && Lazy.force(spare_in)
+      )
+    | [Tile(t) as piece, ...rest] =>
+      let place =
+        Segment.after_item_gap(place, before)
+          ? {...place, local: place.parent} : place;
+      let local =
+        Tile.is_semi(t) ? place.parent : Segment.next_sort(place.local, t);
+      /* Conversely, freeing a delimiter can join two tokens on Tab.
+         The two halves of `==` in `type t [{let x == b}]in 1` touch. */
+      let joins =
+        switch (List.drop_while(before, ~f=Piece.is_gap)) {
+        | [Piece.Tile(prev), ..._] =>
+          Option.exists(
+            Option.both(Tile.single_token(prev), Tile.single_token(t)),
+            ~f=((a, b)) =>
+            Form.joins(a, b)
+          )
+        | _ => false
+        };
+      /* With an outer delimiter still missing, a newly opened form
+         gets its own offer before an operator. Otherwise one Tab can
+         already finish the text, taking the operator for its end. */
+      !joins
+      /* module_items will read an unfinished definition at its
+         item sort after a semicolon, before adding its last shard. */
+      && (
+        Segment.opens_as_typed(place, t)
+        || Tile.is_definition_form(t)
+        && !Tile.has_end(Right, t)
+        && (Sort.equal(place.local, Mod) || Sort.equal(place.local, Sig))
+      )
+      && !(
+           Tile.is_multidelimiter(t)
+           && Segment.is_cut_at(~following=finishes ? rest : [], place, t)
+         )
+      && !(Tile.has_label(t, ["in"]) && takes_in(before))
+      && List.for_alli(t.children, ~f=(i, child) =>
+           check(
+             t.id,
+             Segment.place_inside(
+               ~in_case=place.in_case,
+               t,
+               List.nth_exn(t.shards, i),
+             ),
+             [],
+             child,
+           )
+         )
+      && check(
+           owner,
+           {
+             ...place,
+             local,
+           },
+           [piece, ...before],
+           rest,
+         );
+    | [piece, ...rest] => check(owner, place, [piece, ...before], rest)
+    };
+  let open_bracket = (t: Tile.t) =>
+    !Tile.has_end(Right, t) && Token.is_opening_bracket(Tile.token(t, 0));
+  let rec fits = (before: Segment.t, after: Segment.t) =>
+    switch (before, after) {
+    | ([Tile(t), ...rest], [Tile(u), ...tail])
+        when !Sort.equal(t.sort, u.sort) =>
+      let moves = (i, child) => {
+        let inside =
+          Segment.place_inside(
+            ~in_case=lazy(false),
+            u,
+            List.nth_exn(t.shards, i),
+          );
+        let moved =
+          Segment.settle(
+            ~was=[],
+            ~keep_tokens=seg => !reads_again && has_completed(completed, seg),
+            child,
+            inside.local,
+          );
+        /* An offered brace cannot give back the equals sign just
+           accepted inside it. A written brace can already enclose
+           a signature, as in type T {let x=1} in 1. */
+        !((!finishes || Id.Set.mem(completed, t.id))
+          && Sort.equal(inside.local, Sig)
+          && List.exists(child, ~f=fun
+            | Piece.Tile({form: Compound(ModLet | ModuleMod), _} as item) =>
+              Tile.is_complete(item)
+            | _ => false))
+        && check(t.id, inside, [], moved);
+      };
+      /* Until a bracket gets its closer the tokens to its right are
+         still its peers. They can become its child on a split. */
+      open_bracket(t)
+        ? moves(0, rest)
+        : List.for_alli(t.children, ~f=moves) && fits(rest, tail);
+    | ([_, ...rest], [_, ...tail]) => fits(rest, tail)
+    | _ => true
+    };
+  !
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => open_bracket(t) || !List.is_empty(t.children)
+        | _ => false,
+    )
+  || fits(seg, Segment.remold(seg, sort));
+};
+
 /* A whole span can inhabit a slot if the frontier scan never fires */
 let span_fits_sort = (ps: Segment.t, s: Sort.t): bool =>
   Option.is_none(scan_frontier(~start=s, ps));
@@ -390,16 +566,17 @@ let clippable_sort = (s: Sort.t): bool =>
  * Multiple legal junctions mean the deletion site is ambiguous
  * (`let x y 1 in`) — fall back to the stable everything-left
  * completion rather than guess. */
-let middle_split_plan =
-    (t: Tile.t)
-    : option(
-        (
-          int,
-          Segment.t,
-          Segment.t,
-          option(Language.IdTagged.IdTag.shard_prefix),
-        ),
-      ) => {
+type middle_plan =
+  option(
+    (
+      int,
+      Segment.t,
+      Segment.t,
+      option(Language.IdTagged.IdTag.shard_prefix),
+    ),
+  );
+
+let middle_split_plan = (~completed, ~around, t: Tile.t): middle_plan => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   /* lo/hi are always present, so interior = all missing within (lo, hi) */
@@ -426,6 +603,7 @@ let middle_split_plan =
         && has_content(right)
         && span_fits_sort(left, l_nib.sort)
         && span_fits_sort(right, r_nib.sort)
+        && keeps_forms(~completed, ~around, t, m, right, r_nib.sort)
           ? Some((left, right)) : None;
       };
       let pieces = Array.of_list(child);
@@ -468,7 +646,7 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-let complete_middle_shards = (~hole_id, t: Tile.t): Tile.t => {
+let complete_middle_shards = (~plan, ~hole_id, t: Tile.t): Tile.t => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   if (List.length(t.shards) == hi - lo + 1) {
@@ -483,7 +661,6 @@ let complete_middle_shards = (~hole_id, t: Tile.t): Tile.t => {
         };
       go(0, t.shards);
     };
-    let plan = middle_split_plan(t);
     let slot_id = ref(t.id);
     let children =
       List.init(
@@ -1052,12 +1229,12 @@ let leading_insertions =
 /* Viz records for interior gaps: each missing shard anchors Right of the
  * last piece of the child content preceding the gap (`let x in` shows
  * the pending = after the x). */
-let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
+let middle_insertions =
+    (~plan: middle_plan, incomplete: list(Tile.t)): list(insertion) =>
   incomplete
   |> List.concat_map(~f=(t: Tile.t) => {
        let lo = Tile.l_shard(t);
        let hi = Tile.r_shard(t);
-       let plan = middle_split_plan(t);
        let interior =
          Tile.missing_shard_indices(t)
          |> List.filter(~f=i => lo < i && i < hi);
@@ -1453,23 +1630,30 @@ type trailing_site =
   | TrailWitness(int)
   | TrailJunction(int);
 
+let trailing_frontier = (seg, ~cursor, ~slot, t, i) => {
+  clippable_sort(slot)
+    ? scan_frontier(
+        ~delimiter=Tile.token(t, i),
+        ~start=slot,
+        List.drop(seg, cursor),
+      )
+      |> Option.map(~f=j => cursor + j)
+    : None;
+};
+
 let find_trailing_site =
-    (seg: Segment.t, ~cursor: int, t: Tile.t, i: int): option(trailing_site) => {
+    (~completed, seg: Segment.t, ~cursor: int, t: Tile.t, i: int)
+    : option(trailing_site) => {
   let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
   /* Every index after the cursor is looked at, so List.nth would be
      quadratic. */
   let pieces = Array.of_list(seg);
   let n = Array.length(pieces);
   let strong_end =
-    if (clippable_sort(l_nib.sort) && cursor < n) {
-      let (_, tail) = ListUtil.split_n(cursor, seg);
-      switch (scan_frontier(~start=l_nib.sort, tail)) {
-      | Some(j) => cursor + j
-      | None => n
-      };
-    } else {
-      n;
-    };
+    Option.value(
+      trailing_frontier(seg, ~cursor, ~slot=l_nib.sort, t, i),
+      ~default=n,
+    );
   let slice = (a, b, sg) =>
     ListUtil.split_n(b, sg) |> fst |> ListUtil.split_n(a) |> snd;
   let has_content =
@@ -1499,8 +1683,10 @@ let find_trailing_site =
      safety argument: a candidate must sit in operator position (see
      is_prefix_witness), which the pattern's OWN unary minus never
      does, so the leftmost candidate is the broken shard. */
+  let fits = j =>
+    keeps_forms(~completed, t, i, List.drop(seg, j + 1), r_nib.sort);
   switch (witness_sites) {
-  | [j, ..._] => Some(TrailWitness(j))
+  | [j, ..._] => fits(j) ? Some(TrailWitness(j)) : None
   | _ =>
     switch (r_nib.shape) {
     | Convex => None
@@ -1525,7 +1711,7 @@ let find_trailing_site =
              && span_fits_sort(right, r_nib.sort);
            });
       switch (legal) {
-      | [j] => Some(TrailJunction(j))
+      | [j] when fits(j) => Some(TrailJunction(j))
       | _ => None
       };
     }
@@ -1534,6 +1720,7 @@ let find_trailing_site =
 
 let place_trailing_shards =
     (
+      ~completed,
       ~aggregate_anchor: option(Piece.t),
       ~content_follows: bool=false,
       seg: Segment.t,
@@ -1547,15 +1734,6 @@ let place_trailing_shards =
   let insert_at = (i: int, pc: Piece.t, seg: Segment.t) => {
     let (a, b) = ListUtil.split_n(i, seg);
     a @ [pc] @ b;
-  };
-  let clip_position = (seg: Segment.t, ~from: int, slot: Sort.t): option(int) => {
-    let n = List.length(seg);
-    if (from >= n) {
-      None;
-    } else {
-      let (_, tail) = ListUtil.split_n(from, seg);
-      scan_frontier(~start=slot, tail) |> Option.map(~f=j => from + j);
-    };
   };
   /* back over whitespace and junction grout so the shard lands
      against the content it closes (concave grout at the boundary is
@@ -1641,8 +1819,16 @@ let place_trailing_shards =
               let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
               let clip = {
                 let sort_clip =
-                  clippable_sort(l_nib.sort)
-                    ? clip_position(seg, ~from=cursor, l_nib.sort) : None;
+                  trailing_frontier(seg, ~cursor, ~slot=l_nib.sort, t, i)
+                  |> Option.filter(~f=j =>
+                       keeps_forms(
+                         ~completed,
+                         t,
+                         i,
+                         List.drop(seg, j),
+                         r_nib.sort,
+                       )
+                     );
                 let wall =
                   Sort.equal(l_nib.sort, Sort.Rul) || Tile.is_case(t)
                     ? None : wall_position(seg, ~from=cursor);
@@ -1652,7 +1838,7 @@ let place_trailing_shards =
                 | (None, w) => w
                 };
               };
-              switch (find_trailing_site(seg, ~cursor, t, i)) {
+              switch (find_trailing_site(~completed, seg, ~cursor, t, i)) {
               | Some(found) =>
                 let (j, is_witness) =
                   switch (found) {
@@ -1947,74 +2133,94 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, seg: Segment.t) => {
+let module_items =
+    (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(`Operand, false), ~f=((place, changed), p: Piece.t) =>
-      switch (place, p) {
-      | (`Child, _)
-      | (_, Secondary(_)) => ((place, changed), p)
-      | (_, Grout(g)) => (
-          (Poly.equal(g.shape, Concave) ? `Item : `Operand, changed),
-          p,
-        )
-      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), p)
-      | (`Item, Tile(t))
+      seg,
+      ~init=(after_gap ? `Item : `Operand, false),
+      ~f=((at_item, changed), p: Piece.t) =>
+      switch (at_item, p) {
+      | (`Open, _)
+      | (_, Secondary(_)) => ((at_item, changed), [p])
+      /* On one line a missing operator between declarations can be
+         a deleted semicolon. Within an expression, as in `1 module`,
+         the same gap does not start a new item. */
+      | (`Member, Grout({ shape: Concave, _ })) => ((`Gap, changed), [p])
+      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), [p])
+      | (`Item | `Gap, Tile(t))
           when
             Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
-        /* A theorem has no item form. A signature's let or module has
-           only one token, so it cannot take an already typed equals sign. */
-        let item =
-          switch (sort, t.form, Tile.r_shard(t)) {
-          /* "type" alone would choose the abstract form. */
-          | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
-          | _ =>
-            Option.map(
-              Form.Expansion.try_get(sort, Tile.token(t, 0)),
-              ~f=fst,
-            )
+        /* An existing equals sign can belong to the pattern instead
+           (a signature's let), or come after an operator that would
+           end the new form. Give it back before picking an end. */
+        switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
+        | Some((label, _)) =>
+          /* A bare type in a signature is abstract. The written
+             equals sign makes this a definition, even if it has
+             to move before an operator in the pattern. */
+          let label = switch (sort, t.form, Tile.r_shard(t)) {
+          | (Sort.Sig, Compound(TypeAlias), 1) => Form.label_of(Compound(ModType))
+          | _ => label
           };
-        switch (item) {
-        | Some(label) when Tile.r_shard(t) < List.length(label) =>
+          let release =
+            Tile.r_shard(t) >= List.length(label)
+            || Segment.is_cut_by(label, t);
+          let (first, rest) =
+            release
+              ? (
+                Tile.shard_of(t, 0),
+                Segment.release_children(sort, t),
+              )
+              : (t, []);
           let (form, sort) = Form.classify_label(sort, label);
           (
-            (`Operand, true),
-            Piece.Tile({
-              ...t,
-              form,
-              sort,
-            }),
+            (`Member, true),
+            [
+              Piece.Tile({
+                ...first,
+                form,
+                sort,
+              }),
+              ...rest,
+            ],
           );
-        | Some(_)
-        | None => ((`Child, changed), p)
-        };
-      /* Past an unclosed form the rest belongs to its child. A
-         semicolon in `(x; let y` cannot start a signature item. */
-      | (_, Tile(t)) when !Tile.has_end(Right, t) => ((`Child, changed), p)
-      | (_, Tile(_) | Projector(_)) => ((`Operand, changed), p)
+        | None => ((`Operand, changed), [p])
+        }
+      /* A semicolon in an open expression or an unfinished signature
+         declaration can still belong to that form. Revisit the items
+         after it when the form has its end. */
+      | (_, Tile(t))
+          when
+            (Sort.equal(t.sort, Exp) || Sort.equal(t.sort, Sig))
+            && !Tile.is_complete(t) => (
+          (`Open, changed),
+          [p],
+        )
+      | (_, Tile(t))
+          when Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t) => (
+          (`Member, changed),
+          [p],
+        )
+      | (`Member | `Gap, _) => ((`Member, changed), [p])
+      | (_, Tile(_) | Grout(_) | Projector(_)) => (
+          (`Operand, changed),
+          [p],
+        )
       }
     );
-  (changed, items);
+  after_gap || changed ? Segment.remold(List.concat(items), sort) : seg;
 };
 
-/* Recognize declarations before splitting at the gaps. An opening
-   `let` that belongs to a signature has no `in` to wait for. Another
-   declaration may follow it on the same line. */
+/* After a missing semicolon, a type or pattern can have taken the
+   following item as its own (even the word module as a type name).
+   Remold each run at its own sort before completion regrouts it. */
 let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let (changed, items) = module_items(~only_tile, ~sort, seg);
-  Segment.map_item_lines(items, ~f=(after_gap, line) =>
-    if (after_gap) {
-      /* Start as after a semicolon. A line such as `rec x -> a` may
-         otherwise have been read at the preceding item's type. */
-      fst(
-        Segment.settle_reading(~was=[], ~keep_forms=_ => false, line, sort),
-      );
-    } else {
-      changed ? Segment.remold(line, sort) : line;
-    }
+  Segment.map_item_lines(seg, ~f=(after_gap, line) =>
+    module_items(~only_tile, ~sort, ~after_gap, line)
   );
 };
 
@@ -2038,6 +2244,31 @@ let rec complete_segment =
         )
         : completion_result => {
   let partitioned = partition_segment(~use_indent_heuristic, seg);
+  /* Moving a signature can leave every member waiting for its equals
+     sign. If no other form is open, semicolons separate independent
+     choices just as line breaks do. Settle them in the same pass. */
+  let partitioned =
+    if (Sort.equal(sort, Mod)) {
+      /* Until the preceding member gets its end a later one can still
+         have sort Any. Ask about its form, as for a split. */
+      let member = t =>
+        Tile.has_end(Left, t)
+        && List.exists(Form.base_molds(Tile.label(t)), ~f=(m: Mold.t) =>
+             Sort.equal(m.out, Mod)
+           );
+      List.concat_map(
+        partitioned,
+        ~f=
+          fun
+          | (line, [_, _, ..._] as missing)
+              when List.for_all(missing, ~f=member) =>
+            List.group(line, ~break=(p, _) => Piece.is_semi(p))
+            |> List.map(~f=item => (item, Segment.incomplete_tiles(item)))
+          | part => [part],
+      );
+    } else {
+      partitioned;
+    };
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
     List.length(partitioned) <= 1
@@ -2135,12 +2366,14 @@ let rec complete_segment =
         };
       go(0, subseg);
     };
-    let evidence_rank = (subseg, incomplete, t: Tile.t): int => {
+    let evidence_rank = (subseg, incomplete, t: Tile.t, plan): int => {
       let trailing =
         switch (index_of(subseg, t), Tile.right_missing_shards(t)) {
         | (Some(pos), [sh, ..._]) =>
           let i = Tile.r_shard(sh);
-          switch (find_trailing_site(subseg, ~cursor=pos + 1, t, i)) {
+          switch (
+            find_trailing_site(~completed, subseg, ~cursor=pos + 1, t, i)
+          ) {
           | Some(TrailWitness(_)) => 0
           | Some(TrailJunction(_)) => 1
           | None => 2
@@ -2156,22 +2389,29 @@ let rec complete_segment =
             }
           : 2;
       let middle =
-        switch (middle_split_plan(t)) {
+        switch (plan) {
         | Some((_, _, _, Some(_))) => 0
         | Some(_) => 1
         | None => 2
         };
       min(trailing, min(leading, middle));
     };
-    let choose = (subseg, incomplete): option(Tile.t) =>
+    /* Settle a proposed split once. Ranking, display, the completed
+       child and any absorbed prefix all use the same plan. */
+    let plan = (around, t) => (
+      t,
+      middle_split_plan(~completed, ~around, t),
+    );
+    let choose = (subseg, incomplete) =>
       incomplete
-      |> List.map(~f=(t: Tile.t) =>
+      |> List.map(~f=t => {
+           let (_, middle) as candidate = plan(subseg, t);
            (
-             evidence_rank(subseg, incomplete, t),
+             evidence_rank(subseg, incomplete, t, middle),
              index_of(subseg, t) |> Option.value(~default=0),
-             t,
-           )
-         )
+             candidate,
+           );
+         })
       /* Core's min_elt keeps the first element on a tie, matching the
          earlier fold; don't swap in something that doesn't. */
       |> List.min_elt(~compare=((r1, p1, _), (r2, p2, _)) =>
@@ -2183,33 +2423,26 @@ let rec complete_segment =
       |> Option.map(~f=((_, _, t)) => t);
     /* per partition: ONE tile (or the wraps) per pass; remaining
      * tiles complete in later passes against the materialized result */
-    let has_content = sg =>
-      List.exists(
-        ~f=
-          fun
-          | Piece.Tile(_) => true
-          | _ => false,
-        sg,
+    let last_content =
+      List.foldi(partitioned, ~init=-1, ~f=(i, last, (sg, _, _)) =>
+        List.exists(sg, ~f=p => Option.is_some(Piece.is_tile(p))) ? i : last
       );
     let completed_parts =
       partitioned
       |> List.mapi(~f=(pi, (subseg, incomplete, wraps)) => {
-           let content_follows =
-             List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_content(sg));
-           let chosen =
+           let content_follows = pi < last_content;
+           let choice =
              switch (only_tile) {
              | Some(id) =>
-               incomplete
-               |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
+               List.find(incomplete, ~f=(t: Tile.t) => Id.equal(t.id, id))
+               |> Option.map(~f=plan(subseg))
              | None =>
-               !List.is_empty(wraps)
-                 ? [] : choose(subseg, incomplete) |> Option.to_list
+               List.is_empty(wraps) ? choose(subseg, incomplete) : None
              };
-           let chosen_id =
-             switch (chosen) {
-             | [t] => Some(t.id)
-             | _ => None
+           let (chosen, chosen_id, middle) =
+             switch (choice) {
+             | Some((t, plan)) => ([t], Some(t.id), plan)
+             | None => ([], None, None)
              };
            let wrap_ins =
              wraps
@@ -2252,7 +2485,7 @@ let rec complete_segment =
                  ? []
                  : leading_insertions(subseg, ~only=chosen_id, incomplete)
              )
-             @ middle_insertions(chosen)
+             @ middle_insertions(~plan=middle, chosen)
              @ wrap_ins;
            /* aggregate-append viz anchor: the partition's last piece (the
               linebreak or its indentation for blank-line partitions) */
@@ -2273,7 +2506,7 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(~hole_id=case_id, t))
+                    Piece.Tile(complete_middle_shards(~plan=middle, ~hole_id=case_id, t))
                   | pc => pc
                   }
                 );
@@ -2283,11 +2516,17 @@ let rec complete_segment =
                : insert_openers(subseg, ~only=chosen_id, incomplete);
            let (subseg, trail_ins, abs) =
              place_trailing_shards(
+               ~completed,
                ~aggregate_anchor,
                ~content_follows,
                subseg,
                chosen,
              );
+           let abs =
+             switch (chosen_id, middle) {
+             | (Some(id), Some((_, _, _, Some(sp)))) => [(id, sp), ...abs]
+             | _ => abs
+             };
            (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen);
          });
     let insertions =
@@ -2308,19 +2547,8 @@ let rec complete_segment =
         chosen_all,
       )
       @ wrap_records;
-    /* Prefix absorptions: trailing witnesses from placement, middle
-       witnesses re-derived from the (pure, deterministic) split plan */
     let absorbed =
-      List.concat_map(~f=((_, _, ab, _)) => ab, completed_parts)
-      @ List.filter_map(
-          ~f=
-            (t: Tile.t) =>
-              switch (middle_split_plan(t)) {
-              | Some((_, _, _, Some(sp))) => Some((t.id, sp))
-              | _ => None
-              },
-          chosen_all,
-        );
+      List.concat_map(~f=((_, _, ab, _)) => ab, completed_parts);
     let shard_records =
       shard_records
       |> List.map(~f=(r: shard_record) =>
@@ -2345,16 +2573,6 @@ let rec complete_segment =
       List.fold(shard_records, ~init=completed, ~f=(ids, r: shard_record) =>
         Id.Set.add(ids, r.tile_id)
       );
-    let has_completed =
-      Segment.exists_deep(
-        ~f=
-          fun
-          | Piece.Tile(t) => Id.Set.mem(completed, t.id)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => false,
-      );
-
     /* Reassemble to combine same-ID shards; settle to get correct
        molds. Around an added delimiter the tokens stay as they are: read
        again where a sort is new, it would become a word, as the `->` of
@@ -2400,7 +2618,7 @@ let rec complete_segment =
       Segment.settle(
         ~was=seg,
         ~joined,
-        ~keep_tokens=has_completed,
+        ~keep_tokens=has_completed(completed),
         deep_reassemble(regrouted),
         sort,
       );
@@ -2621,7 +2839,10 @@ and complete_deep =
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         if (outer_first && has_unfinished_item(child)) {
+         if (outer_first && has_unfinished_item(child)
+             && !Segment.exists_deep(child, ~f=fun
+               | Tile(t) => !Tile.has_end(Right,t) && Token.is_opening_bracket(Tile.token(t,0))
+               | _ => false)) {
            {
              completed_seg: child,
              insertions: [],
@@ -2718,9 +2939,6 @@ let complete_segment_deep =
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
    None when the obligation could not be discharged. */
-let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
-  complete_segment_deep(~sort, seg).completed_seg;
-
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
   let is_obligation =
@@ -2759,12 +2977,17 @@ let derive_insertions =
       completed: Segment.t,
     )
     : list(insertion) => {
-  let orig_ids = Hash_set.create((module Id.Key));
+  let orig_ids = Hashtbl.create((module Id.Key));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hash_set.add(orig_ids, Piece.id(p));
+          let data =
+            switch (p) {
+            | Piece.Tile(t) => t.shards
+            | _ => []
+            };
+          Hashtbl.set(orig_ids, ~key=Piece.id(p), ~data);
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
           | Grout(_)
@@ -2778,7 +3001,7 @@ let derive_insertions =
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hash_set.mem(orig_ids, t.id)
+    Hashtbl.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2826,7 +3049,7 @@ let derive_insertions =
               };
             weave(t.shards, t.children);
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
-              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+              (LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p))),
             ]
           },
       sg,
@@ -2842,7 +3065,9 @@ let derive_insertions =
       | LPiece(Grout(_)) => None
       | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
-        let os = originals_of(t);
+        /* A declaration can have given back its last delimiter. Its
+           visible right edge is still the one in the original. */
+        let os = Hashtbl.find(orig_ids, t.id) |> Option.value(~default=[]);
         let qualifies =
           right
             ? !List.is_empty(os) && i == List.last_exn(os)
@@ -2919,6 +3144,9 @@ let derive_insertions =
          List.init(b - a, ~f=k => a + k)
          |> List.filter_map(~f=j =>
               switch (fst(arr[j])) {
+              /* An original shard freed by a change of form can
+                 have a new id. Only compound forms gain delimiters. */
+              | LShard(t, _) when !Tile.is_multidelimiter(t) => None
               | LShard(t, i) =>
                 let trailing_hole =
                   j + 1 < b
@@ -2999,29 +3227,74 @@ let derive_insertions =
 
 /* === Integration Points === */
 
-/* The completion of a program that stays as it is. The spaces that its holes
-   owe (Grout.t) are not in it yet, so a hole that the completion does without
-   does not give them back here, as it does when the completion is committed
-   (materialize_all, materialize_one). */
-let complete_virtually = (seg: Segment.t): completion_result =>
-  complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
-
-let for_make_term = complete_virtually;
-
-let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_virtually(seg);
-  {
-    ...result,
-    insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
+/* Plan with the spaces the user typed. They can keep two words apart,
+   as when splitting `xy` with a space in `module A:T {let xy} in 1`.
+   A hole gives its spaces back when it disappears on commit. In the
+   virtual program they are still held by the hole, so leave those new
+   spaces out of the view, without planning a different completion. */
+let virtual_segment = (source, landed) =>
+  if (Segment.exists_deep(
+        source,
+        ~f=
+          fun
+          | Piece.Grout(g) => g.spaces > 0
+          | _ => false,
+      )) {
+    let original =
+      Hash_set.of_list((module Id.Key), Segment.IDs.all(source));
+    Segment.map_deep(
+      List.filter(
+        ~f=
+          fun
+          | Piece.Secondary(w) => Hash_set.mem(original, w.id)
+          | _ => true,
       ),
+      landed,
+    )
+    |> Segment.without_owed_spaces;
+  } else {
+    landed;
   };
+
+/* The semantic reading, the decoration queries and All share one plan
+   per source. Only the view needs the positions of the chips. */
+let plan =
+  BoundedMemo.general(
+    ~bound=64,
+    seg => {
+      let result = complete_segment_deep(~sort=Sort.Exp, seg);
+      let visible = {
+        ...result,
+        completed_seg: virtual_segment(seg, result.completed_seg),
+      };
+      let editor =
+        lazy({
+          ...visible,
+          insertions:
+            derive_insertions(
+              ~original=seg,
+              ~records=result.shard_records,
+              visible.completed_seg,
+            ),
+        });
+      (result.completed_seg, visible, editor);
+    },
+  );
+
+let for_make_term = seg => {
+  let (_, visible, _) = plan(seg);
+  visible;
 };
 
-/* Rendered per frame by every completion-aware decoration (quiver
-   chips, arm curtailing) and by tab dispatch — memoized on the
-   segment so one edit-state completes once. */
-let for_editor = BoundedMemo.general(~bound=64, for_editor);
+let for_editor = seg => {
+  let (_, _, editor) = plan(seg);
+  Lazy.force(editor);
+};
+
+let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
+  if (Sort.equal(sort, Exp)) {
+    let (landed, _, _) = plan(seg);
+    landed;
+  } else {
+    complete_segment_deep(~sort, seg).completed_seg;
+  };

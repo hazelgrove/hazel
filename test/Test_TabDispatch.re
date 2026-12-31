@@ -435,6 +435,20 @@ let curated = [
      the owned member's pin, not the group's leftmost — overlap must
      be judged there, or the redrawn bubble lands on a neighbor */
   check_sweep("overlap judged at the drawn pin", typed("(?:(?] 1")),
+  test_case(
+    "Tab waits for an earlier delimiter that would change the split",
+    `Quick,
+    () => {
+      let at = (text, keys) => {
+        let z = type_string(Zipper.init(), text);
+        check(option(string), text, keys, tab_head(z));
+      };
+      at("test a test b en c", None);
+      at("test a test b en", Some("d"));
+      at("module:a{let==}", None);
+      at("let x y}", None);
+    },
+  ),
 ];
 
 /* Random editor-reachable states (the roundtrip fuzzer's action
