@@ -260,6 +260,8 @@ module OfForms = {
       | Drv(Exp) when nested =>
         fst(context) ++ body ++ "+" ++ addend ++ snd(context)
       | Drv(Typ) when nested => before ++ "(" ++ body ++ "),a" ++ after
+      /* Every template supplies its own delimiters. Only the nested
+         arithmetic and comma examples above replace or extend them. */
       | _ => before ++ body ++ after
       };
     keyword ++ " " ++ body ++ " end";
