@@ -372,7 +372,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
   let more = List.map(paths, ~f=name => name ++ ".");
   Info.InfoLabel({
     ...label,
-    dot_labels: label.dot_labels @ more,
+    dot_labels: lazy(Lazy.force(label.dot_labels) @ more),
   });
 };
 

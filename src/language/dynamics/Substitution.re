@@ -27,21 +27,34 @@
     environment (#3019).
  */
 
-/* The names a renamed binder must not take, besides those the environment
- * lists: the ones free in the expression. */
-type avoid = list(Var.t);
+type avoid = {
+  /* The names a renamed binder must not take, besides those the environment
+     lists: the ones free in the expression. */
+  names: list(Var.t),
+  /* All that a binder could capture: the names free in the values that are put
+     in, and those that binders were renamed to on the way here. */
+  mutable put_in: Set.M(String).t,
+};
 
-/* A module binder is visible by name. Rename it only to avoid capture. */
-let captured_by = (env: Environment.t(Exp.t), exp: Exp.t) =>
-  Exp.free_vars(exp)
-  |> List.concat_map(~f=y =>
-       switch (Environment.lookup(env, y)) {
-       | Some({ term: Var(x), _ }) when String.equal(x, y) => []
-       | Some(v) => Exp.free_vars(v)
-       | None => []
-       }
-     )
-  |> Set.of_list((module String));
+/* A module binder is visible by name. Rename it only to avoid capture. What is
+   put into [exp] is looked for only if the binder has the name of something that
+   is put in anywhere: else each block in a block would go through all of those
+   in it. */
+let captured_by = (avoid, env: Environment.t(Exp.t), exp: Lazy.t(Exp.t)) => {
+  let captured =
+    lazy(
+      Exp.free_vars(Lazy.force(exp))
+      |> List.concat_map(~f=y =>
+           switch (Environment.lookup(env, y)) {
+           | Some({ term: Var(x), _ }) when String.equal(x, y) => []
+           | Some(v) => Exp.free_vars(v)
+           | None => []
+           }
+         )
+      |> Set.of_list((module String))
+    );
+  x => Set.mem(avoid.put_in, x) && Set.mem(Lazy.force(captured), x);
+};
 
 let bind_name = (~renames=?, avoid, env_acc, x) => {
   let listed = x => Option.is_some(Environment.lookup(env_acc, x));
@@ -49,9 +62,10 @@ let bind_name = (~renames=?, avoid, env_acc, x) => {
     (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), x);
   } else {
     let rec fresh = x =>
-      listed(x) || List.mem(avoid, x, ~equal=String.equal)
+      listed(x) || List.mem(avoid.names, x, ~equal=String.equal)
         ? fresh(Var.next_name(x)) : x;
     let x' = fresh(Var.next_name(x));
+    avoid.put_in = Set.add(avoid.put_in, x');
     (
       env_acc
       |> Environment.extend(_, (x, Exp.fresh(Var(x'))))
@@ -80,7 +94,12 @@ let names = exp => {
 };
 
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
-  let (free, avoid, paths) = names(exp);
+  let (free, names, paths) = names(exp);
+  let (env, put_in) = prepare(env, free);
+  let avoid = {
+    names,
+    put_in,
+  };
   let rec protect = (env: Environment.t(Exp.t), paths) =>
     switch (paths) {
     | [] => go(avoid, env, exp)
@@ -95,7 +114,7 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
       | _ => protect(env, rest)
       }
     };
-  protect(prepare(env, free), paths);
+  protect(env, paths);
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -106,7 +125,8 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
  * closures. Only free names are looked up: `go` never inserts the value of
  * a name a binder in the expression shadows, so normalising it would be
  * wasted, and exponential again when such values shadow names in turn.
- * (`Exp.free_vars` can list a bound name as free, which only costs time.) */
+ * (`Exp.free_vars` can list a bound name as free, which only costs time.)
+ * With it, the names that are free in those values. */
 and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
@@ -116,12 +136,16 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
       | None => None
       }
     );
-  List.concat_map(inserted, ~f=((_, v)) => Exp.free_vars(v))
-  |> List.filter(~f=x => Option.is_none(Environment.lookup(env, x)))
-  |> List.dedup_and_sort(~compare=String.compare)
-  |> List.fold(~init=Environment.add_bindings(env, inserted), ~f=(env, x) =>
-       Environment.extend(env, (x, Exp.fresh(Var(x))))
-     );
+  let put_in =
+    List.concat_map(inserted, ~f=((_, v)) => Exp.free_vars(v))
+    |> Set.of_list((module String));
+  let env =
+    Set.to_list(put_in)
+    |> List.filter(~f=x => Option.is_none(Environment.lookup(env, x)))
+    |> List.fold(~init=Environment.add_bindings(env, inserted), ~f=(env, x) =>
+         Environment.extend(env, (x, Exp.fresh(Var(x))))
+       );
+  (env, put_in);
 }
 
 and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
@@ -174,7 +198,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
             | Var(x) =>
               let (inner, name) =
                 bind_name(
-                  ~renames=Set.mem(captured_by(env, body)),
+                  ~renames=captured_by(avoid, env, lazy(body)),
                   avoid,
                   env,
                   x,
@@ -280,18 +304,23 @@ and go_mod_items =
   /* Avoid every name bound by any item here so renaming one binder neither
      collides with a later binder in the same pattern (`let (x, x') = …`) nor
      forces an unrelated later item to rename. */
-  let avoid = List.concat_map(items, ~f=Mod.bound_names) @ avoid;
+  let avoid = {
+    ...avoid,
+    names: List.concat_map(items, ~f=Mod.bound_names) @ avoid.names,
+  };
   /* The names free in the values put into the items. */
-  let captured = ref(captured_by(env, Module(items) |> Exp.fresh));
+  let is_put_in = captured_by(avoid, env, lazy(Module(items) |> Exp.fresh));
+  /* And what binders before were renamed to. */
+  let renamed_to = ref(Set.empty((module String)));
+  let renames = x => Set.mem(renamed_to^, x) || is_put_in(x);
   let binding =
       (env, item: Mod.t, p, e, unrenamed: (Pat.t, Exp.t) => Mod.term) => {
     let e = go(avoid, env, e);
-    let (env', p') =
-      in_pat(~renames=Set.mem(captured^), avoid, env, env, p);
-    captured :=
-      List.fold(Pat.bound_vars(p'), ~init=captured^, ~f=(captured, x') =>
+    let (env', p') = in_pat(~renames, avoid, env, env, p);
+    renamed_to :=
+      List.fold(Pat.bound_vars(p'), ~init=renamed_to^, ~f=(renamed_to, x') =>
         List.mem(Pat.bound_vars(p), x', ~equal=String.equal)
-          ? captured : Set.add(captured, x')
+          ? renamed_to : Set.add(renamed_to, x')
       );
     let renamed =
       List.map2_exn(Pat.bound_vars(p), Pat.bound_vars(p'), ~f=(x, x') =>
@@ -517,9 +546,13 @@ let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
     let free = Exp.free_vars(Module(items) |> Exp.fresh);
     let (mp, body) =
       if (List.mem(free, x, ~equal=String.equal)) {
-        let (_, avoid, _) = names(body);
+        let (_, names, _) = names(body);
+        let avoid = {
+          names: free @ names,
+          put_in: Set.empty((module String)),
+        };
         let (env, renamed) =
-          bind_name(~renames=_ => true, free @ avoid, Environment.empty, x);
+          bind_name(~renames=_ => true, avoid, Environment.empty, x);
         (
           {
             ...mp,
