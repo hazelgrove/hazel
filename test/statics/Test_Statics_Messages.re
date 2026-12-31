@@ -142,13 +142,12 @@ let function_from_sugar = {
   count: QuickAndSlow.aim(~maximum=50, "errors of a function from sugar"),
 };
 
-/* #3898: the parentheses around a type, or around the name of one, have its
-   errors, too. */
-let type_in_parentheses = {
+/* #3898: parentheses and projectors copy the enclosed type error. */
+let wrapped_type = {
   program: "? : (T)",
   is_of: (_, info) =>
     switch (info) {
-    | InfoTyp({ user_term: { term: Parens(_), _ }, _ })
+    | InfoTyp({ user_term: { term: Parens(_) | Projector(_), _ }, _ })
     | InfoTPat({ user_term: { term: Parens(_), _ }, _ }) => true
     | InfoTyp(_)
     | InfoTPat(_)
@@ -162,7 +161,7 @@ let type_in_parentheses = {
     | InfoLabel(_)
     | Secondary(_) => false
     },
-  count: QuickAndSlow.aim(~maximum=400, "errors of a type in parentheses"),
+  count: QuickAndSlow.aim(~maximum=400, "repeated errors of wrapped types"),
 };
 
 /* Statics checks a text that lacks a delimiter with that put in. A term that then
@@ -170,10 +169,13 @@ let type_in_parentheses = {
    the screen. */
 let completed = {
   program: "(1) > )\n2",
-  is_of: ({ editor, _ }, _) =>
+  is_of: ({ editor, _ }, info) =>
     switch (editor) {
-    | Some({ syntax: { segment, _ }, _ }) =>
-      !List.is_empty(Haz3lcore.Segment.incomplete_tiles_deep(segment))
+    | Some({ syntax: { segment, measured, _ }, _ }) =>
+      Option.is_none(
+        Haz3lcore.Measured.find_opt_by_id(Info.id_of(info), measured),
+      )
+      && !List.is_empty(Haz3lcore.Segment.incomplete_tiles_deep(segment))
     | None => false
     },
   count: QuickAndSlow.aim(~maximum=100, "errors of a completed text"),
@@ -196,7 +198,7 @@ let of_an_error = [
   property("is in the program", is_in_the_program, ~but=function_from_sugar),
   property("is explained in print", is_explained_in_print),
   property("is explained at the cursor", is_explained_at_the_cursor),
-  property("is said once", is_said_once, ~but=type_in_parentheses),
+  property("is said once", is_said_once, ~but=wrapped_type),
   property("is drawn", is_drawn, ~but=completed),
 ];
 let of_a_warning = [
@@ -228,13 +230,29 @@ let has = (checked, info, { says, holds, but }) =>
     }
   );
 
+let errors_seen = QuickAndSlow.aim(~minimum=1, "errors");
+let warnings_seen = QuickAndSlow.aim("warnings");
+let hidden = QuickAndSlow.aim("warnings superseded by an error");
+
 let messages_have_a_place_and_a_text = checked =>
-  List.for_all(Test_CursorInspector.infos_in(checked.map), ~f=info =>
-    List.for_all(
-      (Info.is_error(info) ? of_an_error : [])
-      @ (Info.is_warning(info) ? of_a_warning : []),
-      ~f=has(checked, info),
-    )
+  List.for_all(
+    Test_CursorInspector.infos_in(checked.map),
+    ~f=info => {
+      if (Info.is_error(info)) {
+        QuickAndSlow.reach(errors_seen);
+      };
+      if (Info.is_warning(info)) {
+        QuickAndSlow.reach(warnings_seen);
+        if (Info.is_error(info)) {
+          QuickAndSlow.reach(hidden);
+        };
+      };
+      List.for_all(
+        (Info.is_error(info) ? of_an_error : [])
+        @ (Info.is_warning(info) ? of_a_warning : []),
+        ~f=has(checked, info),
+      );
+    },
   );
 
 /* --- The programs --- */
@@ -312,6 +330,7 @@ let kinds = [
   ("TPatNotAVar", "type 1 = Int in 1"),
   ("TPatParamNotAtAliasHead", "typfun A(a) -> 1"),
   ("TypFreeTypeVariable", "? : T"),
+  ("TypFreeTypeVariable", "? : ^^fold(T)"),
   ("TypFreeTypeVariable", "? : M.T"),
   ("TypVariableCalled", "let f : a -> a = typfun b -> fun (x : a) -> x in f"),
   ("TypKindMismatch", "type F(a) = [a] in ? : F"),
@@ -456,9 +475,10 @@ let law = (~quick, ~count, name, programs, check) =>
     ~quick,
     ~count,
     ~aims=
-      List.filter_map(of_an_error, ~f=({ but, _ }) =>
-        Option.map(but, ~f=({ count, _ }) => count)
-      ),
+      [errors_seen, warnings_seen, hidden]
+      @ List.filter_map(of_an_error, ~f=({ but, _ }) =>
+          Option.map(but, ~f=({ count, _ }) => count)
+        ),
     "each error has a place and a message: " ++ name,
     programs,
     program =>
