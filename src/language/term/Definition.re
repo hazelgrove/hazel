@@ -986,7 +986,9 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
-  | _ => p
+  /* Only a product head has tuple entries to expand as an argument. */
+  | Some(_)
+  | None => p
   }
 and arguments
     :
@@ -1014,9 +1016,10 @@ and arguments
       | (None, Entries(_)) =>
         switch (head_of(s, TupleEntry.value(e))) {
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        /* Only a product head has nested tuple entries. */
         | _ => None
         }
-      | _ => None
+      | (None, Members(_) | Result(_) | Elements(_) | Nothing) => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
@@ -1241,9 +1244,11 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* Only a product head carries tuple entry labels. */
     | _ => None
     };
-  | _ => k.at
+  | (Some(_), _)
+  | (None, Members(_) | Result(_) | Elements(_) | Nothing) => k.at
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);

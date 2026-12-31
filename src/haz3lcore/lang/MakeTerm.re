@@ -2904,7 +2904,10 @@ and unsorted =
     switch (Aba.first_a(root)) {
     | Tile({ form: Compound(Comma | TupleLabeled), _ })
         when inside == `Argument => `Argument
-    | _ => `Other
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => `Other
     };
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
