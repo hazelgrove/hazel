@@ -4546,6 +4546,32 @@ module Waiting = {
     );
 };
 
+/* The worker skips reuse for short programs. Supply the cache directly
+   so the unchanged let can replay a stale report if site equality breaks. */
+let test_repasted_test = () => {
+  let line = "test x == 3 end";
+  let before = parse_exp("let x = 3 in " ++ line);
+  let after = replace_last_line(~line, before);
+  let sites = state =>
+    EvaluatorState.get_tests(state) |> TestMap.to_list |> List.map(~f=fst);
+  let (_, original, prev) = eval_incr(before);
+  let (_, fresh, _) = eval_incr(after);
+  let (_, actual, _) = eval_incr(~prev, after);
+  check(int, "one test", 1, List.length(sites(fresh)));
+  check(
+    bool,
+    "the test moved",
+    false,
+    List.equal(Id.equal, sites(original), sites(fresh)),
+  );
+  check(
+    list(testable(Id.pp, Id.equal)),
+    "current report site",
+    sites(fresh),
+    sites(actual),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
@@ -4795,6 +4821,11 @@ let tests = (
       "A reused root is all that is noted as reused",
       `Quick,
       test_reuses_root_without_descending,
+    ),
+    test_case(
+      "A repasted test gets its own report under a reused parent id",
+      `Quick,
+      test_repasted_test,
     ),
     test_case(
       "What follows a definition that runs again is reused",
